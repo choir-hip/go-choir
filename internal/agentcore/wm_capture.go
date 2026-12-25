@@ -619,7 +619,7 @@ func (rt *Runtime) textureCaptureTrustBudget(ctx context.Context, rec *types.Run
 	// N9 + N4: load the world-machine Snapshot ONCE and fail closed on error
 	// so the private-capture filter is never bypassed and the >0 raw-read floor
 	// never silently vanishes from the Texture frame.
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
 	if err != nil || snap == nil {
 		fallback := &texturewrite.FrameCaptureTrustBudget{
 			RawReadShare: worldmachine.ClampRawReadShare(worldmachine.DefaultCaptureRawReadShare),
@@ -633,6 +633,7 @@ func (rt *Runtime) textureCaptureTrustBudget(ctx context.Context, rec *types.Run
 		rt.recordTextureCaptureBudget(rec.RunID, fallback)
 		return fallback
 	}
+	defer release()
 
 	summary := worldmachine.CaptureCompressionTrust(snap, worldmachine.CorpusEntityID)
 
@@ -925,10 +926,11 @@ func (rt *Runtime) WorldMachineCaptureCompressionTrust(ctx context.Context, owne
 		return worldmachine.CaptureCompressionTrustSummary{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
 	}
 	wmCtx := wmKernelContext(ctx)
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmCtx)
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmCtx)
 	if err != nil {
 		return worldmachine.CaptureCompressionTrustSummary{}, err
 	}
+	defer release()
 	return worldmachine.CaptureCompressionTrust(snap, trusterDeskID), nil
 }
 

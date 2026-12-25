@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -692,7 +694,7 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 			return Entity{}, err
 		}
 		candidateID := NewsroomBeatPrefix + norm
-		snap, err := wm.SharedSnapshot(ctx)
+		snap, release, err := wm.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return Entity{}, err
 		}
@@ -702,6 +704,7 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 			cleanSlug = norm
 			parentID = candidateID
 		}
+		release()
 	}
 
 	cleanDocID := NewsroomStoryDocID(storyID)
@@ -731,10 +734,11 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 		return ent, nil
 	}
 	if errors.Is(err, ErrAlreadyExists) || errors.Is(err, ErrConflict) {
-		snap, snapErr := wm.SharedSnapshot(ctx)
+		snap, release, snapErr := wm.AcquireSharedSnapshot(ctx)
 		if snapErr != nil {
 			return Entity{}, snapErr
 		}
+		defer release()
 		if existing, ok := snap.Entities[storyID]; ok {
 			return existing, nil
 		}
@@ -807,10 +811,11 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 		return Event{}, err
 	}
 
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
+	defer release()
 	// A dormant beat has no wake-eligible work and issues no new ground
 	// forecasts (K15 slice 3b); it re-warms through the lifecycle sweep first.
 	if IsNewsroomBeat(parentID) && BeatLifecycle(snap, parentID) == BeatLifecycleDormant {
@@ -873,12 +878,15 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 			},
 		},
 	}
+	prior, hadPrior := snap.Events[fcID]
+	release()
 	if err := wm.Call(ctx, ev); err != nil {
 		if errors.Is(err, ErrAlreadyExists) {
-			if existing, ok := snap.Events[fcID]; ok {
-				return existing, nil
+			if hadPrior {
+				return prior, nil
 			}
-			freshSnap, snapErr := wm.SharedSnapshot(ctx)
+			freshSnap, freshRelease, snapErr := wm.AcquireSharedSnapshot(ctx)
+			defer freshRelease()
 			if snapErr == nil {
 				if existing, ok := freshSnap.Events[fcID]; ok {
 					return existing, nil
@@ -984,6 +992,7 @@ type newsroomIndex struct {
 	snap                 *Snapshot
 	backingsByEvent      map[string][]string
 	sourcesByEntity      sourceIndex
+	lazySources          bool // sourcesByEntity is built by lessonSources
 	validatedScores      []Event
 	scoresByForecast     map[string][]Event
 	scoresBySubject      map[string][]Event
@@ -1057,6 +1066,83 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 	}
 
 	// 1. Index entities (beats, sub-beats, stories, topic ownership).
+	idx.indexEntities()
+
+	// 2. Corroborating citations are indexed once in the shared Law L9 index.
+
+	// 3. Index validated scores once.
+	idx.validatedScores = latestValidatedScores(snap)
+	for _, ev := range idx.validatedScores {
+		sc := ev.Payload.Score
+		idx.scoresByForecast[sc.ForecastEventID] = append(idx.scoresByForecast[sc.ForecastEventID], ev)
+		idx.scoresBySubject[sc.SubjectEntityID] = append(idx.scoresBySubject[sc.SubjectEntityID], ev)
+	}
+
+	// 4. Single pass over events for lessons, retractions, and beat/story entity ownership.
+	idx.indexLessonsAndOwnership()
+	// 5. Index settlements by forecast author once for O(1) amortized trust lookup.
+	for fcID := range snap.Settlements {
+		ev, ok := snap.Events[fcID]
+		if !ok || IsOwnerPrivateEvent(ev) || ev.Envelope.Stroke != StrokeForecast || IsCaptureCompressionEvent(ev) {
+			continue
+		}
+		if ev.Payload == nil || ev.Payload.Claim == nil {
+			continue
+		}
+		idx.settlementsByAuthor[ev.Envelope.AuthorEntityID] = append(idx.settlementsByAuthor[ev.Envelope.AuthorEntityID], fcID)
+	}
+	for author := range idx.settlementsByAuthor {
+		sort.Strings(idx.settlementsByAuthor[author])
+	}
+	idx.buildBeatGraphIndex()
+	return idx
+}
+
+// buildRoutingIndex builds what surprise routing reads: beats, stories,
+// lessons and the beat graph. It leaves out the scores, settlements, Law L9
+// maps and the whole-scope source index, which routing never reads.
+func buildRoutingIndex(snap *Snapshot) *newsroomIndex {
+	idx := &newsroomIndex{
+		snap:                 snap,
+		lazySources:          true,
+		lessonsByScope:       make(map[string][]Event),
+		ownActiveLessonCount: make(map[string]int),
+		retractedLessons:     make(map[string]bool),
+		beatTopicEntities:    make(map[string]map[string]struct{}),
+		beatTopicTags:        make(map[string]map[string]struct{}),
+		beatsByParent:        make(map[string][]string),
+		storiesByParent:      make(map[string][]string),
+		storyEntities:        make(map[string]map[string]struct{}),
+		ownedByAnyBeat:       make(map[string]bool),
+		beatClusterKeys:      make(map[string]bool),
+		lessonCheckCache:     make(map[string]ForecastCheck),
+	}
+	idx.indexEntities()
+	idx.indexLessonsAndOwnership()
+	idx.buildBeatGraphIndex()
+	return idx
+}
+
+// lessonSources is the source index a lesson check reads. A routing index
+// builds it on first use, holding only the entities its lessons join.
+func (idx *newsroomIndex) lessonSources() sourceIndex {
+	if idx.lazySources {
+		idx.lazySources = false
+		joined := make(map[string]bool)
+		for _, evs := range idx.lessonsByScope {
+			for _, ev := range evs {
+				for _, e := range ev.Envelope.JoinedEntities {
+					joined[e] = true
+				}
+			}
+		}
+		idx.sourcesByEntity = buildSourcesByEntityFor(idx.snap, joined)
+	}
+	return idx.sourcesByEntity
+}
+
+func (idx *newsroomIndex) indexEntities() {
+	snap := idx.snap
 	for id, ent := range snap.Entities {
 		switch {
 		case IsNewsroomBeat(id):
@@ -1116,18 +1202,10 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 	for p := range idx.storiesByParent {
 		sort.Strings(idx.storiesByParent[p])
 	}
+}
 
-	// 2. Corroborating citations are indexed once in the shared Law L9 index.
-
-	// 3. Index validated scores once.
-	idx.validatedScores = latestValidatedScores(snap)
-	for _, ev := range idx.validatedScores {
-		sc := ev.Payload.Score
-		idx.scoresByForecast[sc.ForecastEventID] = append(idx.scoresByForecast[sc.ForecastEventID], ev)
-		idx.scoresBySubject[sc.SubjectEntityID] = append(idx.scoresBySubject[sc.SubjectEntityID], ev)
-	}
-
-	// 4. Single pass over events for lessons, retractions, and beat/story entity ownership.
+func (idx *newsroomIndex) indexLessonsAndOwnership() {
+	snap := idx.snap
 	for _, ev := range snap.Events {
 		if IsOwnerPrivateEvent(ev) {
 			continue
@@ -1190,22 +1268,6 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 			idx.ownActiveLessonCount[scope] = activeCount
 		}
 	}
-	// 5. Index settlements by forecast author once for O(1) amortized trust lookup.
-	for fcID := range snap.Settlements {
-		ev, ok := snap.Events[fcID]
-		if !ok || IsOwnerPrivateEvent(ev) || ev.Envelope.Stroke != StrokeForecast || IsCaptureCompressionEvent(ev) {
-			continue
-		}
-		if ev.Payload == nil || ev.Payload.Claim == nil {
-			continue
-		}
-		idx.settlementsByAuthor[ev.Envelope.AuthorEntityID] = append(idx.settlementsByAuthor[ev.Envelope.AuthorEntityID], fcID)
-	}
-	for author := range idx.settlementsByAuthor {
-		sort.Strings(idx.settlementsByAuthor[author])
-	}
-	idx.buildBeatGraphIndex()
-	return idx
 }
 
 func (idx *newsroomIndex) activeLessonsForDesk(deskID string) []ActiveLesson {
@@ -1238,7 +1300,7 @@ func (idx *newsroomIndex) activeLessonsForDesk(deskID string) []ActiveLesson {
 			}
 			chk, cached := idx.lessonCheckCache[ev.Envelope.ID]
 			if !cached {
-				chk = checkForecastIndexed(idx.snap, ev, idx.sourcesByEntity)
+				chk = checkForecastIndexed(idx.snap, ev, idx.lessonSources())
 				idx.lessonCheckCache[ev.Envelope.ID] = chk
 			}
 			out = append(out, ActiveLesson{
@@ -1613,10 +1675,11 @@ func (s *Store) HasActiveParentGroundForecast(ctx context.Context) (bool, error)
 	if s.cache.view(s.scope, func(snap *Snapshot) { active = hasActiveParentGroundForecast(snap) }) {
 		return active, nil
 	}
-	snap, err := s.SharedSnapshot(ctx)
+	snap, release, err := s.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
+	defer release()
 	return hasActiveParentGroundForecast(snap), nil
 }
 
@@ -1629,12 +1692,10 @@ func EvaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 	if snap == nil || !hasActiveParentGroundForecast(snap) {
 		return nil
 	}
-	idx := buildNewsroomIndex(snap)
-	return evaluateSurpriseRoutingIndexed(idx, opts)
+	return evaluateSurpriseRouting(snap, opts)
 }
 
-func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions) []NewsroomCastDecision {
-	snap := idx.snap
+func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []NewsroomCastDecision {
 	threshold := opts.Threshold
 	if threshold <= 0 || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
 		threshold = DefaultSurpriseThreshold
@@ -1714,14 +1775,13 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 
 	// 3. Also evaluate post-call non-private sources mentioning a parent
 	//    forecast's entities when no explicit collision event was recorded yet.
-	for srcID, src := range snap.Sources {
-		if filterSources != nil && !filterSources[srcID] {
-			continue
-		}
+	//    A scoped cast reads only the sources it names.
+	seenFc := make(map[string]bool)
+	consider := func(srcID string, src Source) {
 		if IsOwnerPrivateSource(src) || len(src.Mentions) == 0 {
-			continue
+			return
 		}
-		seenFc := make(map[string]bool)
+		clear(seenFc)
 		for _, ent := range src.Mentions {
 			for _, fcID := range forecastsByEntity[ent] {
 				if seenFc[fcID] {
@@ -1745,11 +1805,24 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 			}
 		}
 	}
+	if filterSources != nil {
+		for srcID := range filterSources {
+			if src, ok := snap.Sources[srcID]; ok {
+				consider(srcID, src)
+			}
+		}
+	} else {
+		for srcID, src := range snap.Sources {
+			consider(srcID, src)
+		}
+	}
 
 	if len(pairBest) == 0 {
 		return nil
 	}
 
+	// The routing index is built only once some candidate is surprising.
+	var idx *newsroomIndex
 	// Cache active parent lessons per parent desk ID (at most a few desks).
 	parentLessonCache := make(map[string][]ActiveLesson)
 	getParentLessons := func(parentID string) ([]ActiveLesson, []string) {
@@ -1779,6 +1852,9 @@ func evaluateSurpriseRoutingIndexed(idx *newsroomIndex, opts SurpriseCastOptions
 		surprise := ComputeSurpriseMagnitude(parentProb, cand.relation, cand.uncertainty)
 		if surprise < threshold {
 			continue
+		}
+		if idx == nil {
+			idx = buildRoutingIndex(snap)
 		}
 
 		matchedEnts := intersection(fc.Envelope.JoinedEntities, src.Mentions)
@@ -2010,10 +2086,11 @@ func CastSurpriseDown(ctx context.Context, wm *Store, decision NewsroomCastDecis
 	if err != nil {
 		return Event{}, err
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
+	defer release()
 	srcID := strings.TrimSpace(decision.SourceID)
 	src, ok := snap.Sources[srcID]
 	if !ok {
@@ -2034,6 +2111,7 @@ func CastSurpriseDown(ctx context.Context, wm *Store, decision NewsroomCastDecis
 		return Event{}, fmt.Errorf("%w: source %s arrived at %s is not strictly after parent forecast %s created_at %s (Law L4)",
 			ErrInvalidInput, src.ID, src.ArrivedAt.UTC().Format(time.RFC3339Nano), fc.Envelope.ID, fc.Envelope.CreatedAt.UTC().Format(time.RFC3339Nano))
 	}
+	release()
 	if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return Event{}, err
 	}
@@ -2053,13 +2131,15 @@ func CastSurprisesForSources(ctx context.Context, wm *Store, snap *Snapshot, sou
 	if err := wm.checkReady(); err != nil {
 		return nil, err
 	}
+	release := noRelease
 	if snap == nil {
 		var err error
-		snap, err = wm.SharedSnapshot(ctx)
+		snap, release, err = wm.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
 	}
+	defer release()
 	if at.IsZero() {
 		at = time.Now().UTC()
 	} else {
@@ -2068,6 +2148,7 @@ func CastSurprisesForSources(ctx context.Context, wm *Store, snap *Snapshot, sou
 	opts.OnlySourceIDs = sourceIDs
 	opts.IncludeAlreadyCast = false
 	decisions := EvaluateSurpriseRouting(snap, opts)
+	release()
 	if len(decisions) == 0 {
 		return nil, nil
 	}
@@ -2222,11 +2303,12 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	// start offsets. Arena entry counts stay far below 2^32 on any scope that
 	// fits in memory, so uint32 offsets keep the descriptor at 24 bytes.
 	type offbeatItem struct {
-		entOff, srcOff, outOff uint32
-		eventIdx               int32
-		parentBeatIdx          int32
-		fromSurpriseCast       bool
-		ownerPrivateTouched    bool
+		entOff, srcOff      uint32
+		outSet              int32 // interned outlet set
+		eventIdx            int32
+		parentBeatIdx       int32
+		fromSurpriseCast    bool
+		ownerPrivateTouched bool
 	}
 
 	// Deterministic event scan order. Count the upper bound of offbeat events
@@ -2249,8 +2331,8 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	var entArena, srcArena []string
 	entArena = make([]string, 0, potentialItems*3)
 	srcArena = make([]string, 0, potentialItems)
-	var outArena []int32
-	outArena = make([]int32, 0, potentialItems)
+	var outSets outletSetPool
+	var scratchIDs []uint32
 	outNameIDs := make(map[string]int32, 8)
 	var outNames []string
 
@@ -2302,7 +2384,6 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		for o := range outletSet {
 			scratchOut = append(scratchOut, o)
 		}
-		sort.Strings(scratchOut)
 	}
 	commitItem := func(eventIdx int, fromCast bool, parentBeat string, ownerPrivateTouched bool) {
 		if eventIDs[eventIdx] == "" || len(scratchEnt) == 0 || (len(scratchOut) == 0 && !ownerPrivateTouched) {
@@ -2314,7 +2395,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		entArena = append(entArena, scratchEnt...)
 		srcOff := uint32(len(srcArena))
 		srcArena = append(srcArena, scratchSrc...)
-		outOff := uint32(len(outArena))
+		scratchIDs = scratchIDs[:0]
 		for _, o := range scratchOut {
 			id, ok := outNameIDs[o]
 			if !ok {
@@ -2322,8 +2403,10 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 				outNameIDs[o] = id
 				outNames = append(outNames, o)
 			}
-			outArena = append(outArena, id)
+			scratchIDs = append(scratchIDs, uint32(id))
 		}
+		slices.Sort(scratchIDs)
+		scratchIDs = slices.Compact(scratchIDs)
 		var parentBeatIdx int32
 		if parentBeat != "" {
 			parentBeatArena = append(parentBeatArena, parentBeat)
@@ -2332,7 +2415,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		items = append(items, offbeatItem{
 			entOff:              entOff,
 			srcOff:              srcOff,
-			outOff:              outOff,
+			outSet:              outSets.intern(scratchIDs),
 			eventIdx:            int32(eventIdx),
 			parentBeatIdx:       parentBeatIdx,
 			fromSurpriseCast:    fromCast,
@@ -2587,8 +2670,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		gStart = gEnd
 	}
 	clusterSrcIdx := make([]int32, 0, maxClusterSrcEntries)
-	outletMark := make([]uint32, len(outNames))
-	var outletGen uint32
+	outletUnion := make([]uint64, (len(outNames)+63)/64)
 
 	// Pass 2: evaluate one anchor at a time using reusable scratch. A
 	// candidate holds only its occurrence range and counts; ID/outlet/topic
@@ -2631,8 +2713,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		}
 
 		clusterSrcIdx = clusterSrcIdx[:0]
-		outletGen++
-		outletCount := 0
+		clear(outletUnion)
 		clear(parentBeats)
 		surpriseCastCount := 0
 		rejectedPrivate := false
@@ -2643,20 +2724,14 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 				rejectedPrivate = true
 				break
 			}
-			srcEnd, outEnd := len(srcArena), len(outArena)
+			srcEnd := len(srcArena)
 			if idxPos+1 < len(items) {
-				next := &items[idxPos+1]
-				srcEnd, outEnd = int(next.srcOff), int(next.outOff)
+				srcEnd = int(items[idxPos+1].srcOff)
 			}
 			for sp := int(it.srcOff); sp < srcEnd; sp++ {
 				clusterSrcIdx = append(clusterSrcIdx, int32(sp))
 			}
-			for _, oid := range outArena[int(it.outOff):outEnd] {
-				if outletMark[oid] != outletGen {
-					outletMark[oid] = outletGen
-					outletCount++
-				}
-			}
+			outSets.unionInto(outletUnion, it.outSet)
 			if it.fromSurpriseCast {
 				surpriseCastCount++
 				if it.parentBeatIdx > 0 {
@@ -2669,6 +2744,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			continue
 		}
 
+		outletCount := countBits(outletUnion)
 		srcCount := sortedUniqueSrcCount(clusterSrcIdx, srcArena)
 		// Prevent a single capture from inflating cluster counts via multiple
 		// derived records (outcome + collision + surprise cast): require both
@@ -2762,28 +2838,28 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		evIDs := make([]string, len(group))
 		clear(coEntityCnt)
 		clusterSrcIdx = clusterSrcIdx[:0]
-		outletGen++
-		distinctOutlets := make([]string, 0, c.outletCount)
+		clear(outletUnion)
 		for pos, orderPos := range group {
 			idxPos := int(occItem[orderPos])
 			it := &items[idxPos]
 			evIDs[pos] = eventIDs[it.eventIdx]
-			entEnd, srcEnd, outEnd := len(entArena), len(srcArena), len(outArena)
+			entEnd, srcEnd := len(entArena), len(srcArena)
 			if idxPos+1 < len(items) {
 				next := &items[idxPos+1]
-				entEnd, srcEnd, outEnd = int(next.entOff), int(next.srcOff), int(next.outOff)
+				entEnd, srcEnd = int(next.entOff), int(next.srcOff)
 			}
 			for sp := int(it.srcOff); sp < srcEnd; sp++ {
 				clusterSrcIdx = append(clusterSrcIdx, int32(sp))
 			}
-			for _, oid := range outArena[int(it.outOff):outEnd] {
-				if outletMark[oid] != outletGen {
-					outletMark[oid] = outletGen
-					distinctOutlets = append(distinctOutlets, outNames[oid])
-				}
-			}
+			outSets.unionInto(outletUnion, it.outSet)
 			for _, co := range entArena[int(it.entOff):entEnd] {
 				coEntityCnt[co]++
+			}
+		}
+		distinctOutlets := make([]string, 0, c.outletCount)
+		for w, word := range outletUnion {
+			for ; word != 0; word &= word - 1 {
+				distinctOutlets = append(distinctOutlets, outNames[w*64+bits.TrailingZeros64(word)])
 			}
 		}
 		sort.Strings(distinctOutlets)
@@ -2872,10 +2948,11 @@ func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatPr
 	if wm == nil {
 		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, release, err := wm.AcquirePromotionSnapshot(ctx)
 	if err != nil {
 		return Entity{}, Event{}, err
 	}
+	defer release()
 	return PromoteEmergentBeatWithSnapshot(ctx, wm, snap, proposal, at)
 }
 
@@ -3298,10 +3375,11 @@ func RecordFrontTeachingScore(ctx context.Context, wm *Store, in FrontTeachingSc
 		return Event{}, fmt.Errorf("%w: score weight out of range", ErrInvalidInput)
 	}
 
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
+	defer release()
 	if err := isAllowedFrontTeacher(snap, scorerID, in.Direction, in.Notes, in.TopicTags); err != nil {
 		return Event{}, err
 	}
@@ -3349,11 +3427,11 @@ func RecordFrontTeachingScore(ctx context.Context, wm *Store, in FrontTeachingSc
 			},
 		},
 	}
+	prior, hadPrior := snap.Events[evID]
+	release()
 	if err := wm.RecordScore(ctx, ev); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			if existing, ok := snap.Events[evID]; ok {
-				return existing, nil
-			}
+		if errors.Is(err, ErrAlreadyExists) && hadPrior {
+			return prior, nil
 		}
 		return Event{}, err
 	}

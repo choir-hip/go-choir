@@ -401,16 +401,18 @@ func (r *rlmCallReduction) bundleWorldMachineForAct(ctx context.Context, in yaeg
 		if targetRef == "" {
 			return nil
 		}
-		snap, err := wm.SharedSnapshot(ctx)
+		snap, release, err := wm.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return err
 		}
+		defer release()
 		targetID, targetEv, found := wmResolveTargetForecast(snap, targetRef)
 		if !found {
 			return nil
 		}
 		val, notes := wmParseResolveScore(in, rec)
 		dir := wmScoreDirection(snap, authorID, targetEv.Envelope.AuthorEntityID, in.Kind == yaegikernel.IntentDisagreement)
+		release()
 		scoreEv := worldmachine.Event{
 			Envelope: worldmachine.EventEnvelope{
 				ID:               wmExternalScoreEventID(rec.RecordID),
@@ -598,10 +600,11 @@ func (r *rlmCallReduction) recoverMissingWorldMachineForAct(ctx context.Context,
 		return false, nil
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
+	defer release()
 	if _, exists := snap.Events[expectedID]; exists {
 		return false, nil
 	}
@@ -618,6 +621,7 @@ func (r *rlmCallReduction) recoverMissingWorldMachineForAct(ctx context.Context,
 			return false, nil
 		}
 	}
+	release()
 	if err := r.bundleWorldMachineForAct(ctx, in, *persisted); err != nil {
 		return false, err
 	}
@@ -971,11 +975,13 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 	if rt == nil || wm == nil || strings.TrimSpace(docID) == "" || strings.TrimSpace(authorID) == "" {
 		return nil
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	topical := wmProminenceTopicalEntities(snap, entities, committedRev)
+	release()
 	if len(topical) == 0 {
 		return nil
 	}
@@ -1077,10 +1083,15 @@ func (rt *Runtime) emitTextureRevisionCitations(
 	if rt == nil || wm == nil || revEventID == "" || authorID == "" {
 		return
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil || snap == nil {
+		release()
 		return
 	}
+	defer release()
+	// Citations are written after the last read, so they update the cached
+	// snapshot in place.
+	var cites []worldmachine.Citation
 
 	// Build a read-only URL lookup map from turn handles to enrich cited
 	// captures ONLY when already cited in committedRev (never iterate handles
@@ -1163,7 +1174,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		}
 		if isChoirURL {
 			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, firstNonEmpty(storyRef, capURL), storyPubID, docID); citedRevEvID != "" && citedRevEvID != revEventID {
-				wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+				cites = append(cites, worldmachine.Citation{
 					FromEventID:    revEventID,
 					ToEventID:      citedRevEvID,
 					Kind:           worldmachine.CiteTranscludes,
@@ -1183,7 +1194,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 				targetEvID = cand
 			}
 			if targetEvID != "" && targetEvID != revEventID {
-				wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+				cites = append(cites, worldmachine.Citation{
 					FromEventID:    revEventID,
 					ToEventID:      targetEvID,
 					Kind:           worldmachine.CiteSupports,
@@ -1196,7 +1207,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 
 	for _, storyRef := range citedStories {
 		if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, storyRef, storyRef, docID); citedRevEvID != "" && citedRevEvID != revEventID {
-			wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+			cites = append(cites, worldmachine.Citation{
 				FromEventID:    revEventID,
 				ToEventID:      citedRevEvID,
 				Kind:           worldmachine.CiteTranscludes,
@@ -1211,7 +1222,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 			predEv.Envelope.Stroke == worldmachine.StrokeForecast &&
 			!worldmachine.IsOwnerPrivateEvent(predEv) &&
 			predID != revEventID {
-			wmCiteIdempotent(ctx, wm, worldmachine.Citation{
+			cites = append(cites, worldmachine.Citation{
 				FromEventID:    revEventID,
 				ToEventID:      predID,
 				Kind:           worldmachine.CitePrediction,
@@ -1219,6 +1230,10 @@ func (rt *Runtime) emitTextureRevisionCitations(
 				AuthorEntityID: authorID,
 			})
 		}
+	}
+	release()
+	for _, c := range cites {
+		wmCiteIdempotent(ctx, wm, c)
 	}
 }
 
@@ -1535,10 +1550,12 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 	if ownerID == "" || computerID == "" {
 		return nil, nil, nil, nil
 	}
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(ctx)
 	if err != nil || snap == nil {
+		release()
 		return nil, nil, nil, nil
 	}
+	defer release()
 
 	var labelSet types.LabelSet
 
@@ -1656,10 +1673,12 @@ func (rt *Runtime) worldMachineChildLessonsPrompt(ctx context.Context, ownerID, 
 		return "", nil
 	}
 	_ = rt.registerWorldMachineChildLineage(ctx, ownerID, computerID, parentDeskID, childDeskID, time.Now().UTC())
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(ctx)
 	if err != nil || snap == nil {
+		release()
 		return "", nil
 	}
+	defer release()
 	lessons := worldmachine.WorldModelLessons(snap, childDeskID)
 	if len(lessons) == 0 {
 		return "", nil

@@ -183,10 +183,11 @@ func (rt *Runtime) BuildOptInAnonAggregateReport(ctx context.Context, ownerID, c
 	if !consent.OptedIn {
 		return nil, false, nil
 	}
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
 	if err != nil {
 		return nil, false, err
 	}
+	defer release()
 	report, err := worldmachine.AnonAggregate(snap, worldmachine.AnonAggregateParams{
 		Now:  now,
 		MinK: consent.MinK,

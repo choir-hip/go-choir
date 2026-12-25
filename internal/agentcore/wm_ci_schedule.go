@@ -242,10 +242,11 @@ func (rt *Runtime) SupersedeLaneCIForecast(ctx context.Context, ownerID, compute
 		return worldmachine.Event{}, fmt.Errorf("%w: valid run_id is required", worldmachine.ErrInvalidInput)
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return worldmachine.Event{}, err
 	}
+	defer release()
 
 	// Guard against post-outcome supersession (Law L4 / R92): once any outcome
 	// source or outcome event for runID has arrived, refusing supersession
@@ -305,6 +306,7 @@ func (rt *Runtime) SupersedeLaneCIForecast(ctx context.Context, ownerID, compute
 		summary,
 	)
 	ev.Envelope.SupersedesEventID = headID
+	release()
 	if err := wm.Call(ctx, ev); err != nil {
 		return worldmachine.Event{}, err
 	}
@@ -477,7 +479,9 @@ func (rt *Runtime) runWMCIPollTick(ctx context.Context, ownerID, computerID stri
 		return usage, 0
 	}
 
-	snap, err := wm.SharedSnapshot(ctx)
+	// Held across the loop's writes: the loop keeps reading this one view.
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
+	defer release()
 	if err != nil {
 		usage.Status = "error"
 		usage.Error = fmt.Sprintf("worldmachine snapshot: %v", err)

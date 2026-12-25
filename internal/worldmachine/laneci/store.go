@@ -238,11 +238,12 @@ func RecordCompletedRun(ctx context.Context, st *worldmachine.Store, run Workflo
 			return CompletedRunRecord{}, err
 		}
 		// Verify idempotent attachment to the exact same outcome event.
-		snap, snapErr := st.Snapshot(ctx)
+		snap, release, snapErr := st.AcquireSharedSnapshot(ctx)
 		if snapErr != nil {
 			return CompletedRunRecord{}, snapErr
 		}
 		b, ok := snap.Backings[src.ID]
+		release()
 		if !ok || b.EventID != ev.Envelope.ID {
 			return CompletedRunRecord{}, err
 		}

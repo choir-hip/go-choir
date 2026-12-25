@@ -940,13 +940,14 @@ func (rt *Runtime) BeatLocalRegion(ctx context.Context, ownerID, computerID, sub
 	if rt == nil || rt.store == nil {
 		return region, nil
 	}
-	snap, err := rt.store.WorldMachine(strings.TrimSpace(ownerID), strings.TrimSpace(computerID)).SharedSnapshot(ctx)
+	snap, release, err := rt.store.WorldMachine(strings.TrimSpace(ownerID), strings.TrimSpace(computerID)).AcquireSharedSnapshot(ctx)
 	if err != nil || snap == nil {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return region, fmt.Errorf("beat region snapshot: %w", err)
 		}
 		return region, nil
 	}
+	defer release()
 	topicEntities := map[string]bool{}
 	topicTags := map[string]bool{}
 	if ent, ok := snap.Entities[canonical]; ok {

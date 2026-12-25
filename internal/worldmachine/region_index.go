@@ -20,7 +20,7 @@ import (
 //
 // It belongs to one goroutine, like the snapshot it indexes.
 type regionIndex struct {
-	snap            *Snapshot
+	snap            snapStore
 	backingsByEvent map[string][]string
 	// events caches per-event values, keyed by snap.Events key.
 	events map[string]*indexedEvent
@@ -50,7 +50,7 @@ type indexedEvent struct {
 
 // newRegionIndex indexes snap, taking ownership of backingsByEvent (nil to
 // build it).
-func newRegionIndex(snap *Snapshot, backingsByEvent map[string][]string) *regionIndex {
+func newRegionIndex(snap snapStore, backingsByEvent map[string][]string) *regionIndex {
 	if backingsByEvent == nil {
 		backingsByEvent = buildBackingsByEvent(snap)
 	}
@@ -69,7 +69,7 @@ func (x *regionIndex) entry(key string) *indexedEvent {
 	return e
 }
 
-// geometry is effectiveEventGeometryIndexed for snap.Events[key] == ev.
+// geometry is effectiveEventGeometryIndexed for the snapshot's event key == ev.
 func (x *regionIndex) geometry(key string, ev Event) *indexedEvent {
 	e := x.entry(key)
 	if !e.geometryBuilt {
@@ -110,11 +110,11 @@ func (x *regionIndex) buildPostings() {
 	}
 	x.posted = true
 	x.byEntity, x.byTag = make(map[string][]string), make(map[string][]string)
-	for key, ev := range x.snap.Events {
+	x.snap.eachEvent(func(key string, ev Event) {
 		if isCaptureCollisionTarget(ev) {
 			x.post(key, ev, x.geometry(key, ev).entities)
 		}
-	}
+	})
 }
 
 // candidates calls visit once for every collision-target event that can share
@@ -122,9 +122,7 @@ func (x *regionIndex) buildPostings() {
 // event, so then it is every event.
 func (x *regionIndex) candidates(entities, tags []string, hasVector bool, visit func(string, Event)) {
 	if hasVector || x.fullScan {
-		for key, ev := range x.snap.Events {
-			visit(key, ev)
-		}
+		x.snap.eachEvent(visit)
 		return
 	}
 	if len(entities) == 0 && len(tags) == 0 {
@@ -138,7 +136,7 @@ func (x *regionIndex) candidates(entities, tags []string, hasVector bool, visit 
 				continue
 			}
 			seen[key] = struct{}{}
-			if ev, ok := x.snap.Events[key]; ok {
+			if ev, ok := x.snap.event(key); ok {
 				visit(key, ev)
 			}
 		}
@@ -185,7 +183,7 @@ func (x *regionIndex) reindex(key string, added []string) {
 	if !x.posted {
 		return
 	}
-	if ev, ok := x.snap.Events[key]; ok && isCaptureCollisionTarget(ev) {
+	if ev, ok := x.snap.event(key); ok && isCaptureCollisionTarget(ev) {
 		if added == nil {
 			x.post(key, ev, x.geometry(key, ev).entities)
 		} else {
@@ -195,14 +193,14 @@ func (x *regionIndex) reindex(key string, added []string) {
 }
 
 func (x *regionIndex) putEvent(key string, ev Event) {
-	x.snap.Events[key] = ev
+	x.snap.setEvent(key, ev)
 	x.reindex(key, nil)
 }
 
 func (x *regionIndex) putSource(src Source) {
-	_, existed := x.snap.Sources[src.ID]
-	x.snap.Sources[src.ID] = src
-	b, backed := x.snap.Backings[src.ID]
+	_, existed := x.snap.source(src.ID)
+	x.snap.setSource(src)
+	b, backed := x.snap.backing(src.ID)
 	if !backed {
 		return
 	}
@@ -217,9 +215,9 @@ func (x *regionIndex) putSource(src Source) {
 
 // putBacking adds the backing of a source that has none yet.
 func (x *regionIndex) putBacking(b Backing) {
-	x.snap.Backings[b.SourceID] = b
+	x.snap.setBacking(b)
 	x.backingsByEvent[b.EventID] = append(x.backingsByEvent[b.EventID], b.SourceID)
-	src, ok := x.snap.Sources[b.SourceID]
+	src, ok := x.snap.source(b.SourceID)
 	if !ok {
 		// No geometry to change yet, but the event's source IDs did.
 		delete(x.events, b.EventID)
@@ -227,7 +225,7 @@ func (x *regionIndex) putBacking(b Backing) {
 	}
 	x.attach(src, b.EventID)
 	added := []string{}
-	if ev, ok := x.snap.Events[b.EventID]; ok && ev.Envelope.BackingKind == BackingSources {
+	if ev, ok := x.snap.event(b.EventID); ok && ev.Envelope.BackingKind == BackingSources {
 		added = src.Mentions
 		if added == nil {
 			added = []string{}
@@ -247,14 +245,14 @@ func countShared(set map[string]struct{}, b []string) int {
 	return n
 }
 
-func targetSummaryText(snap *Snapshot, sourceIDs []string, target Event) string {
+func targetSummaryText(snap snapReader, sourceIDs []string, target Event) string {
 	var parts []string
 	if target.Payload != nil && target.Payload.Claim != nil && strings.TrimSpace(target.Payload.Claim.Summary) != "" {
 		parts = append(parts, target.Payload.Claim.Summary)
 	}
 	if target.Envelope.BackingKind == BackingSources && snap != nil {
 		for _, sid := range sourceIDs {
-			if s, ok := snap.Sources[sid]; ok {
+			if s, ok := snap.source(sid); ok {
 				if t := strings.TrimSpace(s.Metadata["title"]); t != "" {
 					parts = append(parts, t)
 				}

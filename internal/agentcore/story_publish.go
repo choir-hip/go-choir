@@ -373,6 +373,8 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 	seenPublisher, seenOrigin, seenLinkOnly := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var wmSnap *worldmachine.Snapshot
 	wmLoaded := false
+	releaseWM := func() {}
+	defer func() { releaseWM() }()
 	loadWMSnap := func() *worldmachine.Snapshot {
 		if wmLoaded {
 			return wmSnap
@@ -381,7 +383,8 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 		if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
 			return nil
 		}
-		snap, serr := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
+		snap, release, serr := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
+		releaseWM = release
 		if serr == nil {
 			wmSnap = snap
 		}

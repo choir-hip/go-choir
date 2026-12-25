@@ -429,6 +429,11 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 	}
 	rawNeighbors := rankNeighborhood(snap, query, filter, x.candidates,
 		func(key string, ev Event) ([]string, TimeSpan, []float64) {
+			// A full scan offers each event once, so only the neighbours
+			// kept below are worth caching.
+			if x.fullScan && x.events[key] == nil {
+				return effectiveEventGeometryIndexed(snap, ev, x.backingsByEvent)
+			}
 			g := x.geometry(key, ev)
 			return g.entities, g.span, g.vec
 		}, x.sourcesByEntity)
@@ -441,7 +446,7 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 		if _, ok := entSeen[id]; ok {
 			return
 		}
-		if ent, exists := snap.Entities[id]; exists {
+		if ent, exists := snap.entity(id); exists {
 			entSeen[id] = struct{}{}
 			region.Entities = append(region.Entities, ent)
 		}
@@ -558,8 +563,8 @@ func IngestCapture(ctx context.Context, wm *Store, in CaptureIngestInput) (Captu
 	return results[0], nil
 }
 
-// IngestCapturesBatch ingests a batch of captures taking ONE wm.Snapshot(ctx),
-// updating the working snapshot and backing index in memory across the batch,
+// IngestCapturesBatch ingests a batch of captures over ONE shared snapshot,
+// staging its records and backing index in memory across the batch,
 // and committing all new records in a single atomic PutBatchConditional batch
 // (falling back per-item only on concurrent ErrConflict) so poll bursts avoid
 // both O(B) full snapshot loads and O(B) SQLite write transactions.
@@ -573,11 +578,14 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 	if len(inputs) == 0 {
 		return nil, nil
 	}
-	preSnap, err := wm.Snapshot(ctx)
+	// Stage over the shared snapshot: the batch reads its own records without
+	// copying the scope.
+	base, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	index := newRegionIndex(preSnap, nil)
+	defer release()
+	index := newRegionIndex(newStagingSnapshot(base), nil)
 	// One capture reads the neighbourhood once: scanning is cheaper than
 	// building postings it would use once.
 	index.fullScan = len(inputs) == 1
@@ -603,16 +611,20 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 		}
 	}
 
+	// Everything read is now copied into the results and the batch; letting go
+	// first lets the commit update the cached maps in place.
+	release()
 	if batch.len() > 0 {
 		if err := batch.commit(ctx, wm); err != nil {
 			if errors.Is(err, ErrConflict) {
 				// Concurrent writer raced between Snapshot and commitConditional;
 				// fall back to idempotent per-capture writes on a fresh snapshot.
-				freshSnap, snapErr := wm.Snapshot(ctx)
+				freshBase, freshRelease, snapErr := wm.AcquireSharedSnapshot(ctx)
 				if snapErr != nil {
 					return results, errors.Join(append(errs, snapErr)...)
 				}
-				fresh := newRegionIndex(freshSnap, nil)
+				defer freshRelease()
+				fresh := newRegionIndex(newStagingSnapshot(freshBase), nil)
 				for _, idx := range validInputs {
 					res, itemErr := ingestCaptureSequentialFallback(ctx, wm, fresh, inputs[idx])
 					if itemErr != nil {
@@ -659,7 +671,7 @@ func (b *captureCommitBatch) addObject(obj objectgraph.Object, edges []objectgra
 	}
 }
 
-func (b *captureCommitBatch) addEntity(wm *Store, snap *Snapshot, ent Entity) error {
+func (b *captureCommitBatch) addEntity(wm *Store, snap snapStore, ent Entity) error {
 	ent.ID = strings.TrimSpace(ent.ID)
 	ent.ParentEntityID = strings.TrimSpace(ent.ParentEntityID)
 	if ent.ID == "" {
@@ -669,7 +681,7 @@ func (b *captureCommitBatch) addEntity(wm *Store, snap *Snapshot, ent Entity) er
 		return fmt.Errorf("%w: entity %s parent %s creates a lineage cycle", ErrInvalidInput, ent.ID, ent.ParentEntityID)
 	}
 	if snap != nil {
-		if _, exists := snap.Entities[ent.ID]; exists {
+		if _, exists := snap.entity(ent.ID); exists {
 			return nil
 		}
 	}
@@ -687,7 +699,7 @@ func (b *captureCommitBatch) addEntity(wm *Store, snap *Snapshot, ent Entity) er
 	}
 	b.addObject(obj, nil)
 	if snap != nil {
-		snap.Entities[ent.ID] = ent
+		snap.setEntity(ent)
 	}
 	return nil
 }
@@ -842,9 +854,9 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 
 	// Fast-path idempotent replay when source, read commitment, and self-score
 	// are already committed for this captureID.
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
-		existingRead, hasRead := preSnap.Events[readEvID]
-		existingScore, hasScore := preSnap.Events[selfScoreEvID]
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
+		existingRead, hasRead := preSnap.event(readEvID)
+		existingScore, hasScore := preSnap.event(selfScoreEvID)
 		if hasRead && hasScore {
 			res := CaptureIngestResult{
 				Source:         existingSrc,
@@ -853,11 +865,11 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 				OwnerPrivate:   IsOwnerPrivateSource(existingSrc),
 				Replayed:       true,
 			}
-			if b, ok := preSnap.Backings[sourceID]; ok {
+			if b, ok := preSnap.backing(sourceID); ok {
 				res.AttachedEvent = b.EventID
 				res.OpenedOutcome = b.EventID == CaptureOutcomeEventID(captureID)
 			}
-			res.Collisions = CaptureCollisionsForSource(preSnap, captureID, true)
+			res.Collisions = captureCollisionsForSource(preSnap, captureID, true)
 			res.LocalRegion = index.localRegion(NeighborhoodQuery{
 				Entities:       existingSrc.Mentions,
 				TopicTags:      in.TopicTags,
@@ -872,7 +884,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 	}
 
 	arrivedAt := in.ArrivedAt.UTC()
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
 		arrivedAt = existingSrc.ArrivedAt.UTC()
 	} else if arrivedAt.IsZero() {
 		arrivedAt = time.Now().UTC()
@@ -1009,7 +1021,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 		Metadata:        meta,
 	}
 
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
 		src = existingSrc
 	} else {
 		if err := batch.addSource(wm, src); err != nil {
@@ -1029,7 +1041,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 	attachedEventID := ""
 	openedOutcome := false
 	var openedOutcomeEv Event
-	if existingBacking, alreadyAttached := preSnap.Backings[sourceID]; alreadyAttached {
+	if existingBacking, alreadyAttached := preSnap.backing(sourceID); alreadyAttached {
 		attachedEventID = existingBacking.EventID
 		openedOutcome = attachedEventID == CaptureOutcomeEventID(captureID)
 	} else {
@@ -1051,7 +1063,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 					Vector:           src.Vector,
 				},
 			}
-			if _, exists := preSnap.Events[attachedEventID]; !exists {
+			if _, exists := preSnap.event(attachedEventID); !exists {
 				var err error
 				openedOutcomeEv, err = batch.addEvent(wm, openedOutcomeEv)
 				if err != nil {
@@ -1114,7 +1126,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 				},
 			},
 		}
-		if _, exists := preSnap.Events[colID]; !exists {
+		if _, exists := preSnap.event(colID); !exists {
 			var err error
 			colEv, err = batch.addEventWithCitation(wm, colEv, Citation{
 				FromEventID:    colID,
@@ -1164,7 +1176,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 			},
 		},
 	}
-	if existingRead, exists := preSnap.Events[readEvID]; exists {
+	if existingRead, exists := preSnap.event(readEvID); exists {
 		readEv = existingRead
 	} else {
 		var err error
@@ -1204,7 +1216,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 			},
 		},
 	}
-	if existingScore, exists := preSnap.Events[selfScoreEvID]; exists {
+	if existingScore, exists := preSnap.event(selfScoreEvID); exists {
 		selfScoreEv = existingScore
 	} else {
 		var err error
@@ -1226,7 +1238,7 @@ func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch
 	if openedOutcome {
 		index.putEvent(attachedEventID, openedOutcomeEv)
 	}
-	if _, hadBacking := preSnap.Backings[sourceID]; !hadBacking {
+	if _, hadBacking := preSnap.backing(sourceID); !hadBacking {
 		index.putBacking(Backing{
 			SourceID:   sourceID,
 			EventID:    attachedEventID,
@@ -1268,9 +1280,9 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 	readEvID := CaptureReadEventID(captureID)
 	selfScoreEvID := CaptureSelfScoreEventID(captureID)
 
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
-		existingRead, hasRead := preSnap.Events[readEvID]
-		existingScore, hasScore := preSnap.Events[selfScoreEvID]
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
+		existingRead, hasRead := preSnap.event(readEvID)
+		existingScore, hasScore := preSnap.event(selfScoreEvID)
 		if hasRead && hasScore {
 			res := CaptureIngestResult{
 				Source:         existingSrc,
@@ -1279,11 +1291,11 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 				OwnerPrivate:   IsOwnerPrivateSource(existingSrc),
 				Replayed:       true,
 			}
-			if b, ok := preSnap.Backings[sourceID]; ok {
+			if b, ok := preSnap.backing(sourceID); ok {
 				res.AttachedEvent = b.EventID
 				res.OpenedOutcome = b.EventID == CaptureOutcomeEventID(captureID)
 			}
-			res.Collisions = CaptureCollisionsForSource(preSnap, captureID, true)
+			res.Collisions = captureCollisionsForSource(preSnap, captureID, true)
 			res.LocalRegion = index.localRegion(NeighborhoodQuery{
 				Entities:       existingSrc.Mentions,
 				TopicTags:      in.TopicTags,
@@ -1298,7 +1310,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 	}
 
 	arrivedAt := in.ArrivedAt.UTC()
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
 		arrivedAt = existingSrc.ArrivedAt.UTC()
 	} else if arrivedAt.IsZero() {
 		arrivedAt = time.Now().UTC()
@@ -1415,7 +1427,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 		ID: sourceID, ArrivedAt: arrivedAt, BodyRef: captureSourceBodyRef(in, captureID),
 		OriginPublisher: originPub, SourceDeskID: sourceDeskID, Mentions: mentions, Vector: in.Vector, Metadata: meta,
 	}
-	if existingSrc, hasSrc := preSnap.Sources[sourceID]; hasSrc {
+	if existingSrc, hasSrc := preSnap.source(sourceID); hasSrc {
 		src = existingSrc
 	} else if err := wm.Arrive(ctx, src); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return CaptureIngestResult{}, err
@@ -1429,7 +1441,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 	attachedEventID := ""
 	openedOutcome := false
 	var openedOutcomeEv Event
-	if existingBacking, alreadyAttached := preSnap.Backings[sourceID]; alreadyAttached {
+	if existingBacking, alreadyAttached := preSnap.backing(sourceID); alreadyAttached {
 		attachedEventID = existingBacking.EventID
 		openedOutcome = attachedEventID == CaptureOutcomeEventID(captureID)
 	} else {
@@ -1550,7 +1562,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 	if openedOutcome {
 		index.putEvent(attachedEventID, openedOutcomeEv)
 	}
-	if _, hadBacking := preSnap.Backings[sourceID]; !hadBacking {
+	if _, hadBacking := preSnap.backing(sourceID); !hadBacking {
 		index.putBacking(Backing{SourceID: sourceID, EventID: attachedEventID, AttachedAt: arrivedAt, AttachedBy: CaptureDeskEntityID})
 	}
 	for _, colEv := range collisions {
@@ -1565,9 +1577,9 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regi
 	}, nil
 }
 
-func ensureCaptureEntityCached(ctx context.Context, wm *Store, snap *Snapshot, ent Entity) error {
+func ensureCaptureEntityCached(ctx context.Context, wm *Store, snap snapStore, ent Entity) error {
 	if snap != nil {
-		if _, exists := snap.Entities[ent.ID]; exists {
+		if _, exists := snap.entity(ent.ID); exists {
 			return nil
 		}
 	}
@@ -1575,7 +1587,7 @@ func ensureCaptureEntityCached(ctx context.Context, wm *Store, snap *Snapshot, e
 		return err
 	}
 	if snap != nil {
-		snap.Entities[ent.ID] = ent
+		snap.setEntity(ent)
 	}
 	return nil
 }
@@ -1588,9 +1600,9 @@ func ensureCaptureEntity(ctx context.Context, wm *Store, ent Entity) error {
 	return err
 }
 
-func pickOutcomeEventToAttach(snap *Snapshot, in CaptureIngestInput, src Source, region CaptureLocalRegion, ownerPrivate bool) string {
+func pickOutcomeEventToAttach(snap snapReader, in CaptureIngestInput, src Source, region CaptureLocalRegion, ownerPrivate bool) string {
 	if explicit := strings.TrimSpace(in.AttachOutcomeEventID); explicit != "" {
-		if ev, ok := snap.Events[explicit]; ok &&
+		if ev, ok := snap.event(explicit); ok &&
 			ev.Envelope.BackingKind == BackingSources &&
 			IsOwnerPrivateEvent(ev) == ownerPrivate {
 			return explicit
@@ -1720,12 +1732,12 @@ func formatCollisionSummary(rel CollisionRelation, src Source, target Event, sha
 	return clipCaptureText(b.String(), maxCaptureSummaryBytes)
 }
 
-func isRepeatOfTarget(snap *Snapshot, sourceIDs []string, in CaptureIngestInput, src Source, target Event, tokOverlap, vecSim float64, newEntityCount int) bool {
+func isRepeatOfTarget(snap snapReader, sourceIDs []string, in CaptureIngestInput, src Source, target Event, tokOverlap, vecSim float64, newEntityCount int) bool {
 	docHash := strings.TrimSpace(in.DocHash)
 	rawURL := strings.TrimSpace(in.URL)
 	if target.Envelope.BackingKind == BackingSources && snap != nil {
 		for _, sid := range sourceIDs {
-			existing, ok := snap.Sources[sid]
+			existing, ok := snap.source(sid)
 			if !ok {
 				continue
 			}
@@ -1746,14 +1758,14 @@ func isRepeatOfTarget(snap *Snapshot, sourceIDs []string, in CaptureIngestInput,
 	return false
 }
 
-func hasDistinctPublisherOnOutcome(snap *Snapshot, sourceIDs []string, newPub string) bool {
+func hasDistinctPublisherOnOutcome(snap snapReader, sourceIDs []string, newPub string) bool {
 	newPub = strings.ToLower(strings.TrimSpace(newPub))
 	if snap == nil || newPub == "" {
 		return false
 	}
 	hasAny := false
 	for _, sid := range sourceIDs {
-		existing, ok := snap.Sources[sid]
+		existing, ok := snap.source(sid)
 		if !ok {
 			continue
 		}
@@ -1988,15 +2000,16 @@ func RecordTextureCaptureScore(ctx context.Context, wm *Store, in TextureCapture
 	if wm == nil {
 		return Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
-	return recordTextureCaptureScoreWithSnapshot(ctx, wm, snap, in)
+	defer release()
+	return recordTextureCaptureScoreWithSnapshot(ctx, wm, snap, release, nil, in)
 }
 
 // RecordTextureCaptureScoresBatch records a batch of external
-// ScoreTextureVsCapture scores using ONE wm.Snapshot(ctx) and ONE atomic
+// ScoreTextureVsCapture scores over ONE shared snapshot and ONE atomic
 // PutBatchConditional transaction (falling back per-item only on concurrent
 // ErrConflict).
 func RecordTextureCaptureScoresBatch(ctx context.Context, wm *Store, inputs []TextureCaptureScoreInput) ([]Event, error) {
@@ -2009,10 +2022,12 @@ func RecordTextureCaptureScoresBatch(ctx context.Context, wm *Store, inputs []Te
 	if len(inputs) == 0 {
 		return nil, nil
 	}
-	snap, err := wm.Snapshot(ctx)
+	base, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
+	snap := newStagingSnapshot(base)
 	batch := newCaptureCommitBatch()
 	events := make([]Event, 0, len(inputs))
 	var stagedInputs []TextureCaptureScoreInput
@@ -2032,16 +2047,21 @@ func RecordTextureCaptureScoresBatch(ctx context.Context, wm *Store, inputs []Te
 			stagedInputs = append(stagedInputs, in)
 		}
 	}
+	release()
 	if batch.len() > 0 {
 		if err := batch.commit(ctx, wm); err != nil {
 			if errors.Is(err, ErrConflict) {
-				freshSnap, snapErr := wm.Snapshot(ctx)
+				// One reload serves every item: if it fails, nothing more is
+				// written. The overlay holds what the items before wrote.
+				fresh, releaseFresh, snapErr := wm.AcquireSharedSnapshot(ctx)
 				if snapErr != nil {
 					return events, errors.Join(append(errs, snapErr)...)
 				}
+				defer releaseFresh()
+				over := newStagingSnapshot(fresh)
 				events = events[:0]
 				for _, in := range stagedInputs {
-					ev, itemErr := recordTextureCaptureScoreWithSnapshot(ctx, wm, freshSnap, in)
+					ev, itemErr := recordTextureCaptureScoreWithSnapshot(ctx, wm, over, noRelease, over, in)
 					if itemErr != nil {
 						errs = append(errs, itemErr)
 						continue
@@ -2056,7 +2076,7 @@ func RecordTextureCaptureScoresBatch(ctx context.Context, wm *Store, inputs []Te
 	return events, errors.Join(errs...)
 }
 
-func stageTextureCaptureScore(wm *Store, snap *Snapshot, batch *captureCommitBatch, in TextureCaptureScoreInput) (Event, bool, error) {
+func stageTextureCaptureScore(wm *Store, snap snapStore, batch *captureCommitBatch, in TextureCaptureScoreInput) (Event, bool, error) {
 	scorerID := strings.TrimSpace(in.ScorerDeskID)
 	captureID := strings.TrimSpace(in.CaptureID)
 	if scorerID == "" || captureID == "" {
@@ -2070,12 +2090,12 @@ func stageTextureCaptureScore(wm *Store, snap *Snapshot, batch *captureCommitBat
 	}
 
 	readEvID := CaptureReadEventID(captureID)
-	readEv, ok := snap.Events[readEvID]
+	readEv, ok := snap.event(readEvID)
 	if !ok {
 		return Event{}, false, fmt.Errorf("%w: capture compression event %s", ErrNotFound, readEvID)
 	}
 
-	src, hasSrc := snap.Sources[CaptureSourceID(captureID)]
+	src, hasSrc := snap.source(CaptureSourceID(captureID))
 	ownerPrivate := in.OwnerPrivate || IsOwnerPrivateEvent(readEv) || (hasSrc && IsOwnerPrivateSource(src))
 
 	var scoreVal float64
@@ -2124,7 +2144,7 @@ func stageTextureCaptureScore(wm *Store, snap *Snapshot, batch *captureCommitBat
 	}
 
 	scoreEvID := TextureCaptureScoreEventID(scorerID, captureID, auditKey)
-	if existing, exists := snap.Events[scoreEvID]; exists {
+	if existing, exists := snap.event(scoreEvID); exists {
 		return existing, false, nil
 	}
 
@@ -2177,7 +2197,7 @@ func stageTextureCaptureScore(wm *Store, snap *Snapshot, batch *captureCommitBat
 	if err != nil {
 		return Event{}, false, err
 	}
-	snap.Events[scoreEvID] = prepared
+	snap.setEvent(scoreEvID, prepared)
 	return prepared, true, nil
 }
 
@@ -2186,7 +2206,10 @@ func stageTextureCaptureScore(wm *Store, snap *Snapshot, batch *captureCommitBat
 // and no explicit caller-supplied score was provided.
 var ErrOwnerPrivateRedacted = errors.New("worldmachine: owner-private capture compression is redacted; explicit score required")
 
-func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap *Snapshot, in TextureCaptureScoreInput) (Event, error) {
+// release lets go of snap once everything needed from it has been read, so the
+// writes below update the cached maps in place. What it writes is also staged
+// into over, when the caller has one.
+func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap snapReader, release func(), over *stagingSnapshot, in TextureCaptureScoreInput) (Event, error) {
 	scorerID := strings.TrimSpace(in.ScorerDeskID)
 	captureID := strings.TrimSpace(in.CaptureID)
 	if scorerID == "" || captureID == "" {
@@ -2201,12 +2224,12 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 	}
 
 	readEvID := CaptureReadEventID(captureID)
-	readEv, ok := snap.Events[readEvID]
+	readEv, ok := snap.event(readEvID)
 	if !ok {
 		return Event{}, fmt.Errorf("%w: capture compression event %s", ErrNotFound, readEvID)
 	}
 
-	src, hasSrc := snap.Sources[CaptureSourceID(captureID)]
+	src, hasSrc := snap.source(CaptureSourceID(captureID))
 	// Compute ownerPrivate BEFORE scoring and BEFORE formatting notes so a
 	// redacted placeholder summary is NEVER graded against raw text and notes
 	// can never leak private context even if caller left in.OwnerPrivate false.
@@ -2258,17 +2281,20 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 	}
 
 	scoreEvID := TextureCaptureScoreEventID(scorerID, captureID, auditKey)
-	if existing, exists := snap.Events[scoreEvID]; exists {
+	if existing, exists := snap.event(scoreEvID); exists {
 		return existing, nil
 	}
 
-	if err := ensureCaptureEntityCached(ctx, wm, snap, Entity{
-		ID:        scorerID,
-		Kind:      EntityDesk,
-		Label:     scorerID,
-		CreatedAt: scoredAt,
-	}); err != nil {
-		return Event{}, err
+	_, scorerExists := snap.entity(scorerID)
+	release()
+	if !scorerExists {
+		scorer := Entity{ID: scorerID, Kind: EntityDesk, Label: scorerID, CreatedAt: scoredAt}
+		if err := ensureCaptureEntity(ctx, wm, scorer); err != nil {
+			return Event{}, err
+		}
+		if over != nil {
+			over.setEntity(scorer)
+		}
 	}
 
 	tags := []string{"capture:raw_audit"}
@@ -2301,10 +2327,13 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 			},
 		},
 	}
-	if err := wm.RecordScore(ctx, scoreEv); err != nil && !errors.Is(err, ErrAlreadyExists) {
+	err := wm.RecordScore(ctx, scoreEv)
+	if err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return Event{}, err
 	}
-	snap.Events[scoreEvID] = scoreEv
+	if err == nil && over != nil {
+		over.setEvent(scoreEvID, scoreEv)
+	}
 	return scoreEv, nil
 }
 
@@ -2479,23 +2508,22 @@ func RecommendedRawReadShare(summary CaptureCompressionTrustSummary) float64 {
 // captureID sorted deterministically by event ID. Owner-private collision
 // events are excluded unless includeOwnerPrivate is true.
 func CaptureCollisionsForSource(snap *Snapshot, captureID string, includeOwnerPrivate bool) []Event {
-	if snap == nil {
-		return nil
-	}
+	return captureCollisionsForSource(snap, captureID, includeOwnerPrivate)
+}
+
+func captureCollisionsForSource(snap snapReader, captureID string, includeOwnerPrivate bool) []Event {
 	sourceID := CaptureSourceID(captureID)
 	var out []Event
-	for _, ev := range snap.Events {
-		if ev.Payload == nil || ev.Payload.Collision == nil {
-			continue
-		}
-		if ev.Payload.Collision.CaptureSourceID != sourceID {
-			continue
+	snap.eachEvent(func(_ string, ev Event) {
+		if ev.Payload == nil || ev.Payload.Collision == nil ||
+			ev.Payload.Collision.CaptureSourceID != sourceID {
+			return
 		}
 		if !includeOwnerPrivate && IsOwnerPrivateEvent(ev) {
-			continue
+			return
 		}
 		out = append(out, ev)
-	}
+	})
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Envelope.ID < out[j].Envelope.ID
 	})

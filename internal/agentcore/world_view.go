@@ -192,10 +192,11 @@ func worldViewEgress(rt *Runtime, ctx context.Context, deskRole string, exec too
 		return nil, errors.New("choir.WorldView: owner and computer scope are required")
 	}
 
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("choir.WorldView: load snapshot: %w", err)
 	}
+	defer release()
 
 	resp := buildWorldViewSummary(snap, computerID, req, time.Now().UTC())
 	return marshalBoundedWorldView(resp)

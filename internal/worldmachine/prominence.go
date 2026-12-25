@@ -175,13 +175,16 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 		grace = ProminenceDefaultGraceBuffer
 	}
 
-	var snap *Snapshot
+	// The forecasts a new one may supersede are read out before any write, so
+	// nothing holds the snapshot while this call commits.
+	var active []Event
 	if in.SupersedePrevious {
-		var err error
-		snap, err = wm.SharedSnapshot(ctx)
+		snap, release, err := wm.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
+		active = activeProminenceForecasts(snap, docID, authorID, now)
+		release()
 	}
 
 	out := make([]Event, 0, len(in.Items))
@@ -238,8 +241,8 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 		}
 
 		var supID string
-		if in.SupersedePrevious && stroke == StrokeForecast && snap != nil && !HasOwnerPrivateLabel(provLabels) && !HasOwnerPrivateLabel(tags) {
-			supID = findLatestActiveProminenceForecast(snap, docID, authorID, item.HorizonHours, evID, now)
+		if in.SupersedePrevious && stroke == StrokeForecast && !HasOwnerPrivateLabel(provLabels) && !HasOwnerPrivateLabel(tags) {
+			supID = latestProminenceForecast(active, item.HorizonHours, evID)
 		}
 
 		var rangeMinCopy, rangeMaxCopy *float64
@@ -293,13 +296,13 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 	return out, nil
 }
 
-func findLatestActiveProminenceForecast(snap *Snapshot, docID, authorID string, horizonHours int, excludeID string, at time.Time) string {
+// activeProminenceForecasts lists docID's unsettled, unsuperseded, non-private
+// prominence forecasts by authorID created at or before at.
+func activeProminenceForecasts(snap *Snapshot, docID, authorID string, at time.Time) []Event {
 	docTag := prominenceDocTagPrefix + docID
-	hTag := fmt.Sprintf("%s%dh", prominenceHorizonTagPrefix, horizonHours)
-	var bestID string
-	var bestAt time.Time
+	var out []Event
 	for id, ev := range snap.Events {
-		if id == excludeID || ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != authorID {
+		if ev.Envelope.Stroke != StrokeForecast || ev.Envelope.AuthorEntityID != authorID {
 			continue
 		}
 		if !IsProminenceEvent(ev) || IsOwnerPrivateEvent(ev) {
@@ -311,13 +314,23 @@ func findLatestActiveProminenceForecast(snap *Snapshot, docID, authorID string, 
 		if supersederOf(snap, id) != "" {
 			continue
 		}
-		if ev.Envelope.CreatedAt.After(at) {
+		if ev.Envelope.CreatedAt.After(at) || !eventHasTag(ev, docTag) {
 			continue
 		}
-		if !eventHasTag(ev, docTag) {
-			continue
-		}
-		if !eventHasTag(ev, hTag) && prominenceHorizonHours(ev) != horizonHours {
+		out = append(out, ev)
+	}
+	return out
+}
+
+// latestProminenceForecast picks from active the newest forecast of
+// horizonHours other than excludeID, or "".
+func latestProminenceForecast(active []Event, horizonHours int, excludeID string) string {
+	hTag := fmt.Sprintf("%s%dh", prominenceHorizonTagPrefix, horizonHours)
+	var bestID string
+	var bestAt time.Time
+	for _, ev := range active {
+		id := ev.Envelope.ID
+		if id == excludeID || (!eventHasTag(ev, hTag) && prominenceHorizonHours(ev) != horizonHours) {
 			continue
 		}
 		if bestID == "" || ev.Envelope.CreatedAt.After(bestAt) || (ev.Envelope.CreatedAt.Equal(bestAt) && id > bestID) {
@@ -942,10 +955,11 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 	} else {
 		now = now.UTC()
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return res, err
 	}
+	defer release()
 
 	evIDs := make([]string, 0, len(snap.Events))
 	for id := range snap.Events {
@@ -953,6 +967,7 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 	}
 	sort.Strings(evIDs)
 
+	var due []string
 	for _, id := range evIDs {
 		ev := snap.Events[id]
 		if ev.Envelope.Stroke != StrokeForecast && ev.Envelope.Stroke != StrokeLesson {
@@ -977,6 +992,12 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 		if !now.After(horizon.Add(ev.EffectiveGrace())) {
 			continue
 		}
+		due = append(due, id)
+	}
+
+	// Let go before settling so each settlement updates the cache in place.
+	release()
+	for _, id := range due {
 		res.Evaluated++
 		st, err := wm.SettleAtHorizon(ctx, id, now)
 		if err != nil {

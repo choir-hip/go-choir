@@ -808,10 +808,11 @@ func RecordBeatLifecycle(ctx context.Context, wm *Store, in BeatLifecycleInput) 
 	if bucket == "" {
 		return Event{}, fmt.Errorf("%w: lifecycle window bucket is required", ErrInvalidInput)
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
+	defer release()
 	ent, ok := snap.Entities[beatID]
 	if !ok {
 		return Event{}, fmt.Errorf("%w: beat %s is not registered", ErrInvalidInput, beatID)
@@ -852,6 +853,7 @@ func RecordBeatLifecycle(ctx context.Context, wm *Store, in BeatLifecycleInput) 
 			},
 		},
 	}
+	release()
 	if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return Event{}, err
 	}
@@ -936,10 +938,11 @@ func RecordBeatValueForecast(ctx context.Context, wm *Store, in BeatValueForecas
 	if bucket == "" {
 		return Event{}, fmt.Errorf("%w: value forecast window bucket is required", ErrInvalidInput)
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
+	defer release()
 	if _, ok := snap.Entities[beatID]; !ok {
 		return Event{}, fmt.Errorf("%w: beat %s is not registered", ErrInvalidInput, beatID)
 	}
@@ -986,6 +989,7 @@ func RecordBeatValueForecast(ctx context.Context, wm *Store, in BeatValueForecas
 			},
 		},
 	}
+	release()
 	if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return Event{}, err
 	}
@@ -1144,10 +1148,11 @@ func RecordBeatSeed(ctx context.Context, wm *Store, beatID string, at time.Time)
 		return fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
 	}
 	beatID = canonicalNewsroomDeskID(beatID)
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	idx := buildNewsroomIndex(snap)
 	if _, ok := snap.Entities[beatID]; !ok || !IsNewsroomBeat(beatID) {
 		return fmt.Errorf("%w: beat %s is not registered", ErrInvalidInput, beatID)
@@ -1158,6 +1163,7 @@ func RecordBeatSeed(ctx context.Context, wm *Store, beatID string, at time.Time)
 	if idx.beatLifecycleFor(beatID) != BeatLifecycleSeed {
 		return nil
 	}
+	release()
 	if _, err := RecordBeatLifecycle(ctx, wm, BeatLifecycleInput{BeatID: beatID, State: BeatLifecycleSeed, WindowBucket: beatSeedBucket, At: at}); err != nil {
 		return err
 	}
@@ -1823,10 +1829,11 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 	} else {
 		now = now.UTC()
 	}
-	snap, err := wm.SharedSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return res, err
 	}
+	defer release()
 	if _, ok := snap.Entities[NewsroomFrontEntityID]; !ok {
 		return res, nil
 	}

@@ -35,23 +35,29 @@ func OutcomeEventView(snap *Snapshot, eventID string) OutcomeView {
 	return outcomeEventViewFromSourceIDs(snap, eventID, srcIDs)
 }
 
-func buildBackingsByEvent(snap *Snapshot) map[string][]string {
-	if snap == nil || len(snap.Backings) == 0 {
+func buildBackingsByEvent(snap snapReader) map[string][]string {
+	if snap == nil || snap.backingCount() == 0 {
 		return nil
 	}
 	byEvent := make(map[string][]string)
-	for srcID, b := range snap.Backings {
+	snap.eachBacking(func(srcID string, b Backing) {
 		byEvent[b.EventID] = append(byEvent[b.EventID], srcID)
-	}
+	})
 	return byEvent
 }
 
-func outcomeEventViewIndexed(snap *Snapshot, eventID string, backingsByEvent map[string][]string) OutcomeView {
+func outcomeEventViewIndexed(snap snapReader, eventID string, backingsByEvent map[string][]string) OutcomeView {
 	if snap == nil {
 		return OutcomeView{EventID: eventID}
 	}
 	if backingsByEvent == nil {
-		return OutcomeEventView(snap, eventID)
+		var ids []string
+		snap.eachBacking(func(srcID string, b Backing) {
+			if b.EventID == eventID {
+				ids = append(ids, srcID)
+			}
+		})
+		return outcomeEventViewFromSourceIDs(snap, eventID, ids)
 	}
 	rawIDs := backingsByEvent[eventID]
 	if len(rawIDs) == 0 {
@@ -62,7 +68,7 @@ func outcomeEventViewIndexed(snap *Snapshot, eventID string, backingsByEvent map
 	return outcomeEventViewFromSourceIDs(snap, eventID, srcIDs)
 }
 
-func outcomeEventViewFromSourceIDs(snap *Snapshot, eventID string, srcIDs []string) OutcomeView {
+func outcomeEventViewFromSourceIDs(snap snapReader, eventID string, srcIDs []string) OutcomeView {
 	out := OutcomeView{EventID: eventID}
 	sort.Strings(srcIDs)
 	out.SourceIDs = srcIDs
@@ -71,7 +77,7 @@ func outcomeEventViewFromSourceIDs(snap *Snapshot, eventID string, srcIDs []stri
 	var vecSum []float64
 	vecCount := 0
 	for _, srcID := range srcIDs {
-		src, ok := snap.Sources[srcID]
+		src, ok := snap.source(srcID)
 		if !ok {
 			continue
 		}
@@ -126,7 +132,7 @@ type ForecastCheck struct {
 	SupersededBy    string             `json:"superseded_by,omitempty"`
 }
 
-func isSelfOrAncestor(snap *Snapshot, actorID, targetDeskID string) bool {
+func isSelfOrAncestor(snap snapReader, actorID, targetDeskID string) bool {
 	actorID = strings.TrimSpace(actorID)
 	targetDeskID = strings.TrimSpace(targetDeskID)
 	if actorID == "" || targetDeskID == "" {
@@ -141,7 +147,7 @@ func isSelfOrAncestor(snap *Snapshot, actorID, targetDeskID string) bool {
 	visited := map[string]bool{targetDeskID: true}
 	cur := targetDeskID
 	for {
-		ent, ok := snap.Entities[cur]
+		ent, ok := snap.entity(cur)
 		if !ok {
 			return false
 		}
@@ -157,13 +163,13 @@ func isSelfOrAncestor(snap *Snapshot, actorID, targetDeskID string) bool {
 	}
 }
 
-func supersederOf(snap *Snapshot, forecastID string) string {
-	target, ok := snap.Events[forecastID]
+func supersederOf(snap snapReader, forecastID string) string {
+	target, ok := snap.event(forecastID)
 	if !ok || target.Envelope.Stroke != StrokeForecast {
 		return ""
 	}
-	if supID, ok := snap.Supersessions[forecastID]; ok && supID != "" {
-		if ev, exists := snap.Events[supID]; exists &&
+	if supID, ok := snap.supersession(forecastID); ok && supID != "" {
+		if ev, exists := snap.event(supID); exists &&
 			ev.Envelope.Stroke == StrokeForecast &&
 			ev.Envelope.AuthorEntityID == target.Envelope.AuthorEntityID &&
 			ev.Envelope.SupersedesEventID == forecastID {
@@ -248,18 +254,27 @@ type entitySources struct {
 // goroutine, because a check may order a list in place.
 type sourceIndex map[string]*entitySources
 
-func buildSourcesByEntity(snap *Snapshot) sourceIndex {
-	if snap == nil || len(snap.Backings) == 0 {
+func buildSourcesByEntity(snap snapReader) sourceIndex {
+	return buildSourcesByEntityFor(snap, nil)
+}
+
+// buildSourcesByEntityFor is buildSourcesByEntity restricted to the entities in
+// only (nil for all): a forecast check reads just its joined entities.
+func buildSourcesByEntityFor(snap snapReader, only map[string]bool) sourceIndex {
+	if snap == nil || snap.backingCount() == 0 {
 		return nil
 	}
 	byEnt := make(sourceIndex)
-	for srcID, b := range snap.Backings {
-		src, ok := snap.Sources[srcID]
+	snap.eachBacking(func(srcID string, b Backing) {
+		src, ok := snap.source(srcID)
 		if !ok {
-			continue
+			return
 		}
 		item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID}
 		for _, ent := range src.Mentions {
+			if only != nil && !only[ent] {
+				continue
+			}
 			list := byEnt[ent]
 			if list == nil {
 				list = &entitySources{}
@@ -267,7 +282,7 @@ func buildSourcesByEntity(snap *Snapshot) sourceIndex {
 			}
 			list.items = append(list.items, item)
 		}
-	}
+	})
 	return byEnt
 }
 
@@ -310,7 +325,7 @@ func (idx sourceIndex) firstWitness(fc Event, ent string) (attachedSource, bool)
 	return first, true
 }
 
-func checkForecastIndexed(snap *Snapshot, fc Event, sources sourceIndex) ForecastCheck {
+func checkForecastIndexed(snap snapReader, fc Event, sources sourceIndex) ForecastCheck {
 	forecastID := fc.Envelope.ID
 	chk := ForecastCheck{ForecastID: forecastID}
 	if supBy := supersederOf(snap, forecastID); supBy != "" {
@@ -332,7 +347,7 @@ func checkForecastIndexed(snap *Snapshot, fc Event, sources sourceIndex) Forecas
 		chk.WitnessEventID = witness.eventID
 	}
 
-	if st, settled := snap.Settlements[forecastID]; settled {
+	if st, settled := snap.settlement(forecastID); settled {
 		stCopy := st
 		chk.Settled = true
 		chk.Settlement = &stCopy
@@ -491,23 +506,18 @@ func effectiveEventGeometry(snap *Snapshot, ev Event) (entities []string, span T
 	return effectiveEventGeometryIndexed(snap, ev, nil)
 }
 
-func effectiveEventGeometryIndexed(snap *Snapshot, ev Event, backingsByEvent map[string][]string) (entities []string, span TimeSpan, vec []float64) {
-	entSet := make(map[string]struct{}, len(ev.Envelope.JoinedEntities))
-	for _, e := range ev.Envelope.JoinedEntities {
-		entSet[e] = struct{}{}
-	}
+func effectiveEventGeometryIndexed(snap snapReader, ev Event, backingsByEvent map[string][]string) (entities []string, span TimeSpan, vec []float64) {
 	span = ev.Envelope.Span
 	vec = ev.Envelope.Vector
+	var mentioned []string
 	if ev.Envelope.BackingKind == BackingSources {
-		ov := outcomeEventViewIndexed(snap, ev.Envelope.ID, backingsByEvent)
-		for _, e := range ov.Entities {
-			entSet[e] = struct{}{}
+		ov := sourceGeometry(snap, ev.Envelope.ID, backingsByEvent)
+		mentioned = ov.mentions
+		if !ov.span.Start.IsZero() {
+			span = ov.span
 		}
-		if !ov.Span.Start.IsZero() {
-			span = ov.Span
-		}
-		if len(vec) == 0 && len(ov.Vector) > 0 {
-			vec = ov.Vector
+		if len(vec) == 0 && len(ov.vec) > 0 {
+			vec = ov.vec
 		}
 	}
 	if span.Start.IsZero() {
@@ -520,14 +530,118 @@ func effectiveEventGeometryIndexed(snap *Snapshot, ev Event, backingsByEvent map
 			span.End = span.Start
 		}
 	}
-	if len(entSet) > 0 {
-		entities = make([]string, 0, len(entSet))
-		for e := range entSet {
-			entities = append(entities, e)
+	return geometryEntities(ev.Envelope.JoinedEntities, mentioned), span, vec
+}
+
+// geometryEntities is the sorted, distinct union of joined and mentioned, nil
+// when both are empty. When joined is already sorted and distinct and covers
+// mentioned it is returned as is, capped so an append cannot write into it: the
+// caller must not change the elements.
+func geometryEntities(joined, mentioned []string) []string {
+	ordered := true
+	for i := 1; i < len(joined); i++ {
+		if joined[i-1] >= joined[i] {
+			ordered = false
+			break
 		}
-		sort.Strings(entities)
 	}
-	return entities, span, vec
+	if ordered {
+		for _, e := range mentioned {
+			if _, found := slices.BinarySearch(joined, e); !found {
+				ordered = false
+				break
+			}
+		}
+	}
+	if ordered {
+		if len(joined) == 0 {
+			return nil
+		}
+		return joined[:len(joined):len(joined)]
+	}
+	out := make([]string, 0, len(joined)+len(mentioned))
+	out = append(append(out, joined...), mentioned...)
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+type sourceBackedGeometry struct {
+	mentions []string // of every attached source, unsorted, may repeat
+	span     TimeSpan
+	vec      []float64
+}
+
+// sourceGeometry is the mentions, span and mean vector OutcomeEventView reads
+// from an event's attached sources, without its sets and copies when the event
+// has one source.
+func sourceGeometry(snap snapReader, eventID string, backingsByEvent map[string][]string) (g sourceBackedGeometry) {
+	var ids []string
+	if backingsByEvent != nil {
+		ids = backingsByEvent[eventID]
+	} else {
+		snap.eachBacking(func(srcID string, b Backing) {
+			if b.EventID == eventID {
+				ids = append(ids, srcID)
+			}
+		})
+	}
+	// The mean vector and a zero arrival time depend on the order, which is
+	// by source ID.
+	if len(ids) > 1 && !slices.IsSorted(ids) {
+		ids = slices.Clone(ids)
+		slices.Sort(ids)
+	}
+	var (
+		vecSum   []float64
+		vecCount int
+		first    []float64
+	)
+	for _, id := range ids {
+		src, ok := snap.source(id)
+		if !ok {
+			continue
+		}
+		if g.span.Start.IsZero() || src.ArrivedAt.Before(g.span.Start) {
+			g.span.Start = src.ArrivedAt.UTC()
+		}
+		if g.span.End.IsZero() || src.ArrivedAt.After(g.span.End) {
+			g.span.End = src.ArrivedAt.UTC()
+		}
+		if len(ids) == 1 {
+			g.mentions = src.Mentions
+		} else {
+			g.mentions = append(g.mentions, src.Mentions...)
+		}
+		if len(src.Vector) == 0 {
+			continue
+		}
+		switch {
+		case vecCount == 0:
+			first, vecCount = src.Vector, 1
+		case len(src.Vector) == len(first):
+			if vecSum == nil {
+				vecSum = slices.Clone(first)
+			}
+			for i, x := range src.Vector {
+				vecSum[i] += x
+			}
+			vecCount++
+		}
+	}
+	switch {
+	case vecSum != nil:
+		for i := range vecSum {
+			vecSum[i] /= float64(vecCount)
+		}
+		g.vec = vecSum
+	case vecCount == 1:
+		g.vec = first[:len(first):len(first)]
+	}
+	return g
 }
 
 func spansOverlap(a, b TimeSpan) bool {
@@ -733,7 +847,7 @@ type neighborhoodCandidates func(entities, tags []string, hasVector bool, visit 
 // batch's region index differ only in which events they offer and where the
 // geometry comes from.
 func rankNeighborhood(
-	snap *Snapshot,
+	snap snapReader,
 	query NeighborhoodQuery,
 	filter func(Event) bool,
 	candidates neighborhoodCandidates,
@@ -804,7 +918,7 @@ func rankNeighborhood(
 	var sourcesByEntity sourceIndex
 	builtSources := false
 	for i, h := range hits {
-		ev := snap.Events[h.key]
+		ev, _ := snap.event(h.key)
 		out[i] = NeighborhoodItem{
 			Event:            ev,
 			SharedEntities:   intersectionWithSet(qEntSet, h.entities),

@@ -453,11 +453,13 @@ func (s *Store) recordEgressRead(ctx context.Context, b EgressReadBundle) error 
 			return fmt.Errorf("%w: external score %s cannot target scorer %s itself", ErrInvalidInput, sc.Direction, sc.ScorerEntityID)
 		}
 		if sc.SubjectEntityID == NewsroomFrontEntityID || fc.Envelope.AuthorEntityID == NewsroomFrontEntityID {
-			snap, err := s.Snapshot(ctx)
+			snap, release, err := s.AcquireSharedSnapshot(ctx)
 			if err != nil {
 				return err
 			}
-			if err := isAllowedFrontTeacher(snap, sc.ScorerEntityID, sc.Direction, sc.Notes, scoreEv.Envelope.TopicTags); err != nil {
+			err = isAllowedFrontTeacher(snap, sc.ScorerEntityID, sc.Direction, sc.Notes, scoreEv.Envelope.TopicTags)
+			release()
+			if err != nil {
 				return err
 			}
 		}

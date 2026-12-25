@@ -28,9 +28,10 @@ func (rt *Runtime) StoryProminenceScore(ctx context.Context, ownerID, computerID
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
 	if err != nil {
 		return worldmachine.StoryProminenceSummary{}, err
 	}
+	defer release()
 	return worldmachine.StoryProminenceScore(snap, docID, now), nil
 }

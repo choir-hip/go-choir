@@ -528,10 +528,11 @@ func SettleCompletedRuns(ctx context.Context, st *worldmachine.Store, deskID str
 		now = now.UTC()
 	}
 
-	snap, err := st.Snapshot(ctx)
+	snap, release, err := st.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return rep, err
 	}
+	defer release()
 
 	// Deterministic forecast order.
 	fcIDs := make([]string, 0, len(snap.Events))
@@ -549,6 +550,7 @@ func SettleCompletedRuns(ctx context.Context, st *worldmachine.Store, deskID str
 	}
 	sort.Strings(fcIDs)
 
+	var due []string
 	for _, fcID := range fcIDs {
 		fc := snap.Events[fcID]
 		horizon := fc.EffectiveHorizon()
@@ -567,6 +569,12 @@ func SettleCompletedRuns(ctx context.Context, st *worldmachine.Store, deskID str
 			// lapsing an unobserved run during a transient outage.
 			continue
 		}
+		due = append(due, fcID)
+	}
+
+	// Let go before settling so each settlement updates the cache in place.
+	release()
+	for _, fcID := range due {
 		settled, err := st.SettleAtHorizon(ctx, fcID, now)
 		if err != nil {
 			if errors.Is(err, worldmachine.ErrBeforeGrace) {
@@ -578,10 +586,12 @@ func SettleCompletedRuns(ctx context.Context, st *worldmachine.Store, deskID str
 	}
 
 	// Refresh snapshot so scores and recurring lessons reflect all settlements.
-	snap, err = st.Snapshot(ctx)
+	// Held across the writes below, which keep reading this one view.
+	snap, releaseAfter, err := st.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return rep, err
 	}
+	defer releaseAfter()
 
 	// Record idempotent external ScoreHostRule events for all settled substantive
 	// unsuperseded forecasts that do not yet have a host score.

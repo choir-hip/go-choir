@@ -197,7 +197,9 @@ func wmOpenedStoryBeatAndLabel(ctx context.Context, rt *Runtime, rec *types.RunR
 			computerID = rt.TextureComputerID()
 		}
 		if computerID != "" {
-			if snap, err := rt.store.WorldMachine(scope.OwnerID, computerID).SharedSnapshot(wmKernelContext(ctx)); err == nil && snap != nil {
+			snap, release, err := rt.store.WorldMachine(scope.OwnerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
+			defer release()
+			if err == nil && snap != nil {
 				entities, tags := wmStoryOpenResolveInputs(snap, meta, committed, in)
 				if beatID, slug := worldmachine.ResolveBeatForSnapshot(snap, entities, tags); beatID != "" && beatID != worldmachine.NewsroomOffbeatsEntityID && slug != "" {
 					beatSlug = slug
@@ -396,7 +398,8 @@ func (rt *Runtime) ensureNewsroomGroundForecasts(ctx context.Context, ownerID, c
 	at = at.UTC()
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.SharedSnapshot(wmCtx)
+	snap, release, err := wm.AcquireSharedSnapshot(wmCtx)
+	defer release()
 	if err != nil {
 		log.Printf("worldmachine: newsroom ground prior snapshot owner=%s computer=%s: %v", ownerID, computerID, err)
 		return
@@ -415,6 +418,7 @@ func (rt *Runtime) ensureNewsroomGroundForecasts(ctx context.Context, ownerID, c
 		return
 	}
 	prior := newsroomGroundPriorProbability(snap)
+	release()
 	started := time.Now()
 	recorded, topics := 0, 0
 	var slowest time.Duration
@@ -718,10 +722,11 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	}
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.Snapshot(wmCtx)
+	snap, release, err := wm.AcquireSharedSnapshot(wmCtx)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer release()
 	if _, ok := snap.Entities[worldmachine.NewsroomFrontEntityID]; !ok {
 		return nil, nil, nil
 	}
@@ -729,7 +734,14 @@ func (rt *Runtime) DetectAndPromoteEmergentBeats(ctx context.Context, ownerID, c
 	if !promote || len(proposals) == 0 {
 		return proposals, nil, nil
 	}
-	promoted, firstErr := rt.promoteEmergentBeatProposals(wmCtx, wm, snap, proposals, at)
+	release()
+	// Promotion registers beats, so it takes a view with its own Entities map.
+	view, releaseView, err := wm.AcquirePromotionSnapshot(wmCtx)
+	if err != nil {
+		return proposals, nil, err
+	}
+	defer releaseView()
+	promoted, firstErr := rt.promoteEmergentBeatProposals(wmCtx, wm, view, proposals, at)
 	return proposals, promoted, firstErr
 }
 
@@ -839,10 +851,11 @@ func (rt *Runtime) WorldMachineNewsroomTree(ctx context.Context, ownerID, comput
 		return worldmachine.NewsroomTreeView{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
 	}
 	wmCtx := wmKernelContext(ctx)
-	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmCtx)
+	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmCtx)
 	if err != nil {
 		return worldmachine.NewsroomTreeView{}, err
 	}
+	defer release()
 	return worldmachine.NewsroomTreeSnapshot(snap), nil
 }
 

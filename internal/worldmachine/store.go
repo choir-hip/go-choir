@@ -200,9 +200,42 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 	return s.loadSnapshot(ctx)
 }
 
+// AcquireSharedSnapshot is SharedSnapshot for a caller that says when it has
+// finished: the snapshot and its maps stay unchanged until release, and a
+// write made after every holder released copies nothing. The caller must not
+// mutate it, and must not keep it or its maps past release (values read out of
+// it may be kept). release is never nil; only its first call counts.
+func (s *Store) AcquireSharedSnapshot(ctx context.Context) (*Snapshot, func(), error) {
+	if err := s.checkReady(); err != nil {
+		return nil, noRelease, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, noRelease, err
+	}
+	if s.cache != nil {
+		return s.cache.AcquireShared(ctx, s.scope, s.loadSnapshot)
+	}
+	snap, err := s.loadSnapshot(ctx)
+	return snap, noRelease, err
+}
+
+// AcquirePromotionSnapshot is AcquireSharedSnapshot for a caller that
+// registers entities: the returned snapshot has its own Entities map, which the
+// caller may change, and shares the read-only rest.
+func (s *Store) AcquirePromotionSnapshot(ctx context.Context) (*Snapshot, func(), error) {
+	snap, release, err := s.AcquireSharedSnapshot(ctx)
+	if err != nil || snap == nil {
+		return snap, release, err
+	}
+	view := *snap
+	view.copyMaps(mapEntities)
+	return &view, release, nil
+}
+
 // SharedSnapshot is Snapshot for a caller that only reads: it copies nothing,
 // and concurrent callers may hold the same value. The caller must not mutate
-// it or anything it holds.
+// it or anything it holds. The cache holds it for good, so the next write
+// copies the maps it touches; prefer AcquireSharedSnapshot.
 func (s *Store) SharedSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
@@ -790,10 +823,11 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.SharedSnapshot(ctx)
+	snap, release, err := s.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	fromEv, ok := snap.Events[fromEventID]
 	if !ok {
 		return fmt.Errorf("%w: source event %s", ErrNotFound, fromEventID)
@@ -891,6 +925,7 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 		batch.Edges = append(batch.Edges, oldEdge, newEdge)
 	}
 
+	release()
 	return s.commitConditional(ctx, conditions, batch)
 }
 
@@ -923,10 +958,11 @@ func (s *Store) Merge(ctx context.Context, fromEventID, intoEventID, actor strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.SharedSnapshot(ctx)
+	snap, release, err := s.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	fromEv, ok := snap.Events[fromEventID]
 	if !ok {
 		return fmt.Errorf("%w: from event %s", ErrNotFound, fromEventID)
@@ -1002,6 +1038,7 @@ func (s *Store) Merge(ctx context.Context, fromEventID, intoEventID, actor strin
 		batch.Edges = append(batch.Edges, oldEdge, newEdge)
 	}
 
+	release()
 	return s.commitConditional(ctx, conditions, batch)
 }
 
@@ -1077,14 +1114,17 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 	// author, created at or before this call, not already superseded, and not
 	// yet settled. Enforced atomically via single-slot supersessionSlotKey(supID)
 	// and settlement absence conditions in PutBatchConditional.
+	release := noRelease
 	if supID := ev.Envelope.SupersedesEventID; supID != "" {
 		if supID == ev.Envelope.ID {
 			return fmt.Errorf("%w: forecast cannot supersede itself", ErrInvalidInput)
 		}
-		snap, err := s.SharedSnapshot(ctx)
+		snap, held, err := s.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return err
 		}
+		release = held
+		defer held()
 		target, ok := snap.Events[supID]
 		if !ok {
 			return fmt.Errorf("%w: superseded forecast %s", ErrNotFound, supID)
@@ -1129,6 +1169,7 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 		batch.Edges = append(batch.Edges, citeEdge)
 	}
 
+	release()
 	return s.commitConditional(ctx, conditions, batch)
 }
 
@@ -1293,10 +1334,11 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.SharedSnapshot(ctx)
+	snap, release, err := s.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	// Authenticate lesson scope: author must be ScopeDeskID or an ancestor of it.
 	if !isSelfOrAncestor(snap, ev.Envelope.AuthorEntityID, lessonCopy.ScopeDeskID) {
 		return fmt.Errorf("%w: author %s cannot write lesson scoped to unrelated desk %s", ErrInvalidInput, ev.Envelope.AuthorEntityID, lessonCopy.ScopeDeskID)
@@ -1320,6 +1362,7 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 		}
 	}
 
+	release()
 	if existing, err := s.backend.LoadObject(ctx, obj.CanonicalID); err == nil && !existing.Tombstone {
 		if bytes.Equal(existing.Body, obj.Body) {
 			return nil
@@ -1441,11 +1484,13 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 			return fmt.Errorf("%w: external score %s cannot target scorer %s itself", ErrInvalidInput, sc.Direction, sc.ScorerEntityID)
 		}
 		if sc.SubjectEntityID == NewsroomFrontEntityID || fc.Envelope.AuthorEntityID == NewsroomFrontEntityID {
-			snap, err := s.SharedSnapshot(ctx)
+			snap, release, err := s.AcquireSharedSnapshot(ctx)
 			if err != nil {
 				return err
 			}
-			if err := isAllowedFrontTeacher(snap, sc.ScorerEntityID, sc.Direction, sc.Notes, ev.Envelope.TopicTags); err != nil {
+			err = isAllowedFrontTeacher(snap, sc.ScorerEntityID, sc.Direction, sc.Notes, ev.Envelope.TopicTags)
+			release()
+			if err != nil {
 				return err
 			}
 		}
@@ -1591,10 +1636,11 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 	}
 
 	for attempt := 0; attempt < 2; attempt++ {
-		snap, err := s.SharedSnapshot(ctx)
+		snap, release, err := s.AcquireSharedSnapshot(ctx)
 		if err != nil {
 			return HorizonSettlement{}, err
 		}
+		defer release()
 		if existing, ok := snap.Settlements[forecastEventID]; ok {
 			return existing, nil
 		}
@@ -1651,6 +1697,7 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			witnessEventID = chk.WitnessEventID
 			superseded = chk.Superseded
 		}
+		release()
 		verdict := VerdictLapsed
 		if liveMet {
 			verdict = VerdictMet

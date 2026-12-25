@@ -27,12 +27,12 @@ const (
 // one load, which runs detached from any caller's cancellation, and a
 // completed snapshot is served from memory with committed writes applied to
 // it (ApplyObjects). GetOrLoad returns a clone with fresh top-level maps,
-// taken under mu, because callers (IngestCapturesBatch, Texture score
-// staging) mutate the maps of the snapshot they hold and ApplyObjects mutates
-// the cached one. GetShared hands read-only callers the cached snapshot
-// itself; ApplyObjects then writes into a new snapshot that copies only the
-// maps the write touches and shares the rest, so a handed-out snapshot never
-// changes.
+// taken under mu, for callers that mutate what they hold. AcquireShared and
+// GetShared hand read-only callers the cached snapshot itself. Each map of it
+// counts who holds it: ApplyObjects mutates a map nobody holds in place, and
+// copies a held one onto a new snapshot first, so a held snapshot never
+// changes. AcquireShared holders count down when they call release; GetShared
+// holders cannot, so what they hold is held for good.
 type SnapshotCache struct {
 	mu      sync.Mutex
 	entries map[Scope]*snapshotCacheEntry
@@ -48,16 +48,25 @@ type snapshotCacheEntry struct {
 	err    error
 	// pending holds writes committed while the load was in flight.
 	pending []func(*Snapshot)
-	// shared marks snap as handed out by GetShared: it is immutable from
-	// then on, and the next write replaces it.
-	shared bool
-	// borrowed names the maps of snap that a handed-out snapshot also holds;
-	// a write copies such a map before changing it.
-	borrowed snapshotMaps
+	// structRef and mapRefs count the holders of snap and of each of its
+	// maps. A map carried over to a newer snapshot keeps its ref, so a
+	// release of an older version only ever lowers what that version held.
+	structRef *snapshotRef
+	mapRefs   [numSnapshotMaps]*snapshotRef
 	// reset marks an entry dropped by Reset or an invalidation: nothing it
 	// loaded may be served, and its waiters load again.
 	reset bool
 }
+
+// snapshotRef counts the holders of one snapshot struct or map instance.
+// It is read and written under SnapshotCache.mu.
+type snapshotRef struct {
+	holders int
+	// unscoped marks a GetShared holder, which never releases.
+	unscoped bool
+}
+
+func (r *snapshotRef) held() bool { return r != nil && (r.unscoped || r.holders > 0) }
 
 // NewSnapshotCache returns an empty snapshot cache.
 func NewSnapshotCache() *SnapshotCache {
@@ -160,14 +169,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			c.invalidateLocked(scope)
 			return
 		}
-		if e.shared {
-			next := *e.snap
-			e.snap, e.shared = &next, false
-		}
-		if need := e.borrowed & touched; need != 0 {
-			e.snap.copyMaps(need)
-			e.borrowed &^= need
-		}
+		e.copyHeld(touched)
 		for _, apply := range applies {
 			apply(e.snap)
 		}
@@ -178,6 +180,54 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		}
 		e.pending = append(e.pending, applies...)
 	}
+}
+
+// copyHeld readies e.snap for a write to the maps in touched: a held map is
+// copied, onto a new snapshot when this one is itself held, so no holder sees
+// the write.
+func (e *snapshotCacheEntry) copyHeld(touched snapshotMaps) {
+	var need snapshotMaps
+	for i, r := range e.mapRefs {
+		if m := snapshotMaps(1) << i; touched&m != 0 && r.held() {
+			need |= m
+		}
+	}
+	if need == 0 {
+		return
+	}
+	if e.structRef.held() {
+		next := *e.snap
+		e.snap, e.structRef = &next, nil
+	}
+	e.snap.copyMaps(need)
+	for i := range e.mapRefs {
+		if need&(1<<i) != 0 {
+			e.mapRefs[i] = nil
+		}
+	}
+}
+
+// hold adds one holder to the current snapshot and its maps, returning the
+// refs held. An unscoped hold is permanent. Called under SnapshotCache.mu.
+func (e *snapshotCacheEntry) hold(unscoped bool) (refs [numSnapshotMaps + 1]*snapshotRef) {
+	if e.structRef == nil {
+		e.structRef = &snapshotRef{}
+	}
+	refs[numSnapshotMaps] = e.structRef
+	for i := range e.mapRefs {
+		if e.mapRefs[i] == nil {
+			e.mapRefs[i] = &snapshotRef{}
+		}
+		refs[i] = e.mapRefs[i]
+	}
+	for _, r := range refs {
+		if unscoped {
+			r.unscoped = true
+		} else {
+			r.holders++
+		}
+	}
+	return refs
 }
 
 // writeLock returns the lock that keeps commits of one scope and their
@@ -225,31 +275,53 @@ func (c *SnapshotCache) view(scope Scope, fn func(*Snapshot)) bool {
 // cancellation; each caller, the first included, stops waiting when its own
 // ctx ends. The returned snapshot is a clone safe for the caller to mutate.
 func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
-	return c.get(ctx, scope, load, false)
+	snap, _, err := c.get(ctx, scope, load, getClone)
+	return snap, err
 }
 
 // GetShared is GetOrLoad without the copy: every caller between two writes
-// gets the same snapshot, which it must not mutate.
+// gets the same snapshot, which it must not mutate. It is held for good, so
+// the next write copies the maps it touches; prefer AcquireShared.
 func (c *SnapshotCache) GetShared(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
-	return c.get(ctx, scope, load, true)
+	snap, _, err := c.get(ctx, scope, load, getPinned)
+	return snap, err
 }
 
-func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error), shared bool) (*Snapshot, error) {
+// AcquireShared is GetShared for a caller that says when it has finished: the
+// snapshot is unchanged until release, and writes made with no holder left
+// change it in place. The caller must not mutate it, and must not keep it, or
+// any of its maps, past release. release is never nil and only its first call
+// counts.
+func (c *SnapshotCache) AcquireShared(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, func(), error) {
+	return c.get(ctx, scope, load, getAcquire)
+}
+
+type getMode int
+
+const (
+	getClone getMode = iota
+	getPinned
+	getAcquire
+)
+
+func noRelease() {}
+
+func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error), mode getMode) (*Snapshot, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, noRelease, err
 	}
 	if c == nil {
 		if load == nil {
-			return nil, nil
+			return nil, noRelease, nil
 		}
 		snap, err := load(ctx)
 		if err != nil {
-			return nil, err
+			return nil, noRelease, err
 		}
-		if shared {
-			return snap, nil
+		if mode == getClone {
+			return snap.clone(), noRelease, nil
 		}
-		return snap.clone(), nil
+		return snap, noRelease, nil
 	}
 	for {
 		c.mu.Lock()
@@ -271,29 +343,46 @@ func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.
 		select {
 		case <-e.done:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, noRelease, ctx.Err()
 		}
 
 		c.mu.Lock()
 		if e.reset {
 			c.mu.Unlock()
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, noRelease, err
 			}
 			continue
 		}
 		if e.err != nil {
 			c.mu.Unlock()
-			return nil, e.err
+			return nil, noRelease, e.err
 		}
-		out := e.snap
-		if shared {
-			e.shared, e.borrowed = true, allSnapshotMaps
-		} else {
+		out, release := e.snap, noRelease
+		switch {
+		case out == nil:
+		case mode == getClone:
 			out = out.clone()
+		case mode == getPinned:
+			e.hold(true)
+		default:
+			release = c.releaser(e.hold(false))
 		}
 		c.mu.Unlock()
-		return out, nil
+		return out, release, nil
+	}
+}
+
+func (c *SnapshotCache) releaser(refs [numSnapshotMaps + 1]*snapshotRef) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			for _, r := range refs {
+				r.holders--
+			}
+		})
 	}
 }
 
@@ -344,6 +433,8 @@ const (
 	mapSettlements
 
 	allSnapshotMaps = mapSettlements<<1 - 1
+
+	numSnapshotMaps = 7
 )
 
 // clone returns a snapshot with fresh top-level maps. Struct values are
