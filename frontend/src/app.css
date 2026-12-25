@@ -881,10 +881,11 @@ body {
 }
 
 :root[data-slow] {
-  /* The theme writes these on the root element itself (theme.ts), so only an important rule wins. */
-  --choir-shadow-soft: none !important;
-  --choir-shadow-floating: none !important;
-  --choir-shadow-glow: none !important;
+  /* The theme writes these on the root element itself (theme.ts), so only an important rule wins. An empty
+     shadow and not `none`: some rules list it beside a focus ring, and `none` in a list drops the whole list. */
+  --choir-shadow-soft: 0 0 0 0 transparent !important;
+  --choir-shadow-floating: 0 0 0 0 transparent !important;
+  --choir-shadow-glow: 0 0 0 0 transparent !important;
 }
 
 :root[data-slow] :is([data-prompt-surface], [data-desk-sheet], .window, .floating-window, [data-window-titlebar]) {
