@@ -104,6 +104,7 @@ var guestCalls = []guestCall{
 	closedCall(8086, "POST", "/internal/computers/platform-updates/offer", whyHostDiag),
 	// corpusd: the platform routes a guest is bound to by (site, address)
 	relayedCall(8086, "POST", "/internal/platform/images/search"),
+	relayedCall(8086, "POST", "/internal/platform/images/view"),
 	relayedCall(8086, "POST", "/internal/platform/publications/image"),
 	relayedCall(8086, "POST", "/internal/platform/captures"),
 	relayedCall(8086, "GET", "/internal/platform/captures/<id>"),

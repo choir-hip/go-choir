@@ -33,6 +33,7 @@ func RegisterObjectGraphRoutes(s *server.Server, h *ObjectGraphHandler) {
 	s.HandleFunc("/internal/platform/captures/texts", h.HandleCorpusTexts)
 	s.HandleFunc(EntityVisualPath, h.HandleEntityVisual)
 	s.HandleFunc(ImageSearchPath, h.HandleImageSearch)
+	s.HandleFunc(ImageViewPath, h.HandleImageView)
 	s.HandleFunc(PublicationImagePath, h.HandlePublicationImage)
 	s.HandleFunc("/internal/platform/captures/", h.HandleCaptureRead)
 	s.HandleFunc(types.GraphEventsPath, h.HandleGraphEvents)

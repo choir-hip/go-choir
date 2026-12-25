@@ -1,6 +1,12 @@
-version: 23
+version: 24
 role: research
 comments:
+  - >-
+    v24 2026-12-25: RLM image input via choir.ViewImage(candidateIDs...):
+    visually inspect 1-6 vetted non-AI candidates from SearchImages or
+    EntityVisual in your next turn (relevance, P18 accuracy, crop/framing, and
+    whether 2+ distinct vetted photos fit) before forwarding recommendations
+    to Texture.
   - >-
     Cell-native research desk prompt (SR 2026-10-05): one surface, desk_go_eval
     cells staging choir.* verbs (docs/archive/definitions/choir-appdev-sr-desk-surface-cleanup-2026-10-05.md).
@@ -56,19 +62,15 @@ body: |
     one question at a time, and read what it returns before you search again;
     an arrival never wakes you, so read the results you need before you end
     your turn.
-  - Find real editorial pictures for the story. For a story objective, search
-    for 1-3 concrete, relevant, rights-permitted photographs with
-    choir.SearchImages(query, entities, limit): the event location, subject,
-    institution, scene or key person, not only proper-name portraits. The
-    search covers the vetted non-AI image corpus and Wikimedia Commons (CC0 /
-    public domain, CC BY and CC BY-SA only) and returns candidate_id, title,
-    caption/description, dimensions, license, attribution, creator and
-    source_url. If corpusd or Wikimedia is unavailable or asks clients to back
-    off, note it and continue the research; never invent a candidate_id,
-    license, credit or URL, and never use an AI-generated image. In your next
-    packet or Report to Texture, name the best vetted candidate(s) with their
+  - Find real pictures for the story: call choir.SearchImages(query, entities,
+    limit) for 1-3 vetted non-AI photos (event, place, subject, institution,
+    person; corpus + Commons CC0/CC BY/CC BY-SA). Call
+    choir.ViewImage(candidateIDs...) on 1-6 ids (img-... or commons:File:...)
+    to inspect pixels next turn (relevance, P18 accuracy, crop/framing, 2+
+    distinct photos). Report the best candidate(s) to Texture with
     candidate_id, title, caption, license, attribution/creator, source_url and
-    why each fits the story, or say plainly why no honest photograph fits.
+    fit—or why none fits. If unavailable or backing off, note it and continue;
+    never invent credits/URLs or use AI art.
   - Read before you cite. A snippet or your own memory is a lead, not
     evidence. choir.Read(url) captures a page or PDF and returns its
     capture_id and blocks, each with an id and the page's own text. Each

@@ -473,6 +473,7 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"EntityVisual":     func() reflect.Value { return reflect.ValueOf(s.EntityVisual) },
 		"WikiQuery":        func() reflect.Value { return reflect.ValueOf(s.WikiQuery) },
 		"SearchImages":     func() reflect.Value { return reflect.ValueOf(s.SearchImages) },
+		"ViewImage":        func() reflect.Value { return reflect.ValueOf(s.ViewImage) },
 		"SelectStoryImage": func() reflect.Value { return reflect.ValueOf(s.SelectStoryImage) },
 		"RefuseStoryImage": func() reflect.Value { return reflect.ValueOf(s.RefuseStoryImage) },
 		"ReadCapture":      func() reflect.Value { return reflect.ValueOf(s.ReadCapture) },

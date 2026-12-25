@@ -19,8 +19,10 @@ import (
 
 const (
 	imageSearchPath      = "/internal/platform/images/search"
+	imageViewPath        = "/internal/platform/images/view"
 	publicationImagePath = "/internal/platform/publications/image"
 	imageSearchMaxBytes  = 512 << 10
+	imageViewMaxBytes    = 12 << 20
 )
 
 type ImageSearchRequest struct {
@@ -29,6 +31,41 @@ type ImageSearchRequest struct {
 	Query      string   `json:"query"`
 	Entities   []string `json:"entities,omitempty"`
 	Limit      int      `json:"limit,omitempty"`
+}
+
+type ImageViewRequest struct {
+	OwnerID      string   `json:"owner_id"`
+	ComputerID   string   `json:"computer_id"`
+	CandidateIDs []string `json:"candidate_ids"`
+}
+
+type ImageViewItem struct {
+	CandidateID   string `json:"candidate_id"`
+	CorpusImageID string `json:"corpus_image_id"`
+	Title         string `json:"title"`
+	Description   string `json:"description,omitempty"`
+	Caption       string `json:"caption,omitempty"`
+	Alt           string `json:"alt,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Rights        string `json:"rights"`
+	License       string `json:"license,omitempty"`
+	LicenseURL    string `json:"license_url,omitempty"`
+	Attribution   string `json:"attribution"`
+	Creator       string `json:"creator,omitempty"`
+	SourceURL     string `json:"source_url,omitempty"`
+	MIMEType      string `json:"mime_type"`
+	DataBase64    string `json:"data_base64"`
+}
+
+type ImageViewError struct {
+	CandidateID string `json:"candidate_id"`
+	Error       string `json:"error"`
+}
+
+type ImageViewResult struct {
+	Items  []ImageViewItem  `json:"items"`
+	Errors []ImageViewError `json:"errors,omitempty"`
 }
 
 type editorialImageSearcher interface {
@@ -48,6 +85,24 @@ func (c *CorpusdCaptureSink) SearchEditorialImages(ctx context.Context, req Imag
 	out, err := c.postEditorialImage(ctx, c.BaseURL+imageSearchPath, raw, imageSearchMaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("image search: %w", err)
+	}
+	return json.RawMessage(out), nil
+}
+
+// ViewEditorialImages asks corpusd for web-variant bytes and verified metadata
+// of 1..6 rights-permitted non-AI photographs so Research and Texture desks can
+// inspect them visually in the next model turn.
+func (c *CorpusdCaptureSink) ViewEditorialImages(ctx context.Context, req ImageViewRequest) (json.RawMessage, error) {
+	if c == nil || c.BaseURL == "" {
+		return nil, fmt.Errorf("image view: corpusd URL is not configured")
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.postEditorialImage(ctx, c.BaseURL+imageViewPath, raw, imageViewMaxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("image view: %w", err)
 	}
 	return json.RawMessage(out), nil
 }

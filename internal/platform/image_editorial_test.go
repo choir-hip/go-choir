@@ -37,7 +37,9 @@ package platform
 //     story/image overlap terms.
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1002,5 +1004,173 @@ func TestEditorialSelectionUpdatesSupersedeOlderChoiceOnLaterVersions(t *testing
 	if !strings.Contains(row.ImageURL, third.Asset.ID()) || row.ImageAlt != "Third alt" ||
 		row.ImageProvenance == nil || row.ImageProvenance.Label != "Third label" {
 		t.Fatalf("v4 did not supersede refusal with later selection: %+v %+v", row.ImageFields, row.ImageProvenance)
+	}
+}
+
+func TestHandleImageViewAuthTierAndInputBounds(t *testing.T) {
+	f := newEditorialFixture(t)
+	ws := newEditorialWMServer(t, []editorialWMFile{goodEditorialWMFile()})
+	f.svc.wikimedia = ws.client()
+	corpusGood := registerStoryImage(t, f, 811, commonsRights("Harbor view.jpg"))
+
+	h := NewObjectGraphHandler(nil, nil)
+	h.ConfigureReadyList(f.svc)
+	mux := http.NewServeMux()
+	mux.HandleFunc(ImageViewPath, h.HandleImageView)
+
+	call := func(method, body string, internal bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, ImageViewPath, strings.NewReader(body))
+		if internal {
+			req.RemoteAddr = "127.0.0.1:12345"
+			req.Header.Set("X-Internal-Caller", "true")
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct {
+		name     string
+		method   string
+		body     string
+		internal bool
+		want     int
+	}{
+		{"get refused", http.MethodGet, "", true, http.StatusMethodNotAllowed},
+		{"unbound caller", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["` + corpusGood.Asset.ID() + `"]}`, false, http.StatusForbidden},
+		{"unknown field", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["` + corpusGood.Asset.ID() + `"],"extra":true}`, true, http.StatusBadRequest},
+		{"oversized body", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["` + strings.Repeat("a", 70000) + `"]}`, true, http.StatusRequestEntityTooLarge},
+		{"missing owner", http.MethodPost, `{"computer_id":"computer-paper","candidate_ids":["` + corpusGood.Asset.ID() + `"]}`, true, http.StatusBadRequest},
+		{"missing computer", http.MethodPost, `{"owner_id":"paper-owner","candidate_ids":["` + corpusGood.Asset.ID() + `"]}`, true, http.StatusBadRequest},
+		{"empty candidates", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":[]}`, true, http.StatusBadRequest},
+		{"seven candidates", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["img-1","img-2","img-3","img-4","img-5","img-6","img-7"]}`, true, http.StatusBadRequest},
+		{"non-platform computer tier", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-other","candidate_ids":["commons:File:Harbor solar array.jpg"]}`, true, http.StatusForbidden},
+		{"bound platform caller", http.MethodPost, `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["` + corpusGood.Asset.ID() + `"]}`, true, http.StatusOK},
+	} {
+		rec := call(tc.method, tc.body, tc.internal)
+		if rec.Code != tc.want {
+			t.Errorf("%s: status = %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+	if ws.calls.Load() != 0 || ws.downloads.Load() != 0 {
+		t.Fatalf("non-platform or rejected requests reached Wikimedia: calls=%d downloads=%d", ws.calls.Load(), ws.downloads.Load())
+	}
+}
+
+func TestViewEditorialImagesCorpusCommonsEligibilityDedupeAndCaps(t *testing.T) {
+	f := newEditorialFixture(t)
+	ctx := context.Background()
+	good := goodEditorialWMFile()
+	badNC := editorialWMFile{Title: "Harbor NC.jpg", MIME: "image/jpeg", License: "CC BY-NC 4.0", LicenseURL: "https://creativecommons.org/licenses/by-nc/4.0/", Artist: "Jane", Description: "Harbor solar array", Width: 1200, Height: 800}
+	ws := newEditorialWMServer(t, []editorialWMFile{good, badNC})
+	f.svc.wikimedia = ws.client()
+
+	// Corpus image with distinct bytes from Wikimedia JPEG.
+	corpusGood := registerStoryImage(t, f, 821, commonsRights("Harbor corpus.jpg"))
+	aiImg := registerStoryImage(t, f, 822, aiRights())
+	withdrawn := registerStoryImage(t, f, 823, commonsRights("Harbor withdrawn.jpg"))
+	if _, err := f.store.corpus().Exec(`UPDATE image_corpus_items SET tombstone=TRUE WHERE image_id=?`, withdrawn.Asset.ID()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Eligible corpus + Commons return valid base64 matching CAS web variant and
+	// register the Commons file into image_corpus_items.
+	res, err := f.svc.ViewEditorialImages(ctx, ImageViewRequest{
+		OwnerID: editorialTestOwner, ComputerID: editorialTestComputer,
+		CandidateIDs: []string{
+			corpusGood.Asset.ID(),
+			"commons:File:Harbor solar array.jpg",
+			aiImg.Asset.ID(),
+			withdrawn.Asset.ID(),
+			"commons:File:Harbor NC.jpg",
+			"https://example.com/nope.jpg",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ViewEditorialImages: %v", err)
+	}
+	if len(res.Items) != 2 {
+		t.Fatalf("items = %d, want 2 (corpus + commons); errors=%+v", len(res.Items), res.Errors)
+	}
+	if len(res.Errors) != 4 {
+		t.Fatalf("errors = %d, want 4 (AI, withdrawn, NC, invalid prefix); errors=%+v", len(res.Errors), res.Errors)
+	}
+	for _, item := range res.Items {
+		decoded, err := base64.StdEncoding.DecodeString(item.DataBase64)
+		if err != nil {
+			t.Fatalf("%s: invalid base64: %v", item.CandidateID, err)
+		}
+		stored, err := f.svc.readCorpusImage(ctx, item.CorpusImageID)
+		if err != nil {
+			t.Fatalf("%s: corpus row missing for %s: %v", item.CandidateID, item.CorpusImageID, err)
+		}
+		v := stored.Asset.Variants["web"]
+		casBytes, casMIME, err := f.svc.imageCAS().Get("artifact:sha256:" + v.Digest)
+		if err != nil || !bytes.Equal(decoded, casBytes) || item.MIMEType != casMIME {
+			t.Fatalf("%s: returned bytes/mime mismatch CAS (mime=%s casMIME=%s err=%v)", item.CandidateID, item.MIMEType, casMIME, err)
+		}
+		if item.Width != v.Width || item.Height != v.Height || item.Rights != "cc-by" || item.License == "" || item.Attribution == "" {
+			t.Fatalf("%s: incomplete metadata: %+v", item.CandidateID, item)
+		}
+	}
+
+	// Alias deduplication: passing both the registered img-<sha> and its
+	// commons:File:... title returns only one item with zero duplicate bytes.
+	commonsCorpusID := res.Items[1].CorpusImageID
+	aliasRes, err := f.svc.ViewEditorialImages(ctx, ImageViewRequest{
+		OwnerID: editorialTestOwner, ComputerID: editorialTestComputer,
+		CandidateIDs: []string{commonsCorpusID, "commons:File:Harbor solar array.jpg", "commons:Harbor solar array.jpg"},
+	})
+	if err != nil {
+		t.Fatalf("ViewEditorialImages alias dedupe: %v", err)
+	}
+	if len(aliasRes.Items) != 1 || len(aliasRes.Errors) != 0 {
+		t.Fatalf("alias dedupe got %d items and %d errors, want 1 item and 0 errors: %+v", len(aliasRes.Items), len(aliasRes.Errors), aliasRes.Errors)
+	}
+}
+
+func TestViewEditorialImagesWikimediaBackoffDegradesPerCandidate(t *testing.T) {
+	f := newEditorialFixture(t)
+	ws := newEditorialWMServer(t, []editorialWMFile{goodEditorialWMFile()})
+	ws.retry = "120"
+	ws.refuse.Store(true)
+	f.svc.wikimedia = ws.client()
+	corpusGood := registerStoryImage(t, f, 831, commonsRights("Harbor backoff.jpg"))
+
+	h := NewObjectGraphHandler(nil, nil)
+	h.ConfigureReadyList(f.svc)
+	mux := http.NewServeMux()
+	mux.HandleFunc(ImageViewPath, h.HandleImageView)
+
+	body := `{"owner_id":"paper-owner","computer_id":"computer-paper","candidate_ids":["` + corpusGood.Asset.ID() + `","commons:File:Harbor solar array.jpg"]}`
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, ImageViewPath, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set("X-Internal-Caller", "true")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := post()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 with per-candidate backoff error: %s", rec.Code, rec.Body.String())
+	}
+	var res ImageViewResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 || res.Items[0].CorpusImageID != corpusGood.Asset.ID() {
+		t.Fatalf("items = %+v, want corpusGood only", res.Items)
+	}
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Error, "back off") {
+		t.Fatalf("errors = %+v, want Wikimedia backoff error", res.Errors)
+	}
+	if ws.calls.Load() != 1 {
+		t.Fatalf("Wikimedia calls = %d, want 1", ws.calls.Load())
+	}
+	// Learned backoff prevents a second HTTP call on retry.
+	rec2 := post()
+	if rec2.Code != http.StatusOK || ws.calls.Load() != 1 {
+		t.Fatalf("retry bypassed learned backoff: status=%d calls=%d", rec2.Code, ws.calls.Load())
 	}
 }
