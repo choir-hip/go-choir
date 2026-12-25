@@ -146,6 +146,7 @@ let secrets: SecretStore | undefined;
 export function bindStore(store: SecretStore | null | undefined): void { if (store) secrets = store; }
 /** Remove the three items (sign-out and a refused key): the native half deletes the same Keychain items, and this makes the store's own state agree. */
 export function forgetCredentials(): void {
+  invalidateWebSessionCache();
   if (!secrets) return;
   for (const name of [KEY_NAME, KEY_ID_NAME, COMPUTER_ID_NAME]) { try { secrets.forget(name); } catch { /* absent */ } }
 }
@@ -200,6 +201,7 @@ export function adoptNative(native: NativeReader | null | undefined, source = ''
   const usable = !!native && native.available !== false;
   const state = usable ? 'usable' : native ? 'unavailable' : 'missing';
   if (state !== lastNative) { lastNative = state; console.log(`api: native handle ${state} (answering ${source})`); }
+  if (usable && native !== reader) invalidateWebSessionCache();
   if (usable) reader = native!; else if (!reader) reader = native ?? undefined;
 }
 
@@ -295,11 +297,12 @@ const watched = (): Watch | null => {
   return watch;
 };
 export function openWebSignIn(email: string, wanted: () => boolean): { answered(): void; close(): void } {
+  invalidateWebSessionCache();
   const mine: Watch = { email: email.toLowerCase(), since: Date.now(), answeredAt: null, wanted, out: true };
   watch = mine;
   return {
-    answered: () => { if (mine.out) { mine.out = false; mine.answeredAt = Date.now(); } },
-    close: () => { if (watch === mine) watch = null; },
+    answered: () => { if (mine.out) { mine.out = false; mine.answeredAt = Date.now(); } invalidateWebSessionCache(); },
+    close: () => { if (watch === mine) watch = null; invalidateWebSessionCache(); },
   };
 }
 export const webSignInOutstanding = (): boolean => watched()?.out === true;
@@ -308,6 +311,17 @@ export const webSignInCleaning = (): boolean => { const w = watched(); return w 
 
 const NO_SESSION: WebSession = { authenticated: false, reason: 'none' };
 const TRANSIENT: WebSession = { authenticated: false, transient: true };
+
+/** How long a definitive cookie-session answer is reused (ms): short, so cross-tab sign-in and expiry are noticed promptly; every credential/session boundary clears it. */
+const WEB_SESSION_CACHE_MS = 2000;
+let webSessionCache: { sess: WebSession; at: number; origin: string } | null = null;
+let webSessionEpoch = 0;
+let sessionFlight: Promise<WebSession> | null = null;
+let webSessionNow = (): number => Date.now();
+/** For tests: the clock the short session cache reads (reset by resetSeam). */
+export function setWebSessionClockForTest(now?: () => number): void { webSessionNow = now ?? (() => Date.now()); }
+function dropWebSessionCache(): void { webSessionCache = null; webSessionEpoch += 1; }
+function invalidateWebSessionCache(): void { dropWebSessionCache(); sessionFlight = null; }
 
 /** GET /auth/session and nothing else. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
 async function readWebSession(): Promise<WebSession> {
@@ -363,30 +377,23 @@ async function runEndUnwanted(w: Watch): Promise<WebSession> {
   return p;
 }
 
-/** The session as the sign-in asks for it: its own wanted finish does not hide it. */
+/** The session as the sign-in asks for it: its own wanted finish does not hide it. Always reads fresh and clears the short cache. */
 export async function signInSessionRead(): Promise<WebSession> {
+  invalidateWebSessionCache();
   const w = watched();
   return w && !w.wanted() ? runEndUnwanted(w) : readWebSession();
 }
 
 /** Dedicated mutation entry point to end a cancelled/superseded browser finish outside resource polling. */
 export async function cleanUnwantedWebSignIn(): Promise<boolean> {
+  invalidateWebSessionCache();
   const w = watched();
   if (w && !w.wanted()) await runEndUnwanted(w);
+  invalidateWebSessionCache();
   return webSignInCleaning();
 }
 
-/** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session (no stale caching; signInSessionRead always asks fresh).
- * While any finish watch is active (wanted or unwanted), return TRANSIENT and never call POST /auth/logout from a resource read that Exact may cancel on re-ask. */
-let sessionFlight: Promise<WebSession> | null = null;
-export async function probeWebSession(): Promise<WebSession> {
-  if (!webCookieEligible(apiOrigin())) return NO_SESSION;
-  if (watched()) return TRANSIENT;
-  if (!sessionFlight) {
-    const p = readWebSession().finally(() => { if (sessionFlight === p) sessionFlight = null; });
-    sessionFlight = p;
-  }
-  const s = await sessionFlight;
+async function recordWebSession(s: WebSession): Promise<WebSession> {
   if (!s.authenticated) {
     if (!('transient' in s) && discovered?.digest === WEB_SESSION) discovered = null;
     return s;
@@ -397,14 +404,48 @@ export async function probeWebSession(): Promise<WebSession> {
   return s;
 }
 
+function cachedWebSession(origin: string): WebSession | null {
+  if (!webSessionCache) return null;
+  const age = webSessionNow() - webSessionCache.at;
+  if (webSessionCache.origin !== origin || age < 0 || age >= WEB_SESSION_CACHE_MS) { dropWebSessionCache(); return null; }
+  return webSessionCache.sess;
+}
+
+/** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session, and a definitive answer (NO_SESSION or authenticated, never TRANSIENT) is reused for at most WEB_SESSION_CACHE_MS.
+ * `fresh` bypasses and refreshes the cache (401 cookie rotation always asks fresh; signInSessionRead always asks fresh and clears it). Every credential/session boundary clears it.
+ * While any finish watch is active (wanted or unwanted), return TRANSIENT and never call POST /auth/logout from a resource read that Exact may cancel on re-ask. */
+export async function probeWebSession(fresh = false): Promise<WebSession> {
+  const origin = apiOrigin();
+  if (!webCookieEligible(origin)) return NO_SESSION;
+  if (watched()) return TRANSIENT;
+  if (!fresh) {
+    const hit = cachedWebSession(origin);
+    if (hit) return hit;
+    if (sessionFlight) return sessionFlight;
+  }
+  const epoch = webSessionEpoch;
+  const run = (async (): Promise<WebSession> => {
+    const s = await recordWebSession(await readWebSession());
+    if ('transient' in s) { if (epoch === webSessionEpoch) dropWebSessionCache(); }
+    else if (epoch === webSessionEpoch) webSessionCache = { sess: s, at: webSessionNow(), origin: apiOrigin() };
+    return s;
+  })();
+  if (fresh) return run;
+  sessionFlight = run;
+  run.then(() => { if (sessionFlight === run) sessionFlight = null; }, () => { if (sessionFlight === run) sessionFlight = null; });
+  return run;
+}
+
 /** POST /auth/logout: the server ends this browser's session and clears the cookies. False when it did not answer that it did. */
 export async function logoutWebSession(): Promise<boolean> {
+  invalidateWebSessionCache();
   const origin = apiOrigin();
   if (!webCookieEligible(origin)) return false;
   try {
     const r = await fetch(`${origin}/auth/logout`, { method: 'POST', headers: { Accept: 'application/json' }, credentials: 'include', redirect: 'manual', exactTimeout: WEB_TIMEOUT_MS } as RequestInit);
     return r.ok;
   } catch { return false; }
+  finally { invalidateWebSessionCache(); }
 }
 
 /** The key and the computer id in ONE native read: a sign-out or a new sign-in between two reads cannot pair an old key with a new computer.
@@ -439,7 +480,7 @@ async function keptSession(): Promise<{ key: string; computerId: string } | null
 // so a request in flight at sign-out can never write the old account's data back into a store the wipe just emptied.
 let generation = 0;
 export const accountGeneration = (): number => generation;
-export function nextGeneration(): number { generation += 1; return generation; }
+export function nextGeneration(): number { invalidateWebSessionCache(); generation += 1; return generation; }
 
 // A SIGN-OUT UNDER WAY (review 2026-11-19, mail seat 1, finding 2). `beginSignOut` runs BEFORE the native sign-out: the generation moves at once (a store write
 // that began under the old one refuses itself, mail-store.ts), and sealing is off until a NEW session is established (a key whose digest is not the one that
@@ -528,6 +569,13 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   if (!plainPath(path)) throw new Error('refused: a signed-in path is a plain absolute path on the server');
   const sess = await keptSession();
   if (!sess && !webCookieEligible(apiOrigin())) throw new SignedOutError('not signed in', await noSessionReason());
+  if (!sess) {
+    const s = await probeWebSession();
+    if (!s.authenticated) {
+      if ('transient' in s) throw new SignedOutError('the session could not be checked', 'unknown');
+      webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
+    }
+  }
   const key = sess?.key ?? '';
   if (sess && blockedDigest !== null && (await digestOf(key)) !== blockedDigest) blockedDigest = null;      // another account signed in: a new session
   const headers: Record<string, string> = { ...(opts.headers ?? {}), Accept: accept };
@@ -557,7 +605,7 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   };
   let r = await ask();
   if (!sess && r.status === 401 && (await youtubeCode(path, r.clone())) === '') {
-    const s = await probeWebSession();
+    const s = await probeWebSession(true);
     if (!s.authenticated && 'transient' in s) throw new SignedOutError('the session could not be checked', 'unknown');
     if (reqGen !== generation) throw new SignedOutError('signed out while the request was in flight');
     if (s.authenticated) r = await ask();       // once: the cookies were rotated
@@ -604,6 +652,11 @@ async function computerId(key: string, kept: string): Promise<string> {
 /** The digest of the key the server last refused (a 401): the account state says "rejected" while that key is the stored one, and another key clears it. */
 let rejected = '';
 let rejectedSeq = 0;
+/** A known signed-out cookie session refuses exactly as a refused 401 would (rejected digest set, SignedOutError `refused`), with no network round trip. */
+function webSessionRefused(): never {
+  if (rejected !== WEB_SESSION) { rejected = WEB_SESSION; rejectedSeq += 1; }
+  throw new SignedOutError('not signed in', 'refused');
+}
 export const rejectedDigest = (): string => rejected;
 /** Monotonic counter bumped whenever `rejected` transitions between empty and a refused key digest (used by account.contract to distinguish real 200 recovery from initial empty state). */
 export const refusalSequence = (): number => rejectedSeq;
@@ -685,7 +738,8 @@ export type KeyState = 'present' | 'absent' | 'unreadable';
  * On a same-origin web page with no kept key the same three answers come from the cookie session: authenticated, not, or could not be asked. */
 export async function keyState(): Promise<{ state: KeyState; digest: string; error?: boolean; noStore?: boolean }> {
   const kept = await storedKeyState();
-  if (kept.state === 'present' || !webCookieEligible(apiOrigin())) return kept;
+  if (kept.state === 'present') { dropWebSessionCache(); return kept; }   // a kept key (adoptKey) wins over any cookie answer
+  if (!webCookieEligible(apiOrigin())) return kept;
   const source = credentials();
   if (kept.state === 'unreadable' && source && source.available !== false) return kept;
   const s = await probeWebSession();
@@ -708,9 +762,9 @@ async function storedKeyState(): Promise<{ state: KeyState; digest: string; erro
 }
 
 /** For tests: forget what was discovered. */
-export function resetSession(): void { discovered = null; discovering = null; sessionFlight = null; }
+export function resetSession(): void { discovered = null; discovering = null; invalidateWebSessionCache(); }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
+export function resetSeam(): void { resetSession(); webSessionNow = () => Date.now(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }

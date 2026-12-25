@@ -208,6 +208,43 @@ async function openSignIn(page) {
   await page.locator('[data-testid="signin"], [testId="signin"]').first().waitFor({ state: 'visible', timeout: 10000 });
 }
 
+/** Counts the signed-out boot's auth traffic during the first 4.5 s after navigation starts. */
+function watchSignedOutBoot(page, windowMs = 4500) {
+  const counts = { active: false, startedAt: 0, sessionGets: 0, status401: 0 };
+  const live = () => counts.active && Date.now() - counts.startedAt <= windowMs;
+  page.on('request', (req) => {
+    if (!live()) return;
+    try {
+      const u = new URL(req.url());
+      if (req.method() === 'GET' && u.pathname === '/auth/session') counts.sessionGets += 1;
+    } catch { /* non-URL request */ }
+  });
+  page.on('response', (res) => {
+    if (!live()) return;
+    try {
+      const u = new URL(res.url());
+      if (u.pathname === '/api/compute/status' && res.status() === 401) counts.status401 += 1;
+    } catch { /* non-URL response */ }
+  });
+  return {
+    start() {
+      counts.startedAt = Date.now();
+      counts.sessionGets = 0;
+      counts.status401 = 0;
+      counts.active = true;
+    },
+    async finish(label) {
+      const left = windowMs - (Date.now() - counts.startedAt);
+      if (left > 0) await page.waitForTimeout(left);
+      counts.active = false;
+      console.log(`proof: ${label} signed-out boot (${windowMs} ms): GET /auth/session=${counts.sessionGets}, 401 /api/compute/status=${counts.status401}`);
+      assert(counts.sessionGets <= 1, `${label}: signed-out boot fired ${counts.sessionGets} GET /auth/session (must be <= 1)`);
+      assert(counts.status401 === 0, `${label}: signed-out boot fired ${counts.status401} 401 /api/compute/status (must be 0)`);
+      return { sessionGets: counts.sessionGets, status401: counts.status401 };
+    },
+  };
+}
+
 function testId(page, id) {
   return page.locator(`[data-testid="${id}"], [testId="${id}"]`).first();
 }
@@ -462,7 +499,10 @@ async function main() {
         },
       });
 
+      const chromiumBoot = watchSignedOutBoot(page);
+      chromiumBoot.start();
       await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+      await chromiumBoot.finish('chromium');
       await openSignIn(page);
 
       // Verify web UI elements: recovery link present, no reviewer password field for bare name.
@@ -588,7 +628,10 @@ async function main() {
       const wkPage = await wkCtx.newPage();
       const wkErrors = [];
       wkPage.on('pageerror', (e) => wkErrors.push(`pageerror: ${e.message}`));
+      const wkBoot = watchSignedOutBoot(wkPage);
+      wkBoot.start();
       await wkPage.goto(`https://127.0.0.1:${httpsPort}/`, { waitUntil: 'domcontentloaded' });
+      await wkBoot.finish('webkit');
       await openSignIn(wkPage);
       assert(await testId(wkPage, 'signin-recover').isVisible(), 'webkit: signin-recover missing');
       await testId(wkPage, 'signup-email').fill('reviewer');
