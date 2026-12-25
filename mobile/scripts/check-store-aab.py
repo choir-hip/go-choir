@@ -2,10 +2,10 @@
 """check-store-aab.py <aab>
 
 Reads a store .aab back and says whether it is what archive-android-store.sh makes: the .aab extension, base/manifest/AndroidManifest.xml, a non-empty shared library
-for BOTH arm64-v8a and armeabi-v7a, and a JAR signature (META-INF/MANIFEST.MF and a .RSA, .EC or .DSA block). When a working jarsigner is found (JAVA_HOME, else
-Homebrew's openjdk@21, else PATH) `jarsigner -verify` must also say the jar is verified; its exit status alone is 0 for an unsigned jar, and it must report no unsigned entries. It does not read the package id
+for BOTH arm64-v8a and armeabi-v7a, no duplicate or symlink zip entries, and a JAR signature (META-INF/MANIFEST.MF and a .RSA, .EC or .DSA block). When a working jarsigner is found (JAVA_HOME first when set, else
+Homebrew's openjdk@21, else PATH) `jarsigner -verify` must also say the jar is verified; its exit status alone is 0 for an unsigned jar, and it must report no unsigned entries or signer errors. It does not read the package id
 or version out of the protobuf manifest, and it cannot tell an upload key from another key. Exit 0 and a summary on stdout, or exit 1 and the reason on stderr."""
-import os, re, shutil, subprocess, sys, zipfile
+import os, re, shutil, subprocess, sys, zipfile, zlib
 
 ABIS = ("arm64-v8a", "armeabi-v7a")
 MANIFEST = "base/manifest/AndroidManifest.xml"
@@ -16,12 +16,15 @@ def no(message):
     sys.exit(1)
 
 
+HOMEBREW_JARSIGNER = "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/jarsigner"
+
+
 def jarsigner():
-    """A jarsigner that runs, or None. JAVA_HOME, when set, is the only place looked (macOS's /usr/bin/jarsigner is a stub that fails without a JDK)."""
+    """A jarsigner that runs, or None. Tries JAVA_HOME first when set, then Homebrew's openjdk@21, then PATH (macOS's /usr/bin/jarsigner is a stub that fails without a JDK)."""
+    candidates = []
     if os.environ.get("JAVA_HOME"):
-        candidates = [os.path.join(os.environ["JAVA_HOME"], "bin", "jarsigner")]
-    else:
-        candidates = ["/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home/bin/jarsigner", shutil.which("jarsigner")]
+        candidates.append(os.path.join(os.environ["JAVA_HOME"], "bin", "jarsigner"))
+    candidates.extend([HOMEBREW_JARSIGNER, shutil.which("jarsigner")])
     for tool in candidates:
         try:
             if tool and subprocess.run([tool, "-help"], capture_output=True).returncode == 0:
@@ -43,8 +46,14 @@ def main(argv):
         with zipfile.ZipFile(path) as bundle:
             if bundle.testzip() is not None:
                 no("the bundle is damaged (a CRC does not match)")
-            sizes = {entry.filename: entry.file_size for entry in bundle.infolist()}
-    except (zipfile.BadZipFile, OSError):
+            sizes = {}
+            for entry in bundle.infolist():
+                if entry.filename in sizes:
+                    no("the bundle has a duplicate entry: " + entry.filename)
+                if (entry.external_attr >> 16) & 0o170000 == 0o120000:
+                    no("the bundle carries a symlink entry: " + entry.filename)
+                sizes[entry.filename] = entry.file_size
+    except (zipfile.BadZipFile, OSError, NotImplementedError, RuntimeError, EOFError, zlib.error):
         no("not a zip archive: " + path)
     if not sizes.get(MANIFEST):
         no("the bundle has no " + MANIFEST)
@@ -58,7 +67,7 @@ def main(argv):
     if tool:
         verdict = subprocess.run([tool, "-J-Duser.language=en", "-verify", path], capture_output=True, text=True, errors="replace")
         said = verdict.stdout + verdict.stderr      # an entry added after signing still reads "jar verified", with this warning
-        if verdict.returncode != 0 or "jar verified" not in said or "unsigned entries" in said:
+        if verdict.returncode != 0 or "jar verified" not in said or "unsigned entries" in said or "with signer errors" in said:
             no("jarsigner -verify did not verify the bundle (exit %d)" % verdict.returncode)
     print("check-store-aab: %s holds %s, signature %s" % (os.path.basename(path), " and ".join(ABIS),
                                                           "verified by jarsigner" if tool else "present (no jarsigner to verify it)"))

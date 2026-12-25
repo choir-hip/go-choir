@@ -27,9 +27,6 @@ no() { echo "archive-android-store: $1" >&2; exit 1; }
 [ -z "${AR_APP_JSON:-}" ] || no "AR_APP_JSON is set: the store build reads the app's own app.json only; unset it"
 "$HERE/scripts/build-tree.sh" is || no "this is not the build tree ($("$HERE/scripts/build-tree.sh" path 2>/dev/null || echo none named)). Push your lane; the lead archives it there."
 [ -z "${ALLOW_NO_MODELS:-}" ] || no "ALLOW_NO_MODELS is set: a store bundle without the arm64 voice models is a defect (armeabi-v7a has none by design); unset it"
-ID="$("$HERE/scripts/app-identity.sh" id)" || exit 1
-NAME="$("$HERE/scripts/app-identity.sh" name)" || exit 1
-VERSION="$("$HERE/scripts/app-identity.sh" version)" || exit 1
 NL='
 '
 for V in EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD; do
@@ -39,7 +36,14 @@ for V in EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWO
 done
 unset VAL
 [ -f "$EXACT_KEYSTORE" ] && [ -r "$EXACT_KEYSTORE" ] || no "EXACT_KEYSTORE is not a readable file."
-EXACT_KEYSTORE="$(cd "$(dirname "$EXACT_KEYSTORE")" && pwd -P)/$(basename "$EXACT_KEYSTORE")"      # Exact resolves it from AutoradioLab/
+_KS="$(cd "$(dirname "$EXACT_KEYSTORE")" && pwd -P)/$(basename "$EXACT_KEYSTORE")"      # Exact resolves it from AutoradioLab/
+_KSP="$EXACT_KEYSTORE_PASSWORD"
+_KA="$EXACT_KEY_ALIAS"
+_KP="$EXACT_KEY_PASSWORD"
+unset EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD
+ID="$("$HERE/scripts/app-identity.sh" id)" || exit 1
+NAME="$("$HERE/scripts/app-identity.sh" name)" || exit 1
+VERSION="$("$HERE/scripts/app-identity.sh" version)" || exit 1
 # Everything that can fail without compiling fails before a number is claimed.
 /usr/bin/python3 -I "$HERE/scripts/check-android-model-runtime.py" || no "the arm64 model runtime is not verified (see above); nothing was built"
 OUTDIR="${AR_ANDROID_STORE_OUT_DIR:-$HOME/.cache/autoradio-store-android}"
@@ -80,12 +84,14 @@ AAB="$OUTDIR/$(printf '%s' "$NAME" | tr -c 'A-Za-z0-9.\n' '-')-$VERSION-$BUILD.a
 rm -f "$AAB"
 LOG="$OUTDIR/archive-$BUILD.stdout"
 echo "archive-android-store: $NAME $ID version $VERSION build $BUILD ($ABIS)"
-export EXACT_VERSION="$VERSION" EXACT_BUILD_NUMBER="$BUILD" EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD
+export EXACT_VERSION="$VERSION" EXACT_BUILD_NUMBER="$BUILD" \
+  EXACT_KEYSTORE="$_KS" EXACT_KEYSTORE_PASSWORD="$_KSP" EXACT_KEY_ALIAS="$_KA" EXACT_KEY_PASSWORD="$_KP"
 . "$HERE/scripts/exact-env.sh"
 set +e
 exact_run android --bundle --abis "$ABIS" --json > "$LOG"
 RC=$?
 set -e
+unset EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD _KS _KSP _KA _KP
 [ "$RC" -eq 0 ] || { tail -5 "$LOG" >&2; no "Exact's bundle build failed (exit $RC); its log is above on stderr, its JSON line is in $LOG"; }
 # Exact's last stdout line names the bundle it wrote and the trust it baked.
 BUILT="$(/usr/bin/python3 -I - "$LOG" <<'PY'

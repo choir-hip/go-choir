@@ -15,6 +15,7 @@ Failure list (what must not happen):
   F8 a bundle with one ABI, an empty library, no signature, no manifest or another extension passes the check
   F9 the 32-bit Hermes bundle directory, the only way to name one, is dropped by `env -i`
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+import warnings
 import zipfile
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -62,12 +65,12 @@ class CheckStoreAab(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.java = fake_java(self.tmp / "java")
 
-    def check(self, entries=None, name="app.aab", java=None, write=True):
-        path = self.tmp / name
+    def check(self, entries=None, name="app.aab", java=None, write=True, path=None):
+        aab = self.tmp / name
         if write:
-            write_zip(path, GOOD if entries is None else entries)
-        return subprocess.run(["/usr/bin/python3", "-I", str(SCRIPTS / "check-store-aab.py"), str(path)],
-                              capture_output=True, text=True, env={"JAVA_HOME": java or self.java, "PATH": "/usr/bin:/bin"})
+            write_zip(aab, GOOD if entries is None else entries)
+        return subprocess.run(["/usr/bin/python3", "-I", str(SCRIPTS / "check-store-aab.py"), str(aab)],
+                              capture_output=True, text=True, env={"JAVA_HOME": java or self.java, "PATH": path or "/usr/bin:/bin"})
 
     def refused(self, result, said):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -106,6 +109,43 @@ class CheckStoreAab(unittest.TestCase):
         self.refused(self.check(java=added), "jarsigner")
         failed = fake_java(self.tmp / "bad-java", "jarsigner: java.lang.SecurityException", 1)
         self.refused(self.check(java=failed), "jarsigner")
+        signer_err = fake_java(self.tmp / "signer-err-java", "jar verified.\nWarning: This jar contains entries with signer errors.", 0)
+        self.refused(self.check(java=signer_err), "jarsigner")
+
+    def test_jarsigner_falls_back_to_homebrew_and_path_when_java_home_missing(self):
+        spec = importlib.util.spec_from_file_location("check_store_aab", SCRIPTS / "check-store-aab.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        brew_jdk = self.tmp / "brew-jdk"
+        path_jdk = self.tmp / "path-jdk"
+        fake_java(brew_jdk)
+        fake_java(path_jdk)
+        missing = str(self.tmp / "no-such-jdk")
+        with mock.patch.object(mod, "HOMEBREW_JARSIGNER", str(brew_jdk / "bin" / "jarsigner")), \
+             mock.patch.dict(os.environ, {"JAVA_HOME": missing, "PATH": f"{path_jdk / 'bin'}:/usr/bin:/bin"}):
+            self.assertEqual(mod.jarsigner(), str(brew_jdk / "bin" / "jarsigner"))
+        with mock.patch.object(mod, "HOMEBREW_JARSIGNER", str(self.tmp / "no-brew-jarsigner")), \
+             mock.patch.dict(os.environ, {"JAVA_HOME": missing, "PATH": f"{path_jdk / 'bin'}:/usr/bin:/bin"}):
+            self.assertEqual(mod.jarsigner(), str(path_jdk / "bin" / "jarsigner"))
+
+    def test_duplicate_and_symlink_entries_are_refused(self):
+        dup = self.tmp / "dup.aab"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            with zipfile.ZipFile(dup, "w") as bundle:
+                for name, data in GOOD.items():
+                    bundle.writestr(name, data)
+                bundle.writestr("base/manifest/AndroidManifest.xml", b"duplicate")
+        self.refused(self.check(name="dup.aab", write=False), "duplicate entry")
+
+        sym = self.tmp / "sym.aab"
+        with zipfile.ZipFile(sym, "w") as bundle:
+            for name, data in GOOD.items():
+                bundle.writestr(name, data)
+            info = zipfile.ZipInfo("base/lib/arm64-v8a/link.so")
+            info.external_attr = 0o120777 << 16
+            bundle.writestr(info, b"target.so")
+        self.refused(self.check(name="sym.aab", write=False), "symlink entry")
 
     def test_missing_manifest_is_refused(self):
         self.refused(self.check(self.without("base/manifest/")), "AndroidManifest.xml")
@@ -210,6 +250,29 @@ class ArchiveAndroidStore(unittest.TestCase):
         child = self.child_env()
         for name in SIGNING + ("UNRELATED_SECRET", HERMES):
             self.assertNotIn(name, child)
+
+    def test_exact_env_refuses_line_break_in_signing_variable(self):
+        sh = f'HERE="{self.tmp}/mobile"; . "$HERE/scripts/exact-env.sh"; exact_run android'
+        env = dict(self.env, EXACT_KEY_PASSWORD="two\nlines")
+        result = subprocess.run(["/bin/sh", "-c", sh], capture_output=True, text=True, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("line break", result.stderr)
+        self.assertNotIn("two\nlines", result.stdout + result.stderr)
+        self.assertFalse((self.stub / "args").exists())
+
+    def test_non_exact_helpers_never_see_signing_passwords(self):
+        stage_env = self.stub / "stage-env"
+        jarsigner_env = self.stub / "jarsigner-env"
+        executable(self.tmp / "mobile" / "scripts" / "stage-app.sh", f'#!/bin/sh\n/usr/bin/env > "{stage_env}"\nexit 0\n')
+        executable(self.tmp / "java" / "bin" / "jarsigner", f'#!/bin/sh\n[ "$1" != -help ] || exit 0\n/usr/bin/env > "{jarsigner_env}"\necho "jar verified."\nexit 0\n')
+        result = self.run_script(AR_BUILD_NUMBER="42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for p in (stage_env, jarsigner_env):
+            text = p.read_text()
+            for name in ("EXACT_KEYSTORE_PASSWORD", "EXACT_KEY_PASSWORD"):
+                self.assertNotIn(name, text, f"{p.name} saw {name}")
+            for secret in (STORE_PASSWORD, KEY_PASSWORD):
+                self.assertNotIn(secret, text, f"{p.name} saw password value")
 
     def test_development_identities_are_refused(self):
         for name, value in (("AR_VARIANT", "lab"), ("AR_APP_ID", "news.choir.autoradio.lab"), ("AR_APP_NAME", "Autoradio"), ("AR_APP_JSON", "x.json")):

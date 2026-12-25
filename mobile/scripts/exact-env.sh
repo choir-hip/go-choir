@@ -66,15 +66,22 @@ exact_run() {
   while [ "$_n" -gt 0 ]; do _a="$1"; shift; set -- "$@" "$_a"; _n=$((_n - 1)); done   # the assignments first, then the command
   "$HERE/scripts/gen-build-info.sh" || return 1     # About names the commit: never build from the previous commit's build-info.gen.ts
   _signing=""
+  _nl='
+'
   if [ -n "$_android" ]; then
     for _v in EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD; do
       eval "_isset=\${$_v+set}"
-      [ -z "$_isset" ] || _signing="$_signing $_v"
+      if [ -n "$_isset" ]; then
+        eval "_val=\$$_v"
+        case "$_val" in *"$_nl"*) echo "exact-env: $_v holds a line break" >&2; return 1 ;; esac
+        _signing="$_signing $_v"
+      fi
     done
+    unset _val
   fi
   if [ -z "$_signing" ]; then ( _exact_sanitized "$@" ); return; fi
   # With signing: a shell inside `env -i` reads each named value from fd 3, exports it and runs the command through env (which applies the assignments above).
-  set -- /bin/sh -c 'for _v in $0; do IFS= read -r "$_v" <&3 || exit 1; export "$_v"; done; exec 3<&-; exec env "$@"' "$_signing" "$@"
+  set -- /bin/sh -c 'set -f; for _v in $0; do IFS= read -r "$_v" <&3 || exit 1; export "$_v"; done; exec 3<&-; exec env "$@"' "$_signing" "$@"
   { for _v in $_signing; do eval "printf '%s\n' \"\$$_v\""; done; } | {
     exec 3<&0 0<&4 4<&-      # the values on fd 3, the caller's own stdin back on 0
     _exact_sanitized "$@"
