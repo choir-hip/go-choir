@@ -1,4 +1,4 @@
-// The window controls as dabs of paint. The failure list D1 to D5 is at the head of rothko-dab.ts.
+// The window controls as dabs of paint. The failure list D1 to D6 is at the head of rothko-dab.ts.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';

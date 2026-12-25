@@ -1020,7 +1020,7 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, t
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
 export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
-/** A field with a shorter side than this takes the coats of tier 1: its own would lie closer together than the brush is ragged (design system, section 3). */
+/** A field with a shorter side than this takes the coats of tier 1: its own would lie closer together than the brush is ragged (design system, section 3). Not a veil: the theme gives one opacity to each coat of its tier. */
 export const SMALL = 60;
 /** The coats up to the body. The two scumbled bands above it are for a field too small for the washes (C14). */
 const BODY_COATS = PROJECTION.length + RIM.length + 1;

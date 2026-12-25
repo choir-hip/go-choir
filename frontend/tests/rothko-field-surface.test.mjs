@@ -232,6 +232,22 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
     assert.equal(asked.size, count * 3);
     for (const name of asked) assert.match(env.document.documentElement.style.props.get(name) ?? '', /^url\("data:image\/png;base64,/);
   }
+  // Fields painted before the root can hold the pictures do not stop the next paint from setting them.
+  {
+    const env = fakeEnv(), mgr = createFieldSurfaceManager(env), root = env.document.documentElement, style = root.style;
+    root.style = undefined;
+    mgr.register(fakeNode('li'), { content: 'pub_1|3' });
+    env.drain();
+    root.style = style;
+    mgr.register(fakeNode('li'), { content: 'pub_2|1' });
+    env.drain();
+    assert.ok(style.props.has('--rf-wash-pigment'));
+  }
+  // A small field takes the light coats: 4 under 60 points, washes from 40.
+  for (const [height, paths, washes] of [[36, 4, 0], [48, 4, 3], [64, 9, 3]]) {
+    const p = createFieldPlanner().plan({ content: 'a', width: 320, height, themeId: 'rothko', inks: THEMES.rothko, brushed: true });
+    assert.deepEqual([height, (p.svg.match(/<path /g) ?? []).length, (p.strokes.match(/<i /g) ?? []).length], [height, paths, washes]);
+  }
   // A machine found slow while the page is open: the same body on four coats, no strokes, at once.
   {
     const env = fakeEnv(), mgr = createFieldSurfaceManager(env), node = fakeNode('li');
@@ -261,6 +277,7 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
   assert.equal(mq.listeners.size, 1);
   mq.flip(true);
   env.drain();
+  assert.equal((node.children[0].innerHTML.match(/<path /g) ?? []).length, 13, 'without washes the scumble is back');
   assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, 0);
   mq.flip(false);
   env.drain();
