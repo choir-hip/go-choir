@@ -41,6 +41,11 @@ test('S3: two scrolls of late frames make it slow; one, a pause, or Low Power Mo
   const pause = host({}); for (let i = 0; i < 4; i += 1) pause.scroll(30, (n) => (n === 9 ? 3000 : 16.7)); expect(pause.slow()).toBe(false);
 });
 
+test('S3: a flick so slow that it draws only nine frames counts; one step of a wheel does not', () => {
+  const flick = host({}); flick.scroll(9, 120); flick.scroll(9, 120); expect(flick.slow()).toBe(true);
+  const step = host({}); for (let i = 0; i < 6; i += 1) step.scroll(1, 60); expect(step.slow()).toBe(false);
+});
+
 test('S4: the verdict holds for a day', () => {
   const h = host({}); h.scroll(30, 60); h.scroll(30, 60);
   const said = h.store.get('choir.slowFrames')!;

@@ -606,4 +606,13 @@
       right: 8px;
     }
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .video-embed-controls summary,
+  :global(:root[data-slow]) .video-controls summary,
+  :global(:root[data-slow]) .video-embed-controls[open],
+  :global(:root[data-slow]) .video-controls[open],
+  :global(:root[data-slow]) .video-info summary {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>

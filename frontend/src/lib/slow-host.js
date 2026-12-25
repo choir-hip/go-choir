@@ -26,7 +26,7 @@ export function slowHost(w) {
       last = now;
       if (took.length < 40 && w.performance.now() - moved < 200) { w.requestAnimationFrame(frame); return; }
       busy = false;
-      if (took.length < 12) return;
+      if (took.length < 8) return;
       runs += 1;
       if (took.filter((t) => t > 40).length * 3 >= took.length) late += 1;
       if (late === 2) { mark(); try { w.localStorage.setItem(key, String(Date.now())); } catch { /* this visit only */ } }

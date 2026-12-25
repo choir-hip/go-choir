@@ -532,4 +532,10 @@
       grid-template-columns: auto minmax(80px, 1fr) auto;
     }
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .audio-info summary,
+  :global(:root[data-slow]) .audio-info[open] {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>

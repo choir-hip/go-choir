@@ -1138,4 +1138,16 @@
       min-height: 44px;
     }
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .nav-version,
+  :global(:root[data-slow]) .nav-btn,
+  :global(:root[data-slow]) .more-btn,
+  :global(:root[data-slow]) .prompt-btn,
+  :global(:root[data-slow]) .secondary-action,
+  :global(:root[data-slow]) .download-menu > summary,
+  :global(:root[data-slow]) .download-menu button,
+  :global(:root[data-slow]) .primary-action {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>

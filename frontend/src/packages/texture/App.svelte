@@ -2904,4 +2904,10 @@
       max-width: calc(100% - 1.4rem);
     }
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .update-pill,
+  :global(:root[data-slow]) .primary-action {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>

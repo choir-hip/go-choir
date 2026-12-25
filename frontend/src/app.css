@@ -881,8 +881,10 @@ body {
 }
 
 :root[data-slow] {
-  --choir-shadow-soft: none;
-  --choir-shadow-floating: none;
+  /* The theme writes these on the root element itself (theme.ts), so only an important rule wins. */
+  --choir-shadow-soft: none !important;
+  --choir-shadow-floating: none !important;
+  --choir-shadow-glow: none !important;
 }
 
 :root[data-slow] :is([data-prompt-surface], [data-desk-sheet], .window, .floating-window, [data-window-titlebar]) {

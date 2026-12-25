@@ -419,4 +419,12 @@
     color: var(--choir-text-accent);
     font-size: 0.74rem;
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .image-controls summary,
+  :global(:root[data-slow]) .image-controls[open],
+  :global(:root[data-slow]) .image-info summary,
+  :global(:root[data-slow]) .image-info[open] {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>

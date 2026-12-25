@@ -273,4 +273,12 @@
       font-size: 0.72rem;
     }
   }
+
+  /* A slow machine has no glass (app.css): the same tint on a solid ground, so words never lie on the picture or page beneath. */
+  :global(:root[data-slow]) .primary-action,
+  :global(:root[data-slow]) .secondary-action,
+  :global(:root[data-slow]) .download-menu > summary,
+  :global(:root[data-slow]) .download-menu button {
+    background: linear-gradient(var(--choir-state-selected), var(--choir-state-selected)), var(--choir-bg);
+  }
 </style>
