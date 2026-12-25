@@ -703,14 +703,19 @@ class WebDeckImpl implements WebDeck {
     const cur = this.current;
     if (!cur || cur.token !== token || cur.kind !== 'speech') return;
     if (outcome === 'cancelled') return;
+    const running = deckRunning(this.why);
+    const heldWhy = this.why;
     if (outcome === 'ended') {
       // An end with nothing heard is no end: never finished, never rendered.
       if (!this.heardOf(cur)) {
         if (this.recoverAutoVoice(cur)) return;
-        this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, true); return;
+        this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, running);
+        if (!running && this.held.length > 0) this.why = heldWhy;
+        return;
       }
       this.markSounding(cur);
-      this.endCurrent('finished', { rendered: true, seconds: cur.duration }, true);
+      this.endCurrent('finished', { rendered: true, seconds: cur.duration }, running);
+      if (!running && this.held.length > 0) this.why = heldWhy;
       return;
     }
     if (this.recoverAutoVoice(cur)) return;
@@ -719,7 +724,8 @@ class WebDeckImpl implements WebDeck {
       rendered: this.heardOf(cur),
       seconds: this.elapsedOf(cur),
       reason: message || (outcome === 'unavailable' ? 'the voice is not available here' : 'the voice failed'),
-    }, true);
+    }, running);
+    if (!running && this.held.length > 0) this.why = heldWhy;
   }
 
   private startAudio(cur: Current): void {

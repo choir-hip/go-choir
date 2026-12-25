@@ -1119,6 +1119,96 @@ describe('W11 review fixes', () => {
     expect((await deck.state()).why).toBe('playing');
   });
 
+  test('paused Heart failure with no fallback left does not advance aloud to the next item (Probe A)', async () => {
+    resetTelemetryForTest();
+    const calls: string[] = [];
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(_text, voice) {
+        calls.push(voice);
+        report = { ...report, availability: 'ready', playback: 'loading', message: '' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() { report = { ...report, playback: 'paused' }; },
+      resume() { report = { ...report, playback: 'playing' }; },
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard: false, samples: 0, at: 0 }),
+    };
+    const deck = createWebDeck({ player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    expect(calls).toEqual(['heart']);
+    expect((await deck.act('pause')).why).toBe('paused_listener');
+    const f1 = finish; finish = undefined; f1?.('error');
+    await tick(); await tick();
+    const paused = await deck.state();
+    expect(paused.why).toBe('paused_listener');
+    expect(paused.item).toBe('');
+    expect(calls).toEqual(['heart']);
+    await deck.act('resume');
+    await tick(); await tick();
+    const resumed = await deck.state();
+    expect(resumed.item).toBe('b');
+    expect(calls).toEqual(['heart', 'miles']);
+  });
+
+  test('paused fallback failure after resume and re-pause does not advance aloud (Probe B)', async () => {
+    resetTelemetryForTest();
+    const calls: string[] = [];
+    let heard = false, samples = 0;
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(_text, voice) {
+        calls.push(voice);
+        if (calls.length === 1) {
+          heard = true; samples = 1;
+          report = { ...report, availability: 'ready', playback: 'playing', message: '' };
+        } else {
+          heard = false; samples = 0;
+          report = { ...report, availability: 'ready', playback: 'loading', message: '' };
+        }
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() { report = { ...report, playback: 'paused' }; },
+      resume() { report = { ...report, playback: 'playing' }; },
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+    };
+    const deck = createWebDeck({ player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    await deck.enqueue(seg('c'));
+    report = { ...report, playback: 'idle' }; const f1 = finish; finish = undefined; f1?.('ended');
+    await tick(); await tick();
+    expect(calls).toEqual(['heart', 'miles']);
+    expect((await deck.act('pause')).why).toBe('paused_listener');
+    const f2 = finish; finish = undefined; f2?.('error');
+    await tick(); await tick();
+    expect((await deck.state()).why).toBe('paused_listener');
+    expect(calls).toEqual(['heart', 'miles']);
+    await deck.act('resume');
+    await tick(); await tick();
+    expect(calls).toEqual(['heart', 'miles', 'heart']);
+    expect((await deck.act('pause')).why).toBe('paused_listener');
+    const f3 = finish; finish = undefined; f3?.('error');
+    await tick(); await tick();
+    const paused = await deck.state();
+    expect(paused.why).toBe('paused_listener');
+    expect(paused.item).toBe('');
+    expect(calls).toEqual(['heart', 'miles', 'heart']);
+    await deck.act('resume');
+    await tick(); await tick();
+    const resumed = await deck.state();
+    expect(resumed.item).toBe('c');
+    expect(calls).toEqual(['heart', 'miles', 'heart', 'maeve']);
+  });
+
   test('N2 a transient Heart failure never removes Heart from the session cast', async () => {
     resetTelemetryForTest();
     let heartFails = true;

@@ -31,7 +31,8 @@ and then Heart (may repeat that fallback voice to keep playback running; fails
 cleanly if both fail). Heart is never removed from the session cast, failed
 non-Heart voices are only marked unavailable once a fallback voice proves the
 item speakable (so an unspeakable item bans no voice), and a failure while
-paused parks the fallback until explicit resume. It measures cumulative `switchMs` at real first sound onset (using the
+paused parks any fallback until explicit resume and never advances aloud to the
+next item while paused. It measures cumulative `switchMs` at real first sound onset (using the
 player's first-sound clock when available, excluding paused time before sound,
 and retaining wait across fallback attempts), records zero-PII voice telemetry (explicitly pinned segments excluded from
 `consecutiveRepeats`), and prefetches the next held speech item's rotated voice
@@ -58,7 +59,7 @@ in one default or pinned voice.
 Proof: `bun test voice-choice.test.ts voice-demo.test.ts deck-web.test.ts
 deck-web-audible.test.ts telemetry.test.ts settings.test.ts account.test.ts
 mesm-tts.test.ts desk-listen.test.ts` in `mobile/AutoradioLab` at this HEAD:
-271 pass, 0 fail, 2230 expect() calls, Ran 271 tests across 10 files.
+281 pass, 0 fail, 2287 expect() calls, Ran 281 tests across 10 files.
 Review-fix tests cover rotated-voice fallback (B1), stable per-item voice
 (R1), superseded fetch abort + loader shared/runtime reuse (R2), data-saver/2g
 Heart budget (R3), play-then-enqueue prefetch dedupe (R4), first-sound-onset
@@ -76,7 +77,7 @@ heart -> maeve -> heart on one loader called `loadParadee` once, imported
 once and `voices/maeve.pdn` once, never fetched a Heart `.pdn`, and Heart alone
 fetched no `/pv/` or `/voices/` file. Gates at this HEAD: `check-entries: ok`,
 `check-doc-standing: 415 Standing lines ok`, `check-goal-files: 95 files
-scanned, all goal files pass`, `guest-security-epoch: PASS: HEAD~1..HEAD
+scanned, all goal files pass`, `guest-security-epoch: PASS: 32fe2e29a..HEAD
 (security_epoch 129)`. No Exact build ran in the review-fix round (brief
 forbade Exact builds); the pre-review commit's exact contract build printed
 `[]`. Not proved: live browser audio in Chrome/Safari, live browser RSS and

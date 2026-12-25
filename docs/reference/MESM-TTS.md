@@ -278,7 +278,8 @@ then Heart (which may repeat a voice so playback continues; if both fail, the
 item fails cleanly). Heart is never removed from the session cast, a failed
 non-Heart voice is only marked unavailable once a fallback voice proves the
 item speakable (so an unspeakable item never bans voices), and a failure while
-paused parks the fallback until explicit resume. Explicit
+paused parks any fallback until explicit resume and never advances aloud to the
+next item while paused. Explicit
 accessibility pins always take precedence over `saveData`/`2g`. Device tiers
 for `'auto'` are explicit: `saveData` or `2g`/`slow-2g` keeps Heart with no
 multi-voice downloads or prefetch; other `slow()`/low-memory hosts use the
