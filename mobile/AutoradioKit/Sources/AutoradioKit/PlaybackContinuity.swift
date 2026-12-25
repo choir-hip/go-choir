@@ -270,15 +270,15 @@ public enum NowPlayingArtworkAddress {
 /// photo stays visible); artwork already square within 1 px (podcast cover art) is returned unchanged full-bleed.
 /// Available on both macOS and iOS so the package tests pixel-verify it on the Mac.
 public enum NowPlayingArtworkFraming {
-    public static let matteHex = "#141213"
+    public static let maxCanvasSide = 1024
     public static let matteRed: CGFloat = CGFloat(0x14) / 255.0
     public static let matteGreen: CGFloat = CGFloat(0x12) / 255.0
     public static let matteBlue: CGFloat = CGFloat(0x13) / 255.0
 
-    /// Square canvas side for an image: nil when either dimension is degenerate (non-positive).
+    /// Square canvas side for an image, capped at `maxCanvasSide` (1024 px, 4 MiB RGBA): nil when either dimension is degenerate (non-positive).
     public static func canvasSide(width: Int, height: Int) -> Int? {
         guard width > 0, height > 0 else { return nil }
-        return max(width, height)
+        return min(max(width, height), maxCanvasSide)
     }
 
     /// True when the image already fills the square Now Playing slot without meaningful cropping (within 1 px).
@@ -287,7 +287,7 @@ public enum NowPlayingArtworkFraming {
         return abs(width - height) <= 1
     }
 
-    /// Returns `image` unchanged when square (full-bleed); otherwise a square `max(width, height)` CGImage with the whole
+    /// Returns `image` unchanged when square (full-bleed); otherwise a square `min(max(width, height), maxCanvasSide)` CGImage with the whole
     /// image centered aspect-fit (contain) over the dark neutral matte. Degenerate dimensions or allocation failure fall back
     /// safely to the original image.
     public static func framed(_ image: CGImage) -> CGImage {

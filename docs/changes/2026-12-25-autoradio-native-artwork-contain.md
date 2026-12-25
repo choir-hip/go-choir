@@ -17,10 +17,12 @@ Picture track, and the Lock Screen / Dynamic Island center-cropped non-square
 `MPMediaItemArtwork`, cutting off story details and heads. Scrim, Verdigris Simplex
 mark, typography, credit and caption layout are unchanged.
 
-Proof: not proved on a device. Local package tests pass through the Mac build lock:
-`/usr/bin/lockf -k -t 7200 ~/.cache/autoradio-mac-build.lock swift test --package-path mobile/AutoradioKit --filter "RadioPiP|Artwork|PlaybackContinuity"`,
-including `testRendererDrawsArtworkAspectFitUncroppedForPortraitAndPanoramic` and
-`testA11_NonSquareArtworkIsFramedAspectFitContainedOnMatteAndSquareStaysFullBleed`.
+Proof: not proved on a device. Through the Mac build lock with Xcode `DEVELOPER_DIR`:
+`NowPlayingArtworkTests` (11/11), `PlaybackContinuityTests` (7/7), and
+`RadioPiPTests.testRendererDrawsArtworkAspectFitUncroppedForPortraitAndPanoramic`
+pass, and iOS `xcrun --sdk iphoneos swiftc -typecheck` exits 0. Three pre-existing
+`RadioPiPTests` motion-timer tests (four assertions) require `ProcessInfo.thermalState == .nominal`
+and fail identically on base `32fe2e29a` when this host reports `.fair`.
 
 Replaced: the aspect-fill crop in `RadioPiPRenderer.drawArtwork` and the raw non-square
 image handed to `MPMediaItemArtwork` in `NowPlayingArtwork.make`.

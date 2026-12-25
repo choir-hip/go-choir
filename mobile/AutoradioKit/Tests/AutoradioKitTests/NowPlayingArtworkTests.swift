@@ -108,16 +108,18 @@ final class NowPlayingArtworkTests: XCTestCase {
         // Square (200x200) and near-square (200x201) artwork stay full-bleed, returned unchanged.
         guard let square = makeFramingArtwork(width: 200, height: 200),
               let nearSquare = makeFramingArtwork(width: 200, height: 201) else { return XCTFail("square nil") }
-        XCTAssertTrue(NowPlayingArtworkFraming.framed(square) === square, "square artwork is unchanged full-bleed")
+        let framedSquare = NowPlayingArtworkFraming.framed(square)
+        XCTAssertTrue(framedSquare === square, "square artwork is unchanged full-bleed")
         XCTAssertTrue(NowPlayingArtworkFraming.framed(nearSquare) === nearSquare, "within-1px artwork is unchanged full-bleed")
-        expectMarker(square, 10, 10, red, "square corner stays at the edge with no padding")
-        expectMarker(square, 190, 190, yellow, "square corner stays at the edge with no padding")
+        expectMarker(framedSquare, 10, 10, red, "square corner stays at the edge with no padding")
+        expectMarker(framedSquare, 190, 190, yellow, "square corner stays at the edge with no padding")
 
-        // Degenerate dimensions clamp safely to nil rather than allocating a zero/negative canvas.
+        // Degenerate dimensions clamp safely to nil rather than allocating a zero/negative canvas; extreme dimensions cap at maxCanvasSide.
         XCTAssertNil(NowPlayingArtworkFraming.canvasSide(width: 0, height: 100))
         XCTAssertNil(NowPlayingArtworkFraming.canvasSide(width: 100, height: 0))
         XCTAssertNil(NowPlayingArtworkFraming.canvasSide(width: -10, height: 100))
         XCTAssertEqual(NowPlayingArtworkFraming.canvasSide(width: 100, height: 300), 300)
+        XCTAssertEqual(NowPlayingArtworkFraming.canvasSide(width: 4000, height: 500), NowPlayingArtworkFraming.maxCanvasSide)
     }
 
     // A1
