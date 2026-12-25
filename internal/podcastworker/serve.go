@@ -186,6 +186,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			stored, failed int
 			audio          float64
 			wall           time.Duration
+			lagSum, lagMax time.Duration
+			lagCount       int
 		}
 		mu       sync.Mutex
 		inflight = map[string]bool{} // episodes being transcribed or stored now: not handed out again
@@ -223,9 +225,15 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		if !force && now.Sub(windowFrom) < cfg.ReportEvery {
 			return
 		}
-		cfg.Logf("podcast-worker volume: %d transcripts stored, %d failed, %.0f s of audio, %.0f s of work, in the last %.0f minutes",
-			stats.stored, stats.failed, stats.audio, stats.wall.Seconds(), now.Sub(windowFrom).Minutes())
+		lagSummary := "avg_lag_s=n/a"
+		if stats.lagCount > 0 {
+			avgLag := stats.lagSum.Seconds() / float64(stats.lagCount)
+			lagSummary = fmt.Sprintf("avg_lag_s=%.0f max_lag_s=%.0f", avgLag, stats.lagMax.Seconds())
+		}
+		cfg.Logf("podcast-worker volume: %d transcripts stored, %d failed, %.0f s of audio, %.0f s of work, %s, in the last %.0f minutes",
+			stats.stored, stats.failed, stats.audio, stats.wall.Seconds(), lagSummary, now.Sub(windowFrom).Minutes())
 		stats.stored, stats.failed, stats.audio, stats.wall = 0, 0, 0, 0
+		stats.lagSum, stats.lagMax, stats.lagCount = 0, 0, 0
 		windowFrom = now
 	}
 	// writeMarker records every episode in flight (mu held).
@@ -308,13 +316,27 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		delete(failed, next.EpisodeID)
 		holds = 0
 		matchDirty = true
+		doneAt := cfg.Now()
 		stats.stored++
 		stats.audio += res.Seconds
+		lagSuffix := ""
+		if pub, perr := time.Parse(time.RFC3339, next.Published); perr == nil {
+			lag := doneAt.Sub(pub)
+			if lag < 0 {
+				lag = 0
+			}
+			stats.lagSum += lag
+			if lag > stats.lagMax {
+				stats.lagMax = lag
+			}
+			stats.lagCount++
+			lagSuffix = fmt.Sprintf(" (lag %.0fs)", lag.Seconds())
+		}
 		if cfg.Stored != nil {
 			cfg.Stored(next, res) // under mu: the callback is called one at a time, as it always was
 		}
 		mu.Unlock()
-		cfg.Logf("podcast-worker: episode %s (%s): %d segments, %.0f s of audio in %.0f s", next.EpisodeID, next.Show, len(res.Segments), res.Seconds, cfg.Now().Sub(started).Seconds())
+		cfg.Logf("podcast-worker: episode %s (%s): %d segments, %.0f s of audio in %.0f s%s", next.EpisodeID, next.Show, len(res.Segments), res.Seconds, doneAt.Sub(started).Seconds(), lagSuffix)
 	}
 	done := make(chan struct{}, 1)
 	var wg sync.WaitGroup
@@ -433,8 +455,44 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 				mu.Unlock()
 			}
 		}
+		nextIntakeSleep := func(d time.Duration) (time.Duration, bool) {
+			mu.Lock()
+			running := intakeRunning
+			last := lastIntake
+			mu.Unlock()
+			if cfg.Intake == nil || last.IsZero() {
+				return d, true
+			}
+			rem := cfg.IntakeEvery - cfg.Now().Sub(last)
+			if rem <= 0 {
+				if running {
+					return d, true // intake already running; do not busy-spin
+				}
+				return 0, false
+			}
+			return min(d, rem), true
+		}
 		if busy >= cfg.Concurrency {
-			// every slot is working: wait for one to end
+			// every slot is working: wait for one to end, or for the next intake
+			if cfg.Intake != nil {
+				sleepDur, doSleep := nextIntakeSleep(cfg.IntakeEvery)
+				if !doSleep {
+					continue
+				}
+				mu.Lock()
+				hasLast := !lastIntake.IsZero()
+				mu.Unlock()
+				if hasLast && sleepDur > 0 {
+					t := time.NewTimer(sleepDur)
+					select {
+					case <-ctx.Done():
+					case <-done:
+					case <-t.C:
+					}
+					t.Stop()
+					continue
+				}
+			}
 			select {
 			case <-ctx.Done():
 			case <-done:
@@ -503,7 +561,11 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			}
 			if busy > 0 {
 				// work is in flight: wake when one ends or when the idle time is up
-				t := time.NewTimer(idle)
+				sleepDur, doSleep := nextIntakeSleep(idle)
+				if !doSleep {
+					continue
+				}
+				t := time.NewTimer(sleepDur)
 				select {
 				case <-ctx.Done():
 				case <-done:
@@ -512,7 +574,11 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 				t.Stop()
 				continue
 			}
-			cfg.Sleep(ctx, idle)
+			sleepDur, doSleep := nextIntakeSleep(idle)
+			if !doSleep {
+				continue
+			}
+			cfg.Sleep(ctx, sleepDur)
 			idle = min(idle*2, cfg.MaxIdle)
 			continue
 		}

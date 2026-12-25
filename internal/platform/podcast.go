@@ -1132,6 +1132,8 @@ func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscri
 	}
 	sort.Strings(featuredNorms)
 	sort.Strings(subscribedNorms)
+	featPickBase := s.podcastFeatPick.Load()
+	sortedFeaturedNorms := featuredNorms
 	rotateNorms := func(norms []string, cursor uint64) []string {
 		if len(norms) <= 1 {
 			return norms
@@ -1148,6 +1150,24 @@ func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscri
 	featuredNorms = rotateNorms(featuredNorms, s.podcastFeatCursor.Load())
 	subscribedNorms = rotateNorms(subscribedNorms, s.podcastSubCursor.Load())
 	allNorms = append(append([]string(nil), subscribedNorms...), featuredNorms...)
+	var rankedFeaturedNorms []string
+	if needTranscript {
+		pendingFeaturedFeeds := 0
+		for _, norm := range featuredNorms {
+			if st := states[norm]; st != nil && len(st.queue) > 0 {
+				pendingFeaturedFeeds++
+				if pendingFeaturedFeeds >= 2 {
+					break
+				}
+			}
+		}
+		if pendingFeaturedFeeds >= 2 {
+			// Rotate tie-break order by featPickBase independently of the fair cursor
+			// so equally scored hot feeds take turns winning ranked slots.
+			tieOrder := rotateNorms(sortedFeaturedNorms, featPickBase)
+			rankedFeaturedNorms = rankFeaturedNormsByValue(tieOrder, states, s.podcastNow(), s.podcastPrioritySnapshot(ctx, og))
+		}
+	}
 	nextFrom := func(norms []string, cycle *int) (PodcastEpisode, string, bool, error) {
 		if len(norms) == 0 {
 			return PodcastEpisode{}, "", false, nil
@@ -1182,8 +1202,9 @@ func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscri
 		return PodcastEpisode{}, "", false, nil
 	}
 	featuredGoal := (limit + 1) / 2
-	featCycle, allCycle := 0, 0
-	featSlots, allSlots := 0, 0
+	featCycle, featRankedCycle, allCycle := 0, 0, 0
+	featSlots, featFairSlots, allSlots := 0, 0, 0
+	featPickKind := make(map[string]bool) // episodeID -> true if selected from the fair stream
 	for len(out) < limit {
 		needFeatured := featuredGoal - featuredTaken
 		rem := limit - len(out)
@@ -1202,15 +1223,36 @@ func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscri
 		var norm string
 		var ok bool
 		fromFeatured := takeFeatured
+		fromFair := false
 		if takeFeatured {
 			var err error
-			ep, norm, ok, err = nextFrom(featuredNorms, &featCycle)
+			if len(rankedFeaturedNorms) > 0 && (featPickBase+uint64(featSlots))%4 != 3 {
+				ep, norm, ok, err = nextFrom(rankedFeaturedNorms, &featRankedCycle)
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					ep, norm, ok, err = nextFrom(featuredNorms, &featCycle)
+					fromFair = ok
+				}
+			} else {
+				ep, norm, ok, err = nextFrom(featuredNorms, &featCycle)
+				if err != nil {
+					return nil, err
+				}
+				fromFair = ok
+				if !ok && len(rankedFeaturedNorms) > 0 {
+					ep, norm, ok, err = nextFrom(rankedFeaturedNorms, &featRankedCycle)
+					fromFair = false
+				}
+			}
 			if err != nil {
 				return nil, err
 			}
 		}
 		if !ok {
 			fromFeatured = false
+			fromFair = false
 			var err error
 			ep, norm, ok, err = nextFrom(allNorms, &allCycle)
 			if err != nil {
@@ -1226,18 +1268,46 @@ func (s *Service) ListPodcastEpisodesForWorker(ctx context.Context, needTranscri
 		addOut(ep, norm)
 		if fromFeatured {
 			featSlots++
+			if fromFair {
+				featFairSlots++
+				featPickKind[ep.EpisodeID] = true
+			}
 		} else {
 			allSlots++
 		}
 	}
+	if workerID != "" && claimCount > 0 {
+		claimed := s.claimPodcastEpisodes(workerID, claimCount, out)
+		var claimedFeat, claimedFair, claimedSub uint64
+		for _, ep := range claimed {
+			if n, nerr := NormalizeFeedURL(ep.FeedURL); nerr == nil && featured[n] {
+				claimedFeat++
+				if featPickKind[ep.EpisodeID] {
+					claimedFair++
+				}
+			} else {
+				claimedSub++
+			}
+		}
+		if claimedFeat > 0 {
+			s.podcastFeatPick.Add(claimedFeat)
+		}
+		if claimedFair > 0 {
+			s.podcastFeatCursor.Add(claimedFair)
+		}
+		if claimedSub > 0 {
+			s.podcastSubCursor.Add(claimedSub)
+		}
+		return claimed, nil
+	}
 	if featSlots > 0 {
-		s.podcastFeatCursor.Add(uint64(featSlots))
+		s.podcastFeatPick.Add(uint64(featSlots))
+	}
+	if featFairSlots > 0 {
+		s.podcastFeatCursor.Add(uint64(featFairSlots))
 	}
 	if allSlots > 0 {
 		s.podcastSubCursor.Add(uint64(allSlots))
-	}
-	if workerID != "" && claimCount > 0 {
-		return s.claimPodcastEpisodes(workerID, claimCount, out), nil
 	}
 	return out, nil
 }
@@ -1291,9 +1361,12 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 	}
 	t.Partial = t.FileSeconds > 0 && t.AudioSeconds > 0 && t.AudioSeconds+5 < t.FileSeconds
 	// A transcript is never replaced by one that covers no more audio.
-	if existing, err := s.GetPodcastTranscript(ctx, og, t.EpisodeID); err != nil {
+	existing, err := s.GetPodcastTranscript(ctx, og, t.EpisodeID)
+	if err != nil {
 		return 0, false, err
-	} else if existing != nil && !t.Replace && existing.AudioSeconds >= t.AudioSeconds {
+	}
+	isReplace := existing != nil
+	if existing != nil && !t.Replace && existing.AudioSeconds >= t.AudioSeconds {
 		// The transcript is stored; if its episode write failed after it, the
 		// episode is still unmarked and the worker would transcribe it again
 		// for ever. Mark it now.
@@ -1346,6 +1419,14 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 	if canonicalErr == nil {
 		s.store.NotePodcastTranscriptsWritten(episodeCanonical)
 	}
+	lagSeconds := 0.0
+	if !ep.Published.IsZero() {
+		if lag := now.Sub(ep.Published).Seconds(); lag > 0 {
+			lagSeconds = lag
+		}
+	}
+	log.Printf("corpusd podcast transcript stored: episode=%s show=%q published=%s lag_s=%.0f audio_s=%.0f segments=%d engine=%q partial=%v replace=%v",
+		t.EpisodeID, ep.Show, ep.Published.UTC().Format(time.RFC3339), lagSeconds, t.AudioSeconds, len(t.Segments), t.Engine, t.Partial, isReplace)
 	return len(t.Segments), false, nil
 }
 
@@ -1831,6 +1912,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		}
 	}
 	s.podcastCache.reset()
+	s.podcastPriority.reset()
 	if len(writtenClipCanonicals) > 0 {
 		s.store.NotePodcastClipsWritten(writtenClipCanonicals...)
 	}

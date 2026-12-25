@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"net/url"
 	"regexp"
 	"sort"
@@ -241,16 +242,28 @@ type FeedSpec struct {
 // maxFuture is how far ahead of now the server accepts an episode's date.
 const maxFuture = 24 * time.Hour
 
-// ValidEpisodes drops the items the server would refuse (a missing field, an
-// unreadable date, a date more than a day ahead, a URL that is not http or
-// https) and returns the rest and how many were dropped, so one bad item cannot
-// cost a request its other items.
+// ValidEpisodes drops the items the server would refuse (mirroring
+// platform.checkPodcastEpisode: URL host/port/credential/length guards, bounded
+// UTF-8 guid/show/title, RFC 3339 date within 24 h ahead, finite duration
+// within 24 h, and valid UTF-8 notes) and returns the rest and how many were
+// dropped, so one bad item cannot cost a request its other items or withhold
+// conditional GET validators from healthy feeds sharing the batch.
 func ValidEpisodes(eps []Episode, now time.Time) (good []Episode, dropped int) {
+	const maxFieldBytes = 300
 	for _, e := range eps {
-		pub, err := time.Parse(time.RFC3339, e.Published)
+		pub, err := time.Parse(time.RFC3339, strings.TrimSpace(e.Published))
+		feedURL := strings.TrimSpace(e.FeedURL)
+		encURL := strings.TrimSpace(e.EnclosureURL)
+		guid := strings.TrimSpace(e.GUID)
+		show := strings.TrimSpace(e.Show)
+		title := strings.TrimSpace(e.Title)
 		if err != nil || pub.After(now.Add(maxFuture)) ||
-			strings.TrimSpace(e.GUID) == "" || strings.TrimSpace(e.Show) == "" || strings.TrimSpace(e.Title) == "" ||
-			!httpURL(e.FeedURL) || !httpURL(e.EnclosureURL) {
+			guid == "" || len(guid) > feedMaxURLBytes || !utf8.ValidString(guid) ||
+			show == "" || len(show) > maxFieldBytes || !utf8.ValidString(show) ||
+			title == "" || len(title) > maxFieldBytes || !utf8.ValidString(title) ||
+			math.IsNaN(e.DurationSeconds) || math.IsInf(e.DurationSeconds, 0) || e.DurationSeconds < 0 || e.DurationSeconds > 24*3600 ||
+			!utf8.ValidString(e.Notes) ||
+			checkFeedURL(feedURL) != nil || checkFeedURL(encURL) != nil {
 			dropped++
 			continue
 		}

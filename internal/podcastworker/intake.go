@@ -24,10 +24,10 @@ type feedList struct {
 
 const (
 	// feedPollConcurrency is how many featured/seed feeds are fetched at once.
-	// Scaled to 16 for the 500-feed catalog; every fetch still goes through
-	// SafeClient(60 s), so one slow feed has its own deadline and a failed feed
-	// is isolated from the rest.
-	feedPollConcurrency = 16
+	// Scaled to 24 for the 500–1,000+ feed catalog; every fetch still goes
+	// through SafeClient(60 s), so one slow feed has its own deadline and a
+	// failed feed is isolated from the rest.
+	feedPollConcurrency = 24
 	// subscribedFeedPollConcurrency is the Phase 2 bound for subscribed-only
 	// feeds, and subscribedFeedsPerCycle is how many of them one intake cycle
 	// takes before advancing its rotating cursor.
@@ -49,6 +49,10 @@ var (
 // merge and concurrent polling can be tested without dialing loopback through
 // the guarded client.
 var feedFetcher = FetchFeed
+
+// feedFetcherCond is FetchFeedConditional in production; a test seam for
+// tiered polling and conditional GET tests.
+var feedFetcherCond = FetchFeedConditional
 
 // checkFeedURL mirrors the platform's checkPodcastURL before the worker ever
 // dials a URL the platform supplied: http/https, no credentials, a named
@@ -273,10 +277,20 @@ func fetchFeedItemsConcurrency(ctx context.Context, feeds []FeedSpec, perFeed in
 }
 
 // IntakeRunner runs intake cycles and carries the rotating cursor for the
-// subscribed-only Phase 2 slice across cycles. Its zero value is ready.
+// subscribed-only Phase 2 slice across cycles. When Tiered is true it polls
+// only feeds due under their observed cadence tier using conditional GET and
+// persists schedule state to StatePath. Its zero value is ready (untiered).
 type IntakeRunner struct {
-	mu      sync.Mutex
-	cursors map[string]int
+	Tiered    bool
+	StatePath string
+	Now       func() time.Time
+
+	mu             sync.Mutex
+	cursors        map[string]int
+	schedule       map[string]feedScheduleEntry
+	loaded         bool
+	lastListedHash string
+	lastListedAt   time.Time
 }
 
 // takeSubscribedSlice selects the next bounded slice of at most
@@ -335,8 +349,29 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 		seed = append(seed, FeedSpec{Show: f.Show, URL: f.URL})
 	}
 	// The operator's list is the public list: say so first, so its clips may be shown.
-	if err := c.ListFeeds(ctx, seed); err != nil {
-		log.Printf("the operator's feed list could not be published (it is still polled): %v", err)
+	// In tiered mode, skip redundant PUT /feeds/listed when the same seed hash
+	// succeeded within tierListFeedsEvery.
+	now := r.nowTime()
+	seedHash := ""
+	needList := true
+	if r.Tiered {
+		r.ensureScheduleLoaded()
+		seedHash = seedListHash(seed)
+		r.mu.Lock()
+		if r.lastListedHash == seedHash && !r.lastListedAt.IsZero() && now.Sub(r.lastListedAt) < tierListFeedsEvery {
+			needList = false
+		}
+		r.mu.Unlock()
+	}
+	if needList {
+		if err := c.ListFeeds(ctx, seed); err != nil {
+			log.Printf("the operator's feed list could not be published (it is still polled): %v", err)
+		} else if r.Tiered {
+			r.mu.Lock()
+			r.lastListedHash = seedHash
+			r.lastListedAt = now
+			r.mu.Unlock()
+		}
 	}
 	// Merge the platform's operator roster (featured feeds plus active
 	// account-subscribed feeds) after publishing the seed. An older platform
@@ -379,31 +414,258 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 	subscribed := mergeFeedSpecs(nil, subscribedInput)
 
 	httpc := SafeClient(60 * time.Second)
-	fetch := func(ctx context.Context, feedURL, show string) ([]Episode, error) {
-		return feedFetcher(ctx, httpc, feedURL, show)
-	}
 	var errs []error
 	usable, droppedTotal := 0, 0
-	runPhase := func(phaseCtx context.Context, feeds []FeedSpec, concurrency int, budget time.Duration, label string) {
+	if !r.Tiered {
+		fetch := func(ctx context.Context, feedURL, show string) ([]Episode, error) {
+			return feedFetcher(ctx, httpc, feedURL, show)
+		}
+		runPhase := func(phaseCtx context.Context, feeds []FeedSpec, concurrency int, budget time.Duration, label string) {
+			if len(feeds) == 0 {
+				return
+			}
+			pctx, cancel := context.WithTimeout(phaseCtx, budget)
+			defer cancel()
+			eps, dropped, fetched, ferr := fetchFeedItemsConcurrency(pctx, feeds, perFeed, concurrency, fetch)
+			droppedTotal += dropped
+			usable += len(eps)
+			recorded, fresh, skipped := 0, 0, 0
+			var postErr error
+			if len(eps) > 0 {
+				// Post detached from the phase deadline (and any parent ctx.Err())
+				// so already-completed feed work is never discarded when a deadline
+				// or cancellation fires; the post itself is still time-bounded.
+				postCtx, postCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 30*time.Second)
+				recorded, fresh, skipped, postErr = c.PostEpisodes(postCtx, eps)
+				postCancel()
+			}
+			log.Printf("intake %s: %d feeds (%d fetched), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server", label, len(feeds), fetched, recorded, fresh, dropped, skipped)
+			if ferr != nil && phaseCtx.Err() == nil {
+				log.Printf("intake %s: %s time budget reached; posted completed feeds", label, budget)
+			}
+			if postErr != nil {
+				errs = append(errs, postErr)
+			}
+			if ctx.Err() != nil {
+				errs = append(errs, ctx.Err())
+			}
+		}
+		// Phase 1: seed + featured feeds first, bounded overall budget.
+		runPhase(ctx, featured, feedPollConcurrency, featuredIntakeBudget, "featured")
+		// Phase 2: a bounded rotating slice of subscribed-only feeds.
+		if len(subscribed) > 0 && ctx.Err() == nil {
+			slice := r.takeSubscribedSlice(path, subscribed)
+			runPhase(ctx, slice, subscribedFeedPollConcurrency, subscribedIntakeBudget, "subscribed")
+		}
+		if usable == 0 {
+			if err := errors.Join(errs...); err != nil {
+				return err
+			}
+			return fmt.Errorf("no feed gave a usable item (%d dropped)", droppedTotal)
+		}
+		return errors.Join(errs...)
+	}
+
+	dueTotal, notModifiedTotal := 0, 0
+	runTieredPhase := func(phaseCtx context.Context, feeds []FeedSpec, concurrency int, budget time.Duration, label string) {
 		if len(feeds) == 0 {
+			return
+		}
+		type dueFeed struct {
+			spec FeedSpec
+			norm string
+			cond FeedFetchCond
+		}
+		due := make([]dueFeed, 0, len(feeds))
+		r.mu.Lock()
+		for _, f := range feeds {
+			norm, nerr := normalizeFeedURL(f.URL)
+			if nerr != nil {
+				continue
+			}
+			entry := r.schedule[norm]
+			entry.LastSeen = now
+			r.schedule[norm] = entry
+			if !entry.NextDue.IsZero() && now.Before(entry.NextDue) {
+				continue
+			}
+			var cond FeedFetchCond
+			if !entry.LastFullFetch.IsZero() && now.Sub(entry.LastFullFetch) < tierForceRefreshAge {
+				cond.ETag = entry.ETag
+				cond.LastModified = entry.LastModified
+			}
+			due = append(due, dueFeed{spec: f, norm: norm, cond: cond})
+		}
+		r.mu.Unlock()
+		dueTotal += len(due)
+		if len(due) == 0 {
+			log.Printf("intake %s: 0/%d feeds due", label, len(feeds))
 			return
 		}
 		pctx, cancel := context.WithTimeout(phaseCtx, budget)
 		defer cancel()
-		eps, dropped, fetched, ferr := fetchFeedItemsConcurrency(pctx, feeds, perFeed, concurrency, fetch)
+		type outcome struct {
+			attempted   bool
+			ok          bool
+			notModified bool
+			failed      bool
+			eps         []Episode
+			rawEps      []Episode
+			bad         int
+			etag        string
+			lastMod     string
+		}
+		outcomes := make([]outcome, len(due))
+		workers := min(concurrency, len(due))
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					if pctx.Err() != nil {
+						return
+					}
+					d := due[i]
+					outcomes[i].attempted = true
+					res, ferr := feedFetcherCond(pctx, httpc, d.spec.URL, d.spec.Show, d.cond)
+					if ferr != nil {
+						if pctx.Err() == nil {
+							outcomes[i].failed = true
+							log.Printf("feed %q skipped: %s", redactURLForLog(d.spec.URL), redactFeedError(ferr, d.spec.URL))
+						}
+						continue
+					}
+					if res.NotModified {
+						outcomes[i].notModified = true
+						outcomes[i].etag = res.ETag
+						outcomes[i].lastMod = res.LastModified
+						continue
+					}
+					outcomes[i].ok = true
+					outcomes[i].rawEps = res.Episodes
+					outcomes[i].etag = res.ETag
+					outcomes[i].lastMod = res.LastModified
+					eps := res.Episodes
+					if perFeed > 0 && len(eps) > perFeed {
+						eps = eps[:perFeed]
+					}
+					good, bad := ValidEpisodes(eps, now)
+					outcomes[i].eps = good
+					outcomes[i].bad = bad
+				}
+			}()
+		}
+		go func() {
+			defer close(jobs)
+			for i := range due {
+				select {
+				case jobs <- i:
+				case <-pctx.Done():
+					return
+				}
+			}
+		}()
+		wg.Wait()
+		ferr := pctx.Err()
+
+		var all []Episode
+		dropped, fetched, notMod := 0, 0, 0
+		for i := range outcomes {
+			o := outcomes[i]
+			all = append(all, o.eps...)
+			dropped += o.bad
+			if o.ok {
+				fetched++
+			}
+			if o.notModified {
+				notMod++
+			}
+		}
 		droppedTotal += dropped
-		usable += len(eps)
+		usable += len(all)
+		notModifiedTotal += notMod
+
 		recorded, fresh, skipped := 0, 0, 0
 		var postErr error
-		if len(eps) > 0 {
-			// Post detached from the phase deadline (and any parent ctx.Err())
-			// so already-completed feed work is never discarded when a deadline
-			// or cancellation fires; the post itself is still time-bounded.
-			postCtx, postCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 30*time.Second)
-			recorded, fresh, skipped, postErr = c.PostEpisodes(postCtx, eps)
+		if len(all) > 0 {
+			postCtx, postCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 2*time.Minute)
+			recorded, fresh, skipped, postErr = c.PostEpisodes(postCtx, all)
 			postCancel()
 		}
-		log.Printf("intake %s: %d feeds (%d fetched), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server", label, len(feeds), fetched, recorded, fresh, dropped, skipped)
+		postClean := postErr == nil && skipped == 0
+
+		r.mu.Lock()
+		for i, d := range due {
+			o := outcomes[i]
+			if !o.attempted {
+				continue
+			}
+			entry := r.schedule[d.norm]
+			entry.LastSeen = now
+			switch {
+			case o.ok:
+				entry.Tier = classifyFeedTier(o.rawEps, now)
+				entry.ConsecutiveErrors = 0
+				entry.LastPolled = now
+				if newest := newestEpisodeTime(o.rawEps); !newest.IsZero() {
+					entry.LastEpisodeAt = newest
+				}
+				if postClean {
+					entry.ETag = o.etag
+					entry.LastModified = o.lastMod
+					entry.LastFullFetch = now
+					entry.NextDue = now.Add(tierInterval(entry.Tier))
+				} else {
+					entry.ETag = ""
+					entry.LastModified = ""
+					if postErr != nil {
+						entry.NextDue = now.Add(min(tierInterval(entry.Tier), tierFastInterval))
+					} else {
+						entry.NextDue = now.Add(tierInterval(entry.Tier))
+					}
+				}
+			case o.notModified:
+				entry.ConsecutiveErrors = 0
+				entry.LastPolled = now
+				if entry.Tier == "" {
+					entry.Tier = tierRegular
+				}
+				if !entry.LastEpisodeAt.IsZero() && now.Sub(entry.LastEpisodeAt) > 7*24*time.Hour {
+					entry.Tier = tierSlow
+				}
+				entry.NextDue = now.Add(tierInterval(entry.Tier))
+				entry.ETag = o.etag
+				entry.LastModified = o.lastMod
+			case o.failed:
+				entry.ConsecutiveErrors++
+				if entry.Tier == "" {
+					entry.Tier = tierRegular
+				}
+				entry.NextDue = now.Add(nextErrorBackoff(entry.ConsecutiveErrors))
+			}
+			r.schedule[d.norm] = entry
+		}
+		fastN, regN, slowN := 0, 0, 0
+		for _, f := range feeds {
+			norm, nerr := normalizeFeedURL(f.URL)
+			if nerr != nil {
+				continue
+			}
+			switch r.schedule[norm].Tier {
+			case tierFast:
+				fastN++
+			case tierSlow:
+				slowN++
+			default:
+				regN++
+			}
+		}
+		r.mu.Unlock()
+
+		log.Printf("intake %s: %d/%d due (%d fetched, %d not_modified, tiers fast=%d regular=%d slow=%d), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server",
+			label, len(due), len(feeds), fetched, notMod, fastN, regN, slowN, recorded, fresh, dropped, skipped)
 		if ferr != nil && phaseCtx.Err() == nil {
 			log.Printf("intake %s: %s time budget reached; posted completed feeds", label, budget)
 		}
@@ -414,14 +676,30 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 			errs = append(errs, ctx.Err())
 		}
 	}
-	// Phase 1: seed + featured feeds first, bounded overall budget.
-	runPhase(ctx, featured, feedPollConcurrency, featuredIntakeBudget, "featured")
-	// Phase 2: a bounded rotating slice of subscribed-only feeds.
+
+	runTieredPhase(ctx, featured, feedPollConcurrency, featuredIntakeBudget, "featured")
 	if len(subscribed) > 0 && ctx.Err() == nil {
 		slice := r.takeSubscribedSlice(path, subscribed)
-		runPhase(ctx, slice, subscribedFeedPollConcurrency, subscribedIntakeBudget, "subscribed")
+		runTieredPhase(ctx, slice, subscribedFeedPollConcurrency, subscribedIntakeBudget, "subscribed")
 	}
-	if usable == 0 {
+	// Prune unseen entries (>7d) and persist atomically.
+	r.mu.Lock()
+	for norm, entry := range r.schedule {
+		if !entry.LastSeen.IsZero() && now.Sub(entry.LastSeen) > tierPruneAfter {
+			delete(r.schedule, norm)
+		}
+	}
+	snapshot := make(map[string]feedScheduleEntry, len(r.schedule))
+	for k, v := range r.schedule {
+		snapshot[k] = v
+	}
+	r.mu.Unlock()
+	if r.StatePath != "" {
+		if serr := saveIntakeSchedule(r.StatePath, snapshot); serr != nil {
+			log.Printf("intake schedule not saved to %s: %v", r.StatePath, serr)
+		}
+	}
+	if dueTotal > 0 && usable == 0 && notModifiedTotal == 0 {
 		if err := errors.Join(errs...); err != nil {
 			return err
 		}

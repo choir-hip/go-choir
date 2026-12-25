@@ -74,7 +74,7 @@ func main() {
 	fpEnd := fs.Float64("end", -1, "fingerprint: the clip's end, seconds")
 	fpQuote := fs.String("quote", "", "fingerprint: words the clip begins with; the clip is found by them (needs the recogniser flags)")
 	trackDir := fs.String("track-dir", "", "transcribe, match, serve: where each episode's fingerprint track is kept (default: beside the match state)")
-	intakeEvery := fs.Duration("intake-every", 30*time.Minute, "serve: how often the feeds are polled")
+	intakeEvery := fs.Duration("intake-every", 10*time.Minute, "serve: how often the tiered feed scheduler checks due feeds")
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		os.Exit(2)
 	}
@@ -144,6 +144,10 @@ func main() {
 		matcher := &podcastworker.Matcher{B: client, Params: params, StatePath: *matchState, Logf: log.Printf, Tracks: tracks}
 		repairer := &podcastworker.Repairer{B: client, Eng: t, Logf: log.Printf, MaxSeconds: float64(*maxMinutes * 60)}
 		liveness := &podcastworker.ClipLivenessChecker{B: client, Logf: log.Printf}
+		intakeRunner := &podcastworker.IntakeRunner{
+			Tiered:    true,
+			StatePath: filepath.Join(filepath.Dir(*matchState), "intake-state.json"),
+		}
 		cfg := podcastworker.ServeConfig{
 			Match:    func(ctx context.Context) error { _, err := matcher.Run(ctx); return err },
 			Repair:   func(ctx context.Context) error { _, err := repairer.Run(ctx); return err },
@@ -156,7 +160,7 @@ func main() {
 			Intake: func(ctx context.Context) error {
 				// Free space is logged at each intake, so a filling disk is seen.
 				log.Print(podcastworker.DescribeFreeSpace(*workDir))
-				return podcastworker.RunIntake(ctx, client, *feeds, *perFeed)
+				return intakeRunner.Run(ctx, client, *feeds, *perFeed)
 			},
 		}
 		if n, err := t.SweepWorkDir(); err != nil || n > 0 {

@@ -63,7 +63,7 @@ const (
 
 // podcastMaxAccountFeeds is the global ceiling on distinct non-featured feeds
 // accounts subscribe to. It is a variable so a test can lower it; production
-// uses 5000. The operator's featured cap (podcastMaxFeatured, 1000) is never
+// uses 5000. The operator's featured cap (podcastMaxFeatured, 3000) is never
 // counted against it.
 var podcastMaxAccountFeeds = 5000
 

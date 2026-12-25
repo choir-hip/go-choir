@@ -32,7 +32,7 @@ const (
 	podcastMaxTitleBytes = 200
 	podcastPopularLimit  = 100
 	// podcastMaxFeatured bounds the featured set: the operator's own list.
-	podcastMaxFeatured = 1000
+	podcastMaxFeatured = 3000
 	// podcastMaxEpisodesPerFeed bounds the per-feed episode index document:
 	// only the newest 50 episode IDs per feed are candidates for listing. A
 	// noisy account recording thousands of episodes cannot push other feeds'
@@ -505,13 +505,35 @@ func (s *Service) ListPodcastPopular(ctx context.Context, limit int) ([]PodcastP
 	if err != nil {
 		return nil, err
 	}
-	var out []PodcastPopularFeed
+	canonicalByNorm := make(map[string]string, len(meta.Featured))
+	canonicals := make([]string, 0, len(meta.Featured))
+	seen := make(map[string]bool, len(meta.Featured))
 	for _, norm := range meta.Featured {
-		row, err := s.getPodcastFeed(ctx, og, norm)
+		canonical, err := podcastCanonical(ogKindPodcastFeed, podcastFeedID(norm))
 		if err != nil {
 			return nil, err
 		}
-		if row == nil || row.LatestTitle == "" {
+		canonicalByNorm[norm] = canonical
+		if !seen[canonical] {
+			seen[canonical] = true
+			canonicals = append(canonicals, canonical)
+		}
+	}
+	objs, err := og.GetObjects(ctx, canonicals)
+	if err != nil {
+		return nil, err
+	}
+	var out []PodcastPopularFeed
+	for _, norm := range meta.Featured {
+		obj, ok := objs[canonicalByNorm[norm]]
+		if !ok || obj.Tombstone {
+			continue
+		}
+		var row podcastFeedRow
+		if err := json.Unmarshal(obj.Body, &row); err != nil {
+			return nil, err
+		}
+		if row.LatestTitle == "" {
 			continue // not fetched and parsed yet
 		}
 		item := PodcastPopularFeed{FeedURL: row.FeedURL, Title: row.Show, LatestEpisodeTitle: row.LatestTitle, LatestPublished: row.LatestPublished}

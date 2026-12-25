@@ -28,29 +28,76 @@ const (
 	wavBytesPerSecond = 32000.0
 )
 
-// FetchFeed downloads and parses one feed.
-func FetchFeed(ctx context.Context, client *http.Client, feedURL, show string) ([]Episode, error) {
+// FeedFetchCond carries optional HTTP conditional GET validators for a feed.
+type FeedFetchCond struct {
+	ETag         string
+	LastModified string
+}
+
+// FeedFetchResult is the answer of FetchFeedConditional.
+type FeedFetchResult struct {
+	Episodes     []Episode
+	NotModified  bool
+	ETag         string
+	LastModified string
+}
+
+// FetchFeedConditional downloads and parses one feed using optional HTTP
+// conditional GET headers (If-None-Match / If-Modified-Since). On HTTP 304 it
+// returns NotModified: true and preserves the prior validators when the server
+// omits them from the 304 response.
+func FetchFeedConditional(ctx context.Context, client *http.Client, feedURL, show string, cond FeedFetchCond) (FeedFetchResult, error) {
 	// One slow feed cannot hold the poll: each fetch has its own deadline.
 	ctx, cancel := context.WithTimeout(ctx, feedFetchDeadline)
 	defer cancel()
 	u, err := url.Parse(feedURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("feed %q is not an http(s) URL", feedURL)
+		return FeedFetchResult{}, fmt.Errorf("feed %q is not an http(s) URL", feedURL)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
-		return nil, err
+		return FeedFetchResult{}, err
 	}
 	req.Header.Set("User-Agent", userAgent)
+	if v := strings.TrimSpace(cond.ETag); v != "" {
+		req.Header.Set("If-None-Match", v)
+	}
+	if v := strings.TrimSpace(cond.LastModified); v != "" {
+		req.Header.Set("If-Modified-Since", v)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch feed %s: %w", feedURL, err)
+		return FeedFetchResult{}, fmt.Errorf("fetch feed %s: %w", feedURL, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch feed %s: status %d", feedURL, resp.StatusCode)
+	etag := strings.TrimSpace(resp.Header.Get("ETag"))
+	lastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if resp.StatusCode == http.StatusNotModified {
+		if etag == "" {
+			etag = strings.TrimSpace(cond.ETag)
+		}
+		if lastMod == "" {
+			lastMod = strings.TrimSpace(cond.LastModified)
+		}
+		return FeedFetchResult{NotModified: true, ETag: etag, LastModified: lastMod}, nil
 	}
-	return ParseFeed(feedURL, resp.Body, show)
+	if resp.StatusCode != http.StatusOK {
+		return FeedFetchResult{}, fmt.Errorf("fetch feed %s: status %d", feedURL, resp.StatusCode)
+	}
+	eps, err := ParseFeed(feedURL, resp.Body, show)
+	if err != nil {
+		return FeedFetchResult{}, err
+	}
+	return FeedFetchResult{Episodes: eps, ETag: etag, LastModified: lastMod}, nil
+}
+
+// FetchFeed downloads and parses one feed.
+func FetchFeed(ctx context.Context, client *http.Client, feedURL, show string) ([]Episode, error) {
+	res, err := FetchFeedConditional(ctx, client, feedURL, show, FeedFetchCond{})
+	if err != nil {
+		return nil, err
+	}
+	return res.Episodes, nil
 }
 
 // DefaultMinFreeBytes is the free space the worker insists on before it starts

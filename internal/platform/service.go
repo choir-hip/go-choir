@@ -86,6 +86,9 @@ type Service struct {
 	writeMu       sync.Mutex
 	// podcastCache is the public clips read's short-lived join (podcast.go).
 	podcastCache podcastReadCache
+	// podcastPriority caches front-story terms and recent clip yield for
+	// value-prioritized transcription scheduling (podcast_priority.go).
+	podcastPriority podcastPriorityCache
 	// podcastClipRowHook is a test seam: it runs before each clip row is
 	// written and may fail the write (nil in production).
 	podcastClipRowHook func(clipID string) error
@@ -93,8 +96,13 @@ type Service struct {
 	podcastFeedMu sync.Mutex
 	// podcastFeatCursor and podcastSubCursor rotate the round-robin starting
 	// point of ListPodcastEpisodes across calls so lexicographically late
-	// feeds are not starved on successive listings.
+	// feeds are not starved on successive listings. podcastFeatPick counts
+	// featured picks globally across calls so the 75/25 anti-starvation slot
+	// fires even when claiming workers ask for claim=1 or claim=5.
+	// podcastFeatCursor advances only on fair picks so gcd(4, N) cannot lock
+	// fair slots to a subset of feeds.
 	podcastFeatCursor atomic.Uint64
+	podcastFeatPick   atomic.Uint64
 	podcastSubCursor  atomic.Uint64
 	// podcastClaimMu guards podcastClaims, the in-memory short-TTL lease table
 	// that lets concurrent transcription workers (e.g. node-a and node-b)

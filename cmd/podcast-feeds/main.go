@@ -56,7 +56,7 @@ func main() {
 	maxEpisodes := fs.Int("max-episodes", 150, "episodes asked for at each poll")
 	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (the spool bounds it, not tstt)")
 	jobs := fs.Int("jobs", 1, "episodes in flight at once (the decode side runs as many)")
-	intakeEvery := fs.Duration("intake-every", 30*time.Minute, "how often the feeds are polled")
+	intakeEvery := fs.Duration("intake-every", 10*time.Minute, "how often the tiered feed scheduler checks due feeds")
 	label := fs.String("engine-label", podcastworker.DefaultEngineLabel, "the engine's name for the record")
 	jobTimeout := fs.Duration("job-timeout", 3*time.Hour, "how long to wait for the decoder's answer to one job")
 	workerID := fs.String("worker-id", "", "worker identity prefix for server-side episode leases (multi-worker coordination)")
@@ -114,9 +114,13 @@ func main() {
 		cfg.Repair = func(ctx context.Context) error { _, err := repairer.Run(ctx); return err }
 	}
 	if !*noIntake {
+		intakeRunner := &podcastworker.IntakeRunner{
+			Tiered:    true,
+			StatePath: filepath.Join(*stateDir, "intake-state.json"),
+		}
 		cfg.Intake = func(ctx context.Context) error {
 			log.Print(podcastworker.DescribeFreeSpace(*spool))
-			return podcastworker.RunIntake(ctx, client, *feeds, *perFeed)
+			return intakeRunner.Run(ctx, client, *feeds, *perFeed)
 		}
 	}
 	log.Printf("podcast-feeds serving: worker=%q spool=%s jobs=%d intake=%v local_tracks_only=%v repair=%v (no decoder in this process)",

@@ -1,0 +1,830 @@
+#!/usr/bin/env python3
+"""Discover and live-verify English podcast RSS feeds from the public Apple
+Podcast directory (iTunes Search API + Apple Marketing Tools top charts).
+
+Mirrors Go's internal/podcastworker/intake.go (checkFeedURL / normalizeFeedURL)
+and internal/podcastworker/netguard.go (private/NAT64 IP blocks on every hop).
+Uses Python 3 stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import datetime as dt
+import email.utils
+import ipaddress
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+USER_AGENT = "choir-podcast-worker/1"
+MAX_URL_BYTES = 2048
+MAX_SHOW_BYTES = 200
+MAX_FEED_BYTES = 4 * 1024 * 1024
+MAX_REDIRECTS = 10
+RSS_TIMEOUT = 12
+RANGE_TIMEOUT = 10
+NEWEST_MAX_AGE = dt.timedelta(days=30)
+RECENT_WINDOW = dt.timedelta(days=60)
+MAX_FUTURE = dt.timedelta(hours=24)
+
+PRIVATE_NETS = [
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "::/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "100::/64",
+        "2001::/32",
+        "2001:db8::/32",
+        "2002::/16",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+    )
+]
+
+CHART_COUNTRIES = ("us", "gb", "ca", "au", "ie", "nz", "sg", "in", "za")
+ALLOWED_CHART_GENRES = {
+    "News",
+    "Daily News",
+    "News Commentary",
+    "Politics",
+    "Business News",
+    "Tech News",
+    "Business",
+    "Investing",
+    "Economics",
+    "Technology",
+    "Science",
+    "Nature",
+    "Earth Sciences",
+    "Health & Fitness",
+    "Medicine",
+    "Government",
+    "History",
+    "Society & Culture",
+    "Documentary",
+    "Education",
+    "Environment",
+}
+
+SEARCH_PLAN = [
+    ("us", [
+        "daily news", "breaking news", "world news", "politics", "investigative journalism",
+        "public radio news", "local news radio", "city hall", "statehouse", "supreme court",
+        "law podcast", "geopolitics", "foreign policy", "national security", "defense",
+        "macroeconomics", "federal reserve", "wall street", "markets", "finance news",
+        "commodities", "energy policy", "climate news", "clean energy", "science news",
+        "biotech", "medicine research", "public health", "artificial intelligence", "cybersecurity",
+        "semiconductors", "software engineering", "space news", "nuclear policy", "trade policy",
+        "global economy", "middle east news", "china policy", "europe news", "africa news",
+        "latin america news", "asia news", "labor economy", "housing policy", "transportation policy",
+    ]),
+    ("gb", [
+        "uk news", "bbc news", "british politics", "europe news", "economics",
+        "world affairs", "science", "technology news", "history", "investigation",
+    ]),
+    ("ca", [
+        "canada news", "canadian politics", "public radio", "economy", "climate",
+    ]),
+    ("au", [
+        "australia news", "australian politics", "indo pacific", "abc news", "business news",
+    ]),
+    ("ie", ["ireland news", "irish politics", "europe"]),
+    ("nz", ["new zealand news", "pacific news"]),
+    ("sg", ["asia news", "southeast asia", "singapore business"]),
+    ("in", ["india news", "indian economy", "south asia"]),
+    ("za", ["africa news", "south africa news"]),
+]
+
+PLAYLIST_PREFIXES = (b"#extm3u", b"ffconcat", b"[playlist]", b"<asx")
+SPAM_HOSTS = ("feeds.fexingo.com",)
+SPAM_TITLE_SUBSTRINGS = ("the daily news now!", "with fexingo:")
+_tag_re = re.compile(r"<[^>]*>")
+_dns_cache: dict[str, tuple[bool, str]] = {}
+_dns_lock = threading.Lock()
+
+
+def is_permitted_ip(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if (
+        addr.is_unspecified
+        or addr.is_loopback
+        or addr.is_private
+        or addr.is_link_local
+        or addr.is_multicast
+        or addr.is_reserved
+    ):
+        return False
+    for net in PRIVATE_NETS:
+        if addr.version == net.version and addr in net:
+            return False
+    return True
+
+
+def check_feed_url(raw: str) -> tuple[bool, str]:
+    if not raw or len(raw.encode("utf-8")) > MAX_URL_BYTES:
+        return False, "URL is empty or over 2048 bytes"
+    try:
+        u = urllib.parse.urlsplit(raw)
+    except ValueError:
+        return False, "unparseable URL"
+    if u.scheme.lower() not in ("http", "https") or not u.hostname:
+        return False, "not http/https with host"
+    if u.username is not None or u.password is not None:
+        return False, "credentials not admitted"
+    try:
+        port = u.port
+    except ValueError:
+        return False, "invalid port"
+    if port is not None and port not in (80, 443):
+        return False, "port not 80/443"
+    host = u.hostname.lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+        return False, "IP literal not admitted"
+    except ValueError:
+        pass
+    if (
+        "." not in host
+        or host == "localhost"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+        or host.endswith(".internal")
+        or host.endswith(".localdomain")
+        or host.endswith(".home.arpa")
+    ):
+        return False, "disallowed host name"
+    return True, ""
+
+
+def normalize_feed_url(raw: str) -> str:
+    raw = raw.strip()
+    ok, reason = check_feed_url(raw)
+    if not ok:
+        raise ValueError(reason)
+    u = urllib.parse.urlsplit(raw)
+    scheme = u.scheme.lower()
+    host = (u.hostname or "").lower().rstrip(".")
+    port = u.port
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        port = None
+    netloc = f"{host}:{port}" if port is not None else host
+    path = u.path
+    if path == "/" or len(path) > 1:
+        path = path.rstrip("/")
+    return urllib.parse.urlunsplit((scheme, netloc, path, u.query, ""))
+
+
+def bound_show(raw: str) -> str:
+    s = " ".join(raw.split())
+    b = s.encode("utf-8")
+    if len(b) <= MAX_SHOW_BYTES:
+        return s
+    cut = b[:MAX_SHOW_BYTES]
+    return cut.decode("utf-8", errors="ignore").strip()
+
+
+def check_host_public_ips(host: str) -> tuple[bool, str]:
+    key = host.lower().rstrip(".")
+    with _dns_lock:
+        if key in _dns_cache:
+            return _dns_cache[key]
+    try:
+        infos = socket.getaddrinfo(key, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        res = (False, f"dns error: {exc}")
+    else:
+        ips = sorted({info[4][0] for info in infos})
+        if not ips:
+            res = (False, "no DNS addresses")
+        else:
+            bad = [ip for ip in ips if not is_permitted_ip(ip)]
+            if bad:
+                res = (False, f"non-public IP: {bad[0]}")
+            else:
+                res = (True, "")
+    with _dns_lock:
+        _dns_cache[key] = res
+    return res
+
+
+def check_url_and_dns(raw: str) -> tuple[bool, str]:
+    ok, reason = check_feed_url(raw)
+    if not ok:
+        return False, reason
+    host = urllib.parse.urlsplit(raw).hostname or ""
+    return check_host_public_ips(host)
+
+
+class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_redirects: int = MAX_REDIRECTS, verify_dns: bool = True):
+        super().__init__()
+        self.max_redirects = max_redirects
+        self.verify_dns = verify_dns
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if len(getattr(req, "_choir_hops", ())) >= self.max_redirects:
+            raise urllib.error.URLError(f"stopped after {self.max_redirects} redirects")
+        full = urllib.parse.urljoin(req.full_url, newurl)
+        ok, reason = check_feed_url(full)
+        if not ok:
+            raise urllib.error.URLError(f"redirect refused: {reason}")
+        if self.verify_dns:
+            host = urllib.parse.urlsplit(full).hostname or ""
+            ok, reason = check_host_public_ips(host)
+            if not ok:
+                raise urllib.error.URLError(f"redirect refused: {reason}")
+        nxt = super().redirect_request(req, fp, code, msg, headers, full)
+        if nxt is not None:
+            nxt._choir_hops = (*getattr(req, "_choir_hops", ()), full)
+        return nxt
+
+
+def build_opener(verify_dns: bool = True) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        SafeRedirectHandler(max_redirects=MAX_REDIRECTS, verify_dns=verify_dns),
+    )
+
+
+def local_name(tag: str) -> str:
+    if "}" in tag:
+        return tag.rsplit("}", 1)[1]
+    return tag
+
+
+def parse_pub_date(raw: str) -> dt.datetime | None:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = email.utils.parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        try:
+            iso = raw.replace("Z", "+00:00")
+            parsed = dt.datetime.fromisoformat(iso)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def classify_tier(pub_times: list[dt.datetime], now: dt.datetime) -> str:
+    if not pub_times:
+        return "regular"
+    times = sorted(pub_times, reverse=True)
+    newest_age = max(dt.timedelta(0), now - times[0])
+    if newest_age > dt.timedelta(days=7):
+        return "slow"
+    if len(times) < 2:
+        return "regular"
+    min_gap = min(times[i] - times[i + 1] for i in range(len(times) - 1))
+    if min_gap <= dt.timedelta(hours=26) and newest_age <= dt.timedelta(hours=72):
+        return "fast"
+    if min_gap > dt.timedelta(hours=96):
+        return "slow"
+    return "regular"
+
+
+def parse_rss_candidates(xml_bytes: bytes, now: dt.datetime) -> tuple[bool, str, dict]:
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        return False, f"xml error: {exc}", {}
+    channel = None
+    for elem in root.iter():
+        if local_name(elem.tag) == "channel":
+            channel = elem
+            break
+    if channel is None:
+        return False, "no RSS channel element", {}
+    title = ""
+    lang = ""
+    pub_times: list[dt.datetime] = []
+    newest_enc = ""
+    newest_time: dt.datetime | None = None
+    for child in channel:
+        name = local_name(child.tag)
+        if name == "title" and not title and child.text:
+            title = child.text.strip()
+        elif name == "language" and not lang and child.text:
+            lang = child.text.strip()
+        elif name == "item":
+            enc_url = ""
+            enc_type = ""
+            pub_raw = ""
+            for ic in child:
+                iname = local_name(ic.tag)
+                if iname == "enclosure":
+                    enc_url = (ic.attrib.get("url") or "").strip()
+                    enc_type = (ic.attrib.get("type") or "").strip().lower()
+                elif iname == "pubDate" and ic.text:
+                    pub_raw = ic.text.strip()
+            if not enc_url:
+                continue
+            if enc_type and not enc_type.startswith("audio"):
+                continue
+            pub = parse_pub_date(pub_raw)
+            if pub is None or pub > now + MAX_FUTURE:
+                continue
+            pub_times.append(pub)
+            if newest_time is None or pub > newest_time:
+                newest_time = pub
+                newest_enc = enc_url
+    lang_low = lang.lower()
+    if lang_low and not (lang_low == "en" or lang_low.startswith("en-") or lang_low.startswith("en_")):
+        return False, f"non-english language: {lang}", {}
+    if newest_time is None:
+        return False, "no valid audio enclosure items", {}
+    if now - newest_time > NEWEST_MAX_AGE:
+        return False, "newest episode older than 30d", {}
+    recent_60 = [t for t in pub_times if now - t <= RECENT_WINDOW]
+    if len(recent_60) < 2:
+        return False, f"only {len(recent_60)} episodes in last 60d", {}
+    tier = classify_tier(pub_times, now)
+    return True, "", {
+        "channel_title": bound_show(title),
+        "language": lang or "unspecified",
+        "newest_enclosure": newest_enc,
+        "newest_published": newest_time.isoformat(),
+        "recent_60d": len(recent_60),
+        "tier": tier,
+    }
+
+
+def looks_like_playlist(head: bytes) -> bool:
+    h = head.removeprefix(b"\xef\xbb\xbf").lstrip()[:64].lower()
+    return any(h.startswith(p) for p in PLAYLIST_PREFIXES)
+
+
+def verify_feed(candidate: dict, now: dt.datetime) -> dict:
+    feed_url = candidate["url"].strip()
+    ok, reason = check_url_and_dns(feed_url)
+    if not ok:
+        return {"ok": False, "url": feed_url, "reason": f"feed url: {reason}"}
+    opener = build_opener(verify_dns=True)
+    req = urllib.request.Request(feed_url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1"})
+    try:
+        with opener.open(req, timeout=RSS_TIMEOUT) as resp:
+            if resp.status != 200:
+                return {"ok": False, "url": feed_url, "reason": f"rss status {resp.status}"}
+            body = resp.read(MAX_FEED_BYTES + 1)
+    except Exception as exc:
+        return {"ok": False, "url": feed_url, "reason": f"rss fetch: {type(exc).__name__}"}
+    if len(body) > MAX_FEED_BYTES:
+        return {"ok": False, "url": feed_url, "reason": "rss exceeds 4 MiB"}
+    ok, reason, meta = parse_rss_candidates(body, now)
+    if not ok:
+        return {"ok": False, "url": feed_url, "reason": reason}
+    enc_url = meta["newest_enclosure"]
+    ok, reason = check_url_and_dns(enc_url)
+    if not ok:
+        return {"ok": False, "url": feed_url, "reason": f"enclosure url: {reason}"}
+    ereq = urllib.request.Request(enc_url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-1023"})
+    try:
+        with opener.open(ereq, timeout=RANGE_TIMEOUT) as eresp:
+            if eresp.status not in (200, 206):
+                return {"ok": False, "url": feed_url, "reason": f"enclosure status {eresp.status}"}
+            ctype = (eresp.headers.get("Content-Type") or "").lower()
+            head = eresp.read(1024)
+    except Exception as exc:
+        return {"ok": False, "url": feed_url, "reason": f"enclosure fetch: {type(exc).__name__}"}
+    if "text/html" in ctype or "application/xhtml" in ctype:
+        return {"ok": False, "url": feed_url, "reason": f"enclosure content-type {ctype}"}
+    if not head or looks_like_playlist(head):
+        return {"ok": False, "url": feed_url, "reason": "enclosure empty or playlist"}
+    show = bound_show(candidate.get("show") or meta["channel_title"])
+    if not show:
+        return {"ok": False, "url": feed_url, "reason": "missing show name"}
+    return {
+        "ok": True,
+        "show": show,
+        "url": feed_url,
+        "norm": candidate["norm"],
+        "source": candidate.get("source", ""),
+        "genre": candidate.get("genre", ""),
+        "tier": meta["tier"],
+        "newest_published": meta["newest_published"],
+        "recent_60d": meta["recent_60d"],
+    }
+
+
+def fetch_json(url: str, timeout: int = 20, retries: int = 2) -> dict | None:
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt < retries:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            print(f"warn: directory fetch {exc.code} for {url[:90]}", file=sys.stderr)
+            return None
+        except Exception as exc:
+            if attempt < retries:
+                time.sleep(1.0)
+                continue
+            print(f"warn: directory fetch error {type(exc).__name__} for {url[:90]}", file=sys.stderr)
+            return None
+    return None
+
+
+def alias_feed_key(raw: str) -> tuple[str, str, str]:
+    u = urllib.parse.urlsplit(raw.strip())
+    host = (u.hostname or "").lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    path = u.path
+    if path == "/" or len(path) > 1:
+        path = path.rstrip("/")
+    return (host, path, u.query)
+
+
+def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set[str] | None = None) -> tuple[bool, str]:
+    feed_url = (feed_url or "").strip()
+    if not feed_url.lower().startswith("https://"):
+        return False, "non-https feed"
+    host = (urllib.parse.urlsplit(feed_url).hostname or "").lower().rstrip(".")
+    if any(host == h or host.endswith("." + h) for h in SPAM_HOSTS):
+        return False, "spam template host"
+    low = (show or "").lower()
+    if any(sub in low for sub in SPAM_TITLE_SUBSTRINGS):
+        return False, "spam template title"
+    gset = genres or set()
+    if genre not in ALLOWED_CHART_GENRES and not (gset & ALLOWED_CHART_GENRES):
+        return False, f"disallowed genre: {genre or 'none'}"
+    return True, ""
+
+
+def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) -> tuple[list[dict], dict]:
+    seen_norms = set(existing_norms)
+    seen_aliases = {alias_feed_key(n) for n in existing_norms}
+    candidates: list[dict] = []
+    stats = {"chart_ids": 0, "chart_hits": 0, "search_calls": 0, "search_hits": 0, "skipped_invalid": 0, "skipped_dup": 0, "skipped_filtered": 0}
+
+    def add_item(show: str, feed_url: str, source: str, genre: str, genres: set[str] | None = None) -> None:
+        feed_url = (feed_url or "").strip()
+        if not feed_url:
+            return
+        ok, _ = is_allowed_discovered_feed(show, feed_url, genre, genres)
+        if not ok:
+            stats["skipped_filtered"] += 1
+            return
+        try:
+            norm = normalize_feed_url(feed_url)
+        except ValueError:
+            stats["skipped_invalid"] += 1
+            return
+        akey = alias_feed_key(norm)
+        if norm in seen_norms or akey in seen_aliases:
+            stats["skipped_dup"] += 1
+            return
+        seen_norms.add(norm)
+        seen_aliases.add(akey)
+        candidates.append({"show": bound_show(show), "url": feed_url, "norm": norm, "source": source, "genre": genre})
+
+    # 1. Apple Marketing Tools top charts + batched iTunes lookup.
+    chart_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for cc in CHART_COUNTRIES:
+        url = f"https://rss.applemarketingtools.com/api/v2/{cc}/podcasts/top/100/podcasts.json"
+        data = fetch_json(url, timeout=15, retries=1)
+        if not data:
+            continue
+        for item in data.get("feed", {}).get("results", []):
+            pid = str(item.get("id") or "").strip()
+            if not pid or pid in seen_ids:
+                continue
+            seen_ids.add(pid)
+            chart_ids.append(pid)
+        time.sleep(0.25)
+    stats["chart_ids"] = len(chart_ids)
+    for start in range(0, len(chart_ids), 100):
+        chunk = chart_ids[start : start + 100]
+        lookup_url = "https://itunes.apple.com/lookup?entity=podcast&id=" + ",".join(chunk)
+        data = fetch_json(lookup_url, timeout=20, retries=2)
+        if data:
+            for item in data.get("results", []):
+                genre = str(item.get("primaryGenreName") or "")
+                genres = set(item.get("genres") or [])
+                add_item(str(item.get("collectionName") or ""), str(item.get("feedUrl") or ""), "apple-chart", genre, genres)
+                stats["chart_hits"] += 1
+        time.sleep(0.35)
+
+    # 2. iTunes Search API across English categories and storefronts.
+    for cc, terms in SEARCH_PLAN:
+        for term in terms:
+            if len(candidates) >= max_candidates:
+                return candidates, stats
+            q = urllib.parse.urlencode({
+                "media": "podcast",
+                "entity": "podcast",
+                "limit": "200",
+                "country": cc,
+                "term": term,
+            })
+            data = fetch_json(f"https://itunes.apple.com/search?{q}", timeout=20, retries=2)
+            stats["search_calls"] += 1
+            if data:
+                for item in data.get("results", []):
+                    genre = str(item.get("primaryGenreName") or "")
+                    genres = set(item.get("genres") or [])
+                    add_item(str(item.get("collectionName") or ""), str(item.get("feedUrl") or ""), f"itunes:{cc}:{term}", genre, genres)
+                    stats["search_hits"] += 1
+            time.sleep(0.35)
+    return candidates, stats
+
+
+def rank_verified(verified: list[dict]) -> list[dict]:
+    tier_order = {"fast": 0, "regular": 1, "slow": 2}
+    return sorted(
+        verified,
+        key=lambda v: (
+            tier_order.get(v["tier"], 3),
+            -dt.datetime.fromisoformat(v["newest_published"]).timestamp(),
+            v["show"].lower(),
+            v["norm"],
+        ),
+    )
+
+
+def merge_feeds_preserve_order(existing_data: dict, selected: list[dict], today: str) -> dict:
+    existing_feeds = list(existing_data.get("feeds") or [])
+    seen = set()
+    seen_aliases = set()
+    for f in existing_feeds:
+        try:
+            n = normalize_feed_url(f["url"])
+            seen.add(n)
+            seen_aliases.add(alias_feed_key(n))
+        except ValueError:
+            pass
+    added = []
+    tier_counts = {"fast": 0, "regular": 0, "slow": 0}
+    for v in selected:
+        norm = normalize_feed_url(v["url"])
+        akey = alias_feed_key(norm)
+        if norm in seen or akey in seen_aliases:
+            continue
+        seen.add(norm)
+        seen_aliases.add(akey)
+        added.append({"show": bound_show(v["show"]), "url": v["url"].strip()})
+        if v.get("tier") in tier_counts:
+            tier_counts[v["tier"]] += 1
+    out = dict(existing_data)
+    note = str(out.get("_note") or "").rstrip()
+    suffix = (
+        f" Expanded {today} from {len(existing_feeds)} to {len(existing_feeds) + len(added)} live-verified "
+        f"active English HTTPS feeds via scripts/discover-podcast-feeds (fast={tier_counts['fast']}, "
+        f"regular={tier_counts['regular']}, slow={tier_counts['slow']}; genre-filtered, template-spam filtered, "
+        f"HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest "
+        f"enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates)."
+    )
+    out["_note"] = note + suffix
+    out["feeds"] = existing_feeds + added
+    return out
+
+
+def atomic_write_json(path: str, data: dict) -> None:
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".podcast-feeds-", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+class _SelfTests(unittest.TestCase):
+    def test_url_and_ip_guards(self):
+        for bad in (
+            "",
+            "ftp://example.com/feed.xml",
+            "https://user:pass@example.com/feed.xml",
+            "http://127.0.0.1/feed.xml",
+            "http://localhost/feed.xml",
+            "https://feeds.example.com:8443/feed.xml",
+            "http://intranet/feed.xml",
+            "https://a.internal/feed.xml",
+            "https://a.home.arpa/feed.xml",
+            "https://example.com/" + "a" * MAX_URL_BYTES,
+        ):
+            ok, _ = check_feed_url(bad)
+            self.assertFalse(ok, f"expected refused: {bad}")
+        for ip in ("10.0.0.1", "127.0.0.1", "100.64.0.1", "192.168.1.5", "64:ff9b::1", "64:ff9b:1::1", "fc00::1", "fe80::1"):
+            self.assertFalse(is_permitted_ip(ip), f"expected blocked IP: {ip}")
+        for ip in ("1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"):
+            self.assertTrue(is_permitted_ip(ip), f"expected public IP: {ip}")
+
+    def test_normalize_feed_url(self):
+        self.assertEqual(
+            normalize_feed_url("HTTPS://Feeds.Example.COM.:443/show.xml/#frag"),
+            "https://feeds.example.com/show.xml",
+        )
+        self.assertEqual(
+            normalize_feed_url("http://feeds.example.com:80/"),
+            "http://feeds.example.com",
+        )
+
+    def test_redirect_handler_blocks_private_and_odd_port(self):
+        h = SafeRedirectHandler(max_redirects=2, verify_dns=False)
+        req = urllib.request.Request("https://feeds.example.com/a.xml")
+        for bad in ("http://127.0.0.1/b.xml", "https://feeds.example.com:8443/b.xml", "file:///etc/passwd"):
+            with self.assertRaises(urllib.error.URLError):
+                h.redirect_request(req, None, 302, "Found", {}, bad)
+
+    def test_parse_rss_language_and_cadence(self):
+        now = dt.datetime(2026, 12, 25, 22, 0, 0, tzinfo=dt.timezone.utc)
+        def make_rss(lang: str, dates: list[str], enc_type: str = "audio/mpeg") -> bytes:
+            items = "".join(
+                f"<item><title>E{i}</title><pubDate>{d}</pubDate>"
+                f"<enclosure url='https://cdn.example.com/{i}.mp3' type='{enc_type}'/></item>"
+                for i, d in enumerate(dates)
+            )
+            return f"<rss version='2.0'><channel><title>Show</title><language>{lang}</language>{items}</channel></rss>".encode()
+
+        d1 = email.utils.format_datetime(now - dt.timedelta(hours=2))
+        d2 = email.utils.format_datetime(now - dt.timedelta(hours=10))
+        ok, reason, meta = parse_rss_candidates(make_rss("en-US", [d1, d2]), now)
+        self.assertTrue(ok, reason)
+        self.assertEqual(meta["tier"], "fast")
+
+        ok_es, _, _ = parse_rss_candidates(make_rss("es-ES", [d1, d2]), now)
+        self.assertFalse(ok_es)
+
+        d_old1 = email.utils.format_datetime(now - dt.timedelta(days=2))
+        d_old2 = email.utils.format_datetime(now - dt.timedelta(days=9))
+        ok_s, _, meta_s = parse_rss_candidates(make_rss("en", [d_old1, d_old2]), now)
+        self.assertTrue(ok_s)
+        self.assertEqual(meta_s["tier"], "slow")
+
+        ok_vid, _, _ = parse_rss_candidates(make_rss("en", [d1, d2], enc_type="video/mp4"), now)
+        self.assertFalse(ok_vid)
+
+    def test_merge_preserves_order_and_dedups(self):
+        existing = {
+            "_note": "Base note.",
+            "feeds": [
+                {"show": "One", "url": "https://one.example.com/feed.xml"},
+                {"show": "Two", "url": "https://two.example.com/feed.xml"},
+            ],
+        }
+        selected = [
+            {"show": "Dup One", "url": "HTTPS://ONE.EXAMPLE.COM:443/feed.xml/", "tier": "fast"},
+            {"show": "Three", "url": "https://three.example.com/feed.xml", "tier": "regular"},
+        ]
+        merged = merge_feeds_preserve_order(existing, selected, "2026-12-25")
+        self.assertEqual([f["show"] for f in merged["feeds"]], ["One", "Two", "Three"])
+        self.assertIn("from 2 to 3", merged["_note"])
+
+    def test_discovery_filters_and_www_alias_dedup(self):
+        self.assertTrue(is_allowed_discovered_feed("World Brief", "https://example.com/feed.xml", "News")[0])
+        self.assertFalse(is_allowed_discovered_feed("Plain", "http://example.com/feed.xml", "News")[0])
+        self.assertFalse(is_allowed_discovered_feed("Laughs", "https://example.com/feed.xml", "Comedy")[0])
+        self.assertFalse(is_allowed_discovered_feed("X | The Daily News Now!", "https://example.com/f.xml", "Daily News")[0])
+        self.assertFalse(is_allowed_discovered_feed("Macro with Fexingo: Daily", "https://example.com/f.xml", "Business")[0])
+        self.assertFalse(is_allowed_discovered_feed("Normal Title", "https://feeds.fexingo.com/show.xml", "Business")[0])
+        self.assertEqual(alias_feed_key("https://www.knpr.org/rss/"), alias_feed_key("https://knpr.org/rss"))
+        existing = {"_note": "Base.", "feeds": [{"show": "KNPR", "url": "https://knpr.org/rss"}]}
+        merged = merge_feeds_preserve_order(
+            existing,
+            [{"show": "KNPR Dup", "url": "https://www.knpr.org/rss/", "tier": "fast"}],
+            "2026-12-25",
+        )
+        self.assertEqual(len(merged["feeds"]), 1)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--feeds", default="config/podcast-feeds.json")
+    ap.add_argument("--target-add", type=int, default=600)
+    ap.add_argument("--max-candidates", type=int, default=2600)
+    ap.add_argument("--workers", type=int, default=24)
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--report", default="")
+    ap.add_argument("--self-test", action="store_true")
+    args = ap.parse_args(argv)
+
+    if args.self_test:
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(_SelfTests)
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        return 0 if result.wasSuccessful() else 1
+
+    with open(args.feeds, "r", encoding="utf-8") as fh:
+        existing_data = json.load(fh)
+    existing_feeds = existing_data.get("feeds") or []
+    existing_norms = set()
+    for f in existing_feeds:
+        try:
+            existing_norms.add(normalize_feed_url(f["url"]))
+        except ValueError:
+            pass
+
+    now = dt.datetime.now(dt.timezone.utc)
+    print(f"Loaded {len(existing_feeds)} existing feeds ({len(existing_norms)} normalized).", file=sys.stderr)
+    candidates, dstats = discover_candidates(existing_norms, max_candidates=args.max_candidates)
+    print(f"Discovered {len(candidates)} unique candidates: {json.dumps(dstats)}", file=sys.stderr)
+
+    verified: list[dict] = []
+    rejected: dict[str, int] = {}
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+        futs = [ex.submit(verify_feed, c, now) for c in candidates]
+        done = 0
+        for fut in as_completed(futs):
+            done += 1
+            res = fut.result()
+            if res.get("ok"):
+                verified.append(res)
+            else:
+                reason = str(res.get("reason") or "unknown").split(":", 1)[0]
+                rejected[reason] = rejected.get(reason, 0) + 1
+            if done % 200 == 0:
+                print(f"Verified {done}/{len(candidates)} ({len(verified)} passed)...", file=sys.stderr)
+
+    ranked = rank_verified(verified)
+    selected = ranked[: max(0, args.target_add)]
+    tier_counts = {"fast": 0, "regular": 0, "slow": 0}
+    for v in selected:
+        tier_counts[v["tier"]] = tier_counts.get(v["tier"], 0) + 1
+    all_tier_counts = {"fast": 0, "regular": 0, "slow": 0}
+    for v in ranked:
+        all_tier_counts[v["tier"]] = all_tier_counts.get(v["tier"], 0) + 1
+
+    report = {
+        "generated_at": now.isoformat(),
+        "existing_count": len(existing_feeds),
+        "discovery": dstats,
+        "candidates": len(candidates),
+        "verified_total": len(ranked),
+        "verified_tiers": all_tier_counts,
+        "selected_count": len(selected),
+        "selected_tiers": tier_counts,
+        "rejected_reasons": dict(sorted(rejected.items(), key=lambda kv: -kv[1])),
+        "selected": selected,
+    }
+    if args.report:
+        atomic_write_json(args.report, report)
+        print(f"Wrote report to {args.report}", file=sys.stderr)
+
+    if args.apply and selected:
+        merged = merge_feeds_preserve_order(existing_data, selected, now.strftime("%Y-%m-%d"))
+        atomic_write_json(args.feeds, merged)
+        print(f"Updated {args.feeds}: {len(existing_feeds)} -> {len(merged['feeds'])} feeds.", file=sys.stderr)
+
+    print(json.dumps({
+        "existing_count": len(existing_feeds),
+        "candidates": len(candidates),
+        "verified_total": len(ranked),
+        "verified_tiers": all_tier_counts,
+        "selected_count": len(selected),
+        "selected_tiers": tier_counts,
+        "applied": bool(args.apply and selected),
+    }, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
