@@ -72,9 +72,9 @@ var (
 	// textureSourceSetRetireRevisionsPerOp is how many verified revisions one
 	// appended op names (at most computerevent.TextureSourceSetRetireMaxRevisions).
 	textureSourceSetRetireRevisionsPerOp = 50
-	// textureSourceSetRetireMaxOps sizes one pass: it scans revisions and
-	// documents enough for this many full ops. Revisions that pack badly take
-	// more ops (see retireTextureSourceSetsPass).
+	// textureSourceSetRetireMaxOps sizes the per-pass revision window
+	// (revisionsPerOp * maxOps). textureSourceSetRetireDocumentsPerPass sizes
+	// the distinct raw document-id scan window (see retireTextureSourceSetsPass).
 	textureSourceSetRetireMaxOps = 10
 	// textureSourceSetRetireReclaimEveryOps is how many committed retire ops
 	// between bounded interim incremental_vacuum calls.
@@ -89,8 +89,16 @@ var (
 	// placeholders of one batched row query (below SQLite's bind limit).
 	textureSourceSetRetireCandidateBatch = 400
 	// textureSourceSetRetireDocumentsPerOp bounds how many distinct documents
-	// one retire op names so its writer-lock hold stays small.
-	textureSourceSetRetireDocumentsPerOp = 5
+	// one retire op names so its writer-lock hold stays small. Set to 1 after
+	// Paper seq 18788873 (2026-12-25) timed out reading refs across 5 documents.
+	textureSourceSetRetireDocumentsPerOp = 1
+	// textureSourceSetRetireDocumentsPerPass bounds how many distinct documents
+	// one planner pass scans across its candidate window (50 documents -> 1,000
+	// across textureSourceSetRetireBarrenPasses = 20). Kept separate from
+	// textureSourceSetRetireDocumentsPerOp = 1 so shrinking each op to one
+	// document does not shrink the pass scan window or barren-pass threshold.
+	// When <= 0, falls back to docsPerOp*maxOps.
+	textureSourceSetRetireDocumentsPerPass = 50
 	// textureSourceSetRetireCandidatePage bounds the source_ref.doc_id key
 	// rows one candidate scan page reads via idx_og_key_index_lookup.
 	textureSourceSetRetireCandidatePage = 256
@@ -118,6 +126,11 @@ var textureRetireScanHook func(phase string, rows int)
 // textureRetireAfterPrepareHook, set only by tests, runs after each revision
 // is prepared during planning or apply. Production leaves it nil.
 var textureRetireAfterPrepareHook func(phase string)
+
+// textureRetireAfterVerifyHook, set only by tests, runs after each revision's
+// entities are loaded and verified during planning or apply. Production leaves
+// it nil.
+var textureRetireAfterVerifyHook func(phase string)
 
 // textureSourceSetRetireState is the bounded in-process spare set (planner
 // only; never state, never on the tape).
@@ -280,6 +293,10 @@ type textureRetireEntityRequest struct {
 
 const textureRetireObjectCols = `h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, h.content_hash, h.tombstone, b.body, CAST(h.metadata AS TEXT), h.created_at, h.updated_at, h.superseded_by`
 
+const textureSourceSetRetireHeaderTargetSQL = `SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.tombstone, CAST(h.metadata AS TEXT)
+		FROM og_objects h
+		WHERE h.canonical_id = ? AND h.object_kind = 'choir.texture_revision'`
+
 // loadTextureSourceSetRetireHeaderTarget reads only a revision's object header
 // (no og_bodies join) to resolve its target document and revision identity
 // before loading source_ref rows. When the header is missing, tombstoned,
@@ -287,9 +304,7 @@ const textureRetireObjectCols = `h.canonical_id, h.object_kind, h.owner_id, h.co
 // canonicalID, it returns hasHeaderTarget=false so the caller falls back to a
 // single-revision body read that is immediately discarded.
 func loadTextureSourceSetRetireHeaderTarget(ctx context.Context, q textureRetireQuerier, canonicalID string) (textureRetireTarget, bool, bool, error) {
-	row := q.QueryRowContext(ctx, `SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.tombstone, CAST(h.metadata AS TEXT)
-		FROM og_objects h
-		WHERE h.canonical_id = ? AND h.object_kind = 'choir.texture_revision'`, canonicalID)
+	row := q.QueryRowContext(ctx, textureSourceSetRetireHeaderTargetSQL, canonicalID)
 	var (
 		canonical, kind, owner, computer string
 		tombstone                        bool
@@ -1188,16 +1203,19 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		return 0, err
 	}
 
-	type pendingEntry struct {
+	type verifiedEntry struct {
 		canonicalID string
-		targetKey   string
-		prep        textureRetirePrepared
+		runID       string
+		refIDs      []string
 	}
-	var pending []pendingEntry
-	var requests []textureRetireEntityRequest
+	var verified []verifiedEntry
+	loadedTargets := targets
 	for attempt := 0; attempt < 2; attempt++ {
-		pending = nil
-		requests = nil
+		keyUses := make(map[string]int, len(loadedTargets))
+		for _, t := range loadedTargets {
+			keyUses[t.key()]++
+		}
+		verified = nil
 		var actualTargets []textureRetireTarget
 		mismatch := false
 		for _, entry := range p.Revisions {
@@ -1216,6 +1234,8 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 			if attempt == 0 {
 				if prev, had := provisional[entry.RevisionCanonicalID]; !had || prev != target {
 					mismatch = true
+				}
+				if mismatch {
 					continue
 				}
 			}
@@ -1223,22 +1243,47 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
 			runID := entry.RunID
 			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, &runID, p.AcceptEarlierRowTimes)
+			obj, rev = objectgraph.Object{}, types.Revision{}
 			if textureRetireAfterPrepareHook != nil {
 				textureRetireAfterPrepareHook("apply")
+			}
+			if reason == "" {
+				revEntities, err := textureSourceSetRetireLoadEntities(ctx, tx, []textureRetireEntityRequest{{
+					targetKey: key, scope: target.Scope, ids: prep.entityIDs,
+				}})
+				if err != nil {
+					return 0, err
+				}
+				reason = prep.verifyEntities(revEntities[key])
+				prep.expectedEntities = nil
+				prep.entityIDs = nil
+				revEntities = nil
+				if textureRetireAfterVerifyHook != nil {
+					textureRetireAfterVerifyHook("apply_verify")
+				}
+			}
+			// Release this target's source_ref rows once no later revision in
+			// the same attempt still needs them.
+			if n, ok := keyUses[key]; ok {
+				n--
+				if n <= 0 {
+					delete(keyUses, key)
+					delete(loaded.refs, key)
+				} else {
+					keyUses[key] = n
+				}
 			}
 			if reason != "" {
 				continue
 			}
-			pending = append(pending, pendingEntry{canonicalID: entry.RevisionCanonicalID, targetKey: key, prep: prep})
-			requests = append(requests, textureRetireEntityRequest{
-				targetKey: key, scope: target.Scope, ids: prep.entityIDs,
-			})
+			verified = append(verified, verifiedEntry{canonicalID: entry.RevisionCanonicalID, runID: prep.runID, refIDs: prep.refIDs})
 		}
 		if attempt == 0 && (mismatch || len(actualTargets) != len(provisional)) {
 			// A header omitted or disagreed with its body, or a header-valid
 			// revision turned out unusable; reload refs once for the exact
 			// body-validated target set so cross-target matching and NULL-key
 			// probing match the pre-streaming behavior identically.
+			loadedTargets = actualTargets
 			loaded, err = textureSourceSetRetireLoadRows(ctx, tx, actualTargets, useDerived)
 			if err != nil {
 				return 0, err
@@ -1247,23 +1292,7 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		}
 		break
 	}
-	entities, err := textureSourceSetRetireLoadEntities(ctx, tx, requests)
-	if err != nil {
-		return 0, err
-	}
-	type verifiedEntry struct {
-		canonicalID string
-		runID       string
-		refIDs      []string
-	}
-	var verified []verifiedEntry
 	var removed int64
-	for _, pd := range pending {
-		if pd.prep.verifyEntities(entities[pd.targetKey]) != "" {
-			continue
-		}
-		verified = append(verified, verifiedEntry{canonicalID: pd.canonicalID, runID: pd.prep.runID, refIDs: pd.prep.refIDs})
-	}
 	if len(verified) == 0 {
 		return 0, nil
 	}
@@ -1511,18 +1540,17 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 		return nil, nil, err
 	}
 
-	type pendingEntry struct {
-		canonicalID string
-		target      textureRetireTarget
-		prep        textureRetirePrepared
-	}
-	var pending []pendingEntry
-	var requests []textureRetireEntityRequest
+	var eligible []textureSourceSetRetirePlanned
 	var spared []textureRetireSpared
+	loadedTargets := targets
 	for attempt := 0; attempt < 2; attempt++ {
-		pending = nil
-		requests = nil
+		keyUses := make(map[string]int, len(loadedTargets))
+		for _, t := range loadedTargets {
+			keyUses[t.key()]++
+		}
+		eligible = nil
 		spared = nil
+		var entitySpared []textureRetireSpared
 		var actualTargets []textureRetireTarget
 		mismatch := false
 		for _, c := range candidates {
@@ -1544,29 +1572,67 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 			if attempt == 0 {
 				if prev, had := provisional[cid]; !had || prev != target {
 					mismatch = true
+				}
+				if mismatch {
 					continue
 				}
 			}
 			key := target.key()
 			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
 			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, nil, true)
+			obj, rev = objectgraph.Object{}, types.Revision{}
 			if textureRetireAfterPrepareHook != nil {
 				textureRetireAfterPrepareHook("plan")
 			}
-			if reason != "" {
+			prepared := reason == ""
+			if prepared {
+				revEntities, err := textureSourceSetRetireLoadEntities(ctx, db, []textureRetireEntityRequest{{
+					targetKey: key, scope: target.Scope, ids: prep.entityIDs,
+				}})
+				if err != nil {
+					return nil, nil, err
+				}
+				reason = prep.verifyEntities(revEntities[key])
+				prep.expectedEntities = nil
+				prep.entityIDs = nil
+				revEntities = nil
+				if textureRetireAfterVerifyHook != nil {
+					textureRetireAfterVerifyHook("plan_verify")
+				}
+			}
+			// Release this target's source_ref rows once no later revision in
+			// the same attempt still needs them.
+			if n, ok := keyUses[key]; ok {
+				n--
+				if n <= 0 {
+					delete(keyUses, key)
+					delete(loaded.refs, key)
+				} else {
+					keyUses[key] = n
+				}
+			}
+			if !prepared {
 				spared = append(spared, textureRetireSpared{cid, reason})
 				continue
 			}
-			pending = append(pending, pendingEntry{canonicalID: cid, target: target, prep: prep})
-			requests = append(requests, textureRetireEntityRequest{
-				targetKey: key, scope: target.Scope, ids: prep.entityIDs,
+			if reason != "" {
+				entitySpared = append(entitySpared, textureRetireSpared{cid, reason})
+				continue
+			}
+			eligible = append(eligible, textureSourceSetRetirePlanned{
+				entry: computerevent.TextureSourceSetRetireEntry{
+					RevisionCanonicalID: target.CanonicalID, RunID: prep.runID,
+				},
+				docKey: target.Scope.key() + "\x00" + target.DocID,
 			})
 		}
+		spared = append(spared, entitySpared...)
 		if attempt == 0 && (mismatch || len(actualTargets) != len(provisional)) {
 			// A header omitted or disagreed with its body, or a header-valid
 			// revision turned out unusable; reload refs once for the exact
 			// body-validated target set so cross-target matching and NULL-key
 			// probing match the pre-streaming behavior identically.
+			loadedTargets = actualTargets
 			loaded, err = textureSourceSetRetireLoadRows(ctx, db, actualTargets, useDerived)
 			if err != nil {
 				return nil, nil, err
@@ -1575,31 +1641,16 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 		}
 		break
 	}
-	entities, err := textureSourceSetRetireLoadEntities(ctx, db, requests)
-	if err != nil {
-		return nil, nil, err
-	}
-	var eligible []textureSourceSetRetirePlanned
-	for _, pd := range pending {
-		if reason := pd.prep.verifyEntities(entities[pd.target.key()]); reason != "" {
-			spared = append(spared, textureRetireSpared{pd.canonicalID, reason})
-			continue
-		}
-		eligible = append(eligible, textureSourceSetRetirePlanned{
-			entry: computerevent.TextureSourceSetRetireEntry{
-				RevisionCanonicalID: pd.target.CanonicalID, RunID: pd.prep.runID,
-			},
-			docKey: pd.target.Scope.key() + "\x00" + pd.target.DocID,
-		})
-	}
 	sort.Slice(eligible, func(i, j int) bool {
 		return eligible[i].entry.RevisionCanonicalID < eligible[j].entry.RevisionCanonicalID
 	})
 	return eligible, spared, nil
 }
 
-// RetireTextureSourceSets appends bounded ProjectionOpTextureSourceSetRetire
-// ops for up to textureSourceSetRetireMaxOps ops of at most
+// RetireTextureSourceSets runs one pass that scans up to
+// textureSourceSetRetireRevisionsPerOp * textureSourceSetRetireMaxOps revisions
+// across up to textureSourceSetRetireDocumentsPerPass distinct raw document
+// IDs and appends ProjectionOpTextureSourceSetRetire ops of at most
 // textureSourceSetRetireRevisionsPerOp verified revisions from at most
 // textureSourceSetRetireDocumentsPerOp documents each. It returns the ops
 // appended. A store with no bound projection tape retires nothing (a delete
@@ -1647,8 +1698,15 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 	if docsPerOp <= 0 {
 		docsPerOp = 1
 	}
+	docsPerPass := textureSourceSetRetireDocumentsPerPass
+	if docsPerPass <= 0 {
+		docsPerPass = docsPerOp * maxOps
+	}
+	if docsPerPass < docsPerOp {
+		docsPerPass = docsPerOp
+	}
 	spared := s.textureSourceSetRetire.snapshot()
-	candidates, atEnd, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerOp*maxOps, spared)
+	candidates, atEnd, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerPass, spared)
 	if err != nil {
 		return pass, err
 	}
@@ -1697,11 +1755,12 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 	}
 	docIdx := 0
 	// Every verified revision is appended here, because the scan has already
-	// moved past it. The candidates are bounded above, and an op ends only when
-	// it is full or names docsPerOp documents: at most about twice maxOps ops
-	// when each document id belongs to one owner and computer, and never more
-	// than perOp*maxOps/docsPerOp plus maxOps. Each op is its own transaction
-	// with a rest after it.
+	// moved past it. Candidate discovery bounds distinct raw document IDs at
+	// docsPerPass and total revisions at perOp*maxOps, while packing groups by
+	// scoped (owner, computer, doc_id) key (so multi-scope stores can emit more
+	// than docsPerPass single-doc ops, bounded above by perOp*maxOps). Each op
+	// holds at most docsPerOp documents and perOp revisions and is its own
+	// transaction with a rest after it.
 	for docIdx < len(docOrder) {
 		if err := ctx.Err(); err != nil {
 			return pass, err

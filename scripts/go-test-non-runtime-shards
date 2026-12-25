@@ -102,8 +102,9 @@ timeout_args=(-timeout=60m)
 # names for shard $1. A package's tests run serially and the packages run side
 # by side, so a shard takes about as long as its heaviest package; each test
 # name (one shard for every split package that has it) goes, heaviest first,
-# to the shard where that estimate ends lowest, ties to the lighter total and
-# then the lower index. Weights come from scripts/go-test-split-weights
+# to the shard where the heaviest package it touches finishes earliest
+# (base[s] + max_j(load[s, pkg_j] + w_j)), ties to the lighter total and then
+# the lower index. Weights come from scripts/go-test-split-weights
 # ("<tenths of a second> <package>:<Test>", unlisted weighs 1; "@whole <tenths>" is the
 # load the two whole-package shards start with). Every shard plans the same
 # deal from the same discovery and weights.
@@ -149,16 +150,16 @@ plan_split() {
         while (j >= 1 && tw[idx[j]] < tw[v]) { idx[j + 1] = idx[j]; j-- }
         idx[j + 1] = v
       }
-      for (s = 0; s < shards; s++) { base[s] = (s >= shards - wholes) ? whole_base : 0; mx[s] = 0; tot[s] = 0 }
+      for (s = 0; s < shards; s++) { base[s] = (s >= shards - wholes) ? whole_base : 0; tot[s] = 0 }
       for (i = 1; i <= nn; i++) {
         n = idx[i]; best = -1
         for (s = 0; s < shards; s++) {
-          m = mx[s]
-          for (j = 1; j <= cnt[n]; j++) { l = load[s, ipkg[n, j]] + iw[n, j]; if (l > m) m = l }
-          after = base[s] + m
-          if (best < 0 || after < best_after || (after == best_after && tot[s] < tot[best])) { best = s; best_after = after }
+          pm = 0
+          for (j = 1; j <= cnt[n]; j++) { l = load[s, ipkg[n, j]] + iw[n, j]; if (l > pm) pm = l }
+          pkg_after = base[s] + pm
+          if (best < 0 || pkg_after < best_after || (pkg_after == best_after && tot[s] < tot[best])) { best = s; best_after = pkg_after }
         }
-        for (j = 1; j <= cnt[n]; j++) { load[best, ipkg[n, j]] += iw[n, j]; if (load[best, ipkg[n, j]] > mx[best]) mx[best] = load[best, ipkg[n, j]] }
+        for (j = 1; j <= cnt[n]; j++) { load[best, ipkg[n, j]] += iw[n, j] }
         tot[best] += tw[n]
         if (best == me) print n
       }
@@ -180,19 +181,71 @@ discover_split() {
   fi
 }
 
+# Splits test names ($2..) into anchored ^(...)$ regex chunks in global
+# `batches` (and UTF-8 byte lengths in `batch_bytes`), each strictly <= $1
+# UTF-8 bytes. Fails closed (exit 2) if any single name + ^()$ exceeds $1.
+build_run_regex_batches() {
+  local LC_ALL=C
+  local max_bytes="$1"
+  shift
+  batches=()
+  batch_bytes=()
+  local cur=""
+  local name
+  for name in "$@"; do
+    if (( ${#name} + 4 > max_bytes )); then
+      echo "test name (${#name} bytes + 4 delimiter bytes) exceeds MAX_RUN_REGEX_BYTES=${max_bytes}: ${name}" >&2
+      return 2
+    fi
+    if [[ -z "$cur" ]]; then
+      cur="$name"
+    elif (( ${#cur} + 1 + ${#name} + 4 > max_bytes )); then
+      batches+=("^(${cur})$")
+      batch_bytes+=("$(( ${#cur} + 4 ))")
+      cur="$name"
+    else
+      cur="${cur}|${name}"
+    fi
+  done
+  if [[ -n "$cur" ]]; then
+    batches+=("^(${cur})$")
+    batch_bytes+=("$(( ${#cur} + 4 ))")
+  fi
+}
+
 # Runs one virtual shard's split tests ($1 label, $2 plan from plan_split).
+# Chunks large -run patterns to MAX_RUN_REGEX_BYTES (default 65536, half of
+# Linux's 128 KiB MAX_ARG_STRLEN) so no shard fails exec with E2BIG.
 run_split_plan() {
   local label="$1"
   local plan="$2"
   shift 2
+  local max_regex_bytes="${MAX_RUN_REGEX_BYTES:-65536}"
+  if ! [[ "$max_regex_bytes" =~ ^[1-9][0-9]*$ ]]; then
+    echo "MAX_RUN_REGEX_BYTES must be a positive integer, got: $max_regex_bytes" >&2
+    return 2
+  fi
   local -a selected=()
   mapfile -t selected < <(tail -n +2 <<<"$plan")
   local k="${plan%%$'\n'*}"
   k="${k#K }"
+  local -a batches=() batch_bytes=()
+  build_run_regex_batches "$max_regex_bytes" "${selected[@]}" || return $?
+  if (( ${#batches[@]} == 1 )); then
+    echo "Running ${#selected[@]} of ${k} test names of ${#split_packages[@]} split packages (${split_packages[*]#"${module}/"}) in ${label}"
+    "$(dirname "$0")/go-test-with-timing" -count=1 "${timeout_args[@]}" "${split_packages[@]}" -run "${batches[0]}" "$@"
+    return $?
+  fi
+  echo "Running ${#selected[@]} of ${k} test names of ${#split_packages[@]} split packages (${split_packages[*]#"${module}/"}) in ${label} (${#batches[@]} chunks, max ${max_regex_bytes}B/regex)"
+  local rc=0
+  local i=0
   local regex
-  regex="$(IFS='|'; echo "^(${selected[*]})$")"
-  echo "Running ${#selected[@]} of ${k} test names of ${#split_packages[@]} split packages (${split_packages[*]#"${module}/"}) in ${label}"
-  "$(dirname "$0")/go-test-with-timing" -count=1 "${timeout_args[@]}" "${split_packages[@]}" -run "$regex" "$@"
+  for regex in "${batches[@]}"; do
+    i=$((i + 1))
+    echo "  chunk ${i}/${#batches[@]} (${batch_bytes[i-1]} bytes)"
+    "$(dirname "$0")/go-test-with-timing" -count=1 "${timeout_args[@]}" "${split_packages[@]}" -run "$regex" "$@" || rc=1
+  done
+  return "$rc"
 }
 
 if [[ -z "${SHARD_INDEX:-}" ]]; then

@@ -1224,6 +1224,12 @@ const (
 	finalizeTimeout = 5 * time.Minute
 )
 
+// inPlaceRecoveryTimeout bounds RecoverPrepared in recoverPreparedInPlaceLocked.
+// Match finalizeTimeout so a slow-but-valid finalize (e.g. a Texture
+// source-set retire op under host cache reclaim, Paper seq 18788873 on
+// 2026-12-25) is not cut off at 1m and retried forever as ErrProjectionPoison.
+var inPlaceRecoveryTimeout = finalizeTimeout
+
 // detached returns a context that keeps ctx's values but not its cancellation,
 // ends at timeout, and ends when InterruptDetachedWork runs. Work that must
 // settle canonical state after its caller left uses it; shutdown still stops it.
@@ -1327,7 +1333,7 @@ func (a *ComputerEventAppender) recoverPreparedInPlaceLocked(ctx context.Context
 			a.recoveryFailedAt = time.Now()
 		}
 	}
-	rctx, cancel := a.detached(ctx, time.Minute)
+	rctx, cancel := a.detached(ctx, inPlaceRecoveryTimeout)
 	defer cancel()
 	err := a.RecoverPrepared(rctx)
 	head, herr := a.projection.Head(rctx, a.computerID)

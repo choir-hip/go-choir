@@ -57,10 +57,47 @@ plan_deal() {
     }'
 }
 
+# Splits test names ($2..) into anchored ^(...)$ regex chunks in global
+# `batches` (and UTF-8 byte lengths in `batch_bytes`), each strictly <= $1
+# UTF-8 bytes. Fails closed (exit 2) if any single name + ^()$ exceeds $1.
+build_run_regex_batches() {
+  local LC_ALL=C
+  local max_bytes="$1"
+  shift
+  batches=()
+  batch_bytes=()
+  local cur=""
+  local name
+  for name in "$@"; do
+    if (( ${#name} + 4 > max_bytes )); then
+      echo "test name (${#name} bytes + 4 delimiter bytes) exceeds MAX_RUN_REGEX_BYTES=${max_bytes}: ${name}" >&2
+      return 2
+    fi
+    if [[ -z "$cur" ]]; then
+      cur="$name"
+    elif (( ${#cur} + 1 + ${#name} + 4 > max_bytes )); then
+      batches+=("^(${cur})$")
+      batch_bytes+=("$(( ${#cur} + 4 ))")
+      cur="$name"
+    else
+      cur="${cur}|${name}"
+    fi
+  done
+  if [[ -n "$cur" ]]; then
+    batches+=("^(${cur})$")
+    batch_bytes+=("$(( ${#cur} + 4 ))")
+  fi
+}
+
 run_shard() {
   local shard_index="$1"
   shift
   local status=0
+  local max_regex_bytes="${MAX_RUN_REGEX_BYTES:-65536}"
+  if ! [[ "$max_regex_bytes" =~ ^[1-9][0-9]*$ ]]; then
+    echo "MAX_RUN_REGEX_BYTES must be a positive integer, got: $max_regex_bytes" >&2
+    return 2
+  fi
 
   # Discover every package before dealing any: the deal spans both, and a
   # failed discovery runs nothing.
@@ -111,11 +148,26 @@ run_shard() {
       continue
     fi
 
-    local regex
-    regex="$(IFS='|'; echo "^(${selected[*]})$")"
-    echo "Running ${#selected[@]} of ${total} ${package} tests in shard ${shard_index}/${total_shards}"
-    if ! "$(dirname "$0")/go-test-with-timing" "$package" -count=1 -run "$regex" "$@"; then
-      status=1
+    local -a batches=() batch_bytes=()
+    if ! build_run_regex_batches "$max_regex_bytes" "${selected[@]}"; then
+      return 2
+    fi
+    if (( ${#batches[@]} == 1 )); then
+      echo "Running ${#selected[@]} of ${total} ${package} tests in shard ${shard_index}/${total_shards}"
+      if ! "$(dirname "$0")/go-test-with-timing" "$package" -count=1 -run "${batches[0]}" "$@"; then
+        status=1
+      fi
+    else
+      echo "Running ${#selected[@]} of ${total} ${package} tests in shard ${shard_index}/${total_shards} (${#batches[@]} chunks, max ${max_regex_bytes}B/regex)"
+      local i=0
+      local regex
+      for regex in "${batches[@]}"; do
+        i=$((i + 1))
+        echo "  chunk ${i}/${#batches[@]} (${batch_bytes[i-1]} bytes)"
+        if ! "$(dirname "$0")/go-test-with-timing" "$package" -count=1 -run "$regex" "$@"; then
+          status=1
+        fi
+      done
     fi
   done
 

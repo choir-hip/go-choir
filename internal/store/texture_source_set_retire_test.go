@@ -1243,6 +1243,19 @@ func TestTextureSourceSetRetirePlanUsesIndexes(t *testing.T) {
 		t.Fatalf("unindexed probe does not ignore sentinels or restrict to source_ref rows: %s", unQ)
 	}
 
+	headerQ := textureSourceSetRetireHeaderTargetSQL
+	headerPlan := dbxplan.Plan(t, s.db, headerQ, "obj:choir.texture_revision:owner:key-1")
+	t.Logf("header target plan: %s", headerPlan)
+	if !strings.Contains(headerPlan, "USING INDEX") || !strings.Contains(headerPlan, "canonical_id=?") {
+		t.Fatalf("header target plan does not seek og_objects by canonical_id: %s", headerPlan)
+	}
+	if strings.Contains(strings.ToUpper(headerPlan), "SCAN OG_OBJECTS") || strings.Contains(strings.ToLower(headerPlan), "og_bodies") {
+		t.Fatalf("header target plan scans og_objects or joins og_bodies: %s", headerPlan)
+	}
+	if strings.Contains(headerQ, "og_bodies") {
+		t.Fatalf("header target query reads og_bodies: %s", headerQ)
+	}
+
 	entQ := textureSourceSetRetireEntitiesByIDSQL(2)
 	entPlan := dbxplan.BodyByRowid(t, s.db, "b", entQ, "id-1", "id-2")
 	t.Logf("entities plan: %s", entPlan)
@@ -2129,6 +2142,8 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 	const totalValid = 48
 	const bodySize = 256 << 10
 	bigText := strings.Repeat("p", bodySize)
+	bigEntity := projectedEntity("src-a", "https://example.com/a")
+	bigEntity.ReaderSnapshot = map[string]any{"text": strings.Repeat("s", bodySize)}
 
 	var candidates []textureSourceSetRetireCandidate
 	validIDs := make([]string, 0, totalValid)
@@ -2174,12 +2189,14 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 		docID := fmt.Sprintf("doc-stream-%d", i%4)
 		revID := fmt.Sprintf("rev-stream-%03d", i)
 		textureRetireSeedRevisionScoped(t, s, owner, computer, docID, revID, caller.RunID, bigText,
-			[]texturedoc.SourceEntity{a}, []string{"src-a"})
+			[]texturedoc.SourceEntity{bigEntity}, []string{"src-a"})
 		validIDs = append(validIDs, revID)
 		addCand(docID, revID)
 	}
-	// Missing doc_id in outer metadata: must fall back to a discarded body read and retire.
+	// Missing doc_id in outer metadata on more than one revision: each must
+	// fall back to a discarded body read and retire.
 	rewriteMeta("rev-stream-000", func(m map[string]any) { delete(m, "doc_id") })
+	rewriteMeta("rev-stream-002", func(m map[string]any) { delete(m, "doc_id") })
 	// Wrong doc_id in outer metadata: must reload refs for true body rev.DocID and retire.
 	rewriteMeta("rev-stream-001", func(m map[string]any) { m["doc_id"] = "doc-stream-wrong-header" })
 
@@ -2213,7 +2230,9 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 	}
 	addCand("doc-stream-0", corruptRevID)
 
-	// Mismatched ref metadata on its own document: must be spared as ref_field_metadata_created_run_id.
+	// Mismatched ref metadata on its own document: must be spared as
+	// ref_field_metadata_source_entity_version_id (the derived run id moves the
+	// expected entity version, named before created_run_id).
 	sparedDoc, sparedRevID := "doc-stream-spared", "rev-stream-spared"
 	sparedRev, sparedGraph := textureRetireSeedRevisionScoped(t, s, owner, computer, sparedDoc, sparedRevID, caller.RunID,
 		"Spared.", []texturedoc.SourceEntity{a}, []string{"src-a"})
@@ -2260,27 +2279,52 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 
 	validateTextureRetireDerivedKeys(t, s)
 
-	// Measure peak live heap growth during planning and apply.
-	const maxAllowedDelta = 8 << 20 // ~48 * 512 KiB = ~24 MiB if retained; streaming stays well under 8 MiB.
+	// Measure peak live heap growth during planning and apply, both after
+	// prepare and after entity load/verification. Snapshot text alone is
+	// 48 * 256 KiB = 12 MiB, and retained expectedEntities + loaded entity
+	// rows together are ~24 MiB; streaming stays well under 8 MiB.
+	const maxAllowedDelta = 8 << 20
 	var baseHeap, peakPlanDelta, peakApplyDelta uint64
+	var planPrepareSamples, planVerifySamples, applyPrepareSamples, applyVerifySamples int
 	samplePeak := func(phase string) {
 		runtime.GC()
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
-		if ms.HeapAlloc <= baseHeap {
-			return
+		var delta uint64
+		if ms.HeapAlloc > baseHeap {
+			delta = ms.HeapAlloc - baseHeap
 		}
-		delta := ms.HeapAlloc - baseHeap
-		if phase == "plan" && delta > peakPlanDelta {
-			peakPlanDelta = delta
-		}
-		if phase == "apply" && delta > peakApplyDelta {
-			peakApplyDelta = delta
+		switch phase {
+		case "plan":
+			planPrepareSamples++
+			if delta > peakPlanDelta {
+				peakPlanDelta = delta
+			}
+		case "plan_verify":
+			planVerifySamples++
+			if delta > peakPlanDelta {
+				peakPlanDelta = delta
+			}
+		case "apply":
+			applyPrepareSamples++
+			if delta > peakApplyDelta {
+				peakApplyDelta = delta
+			}
+		case "apply_verify":
+			applyVerifySamples++
+			if delta > peakApplyDelta {
+				peakApplyDelta = delta
+			}
 		}
 	}
 	oldAfter := textureRetireAfterPrepareHook
+	oldVerify := textureRetireAfterVerifyHook
 	textureRetireAfterPrepareHook = samplePeak
-	t.Cleanup(func() { textureRetireAfterPrepareHook = oldAfter })
+	textureRetireAfterVerifyHook = samplePeak
+	t.Cleanup(func() {
+		textureRetireAfterPrepareHook = oldAfter
+		textureRetireAfterVerifyHook = oldVerify
+	})
 
 	runtime.GC()
 	var ms runtime.MemStats
@@ -2305,8 +2349,8 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 	if sparedByID[corruptCID] != textureRetireSpareRevisionUnusable {
 		t.Fatalf("corrupt spare reason = %q, want %q", sparedByID[corruptCID], textureRetireSpareRevisionUnusable)
 	}
-	if sparedByID[sparedRevCID] == "" {
-		t.Fatalf("mismatched ref revision was not spared: %v", sparedByID)
+	if want := textureRetireSpareReason("ref_field_metadata_source_entity_version_id"); sparedByID[sparedRevCID] != want {
+		t.Fatalf("mismatched ref spare reason = %q, want %q", sparedByID[sparedRevCID], want)
 	}
 
 	// Build one op containing all planned revisions plus both spared ones to test apply streaming too.
@@ -2336,6 +2380,13 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 		t.Fatalf("apply streaming retire op: %v", err)
 	}
 
+	t.Logf("planner peak live heap delta = %.2f MiB (prepare samples=%d verify samples=%d); apply peak = %.2f MiB (prepare samples=%d verify samples=%d)",
+		float64(peakPlanDelta)/(1<<20), planPrepareSamples, planVerifySamples,
+		float64(peakApplyDelta)/(1<<20), applyPrepareSamples, applyVerifySamples)
+	if planPrepareSamples == 0 || planVerifySamples == 0 || applyPrepareSamples == 0 || applyVerifySamples == 0 {
+		t.Errorf("heap samples missing: plan prepare=%d verify=%d, apply prepare=%d verify=%d",
+			planPrepareSamples, planVerifySamples, applyPrepareSamples, applyVerifySamples)
+	}
 	if peakPlanDelta > maxAllowedDelta {
 		t.Errorf("planner peak live heap delta = %.2f MiB, want <= %.2f MiB", float64(peakPlanDelta)/(1<<20), float64(maxAllowedDelta)/(1<<20))
 	}
@@ -2539,5 +2590,455 @@ func TestTextureSourceSetRetireStreamsReplaysMissingDocIDAndCorrupt(t *testing.T
 		!reflect.DeepEqual(liveWitness.Tables, replayWitness.Tables) || !reflect.DeepEqual(liveWitness.TableSchemas, replayWitness.TableSchemas) {
 		t.Fatalf("store witness differs: live %s/%s replay %s/%s",
 			liveWitness.SchemaHash, liveWitness.ContentRoot, replayWitness.SchemaHash, replayWitness.ContentRoot)
+	}
+}
+
+// A NULL source_ref.doc_id key combined with a second-attempt ref reload
+// (wrong header doc_id forces attempt 1) must still fail closed for every
+// target on both the planner and apply.
+func TestTextureSourceSetRetireNullDocKeyWithSecondAttemptReload(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	h, start, caller := newTextureRetireHarness(t)
+	s := h.live
+	owner, computer := start.OwnerID, start.ComputerID
+	a := projectedEntity("src-a", "https://example.com/a")
+	textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-nullkey-good", "rev-nullkey-good", caller.RunID, "Good.",
+		[]texturedoc.SourceEntity{a}, []string{"src-a"})
+	wrongRev, _ := textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-nullkey-wrong", "rev-nullkey-wrong", caller.RunID, "Wrong.",
+		[]texturedoc.SourceEntity{a}, []string{"src-a"})
+	wrongCID, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-nullkey-wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wrongMetaRaw string
+	var wrongBody []byte
+	if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
+		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, wrongCID).Scan(&wrongMetaRaw, &wrongBody); err != nil {
+		t.Fatalf("read wrong-header revision: %v", err)
+	}
+	var wrongMeta map[string]any
+	if err := json.Unmarshal([]byte(wrongMetaRaw), &wrongMeta); err != nil {
+		t.Fatal(err)
+	}
+	wrongMeta["doc_id"] = "doc-nullkey-header-wrong"
+	newWrongMeta, err := json.Marshal(wrongMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE og_objects SET metadata = ?, content_hash = ? WHERE canonical_id = ?`,
+		string(newWrongMeta), objectgraph.ContentHash(ogKindTexRev, wrongBody, newWrongMeta), wrongCID); err != nil {
+		t.Fatalf("rewrite wrong-header revision: %v", err)
+	}
+
+	// A malformed source_ref with no doc_id yields a NULL source_ref.doc_id key.
+	foreignComputer := "foreign-nullkey-computer"
+	foreignCanonical, err := BuildTextureSourceRefCanonicalIDByScope(owner, foreignComputer, "rev-foreign-nullkey", "nullkey-occ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignBody := map[string]any{
+		"canonical_id": foreignCanonical, "owner_id": owner, "computer_id": foreignComputer,
+		"texture_revision_id": "rev-foreign-nullkey",
+	}
+	foreignObj, err := lifecycleObject(TextureSourceRefObjectKind, owner, foreignComputer, foreignCanonical+"\x00nullkey", foreignBody,
+		map[string]any{"texture_revision_id": "rev-foreign-nullkey", "computer_id": foreignComputer}, wrongRev.CreatedAt, wrongRev.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignRaw, err := json.Marshal(foreignObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpObject, CanonicalID: foreignObj.CanonicalID, Body: foreignRaw,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	validateTextureRetireDerivedKeys(t, s)
+	var nullKeys int
+	if err := s.retireReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_key_index
+		WHERE key_name = ? AND key_value IS NULL AND canonical_id <> ''`, objectgraph.KeySourceRefDocID).Scan(&nullKeys); err != nil || nullKeys != 1 {
+		t.Fatalf("NULL-key source_ref rows = %d, %v; want 1", nullKeys, err)
+	}
+
+	goodCID, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-nullkey-good")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands := []textureSourceSetRetireCandidate{
+		{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-nullkey-good", CanonicalID: goodCID}},
+		{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-nullkey-wrong", CanonicalID: wrongCID}},
+	}
+	counts := map[string]int{}
+	oldHook := textureRetireScanHook
+	textureRetireScanHook = func(phase string, rows int) { counts[phase] += rows }
+	t.Cleanup(func() { textureRetireScanHook = oldHook })
+
+	planned, newlySpared, err := s.textureSourceSetRetirePlan(ctx, cands)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(planned) != 0 {
+		t.Fatalf("planned = %+v, want none with a NULL ref key", planned)
+	}
+	if len(newlySpared) != 2 {
+		t.Fatalf("newlySpared = %+v, want both revisions spared as %q", newlySpared, textureRetireSpareNullDocKey)
+	}
+	for _, sp := range newlySpared {
+		if sp.reason != textureRetireSpareNullDocKey {
+			t.Fatalf("spare %s reason = %q, want %q", sp.canonicalID, sp.reason, textureRetireSpareNullDocKey)
+		}
+	}
+	if counts["refs_unindexed"] == 0 {
+		t.Fatalf("NULL-key probe did not run: scans %v", counts)
+	}
+	if counts["refs"] != 0 {
+		t.Fatalf("fail-closed NULL-key path read ref bodies: scans %v", counts)
+	}
+
+	entries := []computerevent.TextureSourceSetRetireEntry{
+		{RevisionCanonicalID: goodCID, RunID: caller.RunID},
+		{RevisionCanonicalID: wrongCID, RunID: caller.RunID},
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].RevisionCanonicalID < entries[j].RevisionCanonicalID })
+	opBody, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+		Revisions: entries, Reason: "NULL doc key with second attempt reload",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: opBody,
+	}}); err != nil {
+		t.Fatalf("apply NULL-key op: %v", err)
+	}
+	for _, revID := range []string{"rev-nullkey-good", "rev-nullkey-wrong"} {
+		if present, _, _ := textureRetireMarker(t, textureRetireRevisionObject(t, s, owner, computer, revID)); present {
+			t.Fatalf("apply stamped %s despite a NULL ref key", revID)
+		}
+	}
+	if refs, entities := sourceRowCount(t, s, owner, computer); refs != 2 || entities != 2 {
+		t.Fatalf("rows after NULL-key apply: refs=%d entities=%d, want 2 and 2", refs, entities)
+	}
+}
+
+// Cross-target byRev ambiguity with a wrong header: two owners/computers share
+// a revision id, one header names a wrong doc_id (forcing a second-attempt
+// ref reload), and a foreign row names the shared revision id. Both targets
+// must be spared deterministically live.
+func TestTextureSourceSetRetireSharedRevisionIDWithWrongHeaderSparesAll(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	h, start, caller := newTextureRetireHarness(t)
+	s := h.live
+	ownerA, computerA := start.OwnerID, start.ComputerID
+	ownerB, computerB := "owner-b1-wrong-header", "computer-b1-wrong-header"
+	docA, docB := "doc-b1-wrong-a", "doc-b1-wrong-b"
+	revID := "rev-b1-wrong-shared"
+	a := projectedEntity("src-a", "https://example.com/a")
+	revA, _ := textureRetireSeedRevisionScoped(t, s, ownerA, computerA, docA, revID, caller.RunID, "A.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+	textureRetireSeedRevisionScoped(t, s, ownerB, computerB, docB, revID, caller.RunID, "B.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+
+	canonicalA, err := lifecycleCanonicalID(ogKindTexRev, ownerA, computerA, revID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonicalB, err := lifecycleCanonicalID(ogKindTexRev, ownerB, computerB, revID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metaRaw string
+	var body []byte
+	if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
+		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, canonicalA).Scan(&metaRaw, &body); err != nil {
+		t.Fatalf("read rev A header: %v", err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal([]byte(metaRaw), &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta["doc_id"] = "doc-b1-wrong-header"
+	wrongMeta, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE og_objects SET metadata = ?, content_hash = ? WHERE canonical_id = ?`,
+		string(wrongMeta), objectgraph.ContentHash(ogKindTexRev, body, wrongMeta), canonicalA); err != nil {
+		t.Fatalf("rewrite rev A header: %v", err)
+	}
+
+	foreignOwner, foreignComputer := ownerA, "foreign-b1-wrong-header"
+	foreignCanonical, err := BuildTextureSourceRefCanonicalIDByScope(foreignOwner, foreignComputer, revID, "foreign-wrong-occ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignBody := map[string]any{
+		"canonical_id": foreignCanonical, "owner_id": foreignOwner, "computer_id": foreignComputer,
+		"doc_id": docA, "texture_revision_id": revID,
+	}
+	foreignObj, err := lifecycleObject(TextureSourceRefObjectKind, foreignOwner, foreignComputer, foreignCanonical+"\x00foreign-wrong", foreignBody, map[string]any{
+		"canonical_id": foreignCanonical, "doc_id": docA, "texture_revision_id": revID, "computer_id": foreignComputer,
+	}, revA.CreatedAt, revA.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignRaw, err := json.Marshal(foreignObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpObject, CanonicalID: foreignObj.CanonicalID, Body: foreignRaw,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	validateTextureRetireDerivedKeys(t, s)
+
+	cands := []textureSourceSetRetireCandidate{
+		{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: ownerA, ComputerID: computerA}, RevisionID: revID, CanonicalID: canonicalA}},
+		{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: ownerB, ComputerID: computerB}, RevisionID: revID, CanonicalID: canonicalB}},
+	}
+	planned, newlySpared, err := s.textureSourceSetRetirePlan(ctx, cands)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(planned) != 0 {
+		t.Fatalf("planned = %+v, want none with a shared revision id and wrong header", planned)
+	}
+	if len(newlySpared) != 2 {
+		t.Fatalf("newlySpared = %+v, want both targets spared", newlySpared)
+	}
+	for _, sp := range newlySpared {
+		if sp.reason != textureRetireSpareRunIDs {
+			t.Fatalf("spare %s reason = %q, want %q", sp.canonicalID, sp.reason, textureRetireSpareRunIDs)
+		}
+	}
+	entries := []computerevent.TextureSourceSetRetireEntry{
+		{RevisionCanonicalID: canonicalA, RunID: caller.RunID},
+		{RevisionCanonicalID: canonicalB, RunID: caller.RunID},
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].RevisionCanonicalID < entries[j].RevisionCanonicalID })
+	opBody, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+		Revisions: entries, Reason: "shared rev id with wrong header",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: opBody,
+	}}); err != nil {
+		t.Fatalf("append apply op: %v", err)
+	}
+	for _, tc := range []struct{ owner, computer string }{{ownerA, computerA}, {ownerB, computerB}} {
+		obj := textureRetireRevisionObject(t, s, tc.owner, tc.computer, revID)
+		if present, _, _ := textureRetireMarker(t, obj); present {
+			t.Fatalf("revision %s/%s was stamped despite shared rev id ambiguity", tc.owner, tc.computer)
+		}
+		if refs, entities := sourceRowCount(t, s, tc.owner, tc.computer); refs != 1 || entities != 1 {
+			t.Fatalf("rows %s/%s refs=%d entities=%d, want 1 and 1", tc.owner, tc.computer, refs, entities)
+		}
+	}
+	var foreignCount int
+	if err := s.retireReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects WHERE canonical_id = ?`, foreignObj.CanonicalID).Scan(&foreignCount); err != nil || foreignCount != 1 {
+		t.Fatalf("foreign ref count=%d err=%v, want 1", foreignCount, err)
+	}
+}
+
+// A valid header whose body names a different owner or revision must be
+// unusable (spared as revision_unusable and refused by apply).
+func TestTextureSourceSetRetireValidHeaderBodyIdentityMismatchSpares(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		field string
+		value string
+	}{
+		"body different owner":    {field: "owner_id", value: "owner-not-in-header"},
+		"body different revision": {field: "revision_id", value: "rev-not-in-header"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, start, caller := newTextureRetireHarness(t)
+			s := h.live
+			owner, computer := start.OwnerID, start.ComputerID
+			a := projectedEntity("src-a", "https://example.com/a")
+			revID := "rev-header-body-mismatch"
+			textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-header-body-mismatch", revID, caller.RunID, "Mismatch.",
+				[]texturedoc.SourceEntity{a}, []string{"src-a"})
+			cid, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, revID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body []byte
+			if err := s.db.QueryRowContext(ctx, `SELECT b.body FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id
+				WHERE h.canonical_id = ?`, cid).Scan(&body); err != nil {
+				t.Fatalf("read revision body: %v", err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields[tc.field] = tc.value
+			mutated, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE og_bodies SET body = ?
+				WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE canonical_id = ?)`, mutated, cid); err != nil {
+				t.Fatalf("mutate revision body: %v", err)
+			}
+			validateTextureRetireDerivedKeys(t, s)
+
+			cands := []textureSourceSetRetireCandidate{
+				{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: revID, CanonicalID: cid}},
+			}
+			planned, newlySpared, err := s.textureSourceSetRetirePlan(ctx, cands)
+			if err != nil {
+				t.Fatalf("plan: %v", err)
+			}
+			if len(planned) != 0 || len(newlySpared) != 1 || newlySpared[0].canonicalID != cid || newlySpared[0].reason != textureRetireSpareRevisionUnusable {
+				t.Fatalf("plan got planned=%+v spared=%+v, want one revision_unusable spare", planned, newlySpared)
+			}
+			opBody, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+				Revisions: []computerevent.TextureSourceSetRetireEntry{{RevisionCanonicalID: cid, RunID: caller.RunID}},
+				Reason:    "header/body identity mismatch",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+				Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: opBody,
+			}}); err != nil {
+				t.Fatalf("apply identity-mismatch op: %v", err)
+			}
+			if present, _, _ := textureRetireMarker(t, textureRetireRevisionObject(t, s, owner, computer, revID)); present {
+				t.Fatal("apply stamped a revision whose body names a different identity")
+			}
+			if refs, entities := sourceRowCount(t, s, owner, computer); refs != 1 || entities != 1 {
+				t.Fatalf("rows after apply refs=%d entities=%d, want 1 and 1", refs, entities)
+			}
+		})
+	}
+}
+
+// An apply op where every named revision is unusable (missing, corrupt body,
+// and body owner mismatch) must cleanly remove nothing and stamp nothing.
+func TestTextureSourceSetRetireOpAllRevisionsUnusable(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	h, start, caller := newTextureRetireHarness(t)
+	s := h.live
+	owner, computer := start.OwnerID, start.ComputerID
+	a := projectedEntity("src-a", "https://example.com/a")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	mismatchRevID := "rev-all-unusable-mismatch"
+	textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-all-unusable", mismatchRevID, caller.RunID, "Mismatch.",
+		[]texturedoc.SourceEntity{a}, []string{"src-a"})
+	mismatchCID, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, mismatchRevID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []byte
+	if err := s.db.QueryRowContext(ctx, `SELECT b.body FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id
+		WHERE h.canonical_id = ?`, mismatchCID).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["owner_id"] = "owner-all-unusable-mismatch"
+	mutated, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE og_bodies SET body = ?
+		WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE canonical_id = ?)`, mutated, mismatchCID); err != nil {
+		t.Fatal(err)
+	}
+
+	corruptRevID := "rev-all-unusable-corrupt"
+	corruptCID, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, corruptRevID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptMeta := lifecycleMetadata("revision_id", corruptRevID, computer, start.TrajectoryID, 1)
+	corruptMeta["doc_id"] = "doc-all-unusable"
+	corruptMetaRaw, err := json.Marshal(corruptMeta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptBody := []byte("{not-json")
+	corruptObj := objectgraph.Object{
+		CanonicalID: corruptCID, ObjectKind: ogKindTexRev, OwnerID: owner, ComputerID: computer,
+		VersionID: "v-all-unusable", ContentHash: objectgraph.ContentHash(ogKindTexRev, corruptBody, corruptMetaRaw),
+		Body: corruptBody, Metadata: corruptMetaRaw, CreatedAt: now, UpdatedAt: now,
+	}
+	corruptRaw, err := json.Marshal(corruptObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpObject, CanonicalID: corruptObj.CanonicalID, Body: corruptRaw,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	missingCID, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-all-unusable-missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateTextureRetireDerivedKeys(t, s)
+
+	entries := []computerevent.TextureSourceSetRetireEntry{
+		{RevisionCanonicalID: mismatchCID, RunID: caller.RunID},
+		{RevisionCanonicalID: corruptCID, RunID: caller.RunID},
+		{RevisionCanonicalID: missingCID, RunID: caller.RunID},
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].RevisionCanonicalID < entries[j].RevisionCanonicalID })
+	opBody, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+		Revisions: entries, Reason: "all revisions unusable",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: opBody,
+	}}); err != nil {
+		t.Fatalf("apply all-unusable op: %v", err)
+	}
+	for _, revID := range []string{mismatchRevID, corruptRevID} {
+		if present, _, _ := textureRetireMarker(t, textureRetireRevisionObject(t, s, owner, computer, revID)); present {
+			t.Fatalf("apply all-unusable op stamped %s", revID)
+		}
+	}
+	if refs, entities := sourceRowCount(t, s, owner, computer); refs != 1 || entities != 1 {
+		t.Fatalf("rows after all-unusable op refs=%d entities=%d, want 1 and 1", refs, entities)
+	}
+}
+
+func TestTextureSourceSetRetireOneDocPerOpKeepsPassWindow(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	h, start, caller := newTextureRetireHarness(t)
+	s := h.live
+	owner, computer := start.OwnerID, start.ComputerID
+	a := projectedEntity("src-a", "https://example.com/a")
+	for i := 0; i < 30; i++ {
+		docID := fmt.Sprintf("doc-window-%02d", i)
+		revID := fmt.Sprintf("rev-window-%02d", i)
+		textureRetireSeedRevisionScoped(t, s, owner, computer, docID, revID, caller.RunID, "Text.",
+			[]texturedoc.SourceEntity{a}, []string{"src-a"})
+	}
+	validateTextureRetireDerivedKeys(t, s)
+
+	pass, err := s.retireTextureSourceSetsPass(ctx)
+	if err != nil {
+		t.Fatalf("retireTextureSourceSetsPass: %v", err)
+	}
+	if pass.scanned != 30 || pass.revisions != 30 || pass.ops != 30 {
+		t.Fatalf("pass = scanned %d revisions %d ops %d, want 30/30/30 with 1 doc/op and 50-doc pass window", pass.scanned, pass.revisions, pass.ops)
+	}
+	if refs, _ := sourceRowCount(t, s, owner, computer); refs != 0 {
+		t.Fatalf("remaining source_ref rows = %d, want 0", refs)
 	}
 }

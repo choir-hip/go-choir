@@ -66,7 +66,11 @@ with tempfile.TemporaryDirectory() as directory:
 import json, os, re, sys
 args = sys.argv[1:]
 with open(os.environ['GO_CALLS'], 'a') as f: f.write(json.dumps(args) + '\\n')
-tests = json.loads(os.environ['FAKE_TESTS'])
+tests_file = os.environ.get('FAKE_TESTS_FILE')
+if tests_file:
+    with open(tests_file) as tf: tests = json.load(tf)
+else:
+    tests = json.loads(os.environ['FAKE_TESTS'])
 module = 'github.com/yusefmosiah/go-choir/'
 def short(p): return p.removeprefix(module).removeprefix('./')
 if args[0] == 'list' and '-export' in args:
@@ -83,6 +87,11 @@ elif '-list' in args:
                 if pattern.search(name): print(name)
         print('ok  \\t' + module + short(p) + '\\t0.010s')
     if os.environ.get('FAIL_DISCOVERY'): sys.exit(7)
+elif os.environ.get('FAIL_FIRST_EXECUTION'):
+    marker = os.environ['GO_CALLS'] + '.failed_once'
+    if not os.path.exists(marker):
+        open(marker, 'w').write('1')
+        sys.exit(8)
 elif os.environ.get('FAIL_EXECUTION'): sys.exit(8)
 ''')
     fake.chmod(0o755)
@@ -98,6 +107,7 @@ elif os.environ.get('FAIL_EXECUTION'): sys.exit(8)
 
     def run(script, total, shard, **extra):
         calls.write_text('')
+        pathlib.Path(str(calls) + '.failed_once').unlink(missing_ok=True)
         env = dict(base_env, TOTAL_SHARDS=str(total), **extra)
         if shard is None:
             env.pop('SHARD_INDEX', None)
@@ -364,5 +374,153 @@ elif os.environ.get('FAIL_EXECUTION'): sys.exit(8)
     for shard in range(8):
         result, _ = run(wscript, 8, shard)
         assert result.returncode == 0, result.stderr
+
+    # Non-bottleneck pile-up regression: 5 store tests weigh 100 and 1 weighs 99,
+    # while 120 weight-1 platform tests sit alongside them. Per-affected-package
+    # completion spreads platform tests instead of piling all 120 onto the shard
+    # holding TestStoreCase05.
+    pile_tests = {p: ['TestOnly_%s' % p.replace('/', '_')] for p in WHOLE + sorted(RUNTIME)}
+    for p in SPLIT:
+        pile_tests[p] = ['TestOther_%s' % p.replace('/', '_')]
+    pile_tests['internal/store'] = ['TestStoreCase%02d' % i for i in range(6)]
+    pile_tests['internal/platform'] = ['TestPlatformPile%03d' % i for i in range(120)]
+    pile_weights = '@whole 500\n' + ''.join('100 internal/store:TestStoreCase%02d\n' % i for i in range(5)) + '99 internal/store:TestStoreCase05\n'
+    weights.write_text(pile_weights)
+    pile_ran = collections.defaultdict(list)
+    shard_of_s05 = None
+    plat_by_shard = collections.Counter()
+    for shard in range(8):
+        result, invocations = run(wscript, 8, shard, FAKE_TESTS=json.dumps(pile_tests))
+        assert result.returncode == 0, (shard, result.stdout, result.stderr)
+        for call in executions(invocations):
+            if '-run' not in call: continue
+            names = call[call.index('-run') + 1][2:-2].split('|')
+            for n in names:
+                pile_ran[n].append(shard)
+                if n == 'TestStoreCase05': shard_of_s05 = shard
+                if n.startswith('TestPlatformPile'): plat_by_shard[shard] += 1
+    assert shard_of_s05 is not None
+    assert plat_by_shard[shard_of_s05] <= 30, ('non-bottleneck pile-up on TestStoreCase05 shard', shard_of_s05, dict(plat_by_shard))
+    all_pile_names = {n for p in SPLIT for n in pile_tests[p]}
+    assert all(len(pile_ran[n]) == 1 for n in all_pile_names), 'every split test must run exactly once'
+
+    # MAX_RUN_REGEX_BYTES chunking on non-runtime runner (hard E2BIG guard).
+    chunk_ran = collections.Counter()
+    multi_chunk_shards = 0
+    for shard in range(8):
+        result, invocations = run(script, 8, shard, MAX_RUN_REGEX_BYTES='60')
+        assert result.returncode == 0, (shard, result.stdout, result.stderr)
+        run_calls = [c for c in executions(invocations) if '-run' in c]
+        if len(run_calls) > 1: multi_chunk_shards += 1
+        for call in executions(invocations):
+            if '-run' in call:
+                regex = call[call.index('-run') + 1]
+                names = regex[2:-2].split('|')
+                assert len(regex.encode('utf-8')) <= 60, regex
+                for p in call_packages(call):
+                    for n in names:
+                        if n in expected[p]: chunk_ran[(p, n)] += 1
+            else:
+                for p in call_packages(call):
+                    for n in expected[p]: chunk_ran[(p, n)] += 1
+    assert multi_chunk_shards > 0, 'expected MAX_RUN_REGEX_BYTES=60 to split at least one shard'
+    for p, names in expected.items():
+        for n in names:
+            assert chunk_ran[(p, n)] == 1, (p, n, chunk_ran[(p, n)])
+    result, invocations = run(script, 8, 0, MAX_RUN_REGEX_BYTES='60', FAIL_FIRST_EXECUTION='1')
+    assert result.returncode != 0, 'first-chunk failure must propagate even when later chunks pass under || status=1'
+    assert len([c for c in executions(invocations) if '-run' in c]) > 1, ('expected later chunks to run after first failure', invocations)
+    result, _ = run(script, 8, 0, MAX_RUN_REGEX_BYTES='60', FAIL_EXECUTION='1')
+    assert result.returncode != 0, 'multi-chunk failure must propagate even under || status=1'
+    for bad in ('0', 'x'):
+        result, invocations = run(script, 8, 0, MAX_RUN_REGEX_BYTES=bad)
+        assert result.returncode != 0 and not executions(invocations), (bad, result.stderr, invocations)
+
+    # Scale E2BIG proof: 8,000 ~46-char names (~166 KiB on shard 0 of 4) passed via
+    # FAKE_TESTS_FILE so env stays tiny on Linux (128 KiB MAX_ARG_STRLEN).
+    big_tests = {p: ['TestSmall_%s' % p.replace('/', '_')] for p in WHOLE + sorted(RUNTIME)}
+    for p in SPLIT:
+        big_tests[p] = ['TestSmall_%s' % p.replace('/', '_')]
+    big_tests['internal/store'] = ['TestScaleE2BigLongNamePadding%04d_abcdefghijklm' % i for i in range(8000)]
+    big_file = root / 'big_tests.json'
+    big_file.write_text(json.dumps(big_tests))
+    big_result, big_invocations = run(script, 4, 0, FAKE_TESTS_FILE=str(big_file))
+    assert big_result.returncode == 0, (big_result.stdout, big_result.stderr)
+    big_run_calls = [c for c in executions(big_invocations) if '-run' in c]
+    assert len(big_run_calls) > 1, ('expected >1 chunk for >128 KiB test list', len(big_run_calls))
+    seen_big = set()
+    for call in big_run_calls:
+        regex = call[call.index('-run') + 1]
+        assert len(regex.encode('utf-8')) <= 65536, len(regex.encode('utf-8'))
+        for n in regex[2:-2].split('|'):
+            assert n not in seen_big, ('duplicate test in chunks', n)
+            seen_big.add(n)
+    assert len('|'.join(seen_big).encode('utf-8')) + 4 > 131072, len('|'.join(seen_big).encode('utf-8')) + 4
+
+    # MAX_RUN_REGEX_BYTES chunking on runtime runner.
+    rscript = 'scripts/go-test-runtime-shards'
+    rt_ran = collections.defaultdict(list)
+    rt_multi = 0
+    for shard in range(4):
+        result, invocations = run(rscript, 4, shard, MAX_RUN_REGEX_BYTES='25')
+        assert result.returncode == 0, (shard, result.stdout, result.stderr)
+        for pkg in ('./internal/agentcore', './internal/textureowner'):
+            pcalls = [c for c in executions(invocations) if '-run' in c and pkg in c]
+            if len(pcalls) > 1: rt_multi += 1
+            for call in pcalls:
+                regex = call[call.index('-run') + 1]
+                names = regex[2:-2].split('|')
+                assert len(regex.encode('utf-8')) <= 25, regex
+                rt_ran[pkg].extend(names)
+    assert rt_multi > 0, 'expected runtime MAX_RUN_REGEX_BYTES=25 to split at least one package selection'
+    for pkg in ('./internal/agentcore', './internal/textureowner'):
+        assert sorted(rt_ran[pkg]) == ['TestCase%02d' % i for i in range(12)], rt_ran[pkg]
+    result, invocations = run(rscript, 4, 0, MAX_RUN_REGEX_BYTES='25', FAIL_FIRST_EXECUTION='1')
+    assert result.returncode != 0, 'runtime first-chunk failure must propagate even when later chunks pass'
+    assert len([c for c in executions(invocations) if '-run' in c]) > 1, ('expected later runtime chunks to run', invocations)
+    result, _ = run(rscript, 4, 0, MAX_RUN_REGEX_BYTES='25', FAIL_EXECUTION='1')
+    assert result.returncode != 0, 'runtime multi-chunk failure must propagate'
+    result, invocations = run(rscript, 4, 0, MAX_RUN_REGEX_BYTES='0')
+    assert result.returncode != 0 and not executions(invocations), (result.stderr, invocations)
+
+    # Multibyte UTF-8 byte counting and oversized-singleton fail-closed checks.
+    # Each Test日本語_XX is 10 chars but 16 UTF-8 bytes (20 bytes with ^()$):
+    # MAX_RUN_REGEX_BYTES=40 fits at most 2 names (37 bytes); char counting
+    # would pack 3 names (54 bytes). MAX_RUN_REGEX_BYTES=18 must fail closed.
+    utf8_names = ['Test日本語_%02d' % i for i in range(12)]
+    utf8_tests = {p: ['TestAscii_%s' % p.replace('/', '_')] for p in SPLIT + WHOLE}
+    utf8_tests['internal/store'] = list(utf8_names)
+    for p in sorted(RUNTIME):
+        utf8_tests[p] = list(utf8_names)
+    utf8_file = root / 'utf8_tests.json'
+    utf8_file.write_text(json.dumps(utf8_tests, ensure_ascii=False))
+    utf8_nr_ran = collections.Counter()
+    for shard in range(8):
+        result, invocations = run(script, 8, shard, FAKE_TESTS_FILE=str(utf8_file), MAX_RUN_REGEX_BYTES='40')
+        assert result.returncode == 0, (shard, result.stdout, result.stderr)
+        for call in executions(invocations):
+            if '-run' not in call: continue
+            regex = call[call.index('-run') + 1]
+            assert len(regex.encode('utf-8')) <= 40, (regex, len(regex.encode('utf-8')))
+            for n in regex[2:-2].split('|'):
+                if n in utf8_names: utf8_nr_ran[n] += 1
+    assert all(utf8_nr_ran[n] == 1 for n in utf8_names), dict(utf8_nr_ran)
+    utf8_rt_ran = collections.defaultdict(list)
+    for shard in range(4):
+        result, invocations = run(rscript, 4, shard, FAKE_TESTS_FILE=str(utf8_file), MAX_RUN_REGEX_BYTES='40')
+        assert result.returncode == 0, (shard, result.stdout, result.stderr)
+        for pkg in ('./internal/agentcore', './internal/textureowner'):
+            for call in executions(invocations):
+                if '-run' not in call or pkg not in call: continue
+                regex = call[call.index('-run') + 1]
+                assert len(regex.encode('utf-8')) <= 40, (regex, len(regex.encode('utf-8')))
+                utf8_rt_ran[pkg].extend(regex[2:-2].split('|'))
+    for pkg in ('./internal/agentcore', './internal/textureowner'):
+        assert sorted(utf8_rt_ran[pkg]) == utf8_names, utf8_rt_ran[pkg]
+    for label, target in (('non-runtime', script), ('runtime', rscript)):
+        result, invocations = run(target, 4, 0, FAKE_TESTS_FILE=str(utf8_file), MAX_RUN_REGEX_BYTES='18')
+        assert result.returncode != 0, (label, 'oversized singleton must fail closed', result.stdout, result.stderr)
+        assert 'exceeds MAX_RUN_REGEX_BYTES' in result.stderr, (label, result.stderr)
+        assert not [c for c in executions(invocations) if '-run' in c], (label, invocations)
 print('go-shard-discovery: all tests passed')
 PY

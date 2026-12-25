@@ -39,10 +39,10 @@ func captureRetireLog(t *testing.T) *bytes.Buffer {
 
 func setRetirePassSize(t *testing.T, perOp, maxOps, docs int) {
 	t.Helper()
-	a, b, c := textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp
-	textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp = perOp, maxOps, docs
+	a, b, c, d := textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp, textureSourceSetRetireDocumentsPerPass
+	textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp, textureSourceSetRetireDocumentsPerPass = perOp, maxOps, docs, docs*maxOps
 	t.Cleanup(func() {
-		textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp = a, b, c
+		textureSourceSetRetireRevisionsPerOp, textureSourceSetRetireMaxOps, textureSourceSetRetireDocumentsPerOp, textureSourceSetRetireDocumentsPerPass = a, b, c, d
 	})
 }
 
