@@ -47,6 +47,10 @@ const DeployRefreshRetryInterval = time.Minute
 // whose refresh is running; it is not recorded (the running one settles it).
 const deployRefreshInFlightReason = "a deploy refresh of this computer is already in flight"
 
+// deployRefreshAsksAgain ends the reason of a deferral the sweep retries. An
+// operator's restart is not one of those.
+const deployRefreshAsksAgain = "; the retry sweep asks again"
+
 // deployRefreshPendingEntry is one deferred computer.
 type deployRefreshPendingEntry struct {
 	UserID          string    `json:"user_id"`
@@ -72,11 +76,6 @@ type deployRefreshPendingEntry struct {
 	// The guest bounds each episode of the hold (a held round starts after
 	// 20 minutes); an old guest omits the field and keeps the backoff.
 	GuestHoldsNewWork bool `json:"guest_holds_new_work,omitempty"`
-	// Restart: an operator asked for a restart (operatorRestartInPlace), so
-	// running the current content under another id does not settle the entry.
-	// Serving the target commit still does, and the retry is an ordinary one
-	// (docs/problems/a-deferred-operator-restart-is-dropped-2026-12-24.md).
-	Restart bool `json:"restart,omitempty"`
 }
 
 // A computer still deferred after deployRefreshRetryBackoffAfter attempts
@@ -421,7 +420,6 @@ func (t *deployRefreshTracker) settle(req deployRefreshRequest, resp deployRefre
 	entry.VMID, entry.ComputerID = resp.VMID, resp.ComputerID
 	entry.LastAttemptAt, entry.LastReason, entry.BusyAllowed = now, resp.Reason, resp.BusyAllowed
 	entry.GuestHoldsNewWork = resp.GuestHoldsNewWork
-	entry.Restart = entry.Restart || req.RestartInPlace
 	entry.Attempts++
 	if entry.Attempts == deployRefreshRetryBackoffAfter {
 		log.Printf("vmctl: deploy refresh of %s to %s still deferred after %d attempts since %s: %q; asking with a growing gap up to %s",
@@ -521,6 +519,16 @@ func (h *Handler) trackedDeployRefresh(ctx context.Context, req deployRefreshReq
 	if resp.Outcome == deployRefreshDeferred && resp.Reason == deployRefreshInFlightReason {
 		return resp, status
 	}
+	// An operator's restart happens now or not at all: a deferred one is never
+	// queued, because the sweep could only make an ordinary refresh of it, at a
+	// time nobody chose. The operator is told and asks again. An entry a deploy
+	// left for the computer stays as it was.
+	if resp.Outcome == deployRefreshDeferred && req.RestartInPlace {
+		if why, found := strings.CutSuffix(resp.Reason, deployRefreshAsksAgain); found {
+			resp.Reason = why + "; nothing was restarted, ask again"
+		}
+		return resp, status
+	}
 	if resp.Outcome == deployRefreshFailed {
 		log.Printf("vmctl: deploy refresh of %s failed; not retried until the next deploy: %s", resp.VMID, resp.Reason)
 	}
@@ -594,7 +602,7 @@ func (h *Handler) SweepDeployRefreshPending(ctx context.Context) {
 				log.Printf("vmctl: deploy refresh retry: %s already serves %s; forgotten", own.VMID, entry.Target)
 				h.deployRefreshState().forget(entry.UserID, entry.DesktopID)
 				continue
-			} else if served != "" && !entry.Restart && h.ringGate(own, entry.Target) == "" && h.runsLaunchContentUnderAnotherID(own) {
+			} else if served != "" && h.ringGate(own, entry.Target) == "" && h.runsLaunchContentUnderAnotherID(own) {
 				// It answers, its ring is open, and a refresh would boot the
 				// guest it already runs. A guest that does not answer is not
 				// excused: the restart may be what heals it.

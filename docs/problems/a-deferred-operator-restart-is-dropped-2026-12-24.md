@@ -1,6 +1,6 @@
 # A deferred operator restart is dropped or retried as something else (2026-12-24)
 
-Standing: governing | kind: happened | settled-by: a test in which a deferred `restart_in_place` of a current computer is carried out by the sweep
+Standing: governing | kind: happened | settled-by: `TestRestartInPlaceKeepsTheGuestCorrectnessRefusals` and `TestADeferredRestartLeavesADeploysPendingUpdateAlone`
 
 ## Problem
 
@@ -24,14 +24,16 @@ Read from the code, by both review seats of the guest content change
 (`internal/vmctl/deploy_refresh_retry.go`, `SweepDeployRefreshPending`). Present
 on `origin/main` before that change. Not observed on a host.
 
-## Belief
+## Fix (2026-12-24)
 
-The pending entry does not record what was asked for. The entry's new `restart`
-field is a start: the sweep would have to keep such an entry although the commit
-is served, and pass both flags on. A retry without a marker is a crash boot, so
-the fix needs its own review, and a bound on how late a restart may still come.
+A deferred operator restart is no longer queued. It happens when it is asked
+for, or the answer is `deferred` with the reason and the operator asks again.
+Carrying the request in the queue was the other choice; it would restart a
+computer up to a day later at a time nobody chose, and a retry of a wedged
+guest without a marker is a crash boot, so it would need a limit of its own. A
+deploy's own pending update of the same computer is left as it was. The queue's
+`restart` field, added the same day, is gone.
 
 ## Remaining error
 
-Until then an operator whose restart answers "deferred" should check whether it
-happened, and ask again if not.
+None known. Not yet exercised on a host.

@@ -99,12 +99,8 @@ func (h *Handler) ownerUpdate(ctx context.Context, req deployRefreshRequest) (de
 	}
 	// Before the gate, the marker or any pending entry: a computer already
 	// on the release is a no-op. A served commit that cannot be read is
-	// not "current". Another commit's image with the same guest content is,
-	// unless an operator's restart is pending: this update carries it out
-	// (one pending while the target commit is served is still dropped here:
-	// docs/problems/a-deferred-operator-restart-is-dropped-2026-12-24.md).
-	entry, _ := h.deployRefreshState().pendingEntryFor(own.UserID, own.DesktopID)
-	if served := h.servedCommit(ctx, *own); served != "" && (served == commit || (!entry.Restart && h.runsLaunchContentUnderAnotherID(own))) {
+	// not "current". Another commit's image with the same guest content is.
+	if served := h.servedCommit(ctx, *own); served != "" && (served == commit || h.runsLaunchContentUnderAnotherID(own)) {
 		h.deployRefreshState().forget(own.UserID, own.DesktopID)
 		return deployRefreshResponse{Outcome: deployRefreshCurrent, Target: commit, VMID: own.VMID, ComputerID: own.ComputerID,
 			UserID: own.UserID, DesktopID: own.DesktopID, ComputerURL: own.ComputerURL, State: string(own.State)}, http.StatusOK
