@@ -1526,7 +1526,7 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 	if ownerID == "" || computerID == "" {
 		return nil, nil, nil, nil
 	}
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(ctx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
 	if err != nil || snap == nil {
 		return nil, nil, nil, nil
 	}

@@ -200,6 +200,22 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 	return s.loadSnapshot(ctx)
 }
 
+// SharedSnapshot is Snapshot for a caller that only reads: it copies nothing,
+// and concurrent callers may hold the same value. The caller must not mutate
+// it or anything it holds.
+func (s *Store) SharedSnapshot(ctx context.Context) (*Snapshot, error) {
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		return s.cache.GetShared(ctx, s.scope, s.loadSnapshot)
+	}
+	return s.loadSnapshot(ctx)
+}
+
 func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
