@@ -11,6 +11,8 @@
 //  R5 artwork fetch is https-public only, bounded (4 MiB), single current-entry cache, off-main-thread and cancellable.
 //  R6 the frame clock advances at the effective rate, freezes on pause/stall, re-anchors on seek/generation change,
 //     clamps to duration, corrects drift only past tolerance, and motion emits at most 6 fps (none under degrade).
+//  R7 artwork is drawn aspect-fit (uncropped, contain), centered over the Color Field ground: non-square portrait and
+//     panoramic stills keep all four edges and corners inside the frame instead of being cropped out.
 import Foundation
 import CoreGraphics
 import CoreMedia
@@ -539,7 +541,7 @@ public final class RadioPiPRenderer {
         drawGlow(ctx, center: CGPoint(x: w * 0.90, y: h * 0.88), radius: w * 0.48, color: pal.accent.withAlpha(0.14))
         drawTooth(ctx, width: w, height: h, ink: pal.ink, alpha: 0.035, scale: scale)
 
-        // Optional artwork still, aspect-filled, under a paper scrim that keeps the typography high contrast.
+        // Optional artwork still, aspect-fit (uncropped), centered under a paper scrim that keeps the typography high contrast.
         if let artwork, !plan.isPrivate {
             drawArtwork(artwork, in: ctx, width: w, height: h)
             let scrim = [pal.paper.withAlpha(0.78).cgColor, pal.paper.withAlpha(0.30).cgColor, pal.paper2.withAlpha(0.66).cgColor] as CFArray
@@ -619,7 +621,7 @@ public final class RadioPiPRenderer {
     private func drawArtwork(_ img: CGImage, in ctx: CGContext, width: CGFloat, height: CGFloat) {
         let iw = CGFloat(img.width), ih = CGFloat(img.height)
         guard iw > 0, ih > 0 else { return }
-        let scale = max(width / iw, height / ih)
+        let scale = min(width / iw, height / ih)
         let dw = iw * scale, dh = ih * scale
         let rect = CGRect(x: (width - dw) / 2, y: (height - dh) / 2, width: dw, height: dh)
         ctx.draw(img, in: rect)

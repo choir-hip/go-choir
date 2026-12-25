@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreGraphics
 import MediaPlayer
 #if canImport(UIKit)
 import UIKit
@@ -251,6 +252,8 @@ public final class SessionWatcher: @unchecked Sendable {
 // Native because only the platform's Now Playing center (MPNowPlayingInfoCenter, MPMediaItemArtwork) can show it, and the app's own icon is in the app bundle. WHICH picture is shared code's
 // (artwork.ts chooses an https address from what the phone already holds and hands it on the deck item); native never searches. It shows the app icon at once and swaps in the item's own
 // picture when its address has been fetched, so the Dynamic Island is never blank.
+// Failure list for lock screen / Dynamic Island artwork framing (tests in NowPlayingArtworkTests):
+//  A11 non-square story/editorial artwork is matted aspect-fit (contain) on a square #141213 canvas so the Lock Screen and Dynamic Island show the whole photo uncropped; square artwork (podcast covers) is returned unchanged full-bleed.
 
 /// An artwork address is used only when it is an https URL with a host (http, file and other schemes are refused: the app icon shows).
 public enum NowPlayingArtworkAddress {
@@ -259,6 +262,52 @@ public enum NowPlayingArtworkAddress {
         guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t.count <= maxLength,
               let u = URL(string: t), u.scheme?.lowercased() == "https", let h = u.host, !h.isEmpty else { return nil }
         return u
+    }
+}
+
+/// Pure CoreGraphics framing for Now Playing artwork. The Lock Screen and Dynamic Island center-crop a non-square picture,
+/// so non-square story/editorial photos are centered aspect-fit (contain) on a square canvas matte `#141213` (the whole
+/// photo stays visible); artwork already square within 1 px (podcast cover art) is returned unchanged full-bleed.
+/// Available on both macOS and iOS so the package tests pixel-verify it on the Mac.
+public enum NowPlayingArtworkFraming {
+    public static let matteHex = "#141213"
+    public static let matteRed: CGFloat = CGFloat(0x14) / 255.0
+    public static let matteGreen: CGFloat = CGFloat(0x12) / 255.0
+    public static let matteBlue: CGFloat = CGFloat(0x13) / 255.0
+
+    /// Square canvas side for an image: nil when either dimension is degenerate (non-positive).
+    public static func canvasSide(width: Int, height: Int) -> Int? {
+        guard width > 0, height > 0 else { return nil }
+        return max(width, height)
+    }
+
+    /// True when the image already fills the square Now Playing slot without meaningful cropping (within 1 px).
+    public static func isSquare(width: Int, height: Int) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        return abs(width - height) <= 1
+    }
+
+    /// Returns `image` unchanged when square (full-bleed); otherwise a square `max(width, height)` CGImage with the whole
+    /// image centered aspect-fit (contain) over the dark neutral matte. Degenerate dimensions or allocation failure fall back
+    /// safely to the original image.
+    public static func framed(_ image: CGImage) -> CGImage {
+        let iw = image.width, ih = image.height
+        guard let side = canvasSide(width: iw, height: ih), !isSquare(width: iw, height: ih) else { return image }
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: bitmapInfo.rawValue) else { return image }
+        let sidePixels = CGFloat(side)
+        let matte = CGColor(colorSpace: space, components: [matteRed, matteGreen, matteBlue, 1])
+            ?? CGColor(red: matteRed, green: matteGreen, blue: matteBlue, alpha: 1)
+        ctx.setFillColor(matte)
+        ctx.fill(CGRect(x: 0, y: 0, width: sidePixels, height: sidePixels))
+        ctx.interpolationQuality = .high
+        let scale = min(sidePixels / CGFloat(iw), sidePixels / CGFloat(ih))
+        let dw = CGFloat(iw) * scale, dh = CGFloat(ih) * scale
+        let rect = CGRect(x: (sidePixels - dw) / 2, y: (sidePixels - dh) / 2, width: dw, height: dh)
+        ctx.draw(image, in: rect)
+        return ctx.makeImage() ?? image
     }
 }
 
@@ -342,7 +391,19 @@ public enum NowPlayingArtworkAddress {
             return make(UIImage(cgImage: cg))
         })
 
-    private static func make(_ image: UIImage) -> MPMediaItemArtwork { MPMediaItemArtwork(boundsSize: image.size) { _ in image } }
+    /// Square framing keeps Lock Screen / Dynamic Island artwork uncropped; square images pass through untouched and
+    /// `boundsSize` is the framed square image's own size.
+    private static func make(_ image: UIImage) -> MPMediaItemArtwork {
+        let display = framedAspectFit(image)
+        return MPMediaItemArtwork(boundsSize: display.size) { _ in display }
+    }
+
+    private static func framedAspectFit(_ image: UIImage) -> UIImage {
+        guard let cg = image.cgImage, !NowPlayingArtworkFraming.isSquare(width: cg.width, height: cg.height) else { return image }
+        let framed = NowPlayingArtworkFraming.framed(cg)
+        guard framed !== cg else { return image }
+        return UIImage(cgImage: framed, scale: image.scale, orientation: image.imageOrientation)
+    }
 
     /// The app's icon, loaded once: the bundled `assets/appicon/default.png`, else the app's `AppIcon`, else the largest icon the Info.plist names.
     public static func defaultArtwork() -> MPMediaItemArtwork? {

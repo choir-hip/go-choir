@@ -58,6 +58,50 @@ private func makeArtwork(red: CGFloat, green: CGFloat, blue: CGFloat) -> CGImage
                    provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
 }
 
+private func makeCornerMarkerArtwork(width: Int, height: Int, markers: Bool) -> CGImage? {
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    func set(_ x: Int, _ y: Int, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
+        let i = (y * width + x) * 4
+        bytes[i] = b; bytes[i + 1] = g; bytes[i + 2] = r; bytes[i + 3] = 255
+    }
+    for y in 0..<height { for x in 0..<width { set(x, y, 0, 0, 0) } }
+    if markers {
+        let mw = max(1, width / 5), mh = max(1, height / 5)
+        let colors: [(UInt8, UInt8, UInt8)] = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+        let origins = [(0, 0), (width - mw, 0), (0, height - mh), (width - mw, height - mh)]
+        for (c, o) in zip(colors, origins) {
+            for y in o.1..<(o.1 + mh) { for x in o.0..<(o.0 + mw) { set(x, y, c.0, c.1, c.2) } }
+        }
+    }
+    let data = Data(bytes)
+    guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                   space: CGColorSpaceCreateDeviceRGB(),
+                   bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
+                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+}
+
+/// Pixel coordinates where the two renders differ (artwork marker regions against the black baseline).
+private func differingPixels(_ a: CVPixelBuffer, _ b: CVPixelBuffer) -> [(x: Int, y: Int)] {
+    CVPixelBufferLockBaseAddress(a, .readOnly)
+    CVPixelBufferLockBaseAddress(b, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(a, .readOnly); CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+    guard let ab = CVPixelBufferGetBaseAddress(a), let bb = CVPixelBufferGetBaseAddress(b) else { return [] }
+    let w = Int(CVPixelBufferGetWidth(a)), h = Int(CVPixelBufferGetHeight(a))
+    let abpr = Int(CVPixelBufferGetBytesPerRow(a)), bbpr = Int(CVPixelBufferGetBytesPerRow(b))
+    var out: [(x: Int, y: Int)] = []
+    for y in 0..<h {
+        let ar = ab.advanced(by: y * abpr).assumingMemoryBound(to: UInt8.self)
+        let br = bb.advanced(by: y * bbpr).assumingMemoryBound(to: UInt8.self)
+        for x in 0..<w {
+            let o = x * 4
+            let d = abs(Int(ar[o]) - Int(br[o])) + abs(Int(ar[o + 1]) - Int(br[o + 1])) + abs(Int(ar[o + 2]) - Int(br[o + 2]))
+            if d > 25 { out.append((x, y)) }
+        }
+    }
+    return out
+}
+
 private func bytes(of buffer: CVPixelBuffer) -> [UInt8] {
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -133,6 +177,50 @@ final class RadioPiPTests: XCTestCase {
               let privateNoArt = renderer.render(plan: privatePlan, artwork: nil) else { return XCTFail("render nil") }
         XCTAssertNotEqual(bytes(of: withArt), bytes(of: noArt), "public artwork is drawn")
         XCTAssertEqual(bytes(of: privateWithArt), bytes(of: privateNoArt), "private plan ignores the supplied artwork")
+    }
+
+    // R7 artwork is aspect-fit (contain), never cropped: portrait and panoramic corner markers all stay inside the frame
+    func testRendererDrawsArtworkAspectFitUncroppedForPortraitAndPanoramic() {
+        let renderer = RadioPiPRenderer()
+        let plan = makePlan()
+        let shapes: [(name: String, width: Int, height: Int)] = [("portrait", 100, 300), ("panoramic", 300, 100)]
+        let frames: [(degraded: Bool, width: Int, height: Int)] = [(false, 640, 360), (true, 320, 180)]
+        for shape in shapes {
+            guard let markers = makeCornerMarkerArtwork(width: shape.width, height: shape.height, markers: true),
+                  let black = makeCornerMarkerArtwork(width: shape.width, height: shape.height, markers: false) else {
+                XCTFail("could not build \(shape.name) artwork"); continue
+            }
+            let markerSourceW = CGFloat(max(1, shape.width / 5)), markerSourceH = CGFloat(max(1, shape.height / 5))
+            for frame in frames {
+                guard let withMarkers = renderer.render(plan: plan, artwork: markers, degraded: frame.degraded),
+                      let baseline = renderer.render(plan: plan, artwork: black, degraded: frame.degraded) else {
+                    XCTFail("render nil for \(shape.name) \(frame.width)x\(frame.height)"); continue
+                }
+                let diff = differingPixels(withMarkers, baseline)
+                XCTAssertFalse(diff.isEmpty, "\(shape.name) \(frame.width)x\(frame.height): markers are drawn")
+                let fitScale = min(CGFloat(frame.width) / CGFloat(shape.width), CGFloat(frame.height) / CGFloat(shape.height))
+                let dw = CGFloat(shape.width) * fitScale, dh = CGFloat(shape.height) * fitScale
+                let x0 = (CGFloat(frame.width) - dw) / 2, y0 = (CGFloat(frame.height) - dh) / 2
+                let mw = markerSourceW * fitScale, mh = markerSourceH * fitScale
+                let corners: [(String, CGRect)] = [
+                    ("top-left", CGRect(x: x0, y: y0, width: mw, height: mh)),
+                    ("top-right", CGRect(x: x0 + dw - mw, y: y0, width: mw, height: mh)),
+                    ("bottom-left", CGRect(x: x0, y: y0 + dh - mh, width: mw, height: mh)),
+                    ("bottom-right", CGRect(x: x0 + dw - mw, y: y0 + dh - mh, width: mw, height: mh)),
+                ]
+                for (corner, rect) in corners {
+                    let count = diff.filter {
+                        rect.contains(CGPoint(x: CGFloat($0.x) + 0.5, y: CGFloat($0.y) + 0.5))
+                    }.count
+                    XCTAssertGreaterThan(count, 8, "\(shape.name) \(frame.width)x\(frame.height): \(corner) marker is cropped out")
+                }
+                let fitted = CGRect(x: x0 - 1, y: y0 - 1, width: dw + 2, height: dh + 2)
+                let outside = diff.filter {
+                    !fitted.contains(CGPoint(x: CGFloat($0.x) + 0.5, y: CGFloat($0.y) + 0.5))
+                }.count
+                XCTAssertEqual(outside, 0, "\(shape.name) \(frame.width)x\(frame.height): artwork stays inside its centered aspect-fit rect")
+            }
+        }
     }
 
     // R4 timestamped CMSampleBuffer
