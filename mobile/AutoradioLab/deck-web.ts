@@ -263,10 +263,12 @@ type Current = {
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
   cleanup?: () => void;
-  /** Speech: the chosen voice for this segment, whether it rotated from the previous one, whether it came from a listener pin, when startSpeech began (ms), and whether it was recorded. */
+  /** Speech: the chosen voice for this segment, whether it was auto-chosen (eligible for fallback), whether it rotated from the previous one, whether it came from a listener pin, tried voices, when startSpeech began (ms), and whether it was recorded. */
   voiceId?: string;
+  voiceAuto?: boolean;
   voiceRotated?: boolean;
   voicePinned?: boolean;
+  voiceTried?: Set<string>;
   voiceStartedAt?: number;
   voiceRecorded?: boolean;
   voiceOnsetAt?: number;
@@ -305,6 +307,7 @@ class WebDeckImpl implements WebDeck {
   private loadedVoices = new Set<string>();
   private prefetchedVoices = new Set<string>();
   private prefetchInflight = new Set<string>();
+  private wipeGen = 0;
 
   constructor(private readonly deps: WebDeckDeps) {
     this.now = deps.now ?? (() => Date.now());
@@ -439,12 +442,13 @@ class WebDeckImpl implements WebDeck {
     if (!voiceId || this.unavailableVoices.has(voiceId)) return;
     if (this.loadedVoices.has(voiceId) || this.prefetchedVoices.has(voiceId) || this.prefetchInflight.has(voiceId)) return;
     try {
+      const gen = this.wipeGen;
       const p = this.prefetch(voiceId);
       if (p && typeof (p as Promise<unknown>).then === 'function') {
         this.prefetchInflight.add(voiceId);
         (p as Promise<unknown>).then((ok) => {
-          if (ok !== false) this.prefetchedVoices.add(voiceId);
-        }, () => undefined).finally(() => { this.prefetchInflight.delete(voiceId); });
+          if (gen === this.wipeGen && ok !== false) this.prefetchedVoices.add(voiceId);
+        }, () => undefined).finally(() => { if (gen === this.wipeGen) this.prefetchInflight.delete(voiceId); });
       } else {
         this.prefetchedVoices.add(voiceId);
       }
@@ -495,6 +499,7 @@ class WebDeckImpl implements WebDeck {
     if (cur.waited < NO_SOUND_MS) return;
     const loading = player.report().playback === 'loading';
     if (loading) player.loadWasLate?.();
+    if (!p.heard && this.recoverAutoVoice(cur)) return;
     const reason = loading ? 'The voice did not arrive in time.' : p.heard ? 'The sound stopped and did not come back.' : 'No sound came out of the browser.';
     this.endCurrent('failed', { rendered: p.heard, reason }, true);
   }
@@ -572,31 +577,33 @@ class WebDeckImpl implements WebDeck {
     cur.speech = player;
     const picked = this.chooseVoiceForItem(cur.item);
     cur.voiceId = picked.voice;
+    cur.voiceAuto = picked.auto;
     cur.voiceRotated = picked.rotated;
     cur.voicePinned = picked.pinned;
+    cur.voiceTried = new Set([picked.voice]);
     if (picked.nextIndex !== undefined) this.castIndex = picked.nextIndex;
     this.lastSpokenVoice = picked.voice;
     this.prefetchNextHeld();
     this.beginSpeechAttempt(cur, picked.voice);
   }
 
-  /** Choose the voice for a starting item: fixed test voice, data-saver Heart, listener pin, stable item assignment, then rotation. */
-  private chooseVoiceForItem(item: DeckItem): { voice: string; rotated: boolean; pinned: boolean; nextIndex?: number } {
-    if (this.explicitVoice) return { voice: resolveVoice(this.explicitVoice()).id, rotated: false, pinned: false };
-    if (this.dataSaver()) return { voice: DEFAULT_VOICE_ID, rotated: false, pinned: false };
+  /** Choose the voice for a starting item: fixed test voice, explicit accessibility pin, data-saver Heart, stable item assignment, then rotation. */
+  private chooseVoiceForItem(item: DeckItem): { voice: string; auto: boolean; rotated: boolean; pinned: boolean; nextIndex?: number } {
+    if (this.explicitVoice) return { voice: resolveVoice(this.explicitVoice()).id, auto: false, rotated: false, pinned: false };
     const preference = this.preference();
     const pin = VOICES.find((v) => v.id === preference);
-    if (pin) return { voice: pin.id, rotated: false, pinned: true };
+    if (pin) return { voice: pin.id, auto: false, rotated: false, pinned: true };
+    if (this.dataSaver()) return { voice: DEFAULT_VOICE_ID, auto: false, rotated: false, pinned: false };
     const mapped = item.id ? this.itemVoices.get(item.id) : undefined;
     if (mapped && !this.unavailableVoices.has(mapped) && VOICES.some((v) => v.id === mapped)) {
-      return { voice: mapped, rotated: false, pinned: false };
+      return { voice: mapped, auto: true, rotated: false, pinned: false };
     }
     const picked = pickSegmentVoice({
       itemId: item.id, segment: item.segment, preference, lastVoiceId: this.lastSpokenVoice,
       castIndex: this.castIndex, compact: this.compact(), exclude: this.unavailableVoices,
     });
     if (item.id) this.rememberItemVoice(item.id, picked.voice.id);
-    return { voice: picked.voice.id, rotated: picked.rotated, pinned: false, nextIndex: picked.nextIndex };
+    return { voice: picked.voice.id, auto: true, rotated: picked.rotated, pinned: false, nextIndex: picked.nextIndex };
   }
 
   /** The voice auto rotation would assign to `item` next, without mutating rotation state; undefined when pinned/data-saver/fixed. */
@@ -649,26 +656,31 @@ class WebDeckImpl implements WebDeck {
     } catch { /* no microtask */ }
   }
 
-  /** A rotated voice failed before any sound: drop it from the session cast and replay the SAME item in the last good voice (or Heart). */
-  private recoverRotatedVoice(cur: Current): boolean {
-    if (cur.voiceRotated !== true || cur.rendered || this.heardOf(cur)) return false;
+  /** An auto-chosen voice failed or timed out before any sound: drop it from the session cast and cascade lastGood -> Heart on the SAME item. */
+  private recoverAutoVoice(cur: Current): boolean {
+    if (cur.voiceAuto !== true || cur.rendered || this.heardOf(cur)) return false;
     const failed = cur.voiceId;
     if (!failed) return false;
+    const tried = cur.voiceTried ?? (cur.voiceTried = new Set<string>());
     this.unavailableVoices.add(failed);
-    const lastGood = this.lastGoodVoice && this.lastGoodVoice !== failed ? resolveVoice(this.lastGoodVoice).id : '';
-    const fallback = lastGood || (failed !== DEFAULT_VOICE_ID ? DEFAULT_VOICE_ID : '');
+    tried.add(failed);
+    const lastGood = this.lastGoodVoice ? resolveVoice(this.lastGoodVoice).id : '';
+    const fallback = (lastGood && !this.unavailableVoices.has(lastGood) && !tried.has(lastGood))
+      ? lastGood
+      : (!this.unavailableVoices.has(DEFAULT_VOICE_ID) && !tried.has(DEFAULT_VOICE_ID) ? DEFAULT_VOICE_ID : '');
     if (!fallback) return false;
+    tried.add(fallback);
     if (cur.item.id) this.rememberItemVoice(cur.item.id, fallback);
+    cur.token = ++this.token;
     try { cur.speech?.stop(); } catch { /* gone */ }
     cur.rendered = false;
     cur.voiceRecorded = false;
     cur.seen = 0; cur.movedAt = -Infinity; cur.waited = 0; cur.checkedAt = this.now(); cur.elapsed = 0;
-    cur.voicePauses = [];
     cur.voiceOnsetAt = undefined; cur.voiceSwitchMs = undefined;
     cur.voiceId = fallback;
+    cur.voiceAuto = true;
     cur.voiceRotated = false;
     cur.voicePinned = false;
-    cur.voiceStartedAt = this.now();
     this.lastSpokenVoice = fallback;
     this.beginSpeechAttempt(cur, fallback);
     return true;
@@ -681,14 +693,14 @@ class WebDeckImpl implements WebDeck {
     if (outcome === 'ended') {
       // An end with nothing heard is no end: never finished, never rendered.
       if (!this.heardOf(cur)) {
-        if (this.recoverRotatedVoice(cur)) return;
+        if (this.recoverAutoVoice(cur)) return;
         this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, true); return;
       }
       this.markSounding(cur);
       this.endCurrent('finished', { rendered: true, seconds: cur.duration }, true);
       return;
     }
-    if (cur.voiceRotated === true && !cur.rendered && !this.heardOf(cur) && this.recoverRotatedVoice(cur)) return;
+    if (this.recoverAutoVoice(cur)) return;
     const message = why || cur.speech?.report().message || '';
     this.endCurrent('failed', {
       rendered: this.heardOf(cur),
@@ -933,6 +945,7 @@ class WebDeckImpl implements WebDeck {
     this.loadedVoices.clear();
     this.prefetchedVoices.clear();
     this.prefetchInflight.clear();
+    this.wipeGen += 1;
     resetVoiceRotation();
     return Promise.resolve(this.snapshot());
   }

@@ -20,15 +20,18 @@ or one Heart voice) followed by the ten voices that can still be pinned;
 `models.contract` renders `vpk.rows` dynamically and was left unchanged.
 `deck-web.ts` rotates speech per segment by default (`preference`, `compact`
 via `choirWeb.slow()`, and a data-saver/2g budget via `navigator.connection`
-that keeps Heart with no multi-voice downloads or prefetch; explicit
-`deps.voice` stays a fixed test override), remembers one voice per `itemId` in
-a bounded 256-entry session map so Back/restart/replay keeps its voice, records
-`lastSpokenVoice` and `castIndex` per deck (reset on `wipe()`), and when a
-rotated voice fails before sound drops it from the session cast and replays the
-SAME item in the last good voice (or Heart), never failing the item or stopping
-the deck. It measures `switchMs` at real first sound onset (using the player's
-first-sound clock when available and excluding paused time before sound),
-records zero-PII voice telemetry (explicitly pinned segments excluded from
+that keeps `'auto'` on Heart with no multi-voice downloads or prefetch while
+still honoring an explicit accessibility pin; explicit `deps.voice` stays a
+fixed test override), remembers one voice per `itemId` in a bounded 256-entry
+session map so Back/restart/replay keeps its voice, records `lastSpokenVoice`
+and `castIndex` per deck (reset on `wipe()`, with a wipe generation guarding
+in-flight prefetch state), and when an auto-chosen voice fails before sound
+(including replays and `NO_SOUND_MS` loading timeouts) drops it from the
+session cast and replays the SAME item in the last good voice and then Heart
+(may repeat that fallback voice to keep playback running; fails cleanly if both
+fail). It measures cumulative `switchMs` at real first sound onset (using the
+player's first-sound clock when available, excluding paused time before sound,
+and retaining wait across fallback attempts), records zero-PII voice telemetry (explicitly pinned segments excluded from
 `consecutiveRepeats`), and prefetches the next held speech item's rotated voice
 in both `startSpeech` and `enqueue` without duplicating loaded/in-flight
 voices. `mesm-tts.ts` adds cache-only `prefetchMesmVoice(voiceId)` (same-origin

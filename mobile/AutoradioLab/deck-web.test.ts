@@ -934,4 +934,175 @@ describe('W11 review fixes', () => {
     await deck.state();
     expect(voiceRotationStats().switchMsMax).toBe(1100);
   });
+
+  test('B1a watchdog timeout on a hanging rotated voice drops it and falls back to Heart without stopping', async () => {
+    resetTelemetryForTest();
+    let now = 0;
+    const calls: string[] = [];
+    let heard = false, samples = 0, finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(_text, voice) {
+        calls.push(voice);
+        if (voice !== 'heart') {
+          heard = false; samples = 0;
+          report = { ...report, availability: 'ready', playback: 'loading', message: '' };
+          return new Promise<MesmOutcome>((r) => { finish = r; });
+        }
+        heard = true; samples = 1;
+        report = { ...report, availability: 'ready', playback: 'playing', message: '' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() {}, resume() {},
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+    };
+    const deck = createWebDeck({ player, now: () => now, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    await deck.enqueue(seg('c'));
+    const end = () => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('ended'); };
+    end(); await tick(); await tick();
+    for (let i = 0; i < 31; i++) { now += 2000; await deck.state(); }
+    end(); await tick(); await tick();
+    for (let i = 0; i < 31; i++) { now += 2000; await deck.state(); }
+    end(); await tick();
+    const st = await deck.state();
+    expect(calls).toEqual(['heart', 'miles', 'heart', 'maeve', 'heart']);
+    expect(st.why).not.toBe('stopped');
+    for (const id of ['a', 'b', 'c']) expect(st.journal.find((l) => l.type === 'ended' && l.item === id)).toMatchObject({ end: 'finished', rendered: true });
+    expect(st.journal.some((l) => l.type === 'ended' && l.end === 'failed')).toBe(false);
+  });
+
+  test('B1b a replayed auto-chosen item keeps fallback recovery when its remembered voice fails', async () => {
+    resetTelemetryForTest();
+    let milesFails = false;
+    const f = scriptedSpeech((v) => (v === 'miles' && milesFails ? 'error' : undefined));
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    f.finish('ended'); await tick(); await tick();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles']);
+    milesFails = true;
+    await deck.play(seg('b'));
+    await tick(); await tick();
+    const st = await deck.state();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'miles', 'heart']);
+    expect(st.item).toBe('b');
+    expect(st.why).toBe('playing');
+    expect(st.journal.some((l) => l.type === 'ended' && l.end === 'failed')).toBe(false);
+  });
+
+  test('R-A an explicit accessibility pin wins over saveData', async () => {
+    resetTelemetryForTest();
+    const restore = withNavigator({ saveData: true });
+    try {
+      const prefetched: string[] = [];
+      const f = fakeSpeech();
+      const deck = createWebDeck({ player: f.player, now: () => 0, preference: () => 'edwin', prefetch: (id) => { prefetched.push(id); } });
+      await deck.play(seg('p1', 'opening'));
+      await deck.enqueue(seg('p2'));
+      expect(f.calls.map((c) => c.voice)).toEqual(['edwin']);
+      expect(prefetched).toEqual([]);
+    } finally { restore(); }
+  });
+
+  test('R-B fallback cascades from a failing lastGood Phonon voice to Heart, and stops cleanly when Heart also fails', async () => {
+    resetTelemetryForTest();
+    let milesFails = false;
+    let heartFails = false;
+    const f = scriptedSpeech((v) => {
+      if (v === 'maeve') return 'error';
+      if (v === 'miles' && milesFails) return 'error';
+      if (v === 'heart' && heartFails) return 'error';
+      return undefined;
+    });
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    await deck.enqueue(seg('c'));
+    f.finish('ended'); await tick(); await tick();
+    milesFails = true;
+    f.finish('ended'); await tick(); await tick();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'maeve', 'miles', 'heart']);
+    expect((await deck.state()).item).toBe('c');
+    expect((await deck.state()).why).toBe('playing');
+    milesFails = true; heartFails = true;
+    // when every voice in the cast fails, d fails cleanly with no infinite loop
+    const failingAll = scriptedSpeech(() => 'error');
+    const deck2 = createWebDeck({ player: failingAll.player, now: () => 0, prefetch: () => undefined });
+    await deck2.play(seg('d'));
+    await tick(); await tick();
+    const st2 = await deck2.state();
+    expect(failingAll.calls.map((c) => c.voice)).toEqual(['heart']);
+    expect(st2.journal.find((l) => l.type === 'ended' && l.item === 'd')).toMatchObject({ end: 'failed' });
+  });
+
+  test('NIT switchMs after a fallback keeps the failed attempt wait time', async () => {
+    resetTelemetryForTest();
+    let now = 0;
+    const calls: string[] = [];
+    let heard = false, samples = 0, firstSound: number | undefined;
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(_text, voice) {
+        calls.push(voice);
+        if (voice === 'miles') {
+          heard = false; samples = 0; firstSound = undefined;
+          report = { ...report, availability: 'ready', playback: 'loading', message: '' };
+          return new Promise<MesmOutcome>((r) => { finish = r; });
+        }
+        heard = false; samples = 0; firstSound = undefined;
+        report = { ...report, availability: 'ready', playback: 'playing', message: '' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() {}, resume() {},
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+      firstSoundAt: () => firstSound,
+    };
+    const deck = createWebDeck({ player, now: () => now, prefetch: () => undefined });
+    await deck.play(seg('h1', 'opening'));
+    await deck.enqueue(seg('h2'));
+    heard = true; samples = 1; firstSound = 50;
+    now = 60; await deck.state();
+    report = { ...report, playback: 'idle' }; const f1 = finish; finish = undefined; f1?.('ended');
+    await tick(); await tick();
+    // miles starts at now=60, fails at now=560, heart sounds at now=660 -> cumulative switchMs = 600
+    now = 560;
+    const f2 = finish; finish = undefined; f2?.('error');
+    await tick(); await tick();
+    heard = true; samples = 1; firstSound = 660;
+    now = 670; await deck.state();
+    expect(calls).toEqual(['heart', 'miles', 'heart']);
+    expect(voiceRotationStats().switchMsMax).toBe(600);
+  });
+
+  test('NIT a prefetch resolving after wipe does not repopulate prefetchedVoices', async () => {
+    resetTelemetryForTest();
+    const prefetched: string[] = [];
+    let resolveFirst: ((ok: boolean) => void) | undefined;
+    const deck = createWebDeck({
+      player: fakeSpeech().player, now: () => 0,
+      prefetch: (id) => {
+        prefetched.push(id);
+        if (prefetched.length === 1) return new Promise<boolean>((r) => { resolveFirst = r; });
+        return Promise.resolve(true);
+      },
+    });
+    await deck.play(seg('w1', 'opening'));
+    await deck.enqueue(seg('w2'));
+    expect(prefetched).toEqual(['miles']);
+    await deck.wipe();
+    resolveFirst?.(true);
+    await tick(); await tick();
+    await deck.play(seg('w3', 'opening'));
+    await deck.enqueue(seg('w4'));
+    expect(prefetched).toEqual(['miles', 'miles']);
+  });
 });

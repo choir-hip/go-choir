@@ -270,18 +270,21 @@ auto. Fire-and-forget `.pdn` cache warming avoids loading a second engine in
 RAM. A listener can pin one of the ten voices with `loadVoiceChoice`, or leave
 the default `'auto'` natural rotation (`pickSegmentVoice` in `voice-choice.ts`,
 driven per segment by `deck-web.ts`). `DJ_ROTATION_CAST` starts on Heart and
-alternates US/UK timbres; adjacent segments never repeat a voice, a session
-map keeps an item id's assigned voice across replays, and a rotated voice that
-fails before sound is dropped for the session and the same item replays in the
-last good voice (or Heart). A failed voice never fails the item or stops the
-deck. Device tiers are explicit: `saveData` or `2g`/`slow-2g` keeps Heart with
-no multi-voice downloads or prefetch; other `slow()`/low-memory hosts use the
+alternates US/UK timbres; adjacent segments do not repeat a voice during normal
+rotation, a session map keeps an item id's assigned voice across replays, and
+when an auto-chosen voice (including a replayed item or a `NO_SOUND_MS` loading
+timeout) fails before sound it is dropped for the session and the same item
+cascades to the last good voice and then Heart (which may repeat a voice so
+playback continues; if both fail, the item fails cleanly). Explicit
+accessibility pins always take precedence over `saveData`/`2g`. Device tiers
+for `'auto'` are explicit: `saveData` or `2g`/`slow-2g` keeps Heart with no
+multi-voice downloads or prefetch; other `slow()`/low-memory hosts use the
 four-voice `COMPACT_ROTATION_CAST`; others use all ten. The Settings row 0
 subtitle names that tier truthfully, and explicitly pinned segments are
 excluded from `consecutiveRepeats`. `deck-web.ts` triggers the next held voice
 prefetch in both `startSpeech` and `enqueue` (deduplicated per loaded/in-flight
 voice), and stamps `switchMs` at the first real sound onset, excluding paused
-time before sound. `resolveSpeakerVoice(speaker, choice, overrides)` still
+time before sound and keeping cumulative wait across fallback attempts. `resolveSpeakerVoice(speaker, choice, overrides)` still
 gives a scripted speaker a catalog voice (falling back to the listener's pin or
 Heart). Joins and level already belong to the voice, not the player. Still to
 build when scripts arrive: synthesis per speaker turn, holding more than one
