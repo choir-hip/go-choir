@@ -274,6 +274,11 @@ type Handler struct {
 	expandPublic bool
 	expandMu     sync.Mutex
 	expand       *expandLedger
+
+	// Short-lived cached response for the public coarse Choir Desk telemetry
+	// endpoint (/api/desk/choir/public-telemetry), bounding stranger fan-out.
+	choirPublicTelemetryMu    sync.Mutex
+	choirPublicTelemetryCache choirPublicTelemetryEntry
 }
 
 // Context keys used to carry the resolved upstream URL and its invalidator
@@ -1075,6 +1080,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case path == choirTelemetryPath:
 		h.HandleChoirTelemetry(w, r)
+		return
+	case path == choirPublicTelemetryPath:
+		h.HandleChoirPublicTelemetry(w, r)
 		return
 	case path == "/api/compute/recovery":
 		h.HandleComputeRecovery(w, r)

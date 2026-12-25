@@ -161,19 +161,36 @@ component ChoirOverview
     vp: StackVp
     chd: ChoirDeskView
     chf: ChoirFront
+    cht: ChoirTelemetryView
     openPage: action
+  derive liveHealth = cht.origin == "live" and not cht.stale
   view
     column testId="choir-desk-overview" width="100%" gap=12 min-width=0
-      SectionHeader(label="Paper, at snapshot time")
-      row flex-wrap="wrap" gap=12 width="100%"
-        for k in chd.kpis key=k.id
+      SectionHeader(label=(liveHealth ? "Paper, live" : "Paper, at snapshot time"))
+      if liveHealth
+        row flex-wrap="wrap" gap=12 width="100%"
           column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
-            Card(level=1, testId=`choir-desk-kpi-${k.id}`, minHeight=0)
+            Card(level=1, testId="choir-desk-kpi-health", minHeight=0)
               column width="100%" box-sizing="border-box" padding="12px 14px" gap=4
-                text k.label font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
-                text k.value font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=(k.tone == "bad" ? th.danger : (k.tone == "warn" ? th.accent2 : (k.tone == "ok" ? th.success : th.fg))) font-variant-numeric="tabular-nums"
-      for f, i in chd.snapshot.paper.reasons key=i
-        text f testId="choir-desk-reason" font-family=th.fontLabel font-size="-exact-footnote" color=(chd.snapshot.paper.healthStatus == "broken" ? th.danger : th.muted)
+                text "Paper health" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+                text cht.healthWord font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=(cht.healthTone == "bad" ? th.danger : (cht.healthTone == "warn" ? th.accent2 : (cht.healthTone == "ok" ? th.success : th.fg))) font-variant-numeric="tabular-nums"
+          if cht.health.newestStoryMin >= 0
+            column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+              Card(level=1, testId="choir-desk-kpi-story", minHeight=0)
+                column width="100%" box-sizing="border-box" padding="12px 14px" gap=4
+                  text "Newest story" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+                  text `${cht.health.newestStoryMin} min` font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=th.fg font-variant-numeric="tabular-nums"
+      else
+        row flex-wrap="wrap" gap=12 width="100%"
+          for k in chd.kpis key=k.id
+            column width=(vp.width >= 840 ? "calc(33% - 8px)" : "calc(50% - 6px)") min-width=0
+              Card(level=1, testId=`choir-desk-kpi-${k.id}`, minHeight=0)
+                column width="100%" box-sizing="border-box" padding="12px 14px" gap=4
+                  text k.label font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+                  text k.value font-family=th.fontHead font-size="-exact-title2" font-weight=700 color=(k.tone == "bad" ? th.danger : (k.tone == "warn" ? th.accent2 : (k.tone == "ok" ? th.success : th.fg))) font-variant-numeric="tabular-nums"
+        if chd.kpis.filter(k => k.id == "health" and k.value != "stale (unmeasured)" and k.value != "not measured").length > 0
+          for f, i in chd.snapshot.paper.reasons key=i
+            text f testId="choir-desk-reason" font-family=th.fontLabel font-size="-exact-footnote" color=(chd.snapshot.paper.healthStatus == "broken" ? th.danger : th.muted)
       SectionHeader(label=(chf.source == "live" ? "Front page, live" : (chf.source == "cached" ? "Front page, last read" : "Front page, from the snapshot")))
       if chf.status != ""
         text chf.status testId="choir-desk-front-status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted

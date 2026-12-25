@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -521,5 +523,236 @@ func assertNoTelemetryFigures(t *testing.T, body string, forbidden ...string) {
 		if f != "" && strings.Contains(body, f) {
 			t.Fatalf("response leaked %q: %s", f, body)
 		}
+	}
+}
+
+func doChoirPublicTelemetry(t *testing.T, h *Handler, method string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "https://choir.news"+choirPublicTelemetryPath, nil)
+	rec := httptest.NewRecorder()
+	h.HandleAPI(rec, req)
+	return rec
+}
+
+func TestChoirPublicTelemetryCoarseHealthyAndZeroOwnerData(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	oldNow, oldTTL := choirTelemetryNow, choirPublicTelemetryCacheTTL
+	choirTelemetryNow = func() time.Time { return now }
+	choirPublicTelemetryCacheTTL = 15 * time.Second
+	t.Cleanup(func() { choirTelemetryNow = oldNow; choirPublicTelemetryCacheTTL = oldTTL })
+
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(healthyChoirTelemetryGuest(now))
+	}))
+	t.Cleanup(guest.Close)
+	h, _, paperID := choirTelemetryWorld(t, guest.URL, now.Add(-3*time.Minute-22*time.Second))
+
+	rec := doChoirPublicTelemetry(t, h, http.MethodGet)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET public-telemetry = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=15" {
+		t.Fatalf("Cache-Control = %q, want public, max-age=15", got)
+	}
+	raw := rec.Body.String()
+	assertChoirTelemetryContract(t, rec.Body.Bytes())
+	assertNoTelemetryFigures(t, raw,
+		paperID, "paper-owner-1", "paper-commit-sha", "guest-commit-sha",
+		"PRIVATE STORY TITLE", "vm-", "owner-1", "42.5", "1.25", "Bearer ", "@",
+	)
+	var resp choirTelemetryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode public telemetry: %v", err)
+	}
+	if resp.Tier != "public" || resp.Stale || resp.Health.Status != "ok" {
+		t.Fatalf("unexpected public telemetry: %+v", resp)
+	}
+	if resp.Health.NewestStoryMin != 3.4 {
+		t.Fatalf("newestStoryMin = %v, want rounded 3.4", resp.Health.NewestStoryMin)
+	}
+	if resp.Health.DiskUsedPct != -1 || resp.Health.WALMiB != -1 || resp.Health.PendingRoutes != -1 || resp.Health.LastFlushAt != "" {
+		t.Fatalf("public telemetry leaked owner health figures: %+v", resp.Health)
+	}
+	if len(resp.Computers) != 0 || len(resp.Activity) != 0 {
+		t.Fatalf("public telemetry leaked computers or activity: %+v", resp)
+	}
+
+	// P2: HEAD returns 200 empty body; POST returns 405 with Allow: GET, HEAD.
+	head := doChoirPublicTelemetry(t, h, http.MethodHead)
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Cache-Control") != "public, max-age=15" {
+		t.Fatalf("HEAD public-telemetry = %d len=%d cc=%q", head.Code, head.Body.Len(), head.Header().Get("Cache-Control"))
+	}
+	post := doChoirPublicTelemetry(t, h, http.MethodPost)
+	if post.Code != http.StatusMethodNotAllowed || post.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST public-telemetry = %d allow=%q, want 405 GET, HEAD", post.Code, post.Header().Get("Allow"))
+	}
+}
+
+func TestChoirPublicTelemetryFailsClosedWithoutInternalDetails(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	oldNow, oldTTL := choirTelemetryNow, choirPublicTelemetryCacheTTL
+	choirTelemetryNow = func() time.Time { return now }
+	choirPublicTelemetryCacheTTL = 15 * time.Second
+	t.Cleanup(func() { choirTelemetryNow = oldNow; choirPublicTelemetryCacheTTL = oldTTL })
+
+	for _, tc := range []struct {
+		name       string
+		status     int
+		guestState string
+		wantHealth string
+		wantPaper  string
+	}{
+		{name: "guest broken", status: http.StatusOK, guestState: "broken", wantHealth: "broken", wantPaper: "ok"},
+		{name: "guest 500", status: http.StatusInternalServerError, guestState: "ok", wantHealth: "degraded", wantPaper: "unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status != http.StatusOK {
+					w.WriteHeader(tc.status)
+					return
+				}
+				g := healthyChoirTelemetryGuest(now)
+				g.Status = tc.guestState
+				_ = json.NewEncoder(w).Encode(g)
+			}))
+			t.Cleanup(guest.Close)
+			h, _, paperID := choirTelemetryWorld(t, guest.URL, now.Add(-2*time.Minute))
+			rec := doChoirPublicTelemetry(t, h, http.MethodGet)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			assertNoTelemetryFigures(t, rec.Body.String(), "http_500", "authority_unavailable", paperID, "paper-owner-1")
+			var resp choirTelemetryResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if resp.Tier != "public" || resp.Health.Status != tc.wantHealth || resp.Sources[0].Status != tc.wantPaper {
+				t.Fatalf("got health=%s paper=%s, want health=%s paper=%s (%+v)", resp.Health.Status, resp.Sources[0].Status, tc.wantHealth, tc.wantPaper, resp)
+			}
+		})
+	}
+}
+
+func TestChoirPublicTelemetryCacheBoundsFanOut(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	var mu sync.Mutex
+	curNow := now
+	oldNow, oldTTL := choirTelemetryNow, choirPublicTelemetryCacheTTL
+	choirTelemetryNow = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return curNow
+	}
+	choirPublicTelemetryCacheTTL = 5 * time.Second
+	t.Cleanup(func() { choirTelemetryNow = oldNow; choirPublicTelemetryCacheTTL = oldTTL })
+
+	var guestHits atomic.Int64
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		guestHits.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(healthyChoirTelemetryGuest(now))
+	}))
+	t.Cleanup(guest.Close)
+	h, _, _ := choirTelemetryWorld(t, guest.URL, now.Add(-2*time.Minute))
+
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if rec := doChoirPublicTelemetry(t, h, http.MethodGet); rec.Code != http.StatusOK {
+				t.Errorf("concurrent GET = %d", rec.Code)
+			}
+		}()
+	}
+	wg.Wait()
+	if rec := doChoirPublicTelemetry(t, h, http.MethodGet); rec.Code != http.StatusOK {
+		t.Fatalf("cached GET = %d", rec.Code)
+	}
+	if got := guestHits.Load(); got != 1 {
+		t.Fatalf("guest hits within TTL = %d, want 1", got)
+	}
+
+	mu.Lock()
+	curNow = now.Add(6 * time.Second)
+	mu.Unlock()
+	if rec := doChoirPublicTelemetry(t, h, http.MethodGet); rec.Code != http.StatusOK {
+		t.Fatalf("post-TTL GET = %d", rec.Code)
+	}
+	if got := guestHits.Load(); got != 2 {
+		t.Fatalf("guest hits after TTL = %d, want 2", got)
+	}
+}
+
+func TestChoirPublicTelemetryPanicDoesNotWedgeCache(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	var calls atomic.Int32
+	oldNow, oldTTL := choirTelemetryNow, choirPublicTelemetryCacheTTL
+	choirTelemetryNow = func() time.Time {
+		// Call 1 enters cachedChoirPublicTelemetry; call 2 panics inside collectChoirPublicTelemetry.
+		if calls.Add(1) == 2 {
+			panic("boom")
+		}
+		return now
+	}
+	choirPublicTelemetryCacheTTL = 15 * time.Second
+	t.Cleanup(func() { choirTelemetryNow = oldNow; choirPublicTelemetryCacheTTL = oldTTL })
+
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(healthyChoirTelemetryGuest(now))
+	}))
+	t.Cleanup(guest.Close)
+	h, _, _ := choirTelemetryWorld(t, guest.URL, now.Add(-2*time.Minute))
+
+	func() {
+		defer func() {
+			if r := recover(); r == nil {
+				t.Fatal("expected forced panic on leader probe")
+			}
+		}()
+		_ = doChoirPublicTelemetry(t, h, http.MethodGet)
+	}()
+
+	rec := doChoirPublicTelemetry(t, h, http.MethodGet)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post-panic GET = %d, want 200", rec.Code)
+	}
+	var resp choirTelemetryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Health.Status != "ok" {
+		t.Fatalf("post-panic health = %q, want ok", resp.Health.Status)
+	}
+}
+
+func TestChoirPublicTelemetryStaleGuestReadingNotHealthy(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	oldNow, oldTTL := choirTelemetryNow, choirPublicTelemetryCacheTTL
+	choirTelemetryNow = func() time.Time { return now }
+	choirPublicTelemetryCacheTTL = 15 * time.Second
+	t.Cleanup(func() { choirTelemetryNow = oldNow; choirPublicTelemetryCacheTTL = oldTTL })
+
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g := healthyChoirTelemetryGuest(now)
+		g.MeasuredAt = now.Add(-2 * time.Hour).Format(time.RFC3339)
+		_ = json.NewEncoder(w).Encode(g)
+	}))
+	t.Cleanup(guest.Close)
+	h, _, _ := choirTelemetryWorld(t, guest.URL, now.Add(-2*time.Minute))
+
+	rec := doChoirPublicTelemetry(t, h, http.MethodGet)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d, want 200", rec.Code)
+	}
+	var resp choirTelemetryResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Health.Status != "degraded" || resp.Sources[0].Status != "stale" {
+		t.Fatalf("stale guest reading = health:%s paper:%s, want degraded/stale", resp.Health.Status, resp.Sources[0].Status)
 	}
 }

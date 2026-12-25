@@ -15,8 +15,9 @@
 //  D14 the Docs preview has no Listen/Stop, no reference strip, or leaves a voice playing for a doc no longer shown.
 //  D11 on a local web page (and only there) the front page says why it is the snapshot's.
 //  D12 the Live tab (health, computers, activity, sources) and the Architecture pipeline graph are wired from shared code.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
+import { clock } from './clock.ts';
 import { claimBrier, choirDesk, choirFront, closeDocPreview, deskKpis, deskTextureRef, SPOKEN_LIMIT, docPreview, DOC_PREVIEW_NOTICE, filterStations, forgetChoirDesk, meanBrier, normalizeSnapshot, parseFront, SCHEMA_VERSION, selectDocPreview } from './choir-desk.ts';
 import { formatDeskURL, parseDeskURL } from './desk-layout.ts';
 import { defaultTitle, kindOf } from './pages.ts';
@@ -34,10 +35,12 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const apiStory = (slug: string, title: string) => ({ title, dek: 'd', section: 'us', updated_at: '2026-12-22T06:00:00Z', source_count: 3, route: { bare: `/pub/texture/${slug}` } });
 
 beforeEach(() => {
+  clock.ms = 0;
   forgetChoirDesk(); calls = [];
   handler = offline;
   globalThis.fetch = (async (input: RequestInfo | URL) => { calls.push(String(input)); return handler(new URL(String(input))); }) as typeof fetch;
 });
+afterEach(() => { clock.ms = 0; });
 
 describe('D1, D2 the snapshot shape', () => {
   test('the shipped snapshot is valid and unchanged by validation', () => {
@@ -105,6 +108,16 @@ describe('D3 to D5 filtering, Brier and figures', () => {
     expect(b[0]).toMatchObject({ value: 'broken', tone: 'bad' });
     expect(b.find((x) => x.id === 'oom')!.value).toBe('0');
     expect(b.find((x) => x.id === 'rss')!.value).toBe('1.5 GiB');
+    // Stale snapshot (including broken) never reports 'broken' or 'bad'.
+    expect(deskKpis(p, '2026-12-22T09:00:44Z', Date.parse('2026-12-25T07:00:00Z'))).toEqual([
+      { id: 'health', label: 'Paper health', value: 'stale (unmeasured)', tone: 'neutral' },
+    ]);
+    expect(deskKpis(p, '2026-12-22T09:00:44Z', 0)).toEqual([
+      { id: 'health', label: 'Paper health', value: 'stale (unmeasured)', tone: 'neutral' },
+    ]);
+    expect(deskKpis(p, '2026-12-22T09:00:44Z', Date.parse('2026-12-22T09:05:00Z'))[0]).toMatchObject({
+      value: 'broken', tone: 'bad',
+    });
   });
 });
 
@@ -219,22 +232,31 @@ describe('D12 the Live tab data and the Architecture graph', () => {
     for (const id of ['choir-desk-graph', 'choir-desk-graph-layer-', 'choir-desk-graph-node-', 'choir-desk-graph-edge-', 'choir-desk-graph-cycle']) expect(page).toContain(id);
   });
 
-  test('Live has a signed-out public snapshot fallback with zero owner figures', async () => {
+  test('Live has a signed-out public live read and stale-safe snapshot fallback with zero owner figures', async () => {
     const { telemetryFromSnapshot, choirTelemetry } = await import('./choir-desk-telemetry.ts');
     const snap = normalizeSnapshot(shipped)!;
-    const v = telemetryFromSnapshot(snap, Date.parse('2026-12-22T09:01:00Z'));
-    expect(v.origin).toBe('snapshot');
-    expect(v.tier).toBe('public');
-    expect(v.computers).toEqual([]);
-    expect([v.health.diskUsedPct, v.health.walMiB, v.health.pendingRoutes, v.health.lastFlushAt]).toEqual([-1, -1, -1, '']);
-    expect(v.health.status).toBe(snap.paper.healthStatus);
-    expect(v.activity.length).toBe(snap.campaign.releases.length);
+    const staleSnap = copy();
+    staleSnap.meta.generatedAt = '2026-12-22T09:00:44Z';
+    staleSnap.paper.measured = true;
+    staleSnap.paper.healthStatus = 'broken';
+    const staleView = telemetryFromSnapshot(staleSnap, Date.parse('2026-12-25T07:00:00Z'));
+    expect(staleView.origin).toBe('snapshot');
+    expect(staleView.tier).toBe('public');
+    expect(staleView.health.status).toBe('unknown');
+    expect(staleView.healthTone).toBe('neutral');
+    expect(staleView.healthWord).toBe('Unmeasured');
+    const freshView = telemetryFromSnapshot(staleSnap, Date.parse('2026-12-22T09:01:00Z'));
+    expect(freshView.health.status).toBe('broken');
+    expect([freshView.health.diskUsedPct, freshView.health.walMiB, freshView.health.pendingRoutes, freshView.health.lastFlushAt]).toEqual([-1, -1, -1, '']);
+    expect(freshView.activity.length).toBe(snap.campaign.releases.length);
     let asked = 0;
-    const live = await choirTelemetry({ signedIn: false, tick: 0 }, async () => { asked += 1; return { body: {}, serverTime: 0 }; });
+    const live = await choirTelemetry({ signedIn: false, tick: 0 }, async () => { asked += 1; return { body: {}, serverTime: 0 }; }, snap, async () => { throw new Error('offline'); });
     expect(asked).toBe(0);
     expect(live.origin).toBe('snapshot');
     expect(live.tier).toBe('public');
     expect(live.health.diskUsedPct).toBe(-1);
+    const overview = read('./choir-desk.contract');
+    expect(overview).toContain('derive liveHealth = cht.origin == "live" and not cht.stale');
   });
 });
 

@@ -352,7 +352,35 @@ def git_head(root):
     return ""
 
 
-def build(root, live=False, now=None, owner=False):
+def load_preserved_front(path):
+    if not path or not os.path.isfile(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    rows = (data.get("liveFront") or {}).get("stories")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for s in rows:
+        if not isinstance(s, dict):
+            continue
+        title, route = s.get("title"), s.get("route")
+        if isinstance(title, str) and title and isinstance(route, str) and route.startswith("/pub/"):
+            out.append({
+                "title": title,
+                "dek": s.get("dek", "") if isinstance(s.get("dek"), str) else "",
+                "section": s.get("section", "") if isinstance(s.get("section"), str) else "",
+                "updatedAt": s.get("updatedAt", "") if isinstance(s.get("updatedAt"), str) else "",
+                "sources": int(s.get("sources", 0)) if isinstance(s.get("sources"), (int, float)) else 0,
+                "route": route,
+            })
+    return out[:8]
+
+
+def build(root, live=False, now=None, owner=False, preserve_front_from=""):
     campaign = read(root, "docs/definitions/choir-campaign.md")
     page = read(root, CONTROL_ROOM)
     ceiling = dict(re.findall(r"^(files|lines|names) (\d+)$", read(root, "scripts/autoradio-native-ceiling.txt"), re.M))
@@ -368,6 +396,8 @@ def build(root, live=False, now=None, owner=False):
             stories = live_front()
         except Exception as exc:  # offline is a normal answer, never a failed snapshot
             print("choir-desk-snapshot: front unavailable: %s" % type(exc).__name__, file=sys.stderr)
+    elif preserve_front_from:
+        stories = load_preserved_front(preserve_front_from)
     if not owner:
         paper, deploy_sha, paper_sha = public_tier(paper), "", ""
     paper["bottlenecks"] = [{"title": t, "status": s, "slice": n, "detail": d} for t, s, n, d in BOTTLENECKS]
@@ -431,6 +461,15 @@ def selftest(root):
         except SystemExit:
             continue
         raise AssertionError("secret not refused: " + bad.split()[0])
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        seed = os.path.join(td, "seed.json")
+        sample = [{"title": "Story A", "dek": "d", "section": "us", "updatedAt": "2026-12-25T07:00:00Z", "sources": 2, "route": "/pub/texture/a"}]
+        with open(seed, "w", encoding="utf-8") as f:
+            json.dump({"liveFront": {"stories": sample + [{"title": "Bad", "route": "https://evil.example/x"}]}}, f)
+        carried = build(root, live=False, preserve_front_from=seed)
+        assert carried["paper"]["measured"] is False and carried["paper"]["healthStatus"] == "unknown"
+        assert carried["liveFront"]["source"] == "snapshot" and carried["liveFront"]["stories"] == sample
     encode(doc)
     print("choir-desk-snapshot selftest ok")
 
@@ -441,6 +480,7 @@ def main(argv=None):
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--owner", action="store_true")
     ap.add_argument("--out", default="")
+    ap.add_argument("--preserve-front-from", default="")
     ap.add_argument("--root", default=here)
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
@@ -450,7 +490,7 @@ def main(argv=None):
     out = a.out or os.path.join(a.root, DEFAULT_OUT)
     if a.owner and os.path.abspath(out) == os.path.abspath(os.path.join(a.root, DEFAULT_OUT)):
         ap.error("--owner must write somewhere else than the shipped snapshot: name --out")
-    text = encode(build(a.root, a.live, owner=a.owner))
+    text = encode(build(a.root, a.live, owner=a.owner, preserve_front_from=a.preserve_front_from))
     with open(out, "w", encoding="utf-8") as f:
         f.write(text)
     print("wrote %s (%d bytes)" % (os.path.relpath(out, a.root), len(text.encode())))
