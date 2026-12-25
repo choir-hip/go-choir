@@ -55,6 +55,11 @@ type CaptureNeighboursRequest struct {
 	Ready      bool   `json:"ready,omitempty"`
 	ReadyLimit int    `json:"ready_limit,omitempty"`
 	ReadySince string `json:"ready_since,omitempty"`
+	// ReadyBare asks for the ready captures alone, without the neighbours and
+	// entity candidates of each. The guest's flush reads only the captures,
+	// and the neighbours of 100 of them took corpusd 4 to 14 seconds. An old
+	// corpusd ignores it and answers in full.
+	ReadyBare bool `json:"ready_bare,omitempty"`
 	// Scope is "" (this computer's captures, as always) or "owner" (the pool
 	// is every computer of the owner, and each neighbour carries its graph
 	// event; docs/design/graph-event-identity-2026-12-09.md section 4.2). Any

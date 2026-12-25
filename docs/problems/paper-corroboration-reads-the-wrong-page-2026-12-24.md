@@ -166,3 +166,18 @@ and is not the limit in normal hours. Not changed here.
   of outlets' reports. When the results name fewer outlets than the story needs,
   no page is read.
 - An untitled post's opening words are its event's headline.
+
+## Third reading: the writers are the limit (00:12Z to 00:31Z)
+
+148 stories opened in the first 46 minutes and 39 were published (60 an hour in
+the last full reading). 129 stories then waited for one of 16 writer slots, the
+longest 17 minutes. Over 42 writer runs a turn took 22 s at the median and 93 s
+at the 90th percentile, of which our own part is 2.4 s; the rest is the model.
+A 25 s CPU profile with 16 writers busy: 1.45 cores in all, 0.3 of it the
+writers', 0.7 the world model's capture ingest. The 16 was chosen in Wave T1
+with no measurement behind it. Raised to 32. If the store's single tape becomes
+the limit, `after cell` time in a turn (2.0 s now) grows first.
+
+Each event flush also asked corpusd for its ready list with the ten nearest
+neighbours of up to 100 captures (4 to 14 s, 17 calls in 35 minutes) and used
+only the captures. The flush now asks for the captures alone.

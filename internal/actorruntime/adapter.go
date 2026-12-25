@@ -53,6 +53,15 @@ type RuntimeOption func(*Adapter)
 // lane.
 const sourcePollLane = 12
 
+// textureLane is how many stories are written at once. A writer's turn is
+// model time (22 s at the median, 2.4 s of it ours), and sixteen of them
+// used 0.3 of a core on the live Paper while 129 stories waited
+// (docs/problems/paper-corroboration-reads-the-wrong-page-2026-12-24.md).
+// What would bound it: the store's one tape, about 6 writes a second, and
+// the desks' memory, where an idle writer's session is ended to admit another
+// (undefined_name cell errors rise; 2.9% of cells at sixteen).
+const textureLane = 32
+
 func WithKernelMode() RuntimeOption {
 	return func(a *Adapter) {}
 }
@@ -205,7 +214,7 @@ func kernelDispatcherOptions(sinkMailbox string) actor.DispatcherOptions {
 			{Prefix: types.TaskInboxDesk + ":", MaxConcurrent: 2 * provideriface.MaxManagementTaskSlots},
 			// Texture wakes have their own lane so a story's draft/feed never
 			// starves behind slow research: runs in the shared slots.
-			{Prefix: deskmanifest.DocumentCustodianName() + ":", MaxConcurrent: 16},
+			{Prefix: deskmanifest.DocumentCustodianName() + ":", MaxConcurrent: textureLane},
 		},
 	}
 }

@@ -381,7 +381,7 @@ func (s *Service) CaptureReadyList(ctx context.Context, req CaptureNeighboursReq
 	}
 	nreq := req
 	for _, r := range rows {
-		if r.vector == ReadyVectorStored && !seen[r.id] {
+		if r.vector == ReadyVectorStored && !seen[r.id] && !req.ReadyBare {
 			seen[r.id] = true
 			ids = append(ids, r.id)
 		}
@@ -391,7 +391,7 @@ func (s *Service) CaptureReadyList(ctx context.Context, req CaptureNeighboursReq
 	if err != nil {
 		return res, err
 	}
-	list, err := s.assembleReady(ctx, owner, computer, rows, res.Neighbours)
+	list, err := s.assembleReady(ctx, owner, computer, rows, res.Neighbours, req.ReadyBare)
 	if err != nil {
 		return res, err
 	}
@@ -402,7 +402,7 @@ func (s *Service) CaptureReadyList(ctx context.Context, req CaptureNeighboursReq
 
 // assembleReady fills the ready captures: text from the capture objects,
 // links of the neighbours, and the mentions with their candidates.
-func (s *Service) assembleReady(ctx context.Context, owner, computer string, rows []readyRow, neighbours map[string][]CaptureNeighbour) (*CaptureReadyList, error) {
+func (s *Service) assembleReady(ctx context.Context, owner, computer string, rows []readyRow, neighbours map[string][]CaptureNeighbour, bare bool) (*CaptureReadyList, error) {
 	list := &CaptureReadyList{Captures: []ReadyCapture{}}
 	if len(rows) == 0 {
 		return list, nil
@@ -514,6 +514,11 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 				}
 			}
 		}
+	}
+
+	if bare {
+		list.Captures = append(list.Captures, items...)
+		return list, nil
 	}
 
 	// The links of every neighbour, one read.

@@ -61,6 +61,8 @@ func (c *CorpusdCaptureSink) CaptureReadyList(ctx context.Context, ownerID, comp
 	payload, err := json.Marshal(map[string]any{
 		"owner_id": ownerID, "computer_id": computerID,
 		"ready": true, "ready_since": since, "ready_limit": limit,
+		// The caller reads the captures alone (CaptureReadyAnswer).
+		"ready_bare": true,
 	})
 	if err != nil {
 		return out, fmt.Errorf("capture ready list: %w", err)

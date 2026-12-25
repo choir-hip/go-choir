@@ -864,3 +864,42 @@ func TestMigrateRetrievalDoesNotBuildTheEdgesIndexAndTheKickIsSingleFlight(t *te
 	}
 	t.Fatal("the kicked build did not finish")
 }
+
+// A bare list names the same captures with the same provenance, links their
+// entities as the full one does, and pays for no neighbours or candidates.
+func TestABareReadyListIsTheSameCapturesWithoutTheirNeighbours(t *testing.T) {
+	list := func(bare bool) (CaptureNeighboursResponse, []readyEdge) {
+		f := newVecFixture(t)
+		f.entityRow(t, readyOwner, "Halvorsen Dynamics", types.EntityTypeOrganization)
+		now := time.Now().UTC()
+		for i, k := range []string{"a", "b", "c"} {
+			f.capture(t, readyOwner, readyComputer, k, "Halvorsen Dynamics recalls pumps", "Halvorsen Dynamics said on Monday that Halvorsen Dynamics will recall the pumps.", now.Add(-time.Duration(i+1)*time.Hour), k == "c")
+		}
+		f.pass(t)
+		req := readyReq(0)
+		req.ReadyBare = bare
+		res := f.ready(t, req)
+		edges, err := f.svc.store.captureLinkEdges(context.Background(), readyIDs(res.Ready))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, edges
+	}
+	full, fullEdges := list(false)
+	bare, bareEdges := list(true)
+	if !sameStrings(readyIDs(full.Ready), readyIDs(bare.Ready)) || len(bare.Ready.Captures) != 3 {
+		t.Fatalf("full %v, bare %v", readyIDs(full.Ready), readyIDs(bare.Ready))
+	}
+	if len(full.Neighbours) == 0 || len(full.Ready.Captures[0].Mentions) == 0 || len(fullEdges) == 0 {
+		t.Fatalf("the full list holds nothing to leave out, so the test proves nothing: %d neighbours, %d links, %+v", len(full.Neighbours), len(fullEdges), full.Ready.Captures)
+	}
+	if len(bare.Neighbours) != 0 || len(bareEdges) != len(fullEdges) {
+		t.Fatalf("neighbours %d; %d links, want %d", len(bare.Neighbours), len(bareEdges), len(fullEdges))
+	}
+	for i, b := range bare.Ready.Captures {
+		f := full.Ready.Captures[i]
+		if b.Title != f.Title || b.Lead != f.Lead || b.URL != f.URL || b.Vector != f.Vector || !sameStrings(b.Labels, f.Labels) || len(b.Neighbours)+len(b.Mentions) != 0 {
+			t.Fatalf("bare %+v\nfull %+v", b, f)
+		}
+	}
+}
