@@ -46,7 +46,25 @@ Asked by the owner (relayed, 2026-12-24): Exact replaces the desktop embedded in
 | C1 | `/` for a signed-in person | The Svelte desktop | The Exact app at `/`, addresses `/p/...` and `/pub/texture/...` | A1, D |
 | C2 | `/pub/texture/...` | The proxy serves the story as HTML with the Svelte shell | The same HTML with the Exact app as its script; no second template | C1 |
 | C3 | Deploy | `/exact/` is installed by hand (`scripts/deploy-exact-web`), so it can lag main | CI builds it and the deploy installs it with the commit it came from; `--rollback` stays | nothing |
-| D | What the Svelte desktop does and Exact does not | Mail approval, Texture's editorial actions, PDF, EPUB and packages in Library | Page by page, each proved before its Svelte page goes | see the survey |
+| D | What the Svelte desktop does and Exact does not | The list below (D1 to D9) | Page by page, each proved before its Svelte page goes | A1 for anything signed in |
+
+### What the desktop does that Exact does not (D)
+
+From a survey of both code bases (2026-12-25, read from source, not exercised signed in). "Rule" is the owner's list of December 22 above; "ours" is this document's judgement, for the owner to change.
+
+| # | Work | What is true now | Needed before C1 |
+| --- | --- | --- | --- |
+| D1 | PDF and EPUB opened from Files | The page shows a loading skeleton that never ends (`files.contract`, `FileWaiting`). Imported documents do show a PDF, and an EPUB as text without its pictures | yes, rule |
+| D2 | Library: list, install, update and remove packages | No such page | yes, rule |
+| D3 | Texture: publish, publish as opinion, derivative and proposal; ask the desk to revise; source diagnosis; model provenance; copy and download | Reading, versions, restore, stop, and a Markdown editor with autosave are there. A rich editor is not | yes, rule |
+| D4 | Asking the computer from the bar | A signed-in person can type, and nothing sends it: the browser answers no `choirAsk` (`native-answers.ts`) | yes, ours: a desktop that cannot be asked is not a replacement |
+| D5 | `/recover`, `/signin/email`, `/device`, `/account/delete`, `/privacy`, `/terms`, `/support` | The Svelte app draws them | no, as long as they keep being served by it; the cutover must not take these addresses |
+| D6 | Mail: attach a file, save an attachment, search, the daily digest switch. Approval before sending is there | Every attachment says it cannot be saved yet | approval yes, rule (done); the rest ours: saving an attachment yes |
+| D7 | Settings: accounts, API keys, sessions, background picture, choice of computer | Missing | ours: accounts and API keys yes; the rest after |
+| D8 | Live updates, notices, "restart to update", recovery after a crash | Exact polls; notices are per page | ours: recovery yes; the rest after |
+| D9 | Keyboard: shortcuts, Escape, arrow keys in menus | No authored shortcuts | ours: Escape and menu keys yes |
+
+Autoradio is the other way round: the Svelte desktop has no queue or on-air page. Exact already reads `/p/...` and `/pub/texture/...` addresses (`web-route.ts`); what is missing is the server handing it those addresses at the root.
 
 ### The frame (B1, B2)
 
