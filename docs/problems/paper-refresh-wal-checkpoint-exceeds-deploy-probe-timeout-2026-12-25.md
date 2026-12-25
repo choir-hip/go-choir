@@ -1,0 +1,87 @@
+---
+date: 2026-12-25
+standing: active
+problem: A planned Paper VM refresh killed the old Firecracker process without a prior WAL checkpoint, leaving the new boot to flush a >6.6 GB SQLite WAL inside the first replayed event's finalize step (12m40s), while vmctl kept ownerships.json on the old VM URL until RefreshVM returned so the CI deploy probe timed out at 10m against a stale address.
+---
+# Paper refresh WAL checkpoint exceeds deploy probe timeout
+
+## Problem
+
+During the Slot 3 staging deploy of `3cd58e6ef0a0e500eb1cda419c650ecce3110373`
+(GitHub Actions run `51823011084`, attempt 1), `Deploy to Staging (Node B)`
+failed at `2026-12-25T18:02:53Z` after the `600s` `curl` timeout against
+`/internal/vmctl/deploy-refresh`. Paper was neither OOMing nor regressing:
+Firecracker PID `2976949` (`epoch 14041`, `3cd58e6ef`) was already running on
+`10.200.159.2:8085` with low memory use (`191 MB` RSS, `hwm 688 MB`,
+`MemAvailable 7.50 GB`), returning `503 {"status":"replaying"}` while flushing
+a multi-gigabyte SQLite WAL inside `finalizeBatch -> _walCheckpoint`.
+
+Because `vmctl` updates `own.ComputerURL` and writes `ownerships.json` only
+after `mgr.RefreshVM` returns, deploy diagnostics still saw the stale
+`10.200.158.2:8085` address from `epoch 14040`.
+
+## Evidence
+
+- **Console log (`vm-state/vm-1669020adcece51c2f5ff9b6df399ef5/console.log`, `epoch 14041`):**
+  - `17:53:11Z`: `startup phase=runtime-store-open status=complete duration=58ms`
+  - `18:05:58Z`: `computer event appender: replay apply slow seq=18800462 elapsed=12m40.388903885s`
+  - `18:06:10Z`: `computer event appender: replay applied 1 events through seq=18800462 in 12m51.957s (0 events/s; fetch 171ms in 1 pages, payload prefetch 0s, apply 12m40.389s: reduce 0s, verify 0s, prepare 1ms, finalize 12m40.388s of which payload fetch 9ms; commit 0s)`
+  - `18:09:39Z`: `autoputer: computer event authority reconstructed (replay complete)` (`16m28s` after `runtime-store-open`).
+- **Live host measurements during the stall (`18:02Z`–`18:08Z`):** `epoch 14041`
+  read `~29 GB` and wrote `>6.66 GB` at `~47 MB/s` to `data.img` (`128 GiB`)
+  while `autoputer` held `191 MB` RSS (`Cached 7.31 GB`, `MemAvailable 7.50 GB`).
+  Once the checkpoint finished, `10.200.159.2:8085/health` returned HTTP `200`
+  `status=ready` (`commit=3cd58e6ef0a0e500eb1cda419c650ecce3110373`),
+  `ownerships.json` updated to `10.200.159.2`, and `gh run rerun 51823011084 --failed`
+  succeeded in `5m23s`.
+- **Code paths verified on `3cd58e6ef`:**
+  - `internal/vmmanager/manager.go:2048-2065` (`RefreshVMWithConfig`): calls
+    `m.killFirecrackerProcess(inst, "refresh")` with no pre-stop WAL checkpoint.
+  - `internal/vmctl/ownership.go:3844-3962` (`refreshVMForDesktop`): updates
+    `own.ComputerURL = info.HostURL` and calls `r.saveLocked()` only after
+    `mgr.RefreshVM` returns.
+  - `.github/scripts/node-b-ci-deploy:777`: caps the `deploy-refresh` HTTP call
+    at `timeout 600`.
+  - `internal/store/wal_bound.go:85-128`: `CheckpointAfterLongRead` runs only
+    after snapshot capture (`internal/agentcore/snapshot_producer.go:917`),
+    compact copy (`internal/store/compact.go:307`), and capsule store copy
+    (`internal/store/snapshot_to.go:111`). Neither `StartTelemetryRetirement`
+    nor `textureSourceSetRetirePlan` calls it after scanning hundreds of
+    thousands of rows.
+  - `internal/dbx/dbx.go:75`: `SQLiteJournalSizeLimit` is `64 MiB`, which
+    truncates only on the first commit after a WAL restart — it cannot bound
+    a WAL pinned by a long-running reader.
+
+## Belief
+
+Long-running read transactions inside `epoch 14040` (including
+`textureSourceSetRetirePlan` / `LoadRows` scanning `725k+` `source_ref` rows
+while background writes and incremental vacuums continued) pinned SQLite's
+WAL read-mark and prevented `PASSIVE` checkpoints from advancing. Killing the
+Firecracker process during refresh left `>6.6 GB` of uncheckpointed frames in
+`state.db-wal`. On boot of `epoch 14041`, the very first replayed event
+(`seq=18800462`) triggered `sqlite3WalDefaultHook` / `_walCheckpoint` inside
+`finalizeBatch`, blocking `/health` in `replaying` for `12m40s`, longer than
+the deploy script's `600s` wait.
+
+## Remaining error
+
+- We did not inspect `state.db-wal` bytes on `epoch 14040` before the kill or
+  inside `epoch 14041`'s guest filesystem after boot (`/health` reports
+  `"wal": null`), so the exact pre-kill WAL frame count and which reader
+  pinned it longest are inferred from `~29 GB` read / `>6.66 GB` written during
+  `finalize 12m40.388s`.
+- It is also not yet measured whether Wave P4a (`texture-retire-stream-rows`)
+  alone eliminates the pinned WAL read-mark or whether `StartTelemetryRetirement`
+  / `textureSourceSetRetirePlan` still needs explicit
+  `CheckpointAfterLongRead` calls plus a graceful checkpoint on planned refresh.
+
+## Candidate fixes
+
+1. Call `CheckpointAfterLongRead` after retirement passes finish (and between
+   bounded batches) once Wave P4a shortens `LoadRows` read lifetimes.
+2. Perform a bounded `PRAGMA wal_checkpoint(PASSIVE)` (or `TRUNCATE` after
+   draining writers) during planned guest refresh before killing Firecracker.
+3. Expose the in-flight refresh VM URL in `vmctl` diagnostics (and align the
+   deploy probe with `replaying` status) so a long replay is reported clearly
+   instead of probing the dead VM's IP.
