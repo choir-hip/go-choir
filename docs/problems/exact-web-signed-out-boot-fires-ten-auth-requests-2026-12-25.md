@@ -43,27 +43,35 @@ Two defects in `mobile/AutoradioLab/api.ts` combine:
 
 - Add a short, strictly-invalidated cache in `api.ts` (`WEB_SESSION_CACHE_MS =
   2000`) that holds only definitive answers (`NO_SESSION` or authenticated),
-  never `TRANSIENT`. `probeWebSession(true)` bypasses and refreshes it, and
-  `signInSessionRead()` always reads fresh and clears it. Sign-in watch
-  open/cleanup, logout, generation bumps, session/seam resets, usable native-handle
-  adoption, a stored key, and forgotten credentials all invalidate it. An
-  in-flight read that started before an invalidation never writes the cache.
+  never `TRANSIENT`. `probeWebSession(true)` drops cache/flights via
+  `webCacheEpoch` (without bumping `webSessionEpoch`) and refreshes the cache,
+  and `signInSessionRead()` always reads fresh and clears it. Sign-in watch
+  open/cleanup, logout, generation bumps, session/seam resets, usable
+  native-handle adoption (including same-object unavailable->usable), a stored
+  key, origin change (even when cache is null via `webSessionOrigin`), and
+  forgotten credentials all bump `webSessionEpoch` and drop the cache and both
+  flights. An in-flight read that started before an invalidation never writes
+  the cache or clears `discovered`.
 - In cookie-mode `send()`, probe the session (using the short 2 s cache) before
-  any authed request. Known signed out refuses immediately with the existing
-  `SignedOutError` refusal semantics and fires **0** `/api/compute/status`
-  requests; `TRANSIENT` throws `SignedOutError(..., 'unknown')` unless the same
-  origin was already confirmed authenticated with no intervening boundary or
-  watch (in which case the request proceeds and a real 401 decides); a stale
-  probe whose epoch moved throws `unknown` without refusing or sending; an
+  any authed request. Past the 2 s TTL, `/auth/session` must confirm the session
+  before any authed route runs. Known signed out refuses immediately with the
+  existing `SignedOutError` refusal semantics and fires **0**
+  `/api/compute/status` requests; `TRANSIENT` (429/5xx/network) fails closed
+  with `SignedOutError(..., 'unknown')` without wiping or sending the route
+  (preventing stale `X-Choir-Computer` bleed during `/auth/session` outages); a
+  stale probe whose `webSessionEpoch` moved (or a pre-renewal `NO_SESSION` whose
+  `webCacheEpoch` moved) throws `unknown` without refusing or sending; an
   account switch found during precheck throws before sending the old account's
   request. The 401 cookie-rotation retry shares one `freshSessionFlight` via
-  `probeWebSession(true)` and enforces the same epoch guard.
+  `probeWebSession(true)` and enforces the `webSessionEpoch` guard without
+  aborting unrelated concurrent prechecks.
 
 ## Remaining error
 
 - The live trace was captured on WebKit; the rerunnable proof checks Chromium and
   WebKit initial boot locally, and staging verification awaits landing.
-- The 2 s cache means cross-tab sign-in, expiry, or account switch is noticed
-  within at most about 2 s on both resource reads and authed requests; the
-  sign-in screen's own reads (`signInSessionRead`) and all auth mutations stay
-  fresh immediately.
+- Within the 2 s cache window, cross-tab sign-in, expiry, or account switch can
+  take up to 2 s to be noticed on resource reads and authed requests; past 2 s,
+  `/auth/session` must confirm before any authed route runs (and fails closed
+  on `TRANSIENT` without sending). The sign-in screen's own reads
+  (`signInSessionRead`) and all auth mutations stay fresh immediately.

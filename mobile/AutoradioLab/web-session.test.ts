@@ -405,6 +405,72 @@ describe('the account card', () => {
       globalThis.fetch = origFetch;
     }
   });
+  test('C13f stale signed-out probe resolving after session boundary preserves newly discovered computer', async () => {
+    resetSeam(); setWebSessionClockForTest(() => nowMs); bindNative(noKey); calls = [];
+    let releaseStale!: (r: Response) => void;
+    session = () => new Promise<Response>((r) => { releaseStale = r; }) as unknown as Response;
+    const staleP = probeWebSession();
+    await new Promise((r) => setTimeout(r, 10));
+    const w = openWebSignIn('a@b.example', () => true);
+    w.answered();
+    w.close();
+    session = signedIn('user-a');
+    await authedJSON('/api/x');
+    expect(count('/api/compute/status')).toBe(1);
+    releaseStale(signedOut());
+    await staleP;
+    calls = [];
+    advance(2500);
+    await authedJSON('/api/x');
+    expect(count('/api/compute/status')).toBe(0);
+  });
+  test('C13g origin switch while cache is null invalidates in-flight old-origin probe', async () => {
+    resetSeam(); setWebSessionClockForTest(() => nowMs); bindNative(noKey); calls = [];
+    let releaseOld!: (r: Response) => void;
+    session = () => new Promise<Response>((r) => { releaseOld = r; }) as unknown as Response;
+    const oldP = probeWebSession();
+    await new Promise((r) => setTimeout(r, 10));
+    const g = globalThis as { location?: unknown };
+    const origLoc = g.location;
+    const origFetch = globalThis.fetch;
+    try {
+      g.location = { origin: 'https://preview.choir.news' };
+      page('https://preview.choir.news/exact/');
+      globalThis.fetch = (async (u: string, init: RequestInit) => {
+        if (String(u) === 'https://preview.choir.news/auth/session') return signedIn('user-preview')();
+        return origFetch(u, init);
+      }) as never;
+      expect(await probeWebSession()).toEqual({ authenticated: true, userId: 'user-preview', email: EMAIL });
+      releaseOld(signedIn('user-a')());
+      await oldP;
+      expect(webAccountChanges()).toBe(0);
+      let hits = 0;
+      globalThis.fetch = (async (u: string, init: RequestInit) => {
+        if (String(u) === 'https://preview.choir.news/auth/session') { hits += 1; return signedIn('user-preview')(); }
+        return origFetch(u, init);
+      }) as never;
+      expect(await probeWebSession()).toEqual({ authenticated: true, userId: 'user-preview', email: EMAIL });
+      expect(hits).toBe(0);
+    } finally {
+      if (origLoc === undefined) delete g.location;
+      else g.location = origLoc;
+      page('https://choir.news/exact/');
+      globalThis.fetch = origFetch;
+    }
+  });
+  test('C13h same-object adoptNative going usable -> unavailable -> usable invalidates cookie cache', async () => {
+    resetSeam(); setWebSessionClockForTest(() => nowMs); calls = []; session = signedOut;
+    const handle = { available: true, later: async (r: { op: string }) => (r.op === 'keystate' ? { state: 'absent' } : { found: false }) };
+    adoptNative(handle as never, 'test-up');
+    await probeWebSession();
+    expect(count('/auth/session')).toBe(1);
+    handle.available = false;
+    adoptNative(handle as never, 'test-down');
+    handle.available = true;
+    adoptNative(handle as never, 'test-back');
+    await probeWebSession();
+    expect(count('/auth/session')).toBe(2);
+  });
 });
 
 const seedA = () => memFs({ [VOICE_CHOICE_FILE]: 'x', 'app:/data/takes.json': '[]' });
@@ -600,20 +666,32 @@ describe('signed-out cookie boot', () => {
     expect(e.reason).toBe('unknown');
     expect(count('/api/write')).toBe(0);
   });
-  test('C14g already-authenticated calls survive transient /auth/session after TTL and restore refusal after 401 signed-out', async () => {
+  test('C14g transient /auth/session after TTL fails closed without wiping or sending, recovers on 200, and restores refusal after 401 signed-out', async () => {
     await authedJSON('/api/x');
     expect(count('/auth/session')).toBe(1);
-    // Past WEB_SESSION_CACHE_MS, 429 and 503 on /auth/session do not block working signed-in calls.
+    // Past WEB_SESSION_CACHE_MS, 429 and 503 on /auth/session fail closed with unknown, send 0 /api/x, and never wipe.
+    calls = [];
     session = () => json({}, 429);
     advance(2500);
-    expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
+    const e429 = await authedJSON('/api/x').catch((x) => x);
+    expect(e429).toBeInstanceOf(SignedOutError);
+    expect(e429.reason).toBe('unknown');
+    expect(count('/api/x')).toBe(0);
+    expect(rejectedDigest()).toBe('');
+    calls = [];
     session = () => json({}, 503);
     advance(2500);
-    expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
-    expect(count('/auth/session')).toBe(3);
-    // Warm the 2 s cache back to authenticated, then trigger a real 401 where /auth/session returns NO_SESSION.
+    const e503 = await authedJSON('/api/x').catch((x) => x);
+    expect(e503).toBeInstanceOf(SignedOutError);
+    expect(e503.reason).toBe('unknown');
+    expect(count('/api/x')).toBe(0);
+    expect(rejectedDigest()).toBe('');
+    // Recovers immediately once /auth/session answers 200.
+    calls = [];
     session = signedIn();
     expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
+    expect(count('/auth/session')).toBe(1);
+    // Real 401 where /auth/session returns NO_SESSION restores refused and caches NO_SESSION for 2 s.
     calls = [];
     session = signedOut;
     route = () => json({ error: 'expired' }, 401);
@@ -643,6 +721,72 @@ describe('signed-out cookie boot', () => {
     const e = await p;
     expect(e).toBeInstanceOf(SignedOutError);
     expect(e.reason).toBe('unknown');
+    expect(rejectedDigest()).toBe('');
+    expect(refusalSequence()).toBe(seqBefore);
+  });
+  test('C14i cross-tab account switch during /auth/session 503 fails closed with zero X-Choir-Computer bleed', async () => {
+    await authedJSON('/api/x');
+    calls = [];
+    advance(2500);
+    session = () => json({}, 503);
+    const e = await authedJSON('/api/write', { method: 'POST', body: { a: 1 } }).catch((x) => x);
+    expect(e).toBeInstanceOf(SignedOutError);
+    expect(e.reason).toBe('unknown');
+    expect(paths()).toEqual(['/auth/session']);
+    expect(count('/api/write')).toBe(0);
+    expect(rejectedDigest()).toBe('');
+  });
+  test('C14j concurrent 401 renewal does not abort unrelated precheck, and stale pre-401 NO_SESSION throws unknown without refusing', async () => {
+    // Subcase 1: Request B precheck returns authenticated while Request A triggers a fresh 401 renewal -> both succeed.
+    await authedJSON('/api/x');
+    calls = [];
+    advance(2500);
+    let releaseB!: (r: Response) => void;
+    let sessionCall = 0;
+    let bHit = 0;
+    session = () => {
+      sessionCall += 1;
+      if (sessionCall === 1) return new Promise<Response>((r) => { releaseB = r; }) as unknown as Response;
+      return signedIn('user-a')();
+    };
+    route = (path) => {
+      if (path === '/api/a') {
+        bHit += 1;
+        return bHit === 1 ? json({ error: 'expired' }, 401) : json({ ok: 'a' });
+      }
+      return json({ ok: 'b' });
+    };
+    const pB = authedJSON('/api/b');
+    await new Promise((r) => setTimeout(r, 10));
+    // Trigger A using the cached authenticated path first? Use an independent fresh 401 directly via cache warm:
+    // B is waiting on sessionCall 1; simulate A's 401 firing probeWebSession(true) concurrently.
+    const aRenew = probeWebSession(true);
+    releaseB(signedIn('user-a')());
+    expect(await aRenew).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
+    expect((await pB).body).toEqual({ ok: 'b' });
+    expect(count('/api/b')).toBe(1);
+    // Subcase 2: B's pre-renewal probe resolves NO_SESSION after probeWebSession(true) bumped webCacheEpoch -> throws unknown, no refusal.
+    resetSeam(); setWebSessionClockForTest(() => nowMs); bindNative(noKey); calls = [];
+    await authedJSON('/api/x');
+    calls = [];
+    advance(2500);
+    let releaseStaleOut!: (r: Response) => void;
+    let n2 = 0;
+    session = () => {
+      n2 += 1;
+      if (n2 === 1) return new Promise<Response>((r) => { releaseStaleOut = r; }) as unknown as Response;
+      return signedIn('user-a')();
+    };
+    const seqBefore = refusalSequence();
+    const pB2 = authedJSON('/api/write', { method: 'POST', body: { a: 1 } }).catch((x) => x);
+    await new Promise((r) => setTimeout(r, 10));
+    const renew2 = probeWebSession(true);
+    releaseStaleOut(signedOut());
+    expect(await renew2).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
+    const eB2 = await pB2;
+    expect(eB2).toBeInstanceOf(SignedOutError);
+    expect(eB2.reason).toBe('unknown');
+    expect(count('/api/write')).toBe(0);
     expect(rejectedDigest()).toBe('');
     expect(refusalSequence()).toBe(seqBefore);
   });

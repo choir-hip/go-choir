@@ -205,6 +205,7 @@ export function adoptNative(native: NativeReader | null | undefined, source = ''
   if (usable && (!readerUsable || native !== reader)) invalidateWebSessionCache();
   if (usable) { reader = native!; readerUsable = true; }
   else if (!reader) { reader = native ?? undefined; readerUsable = false; }
+  else if (native === reader) { readerUsable = false; }
 }
 
 /** The native handle tests adopted (the deck package's fallback under `bun test` reads it). */
@@ -317,15 +318,16 @@ const TRANSIENT: WebSession = { authenticated: false, transient: true };
 /** How long a definitive cookie-session answer is reused (ms): short, so cross-tab sign-in and expiry are noticed promptly; every credential/session boundary clears it. */
 const WEB_SESSION_CACHE_MS = 2000;
 let webSessionCache: { sess: WebSession; at: number; origin: string } | null = null;
-let webSessionKnownAuth = '';
 let webSessionEpoch = 0;
+let webCacheEpoch = 0;
+let webSessionOrigin = '';
 let sessionFlight: { origin: string; p: Promise<WebSession> } | null = null;
 let freshSessionFlight: { origin: string; p: Promise<WebSession> } | null = null;
 let webSessionNow = (): number => Date.now();
 /** For tests: the clock the short session cache reads (reset by resetSeam). */
 export function setWebSessionClockForTest(now?: () => number): void { webSessionNow = now ?? (() => Date.now()); }
-function dropWebSessionCache(): void { webSessionCache = null; webSessionEpoch += 1; }
-function invalidateWebSessionCache(): void { dropWebSessionCache(); webSessionKnownAuth = ''; sessionFlight = null; freshSessionFlight = null; }
+function dropWebSessionCache(): void { webSessionCache = null; sessionFlight = null; freshSessionFlight = null; webCacheEpoch += 1; }
+function invalidateWebSessionCache(): void { webSessionEpoch += 1; dropWebSessionCache(); }
 
 /** GET /auth/session and nothing else. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
 async function readWebSession(origin = apiOrigin()): Promise<WebSession> {
@@ -396,19 +398,15 @@ export async function cleanUnwantedWebSignIn(): Promise<boolean> {
   return webSignInCleaning();
 }
 
-async function recordWebSession(s: WebSession, origin: string, epoch: number): Promise<WebSession> {
+async function recordWebSession(s: WebSession, _origin: string, epoch: number, cacheEpoch: number): Promise<WebSession> {
   if (epoch !== webSessionEpoch) return s;
   if (!s.authenticated) {
-    if (!('transient' in s)) {
-      webSessionKnownAuth = '';
-      if (discovered?.digest === WEB_SESSION) discovered = null;
-    }
+    if (!('transient' in s) && cacheEpoch === webCacheEpoch && discovered?.digest === WEB_SESSION) discovered = null;
     return s;
   }
   const account = await webDigest(s.userId);
   if (epoch !== webSessionEpoch) return s;
   if (webAccount !== '' && webAccount !== account) { webChanges += 1; nextGeneration(); resetSession(); }
-  else webSessionKnownAuth = origin;
   webAccount = account;
   return s;
 }
@@ -427,19 +425,22 @@ function cachedWebSession(origin: string): WebSession | null {
 export async function probeWebSession(fresh = false): Promise<WebSession> {
   const origin = apiOrigin();
   if (!webCookieEligible(origin)) return NO_SESSION;
+  if (webSessionOrigin !== '' && webSessionOrigin !== origin) invalidateWebSessionCache();
+  webSessionOrigin = origin;
   if (watched()) return TRANSIENT;
   if (fresh) {
     if (freshSessionFlight && freshSessionFlight.origin === origin) return freshSessionFlight.p;
-    invalidateWebSessionCache();
+    dropWebSessionCache();
   } else {
     const hit = cachedWebSession(origin);
     if (hit) return hit;
     if (sessionFlight && sessionFlight.origin === origin) return sessionFlight.p;
   }
   const epoch = webSessionEpoch;
+  const cacheEpoch = webCacheEpoch;
   const run = (async (): Promise<WebSession> => {
-    const s = await recordWebSession(await readWebSession(origin), origin, epoch);
-    if (epoch === webSessionEpoch) {
+    const s = await recordWebSession(await readWebSession(origin), origin, epoch, cacheEpoch);
+    if (epoch === webSessionEpoch && cacheEpoch === webCacheEpoch) {
       if ('transient' in s) webSessionCache = null;
       else webSessionCache = { sess: s, at: webSessionNow(), origin };
     }
@@ -591,18 +592,15 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   const sess = await keptSession();
   if (!sess && !webCookieEligible(origin)) throw new SignedOutError('not signed in', await noSessionReason());
   if (!sess) {
-    const wasKnownAuth = webSessionKnownAuth === origin && watched() === null;
     const preEpoch = webSessionEpoch;
+    const preCacheEpoch = webCacheEpoch;
     const preGen = generation;
     const s = await probeWebSession();
     if (generation !== preGen) throw new SignedOutError('signed out while the request was in flight');
     if (webSessionEpoch !== preEpoch) throw new SignedOutError('the session could not be checked', 'unknown');
     if (!s.authenticated) {
-      if ('transient' in s) {
-        if (!wasKnownAuth) throw new SignedOutError('the session could not be checked', 'unknown');
-      } else {
-        webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
-      }
+      if ('transient' in s || webCacheEpoch !== preCacheEpoch) throw new SignedOutError('the session could not be checked', 'unknown');
+      webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
     }
   }
   const key = sess?.key ?? '';
@@ -634,9 +632,8 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   };
   let r = await ask();
   if (!sess && r.status === 401 && (await youtubeCode(path, r.clone())) === '') {
-    const renewP = probeWebSession(true);
     const renewEpoch = webSessionEpoch;
-    const s = await renewP;
+    const s = await probeWebSession(true);
     if (reqGen !== generation) throw new SignedOutError('signed out while the request was in flight');
     if (webSessionEpoch !== renewEpoch || (!s.authenticated && 'transient' in s)) throw new SignedOutError('the session could not be checked', 'unknown');
     if (s.authenticated) r = await ask();       // once: the cookies were rotated
@@ -795,7 +792,7 @@ async function storedKeyState(): Promise<{ state: KeyState; digest: string; erro
 /** For tests: forget what was discovered. */
 export function resetSession(): void { discovered = null; discovering = null; invalidateWebSessionCache(); }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); webSessionNow = () => Date.now(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; readerUsable = false; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
+export function resetSeam(): void { resetSession(); webSessionOrigin = ''; webSessionNow = () => Date.now(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; readerUsable = false; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }
