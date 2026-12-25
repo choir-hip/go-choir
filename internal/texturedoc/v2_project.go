@@ -204,6 +204,13 @@ func (p *projector) renderTyped(b BlockV2) {
 		p.renderChanged(b.Changed)
 	case b.Frame != nil:
 		p.builder.WriteString(b.Frame.Text)
+	case b.Transclusion != nil:
+		t := b.Transclusion
+		if t.Caption != "" {
+			fmt.Fprintf(&p.builder, "\"%s\" — %s %s", t.Quote, t.Caption, p.marker(t.Ref, t.ID))
+		} else {
+			fmt.Fprintf(&p.builder, "\"%s\" %s", t.Quote, p.marker(t.Ref, t.ID))
+		}
 	}
 }
 

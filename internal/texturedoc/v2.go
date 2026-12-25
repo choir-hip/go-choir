@@ -3,7 +3,7 @@ package texturedoc
 // choir.texture_doc.v2 (K19 T3; docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md sections 2.3 to 2.5 and 2.8).
 //
 // A v2 revision is an ordered list of blocks: the v1 prose subset (a v1 story that validates here projects to the same `content`; v2_validate.go says what it refuses), and
-// nine typed editorial blocks. A block is data. It has an id, typed fields, plain-text strings with length bounds and its sources as refs. There is no field
+// ten typed editorial blocks. A block is data. It has an id, typed fields, plain-text strings with length bounds and its sources as refs. There is no field
 // for colour, size, font, class, style, markup or a URL; the decoder refuses an unknown key (and a key spelled in another case), so the model cannot ask for
 // a look. Exact's themes own the look.
 //
@@ -23,23 +23,24 @@ const SchemaV2 = "choir.texture_doc.v2"
 
 // V2Version is the locked vocabulary version, MAJOR.MINOR.PATCH. It names the lock the current source must equal: lock/<V2Version>.json. It moves when the
 // extracted surface moves, by at least the bump the change classifies as (a closed enum gaining a value is major, as in internal/deskprotocol).
-const V2Version = "2.1.0"
+const V2Version = "3.0.0"
 
 // The block kinds a v2 document adds to the v1 prose subset.
 const (
-	BlockPara     = "para"
-	BlockClaims   = "claims"
-	BlockMatrix   = "matrix"
-	BlockTimeline = "timeline"
-	BlockScenario = "scenario"
-	BlockClip     = "clip"
-	BlockFigure   = "figure"
-	BlockChanged  = "changed"
-	BlockFrame    = "frame"
+	BlockPara         = "para"
+	BlockClaims       = "claims"
+	BlockMatrix       = "matrix"
+	BlockTimeline     = "timeline"
+	BlockScenario     = "scenario"
+	BlockClip         = "clip"
+	BlockFigure       = "figure"
+	BlockChanged      = "changed"
+	BlockFrame        = "frame"
+	BlockTransclusion = "transclusion"
 )
 
 // V2BlockKinds is the closed set of typed editorial blocks. The validator and the lock read this one list.
-var V2BlockKinds = []string{BlockPara, BlockClaims, BlockMatrix, BlockTimeline, BlockScenario, BlockClip, BlockFigure, BlockChanged, BlockFrame}
+var V2BlockKinds = []string{BlockPara, BlockClaims, BlockMatrix, BlockTimeline, BlockScenario, BlockClip, BlockFigure, BlockChanged, BlockFrame, BlockTransclusion}
 
 // V2ProseKinds is the v1 vocabulary a v2 document keeps, byte for byte: the top-level block types v1's validateBlock accepts.
 var V2ProseKinds = []string{"paragraph", "heading", "bullet_list", "ordered_list", "list_item", "blockquote", "code_block", "horizontal_rule", "embed"}
@@ -104,14 +105,16 @@ var V2Comparators = []string{"<", "<=", ">", ">=", "=="}
 // The bounds. Each is a bound on what an input can cause (CLAUDE.md allows these), taken from the design's starting hypotheses (2.5) and the phone's
 // reading width; raising one is a minor change of the lock, lowering one is major.
 const (
-	MaxDocBytes   = 1 << 20 // a serialized document
-	MaxJSONDepth  = 64      // object and array nesting of a serialized document
-	MaxFrames     = 1
-	MaxChanged    = 1
-	MaxTimelines  = 1
-	MaxMatrices   = 3
-	MaxScenarios  = 2
-	MaxClaimsList = 2 // claims ledgers per document
+	MaxDocBytes          = 1 << 20 // a serialized document
+	MaxJSONDepth         = 64      // object and array nesting of a serialized document
+	MaxFrames            = 1
+	MaxChanged           = 1
+	MaxTimelines         = 1
+	MaxMatrices          = 3
+	MaxScenarios         = 2
+	MaxClaimsList        = 2 // claims ledgers per document
+	MaxTransclusions     = 6
+	MaxTransclusionRunes = 1600
 
 	MaxMatrixColumns   = 6
 	MaxMatrixRows      = 12
@@ -171,16 +174,17 @@ type RootAttrs struct {
 
 // BlockV2 is one top-level block: exactly one of its fields is set. Prose is a v1 node (any of V2ProseKinds).
 type BlockV2 struct {
-	Prose    *Node
-	Para     *Para
-	Claims   *Claims
-	Matrix   *Matrix
-	Timeline *Timeline
-	Scenario *Scenario
-	Clip     *Clip
-	Figure   *Figure
-	Changed  *Changed
-	Frame    *Frame
+	Prose        *Node
+	Para         *Para
+	Claims       *Claims
+	Matrix       *Matrix
+	Timeline     *Timeline
+	Scenario     *Scenario
+	Clip         *Clip
+	Figure       *Figure
+	Changed      *Changed
+	Frame        *Frame
+	Transclusion *Transclusion
 }
 
 // Kind returns the block's type string.
@@ -206,6 +210,8 @@ func (b BlockV2) Kind() string {
 		return BlockChanged
 	case b.Frame != nil:
 		return BlockFrame
+	case b.Transclusion != nil:
+		return BlockTransclusion
 	}
 	return ""
 }
@@ -233,6 +239,8 @@ func (b BlockV2) ID() string {
 		return b.Changed.ID
 	case b.Frame != nil:
 		return b.Frame.ID
+	case b.Transclusion != nil:
+		return b.Transclusion.ID
 	}
 	return ""
 }
@@ -260,6 +268,8 @@ func (b BlockV2) typed() any {
 		return b.Changed
 	case b.Frame != nil:
 		return b.Frame
+	case b.Transclusion != nil:
+		return b.Transclusion
 	}
 	return nil
 }
@@ -312,6 +322,9 @@ func (b *BlockV2) UnmarshalJSON(data []byte) error {
 	case BlockFrame:
 		b.Frame = new(Frame)
 		return decodeStrict(data, b.Frame)
+	case BlockTransclusion:
+		b.Transclusion = new(Transclusion)
+		return decodeStrict(data, b.Transclusion)
 	}
 	for _, k := range V2ProseKinds {
 		if typ == k {
@@ -346,6 +359,21 @@ type Span struct {
 type Ref struct {
 	SourceEntityID string `json:"source_entity_id"`
 	Selector       *int   `json:"selector,omitempty"`
+}
+
+// Transclusion is an excerpt transcluded from a cited source entity
+// (an own published story, a podcast clip/span, or a Texture). Schema
+// validation enforces plain text and source attribution; verbatim quote
+// matching is enforced by anchoring and callers. Presentation and navigation
+// come from the server-validated source entity, never from a look or URL field
+// on the block.
+type Transclusion struct {
+	Type        string `json:"type"`
+	ID          string `json:"id"`
+	Ref         Ref    `json:"ref"`
+	Quote       string `json:"quote"`
+	Caption     string `json:"caption,omitempty"`
+	DerivedFrom []Ref  `json:"derived_from"`
 }
 
 // Claims is a ledger: one row per distinct claim; a restatement by another outlet adds a ref to the row, not a row.

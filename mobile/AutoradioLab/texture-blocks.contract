@@ -145,6 +145,14 @@ shape TextureFrame
   to: string
   derived_from: TextureRef[]
 
+shape TextureTransclusion
+  type: string
+  id: string
+  ref: TextureRef
+  quote: string
+  caption: option<string>
+  derived_from: TextureRef[]
+
 // One top-level block of a v2 revision: its `type` and `id`, and the typed member of its kind (none for a prose block or a kind this phone does not know).
 shape TextureBlock
   type: string
@@ -158,6 +166,7 @@ shape TextureBlock
   figure: option<TextureFigure>
   changed: option<TextureChanged>
   frame: option<TextureFrame>
+  transclusion: option<TextureTransclusion>
 
 shape TextureBlocks
   schema: string

@@ -159,6 +159,8 @@ func v2BlockText(b texturedoc.BlockV2) string {
 		return b.Clip.Caption
 	case b.Figure != nil:
 		return strings.TrimSpace(b.Figure.Caption + " " + b.Figure.Alt)
+	case b.Transclusion != nil:
+		return strings.TrimSpace(b.Transclusion.Quote + " " + b.Transclusion.Caption)
 	case b.Frame != nil:
 		return b.Frame.Text
 	}

@@ -1931,6 +1931,20 @@
               ]
             },
             {
+              "type": "transclusion",
+              "id": "tr1",
+              "ref": {
+                "source_entity_id": "src_b"
+              },
+              "quote": "A narrow margin carried the vote.",
+              "caption": "Vote report",
+              "derived_from": [
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
               "type": "changed",
               "id": "ch1",
               "since": "rev-6",
@@ -1947,8 +1961,66 @@
           ]
         }
       },
-      "content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n2. The vote was seven to four. [2] (partial, as of 2026-12-01)\n3. The mayor will veto the budget. [2] (contested, as of 2026-12-02)\n4. The budget cuts library hours. [1] (unsupported, as of 2026-12-02)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\nChanged since rev-6: added 1 (c1r2); retired 1 (c0r9); reworded 1 (p1).",
-      "public_content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\nChanged since rev-6: reworded 1 (p1)."
+      "content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n2. The vote was seven to four. [2] (partial, as of 2026-12-01)\n3. The mayor will veto the budget. [2] (contested, as of 2026-12-02)\n4. The budget cuts library hours. [1] (unsupported, as of 2026-12-02)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\n\"A narrow margin carried the vote.\" — Vote report [2]\n\nChanged since rev-6: added 1 (c1r2); retired 1 (c0r9); reworded 1 (p1).",
+      "public_content": "The council's vote on the 2027 budget and what followed.\n\n## What happened\n\nThe council approved the budget[1] with 7 votes[1] in favour, \"a narrow margin\"[2] by the council. It was not unanimous. A repeat citation: [2].\n\n1. The council approved the 2027 budget on 2026-12-01. [1][2] (supported, as of 2026-12-01)\n\nBudget lines\n| Line | 2026 | 2027 |\n| --- | ---: | ---: |\n| Roads | 12.5 M [1] | 14 M [1] (as of 2026-12-01) |\n| Parks | 3 | 2.5 M [1] |\n| Debt | -1.25% | 0 |\n\n- 2026-11-20 (confirmed): The budget committee met. [2]\n- 2026-12-01T09:30Z: The council voted. [1]\n- 2026-12-03/2026-12-05: The clerk certifies the count. [1][2]\n- 2026-12-10 (forecast, resolves by 2026-12-12): The mayor decides on a veto. [2]\n\nScenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)\n\nThe mayor discusses the veto. [3] (clip 12:03-12:41)\n\nFigure: Budget by line. (image: A bar chart of budget lines.) [4]\n\n\"A narrow margin carried the vote.\" — Vote report [2]\n\nChanged since rev-6: reworded 1 (p1)."
+    },
+    {
+      "name": "a transclusion block",
+      "covers": [
+        "transclusion"
+      ],
+      "entities": [
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/vote"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Vote report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "fixture"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v2",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-1"
+          },
+          "content": [
+            {
+              "type": "transclusion",
+              "id": "tr1",
+              "ref": {
+                "source_entity_id": "src_b"
+              },
+              "quote": "A narrow margin carried the vote.",
+              "caption": "Vote report",
+              "derived_from": [
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "\"A narrow margin carried the vote.\" — Vote report [1]",
+      "public_content": "\"A narrow margin carried the vote.\" — Vote report [1]"
     }
   ]
 }

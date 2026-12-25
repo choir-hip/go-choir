@@ -134,6 +134,7 @@ func TestProjectionOfEachBlock(t *testing.T) {
 		"Scenario: Cost per lane as the rate moves (as of 2026-12-01)\n- load (units): 0.2 at the defaults; 0.04 at rate=1; 0.4 at rate=10; 0.05 at lanes=1; 0.4 at lanes=8\n- per_lane (units): 0.2 at the defaults; 1 at rate=1; 0.1 at rate=10; 0.2 at lanes=1; 0.2 at lanes=8\n- rate (%) runs 1 to 10, default 5 [1]; lanes (lanes) runs 1 to 8, default 4 (an assumption)",
 		"The mayor discusses the veto. [3] (clip 12:03-12:41)",
 		"Figure: Budget by line. (image: A bar chart of budget lines.) [4]",
+		`"A narrow margin carried the vote." — Vote report [2]`,
 		"Changed since rev-6: added 1 (c1r2); retired 1 (c0r9); reworded 1 (p1).",
 	}, "\n\n")
 	if p.Text != want {

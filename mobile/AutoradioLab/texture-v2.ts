@@ -10,7 +10,7 @@ import { checkScenario, evalFlat, flattenExpr, formatNumber, type FlatNode, type
 export type Obj = Record<string, unknown>;
 export type Audience = 'public' | 'owner';
 export const V2_SCHEMA = 'choir.texture_doc.v2';
-export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame'] as const;
+export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame', 'transclusion'] as const;
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
 export type Ref = { source_entity_id: string; selector?: number };
@@ -31,6 +31,7 @@ export type TypedBlock = {
   figure?: { type: string; id: string; image: string; caption: string; alt: string; ref: Ref; derived_from: Ref[] };
   changed?: { type: string; id: string; since: string; added: string[]; retired: string[]; reworded: string[] };
   frame?: { type: string; id: string; text: string; from: string; to: string; derived_from: Ref[] };
+  transclusion?: { type: string; id: string; ref: Ref; quote: string; caption?: string; derived_from: Ref[] };
 };
 
 export type Para = NonNullable<TypedBlock['para']>;
@@ -62,6 +63,7 @@ export function refsOfBlock(b: TypedBlock): Ref[] {
   if (b.scenario) add(b.scenario.params.map((p) => p.ref));
   if (b.clip) add([b.clip.source]);
   if (b.figure) add([b.figure.ref]);
+  if (b.transclusion) add([b.transclusion.ref]);
   return out;
 }
 
@@ -174,6 +176,13 @@ export function toTyped(raw: Obj, id: string): TypedBlock | null {
     }
     case 'changed': return { type, id, changed: { type, id, since: str(raw.since), added: strs(raw.added), retired: strs(raw.retired), reworded: strs(raw.reworded) } };
     case 'frame': return str(raw.text) === '' ? null : { type, id, frame: { type, id, text: str(raw.text), from: str(raw.from), to: str(raw.to), derived_from: derived } };
+    case 'transclusion': {
+      const rf = refOf(raw.ref);
+      if (!rf || str(raw.quote) === '') return null;
+      const tr: NonNullable<TypedBlock['transclusion']> = { type, id, ref: rf, quote: str(raw.quote), derived_from: derived };
+      if (typeof raw.caption === 'string' && raw.caption !== '') tr.caption = raw.caption;
+      return { type, id, transclusion: tr };
+    }
   }
   return null;
 }
@@ -230,6 +239,7 @@ export function typedText(b: TypedBlock): string {
     return parts.length === 0 ? `Changed since ${c.since}: nothing.` : `Changed since ${c.since}: ${parts.join('; ')}.`;
   }
   if (b.frame) return b.frame.text;
+  if (b.transclusion) return b.transclusion.caption ? `"${b.transclusion.quote}" — ${b.transclusion.caption}` : `"${b.transclusion.quote}"`;
   return '';
 }
 
@@ -349,7 +359,7 @@ const ref = (r: Ref | undefined): { source_entity_id: string; selector: number |
 const refList = (l: Ref[]): { source_entity_id: string; selector: number | null }[] => l.map((r) => ref(r)!);
 const orNull = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 export function shapeBlock(b: TypedBlock): Record<string, unknown> {
-  const out: Record<string, unknown> = { type: b.type, id: b.id, para: null, claims: null, matrix: null, timeline: null, scenario: null, clip: null, figure: null, changed: null, frame: null };
+  const out: Record<string, unknown> = { type: b.type, id: b.id, para: null, claims: null, matrix: null, timeline: null, scenario: null, clip: null, figure: null, changed: null, frame: null, transclusion: null };
   if (b.para) out.para = { type: b.para.type, id: b.para.id, spans: b.para.spans.map((s) => ({ kind: s.kind, text: orNull(s.text), ref: ref(s.ref), value: orNull(s.value), unit: orNull(s.unit), as_of: orNull(s.as_of), entity_id: orNull(s.entity_id) })), derived_from: refList(b.para.derived_from) };
   if (b.claims) out.claims = { type: b.claims.type, id: b.claims.id, rows: b.claims.rows.map((r) => ({ ...r, refs: refList(r.refs) })), derived_from: refList(b.claims.derived_from) };
   if (b.matrix) out.matrix = { type: b.matrix.type, id: b.matrix.id, caption: orNull(b.matrix.caption), columns: b.matrix.columns, rows: b.matrix.rows.map((r) => ({ cells: r.cells.map((c) => ({ value: c.value, unit: orNull(c.unit), ref: ref(c.ref), as_of: orNull(c.as_of) })) })), derived_from: refList(b.matrix.derived_from) };
@@ -366,5 +376,6 @@ export function shapeBlock(b: TypedBlock): Record<string, unknown> {
   if (b.figure) out.figure = { ...b.figure, ref: ref(b.figure.ref), derived_from: refList(b.figure.derived_from) };
   if (b.changed) out.changed = { ...b.changed };
   if (b.frame) out.frame = { ...b.frame, derived_from: refList(b.frame.derived_from) };
+  if (b.transclusion) out.transclusion = { type: b.transclusion.type, id: b.transclusion.id, ref: ref(b.transclusion.ref), quote: b.transclusion.quote, caption: orNull(b.transclusion.caption), derived_from: refList(b.transclusion.derived_from) };
   return out;
 }

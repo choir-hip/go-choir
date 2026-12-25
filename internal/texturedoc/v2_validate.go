@@ -106,6 +106,8 @@ func (d *docV2) validate(doc DocV2) error {
 			err = d.changed(b.Changed, path)
 		case b.Frame != nil:
 			err = d.frame(b.Frame, path)
+		case b.Transclusion != nil:
+			err = d.transclusion(b.Transclusion, path)
 		default:
 			err = fmt.Errorf("%s: an empty block", path)
 		}
@@ -116,7 +118,7 @@ func (d *docV2) validate(doc DocV2) error {
 	for _, c := range []struct {
 		kind string
 		max  int
-	}{{BlockFrame, MaxFrames}, {BlockChanged, MaxChanged}, {BlockTimeline, MaxTimelines}, {BlockMatrix, MaxMatrices}, {BlockScenario, MaxScenarios}, {BlockClaims, MaxClaimsList}} {
+	}{{BlockFrame, MaxFrames}, {BlockChanged, MaxChanged}, {BlockTimeline, MaxTimelines}, {BlockMatrix, MaxMatrices}, {BlockScenario, MaxScenarios}, {BlockClaims, MaxClaimsList}, {BlockTransclusion, MaxTransclusions}} {
 		if counts[c.kind] > c.max {
 			return fmt.Errorf("a document has at most %d %s block(s), this one has %d", c.max, c.kind, counts[c.kind])
 		}
@@ -883,4 +885,23 @@ func (d *docV2) frame(f *Frame, path string) error {
 		return fmt.Errorf("%s.from %q is after to %q", path, f.From, f.To)
 	}
 	return d.newBlockRefs().derived(f.DerivedFrom, false, path)
+}
+
+func (d *docV2) transclusion(t *Transclusion, path string) error {
+	if err := d.claimID(path, t.ID); err != nil {
+		return err
+	}
+	if err := checkPlain(path+".quote", t.Quote, MaxTransclusionRunes, false); err != nil {
+		return err
+	}
+	if t.Caption != "" {
+		if err := checkPlain(path+".caption", t.Caption, MaxCaptionRunes, false); err != nil {
+			return err
+		}
+	}
+	refs := d.newBlockRefs()
+	if err := refs.use(t.Ref, path+".ref"); err != nil {
+		return err
+	}
+	return refs.derived(t.DerivedFrom, true, path)
 }

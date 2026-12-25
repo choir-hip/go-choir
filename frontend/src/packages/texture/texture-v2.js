@@ -9,7 +9,7 @@
 import { checkScenario, evaluate, formatNumber } from './texture-v2-scenario.js';
 
 export const TEXTURE_DOC_SCHEMA_V2 = 'choir.texture_doc.v2';
-export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame'];
+export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'transclusion', 'changed', 'frame'];
 const PROSE_KINDS = ['paragraph', 'heading', 'bullet_list', 'ordered_list', 'list_item', 'blockquote', 'code_block', 'horizontal_rule', 'embed'];
 const VERDICTS = ['supported', 'partial', 'contested', 'unsupported'];
 const STATUSES = ['reported', 'confirmed', 'forecast'];
@@ -102,6 +102,7 @@ export function refsOfBlock(b) {
     case 'scenario': for (const p of arr(b.params)) { const x = refOf(p.ref); if (x) out.push(x); } break;
     case 'clip': { const x = refOf(b.source); if (x) out.push(x); break; }
     case 'figure': { const x = refOf(b.ref); if (x) out.push(x); break; }
+    case 'transclusion': { const x = refOf(b.ref); if (x) out.push(x); break; }
     default:
   }
   return out;
@@ -144,6 +145,7 @@ export function checkBlock(b) {
       return refOf(b.source) && s !== undefined && e !== undefined && s >= 0 && e > s ? null : 'clip range';
     }
     case 'figure': return refOf(b.ref) && str(b.alt) !== '' ? null : 'figure needs a ref and alt text';
+    case 'transclusion': return refOf(b.ref) && trim(str(b.quote)) !== '' ? null : 'transclusion needs a ref and quote';
     case 'changed': return null;
     case 'frame': return str(b.text) !== '' ? null : 'frame text';
     default: return `kind ${str(b.type)}`;
@@ -384,6 +386,13 @@ function renderFigure(b, ctx) {
   return `<figure class="v2-block v2-figure${hero ? ' v2-figure-hero' : ''}" data-v2-kind="figure"${hero ? ' data-v2-hero="true"' : ''}>${label('Figure')}${frame}<figcaption class="v2-caption">${esc(b.caption)}</figcaption><p class="v2-alt">${esc(b.alt)}</p>${credit}${markers(ctx, [refOf(b.ref)])}</figure>`;
 }
 
+function renderTransclusion(b, ctx) {
+  const ref = refOf(b.ref);
+  const cap = trim(str(b.caption));
+  const caption = cap ? `<figcaption class="v2-transclusion-caption">${esc(cap)}</figcaption>` : '';
+  return `<figure class="v2-block v2-transclusion" data-v2-kind="transclusion">${label('Excerpt')}<p class="v2-transclusion-quote"><q class="v2-quote">${esc(b.quote)}</q>${markers(ctx, [ref])}</p>${caption}</figure>`;
+}
+
 function renderChanged(b) {
   const lines = [['Added', strs(b.added)], ['Reworded', strs(b.reworded)], ['Retired', strs(b.retired)]].filter(([, ids]) => ids.length > 0)
     .map(([name, ids]) => `<div class="v2-changed-line"><span class="v2-changed-name">${esc(`${name} ${ids.length}`)}</span><span class="v2-detail">${esc(ids.join(', '))}</span></div>`).join('');
@@ -411,6 +420,7 @@ function renderTyped(b, ctx, audience) {
     case 'scenario': return renderScenario(b, ctx);
     case 'clip': return renderClip(b, ctx);
     case 'figure': return renderFigure(b, ctx);
+    case 'transclusion': return renderTransclusion(b, ctx);
     case 'changed': return renderChanged(b);
     case 'frame': return renderFrame(b);
     default: return renderWords(b);
