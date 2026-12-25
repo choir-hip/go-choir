@@ -10,15 +10,17 @@
  * Chromium (CDP virtual authenticator, --host-resolver-rules=MAP choir.news 127.0.0.1):
  *   1. Opens sign-in screen; verifies recovery link and NO reviewer password field on bare name.
  *   2. Creates an account using the 8-digit code captured by stub maild + passkey ceremony.
- *   3. Verifies /auth/session is authenticated, reload stays signed in via HttpOnly cookie,
- *      and localStorage / IndexedDB contain no `choir_sk_`.
+ *   3. Verifies /auth/session is authenticated, reload stays signed in via HttpOnly+Secure
+ *      cookies (checked via CDP Network.getAllCookies), and localStorage / sessionStorage /
+ *      IndexedDB / document.cookie contain no `choir_sk_` (nor non-HttpOnly session cookies).
  *   4. Signs out via UI; verifies /auth/session is signed out and Sign in returns.
  *   5. Opens sign-in, starts ceremony, cancels once; verifies no session leaked.
- *   6. Signs in again with the created passkey; verifies session + reload + no `choir_sk_`.
+ *   6. Signs in again with the created passkey; verifies session + reload + HttpOnly+Secure
+ *      cookies + zero `/auth/app/` or `/auth/api-keys` requests + zero `choir_sk_`.
  *
  * WebKit (Playwright has no virtual authenticator or host-resolver-rules):
- *   Proves the sign-in screen opens cleanly up to the passkey call (email field,
- *   recovery link, no reviewer password field). Ceremony in Safari is NOT proved here.
+ *   Confirms the sign-in form renders cleanly (email field, recovery link, no reviewer
+ *   password field). Ceremony in Safari is NOT proved here.
  *
  * Usage:
  *   EXACT2=... node scripts/proofs/exact-web-passkey-signin.mjs [--keep] [--out DIR]
