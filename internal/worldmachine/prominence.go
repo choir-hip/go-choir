@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,7 +178,7 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 	var snap *Snapshot
 	if in.SupersedePrevious {
 		var err error
-		snap, err = wm.Snapshot(ctx)
+		snap, err = wm.SharedSnapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -355,34 +356,10 @@ type ProminenceCheckResult struct {
 // topical entity, compares against RangeMin/RangeMax when set (or >= 1 binary
 // fallback), and computes BrierError and CountError.
 func ProminenceCheck(snap *Snapshot, forecastEventID string, now time.Time) (ProminenceCheckResult, error) {
-	if snap == nil {
-		return ProminenceCheckResult{}, fmt.Errorf("%w: nil snapshot", ErrInvalidInput)
+	res, fc, topical, err := prominenceCheckStart(snap, forecastEventID)
+	if err != nil {
+		return ProminenceCheckResult{}, err
 	}
-	fc, ok := snap.Events[forecastEventID]
-	if !ok {
-		return ProminenceCheckResult{}, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastEventID)
-	}
-	res := ProminenceCheckResult{
-		ForecastID:   forecastEventID,
-		HorizonHours: prominenceHorizonHours(fc),
-	}
-	if supBy := supersederOf(snap, forecastEventID); supBy != "" {
-		res.Superseded = true
-		res.SupersededBy = supBy
-	}
-	if fc.Payload != nil && fc.Payload.Claim != nil {
-		res.Probability = fc.Payload.Claim.Probability
-		if fc.Payload.Claim.RangeMin != nil {
-			v := *fc.Payload.Claim.RangeMin
-			res.RangeMin = &v
-		}
-		if fc.Payload.Claim.RangeMax != nil {
-			v := *fc.Payload.Claim.RangeMax
-			res.RangeMax = &v
-		}
-	}
-
-	topical := FilterTopicalEntities(fc.Envelope.JoinedEntities)
 	horizon := fc.EffectiveHorizon()
 	var witnessSource Source
 	var witnessEventID string
@@ -432,12 +409,49 @@ func ProminenceCheck(snap *Snapshot, forecastEventID string, now time.Time) (Pro
 		}
 	}
 
-	res.ObservedCount = observed
 	if found {
 		res.WitnessSourceID = witnessSource.ID
 		res.WitnessEventID = witnessEventID
 	}
+	prominenceCheckFinish(snap, &res, observed)
+	return res, nil
+}
 
+// prominenceCheckStart fills the parts of a check that do not depend on
+// sources, and returns the forecast and its topical entities.
+func prominenceCheckStart(snap *Snapshot, forecastEventID string) (ProminenceCheckResult, Event, []string, error) {
+	if snap == nil {
+		return ProminenceCheckResult{}, Event{}, nil, fmt.Errorf("%w: nil snapshot", ErrInvalidInput)
+	}
+	fc, ok := snap.Events[forecastEventID]
+	if !ok {
+		return ProminenceCheckResult{}, Event{}, nil, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastEventID)
+	}
+	res := ProminenceCheckResult{
+		ForecastID:   forecastEventID,
+		HorizonHours: prominenceHorizonHours(fc),
+	}
+	if supBy := supersederOf(snap, forecastEventID); supBy != "" {
+		res.Superseded = true
+		res.SupersededBy = supBy
+	}
+	if fc.Payload != nil && fc.Payload.Claim != nil {
+		res.Probability = fc.Payload.Claim.Probability
+		if fc.Payload.Claim.RangeMin != nil {
+			v := *fc.Payload.Claim.RangeMin
+			res.RangeMin = &v
+		}
+		if fc.Payload.Claim.RangeMax != nil {
+			v := *fc.Payload.Claim.RangeMax
+			res.RangeMax = &v
+		}
+	}
+	return res, fc, FilterTopicalEntities(fc.Envelope.JoinedEntities), nil
+}
+
+// prominenceCheckFinish scores an observed source count against the forecast.
+func prominenceCheckFinish(snap *Snapshot, res *ProminenceCheckResult, observed int) {
+	res.ObservedCount = observed
 	if res.RangeMin != nil || res.RangeMax != nil {
 		met := true
 		if res.RangeMin != nil && float64(observed) < *res.RangeMin {
@@ -451,7 +465,7 @@ func ProminenceCheck(snap *Snapshot, forecastEventID string, now time.Time) (Pro
 		res.LiveMet = observed >= 1
 	}
 
-	if st, settled := snap.Settlements[forecastEventID]; settled {
+	if st, settled := snap.Settlements[res.ForecastID]; settled {
 		stCopy := st
 		res.Settled = true
 		res.Settlement = &stCopy
@@ -467,7 +481,138 @@ func ProminenceCheck(snap *Snapshot, forecastEventID string, now time.Time) (Pro
 	d := res.Probability - y
 	res.BrierError = d * d
 	res.CountError = prominenceCountError(observed, res.RangeMin, res.RangeMax, res.EffectiveMet)
+}
+
+// prominenceCheckIndexed is ProminenceCheck reading a source index built from
+// the same snapshot instead of scanning every backing.
+func prominenceCheckIndexed(snap *Snapshot, forecastEventID string, now time.Time, idx *prominenceSourceIndex) (ProminenceCheckResult, error) {
+	res, fc, topical, err := prominenceCheckStart(snap, forecastEventID)
+	if err != nil {
+		return ProminenceCheckResult{}, err
+	}
+	observed, witness := idx.observe(fc, topical, now)
+	if witness != nil {
+		res.WitnessSourceID = witness.id
+		res.WitnessEventID = witness.eventID
+	}
+	prominenceCheckFinish(snap, &res, observed)
 	return res, nil
+}
+
+// prominenceSource is one source that may count toward a prominence forecast.
+type prominenceSource struct {
+	arrivedAt time.Time
+	id        string
+	eventID   string
+}
+
+type prominenceEntitySources struct {
+	sorted bool
+	ords   []int32
+}
+
+// prominenceSourceIndex maps an entity to the backed sources mentioning it
+// that ProminenceCheck may count: not owner-private and not written by a Choir
+// desk. Lists are ordered by (arrival, ID) when first read. It belongs to one
+// goroutine and one snapshot.
+type prominenceSourceIndex struct {
+	sources  []prominenceSource
+	byEntity map[string]*prominenceEntitySources
+	// seen[ord] == pass marks a source already counted for this forecast
+	// under another of its entities.
+	seen []uint32
+	pass uint32
+}
+
+func newProminenceSourceIndex(snap *Snapshot) *prominenceSourceIndex {
+	idx := &prominenceSourceIndex{byEntity: make(map[string]*prominenceEntitySources)}
+	for srcID, b := range snap.Backings {
+		src, ok := snap.Sources[srcID]
+		if !ok || len(src.Mentions) == 0 || strings.TrimSpace(src.SourceDeskID) != "" || IsOwnerPrivateSource(src) {
+			continue
+		}
+		ord := int32(len(idx.sources))
+		idx.sources = append(idx.sources, prominenceSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID})
+		for _, ent := range src.Mentions {
+			list := idx.byEntity[ent]
+			if list == nil {
+				list = &prominenceEntitySources{}
+				idx.byEntity[ent] = list
+			}
+			// A source naming an entity twice is listed once.
+			if n := len(list.ords); n == 0 || list.ords[n-1] != ord {
+				list.ords = append(list.ords, ord)
+			}
+		}
+	}
+	idx.seen = make([]uint32, len(idx.sources))
+	return idx
+}
+
+// window returns ent's sources that arrived inside fc's bounds, the bounds of
+// ProminenceCheck: strictly after CreatedAt, from Span.Start, and no later
+// than the horizon, Span.End and now (each only when set).
+func (idx *prominenceSourceIndex) window(ent string, fc Event, horizon, now time.Time) []int32 {
+	list := idx.byEntity[ent]
+	if list == nil {
+		return nil
+	}
+	if !list.sorted {
+		slices.SortFunc(list.ords, func(a, b int32) int {
+			x, y := &idx.sources[a], &idx.sources[b]
+			if c := x.arrivedAt.Compare(y.arrivedAt); c != 0 {
+				return c
+			}
+			return strings.Compare(x.id, y.id)
+		})
+		list.sorted = true
+	}
+	lo := sort.Search(len(list.ords), func(i int) bool {
+		at := idx.sources[list.ords[i]].arrivedAt
+		return at.After(fc.Envelope.CreatedAt) &&
+			(fc.Envelope.Span.Start.IsZero() || !at.Before(fc.Envelope.Span.Start))
+	})
+	rest := list.ords[lo:]
+	hi := sort.Search(len(rest), func(i int) bool {
+		at := idx.sources[rest[i]].arrivedAt
+		return (!horizon.IsZero() && at.After(horizon)) ||
+			(!fc.Envelope.Span.End.IsZero() && at.After(fc.Envelope.Span.End)) ||
+			(!now.IsZero() && at.After(now))
+	})
+	return rest[:hi]
+}
+
+// observe counts the distinct sources inside fc's bounds that mention any of
+// topical, and returns the earliest of them (nil when none).
+func (idx *prominenceSourceIndex) observe(fc Event, topical []string, now time.Time) (int, *prominenceSource) {
+	if !now.IsZero() {
+		now = now.UTC()
+	}
+	horizon := fc.EffectiveHorizon()
+	idx.pass++
+	observed := 0
+	var witness *prominenceSource
+	for _, ent := range topical {
+		ords := idx.window(ent, fc, horizon, now)
+		if len(ords) == 0 {
+			continue
+		}
+		first := &idx.sources[ords[0]]
+		if witness == nil || first.arrivedAt.Before(witness.arrivedAt) ||
+			(first.arrivedAt.Equal(witness.arrivedAt) && first.id < witness.id) {
+			witness = first
+		}
+		if len(topical) == 1 {
+			return len(ords), witness
+		}
+		for _, ord := range ords {
+			if idx.seen[ord] != idx.pass {
+				idx.seen[ord] = idx.pass
+				observed++
+			}
+		}
+	}
+	return observed, witness
 }
 
 func prominenceCountError(observed int, rangeMin, rangeMax *float64, effectiveMet bool) float64 {
@@ -797,7 +942,7 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 	} else {
 		now = now.UTC()
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return res, err
 	}
@@ -1010,6 +1155,8 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 
 	// 2. Overlapping stories and retrievable predictions via unified Neighborhood.
 	var predictions []RetrievablePrediction
+	// Built for the first unsettled prominence forecast and shared by the rest.
+	var sourceIdx *prominenceSourceIndex
 	if len(topical) > 0 {
 		backingsByEvent := buildBackingsByEvent(snap)
 		items := neighborhoodFiltered(snap, NeighborhoodQuery{
@@ -1056,9 +1203,19 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 					effectiveMet = it.Check.EffectiveMet
 				}
 				if IsProminenceEvent(ev) {
-					if pchk, err := ProminenceCheck(snap, ev.Envelope.ID, time.Time{}); err == nil {
-						settled = pchk.Settled
-						effectiveMet = pchk.EffectiveMet
+					// Only the verdict is used here, and a settled forecast's
+					// is stamped: no source is read for it.
+					if st, ok := snap.Settlements[ev.Envelope.ID]; ok {
+						settled = true
+						effectiveMet = st.Verdict == VerdictMet
+					} else {
+						if sourceIdx == nil {
+							sourceIdx = newProminenceSourceIndex(snap)
+						}
+						if pchk, err := prominenceCheckIndexed(snap, ev.Envelope.ID, time.Time{}, sourceIdx); err == nil {
+							settled = pchk.Settled
+							effectiveMet = pchk.EffectiveMet
+						}
 					}
 				}
 				score := float64(len(sharedTopical))*2.0 + it.VectorSimilarity

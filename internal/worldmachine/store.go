@@ -238,7 +238,7 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 		if obj.Tombstone {
 			continue
 		}
-		apply, err := decodeSnapshotObject(obj)
+		apply, _, err := decodeSnapshotObject(obj)
 		if err != nil {
 			return nil, err
 		}
@@ -254,40 +254,44 @@ func isSnapshotKind(kind objectgraph.ObjectKind) bool {
 // decodeSnapshotObject decodes one live world-machine object into the change
 // it makes to a Snapshot. loadSnapshot and SnapshotCache.ApplyObjects share
 // it, so a written-through snapshot matches a fresh load.
-func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), error) {
+func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), snapshotMaps, error) {
 	switch obj.ObjectKind {
 	case KindEntity:
 		var e Entity
 		if err := json.Unmarshal(obj.Body, &e); err != nil {
-			return nil, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Entities[e.ID] = e }, nil
+		return func(snap *Snapshot) { snap.Entities[e.ID] = e }, mapEntities, nil
 	case KindSource:
 		var src Source
 		if err := json.Unmarshal(obj.Body, &src); err != nil {
-			return nil, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Sources[src.ID] = src }, nil
+		return func(snap *Snapshot) { snap.Sources[src.ID] = src }, mapSources, nil
 	case KindEvent:
 		var ev Event
 		if err := json.Unmarshal(obj.Body, &ev); err != nil {
-			return nil, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev }, nil
+		return func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev }, mapEvents, nil
 	case KindBacking:
 		var b Backing
 		if err := json.Unmarshal(obj.Body, &b); err != nil {
-			return nil, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
 		}
 		hash := obj.ContentHash
 		return func(snap *Snapshot) {
 			snap.Backings[b.SourceID] = b
 			snap.backingHashes[b.SourceID] = hash
-		}, nil
+		}, mapBackings, nil
 	case KindCitation:
 		var c Citation
 		if err := json.Unmarshal(obj.Body, &c); err != nil {
-			return nil, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
+		}
+		touched := mapCitations
+		if c.Kind == CiteSupersedes {
+			touched = mapSupersessions
 		}
 		return func(snap *Snapshot) {
 			if c.Kind == CiteSupersedes {
@@ -295,15 +299,15 @@ func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), error) {
 			} else {
 				snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
 			}
-		}, nil
+		}, touched, nil
 	case KindSettlement:
 		var st HorizonSettlement
 		if err := json.Unmarshal(obj.Body, &st); err != nil {
-			return nil, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
+			return nil, 0, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, nil
+		return func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, mapSettlements, nil
 	}
-	return nil, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
+	return nil, 0, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
 }
 
 // GetEntity reads one entity by id without loading the scope. ok is false when
@@ -786,7 +790,7 @@ func (s *Store) Split(ctx context.Context, fromEventID string, newEvent Event, m
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.Snapshot(ctx)
+	snap, err := s.SharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
@@ -919,7 +923,7 @@ func (s *Store) Merge(ctx context.Context, fromEventID, intoEventID, actor strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.Snapshot(ctx)
+	snap, err := s.SharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
@@ -1077,7 +1081,7 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 		if supID == ev.Envelope.ID {
 			return fmt.Errorf("%w: forecast cannot supersede itself", ErrInvalidInput)
 		}
-		snap, err := s.Snapshot(ctx)
+		snap, err := s.SharedSnapshot(ctx)
 		if err != nil {
 			return err
 		}
@@ -1289,7 +1293,7 @@ func (s *Store) Learn(ctx context.Context, ev Event, citedEventIDs []string) err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	snap, err := s.Snapshot(ctx)
+	snap, err := s.SharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
@@ -1437,7 +1441,7 @@ func (s *Store) RecordScore(ctx context.Context, ev Event) error {
 			return fmt.Errorf("%w: external score %s cannot target scorer %s itself", ErrInvalidInput, sc.Direction, sc.ScorerEntityID)
 		}
 		if sc.SubjectEntityID == NewsroomFrontEntityID || fc.Envelope.AuthorEntityID == NewsroomFrontEntityID {
-			snap, err := s.Snapshot(ctx)
+			snap, err := s.SharedSnapshot(ctx)
 			if err != nil {
 				return err
 			}
@@ -1587,7 +1591,7 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 	}
 
 	for attempt := 0; attempt < 2; attempt++ {
-		snap, err := s.Snapshot(ctx)
+		snap, err := s.SharedSnapshot(ctx)
 		if err != nil {
 			return HorizonSettlement{}, err
 		}

@@ -192,7 +192,7 @@ func worldViewEgress(rt *Runtime, ctx context.Context, deskRole string, exec too
 		return nil, errors.New("choir.WorldView: owner and computer scope are required")
 	}
 
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(ctx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("choir.WorldView: load snapshot: %w", err)
 	}

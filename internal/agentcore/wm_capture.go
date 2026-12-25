@@ -925,7 +925,7 @@ func (rt *Runtime) WorldMachineCaptureCompressionTrust(ctx context.Context, owne
 		return worldmachine.CaptureCompressionTrustSummary{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
 	}
 	wmCtx := wmKernelContext(ctx)
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmCtx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmCtx)
 	if err != nil {
 		return worldmachine.CaptureCompressionTrustSummary{}, err
 	}

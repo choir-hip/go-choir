@@ -6,7 +6,11 @@ kind: performance
 p: 0.55
 settle_by: 2026-12-27T00:00Z
 evidence_source: a 30 s CPU profile of the live Paper taken after this change is deployed, read with go tool pprof -top -cum
-status: open
+status: settled
+settled: 2026-12-25T07:03Z
+outcome: false
+evidence: the 30 s CPU profile of the live Paper at 2026-12-25T06:50Z on 066591769 (boot minute 11, 63.33 s of samples), read with go tool pprof, has runWMCaptureIngestBatch at 28.03% cumulative (17.75 s), against the claimed under 15% and the 38% baseline. Follow-up: detectEmergentBeatsIndexed and Snapshot.clone.
+brier: 0.3025
 ---
 In a 30 s CPU profile of the live Paper taken after the deploy, while captures
 are arriving, agentcore.runWMCaptureIngestBatch is below 15% of samples (38% at

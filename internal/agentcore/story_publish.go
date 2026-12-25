@@ -381,7 +381,7 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 		if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
 			return nil
 		}
-		snap, serr := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(ctx))
+		snap, serr := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
 		if serr == nil {
 			wmSnap = snap
 		}

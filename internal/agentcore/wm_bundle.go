@@ -401,7 +401,7 @@ func (r *rlmCallReduction) bundleWorldMachineForAct(ctx context.Context, in yaeg
 		if targetRef == "" {
 			return nil
 		}
-		snap, err := wm.Snapshot(ctx)
+		snap, err := wm.SharedSnapshot(ctx)
 		if err != nil {
 			return err
 		}
@@ -598,7 +598,7 @@ func (r *rlmCallReduction) recoverMissingWorldMachineForAct(ctx context.Context,
 		return false, nil
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -971,7 +971,7 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 	if rt == nil || wm == nil || strings.TrimSpace(docID) == "" || strings.TrimSpace(authorID) == "" {
 		return nil
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return err
 	}
@@ -1077,7 +1077,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 	if rt == nil || wm == nil || revEventID == "" || authorID == "" {
 		return
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil || snap == nil {
 		return
 	}
@@ -1656,7 +1656,7 @@ func (rt *Runtime) worldMachineChildLessonsPrompt(ctx context.Context, ownerID, 
 		return "", nil
 	}
 	_ = rt.registerWorldMachineChildLineage(ctx, ownerID, computerID, parentDeskID, childDeskID, time.Now().UTC())
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(ctx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(ctx)
 	if err != nil || snap == nil {
 		return "", nil
 	}

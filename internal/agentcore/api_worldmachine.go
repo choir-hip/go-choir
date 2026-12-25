@@ -489,7 +489,7 @@ func (h *APIHandler) HandleWorldMachineReplay(w http.ResponseWriter, r *http.Req
 		return
 	}
 	computerID := rt.TextureComputerID()
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(r.Context())
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(r.Context())
 	if err != nil {
 		log.Printf("runtime api: worldmachine replay: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load world-machine snapshot"})
@@ -641,7 +641,7 @@ func (h *APIHandler) HandleWorldMachineTree(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	computerID := rt.TextureComputerID()
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(r.Context()))
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(r.Context()))
 	if err != nil {
 		log.Printf("runtime api: worldmachine tree: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load world-machine snapshot"})

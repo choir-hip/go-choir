@@ -242,7 +242,7 @@ func (rt *Runtime) SupersedeLaneCIForecast(ctx context.Context, ownerID, compute
 		return worldmachine.Event{}, fmt.Errorf("%w: valid run_id is required", worldmachine.ErrInvalidInput)
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return worldmachine.Event{}, err
 	}
@@ -477,7 +477,7 @@ func (rt *Runtime) runWMCIPollTick(ctx context.Context, ownerID, computerID stri
 		return usage, 0
 	}
 
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		usage.Status = "error"
 		usage.Error = fmt.Sprintf("worldmachine snapshot: %v", err)

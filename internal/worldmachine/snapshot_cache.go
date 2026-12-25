@@ -30,8 +30,9 @@ const (
 // taken under mu, because callers (IngestCapturesBatch, Texture score
 // staging) mutate the maps of the snapshot they hold and ApplyObjects mutates
 // the cached one. GetShared hands read-only callers the cached snapshot
-// itself; ApplyObjects then writes into a clone of it, so a handed-out
-// snapshot never changes.
+// itself; ApplyObjects then writes into a new snapshot that copies only the
+// maps the write touches and shares the rest, so a handed-out snapshot never
+// changes.
 type SnapshotCache struct {
 	mu      sync.Mutex
 	entries map[Scope]*snapshotCacheEntry
@@ -50,6 +51,9 @@ type snapshotCacheEntry struct {
 	// shared marks snap as handed out by GetShared: it is immutable from
 	// then on, and the next write replaces it.
 	shared bool
+	// borrowed names the maps of snap that a handed-out snapshot also holds;
+	// a write copies such a map before changing it.
+	borrowed snapshotMaps
 	// reset marks an entry dropped by Reset or an invalidation: nothing it
 	// loaded may be served, and its waiters load again.
 	reset bool
@@ -125,16 +129,18 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	}
 	// Decode everything first: a snapshot is never left half applied.
 	applies := make([]func(*Snapshot), 0, len(objs))
+	var touched snapshotMaps
 	for _, obj := range objs {
 		if obj.OwnerID != scope.OwnerID || obj.ComputerID != scope.ComputerID || !isSnapshotKind(obj.ObjectKind) {
 			continue
 		}
-		apply, err := decodeSnapshotObject(obj)
+		apply, maps, err := decodeSnapshotObject(obj)
 		if obj.Tombstone || err != nil {
 			c.Invalidate(scope)
 			return
 		}
 		applies = append(applies, apply)
+		touched |= maps
 	}
 	if len(applies) == 0 {
 		return
@@ -155,7 +161,12 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			return
 		}
 		if e.shared {
-			e.snap, e.shared = e.snap.clone(), false
+			next := *e.snap
+			e.snap, e.shared = &next, false
+		}
+		if need := e.borrowed & touched; need != 0 {
+			e.snap.copyMaps(need)
+			e.borrowed &^= need
 		}
 		for _, apply := range applies {
 			apply(e.snap)
@@ -277,7 +288,7 @@ func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.
 		}
 		out := e.snap
 		if shared {
-			e.shared = true
+			e.shared, e.borrowed = true, allSnapshotMaps
 		} else {
 			out = out.clone()
 		}
@@ -320,6 +331,21 @@ func (c *SnapshotCache) runLoad(ctx context.Context, scope Scope, e *snapshotCac
 	snap, err = load(ctx)
 }
 
+// snapshotMaps is a set of a Snapshot's top-level maps.
+type snapshotMaps uint8
+
+const (
+	mapEntities snapshotMaps = 1 << iota
+	mapSources
+	mapEvents
+	mapBackings // Backings and backingHashes
+	mapCitations
+	mapSupersessions
+	mapSettlements
+
+	allSnapshotMaps = mapSettlements<<1 - 1
+)
+
 // clone returns a snapshot with fresh top-level maps. Struct values are
 // copied by value; callers only replace whole map entries (never mutate maps
 // or slices nested inside a snapshot value), so the top-level copies keep
@@ -328,39 +354,42 @@ func (s *Snapshot) clone() *Snapshot {
 	if s == nil {
 		return nil
 	}
-	out := &Snapshot{
-		Entities:      make(map[string]Entity, len(s.Entities)),
-		Sources:       make(map[string]Source, len(s.Sources)),
-		Events:        make(map[string]Event, len(s.Events)),
-		Backings:      make(map[string]Backing, len(s.Backings)),
-		Citations:     make(map[string]Citation, len(s.Citations)),
-		Supersessions: make(map[string]string, len(s.Supersessions)),
-		Settlements:   make(map[string]HorizonSettlement, len(s.Settlements)),
-		backingHashes: make(map[string]string, len(s.backingHashes)),
+	out := *s
+	out.copyMaps(allSnapshotMaps)
+	return &out
+}
+
+// copyMaps replaces each map of s named in maps with a copy of it.
+func (s *Snapshot) copyMaps(maps snapshotMaps) {
+	if maps&mapEntities != 0 {
+		s.Entities = copyMap(s.Entities)
 	}
-	for k, v := range s.Entities {
-		out.Entities[k] = v
+	if maps&mapSources != 0 {
+		s.Sources = copyMap(s.Sources)
 	}
-	for k, v := range s.Sources {
-		out.Sources[k] = v
+	if maps&mapEvents != 0 {
+		s.Events = copyMap(s.Events)
 	}
-	for k, v := range s.Events {
-		out.Events[k] = v
+	if maps&mapBackings != 0 {
+		s.Backings = copyMap(s.Backings)
+		s.backingHashes = copyMap(s.backingHashes)
 	}
-	for k, v := range s.Backings {
-		out.Backings[k] = v
+	if maps&mapCitations != 0 {
+		s.Citations = copyMap(s.Citations)
 	}
-	for k, v := range s.Citations {
-		out.Citations[k] = v
+	if maps&mapSupersessions != 0 {
+		s.Supersessions = copyMap(s.Supersessions)
 	}
-	for k, v := range s.Supersessions {
-		out.Supersessions[k] = v
+	if maps&mapSettlements != 0 {
+		s.Settlements = copyMap(s.Settlements)
 	}
-	for k, v := range s.Settlements {
-		out.Settlements[k] = v
-	}
-	for k, v := range s.backingHashes {
-		out.backingHashes[k] = v
+}
+
+// copyMap copies m, returning an empty map (never nil) for a nil one.
+func copyMap[K comparable, V any](m map[K]V) map[K]V {
+	out := make(map[K]V, len(m))
+	for k, v := range m {
+		out[k] = v
 	}
 	return out
 }

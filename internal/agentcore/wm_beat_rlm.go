@@ -940,7 +940,7 @@ func (rt *Runtime) BeatLocalRegion(ctx context.Context, ownerID, computerID, sub
 	if rt == nil || rt.store == nil {
 		return region, nil
 	}
-	snap, err := rt.store.WorldMachine(strings.TrimSpace(ownerID), strings.TrimSpace(computerID)).Snapshot(ctx)
+	snap, err := rt.store.WorldMachine(strings.TrimSpace(ownerID), strings.TrimSpace(computerID)).SharedSnapshot(ctx)
 	if err != nil || snap == nil {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return region, fmt.Errorf("beat region snapshot: %w", err)
