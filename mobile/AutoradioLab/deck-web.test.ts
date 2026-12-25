@@ -338,6 +338,30 @@ describe('W7 wiring and voice choice', () => {
 });
 
 describe('W8 browser audio unlock, shared context and pause races', () => {
+  // Failure list: the first press opens nothing and says nothing (Exact's own `requestIdleCallback` throws, seen live 2026-12-24); Safari waits and is
+  // then refused; Chromium does not wait, or opens twice; a page without the bridge, or one that fails, opens nothing.
+  test('the first press opens the audio output: when the page is idle if it can say so, else at once', () => {
+    const g = globalThis as { window?: unknown; choirWeb?: unknown; requestIdleCallback?: unknown }, before = [g.window, g.choirWeb, g.requestIdleCallback, globals.AudioContext];
+    let made = 0;
+    class Context { currentTime = 0; destination = {}; state = 'running'; constructor() { made += 1; } async resume() { /* no-op */ } }
+    const throws = () => { throw new Error('unavailable in data sources'); };
+    try {
+      g.requestIdleCallback = throws;
+      for (const [bridge, atOnce] of [[undefined, true], [{}, true], [{ idle: () => false }, true], [{ idle: throws }, true], [{ idle: (f: () => void) => { f(); return true; } }, true], ['waits', false]] as const) {
+        const waits: (() => void)[] = [], presses: (() => void)[] = [];
+        g.choirWeb = bridge === 'waits' ? { idle: (f: () => void) => { waits.push(f); return true; } } : bridge;
+        g.window = { addEventListener: (type: string, f: () => void) => { if (type === 'pointerdown' || type === 'keydown') presses.push(f); } };
+        globals.AudioContext = Context as never; resetSharedWebAudioForTest(); made = 0;
+        setWebDeckForTest(createWebDeck({ player: fakeSpeech().player, now: () => 0 })); webDeck();
+        expect(presses).toHaveLength(2);
+        presses[0](); presses[1]();
+        expect(made).toBe(atOnce ? 1 : 0); expect(waits).toHaveLength(atOnce ? 0 : 1);
+        waits[0]?.(); expect(made).toBe(1);
+        presses[0](); expect(waits).toHaveLength(atOnce ? 0 : 2); waits[1]?.(); expect(made).toBe(1);
+      }
+    } finally { setWebDeckForTest(undefined); [g.window, g.choirWeb, g.requestIdleCallback] = before; globals.AudioContext = before[3] as never; if (before[0] === undefined) delete g.window; if (before[1] === undefined) delete g.choirWeb; if (before[2] === undefined) delete g.requestIdleCallback; resetSharedWebAudioForTest(); }
+  });
+
   test('auto-advancing from item A to item B reuses the SAME shared AudioContext (constructed once)', async () => {
     let made = 0, closed = 0;
     class CountingContext {

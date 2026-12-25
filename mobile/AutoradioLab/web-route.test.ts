@@ -326,6 +326,13 @@ describe('the bridge the page hands over', () => {
     expect(calls).toEqual([['push', null, '', '/exact/p/paper'], ['replace', { exact: 1 }, '', '/exact/']]);
     expect(window.choirWeb!.base()).toBe('/exact/');
     expect(window.choirWeb!.slow()).toBe(false); marked = true; expect(window.choirWeb!.slow()).toBe(true);
+    // the page waits for an idle moment only where one press allows sound for the whole visit (Chromium says userAgentData; Safari and Firefox do not)
+    for (const [navigator, waits] of [[{ userAgentData: {} }, true], [{}, false]] as const) {
+      const asked: unknown[] = [], w: { choirWeb?: { idle: (f: () => void) => boolean } } = {};
+      new Function('window', 'location', 'history', 'document', 'addEventListener', 'navigator', 'requestIdleCallback', script)(w, { href: 'x' }, history, document, () => {}, navigator, (f: () => void, o: unknown) => { asked.push(o); f(); return 7; });
+      let ran = 0; expect(w.choirWeb!.idle(() => { ran += 1; })).toBe(waits);
+      expect([ran, asked]).toEqual(waits ? [1, [{ timeout: 2000 }]] : [0, []]);
+    }
     baseElement = null;                                                      // no <base>: the document's own address is not a base
     expect(window.choirWeb!.base()).toBe('/');
   });

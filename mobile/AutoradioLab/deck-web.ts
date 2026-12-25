@@ -193,16 +193,20 @@ function installGestureUnlock(): void {
   const target = win && typeof win.addEventListener === 'function' ? win : (typeof g.addEventListener === 'function' ? g : undefined);
   if (!target || typeof target.addEventListener !== 'function' || gestureTargets.has(target)) return;
   gestureTargets.add(target);
-  // Opening the audio output holds the page still (60 ms on a fast Mac, 370 ms at a sixth of its speed), and the first press is mostly not for sound. Where
-  // the browser tells when it is idle (Chrome, Firefox), it is opened then: there, one press allows sound for the whole visit, and a press that plays
-  // something still opens it itself, at once. Safari allows sound only inside the press and has no such call, so there nothing changes.
-  const idle = (globalThis as { requestIdleCallback?: (fn: () => void, options: { timeout: number }) => number }).requestIdleCallback;
-  let asked = false;
+  // Opening the audio output holds the page still (60 ms on a fast Mac, 370 ms at a sixth of its speed), and the first press is mostly not for sound. In
+  // Chromium it is opened when the page is next idle: there one press allows sound for the whole visit, and a press that plays something still opens it
+  // itself, at once. Every other browser opens it inside the press, as Safari demands. The page does the waiting (app.json, `choirWeb.idle`), for Exact
+  // gives a data module a `requestIdleCallback` that throws; whatever goes wrong there, the output is opened here.
+  let waiting = false;
   const unlock = (): void => {
-    if (typeof idle !== 'function') { unlockWebAudio(); return; }
-    if (asked) return;
-    asked = true;
-    idle(() => { asked = false; unlockWebAudio(); }, { timeout: 2000 });
+    if (waiting) return;
+    let opened = false;
+    waiting = true;
+    try {
+      const waits = (globalThis as { choirWeb?: { idle?: (fn: () => void) => boolean } }).choirWeb?.idle?.(() => { opened = true; waiting = false; unlockWebAudio(); });
+      if (waits !== true) waiting = false;
+    } catch { waiting = false; }
+    if (!waiting && !opened) unlockWebAudio();
   };
   for (const type of ['pointerdown', 'keydown']) {
     try { target.addEventListener(type, unlock, { capture: true, passive: true }); }
