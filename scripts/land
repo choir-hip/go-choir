@@ -178,7 +178,7 @@ select_packages() {
   mod=$(go list -m 2>/dev/null) || { echo "land: go list -m failed" >&2; return 2; }
   files=$(git diff --name-only --no-renames "$from" "$to") || return 2
   if [ -z "$files" ]; then printf 'NOTE\tno files changed\n'; return 0; fi
-  if ! printf '%s\n' "$files" | grep -qvE '^docs/|\.md$'; then
+  if ! grep -qvE '^docs/|\.md$' <<<"$files"; then
     printf 'NOTE\tdocs-only change: no tests, docs landing\n'; return 0
   fi
   graph=$(mktemp "${TMPDIR:-/tmp}/land-graph.XXXXXX") || return 2
@@ -376,10 +376,10 @@ make_plan() { # $1 = base
   python3 -I "$SELF_DIR/check-app-compiles" --needed --changed-from "$1" >/dev/null 2>&1 && APP=1
   # a path the shared-code tests read changed: they run as CI runs them (verify, below)
   python3 -I "$SELF_DIR/check-shared-code-tests" --needed --changed-from "$1" >/dev/null 2>&1 && SCT=1
-  printf '%s\n' "$files" | grep -qE '^(nix/|flake\.)' && NIX=1
-  printf '%s\n' "$files" | grep -q '^frontend/' && FE=1
-  printf '%s\n' "$files" | grep -q '^\.github/' && GH=1
-  printf '%s\n' "$files" | grep -qvE '^docs/|\.md$' || DOCS=1
+  grep -qE '^(nix/|flake\.)' <<<"$files" && NIX=1
+  grep -q '^frontend/' <<<"$files" && FE=1
+  grep -q '^\.github/' <<<"$files" && GH=1
+  grep -qvE '^docs/|\.md$' <<<"$files" || DOCS=1
 }
 print_plan() {
   echo "=== train onto origin/main $(git rev-parse --short "$BASE") ==="
@@ -407,7 +407,7 @@ is_heavy() { case " $HEAVY " in *" ${1#./} "*) return 0;; esac; return 1; }
 write_runner() { # $1 = file
   local p L_PLAIN="" L_RACE="" H_PLAIN="" H_RACE="" SHARD=0
   for p in $PKGS_ALL; do
-    if printf ' %s ' "$PKGS_CHANGED" | grep -q " $p "; then
+    if grep -q " $p " <<<" $PKGS_CHANGED "; then
       if is_heavy "$p"; then H_RACE="$H_RACE $p"; else L_RACE="$L_RACE $p"; fi
     else
       if is_heavy "$p"; then H_PLAIN="$H_PLAIN $p"; else L_PLAIN="$L_PLAIN $p"; fi
@@ -461,7 +461,7 @@ EOF
   case "$RS" in ''|*[!0-9]*|0) die "LAND_RACE_SHARDS must be a positive integer, got: $RS" ;; esac
   if [ "$LOCAL" = 0 ] && [ "$RS" -gt 1 ]; then
     for p in ./internal/agentcore ./internal/textureowner; do
-      if printf ' %s ' "$H_RACE" | grep -q " $p "; then RT="$RT $p"; H_RACE=$(printf ' %s ' "$H_RACE" | sed "s# $p # #"); fi
+      if grep -q " $p " <<<" $H_RACE "; then RT="$RT $p"; H_RACE=$(printf ' %s ' "$H_RACE" | sed "s# $p # #"); fi
     done
   fi
   if [ -n "$RT" ]; then

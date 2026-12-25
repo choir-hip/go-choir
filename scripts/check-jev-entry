@@ -65,7 +65,7 @@ for f in $hits; do
   fi
 done
 for f in $(listed_files); do
-  if ! printf '%s\n' "$hits" | grep -qx "$f"; then
+  if ! grep -qxF -- "$f" <<<"$hits"; then
     echo "check-jev-entry: $f is on the list but no longer calls Jev directly; delete its line from $baseline." >&2
     fail=1
   fi
