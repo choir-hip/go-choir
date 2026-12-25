@@ -26,10 +26,12 @@ const (
 // singleflight loading. Concurrent Snapshot calls for the same scope share
 // one load, which runs detached from any caller's cancellation, and a
 // completed snapshot is served from memory with committed writes applied to
-// it (ApplyObjects). Every call receives a clone with fresh top-level maps,
+// it (ApplyObjects). GetOrLoad returns a clone with fresh top-level maps,
 // taken under mu, because callers (IngestCapturesBatch, Texture score
 // staging) mutate the maps of the snapshot they hold and ApplyObjects mutates
-// the cached one.
+// the cached one. GetShared hands read-only callers the cached snapshot
+// itself; ApplyObjects then writes into a clone of it, so a handed-out
+// snapshot never changes.
 type SnapshotCache struct {
 	mu      sync.Mutex
 	entries map[Scope]*snapshotCacheEntry
@@ -45,6 +47,9 @@ type snapshotCacheEntry struct {
 	err    error
 	// pending holds writes committed while the load was in flight.
 	pending []func(*Snapshot)
+	// shared marks snap as handed out by GetShared: it is immutable from
+	// then on, and the next write replaces it.
+	shared bool
 	// reset marks an entry dropped by Reset or an invalidation: nothing it
 	// loaded may be served, and its waiters load again.
 	reset bool
@@ -149,6 +154,9 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			c.invalidateLocked(scope)
 			return
 		}
+		if e.shared {
+			e.snap, e.shared = e.snap.clone(), false
+		}
 		for _, apply := range applies {
 			apply(e.snap)
 		}
@@ -206,6 +214,16 @@ func (c *SnapshotCache) view(scope Scope, fn func(*Snapshot)) bool {
 // cancellation; each caller, the first included, stops waiting when its own
 // ctx ends. The returned snapshot is a clone safe for the caller to mutate.
 func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
+	return c.get(ctx, scope, load, false)
+}
+
+// GetShared is GetOrLoad without the copy: every caller between two writes
+// gets the same snapshot, which it must not mutate.
+func (c *SnapshotCache) GetShared(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
+	return c.get(ctx, scope, load, true)
+}
+
+func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error), shared bool) (*Snapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -216,6 +234,9 @@ func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(co
 		snap, err := load(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if shared {
+			return snap, nil
 		}
 		return snap.clone(), nil
 	}
@@ -254,7 +275,12 @@ func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(co
 			c.mu.Unlock()
 			return nil, e.err
 		}
-		out := e.snap.clone()
+		out := e.snap
+		if shared {
+			e.shared = true
+		} else {
+			out = out.clone()
+		}
 		c.mu.Unlock()
 		return out, nil
 	}

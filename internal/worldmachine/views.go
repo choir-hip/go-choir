@@ -713,6 +713,33 @@ func neighborhoodFiltered(snap *Snapshot, query NeighborhoodQuery, filter func(E
 	if backingsByEvent == nil {
 		backingsByEvent = buildBackingsByEvent(snap)
 	}
+	return rankNeighborhood(snap, query, filter,
+		func(_, _ []string, _ bool, visit func(string, Event)) {
+			for key, ev := range snap.Events {
+				visit(key, ev)
+			}
+		},
+		func(_ string, ev Event) ([]string, TimeSpan, []float64) {
+			return effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
+		},
+		func() sourceIndex { return buildSourcesByEntity(snap) })
+}
+
+// neighborhoodCandidates calls visit at most once per event, and at least for
+// every event of snap.Events that can match the query.
+type neighborhoodCandidates func(entities, tags []string, hasVector bool, visit func(key string, ev Event))
+
+// rankNeighborhood is the one ranking of a neighbourhood: the full scan and a
+// batch's region index differ only in which events they offer and where the
+// geometry comes from.
+func rankNeighborhood(
+	snap *Snapshot,
+	query NeighborhoodQuery,
+	filter func(Event) bool,
+	candidates neighborhoodCandidates,
+	geometry func(key string, ev Event) ([]string, TimeSpan, []float64),
+	sources func() sourceIndex,
+) []NeighborhoodItem {
 	qEnts := normalizeIDs(query.Entities)
 	qTags := normalizeIDs(query.TopicTags)
 	qEntSet := make(map[string]struct{}, len(qEnts))
@@ -723,57 +750,71 @@ func neighborhoodFiltered(snap *Snapshot, query NeighborhoodQuery, filter func(E
 	for _, t := range qTags {
 		qTagSet[t] = struct{}{}
 	}
-	var out []NeighborhoodItem
+	// Only the events that survive the limit are copied into items.
+	type hit struct {
+		key, id   string
+		entities  []string
+		sim, rank float64
+	}
+	var hits []hit
 
-	for id, ev := range snap.Events {
-		if id == query.ExcludeEventID {
-			continue
+	candidates(qEnts, qTags, len(query.Vector) > 0, func(key string, ev Event) {
+		if key == query.ExcludeEventID {
+			return
 		}
 		if filter != nil && !filter(ev) {
-			continue
+			return
 		}
-		ents, span, vec := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
+		ents, span, vec := geometry(key, ev)
 		if query.Window != nil && !spansOverlap(*query.Window, span) {
-			continue
+			return
 		}
-		sharedEnts := intersectionWithSet(qEntSet, ents)
-		sharedTags := intersectionWithSet(qTagSet, ev.Envelope.TopicTags)
+		nEnts := countShared(qEntSet, ents)
+		nTags := countShared(qTagSet, ev.Envelope.TopicTags)
 		var sim float64
 		if len(query.Vector) > 0 && len(vec) == len(query.Vector) {
 			sim = CosineSimilarity(query.Vector, vec)
 		}
 		matchedByVec := len(query.Vector) > 0 && sim >= query.MinSimilarity && sim > 0
-		if len(sharedEnts) == 0 && len(sharedTags) == 0 && !matchedByVec {
-			continue
+		if nEnts == 0 && nTags == 0 && !matchedByVec {
+			return
 		}
-		rank := float64(len(sharedEnts))*2.0 + float64(len(sharedTags))*0.5
+		rank := float64(nEnts)*2.0 + float64(nTags)*0.5
 		if sim > 0 {
 			rank += sim
 		}
-		out = append(out, NeighborhoodItem{
-			Event:            ev,
-			SharedEntities:   sharedEnts,
-			SharedTopics:     sharedTags,
-			VectorSimilarity: sim,
-			RankScore:        rank,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].RankScore != out[j].RankScore {
-			return out[i].RankScore > out[j].RankScore
-		}
-		return out[i].Event.Envelope.ID < out[j].Event.Envelope.ID
+		hits = append(hits, hit{key: key, id: ev.Envelope.ID, entities: ents, sim: sim, rank: rank})
 	})
-	if query.Limit > 0 && len(out) > query.Limit {
-		out = out[:query.Limit]
+	slices.SortFunc(hits, func(a, b hit) int {
+		if a.rank != b.rank {
+			if a.rank > b.rank {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	if query.Limit > 0 && len(hits) > query.Limit {
+		hits = hits[:query.Limit]
 	}
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]NeighborhoodItem, len(hits))
 	var sourcesByEntity sourceIndex
 	builtSources := false
-	for i := range out {
-		ev := out[i].Event
+	for i, h := range hits {
+		ev := snap.Events[h.key]
+		out[i] = NeighborhoodItem{
+			Event:            ev,
+			SharedEntities:   intersectionWithSet(qEntSet, h.entities),
+			SharedTopics:     intersectionWithSet(qTagSet, ev.Envelope.TopicTags),
+			VectorSimilarity: h.sim,
+			RankScore:        h.rank,
+		}
 		if ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson {
 			if !builtSources {
-				sourcesByEntity = buildSourcesByEntity(snap)
+				sourcesByEntity = sources()
 				builtSources = true
 			}
 			chk := checkForecastIndexed(snap, ev, sourcesByEntity)

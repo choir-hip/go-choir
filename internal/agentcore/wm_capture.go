@@ -619,7 +619,7 @@ func (rt *Runtime) textureCaptureTrustBudget(ctx context.Context, rec *types.Run
 	// N9 + N4: load the world-machine Snapshot ONCE and fail closed on error
 	// so the private-capture filter is never bypassed and the >0 raw-read floor
 	// never silently vanishes from the Texture frame.
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmKernelContext(ctx))
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmKernelContext(ctx))
 	if err != nil || snap == nil {
 		fallback := &texturewrite.FrameCaptureTrustBudget{
 			RawReadShare: worldmachine.ClampRawReadShare(worldmachine.DefaultCaptureRawReadShare),

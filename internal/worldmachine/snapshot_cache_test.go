@@ -635,3 +635,82 @@ func TestSnapshotCacheF7OnlyAWriteThatMayHaveLandedDropsIt(t *testing.T) {
 		})
 	}
 }
+
+// Failure list for SharedSnapshot:
+//  1. A later write changes a snapshot a reader already holds.
+//  2. A read after the write is served the old snapshot.
+//  3. Readers with no write between them each pay for a copy.
+//  4. A clone caller's mutation reaches the shared snapshot.
+func TestSharedSnapshotIsImmutableAndReplacedByWrites(t *testing.T) {
+	ctx := context.Background()
+	wm, counted, _ := newCacheTestStore(t)
+	at := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	put := func(id string) {
+		t.Helper()
+		if err := wm.PutEntity(ctx, Entity{ID: id, Kind: EntityOther, CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := func() *Snapshot {
+		t.Helper()
+		snap, err := wm.SharedSnapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	put("entity:one")
+	held := shared()
+	if again := shared(); again != held {
+		t.Fatal("two reads with no write between them copied the snapshot")
+	}
+	clone, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(clone.Entities, "entity:one")
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				snap, err := wm.SharedSnapshot(ctx)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				n := len(snap.Entities)
+				for range snap.Entities {
+					n--
+				}
+				if n != 0 {
+					t.Errorf("a held snapshot changed size by %d while read", n)
+					return
+				}
+			}
+		}()
+	}
+	for i := range 40 {
+		put(fmt.Sprintf("entity:more%02d", i))
+	}
+	close(stop)
+	wg.Wait()
+
+	if len(held.Entities) != 1 || held.Entities["entity:one"].ID == "" {
+		t.Fatalf("held snapshot changed: %d entities", len(held.Entities))
+	}
+	if now := shared(); len(now.Entities) != 41 {
+		t.Fatalf("read after writes sees %d entities, want 41", len(now.Entities))
+	}
+	if n := counted.loads.Load(); n != 1 {
+		t.Fatalf("loads = %d, want 1: writes must apply without a reload", n)
+	}
+}

@@ -401,22 +401,22 @@ type CaptureIngestResult struct {
 // from snap (pure read-only view, Laws L1 & L5). Owner-private events are
 // excluded unless includeOwnerPrivate is true.
 func LoadCaptureLocalRegion(snap *Snapshot, query NeighborhoodQuery, includeOwnerPrivate bool) CaptureLocalRegion {
-	return loadCaptureLocalRegionIndexed(snap, query, includeOwnerPrivate, nil)
+	if snap == nil {
+		return CaptureLocalRegion{}
+	}
+	index := newRegionIndex(snap, nil)
+	index.fullScan = true
+	return index.localRegion(query, includeOwnerPrivate)
 }
 
-func loadCaptureLocalRegionIndexed(snap *Snapshot, query NeighborhoodQuery, includeOwnerPrivate bool, backingsByEvent map[string][]string) CaptureLocalRegion {
+func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate bool) CaptureLocalRegion {
+	snap := x.snap
 	region := CaptureLocalRegion{}
-	if snap == nil {
-		return region
-	}
 	if query.Limit <= 0 {
 		query.Limit = defaultCaptureNeighborhoodLimit
 	}
 	if len(query.Vector) > 0 && query.MinSimilarity <= 0 {
 		query.MinSimilarity = defaultCaptureMinSimilarity
-	}
-	if backingsByEvent == nil {
-		backingsByEvent = buildBackingsByEvent(snap)
 	}
 	filter := func(ev Event) bool {
 		if !isCaptureCollisionTarget(ev) {
@@ -427,7 +427,11 @@ func loadCaptureLocalRegionIndexed(snap *Snapshot, query NeighborhoodQuery, incl
 		}
 		return true
 	}
-	rawNeighbors := neighborhoodFiltered(snap, query, filter, backingsByEvent)
+	rawNeighbors := rankNeighborhood(snap, query, filter, x.candidates,
+		func(key string, ev Event) ([]string, TimeSpan, []float64) {
+			g := x.geometry(key, ev)
+			return g.entities, g.span, g.vec
+		}, x.sourcesByEntity)
 
 	entSeen := make(map[string]struct{})
 	addEntity := func(id string) {
@@ -457,14 +461,10 @@ func loadCaptureLocalRegionIndexed(snap *Snapshot, query NeighborhoodQuery, incl
 		default:
 			region.Nowcasts = append(region.Nowcasts, ev)
 		}
-		for _, eid := range ev.Envelope.JoinedEntities {
+		// The geometry holds the joined entities and, for a source-backed
+		// event, those its sources mention; region.Entities is sorted below.
+		for _, eid := range x.geometry(ev.Envelope.ID, ev).entities {
 			addEntity(eid)
-		}
-		if ev.Envelope.BackingKind == BackingSources {
-			ov := outcomeEventViewIndexed(snap, ev.Envelope.ID, backingsByEvent)
-			for _, eid := range ov.Entities {
-				addEntity(eid)
-			}
 		}
 		if len(region.Neighbors) >= query.Limit {
 			break
@@ -577,10 +577,10 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 	if err != nil {
 		return nil, err
 	}
-	backingsByEvent := buildBackingsByEvent(preSnap)
-	if backingsByEvent == nil {
-		backingsByEvent = make(map[string][]string)
-	}
+	index := newRegionIndex(preSnap, nil)
+	// One capture reads the neighbourhood once: scanning is cheaper than
+	// building postings it would use once.
+	index.fullScan = len(inputs) == 1
 
 	batch := newCaptureCommitBatch()
 	results := make([]CaptureIngestResult, len(inputs))
@@ -592,7 +592,7 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 			errs = append(errs, ctx.Err())
 			break
 		}
-		res, err := stageCaptureIngest(wm, preSnap, backingsByEvent, batch, in)
+		res, err := stageCaptureIngest(wm, index, batch, in)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -612,12 +612,9 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 				if snapErr != nil {
 					return results, errors.Join(append(errs, snapErr)...)
 				}
-				freshBackings := buildBackingsByEvent(freshSnap)
-				if freshBackings == nil {
-					freshBackings = make(map[string][]string)
-				}
+				fresh := newRegionIndex(freshSnap, nil)
 				for _, idx := range validInputs {
-					res, itemErr := ingestCaptureSequentialFallback(ctx, wm, freshSnap, freshBackings, inputs[idx])
+					res, itemErr := ingestCaptureSequentialFallback(ctx, wm, fresh, inputs[idx])
 					if itemErr != nil {
 						errs = append(errs, itemErr)
 						continue
@@ -829,7 +826,8 @@ func mergeCaptureExtraMetadata(meta map[string]string, extra map[string]string, 
 	}
 }
 
-func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string][]string, batch *captureCommitBatch, in CaptureIngestInput) (CaptureIngestResult, error) {
+func stageCaptureIngest(wm *Store, index *regionIndex, batch *captureCommitBatch, in CaptureIngestInput) (CaptureIngestResult, error) {
+	preSnap := index.snap
 	captureID := strings.TrimSpace(in.CaptureID)
 	if captureID == "" {
 		return CaptureIngestResult{}, fmt.Errorf("%w: capture_id is required", ErrInvalidInput)
@@ -860,7 +858,7 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 				res.OpenedOutcome = b.EventID == CaptureOutcomeEventID(captureID)
 			}
 			res.Collisions = CaptureCollisionsForSource(preSnap, captureID, true)
-			res.LocalRegion = loadCaptureLocalRegionIndexed(preSnap, NeighborhoodQuery{
+			res.LocalRegion = index.localRegion(NeighborhoodQuery{
 				Entities:       existingSrc.Mentions,
 				TopicTags:      in.TopicTags,
 				Vector:         existingSrc.Vector,
@@ -868,7 +866,7 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 				Window:         in.NeighborhoodWindow,
 				ExcludeEventID: res.AttachedEvent,
 				Limit:          in.NeighborhoodLimit,
-			}, res.OwnerPrivate, backingsByEvent)
+			}, res.OwnerPrivate)
 			return res, nil
 		}
 	}
@@ -1019,14 +1017,14 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 		}
 	}
 
-	localRegion := loadCaptureLocalRegionIndexed(preSnap, NeighborhoodQuery{
+	localRegion := index.localRegion(NeighborhoodQuery{
 		Entities:      src.Mentions,
 		TopicTags:     queryTags,
 		Vector:        src.Vector,
 		MinSimilarity: in.MinSimilarity,
 		Window:        in.NeighborhoodWindow,
 		Limit:         in.NeighborhoodLimit,
-	}, ownerPrivate, backingsByEvent)
+	}, ownerPrivate)
 
 	attachedEventID := ""
 	openedOutcome := false
@@ -1077,7 +1075,7 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 		if in.ClassifyCollision != nil {
 			rel, unc, summary = in.ClassifyCollision(src, neighbor)
 		} else {
-			rel, unc, summary = classifyCaptureCollisionIndexed(preSnap, backingsByEvent, in, src, neighbor, ownerPrivate)
+			rel, unc, summary = index.classify(in, src, neighbor)
 		}
 		if !validCollisionRelation(rel) {
 			rel = CollisionAdds
@@ -1222,28 +1220,25 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 		}
 	}
 
-	// Update working snapshot and backing index so subsequent captures in the
-	// same batch see this capture without taking another Snapshot.
-	preSnap.Sources[sourceID] = src
+	// Update the working snapshot through the index so subsequent captures in
+	// the same batch see this capture without taking another Snapshot.
+	index.putSource(src)
 	if openedOutcome {
-		preSnap.Events[attachedEventID] = openedOutcomeEv
+		index.putEvent(attachedEventID, openedOutcomeEv)
 	}
 	if _, hadBacking := preSnap.Backings[sourceID]; !hadBacking {
-		preSnap.Backings[sourceID] = Backing{
+		index.putBacking(Backing{
 			SourceID:   sourceID,
 			EventID:    attachedEventID,
 			AttachedAt: arrivedAt,
 			AttachedBy: CaptureDeskEntityID,
-		}
-		if backingsByEvent != nil {
-			backingsByEvent[attachedEventID] = append(backingsByEvent[attachedEventID], sourceID)
-		}
+		})
 	}
 	for _, colEv := range collisions {
-		preSnap.Events[colEv.Envelope.ID] = colEv
+		index.putEvent(colEv.Envelope.ID, colEv)
 	}
-	preSnap.Events[readEvID] = readEv
-	preSnap.Events[selfScoreEvID] = selfScoreEv
+	index.putEvent(readEvID, readEv)
+	index.putEvent(selfScoreEvID, selfScoreEv)
 
 	return CaptureIngestResult{
 		Source:         src,
@@ -1258,7 +1253,8 @@ func stageCaptureIngest(wm *Store, preSnap *Snapshot, backingsByEvent map[string
 	}, nil
 }
 
-func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Snapshot, backingsByEvent map[string][]string, in CaptureIngestInput) (CaptureIngestResult, error) {
+func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, index *regionIndex, in CaptureIngestInput) (CaptureIngestResult, error) {
+	preSnap := index.snap
 	// Per-capture idempotent fallback used only when a batch commit races with a concurrent writer.
 	captureID := strings.TrimSpace(in.CaptureID)
 	if captureID == "" {
@@ -1288,7 +1284,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 				res.OpenedOutcome = b.EventID == CaptureOutcomeEventID(captureID)
 			}
 			res.Collisions = CaptureCollisionsForSource(preSnap, captureID, true)
-			res.LocalRegion = loadCaptureLocalRegionIndexed(preSnap, NeighborhoodQuery{
+			res.LocalRegion = index.localRegion(NeighborhoodQuery{
 				Entities:       existingSrc.Mentions,
 				TopicTags:      in.TopicTags,
 				Vector:         existingSrc.Vector,
@@ -1296,7 +1292,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 				Window:         in.NeighborhoodWindow,
 				ExcludeEventID: res.AttachedEvent,
 				Limit:          in.NeighborhoodLimit,
-			}, res.OwnerPrivate, backingsByEvent)
+			}, res.OwnerPrivate)
 			return res, nil
 		}
 	}
@@ -1425,10 +1421,10 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 		return CaptureIngestResult{}, err
 	}
 
-	localRegion := loadCaptureLocalRegionIndexed(preSnap, NeighborhoodQuery{
+	localRegion := index.localRegion(NeighborhoodQuery{
 		Entities: src.Mentions, TopicTags: queryTags, Vector: src.Vector,
 		MinSimilarity: in.MinSimilarity, Window: in.NeighborhoodWindow, Limit: in.NeighborhoodLimit,
-	}, ownerPrivate, backingsByEvent)
+	}, ownerPrivate)
 
 	attachedEventID := ""
 	openedOutcome := false
@@ -1468,7 +1464,7 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 		if in.ClassifyCollision != nil {
 			rel, unc, summary = in.ClassifyCollision(src, neighbor)
 		} else {
-			rel, unc, summary = classifyCaptureCollisionIndexed(preSnap, backingsByEvent, in, src, neighbor, ownerPrivate)
+			rel, unc, summary = index.classify(in, src, neighbor)
 		}
 		if !validCollisionRelation(rel) {
 			rel = CollisionAdds
@@ -1550,21 +1546,18 @@ func ingestCaptureSequentialFallback(ctx context.Context, wm *Store, preSnap *Sn
 		return CaptureIngestResult{}, err
 	}
 
-	preSnap.Sources[sourceID] = src
+	index.putSource(src)
 	if openedOutcome {
-		preSnap.Events[attachedEventID] = openedOutcomeEv
+		index.putEvent(attachedEventID, openedOutcomeEv)
 	}
 	if _, hadBacking := preSnap.Backings[sourceID]; !hadBacking {
-		preSnap.Backings[sourceID] = Backing{SourceID: sourceID, EventID: attachedEventID, AttachedAt: arrivedAt, AttachedBy: CaptureDeskEntityID}
-		if backingsByEvent != nil {
-			backingsByEvent[attachedEventID] = append(backingsByEvent[attachedEventID], sourceID)
-		}
+		index.putBacking(Backing{SourceID: sourceID, EventID: attachedEventID, AttachedAt: arrivedAt, AttachedBy: CaptureDeskEntityID})
 	}
 	for _, colEv := range collisions {
-		preSnap.Events[colEv.Envelope.ID] = colEv
+		index.putEvent(colEv.Envelope.ID, colEv)
 	}
-	preSnap.Events[readEvID] = readEv
-	preSnap.Events[selfScoreEvID] = selfScoreEv
+	index.putEvent(readEvID, readEv)
+	index.putEvent(selfScoreEvID, selfScoreEv)
 
 	return CaptureIngestResult{
 		Source: src, LocalRegion: localRegion, AttachedEvent: attachedEventID, OpenedOutcome: openedOutcome,
@@ -1641,26 +1634,25 @@ func buildCaptureCompressionSummary(in CaptureIngestInput, src Source, collision
 	return clipCaptureText(strings.Join(parts, " | "), maxCaptureSummaryBytes)
 }
 
-// classifyCaptureCollisionIndexed deterministically classifies how an arriving
+// classify deterministically classifies how an arriving
 // capture collides with one already-committed local-region event into one of
 // the four ratified relations: confirms, adds, repeats, or contradicts.
-func classifyCaptureCollisionIndexed(snap *Snapshot, backingsByEvent map[string][]string, in CaptureIngestInput, src Source, neighbor NeighborhoodItem, ownerPrivate bool) (CollisionRelation, float64, string) {
+func (x *regionIndex) classify(in CaptureIngestInput, src Source, neighbor NeighborhoodItem) (CollisionRelation, float64, string) {
 	target := neighbor.Event
 	captureText := strings.TrimSpace(in.Title + " " + in.Summary)
 	captureTokens := captureContentTokens(captureText)
 	capturePol := captureTextPolarity(captureText)
 
-	targetText := targetSummaryTextIndexed(snap, backingsByEvent, target)
-	targetTokens := captureContentTokens(targetText)
-	targetPol := targetTextPolarity(target, targetText)
+	indexed := x.target(target)
+	targetTokens := indexed.tokens
+	targetPol := targetTextPolarity(target, indexed.text)
 
-	targetEnts, _, _ := effectiveEventGeometryIndexed(snap, target, backingsByEvent)
-	newEntities := differenceIDs(src.Mentions, targetEnts)
+	newEntities := differenceIDs(src.Mentions, indexed.entities)
 	tokOverlap := tokenJaccard(captureTokens, targetTokens)
 
 	// 1. Check for exact/near repeat (same doc_hash, same URL, or same publisher
 	// with high overlap and zero new entities).
-	if isRepeatOfTargetIndexed(snap, backingsByEvent, in, src, target, tokOverlap, neighbor.VectorSimilarity, len(newEntities)) {
+	if isRepeatOfTarget(x.snap, indexed.sourceIDs, in, src, target, tokOverlap, neighbor.VectorSimilarity, len(newEntities)) {
 		unc := clampCaptureUnit(0.20-(tokOverlap*0.10), 0.10, 0.35)
 		return CollisionRepeats, unc, formatCollisionSummary(CollisionRepeats, src, target, neighbor.SharedEntities, newEntities, in.Title)
 	}
@@ -1690,7 +1682,7 @@ func classifyCaptureCollisionIndexed(snap *Snapshot, backingsByEvent map[string]
 			return CollisionConfirms, unc, formatCollisionSummary(CollisionConfirms, src, target, neighbor.SharedEntities, newEntities, in.Title)
 		}
 	} else if target.Envelope.BackingKind == BackingSources {
-		if hasDistinctPublisherOnOutcomeIndexed(snap, backingsByEvent, target.Envelope.ID, src.OriginPublisher) &&
+		if hasDistinctPublisherOnOutcome(x.snap, indexed.sourceIDs, src.OriginPublisher) &&
 			(tokOverlap >= 0.20 || neighbor.VectorSimilarity >= 0.65 || (len(neighbor.SharedEntities) > 0 && len(newEntities) == 0)) {
 			unc := clampCaptureUnit(0.30-tokOverlap*0.15, 0.15, 0.45)
 			return CollisionConfirms, unc, formatCollisionSummary(CollisionConfirms, src, target, neighbor.SharedEntities, newEntities, in.Title)
@@ -1728,30 +1720,11 @@ func formatCollisionSummary(rel CollisionRelation, src Source, target Event, sha
 	return clipCaptureText(b.String(), maxCaptureSummaryBytes)
 }
 
-func targetSummaryTextIndexed(snap *Snapshot, backingsByEvent map[string][]string, target Event) string {
-	var parts []string
-	if target.Payload != nil && target.Payload.Claim != nil && strings.TrimSpace(target.Payload.Claim.Summary) != "" {
-		parts = append(parts, target.Payload.Claim.Summary)
-	}
-	if target.Envelope.BackingKind == BackingSources && snap != nil {
-		ov := outcomeEventViewIndexed(snap, target.Envelope.ID, backingsByEvent)
-		for _, sid := range ov.SourceIDs {
-			if s, ok := snap.Sources[sid]; ok {
-				if t := strings.TrimSpace(s.Metadata["title"]); t != "" {
-					parts = append(parts, t)
-				}
-			}
-		}
-	}
-	return strings.Join(parts, " ")
-}
-
-func isRepeatOfTargetIndexed(snap *Snapshot, backingsByEvent map[string][]string, in CaptureIngestInput, src Source, target Event, tokOverlap, vecSim float64, newEntityCount int) bool {
+func isRepeatOfTarget(snap *Snapshot, sourceIDs []string, in CaptureIngestInput, src Source, target Event, tokOverlap, vecSim float64, newEntityCount int) bool {
 	docHash := strings.TrimSpace(in.DocHash)
 	rawURL := strings.TrimSpace(in.URL)
 	if target.Envelope.BackingKind == BackingSources && snap != nil {
-		ov := outcomeEventViewIndexed(snap, target.Envelope.ID, backingsByEvent)
-		for _, sid := range ov.SourceIDs {
+		for _, sid := range sourceIDs {
 			existing, ok := snap.Sources[sid]
 			if !ok {
 				continue
@@ -1773,14 +1746,13 @@ func isRepeatOfTargetIndexed(snap *Snapshot, backingsByEvent map[string][]string
 	return false
 }
 
-func hasDistinctPublisherOnOutcomeIndexed(snap *Snapshot, backingsByEvent map[string][]string, outcomeEventID, newPub string) bool {
+func hasDistinctPublisherOnOutcome(snap *Snapshot, sourceIDs []string, newPub string) bool {
 	newPub = strings.ToLower(strings.TrimSpace(newPub))
 	if snap == nil || newPub == "" {
 		return false
 	}
-	ov := outcomeEventViewIndexed(snap, outcomeEventID, backingsByEvent)
 	hasAny := false
-	for _, sid := range ov.SourceIDs {
+	for _, sid := range sourceIDs {
 		existing, ok := snap.Sources[sid]
 		if !ok {
 			continue
