@@ -361,6 +361,26 @@ func (t *Transcriber) download(ctx context.Context, rawURL, dst string) error {
 	return downloadTo(ctx, t.httpClient(), rawURL, dst)
 }
 
+// DownloadStatusError is an enclosure download refused with an HTTP status.
+// The status code survives wrapping so the repair pass can report a permanent
+// 404 or 410 as gone rather than as a generic failure.
+type DownloadStatusError struct {
+	StatusCode int
+}
+
+func (e *DownloadStatusError) Error() string {
+	return fmt.Sprintf("download: status %d", e.StatusCode)
+}
+
+// downloadStatus extracts the HTTP status from a DownloadStatusError, if any.
+func downloadStatus(err error) (int, bool) {
+	var de *DownloadStatusError
+	if errors.As(err, &de) {
+		return de.StatusCode, true
+	}
+	return 0, false
+}
+
 // downloadTo fetches an enclosure through the guarded client, at most
 // maxDownload bytes, into dst.
 func downloadTo(ctx context.Context, client *http.Client, rawURL, dst string) error {
@@ -375,7 +395,7 @@ func downloadTo(ctx context.Context, client *http.Client, rawURL, dst string) er
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download: status %d", resp.StatusCode)
+		return &DownloadStatusError{StatusCode: resp.StatusCode}
 	}
 	f, err := os.Create(dst)
 	if err != nil {

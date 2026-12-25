@@ -22,6 +22,7 @@ const (
 	PodcastEpisodesPath       = "/internal/platform/operator/podcasts/episodes"
 	PodcastTranscriptsPath    = "/internal/platform/operator/podcasts/transcripts"
 	PodcastClipsWritePath     = "/internal/platform/operator/podcasts/clips"
+	PodcastClipsPrunePath     = "/internal/platform/operator/podcasts/clips/prune"
 	PodcastFeedsListedPath    = "/internal/platform/operator/podcasts/feeds/listed"
 	// PodcastAccountFeedsPath takes the phone's subscription snapshot report
 	// (POST, trusted proxy caller and X-Authenticated-User required).
@@ -256,6 +257,25 @@ func (h *Handler) HandlePodcastClipsWrite(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"clips": n})
+}
+
+// HandlePodcastClipsPrune serves POST of permanent dead-clip prunes.
+func (h *Handler) HandlePodcastClipsPrune(w http.ResponseWriter, r *http.Request) {
+	if h.podcastRefuse(w, r, http.MethodPost) {
+		return
+	}
+	var req struct {
+		Clips []PodcastClipPruneIn `json:"clips"`
+	}
+	if !decodePodcastBody(w, r, &req) {
+		return
+	}
+	n, err := h.service.PrunePodcastClips(r.Context(), req.Clips)
+	if err != nil {
+		podcastFail(w, "clips prune", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"pruned": n})
 }
 
 // HandlePodcastPopular serves GET of the popular list.

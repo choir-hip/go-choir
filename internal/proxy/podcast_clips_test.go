@@ -129,6 +129,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 		{http.MethodGet, "/api/platform/operator/podcasts/episodes"},
 		{http.MethodPut, "/api/platform/operator/podcasts/transcripts"},
 		{http.MethodPut, "/api/platform/operator/podcasts/clips"},
+		{http.MethodPost, "/api/platform/operator/podcasts/clips/prune"},
 		{http.MethodGet, "/api/platform/operator/podcasts/feeds"},
 		{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed"},
 	}
@@ -178,6 +179,9 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	if w := call(http.MethodPut, "/api/platform/operator/podcasts/clips", `{"clips":[]}`, true); w.Code != http.StatusOK {
 		t.Fatalf("operator PUT clips = %d", w.Code)
 	}
+	if w := call(http.MethodPost, "/api/platform/operator/podcasts/clips/prune", `{"clips":[{"clip_id":"clip-0123456789abcdef01234567","status_code":404}]}`, true); w.Code != http.StatusOK {
+		t.Fatalf("operator POST clips/prune = %d %s", w.Code, w.Body)
+	}
 	if w := call(http.MethodGet, "/api/platform/operator/podcasts/feeds?need=transcript&evil=1", "", true); w.Code != http.StatusOK {
 		t.Fatalf("operator GET feeds = %d %s", w.Code, w.Body)
 	}
@@ -216,6 +220,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"need": {"transcript"}, "limit": {"50"}, "worker": {"podcast-worker-b-1234"}, "claim": {"5"}, "renew": {"ep-1,ep-2"}}.Encode(),
 		"PUT " + platform.PodcastTranscriptsPath + "?",
 		"PUT " + platform.PodcastClipsWritePath + "?",
+		"POST " + platform.PodcastClipsPrunePath + "?",
 		"GET " + platform.PodcastOperatorFeedsPath + "?",
 		"PUT " + platform.PodcastFeedsListedPath + "?",
 		"GET " + platform.PodcastEpisodesPath + "?" + url.Values{"scope": {"featured"}}.Encode(),
@@ -225,7 +230,7 @@ func TestOperatorPodcastRoutesPassTheRosterGate(t *testing.T) {
 	if strings.Join(podcastCalls, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("corpusd saw\n%s\nwant\n%s", strings.Join(podcastCalls, "\n"), strings.Join(want, "\n"))
 	}
-	if bodies[0] != `{"episodes":[]}` || bodies[3] != `{"episode_id":"x"}` {
+	if bodies[0] != `{"episodes":[]}` || bodies[3] != `{"episode_id":"x"}` || bodies[5] != `{"clips":[{"clip_id":"clip-0123456789abcdef01234567","status_code":404}]}` {
 		t.Fatalf("bodies = %q", bodies)
 	}
 }

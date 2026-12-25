@@ -137,6 +137,7 @@ var workerRoutes = []struct{ method, path string }{
 	{http.MethodPut, "/api/platform/operator/podcasts/clips"},
 	{http.MethodGet, "/api/platform/operator/podcasts/feeds"},
 	{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed"},
+	{http.MethodPost, "/api/platform/operator/podcasts/clips/prune"},
 	{http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g"},
 }
 
@@ -152,6 +153,7 @@ var workerKeySet = map[string]bool{
 	"PUT /api/platform/operator/podcasts/clips":        true,
 	"GET /api/platform/operator/podcasts/feeds":        true,
 	"PUT /api/platform/operator/podcasts/feeds/listed": true,
+	"POST /api/platform/operator/podcasts/clips/prune": true,
 	"GET /api/platform/podcast-transcript":             true,
 }
 
@@ -203,7 +205,7 @@ func TestOperatorPodcastsScopePassesTheWorkersRoutes(t *testing.T) {
 func TestOperatorPodcastsScopeStillNeedsTheRoster(t *testing.T) {
 	e := newPodcastKeyEnv(t, scopedKeys{scopes: podcastOnly})
 	e.operator = false
-	for _, rt := range workerRoutes[:6] {
+	for _, rt := range workerRoutes[:7] {
 		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusForbidden || hits != 0 {
 			t.Fatalf("%s %s, account off the roster = %d with %d backend calls, want 403 and none", rt.method, rt.path, code, hits)
 		}
@@ -214,7 +216,7 @@ func TestOperatorPodcastsScopeStillNeedsTheRoster(t *testing.T) {
 // holds (the existing rule).
 func TestOperatorPodcastsScopeOnAComputerBoundKeyIsRefused(t *testing.T) {
 	e := newPodcastKeyEnv(t, scopedKeys{scopes: podcastOnly, computerID: "computer-1"})
-	for _, rt := range workerRoutes[:6] {
+	for _, rt := range workerRoutes[:7] {
 		if code, hits := e.call(rt.method, rt.path, true); code != http.StatusForbidden || hits != 0 {
 			t.Fatalf("%s %s with a bound key = %d with %d backend calls, want 403 and none", rt.method, rt.path, code, hits)
 		}
@@ -235,6 +237,7 @@ func TestOperatorPodcastsScopeRefusesOtherMethodsAndSpellings(t *testing.T) {
 		{http.MethodGet, "/api/platform/operator/podcasts/transcripts"},
 		{http.MethodGet, "/api/platform/operator/podcasts/clips"},
 		{http.MethodPost, "/api/platform/operator/podcasts/clips"},
+		{http.MethodGet, "/api/platform/operator/podcasts/clips/prune"},
 		{http.MethodDelete, "/api/platform/operator/podcasts/clips"},
 		{http.MethodHead, "/api/platform/operator/podcasts/episodes"},
 		{http.MethodGet, "/api/platform/operator/podcasts/episodes/"},

@@ -364,7 +364,7 @@ func (c *programmeCall) frame(in *programmeInput, local string) (stable, volatil
 		// In the volatile part, after the candidates, where it is the last thing
 		// the model reads before the cause: the clips section alone left the
 		// model free to tell only the clip-free stories at the top of the list.
-		fmt.Fprintf(&v, "Podcast clips are listed for these candidates: %s. Unless each of them was already heard with nothing new, or what its clip says is not about the story, tell at least one of them in this stretch and write its podcast_clip line directly after it (one or two clips in all). A clip goes only with the story it sources.\n", strings.Join(refs, ", "))
+		fmt.Fprintf(&v, "Podcast clips are listed for these candidates: %s. Unless each of them was already heard with nothing new, or what its clip says is not about the story, tell at least one of them in this stretch and, when enough relevant clips are listed, aim for about half of the stretch's podcast airtime across varied shows and voices; write each podcast_clip line directly after the story it sources (never force an irrelevant clip: leave a clip out if what it says is not about the story). A clip goes only with the story it sources.\n", strings.Join(refs, ", "))
 	}
 	fmt.Fprintf(&v, "Cause: %s\n", c.req.Cause)
 	fmt.Fprintf(&v, "Local time: %s\n", local)

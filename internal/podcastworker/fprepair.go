@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -86,9 +87,11 @@ type Repairer struct {
 	skipUntil map[string]time.Time // episode id or clip id -> not before
 }
 
-// RepairReport is one run's counts.
+// RepairReport is one run's counts. Gone counts clips whose enclosure download
+// answered a permanent HTTP 404 or 410 (the liveness pass prunes those); they
+// are not counted as generic failures.
 type RepairReport struct {
-	Unfingerprinted, Fingerprinted, NotFound, Failed, Skipped int
+	Unfingerprinted, Fingerprinted, NotFound, Failed, Gone, Skipped int
 }
 
 func (r *Repairer) logf(f string, a ...any) {
@@ -207,6 +210,12 @@ func (r *Repairer) Run(ctx context.Context) (RepairReport, error) {
 			if bctx.Err() != nil {
 				continue // the budget ended it: nothing from this episode is used
 			}
+			if status, ok := downloadStatus(err); ok && (status == http.StatusNotFound || status == http.StatusGone) {
+				rep.Gone += len(clips)
+				r.skipUntil[id] = r.now().Add(repairSkip)
+				r.logf("podcast-worker repair: episode %s (%s): enclosure answered HTTP %d; %d clips left in place, not retried for %s", id, e.Show, status, len(clips), repairSkip)
+				continue
+			}
 			rep.Failed += len(clips)
 			r.skipUntil[id] = r.now().Add(repairSkip)
 			r.logf("podcast-worker repair: episode %s (%s): %d clips left as they are, retried after %s: %v", id, e.Show, len(clips), repairSkip, err)
@@ -237,7 +246,7 @@ func (r *Repairer) Run(ctx context.Context) (RepairReport, error) {
 			rep.Fingerprinted++
 		}
 	}
-	r.logf("podcast-worker repair: %d clips without a fingerprint, %d fingerprinted, %d not found, %d failed, %d skipped", rep.Unfingerprinted, rep.Fingerprinted, rep.NotFound, rep.Failed, rep.Skipped)
+	r.logf("podcast-worker repair: %d clips without a fingerprint, %d fingerprinted, %d not found, %d failed, %d gone (404/410), %d skipped", rep.Unfingerprinted, rep.Fingerprinted, rep.NotFound, rep.Failed, rep.Gone, rep.Skipped)
 	return rep, nil
 }
 

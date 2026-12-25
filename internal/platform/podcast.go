@@ -23,6 +23,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -43,18 +44,19 @@ const (
 	// platform, not of a user.
 	podcastOwner = "platform"
 
-	podcastMaxEpisodesPerRequest = 200
-	podcastMaxNotesBytes         = 2000
-	podcastMaxURLBytes           = 2048
-	podcastMaxFieldBytes         = 300
-	podcastMaxSegments           = 40000
-	podcastMaxSegmentBytes       = 2000
-	podcastMaxClipsPerRequest    = 200
-	podcastClipMinSeconds        = 5.0
-	podcastClipMaxSeconds        = 900.0
-	podcastQuoteMaxRunes         = 280
+	podcastMaxEpisodesPerRequest   = 200
+	podcastMaxNotesBytes           = 2000
+	podcastMaxURLBytes             = 2048
+	podcastMaxFieldBytes           = 300
+	podcastMaxSegments             = 40000
+	podcastMaxSegmentBytes         = 2000
+	podcastMaxClipsPerRequest      = 200
+	podcastMaxClipPrunesPerRequest = 200
+	podcastClipMinSeconds          = 5.0
+	podcastClipMaxSeconds          = 900.0
+	podcastQuoteMaxRunes           = 280
 	// podcastClipsPerStory is how many clips one story shows.
-	podcastClipsPerStory = 3
+	podcastClipsPerStory = 6
 	podcastEpisodeScan   = 10000
 	podcastMaxFuture     = 24 * time.Hour
 	podcastSkipLogMax    = 5
@@ -119,6 +121,14 @@ type PodcastTranscript struct {
 	// that was covered, and a longer transcript replaces it.
 	Partial  bool             `json:"partial,omitempty"`
 	Segments []PodcastSegment `json:"segments"`
+}
+
+// PodcastClipPruneIn is one permanently dead clip an operator's liveness pass
+// asks to retire. StatusCode must be 404 or 410: a transient refusal (403, 429,
+// 5xx, timeout) can never prune a live clip.
+type PodcastClipPruneIn struct {
+	ClipID     string `json:"clip_id"`
+	StatusCode int    `json:"status_code"`
 }
 
 // PodcastClipIn is one clip an operator, or the match job, proposes.
@@ -472,6 +482,7 @@ const (
 var (
 	podcastWorkerIDRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	podcastEpisodeIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	podcastClipIDRe    = regexp.MustCompile(`^clip-[0-9a-f]{12,64}$`)
 )
 
 type podcastEpisodeClaim struct {
@@ -1655,6 +1666,97 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		s.store.NotePodcastClipsWritten(writtenClipCanonicals...)
 	}
 	return written, nil
+}
+
+// PrunePodcastClips permanently retires clips whose publisher enclosure
+// answered 404 or 410. The request is validated whole before any write: every
+// clip_id must match the clip id format and every status_code must be strictly
+// 404 or 410, so a transient 403, 429, 5xx or timeout can never prune a live
+// clip. Under podcastFeedMu each clip object is tombstoned, its id is removed
+// from the story's clips:<route> index when present, and the public read cache
+// is reset. A clip already missing or tombstoned is a safe no-op, so a repeat
+// pass is idempotent. It returns the number of clips newly tombstoned.
+func (s *Service) PrunePodcastClips(ctx context.Context, in []PodcastClipPruneIn) (int, error) {
+	if len(in) == 0 || len(in) > podcastMaxClipPrunesPerRequest {
+		return 0, podcastInvalid("a request carries 1 to %d clip prunes", podcastMaxClipPrunesPerRequest)
+	}
+	clean := make([]PodcastClipPruneIn, len(in))
+	for i, p := range in {
+		id := strings.TrimSpace(p.ClipID)
+		if !podcastClipIDRe.MatchString(id) {
+			return 0, podcastInvalid("clip %d: clip_id is not a valid clip id", i)
+		}
+		if p.StatusCode != http.StatusNotFound && p.StatusCode != http.StatusGone {
+			return 0, podcastInvalid("clip %d: status_code must be 404 or 410", i)
+		}
+		clean[i] = PodcastClipPruneIn{ClipID: id, StatusCode: p.StatusCode}
+	}
+	og, err := s.podcastStore()
+	if err != nil {
+		return 0, err
+	}
+	now := time.Now().UTC()
+	s.podcastFeedMu.Lock()
+	defer s.podcastFeedMu.Unlock()
+	mutated := false
+	defer func() {
+		if mutated {
+			s.podcastCache.reset()
+		}
+	}()
+	pruned := 0
+	for _, p := range clean {
+		canonical, err := podcastCanonical(ogKindPodcastClip, p.ClipID)
+		if err != nil {
+			return pruned, err
+		}
+		obj, err := og.GetObject(ctx, canonical)
+		if err != nil {
+			if isNotFound(err) {
+				continue
+			}
+			return pruned, err
+		}
+		var row podcastClipRow
+		decodeErr := json.Unmarshal(obj.Body, &row)
+		if !obj.Tombstone {
+			if decodeErr != nil {
+				return pruned, fmt.Errorf("podcast clip %s: %w", p.ClipID, decodeErr)
+			}
+			obj.Tombstone = true
+			obj.UpdatedAt = now
+			if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
+				return pruned, err
+			}
+			mutated = true
+			pruned++
+		}
+		if decodeErr != nil || row.StoryRoute == "" {
+			continue
+		}
+		key := "clips:" + row.StoryRoute
+		idx, err := s.getPodcastIndex(ctx, og, key)
+		if err != nil {
+			return pruned, err
+		}
+		kept := make([]string, 0, len(idx.Clips))
+		changed := false
+		for _, id := range idx.Clips {
+			if id == p.ClipID {
+				changed = true
+				continue
+			}
+			kept = append(kept, id)
+		}
+		if changed {
+			idx.Clips = kept
+			if err := s.putPodcastIndex(ctx, og, key, idx, now); err != nil {
+				return pruned, err
+			}
+			mutated = true
+		}
+	}
+	return pruned, nil
 }
 
 func truncatePodcast(s string, n int) string {

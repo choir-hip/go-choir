@@ -77,7 +77,15 @@ func m2(m map[string]any) map[string]any {
 func TestC1_ClipBoundsAreRequestRefusals(t *testing.T) {
 	rt, fake := radioRuntime(t, twoStoryScript())
 	cases := map[string]func(map[string]any){
-		"four clips": withClips(clipFixture(clipA), clipFixture(clipB), clipFixture("clip-aaaaaaaaaaaa"), clipFixture("clip-bbbbbbbbbbbb")),
+		"seven clips": withClips(
+			clipFixture(clipA),
+			clipFixture(clipB),
+			clipFixture("clip-aaaaaaaaaaaa"),
+			clipFixture("clip-bbbbbbbbbbbb"),
+			clipFixture("clip-cccccccccccc"),
+			clipFixture("clip-dddddddddddd"),
+			clipFixture("clip-eeeeeeeeeeee"),
+		),
 		"bad id":     withClips(clipFixture("not-a-clip")),
 		"upper id":   withClips(clipFixture("clip-ABCDEF0123456789")),
 		"duplicate":  withClips(clipFixture(clipA), clipFixture(clipA)),
@@ -107,8 +115,15 @@ func TestC1_ClipBoundsAreRequestRefusals(t *testing.T) {
 	}
 	fullSegment := clipFixture(clipA)
 	fullSegment["seconds"] = 900
-	if rec, _ := progPost(rt, progBody(withClips(fullSegment, clipFixture(clipB)), withRequestID("c1-ok"))); rec.Code != http.StatusOK {
-		t.Errorf("C1: two valid clips (including a 900 s full segment) refused: %d %s", rec.Code, rec.Body.String())
+	if rec, _ := progPost(rt, progBody(withClips(
+		fullSegment,
+		clipFixture(clipB),
+		clipFixture("clip-aaaaaaaaaaaa"),
+		clipFixture("clip-bbbbbbbbbbbb"),
+		clipFixture("clip-cccccccccccc"),
+		clipFixture("clip-dddddddddddd"),
+	), withRequestID("c1-ok"))); rec.Code != http.StatusOK {
+		t.Errorf("C1: six valid clips (including a 900 s full segment) refused: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

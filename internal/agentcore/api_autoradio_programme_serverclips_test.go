@@ -12,7 +12,7 @@ package agentcore
 //       repeated route= and limit=200 form of the public route;
 //   S3. a candidate the phone did send clips for is asked about again, its clips
 //       are doubled, or a clip id the request already holds is attached twice;
-//   S4. more than 3 clips are attached to one candidate, or a clip outside the
+//   S4. more than 6 clips are attached to one candidate, or a clip outside the
 //       programme's own 5 to 900 second check or its field bounds is attached;
 //   S5. a lookup that fails (500, garbage, a stall past the deadline, no proxy
 //       URL) fails the programme, or leaves no log line;
@@ -195,26 +195,32 @@ func TestS3_PhoneClipsAreKeptAndNotDoubled(t *testing.T) {
 	}
 }
 
-func TestS4_AtMostThreePerCandidateAndOnlyClipsTheProgrammeAccepts(t *testing.T) {
+func TestS4_AtMostSixPerCandidateAndOnlyClipsTheProgrammeAccepts(t *testing.T) {
 	long := platformClip(srvClipD, "/harbour-1", 0, 901)
 	short := platformClip(srvClipE, "/harbour-1", 0, 4)
 	noQuote := platformClip("clip-4444444444444444dddddddd", "/harbour-1", 0, 30)
 	noQuote["quote"] = ""
 	badID := platformClip("not-a-clip", "/harbour-1", 0, 30)
 	other := platformClip("clip-5555555555555555eeeeeeee", "/elsewhere", 0, 30) // a story the request did not ask for
-	p := newClipProxy(t, clipReply(long, short, noQuote, badID, other,
+	good := []map[string]any{
 		platformClip(srvClipA, "/harbour-1", 0, 30),
 		platformClip(srvClipB, "/harbour-1", 0, 30),
 		platformClip(srvClipC, "/harbour-1", 0, 30),
 		platformClip("clip-6666666666666666ffffffff", "/harbour-1", 0, 30),
-	))
+		platformClip("clip-7777777777777777aaaaaaaa", "/harbour-1", 0, 30),
+		platformClip("clip-8888888888888888bbbbbbbb", "/harbour-1", 0, 30),
+		platformClip("clip-9999999999999999cccccccc", "/harbour-1", 0, 30),
+		platformClip("clip-aaaaaaaaaaaaaaaa11111111", "/harbour-1", 0, 30),
+	}
+	reply := append([]map[string]any{long, short, noQuote, badID, other}, good...)
+	p := newClipProxy(t, clipReply(reply...))
 	rt, fake := clipRuntime(t, p)
 	progRun(t, rt, progBody())
 	input := fake.calls[0].req.StableUser
 	if n := strings.Count(input, "clip: clip-"); n != programmeMaxClipsPerCand {
 		t.Errorf("S4: %d clips reached the model, want %d", n, programmeMaxClipsPerCand)
 	}
-	for _, bad := range []string{srvClipD, srvClipE, "clip-4444444444444444dddddddd", "not-a-clip", "clip-5555555555555555eeeeeeee", "clip-6666666666666666ffffffff"} {
+	for _, bad := range []string{srvClipD, srvClipE, "clip-4444444444444444dddddddd", "not-a-clip", "clip-5555555555555555eeeeeeee", "clip-9999999999999999cccccccc", "clip-aaaaaaaaaaaaaaaa11111111"} {
 		if strings.Contains(input, bad) {
 			t.Errorf("S4: %s reached the model", bad)
 		}

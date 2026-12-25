@@ -143,9 +143,11 @@ func main() {
 		t := &podcastworker.Transcriber{FFmpeg: *ffmpeg, TSTT: *tstt, Model: *model, WorkDir: *workDir, MaxMinutes: *maxMinutes, MinFreeBytes: int64(*minFreeGB * (1 << 30))}
 		matcher := &podcastworker.Matcher{B: client, Params: params, StatePath: *matchState, Logf: log.Printf, Tracks: tracks}
 		repairer := &podcastworker.Repairer{B: client, Eng: t, Logf: log.Printf, MaxSeconds: float64(*maxMinutes * 60)}
+		liveness := &podcastworker.ClipLivenessChecker{B: client, Logf: log.Printf}
 		cfg := podcastworker.ServeConfig{
-			Match:  func(ctx context.Context) error { _, err := matcher.Run(ctx); return err },
-			Repair: func(ctx context.Context) error { _, err := repairer.Run(ctx); return err },
+			Match:    func(ctx context.Context) error { _, err := matcher.Run(ctx); return err },
+			Repair:   func(ctx context.Context) error { _, err := repairer.Run(ctx); return err },
+			Liveness: func(ctx context.Context) error { _, err := liveness.Run(ctx); return err },
 			Stored: func(ep podcastworker.PendingEpisode, res podcastworker.Result) {
 				podcastworker.KeepTrack(tracks, ep.EpisodeID, res)
 			},

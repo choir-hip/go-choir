@@ -11,7 +11,7 @@ package platform
 //   5. a clip for a story that is not on the front, a range under 5 s or over
 //      900 s, or one past the end of the episode is accepted;
 //   6. the public read leaks transcript text, or a quote over 280 runes;
-//   7. the public read shows more than three clips for one story, or clips
+//   7. the public read shows more than six clips for one story, or clips
 //      of a story that was asked for by another route;
 //   8. a clip survives the same (story, episode, start) written twice as two
 //      clips;
@@ -213,10 +213,10 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 		t.Fatalf("refused requests left %d clips (err %v)", len(got.Clips), err)
 	}
 
-	in := []PodcastClipIn{clip(harbor, 100, 140), clip(harbor, 100.2, 140), clip(harbor, 300, 350), clip(harbor, 500, 540), clip(harbor, 700, 740)}
+	in := []PodcastClipIn{clip(harbor, 100, 140), clip(harbor, 100.2, 140), clip(harbor, 300, 350), clip(harbor, 500, 540), clip(harbor, 700, 740), clip(harbor, 200, 240), clip(harbor, 400, 440)}
 	in[3].Quote = long
-	// 100 and 100.2 round to the same second: one clip. Five proposed, four stored.
-	if n, err := f.svc.PutPodcastClips(ctx, in); err != nil || n != 4 {
+	// 100 and 100.2 round to the same second: one clip. Seven proposed, six stored.
+	if n, err := f.svc.PutPodcastClips(ctx, in); err != nil || n != 6 {
 		t.Fatalf("put clips: %d %v", n, err)
 	}
 	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{clip(bridge, 20, 60)}); err != nil || n != 1 {
@@ -224,7 +224,7 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 	}
 	f.svc.podcastCache.reset()
 
-	// One story asked for: at most three clips, and only its own.
+	// One story asked for: at most six clips, and only its own.
 	one, err := f.svc.ListPodcastClips(ctx, []string{harbor}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestPodcastClipsValidationAndPublicRead(t *testing.T) {
 	for _, c := range bulk.Clips {
 		routes[c.Story.Route]++
 	}
-	if routes[harbor] != 3 || routes[bridge] != 1 || len(routes) != 2 {
+	if routes[harbor] != 6 || routes[bridge] != 1 || len(routes) != 2 {
 		t.Fatalf("bulk read by story = %v", routes)
 	}
 	// The public shape carries no transcript field at all.
@@ -326,6 +326,7 @@ func TestPodcastRoutesRefuseAnyoneButTheHost(t *testing.T) {
 		{http.MethodGet, PodcastEpisodesPath, h.HandlePodcastEpisodes},
 		{http.MethodPut, PodcastTranscriptsPath, h.HandlePodcastTranscripts},
 		{http.MethodPut, PodcastClipsWritePath, h.HandlePodcastClipsWrite},
+		{http.MethodPost, PodcastClipsPrunePath, h.HandlePodcastClipsPrune},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))
 		req.RemoteAddr = "10.200.0.9:4444"
@@ -377,12 +378,12 @@ func TestPodcastClipsOfAStableFileComeFirst(t *testing.T) {
 	}
 	f.svc.podcastCache.reset()
 	got, err := f.svc.ListPodcastClips(ctx, []string{harbor}, nil, 0)
-	if err != nil || len(got.Clips) != 3 {
+	if err != nil || len(got.Clips) != 4 {
 		t.Fatalf("clips: %v %+v", err, got)
 	}
-	order := got.Clips[0].Quote + "," + got.Clips[1].Quote + "," + got.Clips[2].Quote
-	if order != "s1,s2,u1" {
-		t.Fatalf("order = %s, want the stable file's clips first (s1,s2,u1)", order)
+	order := got.Clips[0].Quote + "," + got.Clips[1].Quote + "," + got.Clips[2].Quote + "," + got.Clips[3].Quote
+	if order != "s1,s2,u1,u2" {
+		t.Fatalf("order = %s, want the stable file's clips first (s1,s2,u1,u2)", order)
 	}
 	// A re-poll of the feed keeps what the worker saw.
 	if _, _, _, err := recordFeatured(f, ctx, []PodcastEpisodeIn{stable}); err != nil {

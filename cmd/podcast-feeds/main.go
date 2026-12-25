@@ -98,8 +98,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	matcher := &podcastworker.Matcher{B: client, Params: podcastmatch.DefaultParams, StatePath: matchState, Logf: log.Printf, Tracks: tracks, LocalTracksOnly: *localTracksOnly}
+	liveness := &podcastworker.ClipLivenessChecker{B: client, Logf: log.Printf}
 	cfg := podcastworker.ServeConfig{
-		Match: func(ctx context.Context) error { _, err := matcher.Run(ctx); return err },
+		Match:    func(ctx context.Context) error { _, err := matcher.Run(ctx); return err },
+		Liveness: func(ctx context.Context) error { _, err := liveness.Run(ctx); return err },
 		Stored: func(ep podcastworker.PendingEpisode, res podcastworker.Result) {
 			podcastworker.KeepTrack(tracks, ep.EpisodeID, res)
 		},

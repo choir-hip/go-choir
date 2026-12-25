@@ -76,7 +76,7 @@ func (c *podcastReadCache) put(key string, value any) {
 }
 
 // storyClips reads one story's clips by key, best first: clips of a stable
-// file before the others, then the best supported; at most three.
+// file before the others, then the best supported; at most six.
 func (s *Service) storyClips(ctx context.Context, og *ObjectGraphStore, route string, featured map[string]bool, episodes map[string]*PodcastEpisode) ([]PodcastClip, error) {
 	idx, err := s.getPodcastIndex(ctx, og, "clips:"+route)
 	if err != nil {

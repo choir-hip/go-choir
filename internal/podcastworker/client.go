@@ -351,8 +351,65 @@ type HeldClip struct {
 	Fingerprint *podcastfp.ClipRecord
 }
 
+// PublicClips reads the public clip list (the default 300-clip page when limit
+// is zero), for the liveness pass.
+func (c *Client) PublicClips(ctx context.Context, limit int) ([]HeldClip, error) {
+	if limit <= 0 {
+		limit = livenessDefaultLimit
+	}
+	q := url.Values{"limit": {fmt.Sprint(limit)}}
+	var ans struct {
+		Clips []struct {
+			Story struct {
+				Route   string `json:"route"`
+				Version int    `json:"version"`
+			} `json:"story"`
+			ClipID      string                `json:"clip_id"`
+			FeedURL     string                `json:"feed_url"`
+			GUID        string                `json:"episode_guid"`
+			AudioURL    string                `json:"audio_url"`
+			Start       float64               `json:"start"`
+			End         float64               `json:"end"`
+			Quote       string                `json:"quote"`
+			Support     float64               `json:"support"`
+			Fingerprint *podcastfp.ClipRecord `json:"fingerprint"`
+		} `json:"clips"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/api/platform/podcast-clips?"+q.Encode(), nil, &ans); err != nil {
+		return nil, err
+	}
+	out := make([]HeldClip, 0, len(ans.Clips))
+	for _, k := range ans.Clips {
+		out = append(out, HeldClip{ClipID: k.ClipID, Route: k.Story.Route, FeedURL: k.FeedURL, GUID: k.GUID, AudioURL: k.AudioURL, Start: k.Start, End: k.End, Quote: k.Quote, Support: k.Support, Version: k.Story.Version, Fingerprint: k.Fingerprint})
+	}
+	return out, nil
+}
+
+// PruneClips sends permanent dead-clip prunes to the operator route, in
+// requests of at most 200. A failed chunk does not stop the ones after it; the
+// errors are returned together.
+func (c *Client) PruneClips(ctx context.Context, clips []ClipPruneIn) (int, error) {
+	if len(clips) == 0 {
+		return 0, nil
+	}
+	pruned := 0
+	var errs []error
+	for start := 0; start < len(clips); start += 200 {
+		end := min(start+200, len(clips))
+		var ans struct {
+			Pruned int `json:"pruned"`
+		}
+		if err := c.do(ctx, http.MethodPost, opBase+"clips/prune", map[string]any{"clips": clips[start:end]}, &ans); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		pruned += ans.Pruned
+	}
+	return pruned, errors.Join(errs...)
+}
+
 // Clips reads the clips the platform serves for the routes (the public read:
-// at most three a story), in requests of at most 50 routes.
+// at most six a story), in requests of at most 50 routes.
 func (c *Client) Clips(ctx context.Context, routes []string) ([]HeldClip, error) {
 	var out []HeldClip
 	for start := 0; start < len(routes); start += 50 {

@@ -19,6 +19,7 @@ import (
 //	POST /api/platform/operator/podcasts/episodes           the worker's feed items
 //	PUT  /api/platform/operator/podcasts/transcripts        one episode's timed transcript
 //	PUT  /api/platform/operator/podcasts/clips              clips for stories
+//	POST /api/platform/operator/podcasts/clips/prune        retire clips whose enclosure returned 404/410
 //
 // The operator routes pass authorizePlatformOperator (a passkey session, or
 // an API key not bound to a computer, whose account is on the platform
@@ -41,6 +42,7 @@ var podcastOperatorRoutes = map[string]map[string]string{
 	podcastOperatorPrefix + "episodes":     {http.MethodGet: platform.PodcastEpisodesPath, http.MethodPost: platform.PodcastEpisodesPath},
 	podcastOperatorPrefix + "transcripts":  {http.MethodPut: platform.PodcastTranscriptsPath},
 	podcastOperatorPrefix + "clips":        {http.MethodPut: platform.PodcastClipsWritePath},
+	podcastOperatorPrefix + "clips/prune":  {http.MethodPost: platform.PodcastClipsPrunePath},
 	podcastOperatorPrefix + "feeds":        {http.MethodGet: platform.PodcastOperatorFeedsPath},
 	podcastOperatorPrefix + "feeds/listed": {http.MethodPut: platform.PodcastFeedsListedPath},
 }
@@ -65,6 +67,7 @@ var podcastWorkerKeyRoutes = map[string]bool{
 	http.MethodPost + " " + podcastOperatorPrefix + "episodes":    true,
 	http.MethodPut + " " + podcastOperatorPrefix + "transcripts":  true,
 	http.MethodPut + " " + podcastOperatorPrefix + "clips":        true,
+	http.MethodPost + " " + podcastOperatorPrefix + "clips/prune": true,
 	http.MethodGet + " " + podcastOperatorPrefix + "feeds":        true,
 	http.MethodPut + " " + podcastOperatorPrefix + "feeds/listed": true,
 	http.MethodGet + " " + podcastTranscriptPublicPath:            true,

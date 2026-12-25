@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""status-podcast-density: read-only live podcast clip density and liveness evaluator.
+
+Fetches the public clip list, probes each distinct audio_url with HEAD (falling
+back to GET with Range: bytes=0-0 on 405/501 and confirming 404/410 with a
+ranged GET so HEAD-rejecting CDNs are not misclassified), classifies 200/206
+playable, 404/410 dead, and anything else other/error. With --host HOST (for example
+--host node-b) it also reads og_objects 24h/7d live counts for episodes,
+transcripts and clips and vec_podcast_passages coverage over ssh using a
+read-only Postgres transaction. --fixture FILE drives compute and probe
+classification from a JSON fixture with no network (tests use it).
+
+  status-podcast-density [--base-url URL] [--limit N] [--host HOST]
+                         [--fixture FILE] [--json]
+"""
+import argparse
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+DEFAULT_BASE_URL = "https://choir.news"
+DEFAULT_LIMIT = 300
+USER_AGENT = "choir-status-podcast-density/1"
+
+
+def fetch_public_clips(base_url, limit):
+    url = base_url.rstrip("/") + "/api/platform/podcast-clips?limit=" + str(limit)
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read(8 << 20)
+    except Exception as exc:
+        raise RuntimeError("fetch %s: %s" % (url, exc))
+    try:
+        data = json.loads(raw)
+    except Exception as exc:
+        raise RuntimeError("decode %s: %s" % (url, exc))
+    if isinstance(data, dict):
+        clips = data.get("clips", [])
+    elif isinstance(data, list):
+        clips = data
+    else:
+        clips = []
+    if not isinstance(clips, list):
+        raise RuntimeError("the clips answer carries no clips array")
+    return clips
+
+
+class KeepMethodRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects for HEAD and ranged GET without turning HEAD into GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        method = req.get_method()
+        if method not in ("GET", "HEAD"):
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new_headers = {}
+        for key, value in req.headers.items():
+            if key.lower() not in ("content-length", "content-type"):
+                new_headers[key] = value
+        return urllib.request.Request(
+            newurl, headers=new_headers, origin_req_host=req.origin_req_host,
+            unverifiable=True, method=method)
+
+
+def probe_once(url, method, headers, fixture_probes):
+    if fixture_probes is not None:
+        rec = fixture_probes.get(url)
+        if not isinstance(rec, dict):
+            return "error", "missing probe fixture"
+        if "error" in rec:
+            return "error", str(rec["error"])
+        key = "head" if method == "HEAD" else "get"
+        if key not in rec:
+            return "error", "missing %s probe fixture" % key
+        val = rec[key]
+        if isinstance(val, str):
+            return "error", val
+        try:
+            return "status", int(val)
+        except (TypeError, ValueError):
+            return "error", "bad %s probe fixture" % key
+    req = urllib.request.Request(url, method=method, headers=headers)
+    opener = urllib.request.build_opener(KeepMethodRedirectHandler())
+    try:
+        with opener.open(req, timeout=20) as resp:
+            return "status", int(resp.status)
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        try:
+            exc.close()
+        except Exception:
+            pass
+        return "status", code
+    except Exception as exc:
+        return "error", "%s: %s" % (type(exc).__name__, str(exc)[:120])
+
+
+def probe_audio(url, fixture_probes=None):
+    headers = {"User-Agent": USER_AGENT}
+    kind, val = probe_once(url, "HEAD", headers, fixture_probes)
+    if kind == "status" and val in (405, 501, 404, 410):
+        headers = dict(headers)
+        headers["Range"] = "bytes=0-0"
+        kind, val = probe_once(url, "GET", headers, fixture_probes)
+    if kind == "status":
+        status = int(val)
+        if status in (200, 206):
+            return "playable", status, None
+        if status in (404, 410):
+            return "dead", status, None
+        return "other", status, None
+    return "error", 0, val
+
+
+DB_REMOTE_SCRIPT = r'''
+import json, os, subprocess
+
+def psql_rows(sql):
+    env = dict(os.environ)
+    env["PGOPTIONS"] = "-c default_transaction_read_only=on -c statement_timeout=30000"
+    out = subprocess.check_output(
+        ["runuser", "-u", "postgres", "--", "psql", "-X", "-d", "graph", "-At", "-F", "\t", "-c", sql],
+        env=env, text=True, stderr=subprocess.DEVNULL
+    )
+    return [line.split("\t") for line in out.splitlines() if line]
+
+counts = {
+    "episodes": {"total": 0, "h24": 0, "d7": 0},
+    "transcripts": {"total": 0, "h24": 0, "d7": 0},
+    "clips": {"total": 0, "h24": 0, "d7": 0},
+}
+rows = psql_rows("""
+SELECT object_kind,
+       count(*) FILTER (WHERE NOT tombstone),
+       count(*) FILTER (WHERE NOT tombstone AND created_at > now() - interval '24 hours'),
+       count(*) FILTER (WHERE NOT tombstone AND created_at > now() - interval '7 days')
+FROM og_objects
+WHERE object_kind IN ('choir.podcast_episode','choir.podcast_transcript','choir.podcast_clip')
+GROUP BY 1;
+""")
+kinds = {
+    "choir.podcast_episode": "episodes",
+    "choir.podcast_transcript": "transcripts",
+    "choir.podcast_clip": "clips",
+}
+for r in rows:
+    if len(r) >= 4 and r[0] in kinds:
+        counts[kinds[r[0]]] = {"total": int(r[1]), "h24": int(r[2]), "d7": int(r[3])}
+
+eligible = psql_rows("""
+SELECT count(*) FROM og_objects o
+WHERE o.object_kind = 'choir.podcast_transcript' AND o.owner_id = 'platform' AND NOT o.tombstone
+  AND EXISTS (SELECT 1 FROM og_objects ep
+              WHERE ep.canonical_id = replace(o.canonical_id, 'obj:choir.podcast_transcript:', 'obj:choir.podcast_episode:')
+                AND ep.object_kind = 'choir.podcast_episode' AND NOT ep.tombstone);
+""")
+eligible_n = int(eligible[0][0]) if eligible and eligible[0] else 0
+embedded_n = 0
+has_table = psql_rows("SELECT to_regclass('vec_podcast_passages') IS NOT NULL;")
+if has_table and has_table[0] and has_table[0][0] == "t":
+    embedded = psql_rows("""
+SELECT count(DISTINCT v.episode_id) FROM vec_podcast_passages v
+WHERE v.embedding IS NOT NULL
+  AND EXISTS (SELECT 1 FROM og_objects ep
+              WHERE ep.canonical_id = v.episode_id AND ep.object_kind = 'choir.podcast_episode' AND NOT ep.tombstone)
+  AND EXISTS (SELECT 1 FROM og_objects tr
+              WHERE tr.canonical_id = replace(v.episode_id, 'obj:choir.podcast_episode:', 'obj:choir.podcast_transcript:')
+                AND tr.object_kind = 'choir.podcast_transcript' AND NOT tr.tombstone);
+""")
+    embedded_n = int(embedded[0][0]) if embedded and embedded[0] else 0
+coverage = round(100.0 * embedded_n / eligible_n, 1) if eligible_n else 0.0
+out = dict(counts)
+out["passages"] = {"eligible": eligible_n, "embedded": embedded_n, "coverage_pct": coverage}
+print(json.dumps(out))
+'''
+
+
+def fetch_db(host):
+    proc = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "python3", "-"],
+        input=DB_REMOTE_SCRIPT, capture_output=True, text=True, timeout=120
+    )
+    if proc.returncode != 0:
+        raise RuntimeError("ssh %s failed (exit %d): %s" % (host, proc.returncode, proc.stderr.strip()[:240]))
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        raise RuntimeError("ssh %s returned no database answer" % host)
+    return json.loads(lines[-1])
+
+
+def evaluate(clips, fixture_probes=None):
+    total = len(clips)
+    shows = set()
+    minutes = 0.0
+    by_url = {}
+    for clip in clips:
+        if not isinstance(clip, dict):
+            continue
+        show = str(clip.get("show") or clip.get("feed_url") or "").strip()
+        if show:
+            shows.add(show)
+        try:
+            start = float(clip.get("start", 0))
+            end = float(clip.get("end", 0))
+            if end >= start:
+                minutes += (end - start) / 60.0
+        except (TypeError, ValueError):
+            pass
+        url = str(clip.get("audio_url") or "").strip()
+        if url:
+            by_url.setdefault(url, []).append(clip)
+    playable = dead = other = errors = 0
+    dead_clips = []
+    for url, group in by_url.items():
+        kind, status, _err = probe_audio(url, fixture_probes)
+        if kind == "playable":
+            playable += len(group)
+        elif kind == "dead":
+            dead += len(group)
+            for clip in group:
+                dead_clips.append({
+                    "clip_id": str(clip.get("clip_id", "")),
+                    "status": status,
+                    "show": str(clip.get("show", "")),
+                    "episode_title": str(clip.get("episode_title", "")),
+                    "audio_url": url,
+                })
+        elif kind == "other":
+            other += len(group)
+        else:
+            errors += len(group)
+    dead_clips.sort(key=lambda x: (x["status"], x["clip_id"]))
+    playable_pct = round(100.0 * playable / total, 1) if total else 0.0
+    return {
+        "total_clips": total,
+        "distinct_shows": len(shows),
+        "clip_minutes": round(minutes, 1),
+        "urls_probed": len(by_url),
+        "playable_clips": playable,
+        "playable_pct": playable_pct,
+        "dead": dead,
+        "dead_clips": dead_clips,
+        "other_clips": other,
+        "error_clips": errors,
+    }
+
+
+def _fmt_object_counts(name, counts):
+    return "%s total %d (24h +%d, 7d +%d)" % (
+        name, int(counts.get("total", 0)), int(counts.get("h24", 0)), int(counts.get("d7", 0)))
+
+
+def render(data, base_url, host=None):
+    lines = ["PODCAST CLIP DENSITY (%s)" % base_url]
+    lines.append("  clips: %d total, %d distinct shows, %.1f minutes" % (
+        data["total_clips"], data["distinct_shows"], data["clip_minutes"]))
+    lines.append("  playable: %d/%d (%.1f%%)" % (
+        data["playable_clips"], data["total_clips"], data["playable_pct"]))
+    lines.append("  dead (404/410): %d" % data["dead"])
+    for dead in data["dead_clips"]:
+        lines.append("    %s %d %s \u2014 %s  %s" % (
+            dead["clip_id"], dead["status"], dead["show"], dead["episode_title"], dead["audio_url"]))
+    lines.append("  other: %d, errors: %d" % (data["other_clips"], data["error_clips"]))
+    lines.append("  urls probed: %d" % data["urls_probed"])
+    db = data.get("db")
+    if db:
+        lines.append("  db (%s): %s, %s, %s" % (
+            host or "host",
+            _fmt_object_counts("episodes", db.get("episodes", {})),
+            _fmt_object_counts("transcripts", db.get("transcripts", {})),
+            _fmt_object_counts("clips", db.get("clips", {})),
+        ))
+        passages = db.get("passages", {})
+        lines.append("  vec_podcast_passages coverage: %d/%d episodes (%.1f%%)" % (
+            int(passages.get("embedded", 0)), int(passages.get("eligible", 0)),
+            float(passages.get("coverage_pct", 0.0))))
+    return "\n".join(lines)
+
+
+def load_fixture(path):
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError("fixture root is not an object")
+    clips = data.get("clips", [])
+    if isinstance(clips, dict):
+        clips = clips.get("clips", [])
+    if not isinstance(clips, list):
+        raise ValueError("fixture clips is not a list")
+    probes = data.get("probes", {})
+    if not isinstance(probes, dict):
+        raise ValueError("fixture probes is not an object")
+    return clips, probes, data.get("db")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Read-only podcast clip density and liveness evaluator")
+    ap.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    ap.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    ap.add_argument("--host", default="")
+    ap.add_argument("--fixture", default="")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    fixture_probes = None
+    fixture_db = None
+    if args.fixture:
+        try:
+            clips, fixture_probes, fixture_db = load_fixture(args.fixture)
+        except Exception as exc:
+            sys.stderr.write("status-podcast-density: fixture %s: %s\n" % (args.fixture, exc))
+            return 2
+    else:
+        try:
+            clips = fetch_public_clips(args.base_url, args.limit)
+        except Exception as exc:
+            sys.stderr.write("status-podcast-density: %s\n" % exc)
+            return 1
+
+    data = evaluate(clips, fixture_probes)
+    if args.host:
+        if args.fixture:
+            if fixture_db is None:
+                sys.stderr.write("status-podcast-density: fixture %s has no db section\n" % args.fixture)
+                return 2
+            db = fixture_db
+        else:
+            try:
+                db = fetch_db(args.host)
+            except Exception as exc:
+                sys.stderr.write("status-podcast-density: %s\n" % exc)
+                return 1
+        data["db"] = db
+
+    if args.json:
+        print(json.dumps(data, indent=2, sort_keys=True))
+    else:
+        print(render(data, args.base_url, args.host))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

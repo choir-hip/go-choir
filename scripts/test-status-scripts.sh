@@ -1162,5 +1162,65 @@ python3 -c "import sys; t=open(sys.argv[1]).read().replace('qh=h1 ','qh=h1 run=f
 runcorpus --fixture "$root/gs_c.log" --gateway-fixture "$root/gs_gf.log" --since 2026-11-18T21:00Z --until 2026-11-18T23:00Z
 check "Q6 corpus-reuse: a quoted run=forged is not a run (still 3 runs searched, 12 requests)" 'grep -q "gateway meter (run= on the request lines): 3 runs searched, 12 requests" "$root/out"'
 
+# status-podcast-density. Failure list, written before the code:
+#  PD1 total clips, distinct shows, total clip minutes and playable % wrong
+#  PD2 dead 404/410 list misses a dead clip or includes 403/5xx/errors
+#  PD3 probe dedup per audio_url broken, or HEAD 405/501 does not fall back to GET Range bytes=0-0, or HEAD 404/410 is not confirmed with GET Range bytes=0-0 (HEAD 404 + GET 206 must be playable)
+#  PD4 --host db output misses og_objects 24h/7d counts or vec_podcast_passages coverage
+#  PD5 an unreadable fixture does not exit 2, or --json lacks the numbers
+podcastdensity="$here/status-podcast-density"
+python3 - "$root/podcast-density.json" <<'PY'
+import json, sys
+def clip(cid, show, url, start, end):
+    return {"clip_id": cid, "show": show, "episode_title": "Episode " + cid,
+            "story": {"route": "/s/" + cid, "version": 1, "title": "T"},
+            "audio_url": url, "start": start, "end": end}
+U = "https://cdn.example.test/"
+clips = [
+    clip("clip-111111111111111111111111", "Alpha", U + "dead404.mp3", 0, 20),
+    clip("clip-222222222222222222222222", "Alpha", U + "dead404.mp3", 20, 40),
+    clip("clip-333333333333333333333333", "Beta", U + "gone410.mp3", 0, 30),
+    clip("clip-444444444444444444444444", "Gamma", U + "ok206.mp3", 0, 60),
+    clip("clip-555555555555555555555555", "Delta", U + "head405.mp3", 0, 30),
+    clip("clip-666666666666666666666666", "Epsilon", U + "ok200.mp3", 0, 10),
+    clip("clip-777777777777777777777777", "Zeta", U + "forbidden403.mp3", 0, 30),
+    clip("clip-888888888888888888888888", "Eta", U + "error500.mp3", 0, 30),
+    clip("clip-999999999999999999999999", "Theta", U + "timeout.mp3", 0, 10),
+    clip("clip-aaaaaaaaaaaaaaaaaaaaaaaa", "Iota", U + "head404get206.mp3", 0, 30),
+]
+probes = {
+    U + "dead404.mp3": {"head": 404, "get": 404},
+    U + "gone410.mp3": {"head": 410, "get": 410},
+    U + "ok206.mp3": {"head": 206},
+    U + "head405.mp3": {"head": 405, "get": 206},
+    U + "ok200.mp3": {"head": 200},
+    U + "forbidden403.mp3": {"head": 403},
+    U + "error500.mp3": {"head": 500},
+    U + "timeout.mp3": {"error": "timeout"},
+    U + "head404get206.mp3": {"head": 404, "get": 206},
+}
+db = {
+    "episodes": {"total": 120, "h24": 4, "d7": 20},
+    "transcripts": {"total": 100, "h24": 3, "d7": 15},
+    "clips": {"total": 40, "h24": 6, "d7": 22},
+    "passages": {"eligible": 100, "embedded": 55, "coverage_pct": 55.0},
+}
+json.dump({"clips": {"clips": clips}, "probes": probes, "db": db}, open(sys.argv[1], "w"))
+PY
+rundensity() { env -u BASH_ENV python3 "$podcastdensity" --fixture "$root/podcast-density.json" "$@" >"$root/out" 2>&1; echo $? >"$root/rc"; }
+rundensity --base-url https://choir.news
+check "PD1 text: 10 clips, 9 shows, 4.5 minutes, 4/10 playable (40.0%)" 'grep -q "clips: 10 total, 9 distinct shows, 4.5 minutes" "$root/out" && grep -q "playable: 4/10 (40.0%)" "$root/out"'
+check "PD2 dead list holds the three 404/410 clips with statuses, not 403/500/timeout/HEAD-404-GET-206" 'grep -q "dead (404/410): 3" "$root/out" && grep -q "clip-111111111111111111111111 404 Alpha" "$root/out" && grep -q "clip-333333333333333333333333 410 Beta" "$root/out" && ! grep -q "forbidden403" "$root/out" && ! grep -q "clip-777777777777777777777777" "$root/out" && ! grep -q "clip-999999999999999999999999" "$root/out" && ! grep -q "clip-aaaaaaaaaaaaaaaaaaaaaaaa" "$root/out" && ! grep -q "Iota" "$root/out"'
+check "PD3 dedup: 9 distinct audio URLs probed for 10 clips; HEAD 405 and HEAD 404 confirmed via GET 206 so Delta and Iota are playable" 'grep -q "urls probed: 9" "$root/out" && grep -q "other: 2, errors: 1" "$root/out"'
+rundensity --json
+check "PD1 JSON numbers: total 10, shows 9, minutes 4.5, playable 4, pct 40.0, urls 9" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert (d[\"total_clips\"],d[\"distinct_shows\"],d[\"clip_minutes\"],d[\"playable_clips\"],round(d[\"playable_pct\"],1),d[\"urls_probed\"])==(10,9,4.5,4,40.0,9), d" "$root/out"'
+check "PD2 JSON dead entries are exactly the 404/410 clips with statuses" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert [(x[\"clip_id\"],x[\"status\"]) for x in d[\"dead_clips\"]]==[(\"clip-111111111111111111111111\",404),(\"clip-222222222222222222222222\",404),(\"clip-333333333333333333333333\",410)], d" "$root/out"'
+rundensity --host node-b --json
+check "PD4 --host adds og_objects 24h/7d and vec_podcast_passages coverage" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); b=d[\"db\"]; assert (b[\"episodes\"][\"total\"],b[\"episodes\"][\"h24\"],b[\"episodes\"][\"d7\"],b[\"transcripts\"][\"total\"],b[\"clips\"][\"d7\"],b[\"passages\"][\"embedded\"],round(b[\"passages\"][\"coverage_pct\"],1))==(120,4,20,100,22,55,55.0), d" "$root/out"'
+rundensity --host node-b
+check "PD4 text prints episodes/transcripts/clips 24h/7d and coverage" 'grep -q "episodes total 120 (24h +4, 7d +20)" "$root/out" && grep -q "transcripts total 100 (24h +3, 7d +15)" "$root/out" && grep -q "clips total 40 (24h +6, 7d +22)" "$root/out" && grep -q "vec_podcast_passages coverage: 55/100 episodes (55.0%)" "$root/out"'
+env -u BASH_ENV python3 "$podcastdensity" --fixture "$root/missing-density.json" >"$root/out" 2>&1; rc=$?
+check "PD5 an unreadable fixture exits 2" '[ "$rc" = 2 ]'
+
 echo "status-scripts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -55,10 +55,13 @@ func TestL1_PromptAllowsPodcastClipsWithoutContradiction(t *testing.T) {
 			t.Errorf("L1: the clips prompt keeps the weak phrase %q", weak)
 		}
 	}
-	for _, want := range []string{"podcast_clip", "directly after", "one or two clips", `"kind":"podcast_clip"`, "at most once in the stretch"} {
+	for _, want := range []string{"podcast_clip", "directly after", "half", "varied shows", "never force an irrelevant clip", `"kind":"podcast_clip"`, "at most once in the stretch"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("L1: the clips prompt lacks %q:\n%s", want, section)
 		}
+	}
+	if strings.Contains(section, "one or two clips") {
+		t.Errorf("L1: the clips prompt still limits a stretch to one or two clips:\n%s", section)
 	}
 
 	combined := strings.TrimRight(base, "\n") + "\n\n" + strings.TrimSpace(section) + "\n"

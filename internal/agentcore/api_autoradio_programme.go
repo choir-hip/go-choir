@@ -197,7 +197,7 @@ const (
 	programmeMaxTakes        = 3
 	programmeTakeLeadMax     = 400
 	programmeTakeTextMax     = 2000
-	programmeMaxClipsPerCand = 3
+	programmeMaxClipsPerCand = 6
 	programmeClipMinSeconds  = 5
 	programmeClipMaxSeconds  = 900
 	programmeClipQuoteMax    = 400

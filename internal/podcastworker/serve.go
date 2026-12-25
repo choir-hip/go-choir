@@ -81,6 +81,11 @@ type ServeConfig struct {
 	// at most every RepairEvery (default 30 min).
 	Repair      func(ctx context.Context) error
 	RepairEvery time.Duration
+	// Liveness runs the clip liveness pass (probing public clip enclosures and
+	// pruning only permanent 404/410), starting at the first loop iteration and
+	// at most every LivenessEvery (default 30 min).
+	Liveness      func(ctx context.Context) error
+	LivenessEvery time.Duration
 	// KillMarkerPath, when set, is a file written while an episode is being
 	// worked on and removed when the attempt ends by any orderly route (a
 	// result, an error, a graceful stop). One found at start means the last run
@@ -131,6 +136,9 @@ func (c *ServeConfig) defaults() {
 	if c.Repair != nil && c.RepairEvery == 0 {
 		c.RepairEvery = 30 * time.Minute
 	}
+	if c.Liveness != nil && c.LivenessEvery == 0 {
+		c.LivenessEvery = 30 * time.Minute
+	}
 	if c.ReportEvery == 0 {
 		c.ReportEvery = time.Hour
 	}
@@ -166,14 +174,15 @@ type failure struct {
 func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 	cfg.defaults()
 	var (
-		failed     = map[string]failure{}
-		idle       = cfg.MinIdle
-		lastIntake time.Time
-		windowFrom = cfg.Now()
-		lastMatch  time.Time
-		lastRepair time.Time
-		matchDirty bool
-		stats      struct {
+		failed       = map[string]failure{}
+		idle         = cfg.MinIdle
+		lastIntake   time.Time
+		windowFrom   = cfg.Now()
+		lastMatch    time.Time
+		lastRepair   time.Time
+		lastLiveness time.Time
+		matchDirty   bool
+		stats        struct {
 			stored, failed int
 			audio          float64
 			wall           time.Duration
@@ -192,6 +201,8 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		intakeRunning bool
 		// matchRunning is the single-flight guard for background matching.
 		matchRunning bool
+		// livenessRunning is the single-flight guard for the background clip liveness pass.
+		livenessRunning bool
 	)
 	// What the last run left: the episodes it died on and how many times in a row.
 	carry := map[string]int{}
@@ -330,6 +341,29 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 			}
 		}()
 	}
+	// startLiveness runs the clip liveness pass beside the loop so probing
+	// enclosures does not hold up transcriptions. A pass still running is not
+	// overlapped.
+	startLiveness := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if livenessRunning {
+			return
+		}
+		livenessRunning, lastLiveness = true, cfg.Now()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				mu.Lock()
+				livenessRunning = false
+				mu.Unlock()
+			}()
+			if err := cfg.Liveness(ctx); err != nil && ctx.Err() == nil {
+				cfg.Logf("podcast-worker: clip liveness failed: %v", err)
+			}
+		}()
+	}
 	renewCtx, stopRenew := context.WithCancel(ctx)
 	var renewWG sync.WaitGroup
 	if rb, ok := b.(RenewBackend); ok {
@@ -373,6 +407,9 @@ func Serve(ctx context.Context, b Backend, e Engine, cfg ServeConfig) error {
 		mu.Unlock()
 		if cfg.Match != nil && cfg.Now().Sub(lastMatch) >= cfg.MatchEvery {
 			startMatch()
+		}
+		if cfg.Liveness != nil && cfg.Now().Sub(lastLiveness) >= cfg.LivenessEvery {
+			startLiveness()
 		}
 		if cfg.Intake != nil && cfg.Now().Sub(lastIntake) >= cfg.IntakeEvery {
 			mu.Lock()
