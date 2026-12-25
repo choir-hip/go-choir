@@ -507,7 +507,7 @@ Order: T1a, T1b, T1c, T1d. T1a fixes the visible defect and depends on nothing.
    - If it works: drop caps and side previews in columns.
    - If not: report it upstream with the probe. The T1 rule stands. No local patch.
 2. **Figure roles.** `FigureView` gains a role derived from the picture's shape and place, not chosen by a model: `column`, `wide` (full width), `beside` (one column) and `sequence` (consecutive wide figures with 8 px between them and one caption block). Pictures keep their own proportions; today they are cropped to 200 px tall.
-3. **The typed transclusion block.** Add `BlockTransclusion` and `texture_ref` from the audit's section 4.5 to `internal/texturedoc`, the lock and `texture-blocks.contract`. It starts in State 1 or 2 without a press. This part touches the Texture document contract and is **red**, with two seats.
+3. **The typed transclusion block.** Landed as `BlockTransclusion` in vocabulary lock `3.0.0` (`bebdbc0a6`; `internal/texturedoc/lock/3.0.0.json` is now immutable). It starts in State 1 or 2 without a press.
 4. **Unfold in place on the desk.** `unfoldOpen` replaces the page inside its own window and keeps the stack, instead of opening another. Opening a separate window becomes the explicit act.
 5. **Restore window sizes** by wiring `saveDeskFrames` and `loadDeskFrames`.
 
@@ -522,7 +522,7 @@ Editing `internal/texturedoc` waits for the K24 mission's owner of that package,
    - Gate: no dropped frames while scrolling a story with six fields on the owner's iPhone, and no draws while idle. If it fails, the gradients stay.
    - A GPU crate only if Canvas 2D fails that gate and the look is wanted.
 2. **Masked pictures.** The same edge on story images.
-3. **Layout as content, under [K24](../definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md).** Desks write intent, never style: a figure's role, a pull quote, a full-width break, a transclusion and its opening state. The block shapes already refuse colour, size and font fields, and that holds. Columns, sizes and palettes stay with the reader.
+3. **Layout as content, under [K24](../definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md).** Desks write intent, never style: a figure's role, a pull quote, a full-width break, a transclusion and its opening state. The block shapes already refuse colour, size and font fields, and that holds. Columns, sizes and palettes stay with the reader. Visualizations (`chart`, `graph`, `scene`) belong to **`choir.texture_doc.v4`** (lock `4.0.0`, [texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md)), not `3.0.0` (`BlockTransclusion`), and always render as full-width span bands (`band.kind == "span"`) between column flows.
 
 ## 6. Not verified, and what could go wrong
 

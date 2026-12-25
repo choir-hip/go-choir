@@ -38,7 +38,7 @@ start:
       recovery: Leave all in place. Reconcile the worktree list before execution.
   what_is_true_now:
     - The campaign records K19 T0–T5 landed, including typed documents and in-cell checks. Coverage across deployed writers is unknown.
-    - The Choir Desk design lists graph blocks as unbuilt. Its snapshot alone cannot prove authoring, playback or publication.
+    - The campaign records K19 T0–T5 landed and `BlockTransclusion` lock `3.0.0` (`bebdbc0a6`) live. Per owner ruling of 2026-12-25, interactive visualizations (`chart`, `graph`, `scene`, pure `StateAt`) are specified as `choir.texture_doc.v4` (lock `4.0.0`, [texture-doc-v4-visualizations-2026-12-25.md](../design/texture-doc-v4-visualizations-2026-12-25.md)), not `3.0.0`. Choir Desk conversion to custodian-accepted v4 Textures is the primary evaluation proving Exact Textures work.
     - No paired authoring costs, complete desk inventory or historical replay comparison were collected in this planning lane.
 finish:
   deliver: A person can read, hear and interact with the same Exact revision, from a one-line note to a presentation. Old publications still open as published.
@@ -109,10 +109,14 @@ stations:
   - id: S1
     name: Prove the full range in Choir Desk
     scope: >-
-      Start with K19's typed blocks and checks. Keep automatic Markdown preview
-      for repository documents during transition. Author a plain note, then combine
-      prose, citations and a graph block whose nodes a reader can explore.
-      Prove speech and public transclusion before expanding. Freeze the edit baseline.
+      Start with K19's typed blocks, `BlockTransclusion` (lock `3.0.0`) and checks.
+      Build `choir.texture_doc.v4` (lock `4.0.0`,
+      `docs/design/texture-doc-v4-visualizations-2026-12-25.md`) for declarative
+      `chart`, `graph` and `scene` blocks plus pure `StateAt`. Keep automatic
+      Markdown preview for repository documents during transition. Author a plain
+      note, then combine prose, citations and interactive v4 visualization blocks
+      produced through Texture custody. Prove speech and public transclusion
+      before expanding. Freeze the edit baseline.
     class: red
     review: two seats
     depends_on: []

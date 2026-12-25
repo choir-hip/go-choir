@@ -53,9 +53,26 @@ a pinned public excerpt, then update the briefing and verify the excerpt.
 ## What is built, and what is not
 
 Built: the shapes, the shared Exact page, and a developer script that writes a
-snapshot from this repository. **Not built:** any server route, any Go RLM, any
-self-Texture. The app never claims the desk is live data: every screen says
-whether it is showing the shipped snapshot or a server's answer.
+snapshot from this repository; `/exact/` is live, and `lane/choir-desk-live-health`
+(queued behind `paper-train-3`) adds the unauthenticated coarse public live
+paper-health read (`/api/desk/choir/public-telemetry`) plus the fail-closed
+stale-snapshot guard (`generatedAt` older than `STALE_AFTER_MS` displays
+`Unmeasured` / `stale (unmeasured)` and never `Broken` or `Healthy`).
+**Not built:** any Go RLM, any custodian-written `choir.texture_doc.v4` Choir
+Desk Texture, or any self-Texture. The app never claims the desk is live data
+unless a live read succeeded: every screen says whether it is showing live
+telemetry, a cached read, or the shipped snapshot.
+
+## Upgrade path: v0 snapshot (stale-snapshot guard) -> v2/v4 Exact Textures
+
+1. **v0 snapshot + stale-snapshot guard (current / `lane/choir-desk-live-health`):**
+   - `scripts/build-exact-web` refreshes the shipped public-tier snapshot (`choir-desk-snapshot.json`) offline.
+   - Signed-out views read only `/api/desk/choir/public-telemetry` (coarse health status and newest story age; zero owner diagnostics, commits, VM/computer IDs, alerts, or internal errors). Owner diagnostics remain strictly gated behind `/api/desk/choir/telemetry`.
+   - When live telemetry is unreachable or the snapshot's `generatedAt` is stale (`> STALE_AFTER_MS`), both Live and Overview fail closed to `Unmeasured` / `stale (unmeasured)` and never show `Broken` or `Healthy` from stale data.
+2. **v2 (`3.0.0`, live) -> `choir.texture_doc.v4` (lock `4.0.0`, next milestone):**
+   - Vocabulary lock `3.0.0` is taken by `BlockTransclusion` (`bebdbc0a6`; `internal/texturedoc/lock/3.0.0.json` is immutable). All v1, v2 (`2.0.0`/`2.1.0`), and `3.0.0` decoders stay live.
+   - Visualizations for Choir Desk (`chart`, `graph`, `scene`, and pure `StateAt`) are built as **`choir.texture_doc.v4`** (lock `4.0.0`, [texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md)), produced through Texture custody instead of snapshot, Markdown, or HTML scraping.
+   - Converting Choir Desk to custodian-accepted `v4` Textures is the primary acceptance evaluation proving Exact Textures work end to end (see [texture-typography-columns-and-rothko-transclusion-2026-12-23.md](texture-typography-columns-and-rothko-transclusion-2026-12-23.md), [choir-system-definition-2026-12-24.md](choir-system-definition-2026-12-24.md), and [K24](../definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md)).
 
 | Part | File |
 | --- | --- |
@@ -71,10 +88,10 @@ A direction, not built except W1. None of the names below exists in the code.
 
 | Step | What | State |
 | --- | --- | --- |
-| W1 | The page plays locally and builds for `/exact/`: `scripts/exact-web-local`, `scripts/build-exact-web`; a browser with no player asks for no radio work and offers no voice or sign-in control. | scripts built; `/exact/` is not deployed |
+| W1 | The page plays locally and builds for `/exact/`: `scripts/exact-web-local`, `scripts/build-exact-web`; a browser with no player asks for no radio work and offers no voice or sign-in control. | scripts built; `/exact/` is live; live public telemetry fix queued on `lane/choir-desk-live-health` |
 | W2 | Data as records: `choir.dataset` and `choir.public_dataset` are separate kinds with a physical fence between them (a public reader cannot reach a private dataset), read by four REPL verbs: `DataHead`, `DataOpen`, `DataSeries`, `DataDiff`. | not built |
-| W3 | Texture blocks `chart`, `graph` and `scene`, block version 3.0.0. | not built |
-| W4 | One pure `StateAt(resolvedScene, frame)` drives the interactive web view, an FFmpeg MP4 render and a 48 kHz live broadcast. | not built |
+| W3 | Texture blocks `chart`, `graph` and `scene` as **`choir.texture_doc.v4`** (lock `4.0.0`; `3.0.0` is already taken by `BlockTransclusion`, landed in `bebdbc0a6`). See [texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md). | specified (V4-0), not built |
+| W4 | One pure `StateAt(resolvedScene, frame)` drives the interactive web/Exact view, Autoradio narration cues, an FFmpeg MP4 render and a 48 kHz live broadcast (part of `choir.texture_doc.v4`). | specified (V4-0), not built |
 
 ## The route a desk RLM would serve
 
@@ -114,8 +131,9 @@ text, parsed from repository docs and shipped in app builds, is all public-tier.
    ([agent product doctrine](../agent-product-doctrine.md)); it should read
    campaign, health and calibration through records, not by parsing Markdown and
    an HTML page as the script does.
-3. **Versioning.** Which changes warrant a new `choir.texture_doc.v2`
-   briefing on the tape, and which only refresh the Live tab?
+3. **Versioning.** Which changes warrant a new `choir.texture_doc.v4`
+   briefing on the tape (preserving historical v2/`3.0.0` revisions), and which
+   only refresh the Live tab?
 4. **Authored content.** Station text is parsed from the control-room HTML.
    Pipeline, slices, deletions, bottlenecks, law names, stroke invariants and the
    product sequence are written in the script. An RLM must own these as records.

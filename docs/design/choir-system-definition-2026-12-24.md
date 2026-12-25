@@ -267,6 +267,13 @@ chat. Do not model Level 3 as or force it into a conversational UI.
   Choir Desk v0 is a shared Exact page over a shipped snapshot
   (`scripts/choir-desk-snapshot.py`), with a read-only doc preview and
   local Listen; there is no live route, no Go RLM, and no self-Texture yet.
+- **Owner ruling (2026-12-25):** Choir Desk visualizations (`chart`, `graph`,
+  `scene`, interactive stepping via pure `StateAt`) are specified as
+  **`choir.texture_doc.v4`** (lock `4.0.0`; `3.0.0` is taken by
+  `BlockTransclusion`, landed in `bebdbc0a6`). Converting Choir Desk to produce
+  actual custodian-accepted `v4` Textures is the primary evaluation proving
+  Exact Textures work end to end
+  ([texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md)).
 - Constraints to define: public vs private repositories (never publish private
   content or operational records), provenance/pinned revision, author
   identity, quote tests, and who may run a repo desk (custodian boundary).
@@ -356,6 +363,7 @@ Direction:
   - [autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md](autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md) — chat surface design (the full-screen sheet is superseded in part by the vertical chat log in §3).
   - [autocapital-compute-credits-and-source-matching-2026-12-20.md](autocapital-compute-credits-and-source-matching-2026-12-20.md) — compute credits (the producer + inference-provider credit split in §1).
   - [choir-desk-rlm-api-v0-2026-12-22.md](choir-desk-rlm-api-v0-2026-12-22.md) — Choir Desk v0 shapes/roadmap (general repo-desk pattern in §4.3).
+  - [texture-doc-v4-visualizations-2026-12-25.md](texture-doc-v4-visualizations-2026-12-25.md) — `choir.texture_doc.v4` (lock `4.0.0`) visualizations (`chart`, `graph`, `scene`), pure `StateAt`, and Choir Desk custodian conversion spec.
   - [one-write-verb-for-exact-textures-2026-12-23.md](one-write-verb-for-exact-textures-2026-12-23.md) — one Write verb for Exact Textures (typed payloads extend this).
   - [owner-rulings-2026-12-09.md](owner-rulings-2026-12-09.md) — R80–R82 the three levels.
   - [sdlc-pathway-2026-12-24.md](sdlc-pathway-2026-12-24.md) — staged process proposal (Paper throughput as top priority/evaluator not blocker, orchestrator ownership, docs workflow, landing cadence), not yet on `main`.
@@ -371,15 +379,17 @@ Direction:
   search and public ask route (keyword + vector), 24/7 stream research (no
   stream code), notebook as Texture document (special custodian), takes server
   routes (separate `choir.take` objects), Choir Desk v0 page + snapshot +
-  doc preview/listen, Rothko field visual surface and content-addressed fields
-  on landing/Exact Web (in review).
+  doc preview/listen, `BlockTransclusion` lock `3.0.0` (`bebdbc0a6`), Rothko
+  field visual surface and content-addressed fields on landing/Exact Web.
 - **Not built:** global 24/7 stream encoder/segment pool, per-user segment
   assembly/skip/queue, cloud-first prompt bar chat with vertical log and active
   context, server hybrid search with embeddings as a user-facing Level 1
   surface, notebooks/takes as general typed Exact Textures, response textures
-  and addressable authors, external author ingestion, notifications, Choir Desk
-  RLM live route/self-texture, repo desks, menu page-2 swipeable grid, account
-  linked inference subscriptions, growth/comms/sales automation.
+  and addressable authors, external author ingestion, notifications,
+  `choir.texture_doc.v4` (lock `4.0.0`) visualization blocks (`chart`, `graph`,
+  `scene`, `StateAt`), Choir Desk RLM custodian-written v4 Textures/self-texture,
+  repo desks, menu page-2 swipeable grid, account linked inference
+  subscriptions, growth/comms/sales automation.
 
 ## 8. Open decisions before SDLC steps
 
