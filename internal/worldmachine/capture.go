@@ -438,7 +438,9 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 			return g.entities, g.span, g.vec
 		}, x.sourcesByEntity)
 
-	entSeen := make(map[string]struct{})
+	entCap := len(query.Entities) + len(rawNeighbors)
+	entSeen := make(map[string]struct{}, entCap)
+	entIDs := make([]string, 0, entCap)
 	addEntity := func(id string) {
 		if id == "" {
 			return
@@ -446,9 +448,9 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 		if _, ok := entSeen[id]; ok {
 			return
 		}
-		if ent, exists := snap.entity(id); exists {
+		if _, exists := snap.entity(id); exists {
 			entSeen[id] = struct{}{}
-			region.Entities = append(region.Entities, ent)
+			entIDs = append(entIDs, id)
 		}
 	}
 	for _, id := range query.Entities {
@@ -475,9 +477,17 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 			break
 		}
 	}
-	sort.Slice(region.Entities, func(i, j int) bool {
-		return region.Entities[i].ID < region.Entities[j].ID
-	})
+	if len(entIDs) > 0 {
+		region.Entities = make([]Entity, 0, len(entIDs))
+		for _, id := range entIDs {
+			if ent, exists := snap.entity(id); exists {
+				region.Entities = append(region.Entities, ent)
+			}
+		}
+		sort.Slice(region.Entities, func(i, j int) bool {
+			return region.Entities[i].ID < region.Entities[j].ID
+		})
+	}
 	return region
 }
 

@@ -1654,6 +1654,29 @@ func hasActiveParentGroundForecast(snap *Snapshot) bool {
 	if snap == nil {
 		return false
 	}
+	if d := snap.derivedFor(); d != nil {
+		return len(d.getGround(snap).active) > 0
+	}
+	for id, ev := range snap.Events {
+		if isActiveParentGroundForecast(snap, id, ev) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasActiveParentGroundForecastFast avoids building a cold ground index while
+// holding SnapshotCache.mu: it reuses ground when already built, otherwise
+// falls back to an early-exit scan.
+func hasActiveParentGroundForecastFast(snap *Snapshot) bool {
+	if snap == nil {
+		return false
+	}
+	if d := snap.derivedFor(); d != nil {
+		if g, ok := d.tryGround(); ok {
+			return len(g.active) > 0
+		}
+	}
 	for id, ev := range snap.Events {
 		if isActiveParentGroundForecast(snap, id, ev) {
 			return true
@@ -1672,7 +1695,7 @@ func (s *Store) HasActiveParentGroundForecast(ctx context.Context) (bool, error)
 		return false, err
 	}
 	var active bool
-	if s.cache.view(s.scope, func(snap *Snapshot) { active = hasActiveParentGroundForecast(snap) }) {
+	if s.cache.view(s.scope, func(snap *Snapshot) { active = hasActiveParentGroundForecastFast(snap) }) {
 		return active, nil
 	}
 	snap, release, err := s.AcquireSharedSnapshot(ctx)
@@ -1711,18 +1734,15 @@ func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 	}
 
 	// 1. Collect active (unsettled, unsuperseded, non-private) parent ground forecasts
-	//    and index them by joined entity for O(1) lookup.
-	activeForecasts := make(map[string]Event)
-	forecastsByEntity := make(map[string][]string)
-	for id, ev := range snap.Events {
-		if !isActiveParentGroundForecast(snap, id, ev) {
-			continue
-		}
-		activeForecasts[id] = ev
-		for _, ent := range ev.Envelope.JoinedEntities {
-			forecastsByEntity[ent] = append(forecastsByEntity[ent], id)
-		}
+	//    and their entity index (reused from snapshotDerived when cached).
+	var ground groundForecastIndex
+	if d := snap.derivedFor(); d != nil {
+		ground = d.getGround(snap)
+	} else {
+		ground = computeGroundForecasts(snap)
 	}
+	activeForecasts := ground.active
+	forecastsByEntity := ground.byEntity
 	if len(activeForecasts) == 0 {
 		return nil
 	}
@@ -1734,14 +1754,14 @@ func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 		relation    CollisionRelation
 		uncertainty float64
 	}
-	pairBest := make(map[string]candidate)
-	pairKey := func(fcID, srcID string) string { return fcID + "|" + srcID }
+	type surprisePairKey struct {
+		forecastID string
+		sourceID   string
+	}
+	pairBest := make(map[surprisePairKey]candidate)
 
-	// 2. Scan recorded collision events targeting active parent forecasts.
-	for id, ev := range snap.Events {
-		if ev.Payload == nil || ev.Payload.Collision == nil || IsOwnerPrivateEvent(ev) {
-			continue
-		}
+	// 2. Scan recorded non-private collision events targeting active parent forecasts.
+	for _, ev := range ground.collisions {
 		col := ev.Payload.Collision
 		fc, ok := activeForecasts[col.TargetEventID]
 		if !ok {
@@ -1758,11 +1778,11 @@ func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 		if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
 			continue
 		}
-		k := pairKey(col.TargetEventID, col.CaptureSourceID)
+		k := surprisePairKey{forecastID: col.TargetEventID, sourceID: col.CaptureSourceID}
 		cand := candidate{
 			forecastID:  col.TargetEventID,
 			sourceID:    col.CaptureSourceID,
-			collisionID: id,
+			collisionID: ev.Envelope.ID,
 			relation:    col.Relation,
 			uncertainty: col.Uncertainty,
 		}
@@ -1792,7 +1812,7 @@ func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 				if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
 					continue
 				}
-				k := pairKey(fcID, srcID)
+				k := surprisePairKey{forecastID: fcID, sourceID: srcID}
 				if _, exists := pairBest[k]; exists {
 					continue
 				}

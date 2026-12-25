@@ -288,10 +288,28 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 			ev.Envelope.GraceBuffer = 0
 			ev.Payload.Claim.GraceBuffer = 0
 		}
-		if err := wm.Call(ctx, ev); err != nil && !errors.Is(err, ErrAlreadyExists) {
+		out = append(out, ev)
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	if len(out) == 1 {
+		if err := wm.Call(ctx, out[0]); err != nil && !errors.Is(err, ErrAlreadyExists) {
 			return nil, err
 		}
-		out = append(out, ev)
+		return out, nil
+	}
+	if err := wm.callBatch(ctx, out); err != nil {
+		if !errors.Is(err, ErrAlreadyExists) && !errors.Is(err, ErrConflict) {
+			return nil, err
+		}
+		// Preserve exact per-item Call semantics when an item already exists
+		// with different content or raced against another writer.
+		for _, ev := range out {
+			if itemErr := wm.Call(ctx, ev); itemErr != nil && !errors.Is(itemErr, ErrAlreadyExists) {
+				return nil, itemErr
+			}
+		}
 	}
 	return out, nil
 }
@@ -1016,15 +1034,15 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 // RelatedStorySummary describes one overlapping or late-citing Choir story
 // surfaced into a Texture frame (R62/R64/R84).
 type RelatedStorySummary struct {
-	DocID            string   `json:"doc_id"`
-	EventID          string   `json:"event_id"`
-	AuthorDeskID     string   `json:"author_desk_id"`
-	Relation         string   `json:"relation"` // "overlap" or "cited_by"
-	SharedEntities   []string `json:"shared_entities,omitempty"`
-	CitationKind     string   `json:"citation_kind,omitempty"`
-	Summary          string   `json:"summary,omitempty"`
-	ProvenanceLabels []string `json:"provenance_labels,omitempty"`
-	RankScore        float64  `json:"rank_score"`
+	DocID            string    `json:"doc_id"`
+	EventID          string    `json:"event_id"`
+	AuthorDeskID     string    `json:"author_desk_id"`
+	Relation         string    `json:"relation"` // "overlap" or "cited_by"
+	SharedEntities   []string  `json:"shared_entities,omitempty"`
+	CitationKind     string    `json:"citation_kind,omitempty"`
+	Summary          string    `json:"summary,omitempty"`
+	ProvenanceLabels []string  `json:"provenance_labels,omitempty"`
+	RankScore        float64   `json:"rank_score"`
 	CreatedAt        time.Time `json:"created_at"`
 }
 

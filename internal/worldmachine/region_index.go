@@ -30,6 +30,9 @@ type regionIndex struct {
 	byEntity, byTag map[string][]string
 	posted          bool
 	sources         sourceIndex
+	baseSources     sourceIndex
+	extraSources    sourceIndex
+	layered         bool
 	sourcesBuilt    bool
 	// fullScan offers every event to every query instead of using postings:
 	// for a single query it is the cheaper way to the same answer.
@@ -149,10 +152,67 @@ func (x *regionIndex) candidates(entities, tags []string, hasVector bool, visit 
 	}
 }
 
-func (x *regionIndex) sourcesByEntity() sourceIndex {
+func (x *regionIndex) sourcesByEntity() witnessLookup {
 	if !x.sourcesBuilt {
+		if st, ok := x.snap.(*stagingSnapshot); ok {
+			if d := st.base.derivedFor(); d != nil {
+				x.baseSources = d.getSources(st.base)
+				x.extraSources = nil
+				replaced := false
+				for srcID := range st.added.Sources {
+					if _, existed := st.base.source(srcID); existed {
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					for srcID := range st.added.Backings {
+						if _, existed := st.base.backing(srcID); existed {
+							replaced = true
+							break
+						}
+					}
+				}
+				if !replaced && len(st.added.Backings) > 0 {
+					x.extraSources = make(sourceIndex)
+					for srcID, b := range st.added.Backings {
+						src, ok := st.source(srcID)
+						if !ok {
+							continue
+						}
+						item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID}
+						for _, ent := range src.Mentions {
+							list := x.extraSources[ent]
+							if list == nil {
+								list = &entitySources{}
+								x.extraSources[ent] = list
+							}
+							list.items = append(list.items, item)
+						}
+					}
+				}
+				if !replaced {
+					x.layered = true
+					x.sourcesBuilt = true
+					return layeredSourceIndex{base: x.baseSources, extra: x.extraSources}
+				}
+			}
+		}
+		if s, ok := x.snap.(*Snapshot); ok {
+			if d := s.derivedFor(); d != nil {
+				x.baseSources = d.getSources(s)
+				x.extraSources = nil
+				x.layered = true
+				x.sourcesBuilt = true
+				return layeredSourceIndex{base: x.baseSources, extra: nil}
+			}
+		}
 		x.sources = buildSourcesByEntity(x.snap)
+		x.layered = false
 		x.sourcesBuilt = true
+	}
+	if x.layered {
+		return layeredSourceIndex{base: x.baseSources, extra: x.extraSources}
 	}
 	return x.sources
 }
@@ -162,15 +222,19 @@ func (x *regionIndex) attach(src Source, eventID string) {
 	if !x.sourcesBuilt {
 		return
 	}
-	if x.sources == nil {
-		x.sources = make(sourceIndex)
+	target := &x.sources
+	if x.layered {
+		target = &x.extraSources
+	}
+	if *target == nil {
+		*target = make(sourceIndex)
 	}
 	item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: eventID}
 	for _, ent := range src.Mentions {
-		list := x.sources[ent]
+		list := (*target)[ent]
 		if list == nil {
 			list = &entitySources{}
-			x.sources[ent] = list
+			(*target)[ent] = list
 		}
 		list.items = append(list.items, item)
 		list.ordered = false
@@ -206,7 +270,7 @@ func (x *regionIndex) putSource(src Source) {
 	}
 	if existed {
 		// A replaced source would leave its old items in the source index.
-		x.sources, x.sourcesBuilt = nil, false
+		x.sources, x.baseSources, x.extraSources, x.layered, x.sourcesBuilt = nil, nil, nil, false, false
 	} else {
 		x.attach(src, b.EventID)
 	}

@@ -363,6 +363,10 @@ type Snapshot struct {
 	// for each Backing inside the Snapshot read so Split and Merge condition
 	// on the exact snapshot state they decided on (no stale re-read TOCTOU).
 	backingHashes map[string]string
+
+	// derived holds lazily computed, immutable derived views for snapshots
+	// managed by SnapshotCache. Nil on ad-hoc snapshots and mutable clones.
+	derived *snapshotDerived
 }
 
 // EffectiveHorizon returns the forecast's horizon from Envelope or Payload.Claim.

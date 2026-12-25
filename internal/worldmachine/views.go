@@ -251,16 +251,62 @@ type entitySources struct {
 }
 
 // sourceIndex maps an entity ID to its attached sources. It belongs to one
-// goroutine, because a check may order a list in place.
+// goroutine (or is pre-sorted inside snapshotDerived for shared read-only use).
 type sourceIndex map[string]*entitySources
 
+// witnessLookup finds the earliest attached source witnessing a forecast for an entity.
+type witnessLookup interface {
+	firstWitness(fc Event, ent string) (attachedSource, bool)
+}
+
+// layeredSourceIndex combines an immutable cached base sourceIndex with a
+// per-goroutine extra sourceIndex holding staged additions.
+type layeredSourceIndex struct {
+	base  sourceIndex
+	extra sourceIndex
+}
+
+func (l layeredSourceIndex) firstWitness(fc Event, ent string) (attachedSource, bool) {
+	b, okB := l.base.firstWitness(fc, ent)
+	e, okE := l.extra.firstWitness(fc, ent)
+	switch {
+	case okB && okE:
+		if compareAttachedSources(e, b) < 0 {
+			return e, true
+		}
+		return b, true
+	case okB:
+		return b, true
+	case okE:
+		return e, true
+	default:
+		return attachedSource{}, false
+	}
+}
+
 func buildSourcesByEntity(snap snapReader) sourceIndex {
-	return buildSourcesByEntityFor(snap, nil)
+	if s, ok := snap.(*Snapshot); ok {
+		if d := s.derivedFor(); d != nil {
+			return d.getSources(s)
+		}
+	}
+	return computeSourcesByEntityFor(snap, nil)
 }
 
 // buildSourcesByEntityFor is buildSourcesByEntity restricted to the entities in
 // only (nil for all): a forecast check reads just its joined entities.
 func buildSourcesByEntityFor(snap snapReader, only map[string]bool) sourceIndex {
+	if only == nil {
+		if s, ok := snap.(*Snapshot); ok {
+			if d := s.derivedFor(); d != nil {
+				return d.getSources(s)
+			}
+		}
+	}
+	return computeSourcesByEntityFor(snap, only)
+}
+
+func computeSourcesByEntityFor(snap snapReader, only map[string]bool) sourceIndex {
 	if snap == nil || snap.backingCount() == 0 {
 		return nil
 	}
@@ -325,7 +371,7 @@ func (idx sourceIndex) firstWitness(fc Event, ent string) (attachedSource, bool)
 	return first, true
 }
 
-func checkForecastIndexed(snap snapReader, fc Event, sources sourceIndex) ForecastCheck {
+func checkForecastIndexed(snap snapReader, fc Event, sources witnessLookup) ForecastCheck {
 	forecastID := fc.Envelope.ID
 	chk := ForecastCheck{ForecastID: forecastID}
 	if supBy := supersederOf(snap, forecastID); supBy != "" {
@@ -600,6 +646,17 @@ func sourceGeometry(snap snapReader, eventID string, backingsByEvent map[string]
 		vecCount int
 		first    []float64
 	)
+	if len(ids) > 1 {
+		totalMentions := 0
+		for _, id := range ids {
+			if src, ok := snap.source(id); ok {
+				totalMentions += len(src.Mentions)
+			}
+		}
+		if totalMentions > 0 {
+			g.mentions = make([]string, 0, totalMentions)
+		}
+	}
 	for _, id := range ids {
 		src, ok := snap.source(id)
 		if !ok {
@@ -836,7 +893,7 @@ func neighborhoodFiltered(snap *Snapshot, query NeighborhoodQuery, filter func(E
 		func(_ string, ev Event) ([]string, TimeSpan, []float64) {
 			return effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
 		},
-		func() sourceIndex { return buildSourcesByEntity(snap) })
+		func() witnessLookup { return buildSourcesByEntity(snap) })
 }
 
 // neighborhoodCandidates calls visit at most once per event, and at least for
@@ -852,7 +909,7 @@ func rankNeighborhood(
 	filter func(Event) bool,
 	candidates neighborhoodCandidates,
 	geometry func(key string, ev Event) ([]string, TimeSpan, []float64),
-	sources func() sourceIndex,
+	sources func() witnessLookup,
 ) []NeighborhoodItem {
 	qEnts := normalizeIDs(query.Entities)
 	qTags := normalizeIDs(query.TopicTags)
@@ -915,7 +972,7 @@ func rankNeighborhood(
 		return nil
 	}
 	out := make([]NeighborhoodItem, len(hits))
-	var sourcesByEntity sourceIndex
+	var sourcesByEntity witnessLookup
 	builtSources := false
 	for i, h := range hits {
 		ev, _ := snap.event(h.key)

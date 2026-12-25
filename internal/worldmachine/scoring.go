@@ -35,6 +35,16 @@ type scoreDedupeKey struct {
 // payload can impersonate a third-party scorer (Law L8 / B3), and duplicate
 // score spam by one scorer on one forecast cannot inflate N (N2).
 func latestValidatedScores(snap *Snapshot) []Event {
+	if d := snap.derivedFor(); d != nil {
+		return d.getScores(snap)
+	}
+	return computeLatestValidatedScores(snap)
+}
+
+func computeLatestValidatedScores(snap *Snapshot) []Event {
+	if snap == nil {
+		return nil
+	}
 	latest := make(map[scoreDedupeKey]Event)
 	for _, ev := range snap.Events {
 		if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Score == nil {
@@ -297,9 +307,11 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		obs = append(obs, weightedObs{val: sc.Value, w: w})
 	}
 
-	evIDs := make([]string, 0, len(snap.Events))
-	for id := range snap.Events {
-		evIDs = append(evIDs, id)
+	var evIDs []string
+	for id, ev := range snap.Events {
+		if ev.Envelope.Stroke == StrokeForecast && ev.Envelope.AuthorEntityID == targetEntityID {
+			evIDs = append(evIDs, id)
+		}
 	}
 	sort.Strings(evIDs)
 

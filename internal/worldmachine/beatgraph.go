@@ -1096,6 +1096,7 @@ func BeatValueCheck(snap *Snapshot, forecastID string, now time.Time) (BeatValue
 func beatValueWindowSnapshot(snap *Snapshot, fc Event, now time.Time) (*Snapshot, time.Time) {
 	start, horizon := fc.Envelope.CreatedAt, fc.EffectiveHorizon()
 	out := *snap
+	out.derived = nil
 	out.Events = make(map[string]Event, len(snap.Events))
 	for id, ev := range snap.Events {
 		if IsProminenceEvent(ev) {

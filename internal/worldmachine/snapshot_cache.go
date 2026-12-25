@@ -137,22 +137,32 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		return
 	}
 	// Decode everything first: a snapshot is never left half applied.
-	applies := make([]func(*Snapshot), 0, len(objs))
+	ops := make([]snapshotOp, 0, len(objs))
 	var touched snapshotMaps
+	var inv derivedInv
 	for _, obj := range objs {
 		if obj.OwnerID != scope.OwnerID || obj.ComputerID != scope.ComputerID || !isSnapshotKind(obj.ObjectKind) {
 			continue
 		}
-		apply, maps, err := decodeSnapshotObject(obj)
+		op, err := decodeSnapshotOp(obj)
 		if obj.Tombstone || err != nil {
 			c.Invalidate(scope)
 			return
 		}
-		applies = append(applies, apply)
-		touched |= maps
+		ops = append(ops, op)
+		touched |= op.maps
+		if op.newEvent != nil {
+			inv |= eventDerivedInv(*op.newEvent)
+		}
 	}
-	if len(applies) == 0 {
+	if len(ops) == 0 {
 		return
+	}
+	if touched&(mapSources|mapBackings) != 0 {
+		inv |= invSources
+	}
+	if touched&(mapSettlements|mapSupersessions) != 0 {
+		inv |= invGround
 	}
 
 	c.mu.Lock()
@@ -169,16 +179,26 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			c.invalidateLocked(scope)
 			return
 		}
-		e.copyHeld(touched)
-		for _, apply := range applies {
-			apply(e.snap)
+		for _, op := range ops {
+			if op.newEvent != nil {
+				if prev, existed := e.snap.Events[op.eventID]; existed {
+					inv |= eventDerivedInv(prev)
+				}
+			}
 		}
+		e.copyHeld(touched)
+		for _, op := range ops {
+			op.apply(e.snap)
+		}
+		e.snap.derived = e.snap.derived.refreshFor(e.snap, inv)
 	default:
-		if len(e.pending)+len(applies) > maxPendingWrites {
+		if len(e.pending)+len(ops) > maxPendingWrites {
 			c.invalidateLocked(scope)
 			return
 		}
-		e.pending = append(e.pending, applies...)
+		for _, op := range ops {
+			e.pending = append(e.pending, op.apply)
+		}
 	}
 }
 
@@ -405,6 +425,7 @@ func (c *SnapshotCache) runLoad(ctx context.Context, scope Scope, e *snapshotCac
 			for _, apply := range e.pending {
 				apply(snap)
 			}
+			snap.derived = newSnapshotDerived(snap)
 		}
 		e.pending = nil
 		if !current {
@@ -446,6 +467,7 @@ func (s *Snapshot) clone() *Snapshot {
 		return nil
 	}
 	out := *s
+	out.derived = nil
 	out.copyMaps(allSnapshotMaps)
 	return &out
 }

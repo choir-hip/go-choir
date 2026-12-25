@@ -228,6 +228,7 @@ func (s *Store) AcquirePromotionSnapshot(ctx context.Context) (*Snapshot, func()
 		return snap, release, err
 	}
 	view := *snap
+	view.derived = nil
 	view.copyMaps(mapEntities)
 	return &view, release, nil
 }
@@ -284,63 +285,87 @@ func isSnapshotKind(kind objectgraph.ObjectKind) bool {
 	return slices.Contains(allWorldMachineKinds, kind)
 }
 
+// snapshotOp is one decoded live world-machine object update for SnapshotCache.
+type snapshotOp struct {
+	apply    func(*Snapshot)
+	maps     snapshotMaps
+	eventID  string
+	newEvent *Event
+}
+
 // decodeSnapshotObject decodes one live world-machine object into the change
 // it makes to a Snapshot. loadSnapshot and SnapshotCache.ApplyObjects share
 // it, so a written-through snapshot matches a fresh load.
 func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), snapshotMaps, error) {
+	op, err := decodeSnapshotOp(obj)
+	return op.apply, op.maps, err
+}
+
+func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 	switch obj.ObjectKind {
 	case KindEntity:
 		var e Entity
 		if err := json.Unmarshal(obj.Body, &e); err != nil {
-			return nil, 0, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Entities[e.ID] = e }, mapEntities, nil
+		return snapshotOp{apply: func(snap *Snapshot) { snap.Entities[e.ID] = e }, maps: mapEntities}, nil
 	case KindSource:
 		var src Source
 		if err := json.Unmarshal(obj.Body, &src); err != nil {
-			return nil, 0, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Sources[src.ID] = src }, mapSources, nil
+		return snapshotOp{apply: func(snap *Snapshot) { snap.Sources[src.ID] = src }, maps: mapSources}, nil
 	case KindEvent:
 		var ev Event
 		if err := json.Unmarshal(obj.Body, &ev); err != nil {
-			return nil, 0, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev }, mapEvents, nil
+		return snapshotOp{
+			apply:    func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev },
+			maps:     mapEvents,
+			eventID:  ev.Envelope.ID,
+			newEvent: &ev,
+		}, nil
 	case KindBacking:
 		var b Backing
 		if err := json.Unmarshal(obj.Body, &b); err != nil {
-			return nil, 0, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
 		}
 		hash := obj.ContentHash
-		return func(snap *Snapshot) {
-			snap.Backings[b.SourceID] = b
-			snap.backingHashes[b.SourceID] = hash
-		}, mapBackings, nil
+		return snapshotOp{
+			apply: func(snap *Snapshot) {
+				snap.Backings[b.SourceID] = b
+				snap.backingHashes[b.SourceID] = hash
+			},
+			maps: mapBackings,
+		}, nil
 	case KindCitation:
 		var c Citation
 		if err := json.Unmarshal(obj.Body, &c); err != nil {
-			return nil, 0, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
 		}
 		touched := mapCitations
 		if c.Kind == CiteSupersedes {
 			touched = mapSupersessions
 		}
-		return func(snap *Snapshot) {
-			if c.Kind == CiteSupersedes {
-				snap.Supersessions[c.ToEventID] = c.FromEventID
-			} else {
-				snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
-			}
-		}, touched, nil
+		return snapshotOp{
+			apply: func(snap *Snapshot) {
+				if c.Kind == CiteSupersedes {
+					snap.Supersessions[c.ToEventID] = c.FromEventID
+				} else {
+					snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
+				}
+			},
+			maps: touched,
+		}, nil
 	case KindSettlement:
 		var st HorizonSettlement
 		if err := json.Unmarshal(obj.Body, &st); err != nil {
-			return nil, 0, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
+			return snapshotOp{}, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
 		}
-		return func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, mapSettlements, nil
+		return snapshotOp{apply: func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, maps: mapSettlements}, nil
 	}
-	return nil, 0, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
+	return snapshotOp{}, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
 }
 
 // GetEntity reads one entity by id without loading the scope. ok is false when
@@ -1046,19 +1071,16 @@ func (s *Store) Merge(ctx context.Context, fromEventID, intoEventID, actor strin
 // R92 supersession chain atomically across Store handles using a single-slot
 // supersession citation keyed by supersessionSlotKey(supID) and an unsettled
 // condition on KindSettlement(supID).
-func (s *Store) Call(ctx context.Context, ev Event) error {
-	if err := s.checkReady(); err != nil {
-		return err
-	}
+func validateCallEvent(ev Event) (Event, error) {
 	if ev.Envelope.BackingKind != BackingClaim {
-		return fmt.Errorf("%w: Call requires backing_kind=%s", ErrInvalidInput, BackingClaim)
+		return Event{}, fmt.Errorf("%w: Call requires backing_kind=%s", ErrInvalidInput, BackingClaim)
 	}
 	if ev.Envelope.Stroke != StrokeForecast && ev.Envelope.Stroke != StrokeOutcome {
-		return fmt.Errorf("%w: Call requires stroke=%s or %s", ErrInvalidInput, StrokeForecast, StrokeOutcome)
+		return Event{}, fmt.Errorf("%w: Call requires stroke=%s or %s", ErrInvalidInput, StrokeForecast, StrokeOutcome)
 	}
 	if ev.Payload != nil {
 		if ev.Payload.Lesson != nil || ev.Payload.Score != nil || ev.Payload.Collision != nil {
-			return fmt.Errorf("%w: Call payload may only carry claim", ErrInvalidInput)
+			return Event{}, fmt.Errorf("%w: Call payload may only carry claim", ErrInvalidInput)
 		}
 		if ev.Payload.Claim != nil {
 			claimCopy := *ev.Payload.Claim
@@ -1066,27 +1088,39 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 		}
 	}
 	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" && ev.Envelope.Stroke != StrokeForecast {
-		return fmt.Errorf("%w: only a forecast event may set supersedes_event_id", ErrInvalidInput)
+		return Event{}, fmt.Errorf("%w: only a forecast event may set supersedes_event_id", ErrInvalidInput)
 	}
 	if ev.Envelope.Stroke == StrokeForecast {
 		if len(normalizeIDs(ev.Envelope.JoinedEntities)) == 0 {
-			return fmt.Errorf("%w: forecast must join at least one entity", ErrInvalidInput)
+			return Event{}, fmt.Errorf("%w: forecast must join at least one entity", ErrInvalidInput)
 		}
 		if ev.EffectiveHorizon().IsZero() {
-			return fmt.Errorf("%w: forecast requires a non-zero horizon", ErrInvalidInput)
+			return Event{}, fmt.Errorf("%w: forecast requires a non-zero horizon", ErrInvalidInput)
 		}
 		if !ev.Envelope.Sealed {
 			if ev.Payload == nil || ev.Payload.Claim == nil {
-				return fmt.Errorf("%w: unsealed forecast requires payload.claim", ErrInvalidInput)
+				return Event{}, fmt.Errorf("%w: unsealed forecast requires payload.claim", ErrInvalidInput)
 			}
 			if !validProb(ev.Payload.Claim.Probability) {
-				return fmt.Errorf("%w: forecast probability out of [0,1]", ErrInvalidInput)
+				return Event{}, fmt.Errorf("%w: forecast probability out of [0,1]", ErrInvalidInput)
 			}
 		}
 	} else if !ev.Envelope.Sealed && ev.Payload != nil && ev.Payload.Claim != nil {
 		if !validProb(ev.Payload.Claim.Probability) {
-			return fmt.Errorf("%w: claim probability out of [0,1]", ErrInvalidInput)
+			return Event{}, fmt.Errorf("%w: claim probability out of [0,1]", ErrInvalidInput)
 		}
+	}
+	return ev, nil
+}
+
+func (s *Store) Call(ctx context.Context, ev Event) error {
+	if err := s.checkReady(); err != nil {
+		return err
+	}
+	var err error
+	ev, err = validateCallEvent(ev)
+	if err != nil {
+		return err
 	}
 
 	ev, obj, edges, err := s.prepareEvent(ev)
@@ -1125,51 +1159,159 @@ func (s *Store) Call(ctx context.Context, ev Event) error {
 		}
 		release = held
 		defer held()
-		target, ok := snap.Events[supID]
-		if !ok {
-			return fmt.Errorf("%w: superseded forecast %s", ErrNotFound, supID)
-		}
-		if target.Envelope.Stroke != StrokeForecast {
-			return fmt.Errorf("%w: superseded event %s is not a forecast", ErrInvalidInput, supID)
-		}
-		if target.Envelope.AuthorEntityID != ev.Envelope.AuthorEntityID {
-			return fmt.Errorf("%w: supersession requires same author (%s != %s)", ErrInvalidInput, ev.Envelope.AuthorEntityID, target.Envelope.AuthorEntityID)
-		}
-		if ev.Envelope.CreatedAt.Before(target.Envelope.CreatedAt) {
-			return fmt.Errorf("%w: superseding forecast %s precedes target %s", ErrInvalidInput, ev.Envelope.ID, supID)
-		}
-		if _, settled := snap.Settlements[supID]; settled {
-			return fmt.Errorf("%w: cannot supersede settled forecast %s", ErrInvalidInput, supID)
-		}
-		for _, other := range snap.Events {
-			if other.Envelope.SupersedesEventID == supID {
-				return fmt.Errorf("%w: forecast %s is already superseded by %s", ErrConflict, supID, other.Envelope.ID)
-			}
-		}
-
-		citeObj, citeEdge, err := s.buildCitationWithKey(Citation{
-			FromEventID:    ev.Envelope.ID,
-			ToEventID:      supID,
-			Kind:           CiteSupersedes,
-			CreatedAt:      ev.Envelope.CreatedAt,
-			AuthorEntityID: ev.Envelope.AuthorEntityID,
-		}, supersessionSlotKey(supID))
+		conds, extraObj, extraEdge, err := s.buildSupersessionWrite(snap, ev, supID)
 		if err != nil {
 			return err
 		}
-		settleCID, err := s.canonicalID(KindSettlement, supID)
-		if err != nil {
-			return err
-		}
-		conditions = append(conditions,
-			objectgraph.ObjectCondition{CanonicalID: citeObj.CanonicalID, Exists: false},
-			objectgraph.ObjectCondition{CanonicalID: settleCID, Exists: false},
-		)
-		batch.Objects = append(batch.Objects, citeObj)
-		batch.Edges = append(batch.Edges, citeEdge)
+		conditions = append(conditions, conds...)
+		batch.Objects = append(batch.Objects, extraObj)
+		batch.Edges = append(batch.Edges, extraEdge)
 	}
 
 	release()
+	return s.commitConditional(ctx, conditions, batch)
+}
+
+func (s *Store) buildSupersessionWrite(snap *Snapshot, ev Event, supID string) ([]objectgraph.ObjectCondition, objectgraph.Object, objectgraph.Edge, error) {
+	if supID == ev.Envelope.ID {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: forecast cannot supersede itself", ErrInvalidInput)
+	}
+	target, ok := snap.Events[supID]
+	if !ok {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: superseded forecast %s", ErrNotFound, supID)
+	}
+	if target.Envelope.Stroke != StrokeForecast {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: superseded event %s is not a forecast", ErrInvalidInput, supID)
+	}
+	if target.Envelope.AuthorEntityID != ev.Envelope.AuthorEntityID {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: supersession requires same author (%s != %s)", ErrInvalidInput, ev.Envelope.AuthorEntityID, target.Envelope.AuthorEntityID)
+	}
+	if ev.Envelope.CreatedAt.Before(target.Envelope.CreatedAt) {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: superseding forecast %s precedes target %s", ErrInvalidInput, ev.Envelope.ID, supID)
+	}
+	if _, settled := snap.Settlements[supID]; settled {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: cannot supersede settled forecast %s", ErrInvalidInput, supID)
+	}
+	for _, other := range snap.Events {
+		if other.Envelope.SupersedesEventID == supID {
+			return nil, objectgraph.Object{}, objectgraph.Edge{}, fmt.Errorf("%w: forecast %s is already superseded by %s", ErrConflict, supID, other.Envelope.ID)
+		}
+	}
+	citeObj, citeEdge, err := s.buildCitationWithKey(Citation{
+		FromEventID:    ev.Envelope.ID,
+		ToEventID:      supID,
+		Kind:           CiteSupersedes,
+		CreatedAt:      ev.Envelope.CreatedAt,
+		AuthorEntityID: ev.Envelope.AuthorEntityID,
+	}, supersessionSlotKey(supID))
+	if err != nil {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, err
+	}
+	settleCID, err := s.canonicalID(KindSettlement, supID)
+	if err != nil {
+		return nil, objectgraph.Object{}, objectgraph.Edge{}, err
+	}
+	conds := []objectgraph.ObjectCondition{
+		{CanonicalID: citeObj.CanonicalID, Exists: false},
+		{CanonicalID: settleCID, Exists: false},
+	}
+	return conds, citeObj, citeEdge, nil
+}
+
+// callBatch validates and commits multiple claim-backed events in one
+// conditional batch (and at most one shared snapshot acquisition when any
+// event supersedes another). On duplicate event IDs within the batch, existing
+// differing objects, or conditional conflicts, it returns ErrAlreadyExists or
+// ErrConflict so the caller can fall back to per-item Call semantics.
+func (s *Store) callBatch(ctx context.Context, events []Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	if len(events) == 1 {
+		return s.Call(ctx, events[0])
+	}
+	if err := s.checkReady(); err != nil {
+		return err
+	}
+	type prepared struct {
+		ev    Event
+		obj   objectgraph.Object
+		edges []objectgraph.Edge
+	}
+	items := make([]prepared, 0, len(events))
+	seenCID := make(map[string]int, len(events))
+	needSnap := false
+	for _, raw := range events {
+		ev, err := validateCallEvent(raw)
+		if err != nil {
+			return err
+		}
+		ev, obj, edges, err := s.prepareEvent(ev)
+		if err != nil {
+			return err
+		}
+		if prevIdx, dup := seenCID[obj.CanonicalID]; dup {
+			if bytes.Equal(items[prevIdx].obj.Body, obj.Body) {
+				continue
+			}
+			return fmt.Errorf("%w: event %s", ErrAlreadyExists, ev.Envelope.ID)
+		}
+		seenCID[obj.CanonicalID] = len(items)
+		if ev.Envelope.SupersedesEventID != "" {
+			needSnap = true
+		}
+		items = append(items, prepared{ev: ev, obj: obj, edges: edges})
+	}
+	if len(items) == 0 {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var (
+		conditions []objectgraph.ObjectCondition
+		batch      objectgraph.Batch
+		snap       *Snapshot
+		release    = noRelease
+	)
+	if needSnap {
+		var err error
+		snap, release, err = s.AcquireSharedSnapshot(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	seenSup := make(map[string]string)
+	for _, it := range items {
+		if existing, err := s.backend.LoadObject(ctx, it.obj.CanonicalID); err == nil && !existing.Tombstone {
+			if bytes.Equal(existing.Body, it.obj.Body) {
+				continue
+			}
+			return fmt.Errorf("%w: event %s", ErrAlreadyExists, it.ev.Envelope.ID)
+		}
+		conditions = append(conditions, objectgraph.ObjectCondition{CanonicalID: it.obj.CanonicalID, Exists: false})
+		batch.Objects = append(batch.Objects, it.obj)
+		batch.Edges = append(batch.Edges, it.edges...)
+		if supID := it.ev.Envelope.SupersedesEventID; supID != "" {
+			if by, dup := seenSup[supID]; dup {
+				return fmt.Errorf("%w: forecast %s is already superseded by %s", ErrConflict, supID, by)
+			}
+			conds, citeObj, citeEdge, err := s.buildSupersessionWrite(snap, it.ev, supID)
+			if err != nil {
+				return err
+			}
+			seenSup[supID] = it.ev.Envelope.ID
+			conditions = append(conditions, conds...)
+			batch.Objects = append(batch.Objects, citeObj)
+			batch.Edges = append(batch.Edges, citeEdge)
+		}
+	}
+	release()
+	if len(batch.Objects) == 0 {
+		return nil
+	}
 	return s.commitConditional(ctx, conditions, batch)
 }
 
