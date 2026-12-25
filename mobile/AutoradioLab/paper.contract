@@ -18,6 +18,9 @@ use Ground from "./ground.contract"
 
 // The front page's columns for a pane this wide.
 fn paperCols(w: number): number = w >= 1080 ? 3 : (w >= 700 ? 2 : 1)
+// O(1) seed for a band card: changes whenever the band id, lead headline or story count changes, without iterating b.items inside a prop thunk.
+fn bandSeed(b: PaperBand): string =
+  match b.items.at(0) { case some(s) => `${b.id}|${s.title}|${b.items.length}`, case none => b.id }
 
 // The two actions of a story, one form everywhere (a card, a brief, a follow-up): an icon and one short word each on one line, Play in the accent and
 // Queue muted (one accent use per row). The full words are the aria labels.
@@ -168,7 +171,7 @@ component Band
   view
     column width="100%" gap=24
       if b.module == "lead"
-        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+        ContentCard(seed=bandSeed(b), testId=`paper-band-${b.id}`, fill=false)
           column width="100%" box-sizing="border-box"
             column padding=20 gap=10 width="100%" box-sizing="border-box"
               for s in b.items key=s.route
@@ -202,19 +205,19 @@ component Band
               column padding=20 gap=8 width="100%" box-sizing="border-box"
                 Story(s=s, kicker=true, listen=true, art=(cols > 1 ? 160 : 180))
       if b.module == "cluster"
-        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+        ContentCard(seed=bandSeed(b), testId=`paper-band-${b.id}`, fill=false)
           column padding=20 gap=2 width="100%" box-sizing="border-box"
             text sectionName(b.label) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
             for s in b.items key=s.route
               FollowRow(s=s)
       if b.module == "briefs" or b.module == "opinion"
-        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+        ContentCard(seed=bandSeed(b), testId=`paper-band-${b.id}`, fill=false)
           column padding="18px 20px 10px 20px" width="100%" box-sizing="border-box"
             text sectionName(b.label) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=th.muted
             for s, i in b.items key=s.route
               BriefRow(s=s, kicker=(b.module == "briefs"), first=(i == 0))
       if b.module == "river"
-        ContentCard(seed=b.items.map(s => s.title).join(" "), testId=`paper-band-${b.id}`, fill=false)
+        ContentCard(seed=bandSeed(b), testId=`paper-band-${b.id}`, fill=false)
           column padding="12px 20px 10px 20px" width="100%" box-sizing="border-box"
             button press=pickView(b.id.slice(6)) appearance="none" testId=`paper-more-${b.id.slice(6)}` width="100%"
               row align-items="center" justify-content="space-between" padding="10px 0 2px 0" width="100%" box-sizing="border-box"

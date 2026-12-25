@@ -54,10 +54,38 @@ newest 5 keys once, then filtering once: O(N), roughly ~2N steps even at room
 `app.js` 4.11 MB -> 3.29 MB, `FieldGround` 777 -> 298), and guards against
 nested `keys.filter` in `mobile/AutoradioLab/perf-budgets.test.ts` (`P3`).
 
+## Live staging finding after Wave R1 (`2f5e50677`, 2026-12-25) & Wave R1b fix
+
+Live Playwright verification against published `2f5e5067700e8fe8d919fcdd8a92bd2f130905a8`
+(`app.plan` 2,686,971 B raw / 502,866 B gzip, `app-C-1Bp1_7.js` 3,280,875 B raw /
+810,353 B gzip) confirmed `site 10` (`groundRoomed`) is gone, but WebKit 6-window
+`deskTile` still trapped with:
+
+`t=13698 poisoned (deskTile): Instance(Trap(IterationLimit { pc: 6 })) in site 986 when subject: past the 65,536 list steps one evaluation may take`
+
+Root cause of the second trap: `mobile/AutoradioLab/paper.contract` passed
+`seed=b.items.map(s => s.title).join(" ")` into `ContentCard` -> `Ground` ->
+`FieldGround` across `lead`, `cluster`, `briefs`/`opinion`, and `river` bands
+(and `mobile/AutoradioLab/viewers.contract:174` passed `seed=r.cells.join(" ")`).
+Exact compiles component props as unmemoized call-by-name thunks, and
+`FieldGround` (`ground.contract`) referenced `seed` inside `grounds.filter(...)`,
+re-running `.map(...)`/`.join(...)` on every element of `grounds`
+(`O(grounds.length × items.length)` steps per band lookup, `pc: 6`).
+
+Wave R1b fixes both layers without touching `paper.ts`:
+- `ground.contract`: moves `grounds.filter(...)` and `brushes.filter(...)` into
+  by-value helpers (`fieldHasSeed`, `fieldExact`, `fieldFallback`, `brushExact`)
+  so `seed` is evaluated once per lookup instead of once per element.
+- `paper.contract`: replaces `b.items.map(s => s.title).join(" ")` with O(1)
+  `bandSeed(b)` (`${b.id}|${s.title}|${b.items.length}` when non-empty, else `b.id`).
+- `viewers.contract`: replaces `r.cells.join(" ")` with O(1) `csvHeadSeed(info.name, r.cells)`.
+- `perf-budgets.test.ts` (`P6`): forbids list operations inside `seed=` across
+  all `*.contract` files and checks that `FieldGround` uses the by-value helpers.
+
 ## Remaining error & Exact 3 regression invariants
 
 - **Still unproved on staging:** rerun the 6-window tile/resize and 16-window
-  maximize Playwright sweep on `https://choir.news/exact/` after Wave R1
+  maximize Playwright sweep on `https://choir.news/exact/` after Wave R1b
   publishes.
 - **Residual scaling at 10–16 windows (latency/heap, not the trap):**
   - `groundKeys` can still grow from 300 toward 1200 via `groundAgain`, and

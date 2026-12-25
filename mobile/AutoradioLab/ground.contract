@@ -57,6 +57,16 @@ component FieldWell
 // The coats themselves, in colours the caller gives. A coat uses `opacity`, not `fill-opacity`: with fill-opacity WebKit now and then painted a coat
 // in the fill of another drawing on the page (gold slivers round a window, 7 of 54 loads; with opacity 0 of 60). `live` false keeps the first contour and stretches it (a surface resized on every pointer move).
 
+// By-value lookup helpers so `FieldGround`'s `seed` prop thunk is evaluated once per lookup rather than once per element of `grounds` / `brushes`.
+fn fieldHasSeed(grounds: GroundPaint[], seed: string, wantVeil: bool): bool =
+  grounds.filter(g => g.seed == seed and g.veil == wantVeil).length > 0
+fn fieldExact(grounds: GroundPaint[], want: string): GroundPaint[] =
+  grounds.filter(g => g.key == want).slice(0, 1)
+fn fieldFallback(grounds: GroundPaint[], seed: string, wantVeil: bool): GroundPaint[] =
+  grounds.filter(g => g.seed == seed and g.veil == wantVeil).slice(0 - 1)
+fn brushExact(brushes: BrushPaint[], key: string): BrushPaint[] =
+  brushes.filter(b => b.key == key).slice(0, 1)
+
 component FieldGround
   inject
     grounds: GroundPaint[]
@@ -82,11 +92,11 @@ component FieldGround
   action sized(nw: number, nh: number)
     w = ceil(nw / 4) * 4
     h = ceil(nh / 4) * 4
-    if nw > 0 and nh > 0 and (live or grounds.filter(g => g.seed == seed and g.veil == (room != "")).length == 0)
+    if nw > 0 and nh > 0 and (live or fieldHasSeed(grounds, seed, room != "") == false)
       groundAsk(seed, `${ceil(nw / 4) * 4}x${ceil(nh / 4) * 4}${room}`)
   // The contour at this size; while a new size is asked for, the last one of the same content, stretched.
-  derive exact = grounds.filter(g => g.key == `${seed}|${w}x${h}${room}`).slice(0, 1)
-  derive mine = exact.length > 0 ? exact : grounds.filter(g => g.seed == seed and g.veil == (room != "")).slice(0 - 1)
+  derive exact = fieldExact(grounds, `${seed}|${w}x${h}${room}`)
+  derive mine = exact.length > 0 ? exact : fieldFallback(grounds, seed, room != "")
   // Laid out only when there is no contour: a surface that asked long ago (the bar) and whose contour was dropped asks again.
   action lost(nw: number, nh: number)
     groundAgain(seed, `${w}x${h}${room}`)
@@ -94,7 +104,7 @@ component FieldGround
   // Each mounted field asks at most once per brushKey so evicting past the 200-key room cannot trigger a re-ask churn loop.
   derive warm = match mine.at(0) { case some(g) => g.warm, case none => false }
   derive brushKey = `${body}|${warm ? underWarm : under}|${inks}`
-  derive strokes = brushed and brush ? brushes.filter(b => b.key == brushKey).slice(0, 1) : []
+  derive strokes = brushed and brush ? brushExact(brushes, brushKey) : []
   action unbrushed(nw: number, nh: number)
     if brushTried != brushKey
       brushTried = brushKey
@@ -131,7 +141,7 @@ component PageField
     brushAsk: action
   state tried = ""
   derive key = `${th.paper}|${th.paper2}|ground`
-  derive wash = brushed and th.fieldMode == "color-field" ? brushes.filter(b => b.key == key).slice(0, 1) : []
+  derive wash = brushed and th.fieldMode == "color-field" ? brushExact(brushes, key) : []
   action unpainted(nw: number, nh: number)
     if tried != key
       tried = key

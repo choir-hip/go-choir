@@ -5,6 +5,7 @@
 //  P3 making room for a ground ask filters all keys once per key (O(n^2)).
 //  P4 a field's washes are built by a loop over tiles that filters the coats inside it, inlined at every FieldGround instance.
 //  P5 a slow machine is not recognised, or it is still given washes, tiles, a full stack of coats or the brush.
+//  P6 a component's `seed=` prop steps through a list (re-evaluated per element when FieldGround filters `grounds`).
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 // @ts-ignore plain JavaScript module
@@ -111,5 +112,29 @@ describe('P5 fast mode', () => {
     late.scroll(); expect(late.slow).toBe(true);
     const head = (JSON.parse(read('./app.json')).host.web.head as { script?: { text?: string } }[]).map((h) => h.script?.text ?? '').join('\n');
     for (const part of ['(nav.deviceMemory || 8) <= 4', 'net.saveData === true', '/2g/', 'late === 3', "'data-slow'"]) expect(head).toContain(part);
+  });
+});
+
+describe('P6 no list-stepping seed expressions and strict FieldGround lookup', () => {
+  test('no contract passes a list operation in seed=', () => {
+    const hits: string[] = [];
+    for (const f of readdirSync(new URL('.', import.meta.url)).filter((n) => n.endsWith('.contract'))) {
+      const lines = code(`./${f}`).split('\n');
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i]!;
+        if (/\bseed=/.test(line) && /\.(map|join|filter|slice|concat)\(/.test(line)) {
+          hits.push(`${f}:${i + 1}: ${line.trim()}`);
+        }
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+  test('FieldGround evaluates seed strictly through by-value helpers', () => {
+    const ground = code('./ground.contract');
+    const field = ground.slice(ground.indexOf('component FieldGround'), ground.indexOf('component PageField'));
+    expect(field).toContain('fieldHasSeed(');
+    expect(field).toContain('fieldExact(');
+    expect(field).toContain('fieldFallback(');
+    expect(field).not.toContain('grounds.filter(');
   });
 });
