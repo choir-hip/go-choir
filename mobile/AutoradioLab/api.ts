@@ -274,20 +274,36 @@ export async function webCookieMode(): Promise<boolean> {
   try { return (await keptSession()) === null; } catch { return false; }
 }
 
-// A WEB FINISH THAT MAY SET COOKIES (app-signin.ts, the head of the file). One at most; a newer one takes its place. While its attempt is wanted an account read answers "not known", so nothing
-// is reconciled or shown on a session that may yet be ended; once it is not wanted, a session of its address is ended by whoever reads first: its own continuation, or the next account read when
-// Exact has let that answer go. It is forgotten after `WATCH_MS`: the finish has a 15 s deadline, and after that a sign-in of the same address elsewhere in this browser is not ours to end.
-const WATCH_MS = 16000;
-type Watch = { email: string; since: number; wanted: () => boolean; out: boolean };
+// A WEB FINISH THAT MAY SET COOKIES (app-signin.ts, the head of the file). One at most; a newer one takes its place. While any watch is active a resource-side account read answers "not known",
+// never logging out from a resource answer that Exact can cancel on a re-ask. Once the attempt is not wanted, a session of its address is ended by the dedicated `signInClean` mutation (or the next
+// `signInSessionRead` from sign-in itself). While `out` is true the watch has a send-based upper bound (`WATCH_SEND_MS`); once `answered()` runs, cleanup gets `WATCH_CLEAN_MS` from `answeredAt`,
+// and never expires mid-`endUnwanted`. After that window a sign-in of the same address elsewhere in this browser is not ours to end.
+const WATCH_SEND_MS = 30000;
+const WATCH_CLEAN_MS = 16000;
+type Watch = { email: string; since: number; answeredAt: number | null; wanted: () => boolean; out: boolean };
 let watch: Watch | null = null;
-const watched = (): Watch | null => { if (watch && Date.now() - watch.since > WATCH_MS) watch = null; return watch; };
+let cleaningWatch: Watch | null = null;
+let cleanFlight: { w: Watch; wasOut: boolean; p: Promise<WebSession> } | null = null;
+const watched = (): Watch | null => {
+  if (!watch) return null;
+  if (cleaningWatch === watch) return watch;
+  if (watch.out) {
+    if (Date.now() - watch.since > WATCH_SEND_MS) watch = null;
+  } else if (watch.answeredAt !== null && Date.now() - watch.answeredAt > WATCH_CLEAN_MS) {
+    watch = null;
+  }
+  return watch;
+};
 export function openWebSignIn(email: string, wanted: () => boolean): { answered(): void; close(): void } {
-  const mine: Watch = { email: email.toLowerCase(), since: Date.now(), wanted, out: true };
+  const mine: Watch = { email: email.toLowerCase(), since: Date.now(), answeredAt: null, wanted, out: true };
   watch = mine;
-  return { answered: () => { mine.out = false; }, close: () => { if (watch === mine) watch = null; } };
+  return {
+    answered: () => { if (mine.out) { mine.out = false; mine.answeredAt = Date.now(); } },
+    close: () => { if (watch === mine) watch = null; },
+  };
 }
 export const webSignInOutstanding = (): boolean => watched()?.out === true;
-/** True while a cancelled/superseded browser finish still has an active cleanup watch within WATCH_MS. */
+/** True while a cancelled/superseded browser finish still has an active cleanup watch within its window. */
 export const webSignInCleaning = (): boolean => { const w = watched(); return w !== null && !w.wanted(); };
 
 const NO_SESSION: WebSession = { authenticated: false, reason: 'none' };
@@ -311,40 +327,66 @@ async function readWebSession(): Promise<WebSession> {
 }
 
 /** End the session an unwanted attempt set, if this browser holds one of its address. */
-async function endUnwanted(w: Watch): Promise<WebSession> {
-  const s = await readWebSession();
-  if (!s.authenticated || s.email.toLowerCase() !== w.email) return s;
-  if (watch !== w) return s;                                   // a newer finish was sent meanwhile: its session is not ours
-  if (!(await logoutWebSession())) return TRANSIENT;          // still on record: the next read tries again
-  if (watch === w) watch = null;
-  if (discovered?.digest === WEB_SESSION) discovered = null;
-  nextGeneration(); resetSession();                            // a reply asked under that session is dropped
-  console.log('api: the session of a sign-in that was given up is ended');
-  return NO_SESSION;
+async function endUnwanted(w: Watch, wasOut: boolean): Promise<WebSession> {
+  cleaningWatch = w;
+  try {
+    const s = await readWebSession();
+    if (watch !== w) return s;                                   // a newer finish was sent meanwhile: its session is not ours
+    if (!s.authenticated) {
+      if (!('transient' in s)) {
+        if (!wasOut && watch === w) watch = null;
+        else if (wasOut && !w.out) return TRANSIENT;             // pre-reply NO_SESSION arrived after answered(): never return stale NO_SESSION
+      }
+      return s;
+    }
+    if (s.email.toLowerCase() !== w.email) return s;
+    if (!(await logoutWebSession())) return TRANSIENT;           // still on record: the next cleanup mutation tries again
+    if (watch === w) watch = null;
+    if (discovered?.digest === WEB_SESSION) discovered = null;
+    nextGeneration(); resetSession();                            // a reply asked under that session is dropped
+    console.log('api: the session of a sign-in that was given up is ended');
+    return NO_SESSION;
+  } finally {
+    if (cleaningWatch === w) cleaningWatch = null;
+  }
+}
+
+async function runEndUnwanted(w: Watch): Promise<WebSession> {
+  while (cleanFlight && cleanFlight.w === w) {
+    if (!cleanFlight.wasOut || w.out) return cleanFlight.p;
+    await cleanFlight.p;
+    if (watch !== w) return readWebSession();
+  }
+  const wasOut = w.out;
+  const p = endUnwanted(w, wasOut).finally(() => { if (cleanFlight?.p === p) cleanFlight = null; });
+  cleanFlight = { w, wasOut, p };
+  return p;
 }
 
 /** The session as the sign-in asks for it: its own wanted finish does not hide it. */
 export async function signInSessionRead(): Promise<WebSession> {
   const w = watched();
-  return w && !w.wanted() ? endUnwanted(w) : readWebSession();
+  return w && !w.wanted() ? runEndUnwanted(w) : readWebSession();
 }
 
-/** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session (no stale caching; signInSessionRead always asks fresh). */
+/** Dedicated mutation entry point to end a cancelled/superseded browser finish outside resource polling. */
+export async function cleanUnwantedWebSignIn(): Promise<boolean> {
+  const w = watched();
+  if (w && !w.wanted()) await runEndUnwanted(w);
+  return webSignInCleaning();
+}
+
+/** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session (no stale caching; signInSessionRead always asks fresh).
+ * While any finish watch is active (wanted or unwanted), return TRANSIENT and never call POST /auth/logout from a resource read that Exact may cancel on re-ask. */
 let sessionFlight: Promise<WebSession> | null = null;
 export async function probeWebSession(): Promise<WebSession> {
   if (!webCookieEligible(apiOrigin())) return NO_SESSION;
-  const w = watched();
-  if (w && w.wanted()) return TRANSIENT;
-  let s: WebSession;
-  if (w) {
-    s = await endUnwanted(w);
-  } else {
-    if (!sessionFlight) {
-      const p = readWebSession().finally(() => { if (sessionFlight === p) sessionFlight = null; });
-      sessionFlight = p;
-    }
-    s = await sessionFlight;
+  if (watched()) return TRANSIENT;
+  if (!sessionFlight) {
+    const p = readWebSession().finally(() => { if (sessionFlight === p) sessionFlight = null; });
+    sessionFlight = p;
   }
+  const s = await sessionFlight;
   if (!s.authenticated) {
     if (!('transient' in s) && discovered?.digest === WEB_SESSION) discovered = null;
     return s;
@@ -668,7 +710,7 @@ async function storedKeyState(): Promise<{ state: KeyState; digest: string; erro
 /** For tests: forget what was discovered. */
 export function resetSession(): void { discovered = null; discovering = null; sessionFlight = null; }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; }
+export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }

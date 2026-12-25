@@ -23,7 +23,7 @@
  *   password field). Ceremony in Safari is NOT proved here.
  *
  * Usage:
- *   EXACT2=... node scripts/proofs/exact-web-passkey-signin.mjs [--keep] [--out DIR]
+ *   EXACT2=... node scripts/proofs/exact-web-passkey-signin.mjs [--keep] [--reuse-dir DIR] [--out DIR]
  */
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -316,6 +316,11 @@ async function main() {
     console.log(`proof: cmd/auth ready on 127.0.0.1:${authPort}`);
 
     // 6. Same-origin HTTPS server serving Exact Web and proxying /auth/* to cmd/auth.
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let sessionDelayMs = 0;
+    let finishDelayMs = 0;
+    let logoutHits = 0;
+    let finishHitResolve = null;
     const resolvedSite = path.resolve(siteDir);
     const resolvedWkSite = path.resolve(wkSiteDir);
     httpsServer = https.createServer({
@@ -326,6 +331,10 @@ async function main() {
       const activeSite = host.startsWith('127.0.0.1') ? resolvedWkSite : resolvedSite;
       const u = new URL(req.url || '/', host.startsWith('127.0.0.1') ? wkOrigin : origin);
       if (u.pathname.startsWith('/auth/')) {
+        const isSession = u.pathname === '/auth/session';
+        const isFinish = u.pathname === '/auth/login/finish';
+        const isLogout = u.pathname === '/auth/logout';
+        if (isFinish && finishHitResolve) { const r = finishHitResolve; finishHitResolve = null; r(); }
         const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
         const fwdHeaders = {};
         for (const [k, v] of Object.entries(req.headers)) {
@@ -342,6 +351,18 @@ async function main() {
           headers: fwdHeaders,
         }, (proxyRes) => {
           const outHeaders = { ...proxyRes.headers };
+          const delayMs = isFinish ? finishDelayMs : isSession ? sessionDelayMs : 0;
+          if (delayMs > 0 || isLogout) {
+            const chunks = [];
+            proxyRes.on('data', (c) => chunks.push(c));
+            proxyRes.on('end', async () => {
+              if (delayMs > 0) await sleep(delayMs);
+              if (isLogout) logoutHits += 1;
+              res.writeHead(proxyRes.statusCode || 502, outHeaders);
+              res.end(Buffer.concat(chunks));
+            });
+            return;
+          }
           res.writeHead(proxyRes.statusCode || 502, outHeaders);
           proxyRes.pipe(res);
         });
@@ -405,15 +426,17 @@ async function main() {
         const t = m.text();
         browserLogs.push(`console.${m.type()}: ${t}`);
         if (m.type() === 'error') {
-          if (t.includes('401') || t.includes('404')) return;
+          if (/status of 40[14]\b/.test(t)) return;
           chromiumErrors.push(`console.error: ${t}`);
         }
       });
       const authRequests = [];
+      page.on('request', (req) => {
+        if (req.url().includes('/auth/')) authRequests.push(req.url());
+      });
       page.on('requestfailed', (req) => browserLogs.push(`reqfail: ${req.method()} ${req.url()} ${req.failure()?.errorText}`));
       page.on('response', (res) => {
         if (res.url().includes('/auth/')) {
-          authRequests.push(res.url());
           browserLogs.push(`auth: ${res.status()} ${res.request().method()} ${res.url()}`);
         }
       });
@@ -504,8 +527,33 @@ async function main() {
       assert(afterCancel.body?.authenticated === false, `cancel leaked a session: ${JSON.stringify(afterCancel)}`);
       console.log('PASS chromium: cancel leaves no session');
 
-      // Step 6: Sign in again with the created passkey.
+      // Step 5b: Cancel while /auth/login/finish is in flight with delayed /auth/session and finish replies.
       await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: true });
+      for (const [label, sDelay, fDelay, waitMs] of [
+        ['5b-1 (1.3s session, 3s finish)', 1300, 3000, 15000],
+        ['5b-2 (0.6s session, 14.2s finish)', 600, 14200, 25000],
+      ]) {
+        const beforeLogout = logoutHits;
+        const finishHit = new Promise((r) => { finishHitResolve = r; });
+        sessionDelayMs = sDelay;
+        finishDelayMs = fDelay;
+        await testId(page, 'signup-email').fill(email);
+        await testId(page, 'signin').click();
+        await finishHit;
+        await testId(page, 'signin-cancel').click();
+        const deadline = Date.now() + waitMs;
+        while (Date.now() < deadline && logoutHits <= beforeLogout) await sleep(200);
+        sessionDelayMs = 0;
+        finishDelayMs = 0;
+        assert(logoutHits > beforeLogout, `${label}: POST /auth/logout was not sent after slow cancel`);
+        const afterSlowCancel = await pageSession(page);
+        assert(afterSlowCancel.body?.authenticated === false, `${label}: slow cancel leaked a session: ${JSON.stringify(afterSlowCancel)}`);
+        console.log(`PASS chromium: ${label} logged out and left no session`);
+      }
+
+      // Step 6: Sign in again with the created passkey.
+      sessionDelayMs = 0;
+      finishDelayMs = 0;
       await testId(page, 'signup-email').fill(email);
       await testId(page, 'signin').click();
       await waitForSession(page, true, 15000);

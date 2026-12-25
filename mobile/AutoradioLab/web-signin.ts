@@ -4,15 +4,17 @@ import { apiOrigin, forgetCredentials, openWebSignIn, resetSession, signInSessio
 import { resetSettled } from './account.ts';
 import { inBrowser, webCookieEligible } from './origin.ts';
 
-export function webSignInEnv(): WebSignIn | undefined {
-  if (!inBrowser()) return undefined;
+/** Build the browser sign-in environment. Passing `platform === 'web'` fails closed (`eligible: false`)
+ * even if `window.choirWeb` failed to initialize, so a web host can never fall back to `/auth/app/*`. */
+export function webSignInEnv(platform = ''): WebSignIn | undefined {
+  if (!inBrowser() && platform !== 'web') return undefined;
   return {
-    eligible: webCookieEligible(apiOrigin()),
+    eligible: inBrowser() && webCookieEligible(apiOrigin()),
     origin: apiOrigin(),
     session: signInSessionRead,
     sending: openWebSignIn,
     outstanding: webSignInOutstanding,
-    // As `adoptKey` does for a phone's new key: the next answer reconciles again, so another account's stored data is wiped before any source answers. A key left in this browser from before is forgotten: it would outrank the cookie.
+    // As `adoptKey` does for a phone's new key: the next answer reconciles again, so another account's stored data is wiped before any source answers. A key left in this browser from before is forgotten locally (not revoked via `/auth/api-keys`, which browsers must never call): it would outrank the cookie.
     adopt: () => { forgetCredentials(); resetSession(); resetSettled(); },
   };
 }

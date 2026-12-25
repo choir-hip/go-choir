@@ -63,6 +63,7 @@ members Autoradio
   mutation signedRun as shape SignInEnd then bumpSiv
   mutation signedOpen as shape SignInEnd then bumpSiv
   mutation signedCancelDeletion as shape SignInEnd then bumpSiv
+  mutation signedClean as shape SignInEnd then bumpClean
   // The sign-in screen is up (the card, Settings and the first-run page open it through `signIn`) and the email typed for a new account.
   state authOpen = false
   state authEmail = ""
@@ -78,16 +79,20 @@ members Autoradio
   // The view is asked again twice a second while an attempt runs (the machine changes under a running answer, with no event to carry it), and not at all otherwise.
   task sivWatch when pending(signedRun) or pending(revRun) key=sivTick
     after(500, bumpSiv)
-  // A cancelled or superseded browser finish may still land its cookie after the cancel tick (or after Exact dropped its continuation): poll accountState every 1 s until endUnwanted clears the watch or WATCH_MS (16 s) expires.
+  // A cancelled or superseded browser finish may still land its cookie after the cancel tick (or after Exact dropped its continuation): run cleanup in a dedicated mutation so resource re-asks cannot cancel it, until the watch clears or expires.
+  state cleanTick = 0
   action bumpClean
+    cleanTick = cleanTick + 1
     sivTick = sivTick + 1
     lockTick = lockTick + 1
-  task webSignInClean when siv.cleaning key=sivTick
-    after(1000, bumpClean)
+  action runClean
+    send signedClean = signInClean()
+  task webSignInClean when siv.cleaning and not pending(signedClean) and not pending(siv) key=`${cleanTick}|${siv.rev}`
+    after(1000, runClean)
   // Opening the screen starts clean: an old failure is not shown again (a running attempt is left alone).
   action signIn
     authOpen = true
-    send signedOpen = signInOpen()
+    send signedOpen = signInOpen(hpg.platform)
     sivTick = sivTick + 1
   action editAuthEmail(v: string)
     authEmail = v
@@ -99,7 +104,7 @@ members Autoradio
   // With no code typed it mails one (the screen then asks for it); with the code it makes the passkey.
   action createAccount
     if not nameLogin
-      send signedRun = signInRun("create", authEmail, authCode)
+      send signedRun = signInRun("create", authEmail, authCode, hpg.platform)
       sivTick = sivTick + 1
   // A user name instead of an address (docs/ship/demo-account.md): a name with no "@" typed into the same field shows a second field and "Sign in" in place of "Create account"; the press
   // posts the name and that field (app-signin.ts `reviewerRun`). An address keeps the flow above exactly. The second field lives in this state only while it is typed and is cleared at the press.
@@ -111,38 +116,38 @@ members Autoradio
     namePass = v
   action nameSignIn
     if nameLogin
-      send revRun = reviewerRun(authEmail, namePass)
+      send revRun = reviewerRun(authEmail, namePass, hpg.platform)
       namePass = ""
       sivTick = sivTick + 1
   // The email field's Go key: the name's sign-in for a name, the account creation for an address (each action also guards itself).
   action emailSubmit
     let tickNext = sivTick + 1
     if nameLogin
-      send revRun = reviewerRun(authEmail, namePass)
+      send revRun = reviewerRun(authEmail, namePass, hpg.platform)
       namePass = ""
       sivTick = tickNext
     if not nameLogin
-      send signedRun = signInRun(inBrowser ? "signin" : "create", authEmail, inBrowser ? "" : authCode)
+      send signedRun = signInRun(inBrowser ? "signin" : "create", authEmail, inBrowser ? "" : authCode, hpg.platform)
       sivTick = tickNext
   // "Sign in": the passkey screen with no email typed (a discoverable credential). A browser sends the address in the field (the web login is by address).
   action signInPasskey
-    send signedRun = signInRun("signin", inBrowser ? authEmail : "", "")
+    send signedRun = signInRun("signin", inBrowser ? authEmail : "", "", hpg.platform)
     sivTick = sivTick + 1
   // "Cancel deletion": a sign-in found the account pending deletion and offered this; the server's one-use token goes once and the answer is the app's key (app-signin.ts).
   action cancelDeletion
-    send signedCancelDeletion = signInCancelDeletion()
+    send signedCancelDeletion = signInCancelDeletion(hpg.platform)
     sivTick = sivTick + 1
   // The screen's Cancel while the passkey screen is up: sending signedRun supersedes the in-flight ceremony so Exact cancels @exact/passkeys and clears pending(signedRun); the machine moves first, so any later answer is ignored and no key is kept after it.
   action cancelSignIn
-    send signedRun = signInCancel()
+    send signedRun = signInCancel(hpg.platform)
     sivTick = sivTick + 1
   // "Not now": the screen goes away and a running attempt ends.
   action closeAuth
     authOpen = false
     namePass = ""
-    send signedRun = signInCancel()
+    send signedRun = signInCancel(hpg.platform)
     // The attempt is put away with the screen: opening sign-in again starts from idle, never from the last attempt's failure or success.
-    send signedOpen = signInOpen()
+    send signedOpen = signInOpen(hpg.platform)
     sivTick = sivTick + 1
   // A finished sign-in puts the screen away by itself (the paper is then signed in).
   action finishAuth
@@ -165,7 +170,7 @@ members Autoradio
     ytItemPages = 1
     ytAccountEpoch = ytAccountEpoch + 1
     ytAuthTick = ytAuthTick + 1
-    send signedOpen = signInOpen()
+    send signedOpen = signInOpen(hpg.platform)
   // Only a finished attempt puts the screen away: not while any sign-in call is still answering (a stale "done" before a new attempt starts must not close the new screen).
   task authDone when siv.phase == "done" and authOpen and not pending(siv) and not pending(signedRun) and not pending(revRun) and not pending(signedOpen) key=sivTick
     after(400, finishAuth)
@@ -213,7 +218,7 @@ members Autoradio
     ytAuthTick = ytAuthTick + 1
     send so = accountSignOut(hpg.platform)
     // A signed-out phone starts the next sign-in from idle: the last attempt's done is not carried across.
-    send signedOpen = signInOpen()
+    send signedOpen = signInOpen(hpg.platform)
     sivTick = sivTick + 1
   action radioPlay
     send racct = radioPlayPause()

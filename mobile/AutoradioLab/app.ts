@@ -3,7 +3,7 @@ import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileWindowInfo, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
-import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut, webSignInCleaning } from './api.ts';
+import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, cleanUnwantedWebSignIn, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut, webSignInCleaning } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
 import { settingsComputer, computerAct } from './computer.ts';
 import { activityPage } from './activity.ts';
@@ -174,12 +174,12 @@ fs.write app:/data/web-speed.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.
-const signInEnv = (store: Store): SignInEnv => ({
+const signInEnv = (store: Store, platform = platformSeen): SignInEnv => ({
   ceremony: { origin: ORIGIN, passkeys: credentials as never },
   appId: APP_ID,
   // A new key may be another account's (the old one was refused): the next answer reconciles again, so another account's stored data is wiped before any source answers (account.ts decide: 'account-change').
   keep: (key, keyId) => adoptKey(store, key, keyId),
-  web: browserSignIn(),
+  web: browserSignIn(platform),
   revoke: async (key, keyId) => { await fetch(`${apiOrigin()}/auth/api-keys/${segment(keyId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` }, redirect: 'manual', exactTimeout: 8000 } as RequestInit); },
   newId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
   log: (l) => console.log(l),
@@ -376,11 +376,12 @@ const sources: Sources = {
   learnAct: ([op, facts]) => learnAct(op, facts as never, nativeLater() as never),
   // Sign-in and account creation (app-signin.ts): one attempt, one state machine with an id, owned there. The passkey screen is the platform's; the key is kept as Exact secrets. No native code is involved.
   // A sign-in attempt first keeps the signed-out listener's picks, queue and heard text as the pending copy (state-carry.ts): once a key is kept the phone is no longer "signed out" and nothing is captured.
-  signInRun: async ([mode, email, code], store, storage) => { await carry.captureSignedOutState(storage as never).catch(() => false); return signInRun(signInEnv(store), (mode === 'create' ? 'create' : 'signin') as 'create' | 'signin', String(email ?? ''), String(code ?? '')); },
-  reviewerRun: async ([username, password], store, storage) => { await carry.captureSignedOutState(storage as never).catch(() => false); return reviewerRun(signInEnv(store), String(username ?? ''), String(password ?? '')); },
-  signInCancel: (_a, store) => signInCancel(signInEnv(store)),
-  signInCancelDeletion: (_a, store) => signInCancelDeletion(signInEnv(store)),
-  signInOpen: (_a, store) => signInReset(signInEnv(store)),
+  signInRun: async ([mode, email, code, platform], store, storage) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; await carry.captureSignedOutState(storage as never).catch(() => false); return signInRun(signInEnv(store, platformSeen), (mode === 'create' ? 'create' : 'signin') as 'create' | 'signin', String(email ?? ''), String(code ?? '')); },
+  reviewerRun: async ([username, password, platform], store, storage) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; await carry.captureSignedOutState(storage as never).catch(() => false); return reviewerRun(signInEnv(store, platformSeen), String(username ?? ''), String(password ?? '')); },
+  signInCancel: ([platform], store) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return signInCancel(signInEnv(store, platformSeen)); },
+  signInCancelDeletion: ([platform], store) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return signInCancelDeletion(signInEnv(store, platformSeen)); },
+  signInOpen: ([platform], store) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return signInReset(signInEnv(store, platformSeen)); },
+  signInClean: async () => { await cleanUnwantedWebSignIn(); const v = signInView(); return { phase: v.phase, rev: v.rev }; },
   signInView: ([_tick]) => ({ ...signInView(), cleaning: webSignInCleaning() }),
   accountSignOut: ([platform], store, storage, native) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return accountSignOut(storage, store, native as never, { platform: platformSeen }); },
   // Delete account (account-delete.ts): one run; the view is read again while it is working.
