@@ -17,7 +17,7 @@
 //  C13 the cookie probe keeps a short 2 s cache of definitive answers only (never transient); probeWebSession(true) and signInSessionRead bypass it, and every credential/session boundary clears it.
 //  C14 cookie-mode send refuses a known signed-out session with 0 /api/compute/status requests, transient throws unknown without wiping, and a 401 renewal always probes fresh.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { accountId, authedJSON, bindNative, bindStore, resetSeam, resetSession, probeWebSession, keyState, rejectedDigest, refusalSequence, accountGeneration, ORIGIN, HTTPError, SignedOutError, setWebSessionClockForTest, signInSessionRead, logoutWebSession, openWebSignIn, nextGeneration, adoptNative, cleanUnwantedWebSignIn, forgetCredentials } from './api.ts';
+import { accountId, authedJSON, bindNative, bindStore, resetSeam, resetSession, probeWebSession, keyState, rejectedDigest, refusalSequence, accountGeneration, webAccountChanges, ORIGIN, HTTPError, SignedOutError, setWebSessionClockForTest, signInSessionRead, logoutWebSession, openWebSignIn, nextGeneration, adoptNative, cleanUnwantedWebSignIn, forgetCredentials } from './api.ts';
 import { accountState, choirAuthState } from './account-state.ts';
 import { accountSignOut, accountSettled, resetSettled, settleAccount, PENDING_FILE, STAMP_FILE } from './account.ts';
 import { VOICE_CHOICE_FILE } from './voice-choice.ts';
@@ -297,17 +297,20 @@ describe('the account card', () => {
     bindNative(noKey);
     await probeWebSession();
     expect(count('/auth/session')).toBe(2);
-    // An in-flight probe started before keyState() returned present is discarded and never repopulates the cache.
+    // An in-flight probe started before keyState() returned present is discarded and its sessionFlight slot is cleared immediately.
     resetSession(); calls = [];
-    let release!: (r: Response) => void;
-    session = () => new Promise<Response>((r) => { release = r; }) as unknown as Response;
+    const releases: ((r: Response) => void)[] = [];
+    session = () => new Promise<Response>((r) => { releases.push(r); }) as unknown as Response;
     const inflight = probeWebSession();
+    expect(count('/auth/session')).toBe(1);
     bindNative({ available: true, later: async (r: { op: string }) => (r.op === 'keystate' ? { state: 'present' } : { found: true, value: KEY, computerId: 'comp-1' }) } as never);
     expect((await keyState()).state).toBe('present');
-    release(signedOut());
-    await inflight;
     bindNative(noKey);
-    session = signedIn();
+    const second = probeWebSession();
+    expect(count('/auth/session')).toBe(2);
+    releases[0](signedOut());
+    releases[1](signedIn()());
+    await Promise.all([inflight, second]);
     expect(await probeWebSession()).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
     expect(count('/auth/session')).toBe(2);
   });
@@ -345,23 +348,27 @@ describe('the account card', () => {
     expect(count('/auth/session')).toBe(2);
   });
   test('C13e invalidation discards in-flight probe, same-object adoptNative transition clears cache, and origin change misses cache', async () => {
-    // 1. In-flight probe resolving after forgetCredentials neither populates cache nor clears discovered/knownAuth.
+    // 1. In-flight probe resolving after invalidation neither populates cache nor records an account switch.
     await authedJSON('/api/x');
     expect(await accountId()).toMatch(/^[0-9a-f]{24}$/);
+    const genBefore = accountGeneration();
+    advance(2500);
     calls = [];
     let release!: (r: Response) => void;
     session = () => new Promise<Response>((r) => { release = r; }) as unknown as Response;
-    const oldP = probeWebSession(true);
+    const oldP = probeWebSession();
     const w = openWebSignIn('a@b.example', () => true);
     w.answered();
     w.close();
-    release(signedOut());
+    release(signedIn('user-b')());
     await oldP;
+    expect(webAccountChanges()).toBe(0);
+    expect(accountGeneration()).toBe(genBefore);
     session = signedIn();
     expect(await probeWebSession()).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
     expect(count('/auth/session')).toBe(2);
     // 2. adoptNative transitioning the same handle object from available:false to available:true clears cache.
-    resetSession(); calls = []; session = signedOut;
+    resetSeam(); setWebSessionClockForTest(() => nowMs); calls = []; session = signedOut;
     const handle = { available: false, later: async (r: { op: string }) => (r.op === 'keystate' ? { state: 'absent' } : { found: false }) };
     adoptNative(handle as never, 'test-init');
     await probeWebSession();
@@ -370,6 +377,7 @@ describe('the account card', () => {
     adoptNative(handle as never, 'test-ready');
     await probeWebSession();
     expect(count('/auth/session')).toBe(2);
+    bindNative(noKey);
     // 3. Origin change misses the cached answer from the prior origin.
     resetSession(); calls = []; session = signedIn('user-a');
     expect(await probeWebSession()).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
@@ -562,30 +570,50 @@ describe('signed-out cookie boot', () => {
     expect(rejectedDigest()).toBe('');
     expect(refusalSequence()).toBe(seqBefore);
   });
-  test('C14f account switch discovered during send precheck throws before sending the old account request', async () => {
+  test('C14f cross-tab account switch after TTL expiry is caught in precheck before sending old account request', async () => {
     await authedJSON('/api/x');
-    resetSession();
     calls = [];
+    advance(2500);
     session = signedIn('user-b');
     const e = await authedJSON('/api/write', { method: 'POST', body: { a: 1 } }).catch((x) => x);
     expect(e).toBeInstanceOf(SignedOutError);
     expect(e.message).toBe('signed out while the request was in flight');
+    expect(count('/auth/session')).toBe(1);
     expect(count('/api/write')).toBe(0);
     expect(count('/api/compute/status')).toBe(0);
+    expect(accountGeneration()).toBeGreaterThan(0);
+    expect(webAccountChanges()).toBe(1);
   });
-  test('C14g authenticated requests skip repeat prechecks, survive transient /auth/session, and restore precheck after 401 signed-out', async () => {
+  test('C14f2 boundary mid-precheck with stale authenticated answer throws unknown without sending', async () => {
+    await authedJSON('/api/x');
+    calls = [];
+    advance(2500);
+    let release!: (r: Response) => void;
+    session = () => new Promise<Response>((r) => { release = r; }) as unknown as Response;
+    const p = authedJSON('/api/write', { method: 'POST', body: { a: 1 } }).catch((x) => x);
+    await new Promise((r) => setTimeout(r, 10));
+    const w = openWebSignIn('a@b.example', () => true);
+    w.close();
+    release(signedIn('user-b')());
+    const e = await p;
+    expect(e).toBeInstanceOf(SignedOutError);
+    expect(e.reason).toBe('unknown');
+    expect(count('/api/write')).toBe(0);
+  });
+  test('C14g already-authenticated calls survive transient /auth/session after TTL and restore refusal after 401 signed-out', async () => {
     await authedJSON('/api/x');
     expect(count('/auth/session')).toBe(1);
-    // 5 more authenticated calls spaced past WEB_SESSION_CACHE_MS while /auth/session is returning 429/503 still succeed with 0 extra probes.
-    let failMode = 429;
-    session = () => json({}, failMode);
-    for (let i = 0; i < 5; i++) {
-      advance(2500);
-      failMode = i % 2 === 0 ? 429 : 503;
-      expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
-    }
-    expect(count('/auth/session')).toBe(1);
-    // After a real 401 where /auth/session returns NO_SESSION, subsequent calls precheck again and fire 0 /api/x requests.
+    // Past WEB_SESSION_CACHE_MS, 429 and 503 on /auth/session do not block working signed-in calls.
+    session = () => json({}, 429);
+    advance(2500);
+    expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
+    session = () => json({}, 503);
+    advance(2500);
+    expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
+    expect(count('/auth/session')).toBe(3);
+    // Warm the 2 s cache back to authenticated, then trigger a real 401 where /auth/session returns NO_SESSION.
+    session = signedIn();
+    expect((await authedJSON('/api/x')).body).toEqual({ ok: true });
     calls = [];
     session = signedOut;
     route = () => json({ error: 'expired' }, 401);
@@ -599,5 +627,23 @@ describe('signed-out cookie boot', () => {
     expect(e2.reason).toBe('refused');
     expect(count('/api/x')).toBe(0);
     expect(count('/auth/session')).toBe(0); // served from cached NO_SESSION within 2 s
+  });
+  test('C14h late signed-out 401 renewal after concurrent sign-in throws unknown without refusing', async () => {
+    await authedJSON('/api/x');
+    calls = [];
+    let release!: (r: Response) => void;
+    session = () => new Promise<Response>((r) => { release = r; }) as unknown as Response;
+    route = () => json({ error: 'expired' }, 401);
+    const seqBefore = refusalSequence();
+    const p = authedJSON('/api/x').catch((x) => x);
+    await new Promise((r) => setTimeout(r, 20));
+    const w = openWebSignIn('a@b.example', () => true);
+    w.close();
+    release(signedOut());
+    const e = await p;
+    expect(e).toBeInstanceOf(SignedOutError);
+    expect(e.reason).toBe('unknown');
+    expect(rejectedDigest()).toBe('');
+    expect(refusalSequence()).toBe(seqBefore);
   });
 });

@@ -1,6 +1,6 @@
 # Exact Web signed-out boot fires ten unnecessary auth requests (2026-12-25)
 
-Standing: governing | kind: happened | settled-by: clean local `scripts/proofs/exact-web-passkey-signin.mjs` signed-out boot count check (`GET /auth/session <= 1`, `401 /api/compute/status === 0` during the first 4.5 s) passing on Chromium and WebKit, and all 20 auth Bun test files passing
+Standing: governing | kind: happened | settled-by: clean local `scripts/proofs/exact-web-passkey-signin.mjs` signed-out boot count check (`GET /auth/session === 1`, `/api/compute/status === 0`, `401 /api/compute/status === 0` during the first 4.5 s) passing on Chromium and WebKit, and all 20 auth Bun test files passing
 
 ## Problem
 
@@ -48,18 +48,22 @@ Two defects in `mobile/AutoradioLab/api.ts` combine:
   open/cleanup, logout, generation bumps, session/seam resets, usable native-handle
   adoption, a stored key, and forgotten credentials all invalidate it. An
   in-flight read that started before an invalidation never writes the cache.
-- In cookie-mode `send()`, probe the session (using the short cache) before any
-  authed request. Known signed out refuses immediately with the existing
+- In cookie-mode `send()`, probe the session (using the short 2 s cache) before
+  any authed request. Known signed out refuses immediately with the existing
   `SignedOutError` refusal semantics and fires **0** `/api/compute/status`
-  requests; `TRANSIENT` throws `SignedOutError(..., 'unknown')` and never caches
-  or wipes; authenticated sessions still discover `/api/compute/status` once.
-  The 401 cookie-rotation retry uses `probeWebSession(true)` so a real 401 always
-  checks the session fresh.
+  requests; `TRANSIENT` throws `SignedOutError(..., 'unknown')` unless the same
+  origin was already confirmed authenticated with no intervening boundary or
+  watch (in which case the request proceeds and a real 401 decides); a stale
+  probe whose epoch moved throws `unknown` without refusing or sending; an
+  account switch found during precheck throws before sending the old account's
+  request. The 401 cookie-rotation retry shares one `freshSessionFlight` via
+  `probeWebSession(true)` and enforces the same epoch guard.
 
 ## Remaining error
 
 - The live trace was captured on WebKit; the rerunnable proof checks Chromium and
   WebKit initial boot locally, and staging verification awaits landing.
-- The 2 s cache means cross-tab sign-in/expiry is noticed within at most about
-  2 s by a resource read; the sign-in screen's own reads (`signInSessionRead`)
-  and all auth mutations stay fresh immediately.
+- The 2 s cache means cross-tab sign-in, expiry, or account switch is noticed
+  within at most about 2 s on both resource reads and authed requests; the
+  sign-in screen's own reads (`signInSessionRead`) and all auth mutations stay
+  fresh immediately.

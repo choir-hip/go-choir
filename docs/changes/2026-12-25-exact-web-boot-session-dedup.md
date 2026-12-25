@@ -12,26 +12,25 @@ older cache/flight while coalescing concurrent fresh callers (e.g. simultaneous
 `signInSessionRead()` always reads fresh and clears it, and
 opening/answering/closing a web sign-in watch, `cleanUnwantedWebSignIn`,
 `logoutWebSession`, `nextGeneration`, `resetSession`, `resetSeam`,
-`adoptNative` (on a newly usable or changed usable handle),
-`forgetCredentials`, and a present stored key (`keyState`) all invalidate the
-cache, both flights, and `webSessionKnownAuth`; an in-flight read that started
-before an invalidation never writes the cache, clears `discovered`/
-`webSessionKnownAuth`, or bumps account generation. Cookie-mode `send()` now
-probes the session (sharing the cache) before any authed route unless
-`webSessionKnownAuth` already confirms the same origin is authenticated (and
-no watch is active): known signed-out refuses with the same
-`SignedOutError('not signed in', 'refused')` and rejected digest that a 401
-produced, without firing `/api/compute/status` or the route (0 401s);
-`TRANSIENT` throws `SignedOutError(..., 'unknown')` without caching, wiping,
-or firing a route; a late `NO_SESSION` after `webSessionEpoch` moved throws
-`unknown` without marking refused; an account switch found during precheck
+`adoptNative` (tracking `readerUsable` for newly usable or changed usable
+handles), `forgetCredentials`, origin mismatch, and a present stored key
+(`keyState`) all invalidate the cache, both flights, and `webSessionKnownAuth`;
+an in-flight read that started before an invalidation never writes the cache,
+clears `discovered`/`webSessionKnownAuth`, or bumps account generation.
+Cookie-mode `send()` always probes through the 2 s cache before any authed
+route (so cross-tab sign-in, expiry, or account switch is detected within at
+most 2 s on both resource reads and authed requests): known signed-out refuses
+with the same `SignedOutError('not signed in', 'refused')` and rejected digest
+that a 401 produced, without firing `/api/compute/status` or the route (0
+401s); `TRANSIENT` throws `SignedOutError(..., 'unknown')` unless the same
+origin was already confirmed authenticated with no intervening boundary or
+watch (in which case the request proceeds and a real 401 decides); a stale
+probe whose `webSessionEpoch` moved (on either precheck or 401 renewal) throws
+`unknown` without refusing or sending; an account switch found during precheck
 throws `SignedOutError('signed out while the request was in flight')` before
-sending the old account's request; already-authenticated cookie requests skip
-repeat `/auth/session` prechecks until a boundary or a real 401 (so transient
-`/auth/session` 429/5xx errors do not block working signed-in calls); and the
-401 cookie-rotation retry calls `probeWebSession(true)` so simultaneous 401s
-share one fresh cookie rotation. No Go changes, zero `choir_sk_` keys, zero
-`/auth/app/*` requests.
+sending the old account's request; and the 401 cookie-rotation retry calls
+`probeWebSession(true)` so simultaneous 401s share one fresh cookie rotation.
+No Go changes, zero `choir_sk_` keys, zero `/auth/app/*` requests.
 Why: a live WebKit trace of `https://choir.news/exact/` at `309822791`,
 `2026-12-25T07:44:41Z`, showed every signed-out visit firing 7×
 `GET /auth/session` (all `200 {"authenticated":false}`) plus 3× `401 GET
@@ -46,8 +45,9 @@ Proof: all 20 auth Bun test files (`account-delete`, `account-state`,
 `onboarding`, `origin`, `passkey-ceremony`, `reviewer-signin`,
 `session-guard`, `session-reasons`, `session-unreadable`, `settings`,
 `signin-cancel-deletion`, `take-session`, `texture-v2`, `web-session`,
-`web-signin`) passed with `574 pass, 0 fail, 3123 expect()` (including
-regression tests for Seat 1 B1/B2/R1–R3/N1–N3 and Seat 2 R1–R6);
+`web-signin`) passed with `576 pass, 0 fail, 3135 expect()` (including
+regression tests for Seat 1 BLOCK/REAL/B1/B2/R1–R3/N1–N3 and Seat 2
+REAL-1/REAL-2/R1–R6/NIT-1/NIT-2);
 `bun exact.mjs contract build app.contract --json --errors-only` printed `[]`;
 from-scratch `node scripts/proofs/exact-web-passkey-signin.mjs` (strict
 signed-out boot check: `GET /auth/session === 1`, `/api/compute/status === 0`,

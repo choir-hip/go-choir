@@ -190,20 +190,21 @@ const credentials = (): NativeReader | undefined => (secrets ? storeSource(secre
 export type NativeReader = { available?: boolean; later(request: { op: string; account?: Account; b64?: string; aad?: string; [key: string]: unknown }): Promise<unknown> };
 /** app.ts hands over the module's native handle at every answer (adoptNative). */
 let reader: NativeReader | undefined;
+let readerUsable = false;
 /** True once ANY app-module op has answered (a key read, a key state): the native module is there, and the host decision (host.ts) can no longer say "no native". */
 let nativeAnswered = false;
 export const nativeHasAnswered = (): boolean => nativeAnswered;
-export function bindNative(native: NativeReader | null | undefined): void { reader = native ?? undefined; }
+export function bindNative(native: NativeReader | null | undefined): void { reader = native ?? undefined; readerUsable = !!reader && reader.available !== false; }
 let lastNative = '';
 /** What app.ts calls at every answer: a handle that is missing or not available NEVER replaces a usable one (the first real run showed Settings, Files and Mail signed out for a whole
  * launch although the key answered: a source answered without a usable native handle, and the next source's call found none). Logged on change, with the source's name. */
 export function adoptNative(native: NativeReader | null | undefined, source = ''): void {
-  const wasUsable = !!reader && reader.available !== false;
   const usable = !!native && native.available !== false;
   const state = usable ? 'usable' : native ? 'unavailable' : 'missing';
   if (state !== lastNative) { lastNative = state; console.log(`api: native handle ${state} (answering ${source})`); }
-  if (usable && (!wasUsable || native !== reader)) invalidateWebSessionCache();
-  if (usable) reader = native!; else if (!reader) reader = native ?? undefined;
+  if (usable && (!readerUsable || native !== reader)) invalidateWebSessionCache();
+  if (usable) { reader = native!; readerUsable = true; }
+  else if (!reader) { reader = native ?? undefined; readerUsable = false; }
 }
 
 /** The native handle tests adopted (the deck package's fallback under `bun test` reads it). */
@@ -414,11 +415,7 @@ async function recordWebSession(s: WebSession, origin: string, epoch: number): P
 
 function cachedWebSession(origin: string): WebSession | null {
   if (!webSessionCache) return null;
-  if (webSessionCache.origin !== origin) {
-    webSessionCache = null;
-    if (webSessionKnownAuth !== origin) webSessionKnownAuth = '';
-    return null;
-  }
+  if (webSessionCache.origin !== origin) { invalidateWebSessionCache(); return null; }
   const age = webSessionNow() - webSessionCache.at;
   if (age < 0 || age >= WEB_SESSION_CACHE_MS) { webSessionCache = null; return null; }
   return webSessionCache.sess;
@@ -593,14 +590,19 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   const origin = apiOrigin();
   const sess = await keptSession();
   if (!sess && !webCookieEligible(origin)) throw new SignedOutError('not signed in', await noSessionReason());
-  if (!sess && (webSessionKnownAuth !== origin || watched() !== null)) {
+  if (!sess) {
+    const wasKnownAuth = webSessionKnownAuth === origin && watched() === null;
     const preEpoch = webSessionEpoch;
     const preGen = generation;
     const s = await probeWebSession();
     if (generation !== preGen) throw new SignedOutError('signed out while the request was in flight');
+    if (webSessionEpoch !== preEpoch) throw new SignedOutError('the session could not be checked', 'unknown');
     if (!s.authenticated) {
-      if ('transient' in s || webSessionEpoch !== preEpoch) throw new SignedOutError('the session could not be checked', 'unknown');
-      webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
+      if ('transient' in s) {
+        if (!wasKnownAuth) throw new SignedOutError('the session could not be checked', 'unknown');
+      } else {
+        webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
+      }
     }
   }
   const key = sess?.key ?? '';
@@ -632,9 +634,11 @@ async function send(path: string, opts: Authed, accept: string, extra: Record<st
   };
   let r = await ask();
   if (!sess && r.status === 401 && (await youtubeCode(path, r.clone())) === '') {
-    const s = await probeWebSession(true);
-    if (!s.authenticated && 'transient' in s) throw new SignedOutError('the session could not be checked', 'unknown');
+    const renewP = probeWebSession(true);
+    const renewEpoch = webSessionEpoch;
+    const s = await renewP;
     if (reqGen !== generation) throw new SignedOutError('signed out while the request was in flight');
+    if (webSessionEpoch !== renewEpoch || (!s.authenticated && 'transient' in s)) throw new SignedOutError('the session could not be checked', 'unknown');
     if (s.authenticated) r = await ask();       // once: the cookies were rotated
   }
   return { r, key };
@@ -791,7 +795,7 @@ async function storedKeyState(): Promise<{ state: KeyState; digest: string; erro
 /** For tests: forget what was discovered. */
 export function resetSession(): void { discovered = null; discovering = null; invalidateWebSessionCache(); }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); webSessionNow = () => Date.now(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
+export function resetSeam(): void { resetSession(); webSessionNow = () => Date.now(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; readerUsable = false; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; cleaningWatch = null; cleanFlight = null; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }
