@@ -91,6 +91,26 @@ describe('apiOrigin wiring', () => {
       });
     }
   });
+  test('O3b Exact Web hides location, so the page origin comes from the choirWeb bridge', () => {
+    const envSet = !!process.env.API_BASE_URL;
+    if (envSet) return;
+    const g = globalThis as { choirWeb?: unknown };
+    const before = g.choirWeb;
+    try {
+      withLocation(undefined, () => {
+        g.choirWeb = { href: () => 'https://preview.example/exact/?page=paper' };
+        expect(configuredOrigin('https://fallback.test')).toBe('https://preview.example');
+        expect(apiOrigin()).toBe('https://preview.example');
+        expect(url('/api/platform/publications/front', { limit: 100 })).toBe('https://preview.example/api/platform/publications/front?limit=100');
+        g.choirWeb = { href: () => 'not a url' };
+        expect(apiOrigin()).toBe(ORIGIN);
+        delete g.choirWeb;
+        expect(apiOrigin()).toBe(ORIGIN);
+      });
+    } finally {
+      if (before === undefined) delete g.choirWeb; else g.choirWeb = before;
+    }
+  });
   test('O4 ORIGIN stays the literal grant and the passkey relying party stays choir.news', () => {
     const app = readFileSync(new URL('./app.ts', import.meta.url), 'utf8');
     expect(app).toContain("export const ORIGIN = 'https://choir.news';");

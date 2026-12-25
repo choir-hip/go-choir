@@ -72,7 +72,8 @@ export function localPageWithoutAPI(envBase: unknown = ENV_BASE, locationOrigin:
   return validOrigin(envBase) === null && page !== null && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(page).hostname);
 }
 
-/** The configured origin for this runtime, with `fallback` as its last resort (api.ts passes its ORIGIN). */
+/** The configured origin for this runtime, with `fallback` as its last resort (api.ts passes its ORIGIN). On Exact Web
+ * `location` is hidden, so the page's own origin comes from the web bridge (`choirWeb.href`), else the fallback. */
 export function configuredOrigin(fallback: string): string {
-  return resolveOrigin({ envBase: ENV_BASE, locationOrigin: currentLocationOrigin(), fallback });
+  return resolveOrigin({ envBase: ENV_BASE, locationOrigin: pageOrigin(), fallback });
 }

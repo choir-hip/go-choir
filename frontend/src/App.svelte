@@ -660,20 +660,7 @@
     </div>
   {:else}
     {#if showLanding}
-      <PublicLanding on:signin={() => handleAuthRequired({ detail: { kind: 'sign_in' } })}>
-        <Desktop
-          slot="desktop"
-          {currentUser}
-          authenticated={isAuthenticated}
-          {promptReplay}
-          {appReplay}
-          {publicRoutePath}
-          theme={currentTheme}
-          on:logout={handleLogout}
-          on:authexpired={handleAuthExpired}
-          on:authrequired={handleAuthRequired}
-        />
-      </PublicLanding>
+      <PublicLanding on:signin={() => handleAuthRequired({ detail: { kind: 'sign_in' } })} />
     {:else}
       <Desktop
         {currentUser}
