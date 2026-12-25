@@ -282,7 +282,7 @@ export const cachedOriginalName = (name: string): string => { const cn = M.cache
 export const cachedOriginalPath = (e: Entry): string => `${CACHE_DIR}/${cacheKey(e)}/${cachedOriginalName(e.name)}`;
 
 /** Share one in-flight download per cache destination, and never remove a completed copy on another caller's error. */
-export async function ensureCachedCopy(entry: Entry, storage: Storage, net: Net, cap: number): Promise<string> {
+export async function ensureCachedCopy(entry: Entry, storage: Storage, net: Net, cap: number, exactSize = false): Promise<string> {
   const dest = cachedOriginalPath(entry);
   try { if ((await storage.fs.stat(dest)).size === entry.size) return dest; } catch { /* not cached yet */ }
   let p = downloads.get(dest);
@@ -303,7 +303,13 @@ export async function ensureCachedCopy(entry: Entry, storage: Storage, net: Net,
     downloads.set(dest, mine);
     p = mine;
   }
-  await p;
+  const written = await p;
+  if (exactSize && written !== entry.size) {
+    let intact = false;
+    try { intact = (await storage.fs.stat(dest)).size === entry.size; } catch { intact = false; }
+    if (!intact) { try { await storage.fs.rm(dest); } catch { /* nothing there */ } }
+    throw new FilesError('server', 'The downloaded file had the wrong size.');
+  }
   return dest;
 }
 

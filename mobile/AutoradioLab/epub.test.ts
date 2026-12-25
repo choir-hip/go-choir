@@ -249,4 +249,83 @@ describe('E10 and E11 hostile EPUB bounds and linear XML scanning', () => {
     expect(text).toContain('Kept2');
     expect(text).toContain('raw <text>');
   });
+
+  test('E11 full-scale hostile skip tags, inline builders, nav dedup/cap, navLabel cap, and case-aliased spine parse fast', async () => {
+    const timed = async (label: string, data: Uint8Array): Promise<Awaited<ReturnType<typeof parseEpub>>> => {
+      const t0 = Date.now();
+      const res = await parseEpub(data);
+      const ms = Date.now() - t0;
+      expect(ms, `${label} took ${ms}ms`).toBeLessThan(1500);
+      return res;
+    };
+
+    // (a) 100k <svg> then 100k </math>
+    const bSvg = await timed('100k <svg> + 100k </math>', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>before</p>${'<svg>'.repeat(100_000)}${'</math>'.repeat(100_000)}<p>inside-unclosed-svg</p></body>` }],
+    }));
+    expect(bSvg.chapters[0].blocks.map((x) => x.text)).toEqual(['before']);
+
+    // (b) 100k a<br/> in one paragraph
+    const bBr = await timed('100k a<br/>', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>${'a<br/>'.repeat(100_000)}</p></body>` }],
+    }));
+    expect(bBr.chapters[0].blocks.length).toBe(1);
+    expect(bBr.chapters[0].blocks[0].text.startsWith('a a')).toBe(true);
+
+    // (b) 100k <td>a
+    const bTd = await timed('100k <td>a', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><table><tr>${'<td>a'.repeat(100_000)}</tr></table></body>` }],
+    }));
+    expect(bTd.chapters[0].blocks.length).toBe(1);
+    expect(bTd.chapters[0].blocks[0].text.startsWith('a | a')).toBe(true);
+
+    // (b) 100k unresolved <img alt="x"/>
+    const bImg = await timed('100k unresolved <img>', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: `<body><p>${'<img alt="x"/>'.repeat(100_000)}</p></body>` }],
+    }));
+    expect(bImg.chapters[0].blocks.length).toBe(1);
+    expect(bImg.chapters[0].blocks[0].text.startsWith('[image: x] [image: x]')).toBe(true);
+
+    // (c) 200 manifest items pointing at one nav file
+    const navItems = Array.from({ length: 200 }, (_, i) => `<item id="n${i}" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`).join('');
+    const bNavDedup = await timed('200 nav manifest aliases', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>ok</p></body>' }],
+      nav: '<nav epub:type="toc"><a href="ch1.xhtml">Only Once</a></nav>',
+      opf: `<package><metadata><title>t</title></metadata><manifest>${navItems}<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`,
+    }));
+    expect(bNavDedup.chapters[0].title).toBe('Only Once');
+
+    // (c) distinct TOC files whose combined size exceeds MAX_META_BYTES must throw tooLarge
+    const navA = '<nav epub:type="toc"><a href="ch1.xhtml">A</a></nav>' + ' '.repeat(1_200_000);
+    const navB = '<nav epub:type="toc"><a href="ch1.xhtml">B</a></nav>' + ' '.repeat(1_200_000);
+    const bigToc = makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: '<package><metadata><title>t</title></metadata><manifest><item id="n1" href="nav1.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="n2" href="nav2.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>' },
+      { name: 'OEBPS/nav1.xhtml', data: navA },
+      { name: 'OEBPS/nav2.xhtml', data: navB },
+      { name: 'OEBPS/ch1.xhtml', data: '<body><p>ok</p></body>' },
+    ]);
+    await expect(parseEpub(bigToc)).rejects.toThrow(/too large/i);
+
+    // (d) 1 MB navLabel followed by 1,000 <content> elements
+    const bigLabel = 'L'.repeat(1_000_000);
+    const contents = '<content src="ch1.xhtml"/>'.repeat(1_000);
+    const bNcx = await timed('1MB navLabel + 1000 content', makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: '<package><metadata><title>t</title></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>' },
+      { name: 'OEBPS/toc.ncx', data: `<ncx><navMap><navPoint><navLabel><text>${bigLabel}</text></navLabel>${contents}</navPoint></navMap></ncx>` },
+      { name: 'OEBPS/ch1.xhtml', data: '<body><p>ok</p></body>' },
+    ]));
+    expect(bNcx.chapters[0].title.length).toBe(1024);
+
+    // Case-aliased spine entries resolving to the same ZipEntry are parsed once
+    const bAlias = await timed('case-aliased spine', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>once</p></body>' }],
+      opf: '<package><metadata><title>t</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="CH1.XHTML" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>',
+    }));
+    expect(bAlias.chapters.length).toBe(1);
+    expect(bAlias.chapters[0].blocks.map((x) => x.text)).toEqual(['once']);
+  });
 });

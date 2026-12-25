@@ -100,5 +100,5 @@ fn emptyImportedSection(): ImportedSection = ImportedSection(index=0, count=0, t
 fn emptyImportedFind(): ImportedFind = ImportedFind(query="", hits=[], message="")
 fn docInfoAt(list: ImportedDocInfo[], address: string): ImportedDocInfo = match list.filter(d => d.address == address).at(0) { case some(d) => d, case none => emptyImportedDocInfo() }
 fn docChapFor(address: string, top: string, topChap: ImportedSection, addrs: string[], chaps: ImportedSection[]): ImportedSection = address == top ? topChap : (addrs.includes(address) ? match chaps.at(addrs.indexOf(address)) { case some(c) => c, case none => emptyImportedSection() } : emptyImportedSection())
-// A page that reads as a document: `doc:<id>` in Imported documents, or a document file opened from Files (PDF, EPUB, text, Markdown and code).
-fn docPageAddress(a: string): bool = a.startsWith("doc:") or (a.startsWith("file:") and a.endsWith("/") == false and a.toLowerCase().endsWith(".csv") == false and a.toLowerCase().endsWith(".tsv") == false)
+// A page that reads as a document: `doc:<id>` in Imported documents, or a PDF/EPUB file opened from Files.
+fn docPageAddress(a: string): bool = a.startsWith("doc:") or (a.startsWith("file:") and a.endsWith("/") == false and (a.toLowerCase().endsWith(".pdf") or a.toLowerCase().endsWith(".epub")))

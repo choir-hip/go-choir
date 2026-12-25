@@ -14,6 +14,9 @@ export const MAX_BLOCKS = 50_000;
 export const MAX_CHAPTERS = 400;
 export const MAX_IMAGES = 300;
 export const MAX_IMAGE_BYTES = 48_000_000;
+const MAX_META_CHARS = 8192;
+const MAX_NAV_LABEL_CHARS = 1024;
+const MAX_TOC_ENTRIES = MAX_ENTRIES;
 
 export type EpubBlock = { kind: 'heading' | 'paragraph' | 'quote' | 'item' | 'code' | 'rule' | 'image'; level: number; text: string; marker: string; image: string };
 export type EpubChapter = { id: string; href: string; title: string; blocks: EpubBlock[] };
@@ -258,10 +261,19 @@ function findRawClose(src: string, from: number, targetLocal: string): number {
 
 type Tag = { end: boolean; name: string; full: string; self: boolean };
 
+const trimNewlines = (s: string): string => {
+  let a = 0;
+  let b = s.length;
+  while (a < b && s.charCodeAt(a) === 10) a++;
+  while (b > a && s.charCodeAt(b - 1) === 10) b--;
+  return a === 0 && b === s.length ? s : s.slice(a, b);
+};
+
 /** Tokenise XML/XHTML in O(N) using indexOf scans, dropping comments, declarations, PIs, and script/style/svg/math subtrees (including prefixed and nested ones). */
 function scanTokens(src: string): (Tag | { text: string })[] {
   const out: (Tag | { text: string })[] = [];
   const skipStack: string[] = [];
+  const skipCounts: Record<string, number> = { script: 0, style: 0, svg: 0, math: 0 };
   const len = src.length;
   let i = 0;
   while (i < len) {
@@ -270,6 +282,7 @@ function scanTokens(src: string): (Tag | { text: string })[] {
       const end = findRawClose(src, i, top);
       if (end < 0) break;
       skipStack.pop();
+      skipCounts[top]--;
       i = end;
       continue;
     }
@@ -355,8 +368,13 @@ function scanTokens(src: string): (Tag | { text: string })[] {
       const name = localName(full.slice(ns, ne));
       if (name === '') continue;
       if (SKIP_TAGS.has(name)) {
-        const idx = skipStack.lastIndexOf(name);
-        if (idx >= 0) skipStack.length = idx;
+        if (skipCounts[name] > 0) {
+          while (skipStack.length > 0) {
+            const popped = skipStack.pop()!;
+            skipCounts[popped]--;
+            if (popped === name) break;
+          }
+        }
       } else if (skipStack.length === 0) {
         out.push({ end: true, name, full, self: false });
       }
@@ -370,7 +388,7 @@ function scanTokens(src: string): (Tag | { text: string })[] {
       const name = localName(full.slice(ns, ne));
       if (name === '') continue;
       if (SKIP_TAGS.has(name)) {
-        if (!self) skipStack.push(name);
+        if (!self) { skipStack.push(name); skipCounts[name]++; }
       } else if (skipStack.length === 0) {
         out.push({ end: false, name, full, self });
       }
@@ -398,18 +416,24 @@ function parseOpf(xml: string): Opf {
   const spine: { idref: string; linear: boolean }[] = [];
   const meta: Record<string, string> = { title: '', creator: '', language: '' };
   let curMeta = '';
-  let metaBuf = '';
+  const metaParts: string[] = [];
+  let metaLen = 0;
   for (const t of scanTokens(xml)) {
     if ('text' in t) {
-      if (curMeta !== '') metaBuf += t.text;
+      if (curMeta !== '' && metaLen < MAX_META_CHARS) {
+        const slice = t.text.slice(0, MAX_META_CHARS - metaLen);
+        metaParts.push(slice);
+        metaLen += slice.length;
+      }
       continue;
     }
     if (t.end) {
       if (curMeta !== '' && t.name === curMeta) {
-        const cleaned = metaBuf.replace(/\s+/g, ' ').trim();
+        const cleaned = metaParts.join('').replace(/\s+/g, ' ').trim();
         if (cleaned !== '' && meta[curMeta] === '') meta[curMeta] = cleaned;
         curMeta = '';
-        metaBuf = '';
+        metaParts.length = 0;
+        metaLen = 0;
       }
       continue;
     }
@@ -421,7 +445,8 @@ function parseOpf(xml: string): Opf {
       if (idref !== '') spine.push({ idref, linear: attr(t.full, 'linear').toLowerCase() !== 'no' });
     } else if (!t.self && (t.name === 'title' || t.name === 'creator' || t.name === 'language')) {
       curMeta = meta[t.name] === '' ? t.name : '';
-      metaBuf = '';
+      metaParts.length = 0;
+      metaLen = 0;
     }
   }
   return { items, spine, title: meta.title, author: meta.creator, language: meta.language };
@@ -431,7 +456,10 @@ function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_
   const toks = scanTokens(src);
   const hasBody = toks.some((t) => 'name' in t && !t.end && t.name === 'body');
   let inBody = !hasBody, inTitle = false, inPre = false, quote = 0;
-  let title = '', cur = '';
+  const titleParts: string[] = [];
+  let titleLen = 0;
+  const curParts: string[] = [];
+  let tailSpace = true;
   const lists: { ordered: boolean; n: number }[] = [];
   const blocks: EpubBlock[] = [];
   const images: string[] = [];
@@ -442,8 +470,10 @@ function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_
     blocks.push(b);
   };
   const flush = (): void => {
-    const text = inPre ? cur.replace(/^\n+|\n+$/g, '') : cur.replace(/\s+/g, ' ').trim();
-    cur = '';
+    const cur = curParts.join('');
+    curParts.length = 0;
+    tailSpace = true;
+    const text = inPre ? trimNewlines(cur) : cur.replace(/\s+/g, ' ').trim();
     const k = kind ?? (quote > 0 ? 'quote' : 'paragraph'), l = level, mk = marker;
     kind = null; level = 0; marker = '';
     if (text === '' || (!inPre && /^[*`_\s]+$/.test(text))) return;
@@ -458,21 +488,46 @@ function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_
       pushBlock({ kind: 'image', level: 0, text: alt, marker: '', image: entry.name });
       images.push(entry.name);
     } else {
-      cur += (cur !== '' && !cur.endsWith(' ') ? ' ' : '') + (alt === '' ? '[image]' : `[image: ${alt}]`);
+      if (!tailSpace) curParts.push(' ');
+      curParts.push(alt === '' ? '[image]' : `[image: ${alt}]`);
+      tailSpace = false;
     }
   };
   for (const t of toks) {
     if ('text' in t) {
-      if (inTitle) { title += t.text; continue; }
-      if (!inBody) continue;
-      if (inPre) { cur += t.text; continue; }
-      let out = '';
-      let lastSpace = cur === '' || /[ \n]$/.test(cur);
-      for (const ch of t.text) {
-        if (/\s/.test(ch)) { if (!lastSpace) { out += ' '; lastSpace = true; } }
-        else { out += ch; lastSpace = false; }
+      if (inTitle) {
+        if (titleLen < MAX_META_CHARS) {
+          const slice = t.text.slice(0, MAX_META_CHARS - titleLen);
+          titleParts.push(slice);
+          titleLen += slice.length;
+        }
+        continue;
       }
-      cur += out;
+      if (!inBody) continue;
+      if (inPre) {
+        if (t.text.length > 0) {
+          curParts.push(t.text);
+          const last = t.text.charCodeAt(t.text.length - 1);
+          tailSpace = last === 32 || last === 10;
+        }
+        continue;
+      }
+      const s = t.text;
+      let runStart = -1;
+      let out = '';
+      for (let k = 0; k < s.length; k++) {
+        const c = s.charCodeAt(k);
+        const ws = c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 160;
+        if (ws) {
+          if (runStart >= 0) { out += s.slice(runStart, k); runStart = -1; }
+          if (!tailSpace) { out += ' '; tailSpace = true; }
+        } else {
+          if (runStart < 0) runStart = k;
+          tailSpace = false;
+        }
+      }
+      if (runStart >= 0) out += s.slice(runStart);
+      if (out.length > 0) curParts.push(out);
       continue;
     }
     if (t.end) {
@@ -501,45 +556,77 @@ function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_
       else marker = '• ';
     } else if (n === 'pre') { flush(); kind = 'code'; inPre = true; }
     else if (n === 'hr') { flush(); pushBlock({ kind: 'rule', level: 0, text: '· · ·', marker: '', image: '' }); }
-    else if (n === 'br') cur += '\n';
+    else if (n === 'br') { curParts.push('\n'); tailSpace = true; }
     else if (n === 'img') addImage(full);
     else if (n === 'tr') { flush(); cellStart = true; }
-    else if (n === 'td' || n === 'th') { if (!cellStart) cur += ' | '; cellStart = false; }
+    else if (n === 'td' || n === 'th') { if (!cellStart) { curParts.push(' | '); tailSpace = true; } cellStart = false; }
     else if (n === 'div' || n === 'section' || n === 'article' || n === 'aside' || n === 'figure' || n === 'figcaption' || n === 'dd' || n === 'dt' || n === 'table' || n === 'nav' || n === 'header' || n === 'footer') flush();
   }
   flush();
-  return { title: title.replace(/\s+/g, ' ').trim(), blocks, images };
+  return { title: titleParts.join('').replace(/\s+/g, ' ').trim(), blocks, images };
 }
 
 function parseToc(src: string, basePath: string): Map<string, string> {
   const titles = new Map<string, string>();
   const toks = scanTokens(src);
-  let inNav = false, navDone = false, anchorHref = '', anchorText = '', inLabel = false, labelText = '', pendingLabel = '';
-  const add = (href: string, title: string): void => {
-    const t = title.replace(/\s+/g, ' ').trim();
+  let inNav = false, navDone = false, anchorHref = '', inLabel = false, pendingLabel = '';
+  const anchorParts: string[] = [];
+  let anchorLen = 0;
+  const labelParts: string[] = [];
+  let labelLen = 0;
+  const LABEL_BUF_CAP = MAX_NAV_LABEL_CHARS * 4;
+  const add = (href: string, title: string, normalized = false): void => {
+    if (titles.size >= MAX_TOC_ENTRIES) return;
+    const t = normalized ? title : title.replace(/\s+/g, ' ').trim().slice(0, MAX_NAV_LABEL_CHARS);
     const path = resolveArchivePath(basePath, href);
     if (!path || t === '') return;
     if (!titles.has(path)) titles.set(path, t);
   };
   for (const t of toks) {
     if ('text' in t) {
-      if (anchorHref !== '') anchorText += t.text;
-      if (inLabel) labelText += t.text;
+      if (anchorHref !== '' && anchorLen < LABEL_BUF_CAP) {
+        const slice = t.text.slice(0, LABEL_BUF_CAP - anchorLen);
+        anchorParts.push(slice);
+        anchorLen += slice.length;
+      }
+      if (inLabel && labelLen < LABEL_BUF_CAP) {
+        const slice = t.text.slice(0, LABEL_BUF_CAP - labelLen);
+        labelParts.push(slice);
+        labelLen += slice.length;
+      }
       continue;
     }
     const n = t.name;
     if (t.end) {
       if (n === 'nav' && inNav) { inNav = false; navDone = true; }
-      else if (n === 'a' && anchorHref !== '') { add(anchorHref, anchorText); anchorHref = ''; anchorText = ''; }
-      else if (n === 'navlabel') { inLabel = false; pendingLabel = labelText; }
+      else if (n === 'a' && anchorHref !== '') {
+        add(anchorHref, anchorParts.join(''));
+        anchorHref = '';
+        anchorParts.length = 0;
+        anchorLen = 0;
+      } else if (n === 'navlabel') {
+        inLabel = false;
+        pendingLabel = labelParts.join('').replace(/\s+/g, ' ').trim().slice(0, MAX_NAV_LABEL_CHARS);
+        labelParts.length = 0;
+        labelLen = 0;
+      }
       continue;
     }
     if (n === 'nav') {
       const type = (attr(t.full, 'type') || attr(t.full, 'epub:type')).toLowerCase();
       if (!navDone && (type === '' || type.split(/\s+/).includes('toc'))) inNav = true;
-    } else if (n === 'a' && inNav) { anchorHref = attr(t.full, 'href'); anchorText = ''; }
-    else if (n === 'navlabel') { inLabel = true; labelText = ''; }
-    else if (n === 'content') { const src = attr(t.full, 'src'); if (src !== '') add(src, pendingLabel); }
+    } else if (n === 'a' && inNav) {
+      anchorHref = attr(t.full, 'href');
+      anchorParts.length = 0;
+      anchorLen = 0;
+    } else if (n === 'navlabel') {
+      inLabel = true;
+      labelParts.length = 0;
+      labelLen = 0;
+    } else if (n === 'content') {
+      const src = attr(t.full, 'src');
+      if (src !== '' && pendingLabel !== '') add(src, pendingLabel, true);
+    }
   }
   return titles;
 }
@@ -594,14 +681,19 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
 
   // TOC titles from the EPUB 3 nav document or EPUB 2 NCX.
   const toc = new Map<string, string>();
+  const seenToc = new Set<ZipEntry>();
+  let totalTocBytes = 0;
   for (const item of opf.items.values()) {
     const props = item.properties.split(/\s+/);
     if (!props.includes('nav') && !item.mediaType.toLowerCase().includes('ncx')) continue;
     const path = resolveArchivePath(opfDir === '' ? 'x' : opfDir + '/x', item.href);
     if (!path) continue;
     const e = find(path);
-    if (!e) continue;
+    if (!e || seenToc.has(e)) continue;
+    seenToc.add(e);
     if (e.size > MAX_META_BYTES) throw new EpubError('tooLarge', `${path} is too big`);
+    totalTocBytes += e.size;
+    if (totalTocBytes > MAX_META_BYTES) throw new EpubError('tooLarge', 'the table of contents is too big');
     let raw: string;
     try { raw = enc.decode(await zip.read(e)); } catch { continue; }
     const found = parseToc(raw, path);
@@ -622,17 +714,18 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
   const warnings: string[] = [];
   const usedImages: string[] = [];
   const seenImages = new Set<string>();
-  const seenChapters = new Set<string>();
+  const seenChapters = new Set<ZipEntry>();
   let totalXmlBytes = 0;
   let totalBlocks = 0;
-  for (const ref of readable.slice(0, MAX_CHAPTERS)) {
+  for (const ref of readable) {
+    if (seenChapters.size >= MAX_CHAPTERS) break;
     const item = opf.items.get(ref.idref)!;
     const path = resolveArchivePath(opfDir === '' ? 'x' : opfDir + '/x', item.href);
     if (!path) { warnings.push('bad chapter path'); continue; }
-    if (seenChapters.has(path)) continue;
-    seenChapters.add(path);
     const e = find(path);
     if (!e) { warnings.push(`missing ${path}`); continue; }
+    if (seenChapters.has(e)) continue;
+    seenChapters.add(e);
     totalXmlBytes += e.size;
     if (totalXmlBytes > MAX_XML_BYTES) throw new EpubError('tooLarge', 'it has too much text to open');
     let raw: string;

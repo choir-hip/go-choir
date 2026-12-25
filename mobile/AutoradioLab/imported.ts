@@ -134,7 +134,8 @@ function docAddress(address: string): DocAddress | null {
   const file = FM.fromAddress(address);
   if (file && !file.isDirectory) {
     const name = FM.nameOf(file.path);
-    if (name === '' || M.kindOfName(name) === null) return null;
+    const kind = name === '' ? null : M.kindOfName(name);
+    if (kind !== 'pdf' && kind !== 'epub') return null;
     return { kind: 'file', id: address, key: 'file:' + file.path, path: file.path, block: null };
   }
   return null;
@@ -287,8 +288,9 @@ const indexOf = async (d: Loaded): Promise<M.Index> => (d.index ??= await M.buil
 
 /** The original, for the page view of a PDF and the share sheet: shares one in-flight download with Files (`files.ts`). '' when it cannot be had. */
 async function copyOf(e: FM.Entry, storage: Storage | undefined, net: F.Net): Promise<string> {
-  if (!storage || e.size > COPY_MAX) return '';
-  try { return await F.ensureCachedCopy(e, storage, net, COPY_MAX); } catch { return ''; }
+  const cap = M.kindOfName(e.name) === 'epub' ? EPUB_MAX : COPY_MAX;
+  if (!storage || e.size > cap) return '';
+  try { return await F.ensureCachedCopy(e, storage, net, cap, true); } catch { return ''; }
 }
 
 type Kept = { path: string; key: string; name: string; copy: boolean };
@@ -360,10 +362,13 @@ export async function importedDoc(address: string, storage?: Storage, net: F.Net
   if (e instanceof Error) return { ...base, status: 'error', message: say(e) };
   if (!e) return { ...base, status: 'notfound', message: parsed.kind === 'file' ? 'That file is not there any more.' : GONE };
   const kind = M.kindOfName(e.name)!;
+  const head = { ...base, title: M.titleOf(e.name), fileName: e.name, kind, kindLabel: M.kindLabel(kind) };
+  if (kind === 'epub' && e.size > EPUB_MAX) {
+    return { ...head, status: 'error', message: `This EPUB is ${FM.sizeLabel(e.size)}, too large to open on this phone.`, shareSrc: '' };
+  }
   const copy = await copyOf(e, storage, net);
   const t = await textOf(e, storage, net);
   await keepCache(e, storage, gen);
-  const head = { ...base, title: M.titleOf(e.name), fileName: e.name, kind, kindLabel: M.kindLabel(kind) };
   if (t.status !== 'ready' || !t.doc) {
     // A PDF whose original is here still shows its pages when the computer has no text for it.
     if (kind === 'pdf' && copy !== '') {

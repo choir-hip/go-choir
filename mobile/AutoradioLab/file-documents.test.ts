@@ -255,11 +255,46 @@ describe('D6 Files route and download', () => {
     expect(origPath.endsWith('/orig-text.json')).toBe(true);
     expect(origPath.endsWith('/text.json')).toBe(false);
   });
-  test('importedDoc fails cleanly on unsupported direct file extensions instead of loading forever', async () => {
-    for (const ext of ['py', 'js', 'ts', 'go', 'swift', 'sh', 'yaml', 'toml', 'xml', 'css', 'sql', 'log', 'svg']) {
+  test('importedDoc fails cleanly on unsupported direct file extensions with zero network calls', async () => {
+    putFile('/Docs', 'x.docx', enc('docx bytes'));
+    putFile('/Docs', 'x.pptx', enc('pptx bytes'));
+    putFile('/Docs', 'x.md', enc('# hi'));
+    putFile('/Docs', 'x.txt', enc('hi'));
+    putFile('/Docs', 'x.html', enc('<p>hi</p>'));
+    for (const ext of ['docx', 'pptx', 'md', 'txt', 'html', 'py', 'js', 'ts', 'go', 'swift', 'sh', 'yaml', 'toml', 'xml', 'css', 'sql', 'log', 'svg']) {
+      calls = [];
       const d = await I.importedDoc(`file:/Docs/x.${ext}`, storage, net);
       expect(d.status).toBe('error');
+      expect(calls).toEqual([]);
     }
+  });
+  test('importedDoc refuses an EPUB over 32 MB before downloading and copyOf discards a wrong-size PDF', async () => {
+    folders.get('/Docs')!.set('huge.epub', { size: I.EPUB_MAX + 1, modified: '2026-11-20T10:00:00Z', bytes: enc('x') });
+    calls = [];
+    const huge = await I.importedDoc('file:/Docs/huge.epub', storage, net);
+    expect(huge.status).toBe('error');
+    expect(huge.message).toMatch(/too large/i);
+    expect(huge.shareSrc).toBe('');
+    expect(calls.filter((c) => c.method === 'GET' && decodeURIComponent(c.path) === '/api/files/Docs/huge.epub').length).toBe(0);
+
+    const shortPdf = enc('%PDF-1.4\nshort');
+    folders.get('/Docs')!.set('mismatch.pdf', { size: shortPdf.length + 50, modified: '2026-11-20T10:00:00Z', bytes: shortPdf });
+    texts.set('mismatch.pdf', PDF_TEXT);
+    texts.set('Docs/mismatch.pdf', PDF_TEXT);
+    const badNet: F.Net = {
+      ...net,
+      toFile: async (_path: string, dest: string = '') => {
+        sizes.set(dest, shortPdf.length);
+        files.set(dest, shortPdf);
+        return { bytes: shortPdf.length, contentType: 'application/pdf' };
+      },
+    } as F.Net;
+    const mismatch = await I.importedDoc('file:/Docs/mismatch.pdf', storage, badNet);
+    expect(mismatch.src).toBe('');
+    expect(mismatch.shareSrc).toBe('');
+    const dest = F.cachedOriginalPath({ path: '/Docs/mismatch.pdf', name: 'mismatch.pdf', size: shortPdf.length + 50, modified: Date.parse('2026-11-20T10:00:00Z'), isDirectory: false });
+    expect(files.has(dest)).toBe(false);
+    expect(sizes.has(dest)).toBe(false);
   });
 });
 
@@ -284,5 +319,7 @@ describe('D7 pages reuse the one document reader', () => {
     for (const s of ['fvOpen(name: string, src: string)', 'fvSave(id: string, name: string, src: string)', 'fvAgain', 'fvReload']) expect(members).toContain(s);
     const importedMembers = src('members-imported.contract');
     expect(importedMembers).toContain('task ldSeenTask when ldInfo.address != ldSeen and ldInfo.status == "ready"');
+    const importedTypes = src('imported-types.contract');
+    expect(importedTypes).toContain('fn docPageAddress(a: string): bool = a.startsWith("doc:") or (a.startsWith("file:") and a.endsWith("/") == false and (a.toLowerCase().endsWith(".pdf") or a.toLowerCase().endsWith(".epub")))');
   });
 });
