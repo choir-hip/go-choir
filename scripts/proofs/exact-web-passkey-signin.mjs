@@ -228,7 +228,7 @@ async function main() {
     const [httpsPort, authPort, mailPort] = savedPorts
       ? [savedPorts.httpsPort, savedPorts.authPort, savedPorts.mailPort]
       : await Promise.all([freePort(), freePort(), freePort()]);
-    if (keep && !savedPorts) fs.writeFileSync(portFile, JSON.stringify({ httpsPort, authPort, mailPort }));
+    if ((keep || reuseDir) && !savedPorts) fs.writeFileSync(portFile, JSON.stringify({ httpsPort, authPort, mailPort }));
     const origin = `https://choir.news:${httpsPort}`;
     const email = 'proof-user@example.com';
 
@@ -539,7 +539,13 @@ async function main() {
         finishDelayMs = fDelay;
         await testId(page, 'signup-email').fill(email);
         await testId(page, 'signin').click();
-        await finishHit;
+        const hit = await Promise.race([finishHit.then(() => true), sleep(15000).then(() => false)]);
+        if (!hit) {
+          finishHitResolve = null;
+          sessionDelayMs = 0;
+          finishDelayMs = 0;
+        }
+        assert(hit, `${label}: /auth/login/finish was not sent within 15s`);
         await testId(page, 'signin-cancel').click();
         const deadline = Date.now() + waitMs;
         while (Date.now() < deadline && logoutHits <= beforeLogout) await sleep(200);

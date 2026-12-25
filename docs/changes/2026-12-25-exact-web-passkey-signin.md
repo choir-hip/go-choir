@@ -15,7 +15,7 @@ over the web client's HttpOnly cookies — client-only, zero Go changes, zero
 `apiOrigin()` for same-origin web ceremonies while keeping `app.ts` native
 `ceremony.origin` pinned to literal `ORIGIN` (`https://choir.news`), preserving
 `origin.test.ts` `O4`. `cancelSignIn` and `closeAuth` now supersede `signedRun`
-via `send signedRun = signInCancel()` (removing sibling `mutation signedCancel`)
+via `send signedRun = signInCancel(hpg.platform)` (removing sibling `mutation signedCancel`)
 so Exact cancels the in-flight `@exact/passkeys` `AbortController` request and
 clears `pending(signedRun)` immediately instead of sticking on "Waiting for the
 passkey screen.". `probeWebSession()` coalesces concurrent in-flight
@@ -84,7 +84,12 @@ ceremony is NOT proved (Playwright WebKit has no virtual authenticator or
 the `http://127.0.0.1` web test host remain expected off-origin /
 browser-disabled failures. The prior full 166-file `bun test` ran before the
 latest fixes (`3,422 pass / 1 fail`, where the sole failure was `O4` before
-Option 3 moved `apiOrigin()` onto `WebSignIn.origin`).
+Option 3 moved `apiOrigin()` onto `WebSignIn.origin`). Both independent RED
+re-review seats passed `5bac3d42c` with zero BLOCKING or REAL findings: Seat 1
+(DeepSeek v4.1 Flash) and Seat 2 (Claude Sonnet 5.6; note that Sonnet
+co-authored initial drafts before this fresh independent review). The
+follow-up yellow/green commit updates only `scripts/proofs/exact-web-passkey-signin.mjs`
+and docs (`mobile/` is unchanged from `5bac3d42c`).
 
 Replaced: unimplemented browser sign-in in Exact Web (the phone's passkey/key
 flow and the Svelte desktop at `/` are unchanged).
