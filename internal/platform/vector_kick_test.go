@@ -17,7 +17,11 @@ package platform
 //      next pass covers it);
 //   5. a capture the ids wake skipped (set full, restart) is lost: the full
 //      pass must still find it;
-//   6. an owner-private or already-embedded capture is embedded by the wake.
+//   6. an owner-private or already-embedded capture is embedded by the wake;
+//   7. a capture written while a full pass runs waits for the pass's end (on
+//      the paper's store, passes back to back for ten minutes, 2026-12-25);
+//   8. a capture served from inside the pass is embedded again by its walk;
+//   9. a steady stream of served captures makes full passes run back to back.
 
 import (
 	"context"
@@ -251,5 +255,87 @@ func TestIdStepsWriteOneSummaryLineAndNoLinePerStep(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "corpusd vectors ids steps=4 named=4 embedded=4") {
 		t.Fatalf("no summary line:\n%s", logs.String())
+	}
+}
+
+// writingEmbedder runs write once, during the first call of the named kind,
+// and records the inputs in the order they were asked.
+type writingEmbedder struct {
+	inner    embedder.Embedder
+	inHealth bool
+	write    func()
+	once     sync.Once
+	asked    []string
+}
+
+func (w *writingEmbedder) Health(ctx context.Context) error {
+	if w.inHealth {
+		w.once.Do(w.write)
+	}
+	return w.inner.Health(ctx)
+}
+func (w *writingEmbedder) Embed(ctx context.Context, in []string) ([][]float32, error) {
+	w.asked = append(w.asked, in...)
+	if !w.inHealth {
+		w.once.Do(w.write)
+	}
+	return w.inner.Embed(ctx, in)
+}
+
+func (w *writingEmbedder) places(text string) (at []int) {
+	for i, in := range w.asked {
+		if strings.Contains(in, text) {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+func TestACaptureWrittenDuringAPassGoesBeforeThePassesNextStory(t *testing.T) { // 7
+	for _, c := range []struct {
+		name     string
+		inHealth bool
+		place    int
+	}{{"while the first story is embedded", false, 4}, {"before the stories are listed", true, 0}} {
+		f := newVecFixture(t)
+		for i := 0; i < 3; i++ {
+			f.story(t, fmt.Sprintf("doc-%d", i), 1, fmt.Sprintf("Story %d", i), storyText(fmt.Sprintf("tag%d", i)), time.Time{})
+		}
+		w := &writingEmbedder{inner: f.emb, inHealth: c.inHealth, write: func() {
+			f.capture(t, "o1", "c1", "fresh", "Fresh", "fresh capture text", time.Now().UTC(), false)
+		}}
+		f.store.SetEmbedder(w)
+		res := f.pass(t)
+		if res.StoryVersions != 3 || res.Captures != 1 || res.Served != 1 || f.count(t, "vec_captures") != 1 || f.count(t, "vec_story_passages") != 12 {
+			t.Fatalf("%s: %+v, %d captures, %d passages", c.name, res, f.count(t, "vec_captures"), f.count(t, "vec_story_passages"))
+		}
+		if at := w.places("fresh capture text"); len(at) != 1 || at[0] != c.place {
+			t.Fatalf("%s: the capture was asked at %v, want once at %d", c.name, at, c.place)
+		}
+	}
+}
+
+func TestACaptureServedDuringTheBacklogWalkIsEmbeddedOnce(t *testing.T) { // 8
+	f := newVecFixture(t)
+	f.captures(t, "o1", "c1", "old", 6, time.Now().UTC().Add(-100*time.Hour), func(i int) string { return fmt.Sprintf("old text number%d", i) }, time.Minute)
+	w := &writingEmbedder{inner: f.emb, write: func() {
+		// Named again while the first batch is embedded: rows of the page read.
+		for i := 0; i < 6; i++ {
+			f.store.NoteCapturesWritten(mustCaptureID(t, "o1", fmt.Sprintf("old-%d", i)))
+		}
+	}}
+	f.store.SetEmbedder(w)
+	res := f.pass(t)
+	if f.count(t, "vec_captures") != 6 || len(w.asked) != 6 || res.Captures != 6 {
+		t.Fatalf("%d vectors, %d inputs asked, %+v; want 6 captures asked once each", f.count(t, "vec_captures"), len(w.asked), res)
+	}
+}
+
+func TestAPassThatOnlyServedNamedCapturesIsNotFollowedAtOnce(t *testing.T) { // 9
+	f := newVecFixture(t)
+	f.capture(t, "o1", "c1", "k", "Page", "text", time.Now().UTC(), false)
+	res, err := f.svc.RunVectorPass(context.Background())
+	if err != nil || res.Captures != 1 || res.Served != 1 || res.Worked() {
+		t.Fatalf("%+v %v", res, err)
 	}
 }

@@ -1,7 +1,10 @@
 # corpusd's three repeated full scans in Postgres (2026-12-24)
 
-Status: story sweep and both metadata lookups fixed in this change; the
-incremental story walk is not fixed (what it would take below).
+Status: story sweep and both metadata lookups fixed in this change. The story
+walk (C) is replaced on 2026-12-25 by one statement that names the version
+edges without a vector; the change feed asked for below was not needed
+(`corpusd-story-search-returns-nothing-2026-12-25.md`, which also records that
+this change broke the story vector search from 13:10Z on 2026-12-24).
 
 ## Problem
 

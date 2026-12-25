@@ -8,6 +8,7 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"log"
 	"math"
@@ -88,9 +89,8 @@ func (s *Service) relatedRelianceCandidates(ctx context.Context, og *ObjectGraph
 }
 
 // relatedVectorCandidates reads semantic neighbours from the stored story
-// passage vectors of the story's latest version. It queries the existing
-// vec_story_passages table directly with that stored embedding (no embedder
-// call), filters by vecStoryEligibleSQL and the related walk's publication
+// passage vectors of the story's latest version (storiesNearVersion; no
+// embedder call), filters by vecStoryEligibleSQL and the related walk's publication
 // checks, and returns story candidates with their best cosine score. Absent
 // tables, an unsupported pgvector, or a story with no vector yield no
 // candidates.
@@ -109,25 +109,7 @@ func (s *Service) relatedVectorCandidates(ctx context.Context, og *ObjectGraphSt
 	}
 	ask := max(t.VectorLimit*3, 24)
 	perPassage := max(t.VectorLimit/2, 8)
-	query := `SELECT n.story_id, MAX(n.score) AS score FROM (
-		SELECT v.story_id, 1 - (v.embedding <=> q.embedding) AS score
-		FROM (
-			SELECT story_id, model, embedding
-			FROM vec_story_passages
-			WHERE version_id = ? AND model = ? AND embedding IS NOT NULL
-			ORDER BY ordinal
-			LIMIT 16
-		) q
-		JOIN LATERAL (
-			SELECT v.story_id, v.version_id, v.embedding
-			FROM vec_story_passages v
-			WHERE v.model = q.model AND v.embedding IS NOT NULL AND v.story_id <> q.story_id
-				AND ` + vecStoryEligibleSQL + `
-			ORDER BY v.embedding <=> q.embedding
-			LIMIT ?
-		) v ON TRUE
-	) n GROUP BY n.story_id ORDER BY MAX(n.score) DESC LIMIT ?`
-	rows, err := s.store.corpus().QueryContext(ctx, query, selfVersion, embedder.ModelHash, perPassage, ask)
+	near, err := s.store.storiesNearVersion(ctx, selfVersion, perPassage)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -136,28 +118,15 @@ func (s *Service) relatedVectorCandidates(ctx context.Context, og *ObjectGraphSt
 		log.Printf("related: story vectors unavailable: %v", err)
 		return nil, nil
 	}
-	defer rows.Close()
+	if len(near) > ask {
+		near = near[:ask]
+	}
 	scores := map[string]float64{}
-	for rows.Next() {
-		var id string
-		var score float64
-		if err := rows.Scan(&id, &score); err != nil {
-			return nil, err
-		}
-		if id == "" || id == selfPub || math.IsNaN(score) || score < t.VectorThreshold {
+	for _, h := range near {
+		if h.PublicationID == "" || h.PublicationID == selfPub || math.IsNaN(h.Score) || h.Score < t.VectorThreshold {
 			continue
 		}
-		if score > 1 {
-			score = 1
-		}
-		scores[id] = score
-	}
-	if err := rows.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		log.Printf("related: story vectors iterate: %v", err)
-		return nil, nil
+		scores[h.PublicationID] = min(h.Score, 1)
 	}
 	if len(scores) == 0 {
 		return nil, nil
@@ -431,5 +400,51 @@ func (s *Store) capturesSharingKeysBatched(ctx context.Context, keys []captureSi
 		}
 		_ = rows.Close()
 	}
+	return out, nil
+}
+
+// storiesNearVersion returns the other stories nearest to a version's first 16
+// passages, each once with its best passage, nearest first: for each passage the
+// perPassage nearest eligible ones, read as the story search reads them
+// (readNearestStories), so a crowd of withdrawn neighbours hides no open one.
+func (s *Store) storiesNearVersion(ctx context.Context, version string, perPassage int) ([]VectorStoryHit, error) {
+	tx, err := s.beginVectorRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	type passage struct{ story, vec string }
+	own, err := queryRows(ctx, tx, `SELECT story_id, embedding::text FROM vec_story_passages
+		WHERE version_id = ? AND model = ? AND embedding IS NOT NULL ORDER BY ordinal LIMIT 16`, []any{version, embedder.ModelHash}, func(rows *sql.Rows) (passage, error) {
+		var p passage
+		err := rows.Scan(&p.story, &p.vec)
+		return p, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	best := map[string]VectorStoryHit{}
+	for _, p := range own {
+		others := func(args []any) (string, []any) { return ` AND v.story_id <> ?`, append(args, p.story) }
+		hits, err := readNearestStories(ctx, tx, p.vec, others, perPassage)
+		if err != nil {
+			return nil, err
+		}
+		for _, h := range hits {
+			if b, ok := best[h.PublicationID]; !ok || h.Score > b.Score {
+				best[h.PublicationID] = h
+			}
+		}
+	}
+	out := make([]VectorStoryHit, 0, len(best))
+	for _, h := range best {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].PublicationID < out[j].PublicationID
+	})
 	return out, nil
 }

@@ -208,12 +208,9 @@ func (s *Store) SearchVectors(ctx context.Context, req VectorSearchRequest) (res
 
 	storyLimit := clamp(req.StoryLimit)
 	doneStories := s.retrievalTimer(retrievalVectorSearch)
-	sq, sargs := vectorStoryQuery(lit, window, storyLimit)
 	cw, cargsS := window([]any{embedder.ModelHash})
-	stories, mode, partial, err := runVectorList(ctx, s, sq, sargs, storyLimit, `SELECT COUNT(*) FROM vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL`+cw, cargsS, func(rows *sql.Rows) (VectorStoryHit, error) {
-		var h VectorStoryHit
-		err := rows.Scan(&h.PublicationID, &h.VersionID, &h.Ordinal, &h.Day, &h.TextSHA, &h.Score)
-		return h, err
+	stories, mode, partial, err := runVectorList(ctx, s, storyLimit, boundedCountSQL(`vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL`+cw), cargsS, func(ctx context.Context, tx *sql.Tx) ([]VectorStoryHit, error) {
+		return readNearestStories(ctx, tx, lit, window, storyLimit)
 	})
 	doneStories("vector_stories", len(stories), err)
 	if errors.Is(err, errVectorsUnsupported) {
@@ -233,10 +230,12 @@ func (s *Store) SearchVectors(ctx context.Context, req VectorSearchRequest) (res
 		doneCaptures := s.retrievalTimer(retrievalVectorSearch)
 		cq, cargs := vectorCaptureQuery(lit, req.Owner, req.Computer, window, capLimit)
 		cw, cargsC := window([]any{embedder.ModelHash, req.Owner, req.Computer})
-		caps, mode, partial, err := runVectorList(ctx, s, cq, cargs, capLimit, `SELECT COUNT(*) FROM vec_captures v WHERE v.model = ? AND v.embedding IS NOT NULL AND v.owner_id = ? AND v.computer_id = ?`+cw, cargsC, func(rows *sql.Rows) (VectorCaptureHit, error) {
-			var h VectorCaptureHit
-			err := rows.Scan(&h.CaptureID, &h.Day, &h.TextSHA, &h.Score)
-			return h, err
+		caps, mode, partial, err := runVectorList(ctx, s, capLimit, boundedCountSQL(`vec_captures v WHERE v.model = ? AND v.embedding IS NOT NULL AND v.owner_id = ? AND v.computer_id = ?`+cw), cargsC, func(ctx context.Context, tx *sql.Tx) ([]VectorCaptureHit, error) {
+			return queryRows(ctx, tx, cq, cargs, func(rows *sql.Rows) (VectorCaptureHit, error) {
+				var h VectorCaptureHit
+				err := rows.Scan(&h.CaptureID, &h.Day, &h.TextSHA, &h.Score)
+				return h, err
+			})
 		})
 		doneCaptures("vector_captures", len(caps), err)
 		if errors.Is(err, errVectorsUnsupported) {
@@ -277,17 +276,84 @@ func joinPartial(have, list, why string) string {
 	return have + list + ": " + why
 }
 
-// vectorStoryQuery is the story list's statement. The eligibility predicate
-// is in it, so a passage whose text stopped being public is not returned
-// before the sweep has removed it. ORDER BY is the bare distance so the
-// planner can use the HNSW index's order; ties are broken in Go.
-func vectorStoryQuery(lit string, window func([]any) (string, []any), limit int) (string, []any) {
+// vectorStoryQuery is one read of the story list: the near nearest passages
+// by distance alone, each with whether vecStoryEligibleSQL keeps it now. A
+// passage whose text stopped being public is so marked and the caller drops
+// it, before the sweep has removed its vector.
+//
+// The predicate is not in the WHERE of the ordered read. There, the planner
+// joined it from og_objects and og_edges: it expected one eligible passage (all
+// but none are), so it priced the ordered index read as a read of the whole
+// table and took a plan that checked every passage first. On the paper's store
+// that passed every deadline, so each search waited 3.6 s and got no story
+// (docs/problems/corpusd-story-search-returns-nothing-2026-12-25.md). In the
+// select list of a limited subquery it is one probe per nearest passage.
+func vectorStoryQuery(lit string, window func([]any) (string, []any), near int) (string, []any) {
 	args := []any{lit, embedder.ModelHash}
 	w, args := window(args)
-	args = append(args, lit, limit)
-	return `SELECT v.story_id, v.version_id, v.ordinal, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - (v.embedding <=> ?::halfvec(256)) AS score
-		FROM vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + ` AND ` + vecStoryEligibleSQL + `
-		ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?`, args
+	args = append(args, lit, near)
+	return `SELECT v.story_id, v.version_id, v.ordinal, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - v.dist AS score, ` + vecStoryEligibleSQL + ` AS eligible
+		FROM (SELECT v.story_id, v.version_id, v.ordinal, v.day, v.text_sha, v.embedding <=> ?::halfvec(256) AS dist
+			FROM vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + `
+			ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, args
+}
+
+// vectorStoryNearSpare is how many passages beyond the limit the first read of
+// the story list takes, for the ones that are no longer public.
+const vectorStoryNearSpare = 20
+
+// readNearestStories returns the limit nearest eligible passages. When the
+// nearest passages read held too few eligible ones, it reads four times as
+// many, until the limit is met or the read gave every passage it could.
+func readNearestStories(ctx context.Context, tx *sql.Tx, lit string, window func([]any) (string, []any), limit int) ([]VectorStoryHit, error) {
+	type nearHit struct {
+		hit      VectorStoryHit
+		eligible bool
+	}
+	for near := limit + vectorStoryNearSpare; ; near *= 4 {
+		q, args := vectorStoryQuery(lit, window, near)
+		read, err := queryRows(ctx, tx, q, args, func(rows *sql.Rows) (nearHit, error) {
+			var h nearHit
+			err := rows.Scan(&h.hit.PublicationID, &h.hit.VersionID, &h.hit.Ordinal, &h.hit.Day, &h.hit.TextSHA, &h.hit.Score, &h.eligible)
+			return h, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out []VectorStoryHit
+		for _, h := range read {
+			if h.eligible {
+				out = append(out, h.hit)
+			}
+		}
+		if len(out) >= limit || len(read) < near {
+			sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+			return out[:min(limit, len(out))], nil
+		}
+	}
+}
+
+// boundedCountSQL counts the rows of a FROM clause no further than the
+// question asked of it: whether there are more than vectorExactMaxRows.
+func boundedCountSQL(from string) string {
+	return fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 FROM %s LIMIT %d) z`, from, vectorExactMaxRows+1)
+}
+
+func queryRows[T any](ctx context.Context, tx *sql.Tx, query string, args []any, scan func(*sql.Rows) (T, error)) ([]T, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var got []T
+	for rows.Next() {
+		item, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, item)
+	}
+	return got, rows.Err()
 }
 
 // vectorCaptureQuery is the capture list's statement, scoped to one owner and
@@ -299,6 +365,33 @@ func vectorCaptureQuery(lit, owner, computer string, window func([]any) (string,
 	return `SELECT v.capture_id, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - (v.embedding <=> ?::halfvec(256)) AS score
 		FROM vec_captures v WHERE v.model = ? AND v.embedding IS NOT NULL AND v.owner_id = ? AND v.computer_id = ?` + w + ` AND ` + vecCaptureEligibleSQL + `
 		ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?`, args
+}
+
+// beginVectorRead begins a transaction with the settings of a vector read. The
+// caller rolls it back.
+func (s *Store) beginVectorRead(ctx context.Context) (*sql.Tx, error) {
+	tx, err := s.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, stmt := range []string{
+		`SET LOCAL statement_timeout = '` + vectorStatementTimeout(ctx) + `'`,
+		// strict_order keeps the answer in distance order whatever the filter
+		// drops; iterative scan keeps reading the graph until the limit is met.
+		`SET LOCAL hnsw.iterative_scan = strict_order`,
+		fmt.Sprintf(`SET LOCAL hnsw.ef_search = %d`, vectorEfSearch),
+		fmt.Sprintf(`SET LOCAL hnsw.max_scan_tuples = %d`, vectorMaxScanTuples),
+		// A generic plan does not know the LIMIT, and reads the table whole.
+		`SET LOCAL plan_cache_mode = force_custom_plan`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			if strings.Contains(err.Error(), "unrecognized configuration parameter") {
+				return nil, errors.Join(errVectorsUnsupported, tx.Rollback())
+			}
+			return nil, errors.Join(err, tx.Rollback())
+		}
+	}
+	return tx, nil
 }
 
 // runVectorList runs one list in its own transaction under a statement
@@ -318,48 +411,18 @@ func vectorCaptureQuery(lit, owner, computer string, window func([]any) (string,
 //     limit it is read again exactly;
 //   - an exact read that passes the statement deadline falls back to what the
 //     index gave, and partial says so.
-func runVectorList[T any](ctx context.Context, s *Store, query string, args []any, limit int, countQuery string, countArgs []any, scan func(*sql.Rows) (T, error)) (out []T, mode string, partial string, err error) {
-	tx, err := s.corpus().BeginTx(ctx, nil)
+func runVectorList[T any](ctx context.Context, s *Store, limit int, countQuery string, countArgs []any, read func(context.Context, *sql.Tx) ([]T, error)) (out []T, mode string, partial string, err error) {
+	tx, err := s.beginVectorRead(ctx)
 	if err != nil {
 		return nil, "", "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, stmt := range []string{
-		`SET LOCAL statement_timeout = '` + vectorStatementTimeout(ctx) + `'`,
-		// strict_order keeps the answer in distance order whatever the filter
-		// drops; iterative scan keeps reading the graph until the limit is met.
-		`SET LOCAL hnsw.iterative_scan = strict_order`,
-		fmt.Sprintf(`SET LOCAL hnsw.ef_search = %d`, vectorEfSearch),
-		fmt.Sprintf(`SET LOCAL hnsw.max_scan_tuples = %d`, vectorMaxScanTuples),
-	} {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			if strings.Contains(err.Error(), "unrecognized configuration parameter") {
-				return nil, "", "", errVectorsUnsupported
-			}
-			return nil, "", "", err
-		}
-	}
 	if vectorSearchTxHook != nil {
 		if err := vectorSearchTxHook(ctx, tx); err != nil {
 			return nil, "", "", err
 		}
 	}
-	collect := func() ([]T, error) {
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var got []T
-		for rows.Next() {
-			item, err := scan(rows)
-			if err != nil {
-				return nil, err
-			}
-			got = append(got, item)
-		}
-		return got, rows.Err()
-	}
+	collect := func() ([]T, error) { return read(ctx, tx) }
 	// The count and the exact read each run under a savepoint: a statement
 	// that passes the deadline (or fails) is undone and the list falls back to
 	// what the index gives, flagged partial; it never fails the search.
