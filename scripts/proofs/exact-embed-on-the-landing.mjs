@@ -1,0 +1,15 @@
+// The Exact app in a same-origin frame on the live landing page (docs/design/choir-news-exact-wimp-lens-2026-12-21.md, "The frame"): does a press in the PAGE start the
+// frame's sound, and does growing the frame to the whole window leave the audio clock running. It changes only the test browser's own copy of the page.
+//   node scripts/proofs/exact-embed-on-the-landing.mjs        (Playwright from frontend/node_modules; screenshots go to the system's temporary folder)
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+const { chromium, webkit } = createRequire(new URL('../../frontend/package.json', import.meta.url))('@playwright/test');
+const spy=()=>{window.__c=[];window.__s=0;for(const k of ['AudioContext','webkitAudioContext']){const O=window[k];if(O)window[k]=class extends O{constructor(...a){super(...a);__c.push(this)}}}const f=AudioBufferSourceNode.prototype.start;AudioBufferSourceNode.prototype.start=function(...a){__s++;return f.apply(this,a)}};
+await Promise.all([['chromium',chromium,1440,900],['webkit',webkit,1440,900],['chromium-phone',chromium,390,844],['webkit-phone',webkit,390,844]].map(async([n,t,width,height])=>{const b=await t.launch();try{const c=await b.newContext({viewport:{width,height}});const p=await c.newPage();await p.addInitScript(spy);const err=[];p.on('pageerror',e=>err.push(e.message.slice(0,80)));
+await p.goto('https://choir.news/');await p.waitForSelector('[data-landing-desktop]');
+await p.evaluate(()=>{const f=document.createElement('iframe');f.src='/exact/?page=paper/front';f.id='x';f.allow='autoplay; publickey-credentials-get; publickey-credentials-create';f.style.cssText='width:100%;height:600px;border:0';const b=document.createElement('button');b.id='go';b.textContent='Play here';b.onclick=()=>{const d=f.contentDocument;const el=[...d.querySelectorAll('button,[role=button]')].find(e=>/^\s*Play\s*$/.test(e.innerText)||e.getAttribute('aria-label')==='Play');window.__hit=!!el;el?.click()};const s=document.querySelector('[data-landing-hero]');s.prepend(f);s.prepend(b)});
+const fr=p.frameLocator('#x');const t0=Date.now();await fr.locator('[data-testid^=paper-story-]').first().waitFor({timeout:30000});const ready=Date.now()-t0;await p.waitForTimeout(1500);
+const st=()=>p.evaluate(()=>{const w=document.querySelector('#x').contentWindow;return {hit:window.__hit,ctx:w.__c.map(x=>x.state+' '+x.currentTime.toFixed(1)).join(),started:w.__s,w:w.innerWidth,desk:!!w.document.querySelector('[data-testid^=desk-window]')}});
+await p.click('#go');let a;for(let i=0;i<16;i++){await p.waitForTimeout(2000);a=await st();if(a.started)break}
+await p.evaluate(()=>{const f=document.querySelector('#x');f.style.cssText='position:fixed;inset:0;width:100vw;height:100dvh;border:0;z-index:99999';history.pushState({},'','/exact/')});await p.waitForTimeout(3000);const z=await st();const box=await p.locator('#x').boundingBox();
+console.log(n,'ready',ready,'| after the page\'s press',JSON.stringify(a),'| grown',JSON.stringify(z),JSON.stringify(box),err);await p.screenshot({path:`${tmpdir()}/exact-embed-${n}.png`})}catch(e){console.log(n,String(e).slice(0,200))}await b.close()}));
