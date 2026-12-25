@@ -374,6 +374,18 @@ export function recordSignal(taste: TasteState, ev: SignalEvent): TasteState {
   };
 }
 
+/** Ledger-only seen sync (no scores, no calibration): adds `key` only when absent and returns the exact same `taste` reference when already recorded. */
+export function markSeenOnly(taste: TasteState, key: string, outcome: SeenOutcome, now: number): TasteState {
+  const k = safeKey(key);
+  if (k === '') return taste;
+  for (const s of taste.seen) if (s.key === k) return taste;
+  let seen = taste.seen.slice();
+  seen.push({ key: k, at: timeVal(now), outcome });
+  seen.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  if (seen.length > MAX_SEEN) seen = seen.slice(0, MAX_SEEN);
+  return { ...taste, seen };
+}
+
 /** T5-T6: Rank unseen stories for listening mode using base rank, local taste, survey picks, and section diversity damping.
  *  Cold-start invariant: zero taste signals and zero survey picks returns `rankStoriesForRadio(stories, now)` directly. */
 export function rankStoriesForListening(
@@ -401,22 +413,30 @@ export function rankStoriesForListening(
     const score = baseScore + (prob - 0.5) * 2.2 - (skippedBySurvey ? SKIP_SURVEY_PENALTY : 0);
     return { s, idx, sec: metaSectionKeys(meta).primary, score };
   });
-  const remaining = scored.slice();
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  const n = scored.length;
+  const used = new Uint8Array(n);
+  const altCursor = new Map<string, number>();
   const tail = recentSections.slice(-2).map(sectionNorm);
   const out: Story[] = [];
-  while (remaining.length > 0) {
+  let head = 0;
+  for (let picked = 0; picked < n; picked++) {
+    while (head < n && used[head]) head += 1;
+    if (head >= n) break;
     const streakSec = tail.length >= 2 && tail[tail.length - 1] !== '' && tail[tail.length - 1] === tail[tail.length - 2] ? tail[tail.length - 1] : '';
-    let bestAt = 0;
-    let bestScore = Number.NEGATIVE_INFINITY;
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i];
-      const eff = cand.score - (streakSec !== '' && cand.sec === streakSec ? DIVERSITY_PENALTY : 0);
-      if (eff > bestScore || (eff === bestScore && cand.idx < remaining[bestAt].idx)) {
-        bestScore = eff;
-        bestAt = i;
+    let bestAt = head;
+    if (streakSec !== '' && scored[head].sec === streakSec) {
+      let j = Math.max(head + 1, altCursor.get(streakSec) ?? 0);
+      while (j < n && (used[j] || scored[j].sec === streakSec)) j += 1;
+      altCursor.set(streakSec, j);
+      if (j < n) {
+        const headEff = scored[head].score - DIVERSITY_PENALTY;
+        const altEff = scored[j].score;
+        if (altEff > headEff || (altEff === headEff && scored[j].idx < scored[head].idx)) bestAt = j;
       }
     }
-    const chosen = remaining.splice(bestAt, 1)[0];
+    used[bestAt] = 1;
+    const chosen = scored[bestAt];
     out.push(chosen.s);
     tail.push(chosen.sec);
     if (tail.length > 2) tail.shift();

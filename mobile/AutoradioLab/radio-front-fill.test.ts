@@ -178,10 +178,10 @@ describe('F3 multi-page cursor pagination and Magazine deepening', () => {
     expect(cursorsSeen).toContain('news:cur-3');
     expect(cursorsSeen).toContain('opinion:page1');
     expect(cursorsSeen.filter((c) => c === 'news:cur-2').length).toBe(1);
-    // With MAX_DEEPEN_FETCHES = 5, round 2 fetches both news:cur-3 (n5, n6, world) and opinion:page1 (mag-1..4, opinion);
-    // diversity damping breaks the consecutive 'world' streak after n1..n4 with p/mag-1 before playing n5, n6 and the rest.
+    // Because F3 sets e.state = 'heard' directly (ledger-only sync, zero fabricated taste signals),
+    // cold-start parity preserves rankStoriesForRadio order: n1..n6 (newer) before mag-1..mag-4 (older), 0 repeats.
     expect(new Set(placed).size).toBe(10);
-    expect(placed).toEqual(['p/n1', 'p/n2', 'p/n3', 'p/n4', 'p/mag-1', 'p/n5', 'p/n6', 'p/mag-2', 'p/mag-3', 'p/mag-4']);
+    expect(placed).toEqual(['p/n1', 'p/n2', 'p/n3', 'p/n4', 'p/n5', 'p/n6', 'p/mag-1', 'p/mag-2', 'p/mag-3', 'p/mag-4']);
   });
 });
 
@@ -340,6 +340,182 @@ describe('F4 Round-2 durability regressions (B1 read clobber, B2 missed ledger p
     expect(cursors).toContain('news:after-empty');
     const refs = r.rt.store.sheet.entries.map((e) => e.source?.ref).filter((x): x is string => Boolean(x));
     expect(refs).toEqual(['pub:/p/a1', 'pub:/p/a2', 'pub:/p/a3', 'pub:/p/a4']);
+  });
+});
+
+describe('F5 Round-3 regressions (B1 relaunch idempotence, B2 single count + late skip + voice turnOps, NB1 first-session survey)', () => {
+  const memStore = () => {
+    const files = new Map<string, Uint8Array>();
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return b; },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+    return { files, storage };
+  };
+
+  test('B1 relaunching 5 times with no listening leaves calibration and scores strictly unchanged', async () => {
+    const { readTaste } = await import('./radio-taste.ts');
+    const { resetRadio } = await import('./radio-bridge.ts');
+    const { paperStory } = await import('./runsheet-entries.ts');
+    const { storage } = memStore();
+
+    await wipeRadio(storage);
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    await r.fetchFront();
+    const s1 = paperStory('/p/s1', 'Story 1');
+    r.rt.play(s1);
+    await r.rt.pump({ freshFacts: true });
+    line('ended', s1.id, { end: 'finished', rendered: true, seconds: 40 });
+    current = '';
+    await radioHold(storage, native as never);
+
+    const baseline = await readTaste(storage);
+    expect(baseline.calibration.total).toBe(1);
+    expect(baseline.calibration.heard).toBe(1);
+    expect(baseline.seen.length).toBe(1);
+    const worldScore = baseline.sections.world.score;
+    const newsScore = baseline.kinds.news.score;
+
+    for (let i = 0; i < 5; i++) {
+      resetRadio();
+      await radioHold(storage, native as never);
+      const after = await readTaste(storage);
+      expect(after.calibration.total).toBe(1);
+      expect(after.calibration.heard).toBe(1);
+      expect(after.seen.length).toBe(1);
+      expect(after.sections.world.score).toBe(worldScore);
+      expect(after.kinds.news.score).toBe(newsScore);
+    }
+  });
+
+  test('B2 single count with empty ahead: late skip scores once at -0.35 and single heard scores once', async () => {
+    const { readTaste } = await import('./radio-taste.ts');
+    const { radioMove } = await import('./radio-bridge.ts');
+    const { paperStory } = await import('./runsheet-entries.ts');
+    const { storage } = memStore();
+    const lateNative = {
+      available: true,
+      later: async (r: Call) => {
+        calls.push(r);
+        if (r.op === 'radioFacts') return { at, ready: true, turnOpen: false, position: { block: 0, seconds: 35 }, wants: false, foreground: true, inbox: [] };
+        if (r.op === 'deck') {
+          const a = r.args ?? {};
+          if (r.name === 'deckPlay') { current = String(a.id); line('started', current); }
+          if (r.name === 'deckAct' && a.op === 'stop') current = '';
+          if (r.name === 'deckAck') journal = journal.filter((l) => (l.seq as number) > Number(a.seq));
+          return { why: current ? 'playing' : 'empty', item: current, block: 0, seconds: current ? 35 : 0, duration: 120, held, seq, acked: 0, journal };
+        }
+        return { ok: true };
+      },
+    };
+
+    adoptNative(lateNative as never, 'test');
+    await wipeRadio(storage);
+    await radioHold(storage, lateNative as never);
+    const r = await getRadio(storage, lateNative as never, false);
+    await r.fetchFront();
+    const s1 = paperStory('/p/s1', 'Story 1');
+    r.rt.play(s1);
+    await r.rt.pump({ freshFacts: true });
+    expect(r.rt.store.ahead().length).toBe(0);
+    await radioMove(storage, lateNative as never, 'next');
+
+    const skippedTaste = await readTaste(storage);
+    expect(skippedTaste.calibration.total).toBe(1);
+    expect(skippedTaste.calibration.heard).toBe(0);
+    expect(skippedTaste.sections.world.neg).toBe(1);
+    expect(skippedTaste.sections.world.score).toBeCloseTo(-0.35, 6);
+
+    adoptNative(native as never, 'test');
+    await wipeRadio(storage);
+    await radioHold(storage, native as never);
+    const r2 = await getRadio(storage, native as never, false);
+    await r2.fetchFront();
+    const s2 = paperStory('/p/s2', 'Story 2');
+    r2.rt.play(s2);
+    await r2.rt.pump({ freshFacts: true });
+    expect(r2.rt.store.ahead().length).toBe(0);
+    line('ended', s2.id, { end: 'finished', rendered: true, seconds: 40 });
+    current = '';
+    await radioHold(storage, native as never);
+
+    const heardTaste = await readTaste(storage);
+    expect(heardTaste.calibration.total).toBe(1);
+    expect(heardTaste.calibration.heard).toBe(1);
+  });
+
+  test('B2/NB2 voice turnOps skip uses pre-op airReport and clear records cleared (-0.2) instead of removed (-0.8)', async () => {
+    const { readTaste } = await import('./radio-taste.ts');
+    const { paperStory } = await import('./runsheet-entries.ts');
+    const { resetTurnLog } = await import('./voice-queue.ts');
+    const { storage } = memStore();
+    resetTurnLog();
+    const inboxQueue: string[] = [];
+    const voiceNative = {
+      available: true,
+      later: async (r: Call) => {
+        calls.push(r);
+        if (r.op === 'radioFacts') {
+          const out = inboxQueue.splice(0);
+          return { at, ready: true, turnOpen: false, position: { block: 0, seconds: 35 }, wants: false, foreground: true, inbox: out };
+        }
+        if (r.op === 'deck') {
+          const a = r.args ?? {};
+          if (r.name === 'deckPlay') { current = String(a.id); line('started', current); }
+          if (r.name === 'deckAct' && a.op === 'stop') current = '';
+          if (r.name === 'deckAck') journal = journal.filter((l) => (l.seq as number) > Number(a.seq));
+          return { why: current ? 'playing' : 'empty', item: current, block: 0, seconds: current ? 35 : 0, duration: 120, held, seq, acked: 0, journal };
+        }
+        return { ok: true };
+      },
+    };
+
+    adoptNative(voiceNative as never, 'test');
+    await wipeRadio(storage);
+    await radioHold(storage, voiceNative as never);
+    const r = await getRadio(storage, voiceNative as never, false);
+    await r.fetchFront();
+    const s1 = paperStory('/p/s1', 'Story 1');
+    const s2 = paperStory('/p/s2', 'Story 2');
+    const s3 = paperStory('/p/s3', 'Story 3');
+    r.rt.play(s1);
+    r.rt.queue(s2);
+    r.rt.queue(s3);
+    await r.rt.pump({ freshFacts: true });
+
+    inboxQueue.push(JSON.stringify({ verb: 'turnOps', json: JSON.stringify({ turn_id: 'turn-skip-1', base_version: r.rt.store.sheet.version, ops: [{ op: 'skip', id: s1.id }] }) }));
+    await radioHold(storage, voiceNative as never);
+    const afterSkip = await readTaste(storage);
+    expect(afterSkip.calibration.total).toBe(1);
+    expect(afterSkip.sections.world.neg).toBe(1);
+    expect(afterSkip.sections.world.score).toBeCloseTo(-0.35, 6);
+
+    expect(r.rt.store.ahead().length).toBe(1);
+    inboxQueue.push(JSON.stringify({ verb: 'turnOps', json: JSON.stringify({ turn_id: 'turn-clear-1', base_version: r.rt.store.sheet.version, ops: [{ op: 'clear' }] }) }));
+    await radioHold(storage, voiceNative as never);
+    const afterClear = await readTaste(storage);
+    expect(afterClear.calibration.total).toBe(1);
+    // s2 promoted on air after s1 skip; the remaining cleared ahead entry s3 (-0.2) drops world from -0.35 to -0.55 (not -1.15 from -0.8 removed).
+    expect(afterClear.sections.world.score).toBeCloseTo(-0.55, 6);
+  });
+
+  test('NB1 survey picks saved after first boot apply in the same session without relaunch', async () => {
+    const { surveyAct, wipeSurvey } = await import('./onboarding-survey.ts');
+    const { storage } = memStore();
+    await wipeSurvey(storage);
+    await wipeRadio(storage);
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    expect(r.surveyPicks).toEqual([]);
+
+    await surveyAct('set', 'World', '0', 'World', storage);
+    await radioHold(storage, native as never);
+    expect(r.surveyPicks).toEqual([{ label: 'World', level: 0 }]);
   });
 });
 

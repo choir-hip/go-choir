@@ -14,6 +14,7 @@ import {
   TASTE_FILE,
   freshTaste,
   learnedInterestsForCarry,
+  markSeenOnly,
   parseTaste,
   predictEngageProb,
   rankStoriesForListening,
@@ -242,5 +243,31 @@ describe('persistence and carry (T7)', () => {
     expect(cut.seen[0].outcome).toBe('skipped');
     expect(cut.sections.world).toBeUndefined();
     expect(cut.calibration.total).toBe(0);
+  });
+
+  test('T9 markSeenOnly is ledger-only and reference-idempotent; O(n log n) diversity ranking handles 2500 stories quickly', () => {
+    const base = freshTaste();
+    const first = markSeenOnly(base, 'pub/only-1', 'heard', NOW);
+    expect(first).not.toBe(base);
+    expect(seenRouteSet(first).has('pub/only-1')).toBe(true);
+    expect(first.sections).toEqual({});
+    expect(first.entities).toEqual({});
+    expect(first.kinds).toEqual({});
+    expect(first.shows).toEqual({});
+    expect(first.calibration).toEqual({ total: 0, heard: 0, brierSum: 0 });
+    expect(markSeenOnly(first, 'pub/only-1', 'skipped', NOW + 1000)).toBe(first);
+
+    const sections = ['world', 'tech', 'science', 'sports', 'business'];
+    const big: Story[] = Array.from({ length: 2500 }, (_, i) => mkStory(`/p/s-${i}`, sections[i % 5 === 0 ? 0 : i % sections.length], { updated: NOW - i * 1000 }));
+    let learned = freshTaste();
+    learned = recordSignal(learned, { kind: 'heard', meta: { key: 'pub/w1', section: 'world', kind: 'news' }, now: NOW });
+    learned = recordSignal(learned, { kind: 'heard', meta: { key: 'pub/w2', section: 'world', kind: 'news' }, now: NOW });
+    const t0 = performance.now();
+    const ranked = rankStoriesForListening(big, NOW, learned, [], ['world', 'world']);
+    const elapsed = performance.now() - t0;
+    expect(ranked.length).toBe(2500);
+    expect(new Set(ranked.map((s) => s.route)).size).toBe(2500);
+    expect(ranked[0].section).not.toBe('world');
+    expect(elapsed).toBeLessThan(50);
   });
 });

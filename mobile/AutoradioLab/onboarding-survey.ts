@@ -102,10 +102,14 @@ export async function readSurvey(storage: Storage | undefined): Promise<Saved> {
 }
 
 let tail: Promise<unknown> = Promise.resolve();
+let writeSeq = 0;
+/** Monotonic sequence incremented whenever SURVEY_FILE is written or wiped in this process, so readers like radio-bridge reload survey picks in the same session. */
+export const surveyWriteSeq = (): number => writeSeq;
 /** Sign-out: forget the writes queued behind the one in flight (their generation has moved, so they would write nothing anyway) and the file. */
 export function forgetSurvey(): void { tail = Promise.resolve(); }
 export async function wipeSurvey(storage: Storage | undefined): Promise<void> {
   forgetSurvey();
+  writeSeq += 1;
   if (!storage) return;
   try { await storage.fs.rm(SURVEY_FILE); } catch (e) { try { await storage.fs.stat(SURVEY_FILE); } catch { return; } throw e; }
 }
@@ -122,7 +126,10 @@ function mutate(storage: Storage | undefined, env: Env, change: (s: Saved) => Sa
     next.origin = (await isOut(env)) ? 'signedOut' : 'account';
     if (gen !== accountGeneration()) return false;
     const ok = await writeCurrent(gen, storage, SURVEY_FILE, new TextEncoder().encode(JSON.stringify({ v: 1, origin: next.origin, picks: next.picks })));
-    if (ok) { try { await env.changed?.(storage); } catch { /* the signed-out copy is made again at the next change and at sign-in */ } }
+    if (ok) {
+      writeSeq += 1;
+      try { await env.changed?.(storage); } catch { /* the signed-out copy is made again at the next change and at sign-in */ }
+    }
     return ok;
   };
   const p = tail.then(run, run);

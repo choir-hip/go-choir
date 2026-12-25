@@ -372,6 +372,9 @@ export class RadioRuntime {
 
   private async refreshFacts(): Promise<void> { if (this.native) { try { this.facts = await this.native.facts(); } catch { /* keep the last */ } } }
 
+  /** Current playback position for the entry on air (used when voice turnOps skip an entry outside director.next). */
+  airReport(): AirReport { return this.report(); }
+
   private report(): AirReport {
     const st = this.deckState;
     const air = this.store.onAir();
