@@ -8,6 +8,8 @@
 # What `env -i` would drop and Exact reads from its environment (build-and-ship.md, "Archive, TestFlight, CI"): the signing pair, the version and build number and the
 # export-compliance answer: passed only when set, so a development build is exactly as it was. EXACT_DEV_MENU=0 is given to every build: Exact's developer menu is off in every
 # build of this app, so nothing in a build reads a caller's value.
+# An Android build is also given, only when the caller set them: the four upload-keystore variables (Exact's names) and the 32-bit Hermes bundle directory. The signing values
+# are never arguments of any command (`ps` shows arguments): they travel on a pipe (file descriptor 3) and are exported inside the sanitized environment.
 exact_run() {
   EXACT2="$HERE/.exact-src" "$HERE/scripts/check-exact-pin.sh" || return 1      # the wrong Exact must never build quietly (see exact.pin)
   _variant="$("$HERE/scripts/app-identity.sh" variant)" || return 1
@@ -63,9 +65,26 @@ exact_run() {
   [ -z "$_variant" ] || set -- "$@" "EXACT_VARIANT=$_variant"
   while [ "$_n" -gt 0 ]; do _a="$1"; shift; set -- "$@" "$_a"; _n=$((_n - 1)); done   # the assignments first, then the command
   "$HERE/scripts/gen-build-info.sh" || return 1     # About names the commit: never build from the previous commit's build-info.gen.ts
-  ( cd "$HERE/AutoradioLab" || exit 1
-    exec env -i HOME="$HOME" USER="${USER:-$(id -un)}" TMPDIR="${TMPDIR:-/tmp}" BUN="$_bun" APP_ID="$_scheme" \
-      PATH="$_path" \
-      DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer EXACT2="$HERE/.exact-src" EXACT_FEEDBACK=0 EXACT_DEV_MENU=0 \
-      "$@" )
+  _signing=""
+  if [ -n "$_android" ]; then
+    for _v in EXACT_KEYSTORE EXACT_KEYSTORE_PASSWORD EXACT_KEY_ALIAS EXACT_KEY_PASSWORD; do
+      eval "_isset=\${$_v+set}"
+      [ -z "$_isset" ] || _signing="$_signing $_v"
+    done
+  fi
+  if [ -z "$_signing" ]; then ( _exact_sanitized "$@" ); return; fi
+  # With signing: a shell inside `env -i` reads each named value from fd 3, exports it and runs the command through env (which applies the assignments above).
+  set -- /bin/sh -c 'for _v in $0; do IFS= read -r "$_v" <&3 || exit 1; export "$_v"; done; exec 3<&-; exec env "$@"' "$_signing" "$@"
+  { for _v in $_signing; do eval "printf '%s\n' \"\$$_v\""; done; } | {
+    exec 3<&0 0<&4 4<&-      # the values on fd 3, the caller's own stdin back on 0
+    _exact_sanitized "$@"
+  } 4<&0
+}
+# Replaces the (sub)shell it is called in with the command, in AutoradioLab/ and the sanitized environment. exact_run's own variables are read.
+_exact_sanitized() {
+  cd "$HERE/AutoradioLab" || exit 1
+  exec env -i HOME="$HOME" USER="${USER:-$(id -un)}" TMPDIR="${TMPDIR:-/tmp}" BUN="$_bun" APP_ID="$_scheme" \
+    PATH="$_path" \
+    DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer EXACT2="$HERE/.exact-src" EXACT_FEEDBACK=0 EXACT_DEV_MENU=0 \
+    "$@"
 }
