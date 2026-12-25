@@ -116,25 +116,106 @@ describe('P5 fast mode', () => {
 });
 
 describe('P6 no list-stepping seed expressions and strict FieldGround lookup', () => {
-  test('no contract passes a list operation in seed=', () => {
+  const SKIP_DIRS = new Set(['node_modules', '.exact', 'target', 'dist']);
+  const LIST_STEP_RE = /\.(map|join|filter|slice|concat|flat|split|includes|indexOf)\(|\b(sortBy|sum|range)\(/;
+  const allContracts = (dir: URL, prefix = ''): string[] => {
+    const out: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) continue;
+        out.push(...allContracts(new URL(`${entry.name}/`, dir), `${prefix}${entry.name}/`));
+      } else if (entry.name.endsWith('.contract')) {
+        out.push(`${prefix}${entry.name}`);
+      }
+    }
+    return out;
+  };
+  const extractSeedExprs = (src: string): { line: number; expr: string }[] => {
+    const out: { line: number; expr: string }[] = [];
+    const re = /(?<![A-Za-z0-9_])seed=/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src)) !== null) {
+      let i = m.index + m[0].length;
+      let depth = 0;
+      let quote = '';
+      while (i < src.length) {
+        const ch = src[i]!;
+        if (quote) {
+          if (ch === '\\') { i += 2; continue; }
+          if (ch === quote) quote = '';
+          i += 1;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') { quote = ch; i += 1; continue; }
+        if (ch === '(' || ch === '[' || ch === '{') { depth += 1; i += 1; continue; }
+        if (ch === ')' || ch === ']' || ch === '}') {
+          if (depth === 0) break;
+          depth -= 1;
+          i += 1;
+          continue;
+        }
+        if (depth === 0 && (ch === ',' || ch === '\n')) break;
+        i += 1;
+      }
+      const line = src.slice(0, m.index).split('\n').length;
+      out.push({ line, expr: src.slice(m.index + m[0].length, i).trim() });
+    }
+    return out;
+  };
+  const collectFnBodies = (src: string): Map<string, string> => {
+    const map = new Map<string, string>();
+    const lines = src.split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = /^fn\s+([A-Za-z_]\w*)\s*\(/.exec(lines[i]!);
+      if (!m) continue;
+      const body: string[] = [lines[i]!];
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const next = lines[j]!;
+        if (next.trim() === '' || /^(fn|component|members|shape|use|resource|derive|state|action|task)\b/.test(next)) break;
+        body.push(next);
+      }
+      map.set(m[1]!, body.join('\n'));
+    }
+    return map;
+  };
+
+  test('no contract passes a list operation in seed= (including multiline and helper bodies)', () => {
     const hits: string[] = [];
-    for (const f of readdirSync(new URL('.', import.meta.url)).filter((n) => n.endsWith('.contract'))) {
-      const lines = code(`./${f}`).split('\n');
-      for (let i = 0; i < lines.length; i += 1) {
-        const line = lines[i]!;
-        if (/\bseed=/.test(line) && /\.(map|join|filter|slice|concat)\(/.test(line)) {
-          hits.push(`${f}:${i + 1}: ${line.trim()}`);
+    const root = new URL('.', import.meta.url);
+    for (const f of allContracts(root)) {
+      const src = code(`./${f}`);
+      const fns = collectFnBodies(src);
+      for (const { line, expr } of extractSeedExprs(src)) {
+        if (LIST_STEP_RE.test(expr)) {
+          hits.push(`${f}:${line}: ${expr.replace(/\s+/g, ' ')}`);
+          continue;
+        }
+        const seen = new Set<string>();
+        const queue = [...expr.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].map((k) => k[1]!);
+        while (queue.length > 0) {
+          const name = queue.shift()!;
+          if (seen.has(name)) continue;
+          seen.add(name);
+          const body = fns.get(name);
+          if (!body) continue;
+          if (LIST_STEP_RE.test(body)) hits.push(`${f}:${line}: via ${name}()`);
+          for (const nested of body.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)) queue.push(nested[1]!);
         }
       }
     }
     expect(hits).toEqual([]);
   });
-  test('FieldGround evaluates seed strictly through by-value helpers', () => {
+  test('FieldGround and PageField evaluate seed/brushKey strictly through by-value helpers', () => {
     const ground = code('./ground.contract');
     const field = ground.slice(ground.indexOf('component FieldGround'), ground.indexOf('component PageField'));
     expect(field).toContain('fieldHasSeed(');
     expect(field).toContain('fieldExact(');
     expect(field).toContain('fieldFallback(');
+    expect(field).toContain('brushExact(');
     expect(field).not.toContain('grounds.filter(');
+    expect(field).not.toContain('brushes.filter(');
+    const pageField = ground.slice(ground.indexOf('component PageField'));
+    expect(pageField).toContain('brushExact(');
+    expect(pageField).not.toContain('brushes.filter(');
   });
 });

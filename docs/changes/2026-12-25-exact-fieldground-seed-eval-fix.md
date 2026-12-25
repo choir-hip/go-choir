@@ -10,7 +10,7 @@ record update in `docs/problems/exact-web-many-windows-runner-poison-2026-12-25.
 `brushExact` by-value helpers so `FieldGround` and `PageField` evaluate `seed`
 and `brushKey` once before filtering `grounds`/`brushes` instead of once per
 element. `paper.contract` replaces all four `b.items.map(s => s.title).join(" ")`
-band seeds with O(1) `bandSeed(b)` (`${b.id}|${leadTitle}|${b.items.length}`, or
+band seeds with O(1) `bandSeed(b)` (`${b.id}|${firstTitle}|${b.items.length}`, or
 `b.id` when empty). `viewers.contract` replaces `r.cells.join(" ")` with O(1)
 `csvHeadSeed(info.name, r.cells)`. No Go, `paper.ts`, `paper-types.contract`, or
 native code changed.
@@ -23,7 +23,7 @@ Exact compiles component props as unmemoized call-by-name thunks, so referencing
 Proof: In `/Users/wiz/Dev/go-choir/.lane/trees/exact-many-windows-seed-fix`:
 `EXACT2=/Users/wiz/Dev/go-choir/.lane/trees/qa-mac/mobile/.exact-src bun exact.mjs contract build app.contract --json --errors-only` printed `[]`;
 `bun test perf-budgets.test.ts paper.test.ts desk-stage.test.ts`: 94 pass, 0 fail,
-921 expect() calls across 3 files; `check-entries: ok`,
+925 expect() calls across 3 files; `check-entries: ok`,
 `check-doc-standing: 420 Standing lines ok`,
 `check-goal-files: 96 files scanned, all goal files pass`,
 `guest-security-epoch: PASS: origin/main..HEAD (security_epoch 129)`.

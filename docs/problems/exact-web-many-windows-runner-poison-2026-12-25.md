@@ -1,6 +1,6 @@
 # Many open windows poison the Exact 2 web runner with `IterationLimit` (2026-12-25)
 
-Standing: governing | kind: happened | settled-by: live Playwright sweep of `https://choir.news/exact/` in Chromium and WebKit (6-window tile/resize and 16-window maximize) showing zero `poisoned|IterationLimit|refused advance` journal entries after Wave R1 (`groundRoomedWith`) ships
+Standing: governing | kind: happened | settled-by: live Playwright sweep of `https://choir.news/exact/` in Chromium and WebKit (6-window tile/resize and 16-window maximize) showing zero `poisoned|IterationLimit|refused advance` journal entries after Wave R1b (`ground.contract` by-value lookups + O(1) `bandSeed`/`csvHeadSeed`) ships
 
 ## Problem
 
