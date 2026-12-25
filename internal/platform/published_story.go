@@ -81,7 +81,7 @@ func isPublicationVersionCanonicalID(id string) bool {
 
 // readCanonicalPublicationVersion loads one immutable, active, public
 // choir.publication_version object and projects its quotable blocks using
-// texturewrite.PublicationBlocks (v2 bodies strictly via PublicViewV2).
+// texturewrite.PublicationBlocks (v2/v4 bodies strictly via PublicViewV4).
 func (s *Service) readCanonicalPublicationVersion(ctx context.Context, versionID string) (*canonicalPublishedStory, error) {
 	og := s.ogStore()
 	if og == nil {

@@ -6,11 +6,14 @@
 // a scenario value outside its param's range, an expression that was not checked before it ran, a stepper that lands off the grid (0.1 + 0.2) or an output that disagrees with the server's `scenario-eval.json`; a text
 // that is not the server's projection of the same block; a model string that becomes markup, a colour or a link (every field is data, and only text nodes are drawn).
 import { checkScenario, evalFlat, flattenExpr, formatNumber, type FlatNode, type Scenario } from './texture-scenario.ts';
+import { stateAt } from './texture-v4-state.ts';
 
 export type Obj = Record<string, unknown>;
 export type Audience = 'public' | 'owner';
 export const V2_SCHEMA = 'choir.texture_doc.v2';
-export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame', 'transclusion'] as const;
+export const V4_SCHEMA = 'choir.texture_doc.v4';
+export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame', 'transclusion', 'chart', 'graph', 'scene'] as const;
+const V4_ONLY_KINDS = new Set<string>(['chart', 'graph', 'scene']);
 export type BlockKind = (typeof BLOCK_KINDS)[number];
 
 export type Ref = { source_entity_id: string; selector?: number };
@@ -20,6 +23,13 @@ export type Cell = { value: string; unit?: string; ref?: Ref; as_of?: string };
 export type Event = { id: string; at: string; text: string; refs: Ref[]; status: string; resolves_by?: string };
 export type FlatParam = { name: string; unit: string; min: number; max: number; default: number; ref?: Ref; assumption?: boolean };
 export type FlatOutput = { name: string; unit: string; expr: FlatNode[] };
+export type ChartPoint = { x: string; y: number; label?: string; ref?: Ref };
+export type ChartSeries = { id: string; label: string; tone: string; points: ChartPoint[]; ref?: Ref };
+export type ChartAnnotation = { id: string; x: string; label: string; tone: string; ref?: Ref };
+export type GraphNode = { id: string; label: string; group?: string; status: string; detail?: string; ref?: Ref; target_block_id?: string };
+export type GraphEdge = { from: string; to: string; label?: string; kind: string; weight?: number };
+export type SceneParamOverride = { name: string; value: number };
+export type SceneCue = { id: string; start_frame: number; end_frame: number; target_block_id: string; focus_ids: string[]; param_overrides: SceneParamOverride[]; spoken_text: string; refs: Ref[] };
 export type TypedBlock = {
   type: string; id: string;
   para?: { type: string; id: string; spans: Span[]; derived_from: Ref[] };
@@ -32,6 +42,9 @@ export type TypedBlock = {
   changed?: { type: string; id: string; since: string; added: string[]; retired: string[]; reworded: string[] };
   frame?: { type: string; id: string; text: string; from: string; to: string; derived_from: Ref[] };
   transclusion?: { type: string; id: string; ref: Ref; quote: string; caption?: string; derived_from: Ref[] };
+  chart?: { type: string; id: string; kind: string; x_mode: string; caption: string; x_label?: string; y_label?: string; y_unit?: string; series: ChartSeries[]; annotations: ChartAnnotation[]; derived_from: Ref[] };
+  graph?: { type: string; id: string; layout: string; caption: string; nodes: GraphNode[]; edges: GraphEdge[]; derived_from: Ref[] };
+  scene?: { type: string; id: string; caption: string; fps: number; duration_frames: number; cues: SceneCue[]; derived_from: Ref[] };
 };
 
 export type Para = NonNullable<TypedBlock['para']>;
@@ -64,35 +77,264 @@ export function refsOfBlock(b: TypedBlock): Ref[] {
   if (b.clip) add([b.clip.source]);
   if (b.figure) add([b.figure.ref]);
   if (b.transclusion) add([b.transclusion.ref]);
+  if (b.chart) {
+    const start = out.length;
+    for (const s of b.chart.series) {
+      add([s.ref]);
+      for (const p of s.points) add([p.ref]);
+    }
+    for (const a of b.chart.annotations) add([a.ref]);
+    if (out.length === start) add(b.chart.derived_from);
+  }
+  if (b.graph) {
+    const start = out.length;
+    for (const n of b.graph.nodes) add([n.ref]);
+    if (out.length === start) add(b.graph.derived_from);
+  }
+  if (b.scene) {
+    const start = out.length;
+    for (const c of b.scene.cues) add(c.refs);
+    if (out.length === start) add(b.scene.derived_from);
+  }
   return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the public view (D1)
 
+const PROSE_KINDS = new Set(['paragraph', 'heading', 'bullet_list', 'ordered_list', 'list_item', 'blockquote', 'code_block', 'horizontal_rule', 'embed']);
+
+function blockSourceEntityIDs(b: Obj): Set<string> {
+  const ids = new Set<string>();
+  const addRef = (v: unknown): void => { const r = refOf(v); if (r) ids.add(r.source_entity_id); };
+  const addRefs = (v: unknown): void => { for (const r of refs(v)) ids.add(r.source_entity_id); };
+  const walkExpr = (v: unknown): void => {
+    if (!isObj(v)) return;
+    addRef(v.ref);
+    if (Array.isArray(v.args)) for (const a of v.args) walkExpr(a);
+  };
+  const walkProse = (n: unknown): void => {
+    if (!isObj(n)) return;
+    if (n.type === 'source_ref' && isObj(n.attrs) && str(n.attrs.source_entity_id) !== '') ids.add(str(n.attrs.source_entity_id));
+    if (Array.isArray(n.content)) for (const c of n.content) walkProse(c);
+  };
+  const type = str(b.type);
+  if (PROSE_KINDS.has(type)) { walkProse(b); return ids; }
+  addRefs(b.derived_from);
+  if (type === 'para') for (const s of arr(b.spans)) addRef(s.ref);
+  else if (type === 'claims') for (const r of arr(b.rows)) addRefs(r.refs);
+  else if (type === 'matrix') for (const row of arr(b.rows)) for (const c of arr(row.cells)) addRef(c.ref);
+  else if (type === 'timeline') for (const e of arr(b.events)) addRefs(e.refs);
+  else if (type === 'scenario') {
+    for (const p of arr(b.params)) addRef(p.ref);
+    for (const o of arr(b.outputs)) walkExpr(o.expr);
+  } else if (type === 'clip') addRef(b.source);
+  else if (type === 'figure' || type === 'transclusion') addRef(b.ref);
+  else if (type === 'chart') {
+    for (const s of arr(b.series)) { addRef(s.ref); for (const p of arr(s.points)) addRef(p.ref); }
+    for (const a of arr(b.annotations)) addRef(a.ref);
+  } else if (type === 'graph') for (const n of arr(b.nodes)) addRef(n.ref);
+  else if (type === 'scene') for (const c of arr(b.cues)) addRefs(c.refs);
+  return ids;
+}
+
+function publicDerived(d: Ref, visible: Ref[]): Ref | null {
+  const same = visible.filter((v) => v.source_entity_id === d.source_entity_id);
+  if (same.length === 0) return null;
+  return same.some((v) => refKey(v) === refKey(d)) ? d : d.selector === undefined ? d : same[0];
+}
+const blockID = (b: Obj): string => str(b.id) || (isObj(b.attrs) ? str(b.attrs.id) : '');
+
 /** What a public reader may see of the document's top-level blocks, as internal/texturedoc/v2_project.go PublicViewV2: a claims row that is not `supported` is removed and a ledger left with no row goes; a ledger's
- *  derived_from keeps only refs its visible rows hold (a selector only when a visible row holds that very one; a source cited only at another selector is named by that row's ref); and a `changed` block keeps only the
- *  `added` and `reworded` ids the public document shows, and no `retired` id (it names a thing no longer in the document, which cannot be shown to have been public). The owner sees every block as written. */
+ *  derived_from keeps only refs its visible rows hold (a selector only when a visible row holds that very one; a source cited only at another selector is named by that row's ref); scene visibility resolves to a fixed point
+ *  and strips hidden-only sources from derived_from; graph target_block_id pointers to removed blocks are cleared; and a `changed` block keeps only the `added` and `reworded` ids the public document shows, and no `retired` id. */
 export function publicView(content: Obj[]): Obj[] {
-  const out: Obj[] = [];
-  for (const b of content) {
-    if (str(b.type) !== 'claims') { out.push(b); continue; }
-    const rows = arr(b.rows).filter((r) => str(r.verdict) === 'supported');
-    if (rows.length === 0) continue;
-    const visible = rows.flatMap((r) => refs(r.refs));
-    const derived: Ref[] = [];
-    for (const d of refs(b.derived_from)) {
-      const same = visible.filter((v) => v.source_entity_id === d.source_entity_id);
-      if (same.length === 0) continue;
-      derived.push(same.some((v) => refKey(v) === refKey(d)) ? d : d.selector === undefined ? d : same[0]);
+  const visibleBlockIDs = new Set<string>();
+  const hiddenSubIDs = new Map<string, Set<string>>();
+  const hiddenClaimSources = new Set<string>();
+  const visibleBlockSources = new Set<string>();
+  const keptClaims = new Map<number, Obj>();
+  content.forEach((b, i) => {
+    const type = str(b.type);
+    const id = blockID(b);
+    if (type === 'claims') {
+      const hidden = new Set<string>();
+      const rows: Obj[] = [];
+      const visibleRefs: Ref[] = [];
+      for (const r of arr(b.rows)) {
+        if (str(r.verdict) === 'supported') {
+          rows.push(r);
+          for (const ref of refs(r.refs)) { visibleRefs.push(ref); visibleBlockSources.add(ref.source_entity_id); }
+        } else {
+          if (str(r.id) !== '') hidden.add(str(r.id));
+          for (const ref of refs(r.refs)) hiddenClaimSources.add(ref.source_entity_id);
+        }
+      }
+      if (hidden.size > 0 && id !== '') hiddenSubIDs.set(id, hidden);
+      if (rows.length > 0) {
+        const derived: Ref[] = [];
+        for (const d of refs(b.derived_from)) {
+          const kept = publicDerived(d, visibleRefs);
+          if (kept) derived.push(kept);
+        }
+        keptClaims.set(i, { ...b, rows, derived_from: derived });
+        if (id !== '') visibleBlockIDs.add(id);
+      }
+      return;
     }
-    out.push({ ...b, rows, derived_from: derived });
+    if (type === 'changed' || type === 'scene') return;
+    if (type === 'chart') {
+      for (const s of arr(b.series)) {
+        const sr = refOf(s.ref);
+        if (sr) visibleBlockSources.add(sr.source_entity_id);
+        for (const p of arr(s.points)) {
+          const pr = refOf(p.ref);
+          if (pr) visibleBlockSources.add(pr.source_entity_id);
+        }
+      }
+      return;
+    }
+    if (id !== '') visibleBlockIDs.add(id);
+    for (const srcId of blockSourceEntityIDs(b)) visibleBlockSources.add(srcId);
+  });
+  const hiddenClaimOnlySources = new Set<string>();
+  for (const id of hiddenClaimSources) if (!visibleBlockSources.has(id)) hiddenClaimOnlySources.add(id);
+
+  const keptCharts = new Map<number, Obj>();
+  content.forEach((b, i) => {
+    if (str(b.type) !== 'chart') return;
+    const id = blockID(b);
+    const keptChartRefs: Ref[] = [];
+    for (const s of arr(b.series)) {
+      const sr = refOf(s.ref);
+      if (sr) keptChartRefs.push(sr);
+      for (const p of arr(s.points)) {
+        const pr = refOf(p.ref);
+        if (pr) keptChartRefs.push(pr);
+      }
+    }
+    const droppedAnnSources = new Set<string>();
+    const annotations: Obj[] = [];
+    for (const a of arr(b.annotations)) {
+      const ar = refOf(a.ref);
+      if (ar && hiddenClaimOnlySources.has(ar.source_entity_id)) {
+        droppedAnnSources.add(ar.source_entity_id);
+        if (id !== '' && str(a.id) !== '') {
+          let set = hiddenSubIDs.get(id);
+          if (!set) { set = new Set<string>(); hiddenSubIDs.set(id, set); }
+          set.add(str(a.id));
+        }
+        continue;
+      }
+      annotations.push(a);
+      if (ar) keptChartRefs.push(ar);
+    }
+    const origDerived = refs(b.derived_from);
+    const derived: Ref[] = [];
+    for (const d of origDerived) {
+      const kept = publicDerived(d, keptChartRefs);
+      if (kept) derived.push(kept);
+      else if (!droppedAnnSources.has(d.source_entity_id) && !hiddenClaimOnlySources.has(d.source_entity_id)) derived.push(d);
+    }
+    if (origDerived.length > 0 && derived.length === 0) return;
+    keptCharts.set(i, { ...b, annotations, derived_from: derived });
+    if (id !== '') visibleBlockIDs.add(id);
+  });
+
+  const filterScene = (b: Obj): Obj | null => {
+    const cues: Obj[] = [];
+    const keptCueRefs: Ref[] = [];
+    const droppedCueSources = new Set<string>();
+    for (const c of arr(b.cues)) {
+      const origRefs = refs(c.refs);
+      const target = str(c.target_block_id);
+      let keep = visibleBlockIDs.has(target);
+      let nextCue = c;
+      if (keep) {
+        const hidden = hiddenSubIDs.get(target);
+        const fids = strs(c.focus_ids);
+        if (hidden && fids.length > 0) {
+          const kept = fids.filter((id) => !hidden.has(id));
+          if (kept.length === 0) keep = false;
+          else nextCue = { ...c, focus_ids: kept };
+        }
+      }
+      if (keep && origRefs.length > 0) {
+        const filteredRefs = origRefs.filter((ref) => !hiddenClaimOnlySources.has(ref.source_entity_id));
+        if (filteredRefs.length === 0) keep = false;
+        else nextCue = { ...nextCue, refs: filteredRefs };
+      }
+      if (!keep) {
+        for (const ref of origRefs) droppedCueSources.add(ref.source_entity_id);
+        continue;
+      }
+      for (const ref of refs(nextCue.refs)) keptCueRefs.push(ref);
+      cues.push(nextCue);
+    }
+    if (cues.length === 0) return null;
+    const origDerived = refs(b.derived_from);
+    const derived: Ref[] = [];
+    for (const d of origDerived) {
+      const kept = publicDerived(d, keptCueRefs);
+      if (kept) derived.push(kept);
+      else if (!droppedCueSources.has(d.source_entity_id) && !hiddenClaimOnlySources.has(d.source_entity_id)) derived.push(d);
+    }
+    if (origDerived.length > 0 && derived.length === 0) return null;
+    return { ...b, cues, derived_from: derived };
+  };
+
+  const visibleScenes = new Set<number>();
+  for (let progressed = true; progressed;) {
+    progressed = false;
+    content.forEach((b, i) => {
+      if (str(b.type) !== 'scene' || visibleScenes.has(i)) return;
+      if (filterScene(b)) {
+        visibleScenes.add(i);
+        if (str(b.id) !== '') visibleBlockIDs.add(str(b.id));
+        progressed = true;
+      }
+    });
   }
+
+  const out: Obj[] = [];
+  content.forEach((b, i) => {
+    const type = str(b.type);
+    if (type === 'claims') {
+      const kept = keptClaims.get(i);
+      if (kept) out.push(kept);
+      return;
+    }
+    if (type === 'chart') {
+      const kept = keptCharts.get(i);
+      if (kept) out.push(kept);
+      return;
+    }
+    if (type === 'graph') {
+      const nodes = arr(b.nodes).map((n) => (str(n.target_block_id) !== '' && !visibleBlockIDs.has(str(n.target_block_id)) ? { ...n, target_block_id: '' } : n));
+      out.push({ ...b, nodes });
+      return;
+    }
+    if (type === 'scene') {
+      if (!visibleScenes.has(i)) return;
+      const kept = filterScene(b);
+      if (kept) out.push(kept);
+      return;
+    }
+    out.push(b);
+  });
   const shown = new Set<string>();
   for (const b of out) {
-    if (str(b.type) === 'changed') continue;
-    if (str(b.id) !== '') shown.add(str(b.id));
-    for (const r of arr(b.rows)) if (str(b.type) === 'claims') shown.add(str(r.id));
-    if (str(b.type) === 'timeline') for (const e of arr(b.events)) shown.add(str(e.id));
+    const type = str(b.type);
+    if (type === 'changed') continue;
+    const id = blockID(b);
+    if (id !== '') shown.add(id);
+    if (type === 'claims') for (const r of arr(b.rows)) shown.add(str(r.id));
+    if (type === 'timeline') for (const e of arr(b.events)) shown.add(str(e.id));
+    if (type === 'chart') {
+      for (const s of arr(b.series)) if (str(s.id) !== '') shown.add(`${str(b.id)}.${str(s.id)}`);
+      for (const a of arr(b.annotations)) if (str(a.id) !== '') shown.add(`${str(b.id)}.${str(a.id)}`);
+    }
+    if (type === 'graph') for (const n of arr(b.nodes)) if (str(n.id) !== '') shown.add(`${str(b.id)}.${str(n.id)}`);
+    if (type === 'scene') for (const c of arr(b.cues)) if (str(c.id) !== '') shown.add(`${str(b.id)}.${str(c.id)}`);
   }
   return out.map((b) => (str(b.type) === 'changed' ? { ...b, added: strs(b.added).filter((i) => shown.has(i)), reworded: strs(b.reworded).filter((i) => shown.has(i)), retired: [] } : b));
 }
@@ -102,10 +344,17 @@ export function publicView(content: Obj[]): Obj[] {
 const VERDICTS = ['supported', 'partial', 'contested', 'unsupported'];
 const STATUSES = ['reported', 'confirmed', 'forecast'];
 const SPAN_KINDS = ['text', 'strong', 'emph', 'entity', 'quote', 'qty', 'ref'];
+const CHART_KINDS = ['line', 'bar', 'area', 'scatter'];
+const CHART_X_MODES = ['category', 'date', 'number'];
+const TONES = ['primary', 'secondary', 'ok', 'warn', 'bad', 'neutral'];
+const GRAPH_LAYOUTS = ['dag', 'hierarchy', 'radial', 'flow'];
+const GRAPH_STATUSES = ['ok', 'warn', 'bad', 'pending', 'neutral'];
+const GRAPH_EDGE_KINDS = ['flows', 'depends', 'cites', 'owns', 'measures'];
 
 /** A block of the wire as the shapes hold it, or null when the phone cannot draw it: a kind it does not know, or a known kind whose fields are malformed. The caller then shows the block's text. */
-export function toTyped(raw: Obj, id: string): TypedBlock | null {
+export function toTyped(raw: Obj, id: string, schema: string = V4_SCHEMA): TypedBlock | null {
   const type = str(raw.type);
+  if (V4_ONLY_KINDS.has(type) && schema !== V4_SCHEMA) return null;
   const derived = refs(raw.derived_from);
   switch (type) {
     case 'para': {
@@ -183,6 +432,90 @@ export function toTyped(raw: Obj, id: string): TypedBlock | null {
       if (typeof raw.caption === 'string' && raw.caption !== '') tr.caption = raw.caption;
       return { type, id, transclusion: tr };
     }
+    case 'chart': {
+      const kind = str(raw.kind), x_mode = str(raw.x_mode), caption = str(raw.caption);
+      if (!CHART_KINDS.includes(kind) || !CHART_X_MODES.includes(x_mode) || trim(caption) === '') return null;
+      const rawSeries = arr(raw.series);
+      if (rawSeries.length === 0) return null;
+      const series: ChartSeries[] = [];
+      for (const s of rawSeries) {
+        const sid = str(s.id), slabel = str(s.label), tone = str(s.tone);
+        const rawPts = arr(s.points);
+        if (sid === '' || trim(slabel) === '' || !TONES.includes(tone) || rawPts.length === 0) return null;
+        const points: ChartPoint[] = [];
+        for (const p of rawPts) {
+          const x = str(p.x), y = num(p.y);
+          if (x === '' || y === undefined) return null;
+          const pt: ChartPoint = { x, y };
+          if (typeof p.label === 'string' && p.label !== '') pt.label = p.label;
+          const pr = refOf(p.ref); if (pr) pt.ref = pr;
+          points.push(pt);
+        }
+        const sr: ChartSeries = { id: sid, label: slabel, tone, points };
+        const sref = refOf(s.ref); if (sref) sr.ref = sref;
+        series.push(sr);
+      }
+      const annotations: ChartAnnotation[] = [];
+      for (const a of arr(raw.annotations)) {
+        const aid = str(a.id), ax = str(a.x), alabel = str(a.label), tone = str(a.tone);
+        if (aid === '' || ax === '' || trim(alabel) === '' || !TONES.includes(tone)) return null;
+        const ann: ChartAnnotation = { id: aid, x: ax, label: alabel, tone };
+        const aref = refOf(a.ref); if (aref) ann.ref = aref;
+        annotations.push(ann);
+      }
+      const ch: NonNullable<TypedBlock['chart']> = { type, id, kind, x_mode, caption, series, annotations, derived_from: derived };
+      if (typeof raw.x_label === 'string' && raw.x_label !== '') ch.x_label = raw.x_label;
+      if (typeof raw.y_label === 'string' && raw.y_label !== '') ch.y_label = raw.y_label;
+      if (typeof raw.y_unit === 'string' && raw.y_unit !== '') ch.y_unit = raw.y_unit;
+      return { type, id, chart: ch };
+    }
+    case 'graph': {
+      const layout = str(raw.layout), caption = str(raw.caption);
+      if (!GRAPH_LAYOUTS.includes(layout) || trim(caption) === '') return null;
+      const rawNodes = arr(raw.nodes);
+      if (rawNodes.length === 0) return null;
+      const nodeIds = new Set<string>();
+      const nodes: GraphNode[] = [];
+      for (const n of rawNodes) {
+        const nid = str(n.id), nlabel = str(n.label), status = str(n.status);
+        if (nid === '' || trim(nlabel) === '' || !GRAPH_STATUSES.includes(status)) return null;
+        nodeIds.add(nid);
+        const node: GraphNode = { id: nid, label: nlabel, status };
+        if (typeof n.group === 'string' && n.group !== '') node.group = n.group;
+        if (typeof n.detail === 'string' && n.detail !== '') node.detail = n.detail;
+        const nr = refOf(n.ref); if (nr) node.ref = nr;
+        if (typeof n.target_block_id === 'string' && n.target_block_id !== '') node.target_block_id = n.target_block_id;
+        nodes.push(node);
+      }
+      const edges: GraphEdge[] = [];
+      for (const e of arr(raw.edges)) {
+        const from = str(e.from), to = str(e.to), kind = str(e.kind);
+        if (!nodeIds.has(from) || !nodeIds.has(to) || !GRAPH_EDGE_KINDS.includes(kind)) return null;
+        const edge: GraphEdge = { from, to, kind };
+        if (typeof e.label === 'string' && e.label !== '') edge.label = e.label;
+        const w = num(e.weight); if (w !== undefined) edge.weight = w;
+        edges.push(edge);
+      }
+      return { type, id, graph: { type, id, layout, caption, nodes, edges, derived_from: derived } };
+    }
+    case 'scene': {
+      const caption = str(raw.caption), fps = num(raw.fps), duration_frames = num(raw.duration_frames);
+      if (trim(caption) === '' || fps === undefined || !Number.isInteger(fps) || fps < 1 || duration_frames === undefined || !Number.isInteger(duration_frames) || duration_frames < 1) return null;
+      const rawCues = arr(raw.cues);
+      if (rawCues.length === 0) return null;
+      const cues: SceneCue[] = [];
+      for (const c of rawCues) {
+        const cid = str(c.id), sf = num(c.start_frame), ef = num(c.end_frame), target = str(c.target_block_id), spoken = str(c.spoken_text);
+        if (cid === '' || sf === undefined || !Number.isInteger(sf) || ef === undefined || !Number.isInteger(ef) || sf < 0 || sf >= ef || ef > duration_frames || target === '' || trim(spoken) === '') return null;
+        const param_overrides: SceneParamOverride[] = [];
+        for (const ov of arr(c.param_overrides)) {
+          const name = str(ov.name), val = num(ov.value);
+          if (name !== '' && val !== undefined) param_overrides.push({ name, value: val });
+        }
+        cues.push({ id: cid, start_frame: sf, end_frame: ef, target_block_id: target, focus_ids: strs(c.focus_ids), param_overrides, spoken_text: spoken, refs: refs(c.refs) });
+      }
+      return { type, id, scene: { type, id, caption, fps, duration_frames, cues, derived_from: derived } };
+    }
   }
   return null;
 }
@@ -240,10 +573,46 @@ export function typedText(b: TypedBlock): string {
   }
   if (b.frame) return b.frame.text;
   if (b.transclusion) return b.transclusion.caption ? `"${b.transclusion.quote}" — ${b.transclusion.caption}` : `"${b.transclusion.quote}"`;
+  if (b.chart) {
+    const c = b.chart;
+    const axes: string[] = [];
+    if (c.x_label) axes.push(`x=${c.x_label}`);
+    if (c.y_label) axes.push(c.y_unit ? `y=${c.y_label} (${c.y_unit})` : `y=${c.y_label}`);
+    else if (c.y_unit) axes.push(`unit=${c.y_unit}`);
+    const head = `Chart (${c.kind}): ${c.caption}${axes.length ? ` [${axes.join(', ')}]` : ''}`;
+    const fmt = (v: number): string => (c.y_unit ? `${formatNumber(v)}${unitSeparator(c.y_unit)}${c.y_unit}` : formatNumber(v));
+    const lines = [head];
+    for (const s of c.series) {
+      if (s.points.length === 0) continue;
+      const first = s.points[0], last = s.points[s.points.length - 1];
+      let lo = first.y, hi = first.y;
+      for (const p of s.points) { if (p.y < lo) lo = p.y; if (p.y > hi) hi = p.y; }
+      lines.push(`- ${s.label}: first=${first.x}:${fmt(first.y)}, min=${fmt(lo)}, max=${fmt(hi)}, last=${last.x}:${fmt(last.y)}`);
+    }
+    for (const a of c.annotations) lines.push(`- Note at ${a.x}: ${a.label}`);
+    return lines.join('\n');
+  }
+  if (b.graph) {
+    const g = b.graph;
+    const labels = new Map<string, string>();
+    const lines = [`Graph (${g.layout}): ${g.caption}`];
+    for (const n of g.nodes) {
+      labels.set(n.id, n.label);
+      lines.push(`- ${n.label} (${n.status})${n.detail ? `: ${n.detail}` : ''}`);
+    }
+    for (const e of g.edges) lines.push(`- ${labels.get(e.from) ?? e.from} ${e.kind} ${labels.get(e.to) ?? e.to}${e.label ? ` (${e.label})` : ''}`);
+    return lines.join('\n');
+  }
+  if (b.scene) {
+    const s = b.scene;
+    const lines = [`Scene: ${s.caption} (${formatNumber(s.duration_frames / s.fps)}s at ${s.fps} fps)`];
+    for (const c of s.cues) lines.push(`- [${formatNumber(c.start_frame / s.fps)}s-${formatNumber(c.end_frame / s.fps)}s] ${c.spoken_text}`);
+    return lines.join('\n');
+  }
   return '';
 }
 
-const TEXT_KEYS = new Set(['text', 'caption', 'alt', 'claim', 'label', 'value', 'quote', 'title', 'summary', 'description', 'note', 'headline']);
+const TEXT_KEYS = new Set(['text', 'caption', 'alt', 'claim', 'label', 'value', 'quote', 'title', 'summary', 'description', 'note', 'headline', 'spoken_text', 'detail']);
 /** The words a block of a kind this phone does not know (or a known kind it cannot draw) carries: every text-like string in it, in order, one line each. Never nothing for a block that has words. */
 export function genericText(raw: unknown): string {
   const lines: string[] = [];
@@ -359,7 +728,7 @@ const ref = (r: Ref | undefined): { source_entity_id: string; selector: number |
 const refList = (l: Ref[]): { source_entity_id: string; selector: number | null }[] => l.map((r) => ref(r)!);
 const orNull = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
 export function shapeBlock(b: TypedBlock): Record<string, unknown> {
-  const out: Record<string, unknown> = { type: b.type, id: b.id, para: null, claims: null, matrix: null, timeline: null, scenario: null, clip: null, figure: null, changed: null, frame: null, transclusion: null };
+  const out: Record<string, unknown> = { type: b.type, id: b.id, para: null, claims: null, matrix: null, timeline: null, scenario: null, clip: null, figure: null, changed: null, frame: null, transclusion: null, chart: null, graph: null, scene: null };
   if (b.para) out.para = { type: b.para.type, id: b.para.id, spans: b.para.spans.map((s) => ({ kind: s.kind, text: orNull(s.text), ref: ref(s.ref), value: orNull(s.value), unit: orNull(s.unit), as_of: orNull(s.as_of), entity_id: orNull(s.entity_id) })), derived_from: refList(b.para.derived_from) };
   if (b.claims) out.claims = { type: b.claims.type, id: b.claims.id, rows: b.claims.rows.map((r) => ({ ...r, refs: refList(r.refs) })), derived_from: refList(b.claims.derived_from) };
   if (b.matrix) out.matrix = { type: b.matrix.type, id: b.matrix.id, caption: orNull(b.matrix.caption), columns: b.matrix.columns, rows: b.matrix.rows.map((r) => ({ cells: r.cells.map((c) => ({ value: c.value, unit: orNull(c.unit), ref: ref(c.ref), as_of: orNull(c.as_of) })) })), derived_from: refList(b.matrix.derived_from) };
@@ -377,5 +746,283 @@ export function shapeBlock(b: TypedBlock): Record<string, unknown> {
   if (b.changed) out.changed = { ...b.changed };
   if (b.frame) out.frame = { ...b.frame, derived_from: refList(b.frame.derived_from) };
   if (b.transclusion) out.transclusion = { type: b.transclusion.type, id: b.transclusion.id, ref: ref(b.transclusion.ref), quote: b.transclusion.quote, caption: orNull(b.transclusion.caption), derived_from: refList(b.transclusion.derived_from) };
+  if (b.chart) {
+    const c = b.chart;
+    out.chart = {
+      type: c.type, id: c.id, kind: c.kind, x_mode: c.x_mode, caption: c.caption, x_label: orNull(c.x_label), y_label: orNull(c.y_label), y_unit: orNull(c.y_unit),
+      series: c.series.map((s) => ({ id: s.id, label: s.label, tone: s.tone, ref: ref(s.ref), points: s.points.map((p) => ({ x: p.x, y: p.y, label: orNull(p.label), ref: ref(p.ref) })) })),
+      annotations: c.annotations.map((a) => ({ id: a.id, x: a.x, label: a.label, tone: a.tone, ref: ref(a.ref) })),
+      derived_from: refList(c.derived_from),
+    };
+  }
+  if (b.graph) {
+    const g = b.graph;
+    out.graph = {
+      type: g.type, id: g.id, layout: g.layout, caption: g.caption,
+      nodes: g.nodes.map((n) => ({ id: n.id, label: n.label, group: orNull(n.group), status: n.status, detail: orNull(n.detail), ref: ref(n.ref), target_block_id: orNull(n.target_block_id) })),
+      edges: g.edges.map((e) => ({ from: e.from, to: e.to, label: orNull(e.label), kind: e.kind, weight: orNull(e.weight) })),
+      derived_from: refList(g.derived_from),
+    };
+  }
+  if (b.scene) {
+    const s = b.scene;
+    out.scene = {
+      type: s.type, id: s.id, caption: s.caption, fps: s.fps, duration_frames: s.duration_frames,
+      cues: s.cues.map((c) => ({ id: c.id, start_frame: c.start_frame, end_frame: c.end_frame, target_block_id: c.target_block_id, focus_ids: c.focus_ids, param_overrides: c.param_overrides, spoken_text: c.spoken_text, refs: refList(c.refs) })),
+      derived_from: refList(s.derived_from),
+    };
+  }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------- v4 interactive visualization views
+
+export type V4TextItem = { key: string; text: string; focused: boolean };
+export type V4ChartBar = { key: string; x: number; y: number; w: number; h: number; tone: string; focused: boolean };
+export type V4ChartLine = { key: string; d: string; tone: string; focused: boolean };
+export type V4ChartDot = { key: string; x: number; y: number; tone: string; selected: boolean; focused: boolean };
+export type V4ChartPointBtn = { key: string; stateKey: string; label: string; detail: string; selected: boolean; focused: boolean };
+export type V4ChartView = {
+  block: string; kind: string; caption: string; axisDetail: string; active: boolean;
+  bars: V4ChartBar[]; lines: V4ChartLine[]; dots: V4ChartDot[];
+  points: V4ChartPointBtn[]; summaries: V4TextItem[]; annotations: V4TextItem[];
+  selectedDetail: string; refIds: string[];
+};
+export type V4GraphNodeView = { id: string; stateKey: string; label: string; status: string; detail: string; x: number; y: number; selected: boolean; focused: boolean };
+export type V4GraphEdgeView = { key: string; d: string; summary: string };
+export type V4GraphView = {
+  block: string; layout: string; caption: string; active: boolean;
+  nodes: V4GraphNodeView[]; edges: V4GraphEdgeView[];
+  selectedDetail: string; refIds: string[];
+};
+export type V4SceneCueView = { id: string; label: string; startFrame: number; summary: string; active: boolean };
+export type V4SceneView = {
+  block: string; caption: string; fps: number; durationFrames: number;
+  frame: number; clockLabel: string; targetLabel: string; spokenText: string;
+  activeCueId: string; prevFrame: number; nextFrame: number; resetFrame: number;
+  hasPrev: boolean; hasNext: boolean; cues: V4SceneCueView[]; refIds: string[];
+};
+export type V4ViewOut = { charts: V4ChartView[]; graphs: V4GraphView[]; scenes: V4SceneView[]; activeBlocks: string[] };
+
+const r1 = (n: number): number => Math.round(n * 10) / 10;
+
+export function parseV4State(s: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of s.split(';')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    out[part.slice(0, i)] = part.slice(i + 1);
+  }
+  return out;
+}
+
+/** Active scene cue scenario param overrides (keyed `<target_block_id>/<param>`), applied only once the listener steps or sets `fr:<scene>` in state. */
+export function sceneParamOverrides(blocks: TypedBlock[], stateStr: string): Record<string, number> {
+  const stMap = parseV4State(stateStr);
+  const out: Record<string, number> = {};
+  for (const b of blocks) {
+    const s = b.scene;
+    if (!s || s.cues.length === 0) continue;
+    if (!Object.prototype.hasOwnProperty.call(stMap, `fr:${b.id}`)) continue;
+    const rawFrame = stMap[`fr:${b.id}`];
+    const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : s.cues[0].start_frame;
+    const st = stateAt(s, frame);
+    if (st.target_block_id === '') continue;
+    const targetBlock = blocks.find((cand) => cand.scenario && (cand.id === st.target_block_id || cand.id === `v2-${st.target_block_id}`));
+    const targetId = targetBlock ? targetBlock.id : st.target_block_id;
+    for (const [name, val] of Object.entries(st.param_values)) {
+      out[`${targetId}/${name}`] = val;
+    }
+  }
+  return out;
+}
+
+export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
+  const stMap = parseV4State(stateStr);
+  const activeBlockSet = new Set<string>();
+  const focusByBlock = new Map<string, Set<string>>();
+  const markFocus = (bid: string, fids: string[]): void => {
+    if (bid === '') return;
+    activeBlockSet.add(bid);
+    let set = focusByBlock.get(bid);
+    if (!set) { set = new Set<string>(); focusByBlock.set(bid, set); }
+    for (const f of fids) set.add(f);
+  };
+  for (const b of blocks) {
+    const s = b.scene;
+    if (!s || s.cues.length === 0) continue;
+    const rawFrame = stMap[`fr:${b.id}`];
+    const resetFrame = s.cues[0]?.start_frame ?? 0;
+    const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : resetFrame;
+    const st = stateAt(s, frame);
+    if (st.target_block_id === '') continue;
+    markFocus(st.target_block_id, st.focus_ids);
+    const matched = blocks.find((cand) => cand.id === st.target_block_id || cand.id === `v2-${st.target_block_id}`);
+    if (matched && matched.id !== st.target_block_id) markFocus(matched.id, st.focus_ids);
+  }
+  const activeBlocks = [...activeBlockSet];
+  const charts: V4ChartView[] = [];
+  const graphs: V4GraphView[] = [];
+  const scenes: V4SceneView[] = [];
+
+  for (const b of blocks) {
+    if (b.chart) {
+      const c = b.chart;
+      const isActive = activeBlockSet.has(b.id);
+      const focusedIDs = focusByBlock.get(b.id) ?? new Set<string>();
+      const xOrder: string[] = [];
+      const seenX = new Set<string>();
+      let minY = Infinity, maxY = -Infinity;
+      for (const s of c.series) {
+        for (const p of s.points) {
+          if (!seenX.has(p.x)) { seenX.add(p.x); xOrder.push(p.x); }
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+      }
+      for (const a of c.annotations) if (!seenX.has(a.x)) { seenX.add(a.x); xOrder.push(a.x); }
+      if (!Number.isFinite(minY)) { minY = 0; maxY = 1; }
+      if (c.kind === 'bar' && minY > 0) minY = 0;
+      if (maxY === minY) maxY = minY + 1;
+      const W = 360, H = 160, padL = 24, padR = 14, padT = 14, padB = 22;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const xIndex = new Map(xOrder.map((x, i) => [x, i]));
+      const bandW = plotW / Math.max(1, xOrder.length);
+      const xAt = (x: string): number => {
+        const i = xIndex.get(x) ?? 0;
+        if (c.kind === 'bar') return padL + (i + 0.5) * bandW;
+        return xOrder.length <= 1 ? padL + plotW / 2 : padL + (i / (xOrder.length - 1)) * plotW;
+      };
+      const yAt = (y: number): number => padT + plotH - ((y - minY) / (maxY - minY)) * plotH;
+      const zeroY = yAt(Math.max(minY, Math.min(maxY, 0)));
+      const groupW = bandW * 0.82;
+      const barStep = groupW / Math.max(1, c.series.length);
+      const barW = Math.max(2, Math.min(36, barStep * 0.85));
+      const unit = c.y_unit ?? '';
+      const fmtVal = (v: number): string => (unit === '' ? formatNumber(v) : `${formatNumber(v)}${unitSeparator(unit)}${unit}`);
+      const selectedKey = stMap[`pt:${b.id}`] ?? '';
+      let selectedDetail = 'Select a point to inspect its value.';
+      const bars: V4ChartBar[] = [], lines: V4ChartLine[] = [], dots: V4ChartDot[] = [], points: V4ChartPointBtn[] = [], summaries: V4TextItem[] = [];
+
+      c.series.forEach((s, si) => {
+        const sFocused = focusedIDs.has(s.id);
+        if (s.points.length > 0) {
+          const first = s.points[0], last = s.points[s.points.length - 1];
+          let lo = first.y, hi = first.y;
+          for (const p of s.points) { if (p.y < lo) lo = p.y; if (p.y > hi) hi = p.y; }
+          summaries.push({ key: `sum:${s.id}`, text: `${s.label}: ${fmtVal(first.y)} → ${fmtVal(last.y)} (min ${fmtVal(lo)}, max ${fmtVal(hi)})`, focused: sFocused });
+        }
+        const coords = s.points.map((p) => [r1(xAt(p.x)), r1(yAt(p.y))]);
+        if ((c.kind === 'line' || c.kind === 'area') && coords.length > 0) {
+          const d = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join(' ');
+          lines.push({ key: `${b.id}:${s.id}`, d, tone: s.tone, focused: sFocused });
+        }
+        s.points.forEach((p, pi) => {
+          const pkey = `${s.id}:${pi}`;
+          const [cx, cy] = coords[pi];
+          const selected = selectedKey === pkey;
+          const detail = `${p.label ?? `${s.label} · ${p.x}`}: ${fmtVal(p.y)}`;
+          if (selected) selectedDetail = detail;
+          if (c.kind === 'bar') {
+            const bx = xAt(p.x) - groupW / 2 + si * barStep + (barStep - barW) / 2;
+            const top = Math.min(cy, zeroY), bh = Math.max(1, Math.abs(zeroY - cy));
+            bars.push({ key: pkey, x: r1(bx), y: r1(top), w: r1(barW), h: r1(bh), tone: s.tone, focused: sFocused });
+          }
+          dots.push({ key: pkey, x: r1(cx - 3), y: r1(cy - 3), tone: s.tone, selected, focused: sFocused });
+          if (points.length < 24) points.push({ key: pkey, stateKey: `pt:${b.id}`, label: `${p.x}: ${fmtVal(p.y)}`, detail, selected, focused: sFocused });
+        });
+      });
+      const annotations: V4TextItem[] = c.annotations.map((a) => ({ key: `ann:${a.id}`, text: `Note at ${a.x}: ${a.label}`, focused: focusedIDs.has(a.id) }));
+      const axisDetail = [c.x_label ? `x=${c.x_label}` : '', c.y_label ? `y=${c.y_label}` : '', unit].filter(Boolean).join(' · ');
+      charts.push({ block: b.id, kind: c.kind, caption: c.caption, axisDetail, active: isActive, bars, lines, dots, points, summaries, annotations, selectedDetail, refIds: [...new Set(refsOfBlock(b).map((r) => r.source_entity_id))] });
+    }
+    if (b.graph) {
+      const g = b.graph;
+      const isActive = activeBlockSet.has(b.id);
+      const focusedIDs = focusByBlock.get(b.id) ?? new Set<string>();
+      const W = 360, H = 180, padX = 46, padY = 30;
+      const usableW = W - padX * 2, usableH = H - padY * 2;
+      const pos = new Map<string, [number, number]>();
+      if (g.layout === 'radial') {
+        const rad = Math.min(usableW, usableH) * 0.42;
+        g.nodes.forEach((n, i) => {
+          const ang = (Math.PI * 2 * i) / Math.max(1, g.nodes.length) - Math.PI / 2;
+          pos.set(n.id, [r1(W / 2 + Math.cos(ang) * rad), r1(H / 2 + Math.sin(ang) * rad)]);
+        });
+      } else {
+        const layer = new Map<string, number>(g.nodes.map((n) => [n.id, 0]));
+        const ids = new Set(g.nodes.map((n) => n.id));
+        for (let pass = 0; pass < g.nodes.length; pass++) {
+          let moved = false;
+          for (const e of g.edges) {
+            if (!ids.has(e.from) || !ids.has(e.to)) continue;
+            const cand = Math.min(g.nodes.length - 1, (layer.get(e.from) ?? 0) + 1);
+            if (cand > (layer.get(e.to) ?? 0)) { layer.set(e.to, cand); moved = true; }
+          }
+          if (!moved) break;
+        }
+        const buckets = new Map<number, string[]>();
+        for (const n of g.nodes) {
+          const lv = layer.get(n.id) ?? 0;
+          if (!buckets.has(lv)) buckets.set(lv, []);
+          buckets.get(lv)!.push(n.id);
+        }
+        const levels = [...buckets.keys()].sort((a, b) => a - b);
+        levels.forEach((lv, li) => {
+          const grp = buckets.get(lv)!;
+          grp.forEach((nid, gi) => {
+            const a = levels.length <= 1 ? 0.5 : li / (levels.length - 1);
+            const c2 = grp.length <= 1 ? 0.5 : gi / (grp.length - 1);
+            if (g.layout === 'hierarchy') pos.set(nid, [r1(padX + c2 * usableW), r1(padY + a * usableH)]);
+            else pos.set(nid, [r1(padX + a * usableW), r1(padY + c2 * usableH)]);
+          });
+        });
+      }
+      const selectedId = stMap[`nd:${b.id}`] ?? '';
+      let selectedDetail = 'Select a node to inspect its status and detail.';
+      const labelById = new Map(g.nodes.map((n) => [n.id, n.label]));
+      const nodes: V4GraphNodeView[] = g.nodes.map((n) => {
+        const [x, y] = pos.get(n.id) ?? [W / 2, H / 2];
+        const detail = n.detail ? `${n.label} (${n.status}): ${n.detail}` : `${n.label} (${n.status})`;
+        const selected = selectedId === n.id;
+        if (selected) selectedDetail = detail;
+        return { id: n.id, stateKey: `nd:${b.id}`, label: n.label, status: n.status, detail, x, y, selected, focused: focusedIDs.has(n.id) };
+      });
+      const edges: V4GraphEdgeView[] = g.edges.map((e, i) => {
+        const p1 = pos.get(e.from) ?? [0, 0], p2 = pos.get(e.to) ?? [0, 0];
+        return { key: `${e.from}-${e.to}-${i}`, d: `M${p1[0]} ${p1[1]} L${p2[0]} ${p2[1]}`, summary: `${labelById.get(e.from) ?? e.from} ${e.kind} ${labelById.get(e.to) ?? e.to}${e.label ? ` (${e.label})` : ''}` };
+      });
+      graphs.push({ block: b.id, layout: g.layout, caption: g.caption, active: isActive, nodes, edges, selectedDetail, refIds: [...new Set(refsOfBlock(b).map((r) => r.source_entity_id))] });
+    }
+    if (b.scene) {
+      const s = b.scene;
+      const rawFrame = stMap[`fr:${b.id}`];
+      const resetFrame = s.cues[0]?.start_frame ?? 0;
+      const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : resetFrame;
+      const st = stateAt(s, frame);
+      const idx = s.cues.findIndex((c) => c.id === st.active_cue_id);
+      const hasPrev = idx > 0;
+      const hasNext = idx >= 0 && idx < s.cues.length - 1;
+      const prevFrame = hasPrev ? s.cues[idx - 1].start_frame : resetFrame;
+      const nextFrame = hasNext ? s.cues[idx + 1].start_frame : st.clamped_frame;
+      const cues: V4SceneCueView[] = s.cues.map((c, i) => ({
+        id: c.id,
+        label: `${i + 1}. ${formatNumber(c.start_frame / s.fps)}s`,
+        startFrame: c.start_frame,
+        summary: `[${formatNumber(c.start_frame / s.fps)}s-${formatNumber(c.end_frame / s.fps)}s] ${c.spoken_text}`,
+        active: c.id === st.active_cue_id,
+      }));
+      const focusSummary = st.focus_ids.length > 0 ? ` (${st.focus_ids.join(', ')})` : '';
+      scenes.push({
+        block: b.id, caption: s.caption, fps: s.fps, durationFrames: s.duration_frames,
+        frame: st.clamped_frame,
+        clockLabel: `Frame ${st.clamped_frame}/${s.duration_frames} · ${formatNumber(st.clamped_frame / s.fps)}s`,
+        targetLabel: st.target_block_id ? `Target: ${st.target_block_id}${focusSummary}` : 'Gap (no active cue)',
+        spokenText: st.spoken_text || 'No active cue at this frame.',
+        activeCueId: st.active_cue_id, prevFrame, nextFrame, resetFrame, hasPrev, hasNext, cues,
+        refIds: [...new Set(refsOfBlock(b).map((r) => r.source_entity_id))],
+      });
+    }
+  }
+  return { charts, graphs, scenes, activeBlocks };
 }

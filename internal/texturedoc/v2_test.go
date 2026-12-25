@@ -33,6 +33,9 @@ func TestRichDocumentIsValid(t *testing.T) {
 		kinds[b.Kind()] = true
 	}
 	for _, k := range V2BlockKinds {
+		if containsString(V4OnlyBlockKinds, k) {
+			continue
+		}
 		if !kinds[k] {
 			t.Errorf("the rich document does not cover block kind %q", k)
 		}

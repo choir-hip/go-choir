@@ -18,12 +18,13 @@ import (
 // publish time) and Texture use this one projection so block IDs and hashes
 // always agree.
 //
-// For choir.texture_doc.v2 bodies, blocks are projected strictly through
-// texturedoc.PublicViewV2 so non-supported/owner-private claim rows are never
-// exposed or quotable. Any non-empty, non-null bodyDoc fails closed (returns
-// nil) unless it parses cleanly as a valid v1 or v2 document with no trailing
-// data — never falling back to content, which for v2 revisions holds the
-// owner-audience text projection.
+// For choir.texture_doc.v2 and choir.texture_doc.v4 bodies, blocks are projected
+// strictly through texturedoc.PublicViewV4 so non-supported/owner-private claim
+// rows and hidden-claim scene cues are never exposed or quotable. Any
+// non-empty, non-null bodyDoc fails closed (returns nil) unless it parses
+// cleanly as a valid v1, v2, or v4 document with no trailing data (and v2
+// documents carrying v4-only blocks fail closed) — never falling back to
+// content, which for v2/v4 revisions holds the owner-audience text projection.
 func PublicationBlocks(bodyDoc json.RawMessage, content string) []quotematch.Block {
 	trimmed := strings.TrimSpace(string(bodyDoc))
 	if trimmed == "" || trimmed == "null" {
@@ -47,12 +48,19 @@ func PublicationBlocks(bodyDoc json.RawMessage, content string) []quotematch.Blo
 		return nil
 	}
 	switch schema {
-	case texturedoc.SchemaV2:
-		v2, err := texturedoc.ParseV2(bodyDoc)
+	case texturedoc.SchemaV2, texturedoc.SchemaV4:
+		v2, err := texturedoc.ParseTyped(bodyDoc)
 		if err != nil {
 			return nil
 		}
-		return publicationBlocksV2(texturedoc.PublicViewV2(v2))
+		if v2.Schema == texturedoc.SchemaV2 {
+			for _, b := range v2.Doc.Content {
+				if b.Chart != nil || b.Graph != nil || b.Scene != nil {
+					return nil
+				}
+			}
+		}
+		return publicationBlocksV2(texturedoc.PublicViewV4(v2))
 	case texturedoc.SchemaV1:
 		var doc texturedoc.StructuredTextureDoc
 		if err := json.Unmarshal(bodyDoc, &doc); err != nil || doc.Doc.Type != "doc" || len(doc.Doc.Content) == 0 {
@@ -161,6 +169,38 @@ func v2BlockText(b texturedoc.BlockV2) string {
 		return strings.TrimSpace(b.Figure.Caption + " " + b.Figure.Alt)
 	case b.Transclusion != nil:
 		return strings.TrimSpace(b.Transclusion.Quote + " " + b.Transclusion.Caption)
+	case b.Chart != nil:
+		parts := []string{strings.TrimSpace(b.Chart.Caption)}
+		for _, s := range b.Chart.Series {
+			if l := strings.TrimSpace(s.Label); l != "" {
+				parts = append(parts, l)
+			}
+		}
+		for _, a := range b.Chart.Annotations {
+			if l := strings.TrimSpace(a.Label); l != "" {
+				parts = append(parts, l)
+			}
+		}
+		return strings.Join(parts, " ")
+	case b.Graph != nil:
+		parts := []string{strings.TrimSpace(b.Graph.Caption)}
+		for _, n := range b.Graph.Nodes {
+			if l := strings.TrimSpace(n.Label); l != "" {
+				parts = append(parts, l)
+			}
+			if d := strings.TrimSpace(n.Detail); d != "" {
+				parts = append(parts, d)
+			}
+		}
+		return strings.Join(parts, " ")
+	case b.Scene != nil:
+		parts := []string{strings.TrimSpace(b.Scene.Caption)}
+		for _, c := range b.Scene.Cues {
+			if t := strings.TrimSpace(c.SpokenText); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		return strings.Join(parts, " ")
 	case b.Frame != nil:
 		return b.Frame.Text
 	}

@@ -24,7 +24,7 @@ func withoutChanged(doc DocV2) DocV2 {
 
 // wordsOf is the length of a document as a text client reads it.
 func wordsOf(doc DocV2, entities []SourceEntity) (int, error) {
-	p, err := ProjectV2(doc, entities, ProjectOptions{})
+	p, err := ProjectTyped(doc, entities, ProjectOptions{})
 	if err != nil {
 		return 0, err
 	}
@@ -85,6 +85,9 @@ func CheckRefsKept(base, next DocV2) error {
 	nextParas := map[string]*Para{}
 	nextLedgers := map[string]*Claims{}
 	nextTransclusions := map[string]*Transclusion{}
+	nextCharts := map[string]*Chart{}
+	nextGraphs := map[string]*Graph{}
+	nextScenes := map[string]*Scene{}
 	for _, b := range next.Doc.Content {
 		if b.Claims != nil {
 			nextLedgers[b.Claims.ID] = b.Claims
@@ -98,6 +101,15 @@ func CheckRefsKept(base, next DocV2) error {
 		}
 		if b.Transclusion != nil {
 			nextTransclusions[b.Transclusion.ID] = b.Transclusion
+		}
+		if b.Chart != nil {
+			nextCharts[b.Chart.ID] = b.Chart
+		}
+		if b.Graph != nil {
+			nextGraphs[b.Graph.ID] = b.Graph
+		}
+		if b.Scene != nil {
+			nextScenes[b.Scene.ID] = b.Scene
 		}
 	}
 	for _, b := range base.Doc.Content {
@@ -147,8 +159,56 @@ func CheckRefsKept(base, next DocV2) error {
 				return fmt.Errorf("transclusion %s keeps its quote but its derived_from lost %s", b.Transclusion.ID, lost)
 			}
 		}
+		if b.Chart != nil {
+			cur, ok := nextCharts[b.Chart.ID]
+			if !ok || jsonWithoutDerived(b.Chart) != jsonWithoutDerived(cur) {
+				continue
+			}
+			if lost := lostRefs(refKeys(b.Chart.DerivedFrom), refKeys(cur.DerivedFrom)); lost != "" {
+				return fmt.Errorf("chart %s is unchanged but its derived_from lost %s", b.Chart.ID, lost)
+			}
+		}
+		if b.Graph != nil {
+			cur, ok := nextGraphs[b.Graph.ID]
+			if !ok || jsonWithoutDerived(b.Graph) != jsonWithoutDerived(cur) {
+				continue
+			}
+			if lost := lostRefs(refKeys(b.Graph.DerivedFrom), refKeys(cur.DerivedFrom)); lost != "" {
+				return fmt.Errorf("graph %s is unchanged but its derived_from lost %s", b.Graph.ID, lost)
+			}
+		}
+		if b.Scene != nil {
+			cur, ok := nextScenes[b.Scene.ID]
+			if !ok || jsonWithoutDerived(b.Scene) != jsonWithoutDerived(cur) {
+				continue
+			}
+			if lost := lostRefs(refKeys(b.Scene.DerivedFrom), refKeys(cur.DerivedFrom)); lost != "" {
+				return fmt.Errorf("scene %s is unchanged but its derived_from lost %s", b.Scene.ID, lost)
+			}
+		}
 	}
 	return nil
+}
+
+func jsonWithoutDerived(v any) string {
+	switch x := v.(type) {
+	case *Chart:
+		cp := *x
+		cp.DerivedFrom = nil
+		raw, _ := json.Marshal(cp)
+		return string(raw)
+	case *Graph:
+		cp := *x
+		cp.DerivedFrom = nil
+		raw, _ := json.Marshal(cp)
+		return string(raw)
+	case *Scene:
+		cp := *x
+		cp.DerivedFrom = nil
+		raw, _ := json.Marshal(cp)
+		return string(raw)
+	}
+	return ""
 }
 
 // refKeys is the set of refs, each by source and selector.
@@ -246,6 +306,24 @@ func idContents(doc DocV2) map[string]string {
 		if b.Timeline != nil {
 			for _, e := range b.Timeline.Events {
 				put(e.ID, e)
+			}
+		}
+		if b.Chart != nil {
+			for _, s := range b.Chart.Series {
+				put(b.Chart.ID+"."+s.ID, s)
+			}
+			for _, a := range b.Chart.Annotations {
+				put(b.Chart.ID+"."+a.ID, a)
+			}
+		}
+		if b.Graph != nil {
+			for _, n := range b.Graph.Nodes {
+				put(b.Graph.ID+"."+n.ID, n)
+			}
+		}
+		if b.Scene != nil {
+			for _, c := range b.Scene.Cues {
+				put(b.Scene.ID+"."+c.ID, c)
 			}
 		}
 	}

@@ -40,7 +40,7 @@ func Base(rev types.Revision) (texturedoc.StructuredTextureDoc, []texturedoc.Sou
 		var head struct {
 			Schema string `json:"schema"`
 		}
-		if json.Unmarshal(rev.BodyDoc, &head) == nil && head.Schema == texturedoc.SchemaV2 {
+		if json.Unmarshal(rev.BodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
 			return texturedoc.StructuredTextureDoc{}, nil, &SchemaError{RevisionID: rev.RevisionID, Schema: head.Schema}
 		}
 		var doc texturedoc.StructuredTextureDoc

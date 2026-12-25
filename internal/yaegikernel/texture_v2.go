@@ -7,12 +7,12 @@ import (
 	"strings"
 )
 
-// K19 T5: the recursive beat.spawn RLM and the live choir.texture_doc.v2
+// K19 T5: the recursive beat.spawn RLM and the live choir.texture_doc.v2/v4
 // authoring surface. A beat (or front) holds beat.spawn (BeatSpawn) and
 // beat.index (WriteV2), plus doc.read (CheckWrite / CheckWriteV2). Its cells
-// author only their own beat index Texture; the reducer validates the same v2
-// document with the same texturedoc.ValidateV2 + ProjectV2 and refuses any
-// other subject.
+// author only their own beat index Texture; the reducer validates the same
+// v2/v4 document with the same texturedoc.ValidateTyped + ProjectTyped and
+// refuses any other subject.
 
 // BeatSpawnRequest is the typed spec choir.BeatSpawn takes (a JSON string, or
 // any value that marshals to this shape). A cell can name the child and ask
@@ -40,17 +40,18 @@ type BeatSpawnRequest struct {
 // itself recursively, and this bound is what stops the recursion.
 const MaxBeatRLMDepth = 4
 
-// CheckWriteV2 checks a choir.texture_doc.v2 body document and its source
-// entities through the host's read-only ActionTextureCheck, which runs
-// texturedoc.ValidateV2 + ProjectV2 (the same validator and projection the
-// commit reducer runs). It stages no intent and mutates nothing. A refusal is
-// in TextureCheckResult.Refusals, not a transport error.
+// CheckWriteV2 checks a choir.texture_doc.v2 or choir.texture_doc.v4 body
+// document and its source entities through the host's read-only
+// ActionTextureCheck, which runs texturedoc.ValidateTyped + ProjectTyped (the
+// same validator and projection the commit reducer runs). It stages no intent
+// and mutates nothing. A refusal is in TextureCheckResult.Refusals, not a
+// transport error.
 func (s *ChoirScope) CheckWriteV2(bodyDoc, sourceEntities string) (TextureCheckResult, error) {
 	if s == nil || !s.deskModule("CheckWriteV2") {
 		return TextureCheckResult{}, fmt.Errorf("choir: CheckWriteV2 is not part of this desk's surface")
 	}
 	if strings.TrimSpace(bodyDoc) == "" {
-		return TextureCheckResult{}, fmt.Errorf("choir: CheckWriteV2 needs a choir.texture_doc.v2 body document")
+		return TextureCheckResult{}, fmt.Errorf("choir: CheckWriteV2 needs a choir.texture_doc.v2 or choir.texture_doc.v4 body document")
 	}
 	if strings.TrimSpace(sourceEntities) == "" {
 		sourceEntities = "[]"
@@ -62,13 +63,14 @@ func (s *ChoirScope) CheckWriteV2(bodyDoc, sourceEntities string) (TextureCheckR
 	return out, nil
 }
 
-// WriteV2 stages the cell's choir.texture_doc.v2 revision of its own beat
-// index Texture (beat.index). bodyDoc is the v2 document JSON and why says
-// what this revision does; optional sourceEntities is the JSON array of
-// SourceEntity records the document's refs resolve against. The commit
-// reducer runs the same texturedoc.ValidateV2 + ProjectV2 as choir.CheckWrite,
-// preserves the server's text projection as content, and refuses any subject
-// other than the beat's own index Texture. One Write or WriteV2 per cell.
+// WriteV2 stages the cell's choir.texture_doc.v2 or choir.texture_doc.v4
+// revision of its own beat index Texture (beat.index). bodyDoc is the v2/v4
+// document JSON and why says what this revision does; optional sourceEntities
+// is the JSON array of SourceEntity records the document's refs resolve
+// against. The commit reducer runs the same texturedoc.ValidateTyped +
+// ProjectTyped as choir.CheckWrite, preserves the server's text projection as
+// content, and refuses any subject other than the beat's own index Texture.
+// One Write or WriteV2 per cell.
 func (s *ChoirScope) WriteV2(bodyDoc, why string, sourceEntities ...string) (string, error) {
 	t, err := s.boundTray("write v2")
 	if err != nil {
@@ -168,7 +170,7 @@ func textureV2CheckEnvelope(edits string) (bodyDoc, entities string, ok bool, er
 	}
 	if raw, hasSchema := probe["schema"]; hasSchema {
 		var schema string
-		if json.Unmarshal(raw, &schema) != nil || schema != "choir.texture_doc.v2" {
+		if json.Unmarshal(raw, &schema) != nil || (schema != "choir.texture_doc.v2" && schema != "choir.texture_doc.v4") {
 			return "", "", false, nil
 		}
 		return trimmed, "[]", true, nil

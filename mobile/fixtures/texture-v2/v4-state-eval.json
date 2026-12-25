@@ -1,0 +1,222 @@
+{
+  "comment": "Shared deterministic StateAt golden cases for choir.texture_doc.v4 scenes. Verified by Go, Exact TS, and Web JS tests.",
+  "scenes": [
+    {
+      "name": "basic_with_gap_and_full_end",
+      "scene": {
+        "id": "sc1",
+        "fps": 10,
+        "duration_frames": 100,
+        "cues": [
+          {
+            "id": "cue-a",
+            "start_frame": 0,
+            "end_frame": 40,
+            "target_block_id": "g1",
+            "focus_ids": ["ingest", "publish"],
+            "spoken_text": "Pipeline flows from ingest to publish."
+          },
+          {
+            "id": "cue-b",
+            "start_frame": 60,
+            "end_frame": 100,
+            "target_block_id": "s1",
+            "focus_ids": ["rate"],
+            "param_overrides": [{"name": "rate", "value": 8.5}],
+            "spoken_text": "Raise the rate to eight point five."
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "negative_frame_clamps_to_zero",
+          "frame": -15,
+          "want": {
+            "frame": -15,
+            "clamped_frame": 0,
+            "active_cue_id": "cue-a",
+            "target_block_id": "g1",
+            "focus_ids": ["ingest", "publish"],
+            "param_values": {},
+            "spoken_text": "Pipeline flows from ingest to publish.",
+            "progress": 0
+          }
+        },
+        {
+          "name": "frame_zero_start",
+          "frame": 0,
+          "want": {
+            "frame": 0,
+            "clamped_frame": 0,
+            "active_cue_id": "cue-a",
+            "target_block_id": "g1",
+            "focus_ids": ["ingest", "publish"],
+            "param_values": {},
+            "spoken_text": "Pipeline flows from ingest to publish.",
+            "progress": 0
+          }
+        },
+        {
+          "name": "mid_cue_fractional_progress",
+          "frame": 10,
+          "want": {
+            "frame": 10,
+            "clamped_frame": 10,
+            "active_cue_id": "cue-a",
+            "target_block_id": "g1",
+            "focus_ids": ["ingest", "publish"],
+            "param_values": {},
+            "spoken_text": "Pipeline flows from ingest to publish.",
+            "progress": 0.25
+          }
+        },
+        {
+          "name": "last_frame_before_exclusive_end",
+          "frame": 39,
+          "want": {
+            "frame": 39,
+            "clamped_frame": 39,
+            "active_cue_id": "cue-a",
+            "target_block_id": "g1",
+            "focus_ids": ["ingest", "publish"],
+            "param_values": {},
+            "spoken_text": "Pipeline flows from ingest to publish.",
+            "progress": 0.975
+          }
+        },
+        {
+          "name": "boundary_enters_gap",
+          "frame": 40,
+          "want": {
+            "frame": 40,
+            "clamped_frame": 40,
+            "active_cue_id": "",
+            "target_block_id": "",
+            "focus_ids": [],
+            "param_values": {},
+            "spoken_text": "",
+            "progress": 0
+          }
+        },
+        {
+          "name": "mid_gap",
+          "frame": 50,
+          "want": {
+            "frame": 50,
+            "clamped_frame": 50,
+            "active_cue_id": "",
+            "target_block_id": "",
+            "focus_ids": [],
+            "param_values": {},
+            "spoken_text": "",
+            "progress": 0
+          }
+        },
+        {
+          "name": "cue_b_with_param_override",
+          "frame": 70,
+          "want": {
+            "frame": 70,
+            "clamped_frame": 70,
+            "active_cue_id": "cue-b",
+            "target_block_id": "s1",
+            "focus_ids": ["rate"],
+            "param_values": {"rate": 8.5},
+            "spoken_text": "Raise the rate to eight point five.",
+            "progress": 0.25
+          }
+        },
+        {
+          "name": "exact_duration_frame_selects_final_cue",
+          "frame": 100,
+          "want": {
+            "frame": 100,
+            "clamped_frame": 100,
+            "active_cue_id": "cue-b",
+            "target_block_id": "s1",
+            "focus_ids": ["rate"],
+            "param_values": {"rate": 8.5},
+            "spoken_text": "Raise the rate to eight point five.",
+            "progress": 1
+          }
+        },
+        {
+          "name": "past_end_clamps_to_duration",
+          "frame": 250,
+          "want": {
+            "frame": 250,
+            "clamped_frame": 100,
+            "active_cue_id": "cue-b",
+            "target_block_id": "s1",
+            "focus_ids": ["rate"],
+            "param_values": {"rate": 8.5},
+            "spoken_text": "Raise the rate to eight point five.",
+            "progress": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "trailing_gap_stays_empty_at_end",
+      "scene": {
+        "id": "sc2",
+        "fps": 30,
+        "duration_frames": 90,
+        "cues": [
+          {
+            "id": "cue-1",
+            "start_frame": 15,
+            "end_frame": 45,
+            "target_block_id": "ch1",
+            "focus_ids": ["main"],
+            "spoken_text": "Inspect the main trend line."
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "leading_gap",
+          "frame": 5,
+          "want": {
+            "frame": 5,
+            "clamped_frame": 5,
+            "active_cue_id": "",
+            "target_block_id": "",
+            "focus_ids": [],
+            "param_values": {},
+            "spoken_text": "",
+            "progress": 0
+          }
+        },
+        {
+          "name": "mid_cue",
+          "frame": 30,
+          "want": {
+            "frame": 30,
+            "clamped_frame": 30,
+            "active_cue_id": "cue-1",
+            "target_block_id": "ch1",
+            "focus_ids": ["main"],
+            "param_values": {},
+            "spoken_text": "Inspect the main trend line.",
+            "progress": 0.5
+          }
+        },
+        {
+          "name": "trailing_gap_at_duration",
+          "frame": 90,
+          "want": {
+            "frame": 90,
+            "clamped_frame": 90,
+            "active_cue_id": "",
+            "target_block_id": "",
+            "focus_ids": [],
+            "param_values": {},
+            "spoken_text": "",
+            "progress": 0
+          }
+        }
+      ]
+    }
+  ]
+}

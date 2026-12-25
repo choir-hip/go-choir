@@ -153,7 +153,88 @@ shape TextureTransclusion
   caption: option<string>
   derived_from: TextureRef[]
 
-// One top-level block of a v2 revision: its `type` and `id`, and the typed member of its kind (none for a prose block or a kind this phone does not know).
+shape TextureChartPoint
+  x: string
+  y: number
+  label: option<string>
+  ref: option<TextureRef>
+
+shape TextureChartSeries
+  id: string
+  label: string
+  tone: string
+  points: TextureChartPoint[]
+  ref: option<TextureRef>
+
+shape TextureChartAnnotation
+  id: string
+  x: string
+  label: string
+  tone: string
+  ref: option<TextureRef>
+
+shape TextureChart
+  type: string
+  id: string
+  kind: string
+  x_mode: string
+  caption: string
+  x_label: option<string>
+  y_label: option<string>
+  y_unit: option<string>
+  series: TextureChartSeries[]
+  annotations: TextureChartAnnotation[]
+  derived_from: TextureRef[]
+
+shape TextureGraphNode
+  id: string
+  label: string
+  group: option<string>
+  status: string
+  detail: option<string>
+  ref: option<TextureRef>
+  target_block_id: option<string>
+
+shape TextureGraphEdge
+  from: string
+  to: string
+  label: option<string>
+  kind: string
+  weight: option<number>
+
+shape TextureGraph
+  type: string
+  id: string
+  layout: string
+  caption: string
+  nodes: TextureGraphNode[]
+  edges: TextureGraphEdge[]
+  derived_from: TextureRef[]
+
+shape TextureSceneParamOverride
+  name: string
+  value: number
+
+shape TextureSceneCue
+  id: string
+  start_frame: number
+  end_frame: number
+  target_block_id: string
+  focus_ids: string[]
+  param_overrides: TextureSceneParamOverride[]
+  spoken_text: string
+  refs: TextureRef[]
+
+shape TextureScene
+  type: string
+  id: string
+  caption: string
+  fps: number
+  duration_frames: number
+  cues: TextureSceneCue[]
+  derived_from: TextureRef[]
+
+// One top-level block of a v2/v4 revision: its `type` and `id`, and the typed member of its kind (none for a prose block or a kind this phone does not know).
 shape TextureBlock
   type: string
   id: string
@@ -167,6 +248,9 @@ shape TextureBlock
   changed: option<TextureChanged>
   frame: option<TextureFrame>
   transclusion: option<TextureTransclusion>
+  chart: option<TextureChart>
+  graph: option<TextureGraph>
+  scene: option<TextureScene>
 
 shape TextureBlocks
   schema: string

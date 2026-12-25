@@ -7,13 +7,22 @@
 // a scenario computed by anything but the shared closed grammar (texture-v2-scenario.js, held to the server's doubles by the shared fixture), a value outside its param's range, an expression that runs unchecked; markup,
 // a script, a handler, a style, a class or a javascript: link made out of a model string; the v1 prose subset changed by sitting beside typed blocks; two numberings of one source on one page.
 import { checkScenario, evaluate, formatNumber } from './texture-v2-scenario.js';
+import { stateAt } from './texture-v4-state.js';
 
 export const TEXTURE_DOC_SCHEMA_V2 = 'choir.texture_doc.v2';
-export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'transclusion', 'changed', 'frame'];
+export const TEXTURE_DOC_SCHEMA_V4 = 'choir.texture_doc.v4';
+export const BLOCK_KINDS = ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'transclusion', 'changed', 'frame', 'chart', 'graph', 'scene'];
+const V4_ONLY_KINDS = new Set(['chart', 'graph', 'scene']);
 const PROSE_KINDS = ['paragraph', 'heading', 'bullet_list', 'ordered_list', 'list_item', 'blockquote', 'code_block', 'horizontal_rule', 'embed'];
 const VERDICTS = ['supported', 'partial', 'contested', 'unsupported'];
 const STATUSES = ['reported', 'confirmed', 'forecast'];
 const SPAN_KINDS = ['text', 'strong', 'emph', 'entity', 'quote', 'qty', 'ref'];
+const CHART_KINDS = ['line', 'bar', 'area', 'scatter'];
+const CHART_X_MODES = ['category', 'date', 'number'];
+const TONES = ['primary', 'secondary', 'ok', 'warn', 'bad', 'neutral'];
+const GRAPH_LAYOUTS = ['dag', 'hierarchy', 'radial', 'flow'];
+const GRAPH_STATUSES = ['ok', 'warn', 'bad', 'pending', 'neutral'];
+const GRAPH_EDGE_KINDS = ['flows', 'depends', 'cites', 'owns', 'measures'];
 
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -35,29 +44,238 @@ const refKey = (r) => `${r.source_entity_id}#${r.selector ?? ''}`;
 
 // ---------------------------------------------------------------------------------------------------------------- the public view (D1)
 
+function blockSourceEntityIDs(b) {
+  const ids = new Set();
+  const addRef = (v) => { const r = refOf(v); if (r) ids.add(r.source_entity_id); };
+  const addRefs = (v) => { for (const r of refs(v)) ids.add(r.source_entity_id); };
+  const walkExpr = (v) => {
+    if (!isObj(v)) return;
+    addRef(v.ref);
+    if (Array.isArray(v.args)) for (const a of v.args) walkExpr(a);
+  };
+  const walkProse = (n) => {
+    if (!isObj(n)) return;
+    if (n.type === 'source_ref' && isObj(n.attrs) && str(n.attrs.source_entity_id) !== '') ids.add(str(n.attrs.source_entity_id));
+    if (Array.isArray(n.content)) for (const c of n.content) walkProse(c);
+  };
+  const type = str(b.type);
+  if (PROSE_KINDS.includes(type)) { walkProse(b); return ids; }
+  addRefs(b.derived_from);
+  if (type === 'para') for (const s of arr(b.spans)) addRef(s.ref);
+  else if (type === 'claims') for (const r of arr(b.rows)) addRefs(r.refs);
+  else if (type === 'matrix') for (const row of arr(b.rows)) for (const c of arr(row.cells)) addRef(c.ref);
+  else if (type === 'timeline') for (const e of arr(b.events)) addRefs(e.refs);
+  else if (type === 'scenario') {
+    for (const p of arr(b.params)) addRef(p.ref);
+    for (const o of arr(b.outputs)) walkExpr(o.expr);
+  } else if (type === 'clip') addRef(b.source);
+  else if (type === 'figure' || type === 'transclusion') addRef(b.ref);
+  else if (type === 'chart') {
+    for (const s of arr(b.series)) { addRef(s.ref); for (const p of arr(s.points)) addRef(p.ref); }
+    for (const a of arr(b.annotations)) addRef(a.ref);
+  } else if (type === 'graph') for (const n of arr(b.nodes)) addRef(n.ref);
+  else if (type === 'scene') for (const c of arr(b.cues)) addRefs(c.refs);
+  return ids;
+}
+
+function publicDerived(d, visible) {
+  const same = visible.filter((v) => v.source_entity_id === d.source_entity_id);
+  if (same.length === 0) return null;
+  return same.some((v) => refKey(v) === refKey(d)) ? d : d.selector === undefined ? d : same[0];
+}
+const blockID = (b) => str(b.id) || (isObj(b.attrs) ? str(b.attrs.id) : '');
+
 /** What a public reader may see of the document's top-level blocks, as internal/texturedoc/v2_project.go PublicViewV2 (and the phone's texture-v2.ts publicView): a claims row that is not `supported` is removed and a ledger
- *  left with no row goes; a ledger's derived_from keeps only refs its visible rows hold; a `changed` block keeps only the `added` and `reworded` ids the public document shows and no `retired` id. */
+ *  left with no row goes; a ledger's derived_from keeps only refs its visible rows hold; scene visibility resolves to a fixed point and strips hidden-only sources from derived_from; graph target_block_id pointers to removed
+ *  blocks are cleared; and a `changed` block keeps only the `added` and `reworded` ids the public document shows and no `retired` id. */
 export function publicView(content) {
-  const out = [];
-  for (const b of content) {
-    if (str(b.type) !== 'claims') { out.push(b); continue; }
-    const rows = arr(b.rows).filter((r) => str(r.verdict) === 'supported');
-    if (rows.length === 0) continue;
-    const visible = rows.flatMap((r) => refs(r.refs));
-    const derived = [];
-    for (const d of refs(b.derived_from)) {
-      const same = visible.filter((v) => v.source_entity_id === d.source_entity_id);
-      if (same.length === 0) continue;
-      derived.push(same.some((v) => refKey(v) === refKey(d)) ? d : d.selector === undefined ? d : same[0]);
+  const visibleBlockIDs = new Set();
+  const hiddenSubIDs = new Map();
+  const hiddenClaimSources = new Set();
+  const visibleBlockSources = new Set();
+  const keptClaims = new Map();
+  content.forEach((b, i) => {
+    const type = str(b.type);
+    const id = blockID(b);
+    if (type === 'claims') {
+      const hidden = new Set();
+      const rows = [];
+      const visibleRefs = [];
+      for (const r of arr(b.rows)) {
+        if (str(r.verdict) === 'supported') {
+          rows.push(r);
+          for (const ref of refs(r.refs)) { visibleRefs.push(ref); visibleBlockSources.add(ref.source_entity_id); }
+        } else {
+          if (str(r.id) !== '') hidden.add(str(r.id));
+          for (const ref of refs(r.refs)) hiddenClaimSources.add(ref.source_entity_id);
+        }
+      }
+      if (hidden.size > 0 && id !== '') hiddenSubIDs.set(id, hidden);
+      if (rows.length > 0) {
+        const derived = [];
+        for (const d of refs(b.derived_from)) {
+          const kept = publicDerived(d, visibleRefs);
+          if (kept) derived.push(kept);
+        }
+        keptClaims.set(i, { ...b, rows, derived_from: derived });
+        if (id !== '') visibleBlockIDs.add(id);
+      }
+      return;
     }
-    out.push({ ...b, rows, derived_from: derived });
+    if (type === 'changed' || type === 'scene') return;
+    if (type === 'chart') {
+      for (const s of arr(b.series)) {
+        const sr = refOf(s.ref);
+        if (sr) visibleBlockSources.add(sr.source_entity_id);
+        for (const p of arr(s.points)) {
+          const pr = refOf(p.ref);
+          if (pr) visibleBlockSources.add(pr.source_entity_id);
+        }
+      }
+      return;
+    }
+    if (id !== '') visibleBlockIDs.add(id);
+    for (const srcId of blockSourceEntityIDs(b)) visibleBlockSources.add(srcId);
+  });
+  const hiddenClaimOnlySources = new Set();
+  for (const id of hiddenClaimSources) if (!visibleBlockSources.has(id)) hiddenClaimOnlySources.add(id);
+
+  const keptCharts = new Map();
+  content.forEach((b, i) => {
+    if (str(b.type) !== 'chart') return;
+    const id = blockID(b);
+    const keptChartRefs = [];
+    for (const s of arr(b.series)) {
+      const sr = refOf(s.ref);
+      if (sr) keptChartRefs.push(sr);
+      for (const p of arr(s.points)) {
+        const pr = refOf(p.ref);
+        if (pr) keptChartRefs.push(pr);
+      }
+    }
+    const droppedAnnSources = new Set();
+    const annotations = [];
+    for (const a of arr(b.annotations)) {
+      const ar = refOf(a.ref);
+      if (ar && hiddenClaimOnlySources.has(ar.source_entity_id)) {
+        droppedAnnSources.add(ar.source_entity_id);
+        if (id !== '' && str(a.id) !== '') {
+          let set = hiddenSubIDs.get(id);
+          if (!set) { set = new Set(); hiddenSubIDs.set(id, set); }
+          set.add(str(a.id));
+        }
+        continue;
+      }
+      annotations.push(a);
+      if (ar) keptChartRefs.push(ar);
+    }
+    const origDerived = refs(b.derived_from);
+    const derived = [];
+    for (const d of origDerived) {
+      const kept = publicDerived(d, keptChartRefs);
+      if (kept) derived.push(kept);
+      else if (!droppedAnnSources.has(d.source_entity_id) && !hiddenClaimOnlySources.has(d.source_entity_id)) derived.push(d);
+    }
+    if (origDerived.length > 0 && derived.length === 0) return;
+    keptCharts.set(i, { ...b, annotations, derived_from: derived });
+    if (id !== '') visibleBlockIDs.add(id);
+  });
+
+  const filterScene = (b) => {
+    const cues = [];
+    const keptCueRefs = [];
+    const droppedCueSources = new Set();
+    for (const c of arr(b.cues)) {
+      const origRefs = refs(c.refs);
+      const target = str(c.target_block_id);
+      let keep = visibleBlockIDs.has(target);
+      let nextCue = c;
+      if (keep) {
+        const hidden = hiddenSubIDs.get(target);
+        const fids = strs(c.focus_ids);
+        if (hidden && fids.length > 0) {
+          const kept = fids.filter((id) => !hidden.has(id));
+          if (kept.length === 0) keep = false;
+          else nextCue = { ...c, focus_ids: kept };
+        }
+      }
+      if (keep && origRefs.length > 0) {
+        const filteredRefs = origRefs.filter((ref) => !hiddenClaimOnlySources.has(ref.source_entity_id));
+        if (filteredRefs.length === 0) keep = false;
+        else nextCue = { ...nextCue, refs: filteredRefs };
+      }
+      if (!keep) {
+        for (const ref of origRefs) droppedCueSources.add(ref.source_entity_id);
+        continue;
+      }
+      for (const ref of refs(nextCue.refs)) keptCueRefs.push(ref);
+      cues.push(nextCue);
+    }
+    if (cues.length === 0) return null;
+    const origDerived = refs(b.derived_from);
+    const derived = [];
+    for (const d of origDerived) {
+      const kept = publicDerived(d, keptCueRefs);
+      if (kept) derived.push(kept);
+      else if (!droppedCueSources.has(d.source_entity_id) && !hiddenClaimOnlySources.has(d.source_entity_id)) derived.push(d);
+    }
+    if (origDerived.length > 0 && derived.length === 0) return null;
+    return { ...b, cues, derived_from: derived };
+  };
+
+  const visibleScenes = new Set();
+  for (let progressed = true; progressed;) {
+    progressed = false;
+    content.forEach((b, i) => {
+      if (str(b.type) !== 'scene' || visibleScenes.has(i)) return;
+      if (filterScene(b)) {
+        visibleScenes.add(i);
+        if (str(b.id) !== '') visibleBlockIDs.add(str(b.id));
+        progressed = true;
+      }
+    });
   }
+
+  const out = [];
+  content.forEach((b, i) => {
+    const type = str(b.type);
+    if (type === 'claims') {
+      const kept = keptClaims.get(i);
+      if (kept) out.push(kept);
+      return;
+    }
+    if (type === 'chart') {
+      const kept = keptCharts.get(i);
+      if (kept) out.push(kept);
+      return;
+    }
+    if (type === 'graph') {
+      const nodes = arr(b.nodes).map((n) => (str(n.target_block_id) !== '' && !visibleBlockIDs.has(str(n.target_block_id)) ? { ...n, target_block_id: '' } : n));
+      out.push({ ...b, nodes });
+      return;
+    }
+    if (type === 'scene') {
+      if (!visibleScenes.has(i)) return;
+      const kept = filterScene(b);
+      if (kept) out.push(kept);
+      return;
+    }
+    out.push(b);
+  });
   const shown = new Set();
   for (const b of out) {
-    if (str(b.type) === 'changed') continue;
-    if (str(b.id) !== '') shown.add(str(b.id));
-    if (str(b.type) === 'claims') for (const r of arr(b.rows)) shown.add(str(r.id));
-    if (str(b.type) === 'timeline') for (const e of arr(b.events)) shown.add(str(e.id));
+    const type = str(b.type);
+    if (type === 'changed') continue;
+    const id = blockID(b);
+    if (id !== '') shown.add(id);
+    if (type === 'claims') for (const r of arr(b.rows)) shown.add(str(r.id));
+    if (type === 'timeline') for (const e of arr(b.events)) shown.add(str(e.id));
+    if (type === 'chart') {
+      for (const s of arr(b.series)) if (str(s.id) !== '') shown.add(`${str(b.id)}.${str(s.id)}`);
+      for (const a of arr(b.annotations)) if (str(a.id) !== '') shown.add(`${str(b.id)}.${str(a.id)}`);
+    }
+    if (type === 'graph') for (const n of arr(b.nodes)) if (str(n.id) !== '') shown.add(`${str(b.id)}.${str(n.id)}`);
+    if (type === 'scene') for (const c of arr(b.cues)) if (str(c.id) !== '') shown.add(`${str(b.id)}.${str(c.id)}`);
   }
   return out.map((b) => (str(b.type) === 'changed' ? { ...b, added: strs(b.added).filter((i) => shown.has(i)), reworded: strs(b.reworded).filter((i) => shown.has(i)), retired: [] } : b));
 }
@@ -66,7 +284,7 @@ export const viewContent = (content, audience) => (audience === 'public' ? publi
 
 // ---------------------------------------------------------------------------------------------------------------- text
 
-const TEXT_KEYS = new Set(['text', 'caption', 'alt', 'claim', 'label', 'value', 'quote', 'title', 'summary', 'description', 'note', 'headline']);
+const TEXT_KEYS = new Set(['text', 'caption', 'alt', 'claim', 'label', 'value', 'quote', 'title', 'summary', 'description', 'note', 'headline', 'spoken_text', 'detail']);
 /** The words a block of a kind this reader does not know (or a known kind it cannot draw) carries: every text-like string in it, in order, one line each. */
 export function genericText(raw) {
   const lines = [];
@@ -103,14 +321,35 @@ export function refsOfBlock(b) {
     case 'clip': { const x = refOf(b.source); if (x) out.push(x); break; }
     case 'figure': { const x = refOf(b.ref); if (x) out.push(x); break; }
     case 'transclusion': { const x = refOf(b.ref); if (x) out.push(x); break; }
+    case 'chart': {
+      for (const s of arr(b.series)) {
+        const sr = refOf(s.ref); if (sr) out.push(sr);
+        for (const p of arr(s.points)) { const pr = refOf(p.ref); if (pr) out.push(pr); }
+      }
+      for (const a of arr(b.annotations)) { const ar = refOf(a.ref); if (ar) out.push(ar); }
+      if (out.length === 0) out.push(...refs(b.derived_from));
+      break;
+    }
+    case 'graph': {
+      for (const n of arr(b.nodes)) { const nr = refOf(n.ref); if (nr) out.push(nr); }
+      if (out.length === 0) out.push(...refs(b.derived_from));
+      break;
+    }
+    case 'scene': {
+      for (const c of arr(b.cues)) out.push(...refs(c.refs));
+      if (out.length === 0) out.push(...refs(b.derived_from));
+      break;
+    }
     default:
   }
   return out;
 }
 
 /** Null when the block is drawable as its kind, else the reason it is not. A scenario is checked by the closed grammar's own check, and computed at its defaults, before it is drawn. */
-export function checkBlock(b) {
-  switch (str(b.type)) {
+export function checkBlock(b, schema = TEXTURE_DOC_SCHEMA_V4) {
+  const type = str(b.type);
+  if (V4_ONLY_KINDS.has(type) && schema !== TEXTURE_DOC_SCHEMA_V4) return `kind ${type} requires ${TEXTURE_DOC_SCHEMA_V4}`;
+  switch (type) {
     case 'para': {
       const spans = arr(b.spans);
       if (spans.length === 0) return 'a para has spans';
@@ -146,9 +385,44 @@ export function checkBlock(b) {
     }
     case 'figure': return refOf(b.ref) && str(b.alt) !== '' ? null : 'figure needs a ref and alt text';
     case 'transclusion': return refOf(b.ref) && trim(str(b.quote)) !== '' ? null : 'transclusion needs a ref and quote';
+    case 'chart': {
+      if (!CHART_KINDS.includes(str(b.kind)) || !CHART_X_MODES.includes(str(b.x_mode)) || trim(str(b.caption)) === '') return 'chart header';
+      const series = arr(b.series);
+      if (series.length === 0) return 'chart series';
+      for (const s of series) {
+        if (str(s.id) === '' || trim(str(s.label)) === '' || !TONES.includes(str(s.tone))) return 'chart series fields';
+        const pts = arr(s.points);
+        if (pts.length === 0 || pts.some((p) => str(p.x) === '' || num(p.y) === undefined)) return 'chart points';
+      }
+      for (const a of arr(b.annotations)) {
+        if (str(a.id) === '' || str(a.x) === '' || trim(str(a.label)) === '' || !TONES.includes(str(a.tone))) return 'chart annotation';
+      }
+      return null;
+    }
+    case 'graph': {
+      if (!GRAPH_LAYOUTS.includes(str(b.layout)) || trim(str(b.caption)) === '') return 'graph header';
+      const nodes = arr(b.nodes);
+      if (nodes.length === 0 || nodes.some((n) => str(n.id) === '' || trim(str(n.label)) === '' || !GRAPH_STATUSES.includes(str(n.status)))) return 'graph nodes';
+      const ids = new Set(nodes.map((n) => str(n.id)));
+      for (const e of arr(b.edges)) {
+        if (!ids.has(str(e.from)) || !ids.has(str(e.to)) || !GRAPH_EDGE_KINDS.includes(str(e.kind))) return 'graph edge';
+      }
+      return null;
+    }
+    case 'scene': {
+      const fps = num(b.fps), dur = num(b.duration_frames);
+      if (trim(str(b.caption)) === '' || !Number.isInteger(fps) || fps < 1 || !Number.isInteger(dur) || dur < 1) return 'scene header';
+      const cues = arr(b.cues);
+      if (cues.length === 0) return 'scene cues';
+      for (const c of cues) {
+        const sf = num(c.start_frame), ef = num(c.end_frame);
+        if (str(c.id) === '' || !Number.isInteger(sf) || !Number.isInteger(ef) || sf < 0 || sf >= ef || ef > dur || str(c.target_block_id) === '' || trim(str(c.spoken_text)) === '') return 'scene cue';
+      }
+      return null;
+    }
     case 'changed': return null;
     case 'frame': return str(b.text) !== '' ? null : 'frame text';
-    default: return `kind ${str(b.type)}`;
+    default: return `kind ${type}`;
   }
 }
 
@@ -189,19 +463,22 @@ const barPct = (v, a, b) => {
 
 /** The registry the page's delegated handler reads: nothing about a scenario is carried in the DOM but a key, and the key is made of a token and a hash of the scenario, so a copy of the same scenario is the same entry. */
 const registry = new Map();
+const sceneRegistry = new Map();
 const REGISTRY_MAX = 200;
 function hashOf(s) {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
-function register(block) {
-  const key = `v2s-${token(block.id) || 'x'}-${hashOf(JSON.stringify(block))}`;
-  registry.delete(key);
-  registry.set(key, block);
-  while (registry.size > REGISTRY_MAX) registry.delete(registry.keys().next().value);
+function registerIn(map, prefix, block) {
+  const key = `${prefix}-${token(block.id) || 'x'}-${hashOf(JSON.stringify(block))}`;
+  map.delete(key);
+  map.set(key, block);
+  while (map.size > REGISTRY_MAX) map.delete(map.keys().next().value);
   return key;
 }
+function register(block) { return registerIn(registry, 'v2s', block); }
+function registerScene(block) { return registerIn(sceneRegistry, 'v4sc', block); }
 export const registeredScenarioCount = () => registry.size;
 
 // ---------------------------------------------------------------------------------------------------------------- the blocks as HTML
@@ -404,14 +681,235 @@ function renderFrame(b) {
   return `<section class="v2-block v2-frame" data-v2-kind="frame">${label('Framing', during)}<p class="v2-frame-text">${esc(b.text)}</p></section>`;
 }
 
+// ---------------------------------------------------------------------------------------------------------------- v4 visualizations (chart, graph, scene)
+
+const toneToken = (t) => (TONES.includes(str(t)) ? str(t) : 'neutral');
+const graphStatusToken = (s) => (GRAPH_STATUSES.includes(str(s)) ? str(s) : 'neutral');
+const graphEdgeToken = (k) => (GRAPH_EDGE_KINDS.includes(str(k)) ? str(k) : 'flows');
+const r1 = (n) => Math.round(n * 10) / 10;
+
+function renderChart(b, ctx) {
+  const series = arr(b.series);
+  const annotations = arr(b.annotations);
+  const xOrder = [];
+  const seenX = new Set();
+  let minY = Infinity, maxY = -Infinity;
+  for (const s of series) {
+    for (const p of arr(s.points)) {
+      const x = str(p.x);
+      if (!seenX.has(x)) { seenX.add(x); xOrder.push(x); }
+      const y = num(p.y) ?? 0;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  for (const a of annotations) {
+    const x = str(a.x);
+    if (!seenX.has(x)) { seenX.add(x); xOrder.push(x); }
+  }
+  if (!Number.isFinite(minY)) { minY = 0; maxY = 1; }
+  if (str(b.kind) === 'bar' && minY > 0) minY = 0;
+  if (maxY === minY) maxY = minY + 1;
+  const W = 360, H = 160, padL = 28, padR = 14, padT = 14, padB = 22;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const xIndex = new Map(xOrder.map((x, i) => [x, i]));
+  const kind = str(b.kind);
+  const xCount = Math.max(1, xOrder.length);
+  const bandW = plotW / xCount;
+  const xAt = (x) => {
+    const i = xIndex.get(x) ?? 0;
+    if (kind === 'bar') return padL + (i + 0.5) * bandW;
+    return xOrder.length <= 1 ? padL + plotW / 2 : padL + (i / (xOrder.length - 1)) * plotW;
+  };
+  const yAt = (y) => padT + plotH - ((y - minY) / (maxY - minY)) * plotH;
+  const zeroY = yAt(Math.max(minY, Math.min(maxY, 0)));
+
+  let svgBody = `<line class="v4-axis" x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}"></line>`
+    + `<line class="v4-axis" x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}"></line>`;
+  for (const a of annotations) {
+    const ax = r1(xAt(str(a.x)));
+    svgBody += `<line class="v4-annotation-line v4-tone-${toneToken(a.tone)}" data-v4-focus-id="${esc(str(a.id))}" x1="${ax}" y1="${padT}" x2="${ax}" y2="${padT + plotH}"></line>`;
+  }
+
+  const chips = [];
+  const unit = str(b.y_unit);
+  const groupW = bandW * 0.82;
+  const barStep = groupW / Math.max(1, series.length);
+  const barW = Math.max(2, Math.min(36, barStep * 0.85));
+  const seriesSummaries = [];
+  series.forEach((s, si) => {
+    const tone = toneToken(s.tone);
+    const pts = arr(s.points);
+    const coords = pts.map((p) => [r1(xAt(str(p.x))), r1(yAt(num(p.y) ?? 0))]);
+    if (pts.length > 0) {
+      const first = pts[0], last = pts[pts.length - 1];
+      let sMin = num(first.y) ?? 0, sMax = sMin;
+      for (const p of pts) { const yv = num(p.y) ?? 0; if (yv < sMin) sMin = yv; if (yv > sMax) sMax = yv; }
+      seriesSummaries.push(`<li class="v2-detail v4-tone-${tone}" data-v4-focus-id="${esc(str(s.id))}">${esc(`${str(s.label)}: first=${str(first.x)}:${withUnit(formatNumber(num(first.y) ?? 0), unit)}, min=${withUnit(formatNumber(sMin), unit)}, max=${withUnit(formatNumber(sMax), unit)}, last=${str(last.x)}:${withUnit(formatNumber(num(last.y) ?? 0), unit)}`)}</li>`);
+    }
+    if (kind === 'bar') {
+      pts.forEach((p) => {
+        const yv = num(p.y) ?? 0;
+        const bx = xAt(str(p.x)) - groupW / 2 + si * barStep + (barStep - barW) / 2;
+        const py = yAt(yv);
+        const barTop = Math.min(py, zeroY), bh = Math.max(1, Math.abs(zeroY - py));
+        svgBody += `<rect class="v4-bar v4-tone-${tone}" data-v4-focus-id="${esc(str(s.id))}" x="${r1(bx)}" y="${r1(barTop)}" width="${r1(barW)}" height="${r1(bh)}"></rect>`;
+      });
+    } else if (kind === 'line' || kind === 'area') {
+      const linePts = coords.map(([x, y]) => `${x},${y}`).join(' ');
+      if (kind === 'area' && coords.length > 0) {
+        const firstX = coords[0][0], lastX = coords[coords.length - 1][0];
+        svgBody += `<polygon class="v4-area v4-tone-${tone}" data-v4-focus-id="${esc(str(s.id))}" points="${firstX},${r1(zeroY)} ${linePts} ${lastX},${r1(zeroY)}"></polygon>`;
+      }
+      svgBody += `<polyline class="v4-line v4-tone-${tone}" data-v4-focus-id="${esc(str(s.id))}" points="${linePts}"></polyline>`;
+    }
+    pts.forEach((p, pi) => {
+      const [cx, cy] = coords[pi];
+      const yv = num(p.y) ?? 0;
+      const valText = withUnit(formatNumber(yv), unit);
+      const ptLabel = str(p.label) || `${str(s.label)} · ${str(p.x)}`;
+      const ptDetail = `${ptLabel}: ${valText}`;
+      const ptKey = `${str(s.id)}:${pi}`;
+      svgBody += `<circle class="v4-dot v4-tone-${tone}" data-v4-focus-id="${esc(str(s.id))}" cx="${cx}" cy="${cy}" r="3.2"></circle>`;
+      if (chips.length < 24) {
+        chips.push(`<button type="button" class="v4-chip" data-v4-chart-point="${esc(ptKey)}" data-v4-focus-id="${esc(str(s.id))}" data-v4-detail="${esc(ptDetail)}">${esc(`${str(p.x)}: ${valText}`)}</button>`);
+      }
+    });
+  });
+
+  const annRows = annotations.map((a) => `<span class="v4-tag v4-tone-${toneToken(a.tone)}" data-v4-focus-id="${esc(str(a.id))}">${esc(`Note at ${str(a.x)}: ${str(a.label)}`)}</span>`).join('');
+  const axisDetail = [str(b.x_label) ? `x=${str(b.x_label)}` : '', str(b.y_label) ? `y=${str(b.y_label)}` : '', unit].filter(Boolean).join(' · ');
+  const chartRefs = refsOfBlock(b);
+  return `<figure class="v2-block v4-chart" data-v2-kind="chart" data-v4-block="${esc(str(b.id))}">`
+    + `${label(`Chart (${kind})`, axisDetail)}`
+    + `<figcaption class="v2-caption">${esc(b.caption)}</figcaption>`
+    + `<svg class="v4-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">${svgBody}</svg>`
+    + (seriesSummaries.length ? `<ul class="v4-edge-list">${seriesSummaries.join('')}</ul>` : '')
+    + (annRows ? `<div class="v4-tags">${annRows}</div>` : '')
+    + `<div class="v4-chips">${chips.join('')}</div>`
+    + `<output class="v4-readout" data-v4-chart-readout>${esc('Select a point to inspect its value.')}</output>`
+    + `${markers(ctx, chartRefs)}</figure>`;
+}
+
+function layoutGraphNodes(layout, nodes, edges, W, H) {
+  const padX = 46, padY = 30;
+  const usableW = W - padX * 2, usableH = H - padY * 2;
+  const pos = new Map();
+  if (layout === 'radial') {
+    const cx = W / 2, cy = H / 2;
+    const rad = Math.min(usableW, usableH) * 0.42;
+    nodes.forEach((n, i) => {
+      const ang = (Math.PI * 2 * i) / Math.max(1, nodes.length) - Math.PI / 2;
+      pos.set(str(n.id), [r1(cx + Math.cos(ang) * rad), r1(cy + Math.sin(ang) * rad)]);
+    });
+    return pos;
+  }
+  const layer = new Map(nodes.map((n) => [str(n.id), 0]));
+  const ids = new Set(nodes.map((n) => str(n.id)));
+  for (let pass = 0; pass < nodes.length; pass++) {
+    let changed = false;
+    for (const e of edges) {
+      const f = str(e.from), t = str(e.to);
+      if (!ids.has(f) || !ids.has(t)) continue;
+      const cand = Math.min(nodes.length - 1, (layer.get(f) ?? 0) + 1);
+      if (cand > (layer.get(t) ?? 0)) { layer.set(t, cand); changed = true; }
+    }
+    if (!changed) break;
+  }
+  const buckets = new Map();
+  for (const n of nodes) {
+    const lv = layer.get(str(n.id)) ?? 0;
+    if (!buckets.has(lv)) buckets.set(lv, []);
+    buckets.get(lv).push(str(n.id));
+  }
+  const levels = [...buckets.keys()].sort((a, b) => a - b);
+  levels.forEach((lv, li) => {
+    const group = buckets.get(lv);
+    group.forEach((nid, gi) => {
+      const a = levels.length <= 1 ? 0.5 : li / (levels.length - 1);
+      const b = group.length <= 1 ? 0.5 : gi / (group.length - 1);
+      if (layout === 'hierarchy') pos.set(nid, [r1(padX + b * usableW), r1(padY + a * usableH)]);
+      else pos.set(nid, [r1(padX + a * usableW), r1(padY + b * usableH)]);
+    });
+  });
+  return pos;
+}
+
+function renderGraph(b, ctx) {
+  const nodes = arr(b.nodes);
+  const edges = arr(b.edges);
+  const layout = GRAPH_LAYOUTS.includes(str(b.layout)) ? str(b.layout) : 'dag';
+  const W = 360, H = 180;
+  const pos = layoutGraphNodes(layout, nodes, edges, W, H);
+  const labelById = new Map(nodes.map((n) => [str(n.id), str(n.label)]));
+  let svgBody = '';
+  for (const e of edges) {
+    const p1 = pos.get(str(e.from)), p2 = pos.get(str(e.to));
+    if (!p1 || !p2) continue;
+    svgBody += `<line class="v4-edge v4-edge-${graphEdgeToken(e.kind)}" x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}"></line>`;
+  }
+  for (const n of nodes) {
+    const p = pos.get(str(n.id));
+    if (!p) continue;
+    svgBody += `<rect class="v4-node-shape v4-status-${graphStatusToken(n.status)}" data-v4-focus-id="${esc(str(n.id))}" x="${r1(p[0] - 18)}" y="${r1(p[1] - 10)}" width="36" height="20"></rect>`;
+  }
+  const nodeBtns = nodes.map((n) => {
+    const status = graphStatusToken(n.status);
+    const detail = str(n.detail) ? `${str(n.label)} (${status}): ${str(n.detail)}` : `${str(n.label)} (${status})`;
+    return `<button type="button" class="v4-chip v4-node-btn v4-status-${status}" data-v4-graph-node="${esc(str(n.id))}" data-v4-focus-id="${esc(str(n.id))}" data-v4-detail="${esc(detail)}">${esc(`${str(n.label)} · ${status}`)}</button>`;
+  }).join('');
+  const nodeDetails = nodes.map((n) => `<li class="v2-detail" data-v4-focus-id="${esc(str(n.id))}">${esc(`${str(n.label)} (${graphStatusToken(n.status)})${str(n.detail) ? `: ${str(n.detail)}` : ''}`)}</li>`).join('');
+  const edgeItems = edges.map((e) => `<li class="v2-detail">${esc(`${labelById.get(str(e.from)) || str(e.from)} ${graphEdgeToken(e.kind)} ${labelById.get(str(e.to)) || str(e.to)}${str(e.label) ? ` (${str(e.label)})` : ''}`)}</li>`).join('');
+  return `<figure class="v2-block v4-graph" data-v2-kind="graph" data-v4-block="${esc(str(b.id))}">`
+    + `${label(`Graph (${layout})`, `${nodes.length} nodes · ${edges.length} edges`)}`
+    + `<figcaption class="v2-caption">${esc(b.caption)}</figcaption>`
+    + `<svg class="v4-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">${svgBody}</svg>`
+    + `<div class="v4-chips">${nodeBtns}</div>`
+    + `<output class="v4-readout" data-v4-graph-readout>${esc('Select a node to inspect its status and detail.')}</output>`
+    + (nodeDetails ? `<ul class="v4-edge-list">${nodeDetails}</ul>` : '')
+    + (edgeItems ? `<ul class="v4-edge-list">${edgeItems}</ul>` : '')
+    + `${markers(ctx, refsOfBlock(b))}</figure>`;
+}
+
+function renderScene(b, ctx) {
+  const key = registerScene(b);
+  const cues = arr(b.cues);
+  const fps = num(b.fps) ?? 1;
+  const dur = num(b.duration_frames) ?? 1;
+  const initialFrame = cues[0] ? num(cues[0].start_frame) ?? 0 : 0;
+  const st = stateAt(b, initialFrame);
+  const cueBtns = cues.map((c, i) => `<button type="button" class="v4-chip" data-v4-scene-cue="${esc(str(c.id))}" data-v4-cue-frame="${num(c.start_frame) ?? 0}">${esc(`${i + 1}. ${formatNumber((num(c.start_frame) ?? 0) / fps)}s`)}</button>`).join('');
+  const cueList = cues.map((c) => `<li class="v2-detail">${esc(`[${formatNumber((num(c.start_frame) ?? 0) / fps)}s-${formatNumber((num(c.end_frame) ?? 0) / fps)}s] ${str(c.spoken_text)}`)}</li>`).join('');
+  const durSec = formatNumber(dur / fps);
+  const nowSec = formatNumber(st.clamped_frame / fps);
+  const focusSummary = st.focus_ids.length > 0 ? ` (${st.focus_ids.join(', ')})` : '';
+  return `<section class="v2-block v4-scene" data-v2-kind="scene" data-v4-block="${esc(str(b.id))}" data-v4-scene="${esc(key)}">`
+    + `${label('Scene', `${durSec}s at ${fps} fps`)}`
+    + `<p class="v2-caption">${esc(b.caption)}</p>`
+    + `<div class="v4-scene-controls">`
+    + `<button type="button" class="v2-step" data-v4-scene-step="-1" aria-label="${esc('Previous cue')}">${esc('Prev')}</button>`
+    + `<input class="v2-range" type="range" data-v4-scene-frame min="0" max="${dur}" step="1" value="${st.clamped_frame}" aria-label="${esc('Scene frame')}">`
+    + `<button type="button" class="v2-step" data-v4-scene-step="1" aria-label="${esc('Next cue')}">${esc('Next')}</button>`
+    + `<button type="button" class="v2-reset" data-v4-scene-reset>${esc('Reset')}</button>`
+    + `</div>`
+    + `<div class="v4-chips">${cueBtns}</div>`
+    + `<div class="v4-scene-state">`
+    + `<span class="v2-detail" data-v4-scene-clock>${esc(`Frame ${st.clamped_frame}/${dur} · ${nowSec}s`)}</span>`
+    + `<span class="v2-detail" data-v4-scene-target>${esc(st.target_block_id ? `Target: ${st.target_block_id}${focusSummary}` : 'Gap (no active cue)')}</span>`
+    + `</div>`
+    + `<p class="v4-spoken" data-v4-scene-spoken>${esc(st.spoken_text || 'No active cue at this frame.')}</p>`
+    + (cueList ? `<ol class="v4-edge-list">${cueList}</ol>` : '')
+    + `${markers(ctx, refsOfBlock(b))}</section>`;
+}
+
 /** The words of a block this reader cannot draw, a paragraph a line. */
 function renderWords(b) {
   return genericText(b).split('\n').filter((l) => l !== '').map((l) => `<p class="v2-words" data-v2-kind="text">${esc(l)}</p>`).join('');
 }
 
-function renderTyped(b, ctx, audience) {
+function renderTyped(b, ctx, audience, schema = TEXTURE_DOC_SCHEMA_V4) {
   const kind = str(b.type);
-  if (checkBlock(b) !== null) return renderWords(b);
+  if (checkBlock(b, schema) !== null) return renderWords(b);
   switch (kind) {
     case 'para': return renderPara(b, ctx);
     case 'claims': return renderClaims(b, ctx, audience);
@@ -423,6 +921,9 @@ function renderTyped(b, ctx, audience) {
     case 'transclusion': return renderTransclusion(b, ctx);
     case 'changed': return renderChanged(b);
     case 'frame': return renderFrame(b);
+    case 'chart': return renderChart(b, ctx);
+    case 'graph': return renderGraph(b, ctx);
+    case 'scene': return renderScene(b, ctx);
     default: return renderWords(b);
   }
 }
@@ -432,7 +933,9 @@ function plainProse(doc) {
   const text = (n) => (isObj(n) ? (n.type === 'text' ? str(n.text) : n.type === 'hard_break' ? ' ' : Array.isArray(n.content) ? n.content.map(text).join(['paragraph', 'heading', 'list_item'].includes(str(n.type)) ? '' : ' ') : '') : '');
   return doc.doc.content.map((n) => {
     const level = Math.min(6, Math.max(1, Number(n.attrs?.level) || 2));
-    return n.type === 'heading' ? `<h${level}>${esc(text(n))}</h${level}>` : `<p>${esc(text(n))}</p>`;
+    const id = str(n.attrs?.id);
+    const idAttr = id !== '' && !id.startsWith('v2-placeholder-') ? ` data-v4-block="${esc(id)}"` : '';
+    return n.type === 'heading' ? `<h${level}${idAttr}>${esc(text(n))}</h${level}>` : `<p${idAttr}>${esc(text(n))}</p>`;
   }).join('\n');
 }
 
@@ -451,7 +954,8 @@ function uniqueSentinel(content) {
  * `opts.renderRef(entityID, orderedEntities)` draws a source's marker (the existing pill and popover); `opts.sourceEntityID(entity)` names an entity.
  */
 export function renderTextureV2HTML(bodyDoc, sourceEntities = [], opts = {}) {
-  if (!isObj(bodyDoc) || bodyDoc.schema !== TEXTURE_DOC_SCHEMA_V2 || !isObj(bodyDoc.doc) || bodyDoc.doc.type !== 'doc') return '';
+  if (!isObj(bodyDoc) || (bodyDoc.schema !== TEXTURE_DOC_SCHEMA_V2 && bodyDoc.schema !== TEXTURE_DOC_SCHEMA_V4) || !isObj(bodyDoc.doc) || bodyDoc.doc.type !== 'doc') return '';
+  const schema = bodyDoc.schema;
   const audience = opts.audience === 'public' ? 'public' : 'owner';
   const content = viewContent(arr(bodyDoc.doc.content), audience);
   const ctx = makeContext(content, Array.isArray(sourceEntities) ? sourceEntities : [], opts);
@@ -467,7 +971,10 @@ export function renderTextureV2HTML(bodyDoc, sourceEntities = [], opts = {}) {
   const prose = opts.renderProse || plainProse;
   let html = prose({ schema: 'choir.texture_doc.v1', doc: { type: 'doc', content: nodes } });
   typed.forEach((b, i) => {
-    const drawn = renderTyped(b, ctx, audience);
+    let drawn = renderTyped(b, ctx, audience, schema);
+    if (schema === TEXTURE_DOC_SCHEMA_V4 && str(b.id) !== '' && !drawn.includes('data-v4-block=')) {
+      drawn = drawn.replace(/^(<[a-z0-9]+(?:\s+[^>]*)?)>/i, `$1 data-v4-block="${esc(str(b.id))}">`);
+    }
     html = html.replace(new RegExp(`<p>${sentinel}:${i}⟧[\\s\\S]*?</p>`), () => drawn);
   });
   return html;
@@ -507,12 +1014,120 @@ function refresh(root, block) {
   const reset = root.querySelector('[data-v2-reset]');
   if (reset) reset.hidden = !moved;
 }
+function applySceneFrame(docRoot, sceneEl, scene, frame, applyOverrides = true) {
+  const st = stateAt(scene, frame);
+  const fps = num(scene.fps) ?? 1;
+  const dur = num(scene.duration_frames) ?? 1;
+  const input = sceneEl.querySelector?.('[data-v4-scene-frame]');
+  if (input) input.value = String(st.clamped_frame);
+  const clockEl = sceneEl.querySelector?.('[data-v4-scene-clock]');
+  if (clockEl) clockEl.textContent = `Frame ${st.clamped_frame}/${dur} · ${formatNumber(st.clamped_frame / fps)}s`;
+  const targetEl = sceneEl.querySelector?.('[data-v4-scene-target]');
+  if (targetEl) {
+    const focusSummary = st.focus_ids.length > 0 ? ` (${st.focus_ids.join(', ')})` : '';
+    targetEl.textContent = st.target_block_id ? `Target: ${st.target_block_id}${focusSummary}` : 'Gap (no active cue)';
+  }
+  const spokenEl = sceneEl.querySelector?.('[data-v4-scene-spoken]');
+  if (spokenEl) spokenEl.textContent = st.spoken_text || 'No active cue at this frame.';
+  sceneEl.querySelectorAll?.('[data-v4-scene-cue]').forEach((btn) => {
+    btn.setAttribute?.('data-v4-active', btn.getAttribute('data-v4-scene-cue') === st.active_cue_id ? 'true' : 'false');
+  });
+  docRoot.querySelectorAll?.('[data-v4-block]').forEach((el) => {
+    const active = st.target_block_id !== '' && el.getAttribute('data-v4-block') === st.target_block_id;
+    el.setAttribute?.('data-v4-active', active ? 'true' : 'false');
+    el.querySelectorAll?.('[data-v4-focus-id]').forEach((child) => {
+      const focused = active && st.focus_ids.includes(child.getAttribute('data-v4-focus-id'));
+      child.setAttribute?.('data-v4-focus', focused ? 'true' : 'false');
+    });
+    if (applyOverrides && el.hasAttribute?.('data-v2-scenario')) {
+      const sblock = registry.get(el.getAttribute('data-v2-scenario'));
+      if (sblock) {
+        const blockId = el.getAttribute('data-v4-block');
+        const sceneControlsScenario = arr(scene.cues).some((c) => str(c.target_block_id) === blockId && arr(c.param_overrides).length > 0);
+        if (sceneControlsScenario) {
+          el.querySelectorAll?.('input[data-v2-param]').forEach((inp) => {
+            const p = sblock.params[Number(inp.getAttribute('data-v2-param'))];
+            if (!p) return;
+            if (active && Object.prototype.hasOwnProperty.call(st.param_values, p.name)) {
+              inp.value = String(clamp(st.param_values[p.name], p.min, p.max));
+            } else {
+              inp.value = String(p.default);
+            }
+          });
+          refresh(el, sblock);
+        }
+      }
+    }
+  });
+}
+
 function handle(event) {
-  const root = scenarioRoot(event.target);
+  const target = event.target;
+  const docRoot = event.currentTarget || target?.closest?.('.rendered-doc') || (target?.ownerDocument || null);
+
+  if (event.type === 'click') {
+    const chartBtn = target.closest?.('[data-v4-chart-point]');
+    if (chartBtn) {
+      const chartRoot = chartBtn.closest?.('[data-v2-kind="chart"]');
+      const out = chartRoot?.querySelector?.('[data-v4-chart-readout]');
+      if (out) out.textContent = chartBtn.getAttribute('data-v4-detail') || '';
+      chartRoot?.querySelectorAll?.('[data-v4-chart-point]').forEach((el) => el.setAttribute?.('data-v4-selected', el === chartBtn ? 'true' : 'false'));
+      event.stopPropagation?.();
+      return;
+    }
+    const graphBtn = target.closest?.('[data-v4-graph-node]');
+    if (graphBtn) {
+      const graphRoot = graphBtn.closest?.('[data-v2-kind="graph"]');
+      const out = graphRoot?.querySelector?.('[data-v4-graph-readout]');
+      if (out) out.textContent = graphBtn.getAttribute('data-v4-detail') || '';
+      graphRoot?.querySelectorAll?.('[data-v4-graph-node]').forEach((el) => el.setAttribute?.('data-v4-selected', el === graphBtn ? 'true' : 'false'));
+      event.stopPropagation?.();
+      return;
+    }
+  }
+
+  const sceneEl = target.closest?.('[data-v4-scene]');
+  if (sceneEl) {
+    const scene = sceneRegistry.get(sceneEl.getAttribute('data-v4-scene'));
+    if (scene) {
+      const cues = arr(scene.cues);
+      if (event.type === 'click') {
+        const cueBtn = target.closest?.('[data-v4-scene-cue]');
+        const stepBtn = target.closest?.('[data-v4-scene-step]');
+        const resetBtn = target.closest?.('[data-v4-scene-reset]');
+        if (cueBtn) {
+          applySceneFrame(docRoot, sceneEl, scene, Number(cueBtn.getAttribute('data-v4-cue-frame')));
+          event.stopPropagation?.();
+          return;
+        }
+        if (stepBtn && cues.length > 0) {
+          const inp = sceneEl.querySelector?.('[data-v4-scene-frame]');
+          const cur = stateAt(scene, Number(inp?.value ?? 0));
+          let idx = cues.findIndex((c) => str(c.id) === cur.active_cue_id);
+          const dir = Number(stepBtn.getAttribute('data-v4-scene-step'));
+          if (idx < 0) idx = dir >= 0 ? 0 : cues.length - 1;
+          else idx = clamp(idx + dir, 0, cues.length - 1);
+          applySceneFrame(docRoot, sceneEl, scene, num(cues[idx].start_frame) ?? 0);
+          event.stopPropagation?.();
+          return;
+        }
+        if (resetBtn) {
+          applySceneFrame(docRoot, sceneEl, scene, cues[0] ? num(cues[0].start_frame) ?? 0 : 0);
+          event.stopPropagation?.();
+          return;
+        }
+      } else if (target.matches?.('[data-v4-scene-frame]')) {
+        applySceneFrame(docRoot, sceneEl, scene, Number(target.value));
+        event.stopPropagation?.();
+        return;
+      }
+    }
+  }
+
+  const root = scenarioRoot(target);
   if (!root) return;
   const block = registry.get(root.getAttribute('data-v2-scenario'));
   if (!block) return;
-  const target = event.target;
   if (event.type === 'click') {
     const stepper = target.closest?.('[data-v2-step]');
     if (stepper) {
@@ -533,12 +1148,22 @@ function handle(event) {
 }
 /** Attach the one handler of the typed blocks to a rendered document (idempotent): range inputs and steppers recompute a scenario on the page, from the registry, with the shared evaluator. */
 export function hydrateTextureV2(root) {
-  if (!root || hydrated.has(root) || typeof root.addEventListener !== 'function') return;
-  hydrated.add(root);
-  root.addEventListener('input', handle);
-  root.addEventListener('click', handle);
-  // A figure's picture that fails to load is hidden, leaving the plate under it. An `error` event does not bubble, so it is heard on the way down.
-  root.addEventListener('error', hideFailedPhoto, true);
+  if (!root) return;
+  if (!hydrated.has(root) && typeof root.addEventListener === 'function') {
+    hydrated.add(root);
+    root.addEventListener('input', handle);
+    root.addEventListener('click', handle);
+    // A figure's picture that fails to load is hidden, leaving the plate under it. An `error` event does not bubble, so it is heard on the way down.
+    root.addEventListener('error', hideFailedPhoto, true);
+  }
+  // Apply initial Cue 0 visual highlights without mutating scenario input defaults (matches Exact initial state).
+  root.querySelectorAll?.('[data-v4-scene]').forEach?.((sceneEl) => {
+    const scene = sceneRegistry.get(sceneEl.getAttribute?.('data-v4-scene'));
+    if (!scene) return;
+    const cues = arr(scene.cues);
+    const frame = cues[0] ? num(cues[0].start_frame) ?? 0 : 0;
+    applySceneFrame(root, sceneEl, scene, frame, false);
+  });
 }
 function hideFailedPhoto(event) {
   const img = event?.target;

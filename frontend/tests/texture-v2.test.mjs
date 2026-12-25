@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TEXTURE_DOC_SCHEMA_V2, checkBlock, corpusImageId, corpusImageURL, esc, genericText, hydrateTextureV2, publicView, registeredScenarioCount, renderTextureV2HTML, scenarioOutputs, stepOf } from '../src/packages/texture/texture-v2.js';
+import { TEXTURE_DOC_SCHEMA_V2, TEXTURE_DOC_SCHEMA_V4, checkBlock, corpusImageId, corpusImageURL, esc, genericText, hydrateTextureV2, publicView, registeredScenarioCount, renderTextureV2HTML, scenarioOutputs, stepOf } from '../src/packages/texture/texture-v2.js';
 import { checkScenario, formatNumber } from '../src/packages/texture/texture-v2-scenario.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -215,9 +215,10 @@ test('W5 the page\'s delegated handler recomputes the outputs from the inputs, w
   assert.ok(registeredScenarioCount() >= 1);
 });
 
-const TAGS = new Set(['p', 'section', 'ol', 'ul', 'li', 'span', 'div', 'strong', 'em', 'q', 'table', 'caption', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption', 'aside', 'a', 'svg', 'rect', 'path', 'img', 'label', 'input', 'output', 'button', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const TAGS = new Set(['p', 'section', 'ol', 'ul', 'li', 'span', 'div', 'strong', 'em', 'q', 'table', 'caption', 'thead', 'tbody', 'tr', 'th', 'td', 'figure', 'figcaption', 'aside', 'a', 'svg', 'rect', 'path', 'line', 'polyline', 'polygon', 'circle', 'img', 'label', 'input', 'output', 'button', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const ATTRS = new Set(['class', 'data-v2-kind', 'data-verdict', 'data-status', 'data-assumption', 'data-v2-scenario', 'data-v2-param', 'data-v2-param-row', 'data-v2-step', 'data-v2-index', 'data-v2-value', 'data-v2-output', 'data-v2-output-row', 'data-v2-bar', 'data-v2-was', 'data-v2-reset',
-  'title', 'aria-label', 'aria-hidden', 'focusable', 'src', 'alt', 'loading', 'decoding', 'referrerpolicy', 'data-v2-hero', 'scope', 'type', 'min', 'max', 'step', 'value', 'hidden', 'viewBox', 'preserveAspectRatio', 'x', 'y', 'width', 'height', 'd', 'fill', 'href', 'target', 'rel']);
+  'data-v4-block', 'data-v4-focus-id', 'data-v4-chart-point', 'data-v4-detail', 'data-v4-chart-readout', 'data-v4-graph-node', 'data-v4-graph-readout', 'data-v4-scene', 'data-v4-scene-step', 'data-v4-scene-frame', 'data-v4-scene-reset', 'data-v4-scene-cue', 'data-v4-cue-frame', 'data-v4-scene-clock', 'data-v4-scene-target', 'data-v4-scene-spoken', 'data-v4-active', 'data-v4-focus', 'data-v4-selected',
+  'title', 'aria-label', 'aria-hidden', 'focusable', 'src', 'alt', 'loading', 'decoding', 'referrerpolicy', 'data-v2-hero', 'scope', 'type', 'min', 'max', 'step', 'value', 'hidden', 'viewBox', 'preserveAspectRatio', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'points', 'width', 'height', 'd', 'fill', 'href', 'target', 'rel']);
 function audit(html) {
   const problems = [];
   for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[^\s=>]+(?:="[^"<>]*")?)*)\s*\/?>/g)) {
@@ -414,4 +415,257 @@ test('a prose citation is handed to the host renderer with its quote_tier and re
     renderTextureV2HTML(body, [{ source_entity_id: 's1' }], { sourceEntityID: entityID, renderProse: (v1) => { seen = v1.doc.content[0].content[0].attrs; return ''; } });
     assert.deepEqual(seen, attrs);
   }
+});
+
+test('V4 chart, graph, and scene render safely, obey D1 public filtering, reject v2 schema, and support interactive stepping', () => {
+  const v4Case = byName('v4 visualizations');
+  const own = draw(v4Case, 'owner');
+  const pub = draw(v4Case, 'public');
+  for (const kind of ['chart', 'graph', 'scene']) {
+    assert.match(own, new RegExp(`data-v2-kind="${kind}"`));
+    assert.match(pub, new RegExp(`data-v2-kind="${kind}"`));
+  }
+  assert.ok(own.includes('Internal alert awaits triage.'));
+  assert.ok(!pub.includes('Internal alert awaits triage.'));
+  assert.deepEqual(audit(own), []);
+  assert.deepEqual(audit(pub), []);
+
+  // v2 schema refuses to draw v4-only blocks and falls back to their plain words.
+  const downgraded = renderTextureV2HTML({ ...v4Case.body_doc, schema: TEXTURE_DOC_SCHEMA_V2 }, v4Case.entities, { audience: 'owner', sourceEntityID: entityID });
+  assert.ok(!downgraded.includes('data-v2-kind="chart"'));
+  assert.ok(downgraded.includes('Published stories per day'));
+
+  // Hostile strings stay escaped across chart, graph, and scene.
+  const h = '"><script>alert(1)</script><img src=x onerror=alert(1)>';
+  const hostile = renderTextureV2HTML({
+    schema: TEXTURE_DOC_SCHEMA_V4,
+    doc: {
+      type: 'doc',
+      content: [
+        { type: 'chart', id: h, kind: 'bar', x_mode: 'category', caption: h, y_unit: h, series: [{ id: h, label: h, tone: 'primary', points: [{ x: h, y: 3, label: h }] }], annotations: [{ id: h, x: h, label: h, tone: 'ok' }], derived_from: [] },
+        { type: 'graph', id: 'g', layout: 'radial', caption: h, nodes: [{ id: h, label: h, status: 'ok', detail: h }], edges: [{ from: h, to: h, kind: 'flows', label: h }], derived_from: [] },
+        { type: 'scene', id: 's', caption: h, fps: 10, duration_frames: 20, cues: [{ id: h, start_frame: 0, end_frame: 20, target_block_id: 'g', focus_ids: [h], spoken_text: h }], derived_from: [] },
+      ],
+    },
+  }, [], { audience: 'owner', sourceEntityID: entityID });
+  assert.deepEqual(audit(hostile), []);
+  assert.ok(!/<script|<img/i.test(hostile));
+
+  // Interactive chart point selection, graph node selection, and scene frame stepping + scenario override.
+  const mkEl = (props = {}) => ({
+    attrs: {}, textContent: '', value: '', hidden: false,
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    closest() { return null; }, matches() { return false; },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    ...props,
+  });
+  const chartReadout = mkEl();
+  const chartBtn = mkEl({ attrs: { 'data-v4-chart-point': 'published:0', 'data-v4-detail': 'Day 1: 12 items' } });
+  const chartEl = mkEl({ querySelector: (s) => (s === '[data-v4-chart-readout]' ? chartReadout : null), querySelectorAll: () => [chartBtn] });
+  chartBtn.closest = (s) => (s === '[data-v4-chart-point]' ? chartBtn : s === '[data-v2-kind="chart"]' ? chartEl : null);
+
+  const graphReadout = mkEl();
+  const graphBtn = mkEl({ attrs: { 'data-v4-graph-node': 'ingest', 'data-v4-detail': 'Ingest (ok): Reads sources.' } });
+  const graphFocusNode = mkEl({ attrs: { 'data-v4-focus-id': 'ingest' } });
+  const graphEl = mkEl({ attrs: { 'data-v4-block': 'vg1' }, querySelector: (s) => (s === '[data-v4-graph-readout]' ? graphReadout : null), querySelectorAll: (s) => (s === '[data-v4-focus-id]' ? [graphFocusNode] : [graphBtn]) });
+  graphBtn.closest = (s) => (s === '[data-v4-graph-node]' ? graphBtn : s === '[data-v2-kind="graph"]' ? graphEl : null);
+
+  const scnKey = own.match(/data-v2-scenario="([^"]+)"/)[1];
+  const scnInput = mkEl({ value: '4', attrs: { 'data-v2-param': '0' } });
+  const scnVal = mkEl();
+  const scnOut = mkEl();
+  const scnBlock = mkEl({
+    attrs: { 'data-v4-block': 'vs1', 'data-v2-scenario': scnKey },
+    querySelectorAll: (s) => (s === 'input[data-v2-param]' ? [scnInput] : []),
+    querySelector: (s) => (s === '[data-v2-value="0"]' ? scnVal : s === '[data-v2-output="0"]' ? scnOut : null),
+  });
+
+  const sceneKey = own.match(/data-v4-scene="([^"]+)"/)[1];
+  const sceneFrame = mkEl({ value: '0', matches: (s) => s === '[data-v4-scene-frame]' });
+  const sceneClock = mkEl();
+  const sceneTarget = mkEl();
+  const sceneSpoken = mkEl();
+  const cueBtn = mkEl({ attrs: { 'data-v4-scene-cue': 'cue3', 'data-v4-cue-frame': '60' } });
+  const sceneEl = mkEl({
+    attrs: { 'data-v4-scene': sceneKey },
+    querySelector: (s) => ({ '[data-v4-scene-frame]': sceneFrame, '[data-v4-scene-clock]': sceneClock, '[data-v4-scene-target]': sceneTarget, '[data-v4-scene-spoken]': sceneSpoken }[s] ?? null),
+    querySelectorAll: () => [cueBtn],
+  });
+  cueBtn.closest = (s) => (s === '[data-v4-scene-cue]' ? cueBtn : s === '[data-v4-scene]' ? sceneEl : null);
+  sceneFrame.closest = (s) => (s === '[data-v4-scene]' ? sceneEl : null);
+
+  const listeners = {};
+  const docRoot = {
+    addEventListener(type, fn) { listeners[type] = fn; },
+    querySelectorAll: (s) => (s === '[data-v4-block]' ? [graphEl, scnBlock] : []),
+  };
+  hydrateTextureV2(docRoot);
+  listeners.click({ type: 'click', target: chartBtn, currentTarget: docRoot });
+  assert.equal(chartReadout.textContent, 'Day 1: 12 items');
+  assert.equal(chartBtn.getAttribute('data-v4-selected'), 'true');
+  listeners.click({ type: 'click', target: graphBtn, currentTarget: docRoot });
+  assert.equal(graphReadout.textContent, 'Ingest (ok): Reads sources.');
+  assert.equal(graphBtn.getAttribute('data-v4-selected'), 'true');
+  // Cue 3 targets scenario vs1 with rate override 8 -> daily output becomes 192 stories.
+  listeners.click({ type: 'click', target: cueBtn, currentTarget: docRoot });
+  assert.equal(sceneFrame.value, '60');
+  assert.equal(sceneSpoken.textContent, 'At rate eight throughput doubles.');
+  assert.equal(scnBlock.getAttribute('data-v4-active'), 'true');
+  assert.equal(graphEl.getAttribute('data-v4-active'), 'false');
+  assert.equal(scnInput.value, '8');
+  assert.equal(scnOut.textContent, '192 stories');
+  // Scrubbing to frame 10 activates cue 1 on vg1 and focuses ingest node.
+  sceneFrame.value = '10';
+  listeners.input({ type: 'input', target: sceneFrame, currentTarget: docRoot });
+  assert.equal(graphEl.getAttribute('data-v4-active'), 'true');
+  assert.equal(graphFocusNode.getAttribute('data-v4-focus'), 'true');
+  assert.equal(scnBlock.getAttribute('data-v4-active'), 'false');
+
+  // 1- and 2-category bar charts keep every bar strictly inside plot bounds [padL=28, padL+plotW=346].
+  for (const labels of [['Only'], ['Mon', 'Tue']]) {
+    const barHtml = renderTextureV2HTML({
+      schema: TEXTURE_DOC_SCHEMA_V4,
+      doc: {
+        type: 'doc',
+        content: [{
+          type: 'chart', id: 'bar_bounds', kind: 'bar', x_mode: 'category', caption: 'Bars',
+          series: [
+            { id: 's1', label: 'A', tone: 'primary', points: labels.map((x, idx) => ({ x, y: idx + 2 })) },
+            { id: 's2', label: 'B', tone: 'ok', points: labels.map((x, idx) => ({ x, y: idx + 3 })) },
+          ],
+          derived_from: [{ source_entity_id: 'src_a' }],
+        }],
+      },
+    }, [], { audience: 'public', sourceEntityID: entityID });
+    const rects = [...barHtml.matchAll(/<rect class="v4-bar [^"]+"[^>]*x="([^"]+)"[^>]*width="([^"]+)"/g)];
+    assert.equal(rects.length, labels.length * 2);
+    for (const [, xs, ws] of rects) {
+      const x = Number(xs), w = Number(ws);
+      assert.ok(x >= 28 && x + w <= 346 && w > 0, `bar out of bounds: x=${x}, w=${w}`);
+    }
+  }
+
+  // Order-independent publicView preserves forward scene targets and strips hidden-only sources from Scene.derived_from.
+  const ordPub = renderTextureV2HTML({
+    schema: TEXTURE_DOC_SCHEMA_V4,
+    doc: {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'p_intro' }, content: [{ type: 'text', text: 'Intro prose.' }] },
+        { type: 'claims', id: 'cl', rows: [
+          { id: 'rp', claim: 'Kept.', refs: [{ source_entity_id: 'src_a' }], verdict: 'supported', as_of: '2026-12-25' },
+          { id: 'rh', claim: 'Secret.', refs: [{ source_entity_id: 'src_secret' }], verdict: 'partial', as_of: '2026-12-25' },
+        ], derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+        { type: 'scene', id: 'sc_early', caption: 'Early', fps: 10, duration_frames: 30, cues: [
+          { id: 'q1', start_frame: 0, end_frame: 10, target_block_id: 'p_intro', spoken_text: 'Prose cue.', refs: [{ source_entity_id: 'src_a' }] },
+          { id: 'q2', start_frame: 10, end_frame: 20, target_block_id: 'sc_late', spoken_text: 'Forward cue.' },
+          { id: 'q3', start_frame: 20, end_frame: 30, target_block_id: 'cl', focus_ids: ['rh'], spoken_text: 'Hidden cue.', refs: [{ source_entity_id: 'src_secret' }] },
+        ], derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+        { type: 'scene', id: 'sc_late', caption: 'Late', fps: 10, duration_frames: 10, cues: [
+          { id: 'ql', start_frame: 0, end_frame: 10, target_block_id: 'cl', focus_ids: ['rp'], spoken_text: 'Late public.' },
+        ], derived_from: [{ source_entity_id: 'src_a' }] },
+      ],
+    },
+  }, [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }], { audience: 'public', sourceEntityID: entityID });
+  assert.ok(ordPub.includes('data-v4-block="p_intro"'), 'plainProse must emit data-v4-block');
+  assert.ok(ordPub.includes('Forward cue.') && !ordPub.includes('Hidden cue.') && !ordPub.includes('src_secret'));
+
+  // hydrateTextureV2 applies initial Cue 0 visual highlights without mutating scenario input values.
+  const initScnInput = mkEl({ value: '4', attrs: { 'data-v2-param': '0' } });
+  const initScnBlock = mkEl({
+    attrs: { 'data-v4-block': 'vs1', 'data-v2-scenario': scnKey },
+    querySelectorAll: (s) => (s === 'input[data-v2-param]' ? [initScnInput] : []),
+  });
+  const initSceneCue = mkEl({ attrs: { 'data-v4-scene-cue': 'cue1' } });
+  const initSceneEl = mkEl({
+    attrs: { 'data-v4-scene': sceneKey },
+    querySelectorAll: (s) => (s === '[data-v4-scene-cue]' ? [initSceneCue] : []),
+  });
+  const initRoot = {
+    addEventListener() {},
+    querySelectorAll: (s) => (s === '[data-v4-scene]' ? [initSceneEl] : s === '[data-v4-block]' ? [graphEl, initScnBlock] : []),
+  };
+  hydrateTextureV2(initRoot);
+  assert.equal(initSceneCue.getAttribute('data-v4-active'), 'true');
+  assert.equal(graphEl.getAttribute('data-v4-active'), 'true');
+  assert.equal(initScnInput.value, '4');
+
+  // Re-calling hydrateTextureV2 on a reused root applies initial Cue 0 highlights without duplicating listeners.
+  let listenerAdds = 0;
+  const reusedCue = mkEl({ attrs: { 'data-v4-scene-cue': 'cue1' } });
+  const reusedSceneEl = mkEl({
+    attrs: { 'data-v4-scene': sceneKey },
+    querySelectorAll: (s) => (s === '[data-v4-scene-cue]' ? [reusedCue] : []),
+  });
+  let currentScenes = [initSceneEl];
+  let currentBlocks = [graphEl, initScnBlock];
+  const reusedRoot = {
+    addEventListener() { listenerAdds++; },
+    querySelectorAll: (s) => (s === '[data-v4-scene]' ? currentScenes : s === '[data-v4-block]' ? currentBlocks : []),
+  };
+  hydrateTextureV2(reusedRoot);
+  assert.equal(listenerAdds, 3);
+  currentScenes = [reusedSceneEl];
+  currentBlocks = [graphEl];
+  hydrateTextureV2(reusedRoot);
+  assert.equal(listenerAdds, 3, 'listeners must be attached only once per root');
+  assert.equal(reusedCue.getAttribute('data-v4-active'), 'true', 're-render must receive initial Cue 0 highlight');
+
+  // Scrubbing away from an overriding cue (frame 60 -> rate=8) to a cue without overrides (frame 10) resets scenario input to default (4).
+  sceneFrame.value = '60';
+  listeners.input({ type: 'input', target: sceneFrame, currentTarget: docRoot });
+  assert.equal(scnInput.value, '8');
+  sceneFrame.value = '10';
+  listeners.input({ type: 'input', target: sceneFrame, currentTarget: docRoot });
+  assert.equal(scnInput.value, '4');
+});
+
+test('V4 publicView strips hidden-claim-only chart annotations, cues, dead charts, derived_from, and keeps prose attrs.id in changed', () => {
+  const view = publicView([
+    { type: 'paragraph', attrs: { id: 'p_intro' }, content: [{ type: 'text', text: 'Intro.' }] },
+    { type: 'claims', id: 'c1', rows: [
+      { id: 'r_pub', claim: 'Public.', refs: [{ source_entity_id: 'src_a' }], verdict: 'supported', as_of: '2026-12-25' },
+      { id: 'r_priv', claim: 'Hidden.', refs: [{ source_entity_id: 'src_secret' }], verdict: 'partial', as_of: '2026-12-25' },
+    ], derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+    { type: 'chart', id: 'ch1', kind: 'bar', x_mode: 'category', caption: 'Kept chart',
+      series: [{ id: 's1', label: 'Pub', tone: 'primary', points: [{ x: 'Mon', y: 5, ref: { source_entity_id: 'src_a' } }], ref: { source_entity_id: 'src_a' } }],
+      annotations: [
+        { id: 'ann_pub', x: 'Mon', label: 'Public ann', tone: 'ok', ref: { source_entity_id: 'src_a' } },
+        { id: 'ann_priv', x: 'Mon', label: 'SECRET ANN', tone: 'warn', ref: { source_entity_id: 'src_secret' } },
+      ],
+      derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+    { type: 'chart', id: 'ch_dead', kind: 'bar', x_mode: 'category', caption: 'Dead chart',
+      series: [{ id: 'sd', label: 'Unref', tone: 'neutral', points: [{ x: 'Mon', y: 1 }] }],
+      annotations: [{ id: 'ann_only', x: 'Mon', label: 'SECRET DEAD', tone: 'bad', ref: { source_entity_id: 'src_secret' } }],
+      derived_from: [{ source_entity_id: 'src_secret' }] },
+    { type: 'graph', id: 'g1', layout: 'dag', caption: 'Links',
+      nodes: [{ id: 'n_dead', label: 'Dead link', status: 'warn', target_block_id: 'ch_dead' }],
+      edges: [], derived_from: [{ source_entity_id: 'src_a' }] },
+    { type: 'scene', id: 'sc1', caption: 'Narration', fps: 10, duration_frames: 100,
+      cues: [
+        { id: 'q_ledger_norefs', start_frame: 0, end_frame: 20, target_block_id: 'c1', spoken_text: 'HIDDEN LEDGER', refs: [{ source_entity_id: 'src_secret' }] },
+        { id: 'q_chart_hidden', start_frame: 20, end_frame: 40, target_block_id: 'ch1', spoken_text: 'HIDDEN CHART', refs: [{ source_entity_id: 'src_secret' }] },
+        { id: 'q_chart_ann', start_frame: 40, end_frame: 60, target_block_id: 'ch1', focus_ids: ['ann_priv'], spoken_text: 'HIDDEN ANN FOCUS' },
+        { id: 'q_dead_chart', start_frame: 60, end_frame: 80, target_block_id: 'ch_dead', spoken_text: 'HIDDEN DEAD CHART' },
+        { id: 'q_mixed', start_frame: 80, end_frame: 100, target_block_id: 'ch1', spoken_text: 'Public mixed.', refs: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+      ],
+      derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+    { type: 'changed', id: 'chg', since: 'r1', added: ['p_intro', 'ch_dead'], reworded: ['p_intro'], retired: ['r_priv'] },
+  ]);
+  const ch1 = view.find((b) => b.id === 'ch1');
+  assert.equal(view.find((b) => b.id === 'ch_dead'), undefined);
+  assert.deepEqual(ch1.annotations.map((a) => a.id), ['ann_pub']);
+  assert.deepEqual(ch1.derived_from.map((d) => d.source_entity_id), ['src_a']);
+  assert.equal(view.find((b) => b.id === 'g1').nodes[0].target_block_id, '');
+  const sc1 = view.find((b) => b.id === 'sc1');
+  assert.deepEqual(sc1.cues.map((c) => c.id), ['q_mixed']);
+  assert.deepEqual(sc1.cues[0].refs.map((r) => r.source_entity_id), ['src_a']);
+  assert.deepEqual(sc1.derived_from.map((d) => d.source_entity_id), ['src_a']);
+  assert.deepEqual(view.find((b) => b.id === 'chg'), { type: 'changed', id: 'chg', since: 'r1', added: ['p_intro'], reworded: ['p_intro'], retired: [] });
+  assert.ok(!JSON.stringify(view).includes('src_secret'));
+
+  const html = renderTextureV2HTML({ schema: TEXTURE_DOC_SCHEMA_V4, doc: { type: 'doc', content: view } }, [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }], { audience: 'public', sourceEntityID: entityID });
+  assert.ok(!html.includes('SECRET') && !html.includes('src_secret') && html.includes('Public mixed.'));
 });

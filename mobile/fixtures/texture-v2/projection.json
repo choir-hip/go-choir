@@ -2021,6 +2021,323 @@
       },
       "content": "\"A narrow margin carried the vote.\" — Vote report [1]",
       "public_content": "\"A narrow margin carried the vote.\" — Vote report [1]"
+    },
+    {
+      "name": "v4 visualizations with chart, graph, scene, scenario, and mixed claims",
+      "covers": [
+        "chart",
+        "graph",
+        "scene"
+      ],
+      "entities": [
+        {
+          "source_entity_id": "src_a",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.com/telemetry"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Telemetry report"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "test"
+          }
+        },
+        {
+          "source_entity_id": "src_b",
+          "target": {
+            "kind": "web_url",
+            "uri": "https://example.org/audit"
+          },
+          "selectors": [
+            {
+              "kind": "whole_resource"
+            }
+          ],
+          "display": {
+            "mode": "numbered_ref",
+            "title": "Audit note"
+          },
+          "evidence": {
+            "state": "available",
+            "open_surface": "source"
+          },
+          "provenance": {
+            "created_by": "test"
+          }
+        }
+      ],
+      "body_doc": {
+        "schema": "choir.texture_doc.v4",
+        "doc": {
+          "type": "doc",
+          "attrs": {
+            "id": "doc-v4-fixture"
+          },
+          "content": [
+            {
+              "type": "claims",
+              "id": "vc1",
+              "rows": [
+                {
+                  "id": "vc1r1",
+                  "claim": "Paper health stayed green.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ],
+                  "verdict": "supported",
+                  "as_of": "2026-12-25"
+                },
+                {
+                  "id": "vc1r2",
+                  "claim": "Internal alert awaits triage.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ],
+                  "verdict": "partial",
+                  "as_of": "2026-12-25"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "scenario",
+              "id": "vs1",
+              "caption": "Throughput projection",
+              "as_of": "2026-12-25",
+              "params": [
+                {
+                  "name": "rate",
+                  "unit": "rps",
+                  "min": 1,
+                  "max": 10,
+                  "default": 4,
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "daily",
+                  "unit": "stories",
+                  "expr": {
+                    "op": "mul",
+                    "args": [
+                      {
+                        "op": "param",
+                        "name": "rate"
+                      },
+                      {
+                        "op": "num",
+                        "value": 24,
+                        "assumption": true
+                      }
+                    ]
+                  }
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            },
+            {
+              "type": "chart",
+              "id": "vch1",
+              "kind": "line",
+              "x_mode": "date",
+              "caption": "Published stories per day",
+              "x_label": "Date",
+              "y_label": "Stories",
+              "y_unit": "items",
+              "series": [
+                {
+                  "id": "published",
+                  "label": "Published",
+                  "tone": "primary",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  },
+                  "points": [
+                    {
+                      "x": "2026-12-23",
+                      "y": 12,
+                      "label": "Day 1"
+                    },
+                    {
+                      "x": "2026-12-24",
+                      "y": 18
+                    },
+                    {
+                      "x": "2026-12-25",
+                      "y": 15,
+                      "ref": {
+                        "source_entity_id": "src_b"
+                      }
+                    }
+                  ]
+                }
+              ],
+              "annotations": [
+                {
+                  "id": "ann1",
+                  "x": "2026-12-24",
+                  "label": "Batch landed",
+                  "tone": "ok"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            },
+            {
+              "type": "graph",
+              "id": "vg1",
+              "layout": "dag",
+              "caption": "Choir pipeline",
+              "nodes": [
+                {
+                  "id": "ingest",
+                  "label": "Ingest",
+                  "group": "host",
+                  "status": "ok",
+                  "detail": "Reads sources.",
+                  "ref": {
+                    "source_entity_id": "src_a"
+                  }
+                },
+                {
+                  "id": "verify",
+                  "label": "Verify",
+                  "group": "desk",
+                  "status": "warn",
+                  "target_block_id": "vc1"
+                },
+                {
+                  "id": "publish",
+                  "label": "Publish",
+                  "group": "host",
+                  "status": "ok",
+                  "target_block_id": "vch1"
+                }
+              ],
+              "edges": [
+                {
+                  "from": "ingest",
+                  "to": "verify",
+                  "kind": "flows",
+                  "label": "captures",
+                  "weight": 1.5
+                },
+                {
+                  "from": "verify",
+                  "to": "publish",
+                  "kind": "depends"
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                }
+              ]
+            },
+            {
+              "type": "scene",
+              "id": "vsc1",
+              "caption": "Daily briefing",
+              "fps": 10,
+              "duration_frames": 90,
+              "cues": [
+                {
+                  "id": "cue1",
+                  "start_frame": 0,
+                  "end_frame": 30,
+                  "target_block_id": "vg1",
+                  "focus_ids": [
+                    "ingest",
+                    "publish"
+                  ],
+                  "spoken_text": "Ingest feeds publish cleanly.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_a"
+                    }
+                  ]
+                },
+                {
+                  "id": "cue2",
+                  "start_frame": 30,
+                  "end_frame": 60,
+                  "target_block_id": "vc1",
+                  "focus_ids": [
+                    "vc1r2"
+                  ],
+                  "spoken_text": "Internal alert awaits triage.",
+                  "refs": [
+                    {
+                      "source_entity_id": "src_b"
+                    }
+                  ]
+                },
+                {
+                  "id": "cue3",
+                  "start_frame": 60,
+                  "end_frame": 90,
+                  "target_block_id": "vs1",
+                  "focus_ids": [
+                    "rate"
+                  ],
+                  "param_overrides": [
+                    {
+                      "name": "rate",
+                      "value": 8
+                    }
+                  ],
+                  "spoken_text": "At rate eight throughput doubles."
+                }
+              ],
+              "derived_from": [
+                {
+                  "source_entity_id": "src_a"
+                },
+                {
+                  "source_entity_id": "src_b"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "content": "1. Paper health stayed green. [1] (supported, as of 2026-12-25)\n2. Internal alert awaits triage. [2] (partial, as of 2026-12-25)\n\nScenario: Throughput projection (as of 2026-12-25)\n- daily (stories): 96 at the defaults; 24 at rate=1; 240 at rate=10\n- rate (rps) runs 1 to 10, default 4 [1]\n\nChart (line): Published stories per day [x=Date, y=Stories (items)]\n- Published: first=2026-12-23:12 items, min=12 items, max=18 items, last=2026-12-25:15 items [1][2]\n- Note at 2026-12-24: Batch landed\n\nGraph (dag): Choir pipeline\n- Ingest (ok): Reads sources. [1]\n- Verify (warn)\n- Publish (ok)\n- Ingest flows Verify (captures)\n- Verify depends Publish\n\nScene: Daily briefing (9s at 10 fps)\n- [0s-3s] Ingest feeds publish cleanly. [1]\n- [3s-6s] Internal alert awaits triage. [2]\n- [6s-9s] At rate eight throughput doubles.",
+      "public_content": "1. Paper health stayed green. [1] (supported, as of 2026-12-25)\n\nScenario: Throughput projection (as of 2026-12-25)\n- daily (stories): 96 at the defaults; 24 at rate=1; 240 at rate=10\n- rate (rps) runs 1 to 10, default 4 [1]\n\nChart (line): Published stories per day [x=Date, y=Stories (items)]\n- Published: first=2026-12-23:12 items, min=12 items, max=18 items, last=2026-12-25:15 items [1][2]\n- Note at 2026-12-24: Batch landed\n\nGraph (dag): Choir pipeline\n- Ingest (ok): Reads sources. [1]\n- Verify (warn)\n- Publish (ok)\n- Ingest flows Verify (captures)\n- Verify depends Publish\n\nScene: Daily briefing (9s at 10 fps)\n- [0s-3s] Ingest feeds publish cleanly. [1]\n- [6s-9s] At rate eight throughput doubles."
     }
   ]
 }

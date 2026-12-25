@@ -5,7 +5,7 @@ use readerOpenExternal from "@choir/autoradio"
 use ReaderDoc, ReaderAck from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use TextureBlocks from "./texture-blocks.contract"
-use ScnView from "./texture-block-views.contract"
+use ScnView, V4View from "./texture-block-views.contract"
 use TextureList from "./textures-types.contract"
 use FieldPaint from "./source-field-types.contract"
 use axisLocks, axisPanDx, axisStep from "./axis.contract"
@@ -40,11 +40,19 @@ members Autoradio
   // the phone by the shared evaluator). Both are asked again when the document, its revision or its block ids change; a document with no typed block answers none.
   resource rtyped = readerTypedShared(rdoc.address, rdoc.revision, rdoc.blocks.map(b => b.id).join("\n")) as shape TextureBlocks else empty()
   state scnVals = ""
-  resource rscn = scenarioViewShared(rdoc.address, rdoc.blocks.map(b => b.id).join("\n"), scnVals) as shape ScnView else empty()
+  state v4State = ""
+  resource rscn = scenarioViewShared(rdoc.address, rdoc.revision, rdoc.blocks.map(b => b.id).join("\n"), scnVals, v4State) as shape ScnView else empty()
+  resource rv4 = v4ViewShared(rdoc.address, rdoc.revision, rdoc.blocks.map(b => b.id).join("\n"), v4State) as shape V4View else empty()
   action scnSet(key: string, v: number)
     scnVals = scnVals.split(";").filter(x => x != "" and x.startsWith(`${key}=`) == false).concat([`${key}=${v}`]).join(";")
   action scnReset(block: string)
     scnVals = scnVals.split(";").filter(x => x != "" and x.startsWith(`${block}/`) == false).join(";")
+  action v4Set(key: string, v: string)
+    if key.startsWith("fr:")
+      scnVals = ""
+    v4State = v4State.split(";").filter(x => x != "" and x.startsWith(`${key}=`) == false).concat([`${key}=${v}`]).join(";")
+  action v4Reset(block: string)
+    v4State = v4State.split(";").filter(x => x != "" and x.startsWith(`fr:${block}=`) == false and x.startsWith(`pt:${block}=`) == false and x.startsWith(`nd:${block}=`) == false).join(";")
   mutation rack as shape ReaderAck refreshes tlist, rdoc, rdocs
   // Opening a link outside the app changes no document: it does not refresh the Textures list.
   mutation rext as shape ReaderAck

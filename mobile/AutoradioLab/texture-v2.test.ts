@@ -16,7 +16,7 @@ import { parseBundle, parseRevision, typedBlocksOf } from './reader-parse.ts';
 import * as R from './reader.ts';
 import { resetSeam, type Reply } from './api.ts';
 import { merge, type Body } from './texture-body.ts';
-import { corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, refsOfBlock, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
+import { V4_SCHEMA, corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, refsOfBlock, scenarioView, sceneParamOverrides, shapeBlock, stepOf, toTyped, typedText, v4View, type Obj, type TypedBlock } from './texture-v2.ts';
 import { evalFlat, flattenExpr, formatNumber, type Scenario } from './texture-scenario.ts';
 
 const HERE = import.meta.dir;
@@ -321,15 +321,15 @@ describe('V8 the page\'s resources', () => {
   });
   test('a document not held, or with no typed block, answers none', async () => {
     expect((await R.readerTypedShared('texture:nope', 0, '')).blocks).toEqual([]);
-    expect(await R.scenarioViewShared('texture:nope', '', '')).toEqual({ params: [], outs: [] });
+    expect(await R.scenarioViewShared('texture:nope', 0, '', '')).toEqual({ params: [], outs: [] });
     const v1 = { schema: 'choir.texture_doc.v1', doc: { type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'p' }, content: [{ type: 'text', text: 'Hi.' }] }] } };
     await R.readerDocShared('texture:d1', 'in', false, net({ ...ledger, body_doc: v1 as never, content: 'Hi.' }));
     expect((await R.readerTypedShared('texture:d1', 0, '')).blocks).toEqual([]);
   });
   test('the scenario view for chosen values is the shared evaluator\'s', async () => {
     await R.readerDocShared('texture:d1', 'in', false, net(everything));
-    const base = await R.scenarioViewShared('texture:d1', '', '');
-    const moved = await R.scenarioViewShared('texture:d1', '', 'v2-s1/rate=10');
+    const base = await R.scenarioViewShared('texture:d1', 0, '', '');
+    const moved = await R.scenarioViewShared('texture:d1', 0, '', 'v2-s1/rate=10');
     expect(base.outs.map((o) => o.text)).toEqual(['0.2', '0.2']);
     expect(moved.outs.map((o) => o.text)).toEqual(['0.4', '0.1']);
     expect(moved.params.find((p) => p.name === 'rate')!.moved).toBe(true);
@@ -475,5 +475,119 @@ describe('transclusion block (v3.0.0)', () => {
       source_entities: [],
     }, { doc_id: 'd', title: '' }, 'texture:d', []);
     expect(badDoc.blocks[0].text).toContain('Fallback words.');
+  });
+});
+
+describe('v4 visualization blocks (chart, graph, scene)', () => {
+  const v4Case = cases.find((c) => c.name.startsWith('v4 visualizations'))!;
+
+  test('owner vs public filtering, v2 schema rejection, and typedText parity', () => {
+    const ownDoc = asRevision(v4Case);
+    const pubDoc = asStory(v4Case);
+    const ownTyped = typedBlocksOf(ownDoc);
+    const pubTyped = typedBlocksOf(pubDoc);
+    expect(ownTyped.map((b) => b.type)).toEqual(['claims', 'scenario', 'chart', 'graph', 'scene']);
+    expect(pubTyped.map((b) => b.type)).toEqual(['claims', 'scenario', 'chart', 'graph', 'scene']);
+    expect(typedText(ownTyped.find((b) => b.type === 'scene')!)).toContain('Internal alert awaits triage.');
+    expect(typedText(pubTyped.find((b) => b.type === 'scene')!)).not.toContain('Internal alert awaits triage.');
+    expect(toTyped(v4Case.body_doc.doc.content.find((b) => b.type === 'chart')!, 'v2-ch', 'choir.texture_doc.v2')).toBeNull();
+    expect(toTyped(v4Case.body_doc.doc.content.find((b) => b.type === 'chart')!, 'v4-ch', V4_SCHEMA)).not.toBeNull();
+  });
+
+  test('v4View computes interactive chart/graph/scene views, activeBlocks/focused, and unique keys', () => {
+    const ownTyped = typedBlocksOf(asRevision(v4Case));
+    const view = v4View(ownTyped, 'pt:v2-vch1=published:0;nd:v2-vg1=ingest;fr:v2-vsc1=60');
+    expect(view.charts.length).toBe(1);
+    expect(view.charts[0].selectedDetail).toBe('Day 1: 12 items');
+    expect(view.charts[0].lines.length).toBe(1);
+    expect(view.charts[0].summaries[0].key).toBe('sum:published');
+    expect(view.charts[0].annotations[0].key).toBe('ann:ann1');
+    expect(view.graphs.length).toBe(1);
+    expect(view.graphs[0].selectedDetail).toBe('Ingest (ok): Reads sources.');
+    expect(view.graphs[0].edges.length).toBe(2);
+    expect(view.scenes.length).toBe(1);
+    expect(view.scenes[0].frame).toBe(60);
+    expect(view.scenes[0].activeCueId).toBe('cue3');
+    expect(view.scenes[0].spokenText).toBe('At rate eight throughput doubles.');
+    expect(view.activeBlocks).toContain('v2-vs1');
+    const cue1View = v4View(ownTyped, 'fr:v2-vsc1=0');
+    expect(cue1View.graphs[0].active).toBe(true);
+    expect(cue1View.graphs[0].nodes.find((n) => n.id === 'ingest')!.focused).toBe(true);
+  });
+
+  test('sceneParamOverrides gates on fr:<scene> and resolves v2-prefixed target scenario', () => {
+    const ownTyped = typedBlocksOf(asRevision(v4Case));
+    expect(sceneParamOverrides(ownTyped, 'pt:v2-vch1=published:0;nd:v2-vg1=ingest')).toEqual({});
+    const ov = sceneParamOverrides(ownTyped, 'fr:v2-vsc1=60');
+    expect(ov).toEqual({ 'v2-vs1/rate': 8 });
+    const sv = scenarioView(ownTyped, ov);
+    expect(sv.outs[0].text).toBe('192');
+  });
+
+  test('1- and 2-category bar charts stay inside [padL=24, padL+plotW=346]', () => {
+    for (const labels of [['Only'], ['Mon', 'Tue']]) {
+      const b = toTyped({
+        type: 'chart', id: 'bar_bounds', kind: 'bar', x_mode: 'category', caption: 'Bars',
+        series: [
+          { id: 's1', label: 'A', tone: 'primary', points: labels.map((x, i) => ({ x, y: i + 2 })) },
+          { id: 's2', label: 'B', tone: 'ok', points: labels.map((x, i) => ({ x, y: i + 3 })) },
+        ],
+        derived_from: [{ source_entity_id: 'src_a' }],
+      }, 'v2-bar_bounds', V4_SCHEMA)!;
+      const view = v4View([b], '');
+      expect(view.charts[0].bars.length).toBe(labels.length * 2);
+      for (const bar of view.charts[0].bars) {
+        expect(bar.x).toBeGreaterThanOrEqual(24);
+        expect(bar.x + bar.w).toBeLessThanOrEqual(346);
+        expect(bar.w).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  test('publicView strips hidden-claim-only chart annotations, cues, derived_from, dead charts, and keeps prose attrs.id in changed', () => {
+    const view = publicView([
+      { type: 'paragraph', attrs: { id: 'p_intro' }, content: [{ type: 'text', text: 'Intro.' }] },
+      { type: 'claims', id: 'c1', rows: [
+        { id: 'r_pub', claim: 'Public.', refs: [{ source_entity_id: 'src_a' }], verdict: 'supported', as_of: '2026-12-25' },
+        { id: 'r_priv', claim: 'Hidden.', refs: [{ source_entity_id: 'src_secret' }], verdict: 'partial', as_of: '2026-12-25' },
+      ], derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+      { type: 'chart', id: 'ch1', kind: 'bar', x_mode: 'category', caption: 'Kept chart',
+        series: [{ id: 's1', label: 'Pub', tone: 'primary', points: [{ x: 'Mon', y: 5, ref: { source_entity_id: 'src_a' } }], ref: { source_entity_id: 'src_a' } }],
+        annotations: [
+          { id: 'ann_pub', x: 'Mon', label: 'Public ann', tone: 'ok', ref: { source_entity_id: 'src_a' } },
+          { id: 'ann_priv', x: 'Mon', label: 'SECRET ANN', tone: 'warn', ref: { source_entity_id: 'src_secret' } },
+        ],
+        derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+      { type: 'chart', id: 'ch_dead', kind: 'bar', x_mode: 'category', caption: 'Dead chart',
+        series: [{ id: 'sd', label: 'Unref', tone: 'neutral', points: [{ x: 'Mon', y: 1 }] }],
+        annotations: [{ id: 'ann_only', x: 'Mon', label: 'SECRET DEAD', tone: 'bad', ref: { source_entity_id: 'src_secret' } }],
+        derived_from: [{ source_entity_id: 'src_secret' }] },
+      { type: 'graph', id: 'g1', layout: 'dag', caption: 'Links',
+        nodes: [{ id: 'n_dead', label: 'Dead link', status: 'warn', target_block_id: 'ch_dead' }],
+        edges: [], derived_from: [{ source_entity_id: 'src_a' }] },
+      { type: 'scene', id: 'sc1', caption: 'Narration', fps: 10, duration_frames: 100,
+        cues: [
+          { id: 'q_ledger_norefs', start_frame: 0, end_frame: 20, target_block_id: 'c1', spoken_text: 'HIDDEN LEDGER', refs: [{ source_entity_id: 'src_secret' }] },
+          { id: 'q_chart_hidden', start_frame: 20, end_frame: 40, target_block_id: 'ch1', spoken_text: 'HIDDEN CHART', refs: [{ source_entity_id: 'src_secret' }] },
+          { id: 'q_chart_ann', start_frame: 40, end_frame: 60, target_block_id: 'ch1', focus_ids: ['ann_priv'], spoken_text: 'HIDDEN ANN FOCUS' },
+          { id: 'q_dead_chart', start_frame: 60, end_frame: 80, target_block_id: 'ch_dead', spoken_text: 'HIDDEN DEAD CHART' },
+          { id: 'q_mixed', start_frame: 80, end_frame: 100, target_block_id: 'ch1', spoken_text: 'Public mixed.', refs: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+        ],
+        derived_from: [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }] },
+      { type: 'changed', id: 'chg', since: 'r1', added: ['p_intro', 'ch_dead'], reworded: ['p_intro'], retired: ['r_priv'] },
+    ]);
+    const ch1 = view.find((b) => b.id === 'ch1')!;
+    expect(view.find((b) => b.id === 'ch_dead')).toBeUndefined();
+    expect((ch1.annotations as Obj[]).map((a) => a.id)).toEqual(['ann_pub']);
+    expect((ch1.derived_from as Obj[]).map((d) => d.source_entity_id)).toEqual(['src_a']);
+    const g1 = view.find((b) => b.id === 'g1')!;
+    expect((g1.nodes as Obj[])[0].target_block_id).toBe('');
+    const sc1 = view.find((b) => b.id === 'sc1')!;
+    expect((sc1.cues as Obj[]).map((c) => c.id)).toEqual(['q_mixed']);
+    expect(((sc1.cues as Obj[])[0].refs as Obj[]).map((r) => r.source_entity_id)).toEqual(['src_a']);
+    expect((sc1.derived_from as Obj[]).map((d) => d.source_entity_id)).toEqual(['src_a']);
+    const chg = view.find((b) => b.id === 'chg')!;
+    expect(chg).toMatchObject({ added: ['p_intro'], reworded: ['p_intro'], retired: [] });
+    expect(JSON.stringify(view)).not.toContain('src_secret');
   });
 });

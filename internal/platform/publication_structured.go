@@ -27,6 +27,67 @@ func normalizePublishTextureStructuredFields(content *string, bodyDoc *json.RawM
 		}
 		return nil
 	}
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(*bodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+		doc, err := texturedoc.ParseTyped(*bodyDoc)
+		if err != nil {
+			return fmt.Errorf("body_doc must be valid %s JSON: %w", head.Schema, err)
+		}
+		var entities []texturedoc.SourceEntity
+		if sourceEntitiesText != "" && sourceEntitiesText != "null" {
+			if err := json.Unmarshal(*sourceEntities, &entities); err != nil {
+				return fmt.Errorf("source_entities must be valid SourceEntity JSON: %w", err)
+			}
+		}
+		if err := texturedoc.ValidateTyped(doc, entities); err != nil {
+			return fmt.Errorf("body_doc/source_entities are invalid: %w", err)
+		}
+		for _, b := range doc.Doc.Content {
+			if b.Prose != nil {
+				if private := texturedoc.PrivateEmbeds(texturedoc.StructuredTextureDoc{
+					Schema: texturedoc.SchemaV1,
+					Doc:    texturedoc.Node{Type: "doc", Content: []texturedoc.Node{*b.Prose}},
+				}); len(private) > 0 {
+					return fmt.Errorf("%s", PrivateEmbedRefusal(private))
+				}
+			}
+		}
+		publicProj, err := texturedoc.ProjectTyped(doc, entities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
+		if err != nil {
+			return fmt.Errorf("body_doc/source_entities public projection failed: %w", err)
+		}
+		ownerProj, err := texturedoc.ProjectTyped(doc, entities, texturedoc.ProjectOptions{})
+		if err != nil {
+			return fmt.Errorf("body_doc/source_entities owner projection failed: %w", err)
+		}
+		if content != nil && strings.TrimSpace(*content) != "" && *content != publicProj.Text && *content != ownerProj.Text {
+			return fmt.Errorf("content must match derived body_doc projection")
+		}
+		if content != nil {
+			*content = publicProj.Text
+		}
+		pubDoc := texturedoc.PublicViewV4(doc)
+		if len(pubDoc.Doc.Content) == 0 || strings.TrimSpace(publicProj.Text) == "" {
+			return fmt.Errorf("body_doc has no public content after D1 filtering")
+		}
+		pubEntities := texturedoc.FilterSourceEntities(pubDoc, entities)
+		if err := texturedoc.ValidateTyped(pubDoc, pubEntities); err != nil {
+			return fmt.Errorf("public body_doc/source_entities are invalid: %w", err)
+		}
+		bodyDocJSON, err := json.Marshal(pubDoc)
+		if err != nil {
+			return fmt.Errorf("marshal normalized body_doc: %w", err)
+		}
+		sourceEntitiesJSON, err := json.Marshal(pubEntities)
+		if err != nil {
+			return fmt.Errorf("marshal normalized source_entities: %w", err)
+		}
+		*bodyDoc = json.RawMessage(bodyDocJSON)
+		*sourceEntities = json.RawMessage(sourceEntitiesJSON)
+		return nil
+	}
 	var doc texturedoc.StructuredTextureDoc
 	if err := json.Unmarshal(*bodyDoc, &doc); err != nil {
 		return fmt.Errorf("body_doc must be valid StructuredTextureDoc JSON: %w", err)

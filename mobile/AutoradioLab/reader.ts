@@ -9,7 +9,7 @@ import type { Result } from './app.contract.d.ts';
 import { accountGeneration, authedJSON, getJSON, HTTPError, nativeLater, segment, type Authed, type Query, type Reply, isSignedOut } from './api.ts';
 import { lapYield } from './lap.ts';
 import { blankDoc, parseAddress, parseBundleAsync, parseRelated, parseRevisionAsync, splitRoute, typedBlocksOf, type ReaderDoc } from './reader-parse.ts';
-import { V2_SCHEMA, parseValues, scenarioView, shapeBlock, type ScenarioViewOut } from './texture-v2.ts';
+import { V2_SCHEMA, V4_SCHEMA, parseValues, scenarioView, sceneParamOverrides, shapeBlock, v4View, type ScenarioViewOut, type V4ViewOut } from './texture-v2.ts';
 import { mergeRelated, orderRefs } from './reader-refs.ts';
 import { WindowResourceMap } from './desk-stage.ts';
 import { WORDS } from './words.ts';
@@ -237,12 +237,22 @@ export type TypedBlocksOut = Result<'readerTypedShared'>;
 export async function readerTypedShared(address: string, _revision: number, _ids: string): Promise<TypedBlocksOut> {
   current();
   const d = held.get(address);
-  const blocks = (d ? typedBlocksOf(d) : []).map(shapeBlock) as unknown as TypedBlocksOut['blocks'];
-  return { schema: blocks.length > 0 ? V2_SCHEMA : '', id: address, blocks };
+  const typed = d ? typedBlocksOf(d) : [];
+  const blocks = typed.map(shapeBlock) as unknown as TypedBlocksOut['blocks'];
+  const schema = blocks.length > 0 ? (typed.some((b) => b.type === 'chart' || b.type === 'graph' || b.type === 'scene') ? V4_SCHEMA : V2_SCHEMA) : '';
+  return { schema, id: address, blocks };
 }
-/** The controls and outputs of the document's scenarios for the values the listener chose (`<block>/<param>=<value>` joined by `;`). Computed here, on the phone, by the shared evaluator; nothing is asked of the server. */
-export async function scenarioViewShared(address: string, _ids: string, chosen: string): Promise<ScenarioViewOut> {
+/** The controls and outputs of the document's scenarios for the values the listener chose (`<block>/<param>=<value>` joined by `;`), honoring active v4 scene cue overrides. */
+export async function scenarioViewShared(address: string, _revision: number, _ids: string, chosen: string, v4State = ''): Promise<ScenarioViewOut> {
   current();
   const d = held.get(address);
-  return scenarioView(d ? typedBlocksOf(d) : [], parseValues(chosen));
+  const typed = d ? typedBlocksOf(d) : [];
+  const overrides = sceneParamOverrides(typed, v4State);
+  return scenarioView(typed, { ...overrides, ...parseValues(chosen) });
+}
+/** The declarative chart, graph, and scene views of a v4 document for the current interactive state (`pt:/nd:/fr:<block>=<val>` joined by `;`). */
+export async function v4ViewShared(address: string, _revision: number, _ids: string, state: string): Promise<V4ViewOut> {
+  current();
+  const d = held.get(address);
+  return v4View(d ? typedBlocksOf(d) : [], state);
 }

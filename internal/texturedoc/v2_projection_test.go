@@ -45,17 +45,17 @@ func TestProjectionV2Fixture(t *testing.T) {
 	covered := map[string]bool{}
 	for i := range f.Cases {
 		c := &f.Cases[i]
-		doc, err := ParseV2(c.BodyDoc)
+		doc, err := ParseTyped(c.BodyDoc)
 		if err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 			continue
 		}
-		owner, err := ProjectV2(doc, c.Entities, ProjectOptions{})
+		owner, err := ProjectTyped(doc, c.Entities, ProjectOptions{})
 		if err != nil {
 			t.Errorf("%s: %v", c.Name, err)
 			continue
 		}
-		public, err := ProjectV2(doc, c.Entities, ProjectOptions{Audience: AudiencePublic})
+		public, err := ProjectTyped(doc, c.Entities, ProjectOptions{Audience: AudiencePublic})
 		if err != nil {
 			t.Errorf("%s (public): %v", c.Name, err)
 			continue
