@@ -9,6 +9,8 @@ shape BrushTile
   id: number
   x: number
   y: number
+  w: number
+  h: number
 shape GroundPaint
   key: string
   seed: string
@@ -18,9 +20,18 @@ shape GroundPaint
   warm: bool
   veil: bool
   clip: string
-  cell: number
   tiles: BrushTile[]
   coats: GroundCoat[]
+// A window's control as a dab of paint (rothko-dab.ts): its coats in the window in front, and at rest.
+shape DabCoat
+  id: number
+  d: string
+  fill: string
+  opacity: number
+shape Dab
+  kind: string
+  coats: DabCoat[]
+  rest: DabCoat[]
 shape GroundTones
   halo: string
   glow: string
@@ -29,6 +40,7 @@ shape GroundTones
   deepWarm: string
   veil: number[]
   brushed: bool
+  dabs: Dab[]
 // The strokes of one body (rothko-brush.ts), asked by "<body>|<under>|<inks>": 0 the pigment beneath, 1 where the paint is lighter, 2 where it is darker.
 shape BrushCoat
   id: number

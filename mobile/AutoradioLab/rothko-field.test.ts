@@ -288,7 +288,7 @@ describe('F6 the ground every surface stands on', () => {
     for (const raw of Object.values(BUNDLED)) for (const scheme of ['light', 'dark']) {
       const t = resolve(decode(raw), scheme, false);
       const tones = groundTones(t);
-      const { veil: _veil, brushed: _brushed, ...hexes } = tones;
+      const { veil: _veil, brushed: _brushed, dabs: _dabs, ...hexes } = tones;
       for (const hex of Object.values(hexes)) expect(hex).toMatch(/^#[0-9a-f]{6}$/);
       // The halo is laid inside the body at 0.1 and 0.12: text on it loses almost nothing.
       const over = (body: string): Rgb01 => { const b = hexToRgb01(rgb01ToHex(hexToRgb01(body))), h = hexToRgb01(tones.halo), a = 0.21; return { r: b.r * (1 - a) + h.r * a, g: b.g * (1 - a) + h.g * a, b: b.b * (1 - a) + h.b * a }; };

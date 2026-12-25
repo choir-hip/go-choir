@@ -5,24 +5,18 @@ import { contrastRatio, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklc
 /** A field whose short side is less than this shows too few strokes to read as brushwork, and stays flat. */
 export const BRUSH_LEAST = 40;
 /** How far the paint goes from the body in OKLCH lightness where it lies thickest or thinnest, and how much of the pigment shows at most. */
-export const BRUSH_DEPTH = 0.055;
-export const BRUSH_PIGMENT = 0.275;
+export const BRUSH_DEPTH = 0.024;
+export const BRUSH_PIGMENT = 0.2;
 
-/** Where the pictures lie in a box and its solid-contour margin: squares of `cell` points, one where the full surface fits in it, else in a row. Whole points, so that no seam shows. */
+/** How much larger than the field the light and dark washes are laid, so that each content shows another part of them. */
+export const BRUSH_LARGER = 1.5;
+/** Where the three pictures lie in a box and its solid-contour margin: each once, stretched, so that nothing repeats; the light and dark ones larger and shifted by the seed. */
 export function brushTiles(seed, width, height, margin = 0) {
-  if (Math.min(width, height) < BRUSH_LEAST) return { cell: 0, tiles: [] };
-  const fullW = width + 2 * margin, fullH = height + 2 * margin;
-  const cell = Math.ceil(Math.max(420, 1.15 * Math.min(fullW, fullH), Math.max(fullW, fullH) / 6));
-  const along = (side, word) => {
-    const span = side + 2 * margin;
-    const from = span <= cell ? word % (cell - span + 1) : word % cell;
-    const out = [];
-    for (let x = -margin - from; x < side + margin; x += cell) out.push(x);
-    return out;
-  };
-  const tiles = [];
-  for (const y of along(height, seed >>> 16)) for (const x of along(width, seed & 0xffff)) tiles.push({ id: tiles.length, x, y });
-  return { cell, tiles };
+  if (Math.min(width, height) < BRUSH_LEAST) return [];
+  const w = Math.ceil(width) + 2 * margin, h = Math.ceil(height) + 2 * margin, W = Math.ceil(w * BRUSH_LARGER), H = Math.ceil(h * BRUSH_LARGER);
+  const shift = (word, room) => -margin - Math.round(((word & 1023) / 1023) * room);
+  const x = shift(seed, W - w), y = shift(seed >>> 12, H - h);
+  return [{ id: 0, x: -margin, y: -margin, w, h }, { id: 1, x, y, w: W, h: H }, { id: 2, x, y, w: W, h: H }];
 }
 
 /** A closed contour (contourPath's own form) as a CSS polygon in shares of its drawing, so that it follows the box as the drawing does. */
@@ -61,7 +55,9 @@ export function brushTones(body, under, inks) {
     return held.every((i) => (Math.max(y, i.y) + 0.05) / (Math.min(y, i.y) + 0.05) >= i.gate + (p + q > 0 ? 0.02 : 0));
   })));
   const most = (steps, ok) => { for (let i = steps; i > 0; i -= 1) if (ok(i / steps)) return i / steps; return 0; };
-  const up = stroke(BRUSH_DEPTH * most(11, (s) => clears(flat, [stroke(BRUSH_DEPTH * s)])));
+  // A step of 0.024 from black rounds to black: paint near black is lifted further, or it is dead flat (the Chapel's canvases are not).
+  const lift = b.l < 0.06 ? 0.075 : BRUSH_DEPTH;
+  const up = stroke(lift * most(11, (s) => clears(flat, [stroke(lift * s)])));
   const down = stroke(-BRUSH_DEPTH * most(11, (s) => clears(flat, [stroke(-BRUSH_DEPTH * s)])));
   const pigment = ground(BRUSH_PIGMENT * most(11, (s) => clears(ground(BRUSH_PIGMENT * s), [up, down])));
   return { light: rgb01ToHex(up), dark: rgb01ToHex(down), pigment: rgb01ToHex(pigment) };

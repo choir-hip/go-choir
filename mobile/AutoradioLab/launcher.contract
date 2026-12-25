@@ -9,7 +9,7 @@ use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
 use Layer, kindOf, kindWord, pageName, SectionHeader from "./ui.contract"
 use OpenPagesDock from "./app-dock.contract"
 use SearchGlyph, CeramicOrnament from "./ornament.contract"
-use Ground from "./ground.contract"
+use Ground, FieldSeam from "./ground.contract"
 
 // A well inside the sheet: a card field on the sheet's paper field. Same props as Card.
 component LauncherWell
@@ -196,4 +196,6 @@ component Launcher
                 PlaceRow(slug="told", name="What I've told the paper", address="settings:learned", line="")
       // the App Dock: outside the scroller, so the open pages stay in reach right above the prompt bar; a search takes its place while one is typed
       if lnc.hasQuery == false
+        // the list is cut off here: a band of the sheet's own paint lies over the cut, and the dock's buttons over the band
+        FieldSeam(body=th.paper)
         OpenPagesDock()

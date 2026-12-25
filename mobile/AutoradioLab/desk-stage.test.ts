@@ -471,11 +471,12 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(c).toContain('pan=deskResize(f.address, "se")');
     expect(c).toContain('desk-window-resize-e-${f.address}`');
     expect(c).toContain('maximized: bool');
-    // Streetlight controls (owner 2026-12-23): familiar red/amber/green circles on the left, no words, a 2-pane tile icon on the right.
-    expect(c).toContain('background-color=(focused ? "#FF5F57" : th.rule)');
-    expect(c).toContain('background-color=(focused ? "#FEBC2E" : th.rule)');
-    expect(c).toContain('background-color=(focused ? "#28C840" : th.rule)');
-    expect(c).toContain('border-radius=999');
+    // Streetlight controls (owner 2026-12-23), as dabs of paint (owner 2026-12-24: "blended layered dots of paint rather than plain circles"): red/amber/green on the left, no words, a 2-pane tile icon on the right.
+    expect(c).toContain('PaintDab(kind="close", on=focused)');
+    expect(c).toContain('PaintDab(kind="minimize", on=focused)');
+    expect(c).toContain('PaintDab(kind="maximize", on=focused)');
+    expect(c).not.toContain('border-radius=999');
+    for (const raw of ['#FF5F57', '#FEBC2E', '#28C840']) expect(c).not.toContain(raw);
     expect(c).toContain('aria-label=`Close ${title}`');
     expect(c).toContain('aria-label=`Minimize ${title}`');
     expect(c).toContain('aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)');

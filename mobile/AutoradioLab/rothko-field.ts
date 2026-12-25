@@ -14,6 +14,7 @@
 //  F6 an ordinary surface's projection is the ground's own colour (nothing floats) or black (a drop shadow).
 
 import { brushClip, brushTiles, type BrushTile } from './rothko-brush.ts';
+import { windowDabs, type Dab } from './rothko-dab.ts';
 import { fieldTier } from './slow-host.ts';
 import { rgb } from './themes.ts';
 
@@ -1018,7 +1019,9 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, t
 }
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
-export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; cell: number; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
+export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
+/** The coats up to the body. The two scumbled bands above it are for a field too small for the washes (C14). */
+const BODY_COATS = PROJECTION.length + RIM.length + 1;
 export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const at = key.lastIndexOf('|');
   const seed = key.slice(0, at);
@@ -1026,15 +1029,15 @@ export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const w = size[0] || 8, h = size[1] || 8;
   const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier });
   const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
-  const { cell, tiles } = tier < 2 ? { cell: 0, tiles: [] } : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
-  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', cell, tiles, coats: g.coats.map((c, id) => ({ id, ...c })) };
+  const tiles = tier < 2 ? [] : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
+  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', tiles, coats: g.coats.slice(0, tiles.length && !room ? BODY_COATS : undefined).map((c, id) => ({ id, ...c })) };
 }
 
 /**
  * What an ordinary surface's projection is made of. Its body is the theme's own token (paper2, paper, accent), so the
  * theme's text contrast stands; the undercoats are its paper with one accent or the other ground into it.
  */
-export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[]; brushed: boolean };
+export type GroundTones = { halo: string; glow: string; glowWarm: string; deep: string; deepWarm: string; veil: number[]; brushed: boolean; dabs: Dab[] };
 export function groundTones(theme: FieldTheme, tier = fieldTier()): GroundTones {
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
   const paper2 = themeRgb01(theme.paper2 || theme.paper, '#560D13');
@@ -1054,7 +1057,7 @@ export function groundTones(theme: FieldTheme, tier = fieldTier()): GroundTones 
   };
   const deep = glaze(paper, accent, 0.5), deepWarm = glaze(paper, accent2, 0.5);
   const halo = mix(paper2, paper, 0.5);
-  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo, tier), brushed: tier === 2 };
+  return { halo, glow: glaze(paper, accent, 0.4), glowWarm: glaze(paper, accent2, 0.4), deep, deepWarm, veil: veilOpacity(theme, [deep, deepWarm], halo, tier), brushed: tier === 2, dabs: windowDabs(rgb01ToHex(paper), rgb01ToHex(themeRgb01((theme as { muted?: string }).muted, '#C9B08F')), tier) };
 }
 
 /** A theme's colour, in any form themes.ts accepts (hex of 3, 4, 6 or 8 digits, rgb(), rgba()). */

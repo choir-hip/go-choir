@@ -18,6 +18,7 @@
 //          desk-window-close-<address>, desk-window-resize-e-<address>, desk-window-resize-s-<address>,
 //          desk-window-resize-se-<address>, desk-window-body-<address>, desk-window-cover-<address>, desk-resize-ghost.
 use Ground, FieldGround from "./ground.contract"
+use GroundTones from "./ground-types.contract"
 use Theme from "@choir/autoradio"
 use isFixed from "./ui.contract"
 
@@ -42,9 +43,22 @@ component DeskStage
     th: Theme
   slot
   view
-    column testId="desk-stage" position="absolute" inset=0 overflow="hidden" background-color=th.paper
-      background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")
+    column testId="desk-stage" position="absolute" inset=0 overflow="hidden" background-color="transparent"
       children
+
+// A window's control: a dab of paint in four coats, thin at the rim and full at the heart (rothko-dab.ts; owner, 2026-12-24: "blended layered dots of paint rather
+// than plain circles"). Its pigment is solved to stand 3:1 on the window; in a window behind, and for a page that cannot be closed, it is quiet ink.
+component PaintDab
+  inject
+    tones: GroundTones
+  props
+    kind: string
+    on: bool
+  view
+    svg width=20 height=20 viewBox="0 0 20 20" pointer-events="none"
+      for d in tones.dabs.filter(d => d.kind == kind) key=d.kind
+        for c in (on ? d.coats : d.rest) key=c.id
+          path d=c.d fill=c.fill opacity=c.opacity
 
 // One window: its frame comes from the DeskFrame's explicit x, y, w, h and z; the title bar raises and drags, hands off to
 // maximize/restore, minimize, tile/float and (for non-fixed pages only) close. The window is one paper field from
@@ -83,16 +97,16 @@ component DeskWindowChrome
         if isFixed(f.address) == false
           button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Close ${title}`
             row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-              box width=12 height=12 border-radius=999 background-color=(focused ? "#FF5F57" : th.rule)
+              PaintDab(kind="close", on=focused)
         else
           row width=22 height=40 align-items="center" justify-content="center" opacity=0.35 aria-hidden=true
-            box width=12 height=12 border-radius=999 background-color=th.rule
+            PaintDab(kind="close", on=false)
         button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Minimize ${title}`
           row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-            box width=12 height=12 border-radius=999 background-color=(focused ? "#FEBC2E" : th.rule)
+            PaintDab(kind="minimize", on=focused)
         button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
           row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-            box width=12 height=12 border-radius=999 background-color=(focused ? "#28C840" : th.rule)
+            PaintDab(kind="maximize", on=focused)
         button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
           row width="100%" box-sizing="border-box" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
             text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1

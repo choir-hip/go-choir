@@ -280,15 +280,15 @@ export function surface(s, { role, on = 'ground', content = '', identity, width 
   const scumble = scumbleOf(rest, s.tones.ground), fill = { under, gap: s.tones.recess, focus: role === 'act' ? s.focusOnAct ?? ink.read.hex : s.tones.act, body, veil: body, scumble: scumble.hex };
   const coats = g.coats.filter((c) => (c.kind !== 'under' || under) && (c.kind !== 'scumble' || scumble.opacity > 0))
     .map((c) => ({ ...c, fill: fill[c.kind], opacity: c.kind === 'scumble' ? scumble.opacity : c.opacity }));
-  // C14: mottled brushwork interior at T2 on fields >= BRUSH_LEAST; T1/T0, disabled and grounds stay flat.
+  // C14: washes inside the body at T2 on fields >= BRUSH_LEAST; T1/T0, disabled and grounds stay flat.
   let brush = null;
   if (tier === 2 && role !== 'ground' && state !== 'disabled' && Math.min(w, h) >= BRUSH_LEAST) {
     const solid = coats.filter((c) => c.opacity === 1).at(-1);
     const inks = role === 'act' ? [ink.onAct.hex] : [ink.read.hex, ink.quiet.hex, ink.press.hex, ink.danger.hex, ink.success.hex];
     const tones = brushTones(body, under ?? s.tones.ground, inks);
-    const grid = brushTiles(g.seed, w, h, Math.ceil(2.9 * g.amp));
+    const tiles = brushTiles(g.seed, w, h, Math.ceil(2.9 * g.amp));
     const shifted = solid ? pathOf(solid.points.map(([x, y]) => [x + g.bleed, y + g.bleed])) : '';
-    brush = { ...tones, cell: grid.cell, tiles: grid.tiles, clip: shifted ? brushClip(shifted, w + 2 * g.bleed, h + 2 * g.bleed) : 'none' };
+    brush = { ...tones, tiles, clip: shifted ? brushClip(shifted, w + 2 * g.bleed, h + 2 * g.bleed) : 'none' };
   }
   return { ...g, body, under: tier === 0 ? null : under, ink, coats, veil: veil ? { edge: veil.edge, shows: veil.shows } : null, brush, pad: padOf(width, height), gap: gapOf(width, height) };
 }

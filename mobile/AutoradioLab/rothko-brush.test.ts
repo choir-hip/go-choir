@@ -2,7 +2,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BRUSH_LEAST, brushClip, brushPaint, brushTiles, brushTones } from './rothko-brush.ts';
+import { inflateSync } from 'node:zlib';
+import { BRUSH_LARGER, BRUSH_LEAST, brushClip, brushPaint, brushTiles, brushTones, GROUND_APART, groundWash } from './rothko-brush.ts';
 import { isSlowHost } from './slow-host.ts';
 import { contrastRatio, fieldBrush, fieldPaint, groundPaint, groundTones, hexToRgb01, linearRgbToOklab, srgbToLinearRgb, type Rgb01 } from './rothko-field.ts';
 import { BUNDLED } from './themes-bundled.ts';
@@ -10,7 +11,9 @@ import { decode, resolve, type Theme } from './themes.ts';
 // @ts-ignore a plain module of the landing page
 import * as web from '../../frontend/src/lib/surface/brush.js';
 // @ts-ignore a plain module of the skill
-import { LEVELS, levels, SIDE } from '../../skills/rothko-surfaces/brush.mjs';
+import { LEVELS, levels, NAMES, png, SIDE } from '../../skills/rothko-surfaces/brush.mjs';
+// @ts-ignore a plain module of the landing page
+import { BRUSH } from '../../frontend/src/lib/surface/brush-pictures.js';
 
 const here = (f: string): string => join(import.meta.dir, f);
 const lab = (h: string) => linearRgbToOklab(srgbToLinearRgb(hexToRgb01(h)));
@@ -28,16 +31,23 @@ for (const id of Object.keys(BUNDLED)) for (const s of ['light', 'dark'] as cons
   for (let n = 0; n < 12; n += 1) { const p = fieldPaint(`host-${n}.example`, `Quote ${n}`, t as never); bodies.push({ name: `${id}/${s} source ${n}`, t, body: p.body, under: p.undercoat, inks: [t.fg] }); }
 }
 
+/** What a picture shows, whatever packed it (Bun and Node pack the same pixels differently). */
+const pixels = (f: Buffer): string => {
+  const parts: Buffer[] = [], keep: Buffer[] = [];
+  for (let o = 8; o < f.length; o += f.readUInt32BE(o) + 12) { const type = f.toString('latin1', o + 4, o + 8), d = f.subarray(o + 8, o + 8 + f.readUInt32BE(o)); (type === 'IDAT' ? parts : keep).push(d); }
+  return Buffer.concat([...keep, inflateSync(Buffer.concat(parts))]).toString('base64');
+};
+
 describe('the brushwork inside a field', () => {
   test('B1 every field from 40 points up has strokes that show, in every theme and for every source', () => {
     for (const b of bodies) {
       const { name, t } = b, p = strokes(ask(b), t), span = far(p.light, p.dark);
-      expect([name, span >= 0.03]).toEqual([name, true]);
+      expect([name, span >= 0.012 && span <= 0.08]).toEqual([name, true]);
     }
     for (const [w, h] of SIZES) expect(groundPaint(`story|${w}x${h}`).tiles.length).toBeGreaterThan(0);
     expect(groundPaint(`story|300x${BRUSH_LEAST - 4}`).tiles).toEqual([]);
     const g = readFileSync(here('ground.contract'), 'utf8');
-    for (const n of ['pigment', 'light', 'dark']) expect(g).toContain(`"assets/brush/${n}.png"`);
+    for (const n of NAMES) expect(g).toContain(`"assets/brush/${n}.png"`);
   });
 
   test('B2 the strokes are cut along the solid paint: the body, and the innermost coat of a veil', () => {
@@ -67,51 +77,78 @@ describe('the brushwork inside a field', () => {
     for (const s of [p.light, p.dark, p.pigment]) expect(contrastRatio(s, '#767676')).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('B4 the pictures cover the box and its solid-contour margin from any seed, on whole points, edge to edge and few', () => {
+  test('B4 each picture lies once over the box and its solid-contour margin, from any seed, on whole points; two contents show other parts', () => {
     const vertices = (d: string): [number, number][] => {
       const n = (d.match(/-?[\d.]+/g) ?? []).map(Number), pts: [number, number][] = [];
       let x = 0, y = 0;
       for (let i = 0; i + 1 < n.length; i += 2) { x += n[i]; y += n[i + 1]; pts.push([x, y]); }
       return pts;
     };
-    for (const [w, h] of SIZES) for (const seed of [0, 1, 0xffffffff, 0x12345678, 0x80007fff]) {
-      const g = groundPaint(`x|${w}x${h}`), margin = Math.ceil(2.9 * fieldBrush(w, h).amp);
-      const { cell, tiles } = brushTiles(seed, w, h, margin), xs = [...new Set(tiles.map((t) => t.x))], ys = [...new Set(tiles.map((t) => t.y))];
-      for (const [at, side] of [[xs, w], [ys, h]] as const) {
-        expect(at[0]).toBeLessThanOrEqual(-margin); expect(at.at(-1)! + cell).toBeGreaterThanOrEqual(side + margin);
-        expect(at.every((v, i) => Number.isInteger(v) && (i === 0 || v - at[i - 1] === cell))).toBe(true);
+    for (const [w, h] of [...SIZES, [1976, 280]]) for (const seed of [0, 1, 0xffffffff, 0x12345678, 0x80007fff]) {
+      const g = groundPaint(`x|${w}x${h}`), margin = Math.ceil(2.9 * fieldBrush(w, h).amp), tiles = brushTiles(seed, w, h, margin);
+      expect(tiles.map((t) => t.id)).toEqual([0, 1, 2]);
+      for (const t of tiles) {
+        expect([t.x, t.y, t.w, t.h].every(Number.isInteger)).toBe(true);
+        expect(t.x <= -margin && t.y <= -margin && t.x + t.w >= w + margin && t.y + t.h >= h + margin).toBe(true);
       }
-      expect(Number.isInteger(cell)).toBe(true); expect(tiles.length).toBe(xs.length * ys.length); expect(tiles.length).toBeLessThanOrEqual(7);
-      // Every vertex of the solid body contour (in fullWidth x fullHeight coordinates) must sit inside a brush tile.
+      expect(tiles[0]).toEqual({ id: 0, x: -margin, y: -margin, w: w + 2 * margin, h: h + 2 * margin });
       const solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
-      for (const [vx, vy] of vertices(solid.d)) {
-        const covered = g.tiles.some((t) => vx >= g.bleed + t.x && vx <= g.bleed + t.x + g.cell && vy >= g.bleed + t.y && vy <= g.bleed + t.y + g.cell);
+      for (const [vx, vy] of vertices(solid.d)) for (const t of g.tiles) {
+        const covered = vx >= g.bleed + t.x && vx <= g.bleed + t.x + t.w && vy >= g.bleed + t.y && vy <= g.bleed + t.y + t.h;
         expect([`${w}x${h}`, vx, vy, covered]).toEqual([`${w}x${h}`, vx, vy, true]);
       }
+      expect(g.coats).toHaveLength(9);
     }
-    // Typical phone cards and the fixed bottom bar stay single-tiled so scroll cost does not double.
-    for (const [w, h] of [[340, 130], [372, 64], [360, 254]] as const) {
-      expect(groundPaint(`single|${w}x${h}`).tiles.length).toBe(1);
+    expect(BRUSH_LARGER).toBeGreaterThan(1.3);
+    expect(new Set(['a', 'b', 'c', 'd', 'e'].map((k) => { const t = groundPaint(`${k}|600x300`).tiles[1]; return `${t.x},${t.y}`; })).size).toBe(5);
+  });
+
+  test('B4 no picture holds a stroke: from point to point its opacity hardly changes, it repeats nowhere, and the light and the dark never lie on one place', () => {
+    const planes = levels() as Record<string, Uint8Array>;
+    for (const n of NAMES as string[]) {
+      const a = planes[n];
+      let most = 0;
+      for (let y = 0; y < SIDE; y += 1) for (let x = 1; x < SIDE; x += 1) most = Math.max(most, Math.abs(a[y * SIDE + x] - a[y * SIDE + x - 1]), Math.abs(a[x * SIDE + y] - a[(x - 1) * SIDE + y]));
+      expect([n, most / (LEVELS - 1) <= 0.2]).toEqual([n, true]);
+      expect(Math.max(...a)).toBeGreaterThan((LEVELS - 1) * 0.8);
+    }
+    for (let i = 0; i < SIDE * SIDE; i += 1) expect(planes.light[i] * planes.dark[i]).toBe(0);
+    // no shift of the haze lies on itself
+    const v = Array.from(planes.light, (x, i) => x - planes.dark[i]), m = v.reduce((p, x) => p + x, 0) / v.length;
+    for (const [dx, dy] of [[64, 0], [96, 0], [0, 48], [0, 96], [64, 64]]) {
+      let c = 0, e = 0;
+      for (let y = 0; y + dy < SIDE; y += 1) for (let x = 0; x + dx < SIDE; x += 1) { const p = v[y * SIDE + x] - m, q = v[(y + dy) * SIDE + x + dx] - m; c += p * q; e += (p * p + q * q) / 2; }
+      expect([dx, dy, c / e < 0.6]).toEqual([dx, dy, true]);
     }
   });
 
-  test('B4 the pictures close on themselves: no step across an edge is larger than the steps inside', () => {
-    const planes = levels() as Record<string, Uint8Array>;
-    for (const n of ['light', 'dark', 'pigment']) {
-      const a = planes[n], step = (o: number, p: number): number => Math.abs(a[o] - a[p]);
-      const mean = (f: (i: number) => number): number => Array.from({ length: SIDE }, (_, i) => f(i)).reduce((s, v) => s + v, 0) / SIDE;
-      const across = mean((i) => step(i * SIDE, i * SIDE + SIDE - 1)), down = mean((i) => step(i, (SIDE - 1) * SIDE + i));
-      const inside = Array.from({ length: SIDE - 1 }, (_, x) => mean((i) => step(i * SIDE + x, i * SIDE + x + 1))), below = Array.from({ length: SIDE - 1 }, (_, y) => mean((i) => step(y * SIDE + i, (y + 1) * SIDE + i)));
-      expect(across).toBeLessThanOrEqual(Math.max(...inside)); expect(down).toBeLessThanOrEqual(Math.max(...below)); expect(Math.max(...a)).toBe(LEVELS - 1);
+  test('B9 the ground is a painting too: deeper at its margin, two blocks that stay clear of a card, and every ink keeps its gate on it', () => {
+    for (const id of Object.keys(BUNDLED)) for (const scheme of ['light', 'dark'] as const) {
+      const t = resolve(decode((BUNDLED as Record<string, never>)[id]), scheme, false) as unknown as Record<string, string>;
+      if (t.fieldMode !== 'color-field') continue;
+      const inks = ['fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => t[k]).filter((k) => /^#[0-9a-f]{6}$/i.test(k ?? '')), g = groundWash(t.paper, t.paper2, inks), name = `${id}/${scheme}`;
+      expect([name, far(g.base, g.block) >= 0.02]).toEqual([name, true]);
+      expect([name, far(g.block, t.paper2) >= Math.min(GROUND_APART, far(t.paper, t.paper2)) - 0.002]).toEqual([name, true]);
+      inks.forEach((ink, n) => {
+        const r = contrastRatio(ink, t.paper), gate = n === 0 && r >= 8.24 ? 7 : r >= 4.5 ? 4.5 : r >= 3 ? 3 : 0;
+        for (const p of [g.base, g.block]) for (const q of [g.light, g.dark]) for (let i = 0; i <= 10; i += 1) expect([name, ink, contrastRatio(over(hexToRgb01(q), hexToRgb01(p), i / 10), ink) >= gate]).toEqual([name, ink, true]);
+      });
+      expect(brushPaint(`${t.paper}|${t.paper2}|ground`, t).coats.map((c) => c.tint)).toEqual([g.base, g.block, g.light, g.dark]);
     }
+    // painted once, behind the whole app: a page or the desk with a ground of its own shows its edge when it steps back for the menu
+    const uses = (f: string): number => (readFileSync(here(f), 'utf8').match(/^\s+PageField\(\)/gm) ?? []).length;
+    expect(uses('app.contract')).toBe(2);
+    for (const f of ['pages.contract', 'desk-stage.contract', 'paper.contract', 'radio.contract', 'reader.contract']) { expect(uses(f)).toBe(0); expect(readFileSync(here(f), 'utf8')).not.toContain('th.fieldGround'); }
   });
 
   test('B5 the landing page has the same strokes, places, cuts and pictures', () => {
     for (const { body, under, inks } of bodies.slice(0, 60)) expect(web.brushTones(body, under, inks)).toEqual(brushTones(body, under, inks));
     for (const [w, h] of SIZES) { const g = groundPaint(`x|${w}x${h}`), d = g.coats[8].d, margin = Math.ceil(2.9 * fieldBrush(w, h).amp); expect(web.brushTiles(0x80007fff, w, h, margin)).toEqual(brushTiles(0x80007fff, w, h, margin)); expect(web.brushClip(d, g.fullWidth, g.fullHeight)).toBe(g.clip); }
-    for (const n of ['light', 'dark', 'pigment']) {
+    const planes = levels() as Record<string, Uint8Array>;
+    for (const n of NAMES as string[]) {
       const a = readFileSync(here(`assets/brush/${n}.png`));
-      expect(a.equals(readFileSync(here(`../../frontend/src/lib/surface/brush/${n}.png`)))).toBe(true); expect(a.length).toBeLessThan(48 * 1024);
+      expect(pixels(a)).toEqual(pixels(png(planes[n]))); expect(a.length).toBeLessThan(12 * 1024);
+      expect((BRUSH as Record<string, string>)[n]).toBe(`data:image/png;base64,${a.toString('base64')}`);
     }
   });
 
@@ -160,7 +197,7 @@ describe('the brushwork inside a field', () => {
     // Monochrome body == under still paints visible contrast-safe brushwork.
     const mono = brushPaint('#ffffff|#ffffff|', { fg: '#000000' }).coats.map((c) => c.tint);
     expect(mono.length).toBe(3);
-    expect(far(mono[1]!, mono[2]!)).toBeGreaterThanOrEqual(0.03);
+    expect(far(mono[1]!, mono[2]!)).toBeGreaterThanOrEqual(0.012);
     for (const c of mono) expect(contrastRatio(c, '#000000')).toBeGreaterThanOrEqual(4.5);
     const groundC = readFileSync(here('ground.contract'), 'utf8');
     expect(groundC).not.toContain('body !=');

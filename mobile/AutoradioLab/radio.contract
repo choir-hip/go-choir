@@ -246,7 +246,7 @@ component RadioPage
   derive axisHeight = radioAxis == 0 ? ((radioAll and rp.ahead.length > 7 ? rp.ahead.length * 64 + 8 : rp.nextHeight) + (rp.aheadMore > 0 ? 44 : 0)) : rp.heardHeight
   view
     column flex=1 min-height=0 width="100%" position="relative" testId="radio-page"
-      background-color=(deskOn ? "transparent" : th.paper) background-image=(deskOn == false and th.fieldMode == "color-field" ? th.fieldGround : "none")
+      background-color="transparent"
       // No opaque status-bar band: the whole Radio page (content and Color Field canvas) flows edge-to-edge into the top safe area behind the status bar and Dynamic Island.
       // Launch: facts have not hydrated and nothing is on air yet. Hold porcelain behind app.contract's render-server TetraMarkLaunchHero overlay instead of flashing "Nothing is on air."
       // On iOS the Simplex host carries the canonical Cinnabar wash / Verdigris mark across this same loading window and glides into the bar mark; `radio-loading-slot` stays the exact launch-phase slot (testId and semantics kept).

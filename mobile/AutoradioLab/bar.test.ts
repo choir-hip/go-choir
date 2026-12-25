@@ -329,7 +329,8 @@ describe('K18 G1: the mark opens the menu layer and Simplex only follows live st
     // the open pages are the App Dock's row of field buttons at the sheet's foot, not a list of rows (owner, 2026-12-23)
     expect(launcher).not.toContain('SectionHeader(label="Open pages, recent first")');
     expect(launcher).not.toContain('StackRow');
-    expect(launcher).toMatch(/if lnc\.hasQuery == false\n\s+OpenPagesDock\(\)\s*$/);
+    // a seam of paint, not a sharp line, where the list is cut off above the dock (owner, 2026-12-24; C17)
+    expect(launcher).toMatch(/if lnc\.hasQuery == false\n\s+\/\/[^\n]*\n\s+FieldSeam\(body=th\.paper\)\n\s+OpenPagesDock\(\)\s*$/);
     expect(mark).toContain('layer == "menu" ? "trayOpen"');
     expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "menu")');
     expect(app).toContain('aria-label="Close the menu"');
