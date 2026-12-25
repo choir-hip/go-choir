@@ -230,7 +230,7 @@ describe('persistence and carry (T7)', () => {
         stat: async () => ({ size: 0 }),
       },
     } as never;
-    expect(await readTasteStrict(refusedStorage)).toEqual({ state: freshTaste(), ok: false });
+    expect(await readTasteStrict(refusedStorage)).toEqual({ state: freshTaste(), ok: false, refused: true });
     const ioStorage = {
       fs: {
         readFile: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }); },
@@ -319,5 +319,16 @@ describe('persistence and carry (T7)', () => {
     expect(noCal.calibration.total).toBe(0);
     expect(seenRouteSet(noCal).has('p/w3')).toBe(true);
     expect(noCal.sections.world.settled).toBe(1);
+
+    // Settled-only carry: 2 late skips + 4 unsettled queues on science must NOT flip carry to Science: deep.
+    let mixed = freshTaste();
+    mixed = recordSignal(mixed, { kind: 'skipped', meta: { key: 'p/sc1', section: 'science' }, now: NOW, seconds: 40, block: 0 });
+    mixed = recordSignal(mixed, { kind: 'skipped', meta: { key: 'p/sc2', section: 'science' }, now: NOW, seconds: 40, block: 0 });
+    for (let i = 0; i < 4; i++) {
+      mixed = recordSignal(mixed, { kind: 'queued', meta: { key: `p/scq${i}`, section: 'science' }, now: NOW });
+    }
+    expect(mixed.sections.science.score).toBeGreaterThan(1.5);
+    expect(mixed.sections.science.settledScore).toBeLessThan(0);
+    expect(learnedInterestsForCarry(mixed)).toEqual([]);
   });
 });

@@ -2,6 +2,7 @@
 // the pulse hands native the paper's list as the turn's `candidates` (it was a Swift story list). Native and the network are fakes; the desk's route is never answered (a desk that is slow or down).
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { adoptNative } from './api.ts';
+import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { radioHold, radioPulse, getRadio, wipeRadio } from './radio-bridge.ts';
 
@@ -29,7 +30,7 @@ const native = {
 };
 beforeEach(async () => {
   forgetOnboarding(); await wipeRadio(undefined); adoptNative(native as never, 'test');
-  calls = []; at = 1_700_000_000_000; seq = 0; journal = []; current = ''; held = [];
+  calls = []; at = 1_700_000_000_000; clock.ms = at; seq = 0; journal = []; current = ''; held = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const u = String(input);
     if (u.includes('/publications/front')) return new Response(JSON.stringify({ stories }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -582,6 +583,8 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     expect(r.rt.store.sheet.entries.filter((e) => (e.source?.ref ?? '').startsWith('pub:'))).toEqual([]);
 
     failTaste = false;
+    at += 15_000;
+    clock.ms = at;
     await radioHold(storage, native as never);
     await radioWrite(storage, native as never);
     const refs = r.rt.store.sheet.entries.map((e) => e.source?.ref).filter((x): x is string => Boolean(x));
@@ -683,6 +686,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     }) as typeof fetch;
 
     adoptNative(zeroClockNative as never, 'test');
+    clock.ms = 0;
     resetRadio();
     await radioHold(storage, zeroClockNative as never);
     await radioWrite(storage, zeroClockNative as never);
@@ -872,6 +876,163 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     expect(finalTaste.seen.some((s) => s.key === 'p/s1')).toBe(true);
     expect(finalTaste.kinds.news.pos).toBe(1);
     expect(finalTaste.kinds.news.neg).toBe(1);
+  });
+
+  test('permanent EIO backs off taste reads and writer asks, allows slow pulse, and recovers immediately when readable', async () => {
+    const { TASTE_FILE } = await import('./radio-taste.ts');
+    const { radioWrite, resetRadio } = await import('./radio-bridge.ts');
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
+      v: 1, seen: [{ key: 'p/s1', at: 1_700_000_000_000, outcome: 'heard' }],
+      sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
+    }))]]);
+    let failTaste = true;
+    let tasteReads = 0;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => {
+          if (p === TASTE_FILE) {
+            tasteReads += 1;
+            if (failTaste) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+          }
+          const b = files.get(p);
+          if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          return b;
+        },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+    let zCur = '';
+    const zeroNative = {
+      available: true,
+      later: async (r: Call) => {
+        if (r.op === 'radioFacts') return { at: 0, ready: true, turnOpen: false, position: { block: 0, seconds: 0 }, wants: false, foreground: false, inbox: [] };
+        if (r.op === 'deck') {
+          const a = r.args ?? {};
+          if (r.name === 'deckPlay') zCur = String(a.id);
+          if (r.name === 'deckAct' && a.op === 'stop') zCur = '';
+          return { why: zCur ? 'playing' : 'empty', item: zCur, block: 0, seconds: 0, duration: 0, held, seq, acked: 0, journal: [] };
+        }
+        return { ok: true };
+      },
+    };
+
+    adoptNative(zeroNative as never, 'test');
+    clock.ms = 0;
+    resetRadio();
+    await radioHold(storage, zeroNative as never);
+    await radioWrite(storage, zeroNative as never);
+    const r = await getRadio(storage, zeroNative as never, false);
+    expect(r.writer.wouldAsk()).toBe(false);
+
+    let sawSlow = false;
+    let writesDue = 0;
+    for (let i = 0; i < 200; i++) {
+      const p = await radioPulse(storage, zeroNative as never);
+      if (p.slow) sawSlow = true;
+      if (p.write) { writesDue += 1; await radioWrite(storage, zeroNative as never); }
+      if (p.hold) await radioHold(storage, zeroNative as never);
+    }
+    expect(tasteReads).toBe(5);
+    expect(r.writer.asks.length).toBe(1);
+    expect(writesDue).toBeLessThanOrEqual(2);
+    expect(sawSlow).toBe(true);
+
+    failTaste = false;
+    const { radioMove } = await import('./radio-bridge.ts');
+    await radioMove(storage, zeroNative as never, 'next');
+    expect(r.tasteLoaded).toBe(true);
+    expect(r.writer.wouldAsk()).toBe(true);
+  });
+
+  test('2500-story archive self-merge and refresh stay linear (< 200 ms)', async () => {
+    const { TASTE_FILE } = await import('./radio-taste.ts');
+    const { radioWrite, resetRadio } = await import('./radio-bridge.ts');
+    const { clearFrontCache } = await import('./paper.ts');
+    clearFrontCache();
+    const mk = (id: string) => ({
+      title: `Story ${id}`, dek: `Dek ${id}.`, route: { bare: `/p/${id}` },
+      section: 'world', importance: 5, updated_at: '2026-11-23T12:00:00Z', version_count: 1,
+    });
+    const seen = Array.from({ length: 2000 }, (_, i) => ({ key: `p/s${i}`, at: 1_700_000_000_000 - i, outcome: 'heard' }));
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
+      v: 1, seen, sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
+    }))]]);
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return b; },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+    const big = Array.from({ length: 2500 }, (_, i) => mk(`s${i}`));
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      if (u.pathname.includes('/publications/front')) return new Response(JSON.stringify({ stories: big }), { status: 200 });
+      if (u.pathname.includes('/publications/resolve')) return new Response(JSON.stringify({ publication: { id: 'p', title: 'Full' }, payload: { revision: 1, text: '# Full\n\nWords.' } }), { status: 200 });
+      return new Response('no desk', { status: 503 });
+    }) as typeof fetch;
+
+    resetRadio();
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    const t0 = performance.now();
+    await r.fetchFront();
+    await r.fetchFront();
+    const elapsed = performance.now() - t0;
+    expect(r.archive.stories.length).toBe(2500);
+    expect(elapsed).toBeLessThan(200);
+    await radioWrite(storage, native as never);
+  });
+
+  test('offline listening contains offlineFill errors and playNow cut clears stale forecast', async () => {
+    const { Writer } = await import('./radio-writer.ts');
+    const { RadioRuntime } = await import('./radio-runtime.ts');
+    const { paperStory } = await import('./runsheet-entries.ts');
+    const deck = {
+      state: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+      play: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+      enqueue: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+      act: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+      ack: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+      wipe: async () => ({ why: 'empty' as const, item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] }),
+    };
+    const rt = new RadioRuntime({ deck, now: () => new Date(at) });
+    const writer = new Writer({
+      rt,
+      mode: async () => 'listening',
+      front: async () => { throw new Error('offline'); },
+      texts: async () => ({}),
+      takes: async () => ({ takes: [], kept: { kept: [] } }),
+      edition: async () => '',
+      post: async () => { throw new Error('must not post'); },
+      now: () => new Date(at),
+      tz: () => 'UTC',
+      requestId: () => 'r-off-err',
+      generation: () => 0,
+      offlineFill: async () => { throw new Error('content store unavailable'); },
+    });
+    writer.open();
+    await writer.settle();
+    expect(writer.notice).toBe('');
+    expect(writer.dry).toBe(true);
+
+    const { storage } = memStore();
+    await wipeRadio(storage);
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    await r.fetchFront();
+    const s1 = paperStory('/p/s1', 'S1');
+    const s2 = paperStory('/p/s2', 'S2');
+    r.rt.play(s1);
+    await r.rt.pump({ freshFacts: true });
+    expect(r.forecasts.has(s1.id)).toBe(true);
+    r.rt.play(s2);
+    await r.rt.pump({ freshFacts: true });
+    await radioHold(storage, native as never);
+    expect(r.forecasts.has(s1.id)).toBe(false);
   });
 });
 

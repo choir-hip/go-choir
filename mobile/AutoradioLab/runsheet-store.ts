@@ -123,6 +123,8 @@ export type StoreOptions = {
   storage?: Storage; poster?: Poster;
   /** The clock for `ended.at`. The reducer reads none. */
   now?: () => Date;
+  /** The monotonic-like clock (ms) for post backoff; defaults to `now().getTime()`. */
+  backoffNow?: () => number;
   /** Where the phone's home and temp folders are, so a path of the phone is never posted. */
   home?: string; tmp?: string;
   /** The account generation now; an op from the desk made under an older one is refused. */
@@ -145,6 +147,7 @@ export class RunSheetStore {
   private storage?: Storage;
   private flushing = false;
   private holdUntil = 0; private postFails = 0;
+  private backoffNow: () => number;
   /** How many pending air reports the bound dropped (the phone was offline for days): for the log and the Account screen to say. */
   lostPending = 0;
   private home: string; private tmp: string;
@@ -157,6 +160,7 @@ export class RunSheetStore {
 
   constructor(o: StoreOptions = {}) {
     this.storage = o.storage; this.poster = o.poster; this.now = o.now ?? clockNow;
+    this.backoffNow = o.backoffNow ?? (() => this.now().getTime());
     this.home = o.home ?? ''; this.tmp = o.tmp ?? ''; this.generation = o.generation ?? (() => 0);
   }
 
@@ -366,15 +370,15 @@ export class RunSheetStore {
     }
     return out;
   }
-  /** Waiting out a Retry-After or a backoff (by the device's time; with none known the timer below is all there is). */
-  private held(): boolean { const t = this.now().getTime(); return this.holdUntil > 0 && t > 0 && t < this.holdUntil; }
+  /** Waiting out a Retry-After or a backoff (by the backoff clock; with no time known a failed post holds until time advances or a forced flush, never a pulse loop). */
+  private held(): boolean { const t = this.backoffNow(); return this.holdUntil > 0 && (t <= 0 || t < this.holdUntil); }
   /** Whether a post would be tried now: the pulse does not call for one while the store backs off. */
   get canPost(): boolean { return this.pending.length > 0 && !this.flushing && !this.held(); }
   private failedPost(retryAfterMs?: number): void {
     this.postFails += 1;
     const wait = Math.max(retryAfterMs ?? 0, Math.min(POST_BACKOFF_MAX_MS, POST_BACKOFF_BASE_MS * 2 ** (this.postFails - 1)));
-    const t = this.now().getTime();
-    this.holdUntil = t > 0 ? t + wait : 0;
+    const t = this.backoffNow();
+    this.holdUntil = Math.max(1, t) + wait;
   }
 
   // ---- sign-out ----

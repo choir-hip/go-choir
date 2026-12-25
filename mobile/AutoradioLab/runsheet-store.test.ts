@@ -440,6 +440,35 @@ describe('posting backs off and the pending list is bounded', () => {
     p.answer = { kind: 'answered', results: [] }; await s.settlePending(500);
     expect(s.pending.length).toBe(0);
   });
+  test('zero clock still backs off failed offline/notYet posts until backoffNow advances, while unsent does not back off', async () => {
+    const p = new FakePoster(); p.answer = { kind: 'offline' };
+    const s = new RunSheetStore({ poster: p, now: () => new Date(0) });
+    s.place(story('l-1', { placed_by: 'listener' }), 'end', { by: 'listener' }); await s.flushTask;
+    expect(p.posts.length).toBe(1);
+    expect(s.canPost).toBe(false);
+    s.flush(); await s.flushTask;
+    expect(p.posts.length).toBe(1);
+
+    let bNow = 0;
+    const p2 = new FakePoster(); p2.answer = { kind: 'notYet' };
+    const s2 = new RunSheetStore({ poster: p2, now: () => new Date(0), backoffNow: () => bNow });
+    s2.place(story('l-2', { placed_by: 'listener' }), 'end', { by: 'listener' }); await s2.flushTask;
+    expect(p2.posts.length).toBe(1);
+    expect(s2.canPost).toBe(false);
+    bNow = 29_000;
+    expect(s2.canPost).toBe(false);
+    bNow = 30_001;
+    expect(s2.canPost).toBe(true);
+    p2.answer = { kind: 'answered', results: [] }; s2.flush(); await s2.flushTask;
+    expect(p2.posts.length).toBe(2);
+    expect(s2.pending.length).toBe(0);
+
+    const p3 = new FakePoster(); p3.answer = { kind: 'unsent' };
+    const s3 = new RunSheetStore({ poster: p3, now: () => new Date(0) });
+    s3.place(story('l-3', { placed_by: 'listener' }), 'end', { by: 'listener' }); await s3.flushTask;
+    expect(p3.posts.length).toBe(1);
+    expect(s3.canPost).toBe(true);
+  });
   test('B1-3 offline for long: the pending list is bounded at 2000 ops; the oldest air reports go first, said, counted; a place is never dropped', async () => {
     const { p, s } = mk(); void p;
     const logs: string[] = []; const log = console.log; console.log = (...a: unknown[]) => { logs.push(a.join(' ')); };

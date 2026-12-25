@@ -304,7 +304,7 @@ export class Writer {
     this.lastId = fl.id; this.flights.push(fl); this.asks.push(cause); this.publish(true);
     const live = (): boolean => gen === this.d.generation() && stops === this.stops && this.flights.includes(fl);
     fl.task = (async () => {
-      let sig = '', fkey = '', unchanged = false, listeningDone = false, listeningOffline = false;
+      let sig = '', fkey = '', unchanged = false, listeningDone = false, listeningOffline = false, deepened = false;
       let added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
       const currentSkipping = (): Set<string> => {
         const s = toldCanonicalRoutes(store.sheet.entries);
@@ -317,8 +317,11 @@ export class Writer {
         const listening = (await this.d.mode?.().catch(() => 'desk' as const)) === 'listening';                          // decide mode before fetching front so offline listening never emits a desk error
         if (listening) {
           if (this.d.seenReady && !this.d.seenReady()) {
+            const t = this.nowMs();
             this.drop(fl); this.dry = false; this.reasked = false;
-            this.failures = 0; this.holdUntil = 0; this.dryAt = -1; this.notice = '';
+            this.failures += 1;
+            this.holdUntil = Math.max(1, t) + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1));
+            this.notice = '';
             this.publish(false);
             return;
           }
@@ -331,7 +334,8 @@ export class Writer {
           }
           if (front === undefined) {
             if (this.d.offlineFill) {
-              const fill = await this.d.offlineFill();
+              let fill: Entry[] = [];
+              try { fill = await this.d.offlineFill(); } catch { fill = []; }
               if (!live()) return;
               for (const e of fill) {
                 if (!live()) return;
@@ -365,6 +369,7 @@ export class Writer {
           for (const row of rawRows) { const s = parseStory(row); if (s) frontStories.push(s); }
           addStories(frontStories);
           if (pool.length < LISTEN_BATCH && this.d.moreFront) {
+            deepened = true;
             try { addStories(await this.d.moreFront(LISTEN_BATCH)); } catch { /* stay with the stories already loaded */ }
           }
           const ranked = this.d.rankListening ? this.d.rankListening(pool, now.getTime()) : rankStoriesForRadio(pool, now.getTime());
@@ -441,7 +446,7 @@ export class Writer {
       if (firstAt !== undefined) this.latency = Math.max(0.5, (firstAt - started) / 1000);
       const t = this.nowMs();
       if (listeningDone && added === 0) {
-        const morePending = !listeningOffline && this.d.hasMoreFront?.() === true;
+        const morePending = !listeningOffline && deepened && this.d.hasMoreFront?.() === true;
         if (morePending) {
           // Cursor remains after hitting the per-write fetch budget: keep wouldAsk() true even when clock is 0 so the next write continues paginating.
           this.drop(fl); this.dry = false; this.reasked = false;

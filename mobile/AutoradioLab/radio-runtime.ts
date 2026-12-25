@@ -97,7 +97,7 @@ export type QueueView = {
 
 export type RuntimeDeps = {
   deck: DeckPort;
-  storage?: Storage; poster?: Poster; now?: () => Date; generation?: () => number;
+  storage?: Storage; poster?: Poster; now?: () => Date; backoffNow?: () => number; generation?: () => number;
   resolvers?: Partial<Resolvers>;
   native?: { facts(): Promise<NativeFacts> };
   /** Told after anything the screens read changed. */
@@ -198,7 +198,7 @@ export class RadioRuntime {
     this.onListenerSignal = d.onListenerSignal;
     this.hasWords = d.hasWords ?? this.hasWords; this.prefetchWords = d.prefetchWords ?? this.prefetchWords;
     this.placeStore = d.place;
-    this.store = new RunSheetStore({ storage: d.storage, poster: d.poster, now: d.now, generation: d.generation });
+    this.store = new RunSheetStore({ storage: d.storage, poster: d.poster, now: d.now, backoffNow: d.backoffNow, generation: d.generation });
     this.director = new Director(this.store, {
       turnOpen: () => this.facts.turnOpen,
       spokenPaused: () => this.deckState?.why === 'paused_listener',

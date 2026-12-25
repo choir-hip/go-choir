@@ -20,6 +20,7 @@ import { accountGeneration, writeCurrent } from './api.ts';
 import { HOUSE, display, isOpinion, key as topicKey, rankStoriesForRadio, type Story } from './paper-model.ts';
 import type { Pick as SurveyPick } from './onboarding-survey.ts';
 import { canonicalRoute } from './programme-model.ts';
+import { refusedHere } from './refused.ts';
 
 export const TASTE_FILE = 'app:/data/radio-taste.json';
 export const MAX_SEEN = 2000;
@@ -45,7 +46,7 @@ export type StoryMeta = {
   kind?: string;
   show?: string;
 };
-export type FeatureStat = { score: number; pos: number; neg: number; settled?: number; updatedAt: number };
+export type FeatureStat = { score: number; pos: number; neg: number; settled?: number; settledScore?: number; updatedAt: number };
 export type SeenEntry = { key: string; at: number; outcome: SeenOutcome };
 export type TasteState = {
   v: 1;
@@ -123,8 +124,9 @@ function parseStatMap(raw: unknown, max: number): Record<string, FeatureStat> {
     const pos = nonNegInt(v.pos);
     const neg = nonNegInt(v.neg);
     const settled = nonNegInt(v.settled);
+    const settledScore = typeof v.settledScore === 'number' && Number.isFinite(v.settledScore) ? clamp(v.settledScore, SCORE_MIN, SCORE_MAX) : undefined;
     const updatedAt = timeVal(v.updatedAt);
-    entries.push([clean, { score, pos, neg, ...(settled > 0 ? { settled } : {}), updatedAt }]);
+    entries.push([clean, { score, pos, neg, ...(settled > 0 ? { settled } : {}), ...(settledScore !== undefined ? { settledScore } : {}), updatedAt }]);
   }
   if (entries.length > max) {
     entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -164,11 +166,13 @@ export function parseTaste(text: string | undefined): TasteState {
       else {
         const settled = (prev.settled ?? 0) + (st.settled ?? 0);
         const newest = st.updatedAt >= prev.updatedAt ? st : prev;
+        const settledScore = newest.settledScore !== undefined ? newest.settledScore : (prev.settledScore ?? st.settledScore);
         mergedSections[ck] = {
           score: clamp(newest.score, SCORE_MIN, SCORE_MAX),
           pos: prev.pos + st.pos,
           neg: prev.neg + st.neg,
           ...(settled > 0 ? { settled } : {}),
+          ...(settledScore !== undefined ? { settledScore: clamp(settledScore, SCORE_MIN, SCORE_MAX) } : {}),
           updatedAt: Math.max(prev.updatedAt, st.updatedAt),
         };
       }
@@ -338,13 +342,17 @@ function pruneMap(m: Record<string, FeatureStat>, max: number): Record<string, F
 function bumpFeature(m: Record<string, FeatureStat>, k: string, delta: number, positive: boolean, settled: boolean, now: number): void {
   if (k === '' || delta === 0) return;
   const prev = m[k];
-  const base = prev ? prev.score * decayFactor(prev.updatedAt, now) : 0;
+  const factor = prev ? decayFactor(prev.updatedAt, now) : 1;
+  const base = prev ? prev.score * factor : 0;
+  const prevSettled = prev?.settledScore !== undefined ? prev.settledScore * factor : undefined;
   const settledCount = (prev?.settled ?? 0) + (settled ? 1 : 0);
+  const nextSettledScore = settled ? clamp((prevSettled ?? 0) + delta, SCORE_MIN, SCORE_MAX) : prevSettled;
   m[k] = {
     score: clamp(base + delta, SCORE_MIN, SCORE_MAX),
     pos: (prev?.pos ?? 0) + (positive ? 1 : 0),
     neg: (prev?.neg ?? 0) + (positive ? 0 : 1),
     ...(settledCount > 0 ? { settled: settledCount } : {}),
+    ...(nextSettledScore !== undefined ? { settledScore: nextSettledScore } : {}),
     updatedAt: Math.max(prev?.updatedAt ?? 0, timeVal(now)),
   };
 }
@@ -497,14 +505,15 @@ export function learnedInterestsForCarry(taste: TasteState): { label: string; le
   const out: { label: string; level: number; strength: number; key: string }[] = [];
   for (const [k, st] of Object.entries(taste.sections)) {
     if ((st.settled ?? 0) < 2) continue;
+    const carryScore = st.settledScore !== undefined ? st.settledScore : st.score;
     let level = -1;
-    if (st.score <= -1.5) level = 0;
-    else if (st.score >= 1.5) level = 3;
-    else if (st.score >= 0.7) level = 2;
+    if (carryScore <= -1.5) level = 0;
+    else if (carryScore >= 1.5) level = 3;
+    else if (carryScore >= 0.7) level = 2;
     if (level < 0) continue;
     const label = sectionDisplayLabel(k);
     if (label === '') continue;
-    out.push({ label, level, strength: Math.abs(st.score), key: k });
+    out.push({ label, level, strength: Math.abs(carryScore), key: k });
   }
   out.sort((a, b) => b.strength - a.strength || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return out.map(({ label, level }) => ({ label, level }));
@@ -515,11 +524,12 @@ export function learnedInterestsForCarry(taste: TasteState): { label: string; le
 const absentError = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'ENOENT' || /ENOENT|no such file|not found/i.test(String((e as Error)?.message ?? e));
 
 /** Strict read: only ENOENT counts as an empty ledger. Refused/let-go or I/O errors return `ok: false` so callers never overwrite saved history. */
-export async function readTasteStrict(storage: Storage | undefined): Promise<{ state: TasteState; ok: boolean }> {
+export async function readTasteStrict(storage: Storage | undefined): Promise<{ state: TasteState; ok: boolean; refused?: boolean }> {
   if (!storage) return { state: freshTaste(), ok: true };
   try { return { state: parseTaste(new TextDecoder().decode(await storage.fs.readFile(TASTE_FILE))), ok: true }; }
   catch (e) {
     if (absentError(e)) return { state: freshTaste(), ok: true };
+    if (refusedHere(e)) return { state: freshTaste(), ok: false, refused: true };
     return { state: freshTaste(), ok: false };
   }
 }
