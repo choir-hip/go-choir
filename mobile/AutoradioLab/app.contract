@@ -11,6 +11,7 @@ use GateSheet from "./consent.contract"
 use TetraMarkLaunchHero, launchFadeOut from "./tetramark.contract"
 use ChatSurface from "./chat.contract"
 use ReadingChrome from "./reading.contract"
+use PageField from "./ground.contract"
 
 component Autoradio
   members "./spine.contract"
@@ -741,9 +742,11 @@ component Autoradio
     mmsgs
 
   view
-    main testId="app" width="100%" height="100%" position="relative" overflow="hidden" box-sizing="border-box"
+    main testId="app" width="100%" height="100%" position="relative" z-index=0 overflow="hidden" box-sizing="border-box"
       viewport-fit="cover" interactive-widget="resizes-content"
       background-color=th.paper background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none") color=th.fg font-family=th.fontText
+      // the painted ground, once for the whole app and still: pages and the desk stand on it and paint none of their own, so a page that steps back shows no edge
+      PageField()
       // elevation 0: the page stage (one page at a time, each surface owning its Gzhel horizontal axes), full bleed; it steps back when a sheet is up
       column position="absolute" inset=0
         scale=(layer == "menu" ? th.behindScale3 : 1)
@@ -784,4 +787,5 @@ component Autoradio
       // Settings, Account): the sign-in screen (the platform's passkey screen; a mailed code proves a new address; a user name with no "@" in the email field signs in the demo account) then covers the app until it is done or put away.
       if authOpen
         column position="absolute" inset=0 background-color=th.paper z-index=50
+          PageField()
           SignInScreen()

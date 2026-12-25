@@ -64,8 +64,6 @@ describe('no line structures a page', () => {
     const bad: string[] = [];
     for (const f of contracts) for (const l of code(f)) {
       if (!/\b(th|t)\.rule\b/.test(l)) continue;
-      // The owner asked for streetlight window controls (2026-12-23): an unfocused 12pt close/minimize/maximize dot is th.rule in desk-stage.contract.
-      if (f.endsWith('desk-stage.contract') && l.includes('border-radius=999')) continue;
       if (!/\bheight=(3|4|6|10)\b/.test(l)) bad.push(`${f}: ${l.trim().slice(0, 120)}`);
     }
     expect(bad).toEqual([]);
@@ -183,7 +181,6 @@ describe('the Gzhel ornaments, theme-coloured and without a single line', () => 
 
 describe('Color Field surfaces in the Exact contracts', () => {
   test('C1 viewport ground, masthead wash, player bloom, quote bars and dock glow are wired for Color Field only', () => {
-    for (const f of ['app.contract', 'radio.contract', 'paper.contract', 'reader.contract', 'pages.contract']) expect(read(f)).toContain('th.fieldGround');
     expect(read('app.contract')).toContain('background-image=(th.fieldMode == "color-field" ? th.fieldGround : "none")');
     expect(read('ornament.contract')).not.toContain('component FieldWash');
     for (const f of ['radio.contract', 'paper.contract']) {

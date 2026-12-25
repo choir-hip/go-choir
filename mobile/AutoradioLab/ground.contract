@@ -112,7 +112,54 @@ component FieldGround
         if g.tiles.length > 0
           for b in strokes key=b.key
             box testId="field-strokes" position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` clip-path=g.clip pointer-events="none"
-              // One element for the three, its source chosen here: on the web a picture with its source written out and a computed tint is drawn untinted (2026-12-24).
+              // One picture of each, stretched over the field. Its source is chosen here: on the web a picture with its source written out and a computed tint is drawn untinted (2026-12-24).
               for t in g.tiles key=t.id
-                for c in b.coats key=c.id
-                  image (c.id == 0 ? "assets/brush/pigment.png" : (c.id == 1 ? "assets/brush/light.png" : "assets/brush/dark.png")) alt="" -exact-tint-color=c.tint position="absolute" left=(g.bleed + t.x) top=(g.bleed + t.y) width=g.cell height=g.cell
+                for c in b.coats.filter(k => k.id == t.id) key=c.id
+                  image (c.id == 0 ? "assets/brush/pigment.png" : (c.id == 1 ? "assets/brush/light.png" : "assets/brush/dark.png")) alt="" object-fit="fill" -exact-tint-color=c.tint position="absolute" left=(g.bleed + t.x) top=(g.bleed + t.y) width=t.w height=t.h
+
+// The ground of a page or of the desk (C16): a canvas a little deeper than the paper, two blocks of paint hung on it, one above the other, and the same slow haze
+// over both. Put it first in a box with `z-index=0`; it takes no pointer. Only in a colour-field theme, and only where there is room (tier T2): elsewhere the box's own
+// paper stands. Three pictures, whatever the size.
+component PageField
+  inject
+    th: Theme
+    tones: GroundTones
+    brushes: BrushPaint[]
+    brushed: bool
+    brushAsk: action
+  state tried = ""
+  derive key = `${th.paper}|${th.paper2}|ground`
+  derive wash = brushed and th.fieldMode == "color-field" ? brushes.filter(b => b.key == key).slice(0, 1) : []
+  action unpainted(nw: number, nh: number)
+    if tried != key
+      tried = key
+      brushAsk(key)
+  view
+    box testId="page-field" position="absolute" inset=0 z-index=-1 overflow="hidden" pointer-events="none" aria-hidden=true
+      if brushed and th.fieldMode == "color-field" and wash.length == 0 and tried != key
+        box resize=unpainted position="absolute" inset=0 pointer-events="none"
+      for b in wash key=b.key
+        for c in b.coats key=c.id
+          if c.id == 0
+            box position="absolute" inset=0 background-color=c.tint
+          else
+            image (c.id == 1 ? "assets/brush/block.png" : (c.id == 2 ? "assets/brush/light.png" : "assets/brush/dark.png")) alt="" object-fit="fill" -exact-tint-color=c.tint position="absolute" left=(c.id == 1 ? "0%" : "-20%") top=(c.id == 1 ? "0%" : "-20%") width=(c.id == 1 ? "100%" : "150%") height=(c.id == 1 ? "100%" : "150%")
+
+// Where one field gives way to the next without a line (C17): a band of paint over the seam, solid along it and thinning to both sides in six ragged coats (two where there is little room). It takes
+// no room and no pointer; put it between the two. `body` is the paint of the field both lie on.
+component FieldSeam
+  inject
+    brushed: bool
+  props
+    body: string
+  view
+    box width="100%" height=0 position="relative" flex-shrink=0 pointer-events="none" aria-hidden=true testId="field-seam"
+      svg position="absolute" left=0 top=-30 width="100%" height=60 viewBox="0 0 1000 60" preserveAspectRatio="none" pointer-events="none"
+        if brushed
+          path d="M-10 1.9L24 -0.4L58 0.5L92 -0.9L126 -2.4L160 -0.7L194 4.3L228 6.5L262 7.6L296 4.1L330 4.3L364 2.5L398 0.5L432 -1.2L466 -1.5L500 3.9L534 6.5L568 8L602 8.8L636 4.6L670 2.9L704 4.3L738 6L772 8L806 9.4L840 4.2L874 4.9L908 5.9L942 5.2L976 2.2L1010 2.7L1010 56.4L976 53.5L942 53.7L908 55.2L874 53L840 54.9L806 55.3L772 58.6L738 54L704 54.7L670 54.3L636 52.8L602 53.6L568 50.5L534 52.8L500 56.6L466 53L432 53.7L398 56.5L364 57.7L330 57.5L296 59.5L262 61.6L228 60.6L194 58.6L160 59.3L126 56.1L92 58.7L58 59.7L24 57.4L-10 52.8z" fill=body opacity=0.14
+          path d="M-10 7.9L24 8.7L58 11.3L92 7.9L126 5.6L160 5.2L194 8.3L228 9.3L262 7.5L296 7L330 5.7L364 6.7L398 4.7L432 7.6L466 10.6L500 12.9L534 12.9L568 14.3L602 9.3L636 7.8L670 11.2L704 12.1L738 10.4L772 12.6L806 12L840 12.9L874 10.1L908 7.7L942 7.9L976 6L1010 6.4L1010 48.4L976 47.5L942 50.1L908 50.5L874 52.8L840 54.2L806 51.1L772 52.1L738 50.1L704 49.2L670 51.9L636 47.4L602 47.8L568 45.9L534 47.4L500 48.8L466 45.7L432 45.7L398 47L364 49.1L330 50.9L296 51.6L262 47L228 48.7L194 49.4L160 49.8L126 46.1L92 46.5L58 48.4L24 51.7L-10 53.9z" fill=body opacity=0.2
+        path d="M-10 12.3L24 14.7L58 15.9L92 15L126 12.1L160 11.4L194 10.9L228 10.5L262 10.3L296 13.3L330 11.6L364 10.1L398 13.5L432 13.8L466 16.1L500 14.7L534 16.2L568 15.9L602 16.5L636 16.5L670 15.4L704 12.6L738 11.5L772 14.1L806 15.9L840 17.1L874 14.9L908 15.1L942 16L976 15.8L1010 16.5L1010 48.6L976 49.5L942 48.3L908 47.1L874 45L840 47.1L806 44.5L772 47.2L738 44.3L704 46.9L670 49.3L636 47.7L602 46.4L568 45.8L534 44.3L500 45.6L466 48.5L432 48.4L398 45.8L364 48.3L330 46.2L296 49.7L262 50.2L228 48.9L194 46.5L160 50L126 48.4L92 46.3L58 47.9L24 47.4L-10 46.6z" fill=body opacity=0.3
+        if brushed
+          path d="M-10 19.4L24 17.8L58 18.5L92 17.7L126 19.2L160 19.7L194 19L228 18.7L262 16.7L296 15.5L330 16.8L364 17.2L398 18.8L432 18.9L466 17.3L500 17L534 18.4L568 18.3L602 16.4L636 18.2L670 19.3L704 17.3L738 17.7L772 17.4L806 18.7L840 17.7L874 16.9L908 17.3L942 19.2L976 17.3L1010 16.2L1010 42.2L976 40.2L942 40.6L908 42.3L874 42.5L840 41.6L806 41.4L772 40.8L738 41.1L704 43.4L670 43.1L636 41.4L602 40.8L568 41L534 40.4L500 41.5L466 43L432 41.5L398 43.1L364 42.1L330 42.6L296 41.1L262 41.6L228 43.2L194 41.7L160 44L126 43.6L92 42.4L58 43.1L24 43.7L-10 42.4z" fill=body opacity=0.45
+          path d="M-10 22.2L24 22.9L58 23.8L92 23.6L126 23.6L160 23.4L194 22.7L228 23.5L262 23.1L296 23.8L330 22.9L364 23.5L398 23.8L432 23.6L466 23L500 22L534 22.8L568 22.4L602 22.8L636 21.9L670 21.2L704 20.9L738 22.2L772 21.6L806 22.8L840 22.4L874 22.6L908 22.2L942 22.6L976 21.7L1010 21.8L1010 38.7L976 38.7L942 38L908 38L874 38.7L840 37.9L806 38.8L772 38.4L738 38.5L704 38.2L670 38L636 37.8L602 39.4L568 38.8L534 38.7L500 37.8L466 37.8L432 37.9L398 37.9L364 39.4L330 38.8L296 38.6L262 38.1L228 37.3L194 35.5L160 36.1L126 36.9L92 37.3L58 37.8L24 37.4L-10 38.5z" fill=body opacity=0.7
+        path d="M-10 25.8L24 25.5L58 25.5L92 25.8L126 26.5L160 26.8L194 26.4L228 26.1L262 26.4L296 26L330 25.9L364 25.4L398 25.2L432 25.6L466 26L500 26.1L534 25.9L568 26.5L602 26.4L636 25.9L670 25.4L704 26.2L738 26.7L772 26.9L806 26.7L840 26.2L874 25.6L908 25.5L942 25.3L976 26.1L1010 26.5L1010 34.5L976 34.6L942 34.6L908 34.6L874 34.9L840 35L806 34.9L772 34.5L738 34.5L704 34.4L670 34.3L636 33.7L602 33.9L568 32.9L534 33L500 33.2L466 33L432 33.3L398 33.7L364 34.1L330 34.2L296 34.7L262 34.3L228 34.3L194 34.2L160 33.7L126 34.2L92 33.5L58 33.6L24 33.8L-10 34.3z" fill=body opacity=1

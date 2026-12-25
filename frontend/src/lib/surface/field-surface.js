@@ -11,6 +11,7 @@
 
 import { sha256Hex } from './digest.js';
 import { isSlowHost } from '../slow-host.js';
+import { BRUSH } from './brush-pictures.js';
 import { brushClip, brushTiles, brushTones } from './brush.js';
 import {
   ROTHKO_GAMUT_PRESETS,
@@ -165,24 +166,18 @@ export function fieldSvg(ground, colors) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ground.fullWidth} ${ground.fullHeight}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
 }
 
-/** The brush pictures (skills/rothko-surfaces/brush.mjs), painted from the bottom: opacity only, the colour is the field's. */
-const BRUSH = Object.freeze({
-  pigment: new URL('./brush/pigment.png', import.meta.url).href,
-  light: new URL('./brush/light.png', import.meta.url).href,
-  dark: new URL('./brush/dark.png', import.meta.url).href,
-});
-
 /** The brushwork inside a field, over its body and cut along the body's edge (design system, C14); '' where the field is too small for it. */
 export function fieldStrokes(ground, body, under, inks) {
   const margin = Math.ceil(2.9 * fieldBrush(ground.width, ground.height).amp);
-  const { cell, tiles } = brushTiles(ground.seed, ground.width, ground.height, margin);
+  const tiles = brushTiles(ground.seed, ground.width, ground.height, margin);
   if (!tiles.length) return '';
   const tones = brushTones(body, under, inks);
   const clip = brushClip(ground.coats.filter((c) => c.opacity === 1).at(-1).d, ground.fullWidth, ground.fullHeight);
-  const coats = tiles.flatMap((t) => Object.keys(BRUSH).map((n) => {
-    const mask = `url(&quot;${BRUSH[n]}&quot;) 0 0/100% 100% no-repeat`;
-    return `<i style="left:${ground.bleed + t.x}px;top:${ground.bleed + t.y}px;width:${cell}px;height:${cell}px;background:${tones[n]};-webkit-mask:${mask};mask:${mask}"></i>`;
-  }));
+  const coats = tiles.map((t) => {
+    const n = ['pigment', 'light', 'dark'][t.id];
+    const mask = `var(--rf-wash-${n}) 0 0/100% 100% no-repeat`;
+    return `<i style="left:${ground.bleed + t.x}px;top:${ground.bleed + t.y}px;width:${t.w}px;height:${t.h}px;background:${tones[n]};-webkit-mask:${mask};mask:${mask}"></i>`;
+  });
   return `<span class="rf-strokes" style="clip-path:${clip}">${coats.join('')}</span>`;
 }
 
@@ -324,10 +319,19 @@ export function createFieldSurfaceManager(env = {}) {
     stats.maskPaints += 1;
   }
 
+  /** The pictures stand once on the page, as properties of its root, whatever the number of fields. */
+  let carried = false;
+  function carryWashes() {
+    if (carried) return;
+    carried = true;
+    for (const n of ['pigment', 'light', 'dark']) root()?.style?.setProperty?.(`--rf-wash-${n}`, `url("${BRUSH[n]}")`);
+  }
+
   function paintPlate(entry, planned) {
     const plate = ensurePlate(entry);
     const { bleed } = planned.ground;
     plate.style.setProperty('inset', `${-bleed}px`);
+    if (planned.strokes) carryWashes();
     plate.innerHTML = planned.svg + planned.strokes;
     entry.node.setAttribute('data-rothko-field', 'plate');
     entry.node.setAttribute('data-rothko-field-digest', planned.digest.slice(0, 12));

@@ -111,6 +111,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--site", help="serve this build instead of building one")
     args = parser.parse_args()
+    http.server.ThreadingHTTPServer.request_queue_size = 128   # the default of 5 drops a late script when several browsers load at once
     server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)   # taken first: a busy port fails before the build
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     work = None
