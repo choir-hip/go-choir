@@ -224,7 +224,7 @@ lock_line_nc=$(grep -vE '^[[:space:]]*#' <<<"$run_body" | grep -n 'lock_gate' | 
 [ -n "$first_git_line" ] && [ -n "$lock_line_nc" ] || fail "run() lacks a git command or the lock"
 [ "$lock_line_nc" -lt "$first_git_line" ] ||
   fail "a deploy must take the lock before its first git command (lock=${lock_line_nc} git=${first_git_line})"
-grep -Fq '[ "$verb" = deploy ] && lock_gate' <<<"$run_body" || fail "only a deploy takes the gate lock in run()"
+grep -Fq '[ "$verb" = deploy ] && lock_gate' <<<"$run_body" || fail "deploy does not take the gate lock in run()"
 # Under the lock, the clone and the fetch close the lock fd, as the program
 # does: an automatic gc that git detaches after them must not hold the lock.
 grep -F 'git clone' <<<"$run_body" | grep -Fq '9>&-' || fail "the gate's clone inherits the lock fd"
@@ -595,6 +595,15 @@ ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_ba
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
 printf '{"base":"/exact/","files":{"app":"assets/missing.wasm"}}\n' >"$ew_bad/routes.json"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted absent routes.json file entry"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/exact/","files":{"app":""}}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted empty-string routes.json file entry"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/exact/","files":["assets/a.wasm"]}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted non-object routes.json files"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/exact/"}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing routes.json files"
 # Missing .wasm.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; rm -f "$ew_bad/assets/a.wasm"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing wasm"
@@ -632,8 +641,8 @@ ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$fc1" TOTAL_BYTES="$tb1" SHELL_SHA
   "$ew_prog" --test-root "$ew_root" <"$ew_tmp/dist.tar.gz" 2>&1) || status=$?
 [ "$status" -ne 0 ] || fail "exactweb accepted gzip-compressed tar"
 grep -Fq "compressed upload" <<<"$ew_err" || fail "gzip tar did not fail on compression guard: $ew_err"
-# PAX sparse-file metadata refused.
-python3 - "$ew_d1" "$ew_tmp/sparse.tar" <<'PY'
+# (a) Well-formed PAX 0.1 sparse member refused by sparse guard (no traceback).
+python3 - "$ew_d1" "$ew_tmp/sparse01.tar" <<'PY'
 import io, os, sys, tarfile
 src, out = sys.argv[1], sys.argv[2]
 with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as t:
@@ -645,8 +654,9 @@ with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as t:
     i = tarfile.TarInfo("sparse.bin")
     i.size = 0
     i.pax_headers = {
-        "GNU.sparse.major": "1",
-        "GNU.sparse.minor": "0",
+        "GNU.sparse.major": "0",
+        "GNU.sparse.minor": "1",
+        "GNU.sparse.map": "0,0",
         "GNU.sparse.realsize": "1073741824",
         "GNU.sparse.name": "sparse.bin",
     }
@@ -654,9 +664,73 @@ with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as t:
 PY
 status=0
 ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
-  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/sparse.tar" 2>&1) || status=$?
-[ "$status" -ne 0 ] || fail "exactweb accepted PAX sparse tar"
-grep -Fq "sparse" <<<"$ew_err" || fail "sparse tar did not fail on sparse guard: $ew_err"
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/sparse01.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted PAX 0.1 sparse tar"
+grep -Fq "Traceback" <<<"$ew_err" && fail "PAX 0.1 sparse tar emitted a traceback: $ew_err"
+grep -Fq "refused: upload holds a sparse member" <<<"$ew_err" || fail "PAX 0.1 sparse tar did not hit sparse guard: $ew_err"
+# (b) Old GNU sparse type S refused by entry-type guard (no traceback).
+python3 - "$ew_d1" "$ew_tmp/oldsparse.tar" <<'PY'
+import io, os, sys, tarfile
+src, out = sys.argv[1], sys.argv[2]
+with tarfile.open(out, "w", format=tarfile.GNU_FORMAT) as t:
+    for root, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src)
+            t.add(full, arcname=rel, recursive=False)
+    i = tarfile.TarInfo("oldsparse.bin")
+    i.type = tarfile.GNUTYPE_SPARSE
+    i.size = 0
+    t.addfile(i, io.BytesIO(b""))
+PY
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/oldsparse.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted old GNU sparse tar"
+grep -Fq "Traceback" <<<"$ew_err" && fail "old GNU sparse tar emitted a traceback: $ew_err"
+grep -Fq "refused: upload holds a disallowed entry type" <<<"$ew_err" || fail "old GNU sparse tar did not hit entry-type guard: $ew_err"
+# (c) Global PAX sparse header refused by archive metadata guard (no traceback).
+python3 - "$ew_d1" "$ew_tmp/globalsparse.tar" <<'PY'
+import os, sys, tarfile
+src, out = sys.argv[1], sys.argv[2]
+with tarfile.open(out, "w", format=tarfile.PAX_FORMAT, pax_headers={"GNU.sparse.name": "sparse.bin"}) as t:
+    for root, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src)
+            t.add(full, arcname=rel, recursive=False)
+PY
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$fc1" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/globalsparse.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted global PAX sparse tar"
+grep -Fq "Traceback" <<<"$ew_err" && fail "global PAX sparse tar emitted a traceback: $ew_err"
+grep -Fq "refused: archive contains GNU sparse metadata" <<<"$ew_err" || fail "global PAX sparse tar did not hit global sparse guard: $ew_err"
+# (d) Malformed PAX sparse map refused cleanly without a traceback.
+python3 - "$ew_d1" "$ew_tmp/badsparse.tar" <<'PY'
+import io, os, sys, tarfile
+src, out = sys.argv[1], sys.argv[2]
+with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as t:
+    for root, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src)
+            t.add(full, arcname=rel, recursive=False)
+    i = tarfile.TarInfo("bad.bin")
+    i.size = 0
+    i.pax_headers = {
+        "GNU.sparse.major": "0",
+        "GNU.sparse.minor": "1",
+        "GNU.sparse.map": "x,y",
+    }
+    t.addfile(i, io.BytesIO(b""))
+PY
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/badsparse.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted malformed PAX sparse tar"
+grep -Fq "Traceback" <<<"$ew_err" && fail "malformed PAX sparse tar emitted a traceback: $ew_err"
+grep -Fq "refused: upload is not a valid uncompressed tar archive" <<<"$ew_err" || fail "malformed PAX sparse tar did not hit tar refusal: $ew_err"
 # Lock refusal.
 mkdir "$ew_root/.exact-lock"
 ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$rs1" >/dev/null 2>&1 && { rmdir "$ew_root/.exact-lock"; fail "exactweb ignored .exact-lock"; }

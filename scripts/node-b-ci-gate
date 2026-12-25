@@ -273,9 +273,9 @@ check_floor() {
   local commit="$2"
   local floor
   floor=$(current_floor) || exit 2
-  git -C "$repo" cat-file -e "${floor}^{commit}" 2>/dev/null ||
+  git -C "$repo" cat-file -e "${floor}^{commit}" 2>/dev/null 9>&- ||
     refuse "floor ${floor} is not in ${repo}"
-  git -C "$repo" merge-base --is-ancestor "$floor" "$commit" 2>/dev/null ||
+  git -C "$repo" merge-base --is-ancestor "$floor" "$commit" 2>/dev/null 9>&- ||
     refuse "commit ${commit} is below the floor ${floor}"
   checked_floor="$floor"
 }
@@ -290,7 +290,7 @@ advance_floor() {
   local now
   now=$(current_floor) || exit 2
   [ "$now" = "$expected" ] || refuse "floor moved from ${expected} to ${now}"
-  git -C "$repo" merge-base --is-ancestor "$now" "$commit" 2>/dev/null ||
+  git -C "$repo" merge-base --is-ancestor "$now" "$commit" 2>/dev/null 9>&- ||
     refuse "commit ${commit} is below the floor ${now}"
   local tmp="${floor_file}.tmp.$$"
   { printf '%s\n' "$commit" >"$tmp" && mv -f "$tmp" "$floor_file"; } ||
@@ -348,13 +348,13 @@ run() {
   if [ ! -d "$repo/.git" ]; then
     git clone --quiet "$repo_url" "$repo" >&2 9>&-
   fi
-  git config --global --add safe.directory "$repo"
+  git config --global --add safe.directory "$repo" 9>&-
   # The origin URL is the trust root for "on main"; never take it from the
   # checkout.
-  git -C "$repo" remote set-url origin "$repo_url"
+  git -C "$repo" remote set-url origin "$repo_url" 9>&-
   git -C "$repo" fetch --quiet --no-tags origin \
     "+refs/heads/main:refs/remotes/origin/main" "$commit" >&2 9>&-
-  if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+  if ! git -C "$repo" merge-base --is-ancestor "$commit" refs/remotes/origin/main 9>&-; then
     refuse "commit ${commit} is not on main"
   fi
   checked_floor=
@@ -366,7 +366,7 @@ run() {
   local program stream_file=""
   program=$(mktemp /run/go-choir-ci-gate.XXXXXX)
   trap 'rm -f "$program" ${stream_file:+"$stream_file"}' EXIT
-  git -C "$repo" show "${commit}:${script}" >"$program" ||
+  git -C "$repo" show "${commit}:${script}" >"$program" 9>&- ||
     refuse "commit ${commit} has no ${script}"
   [ "$verb" = deploy ] && advance_floor "$repo" "$commit" "$checked_floor"
 

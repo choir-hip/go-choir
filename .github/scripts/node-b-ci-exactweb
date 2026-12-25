@@ -214,7 +214,7 @@ try:
             os.chmod(dest, 0o644)
             total_bytes += written
             seen_files.add(rel)
-except tarfile.TarError as exc:
+except (tarfile.TarError, ValueError, IndexError, OSError, UnicodeError) as exc:
     fail(f"upload is not a valid uncompressed tar archive: {exc}")
 
 if len(seen_files) != want_count:
@@ -266,12 +266,15 @@ if not wasms:
 if not plans:
     fail("the upload has no .plan file")
 
-with open(summary_path, "w", encoding="utf-8") as sf:
-    sf.write(f"commit {commit}\n")
-    sf.write(f"sha index.html {index_sha}\n")
-    sf.write(f"sha shell.html {shell_sha}\n")
-    sf.write(f"wasm {wasms[0]}\n")
-    sf.write(f"plan {plans[0]}\n")
+try:
+    with open(summary_path, "w", encoding="utf-8") as sf:
+        sf.write(f"commit {commit}\n")
+        sf.write(f"sha index.html {index_sha}\n")
+        sf.write(f"sha shell.html {shell_sha}\n")
+        sf.write(f"wasm {wasms[0]}\n")
+        sf.write(f"plan {plans[0]}\n")
+except (OSError, UnicodeError) as exc:
+    fail(f"cannot write install summary: {exc}")
 PY
 
 rm -f "$tarball"

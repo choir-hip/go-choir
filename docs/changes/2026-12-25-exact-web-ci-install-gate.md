@@ -23,17 +23,22 @@ duplicate/colliding paths, and member counts beyond `FILE_COUNT + 2000`),
 verifies exact `FILE_COUNT`/`TOTAL_BYTES`, `shell.html` and `index.html` base
 href, `SHELL_SHA`, `ROUTES_SHA`, and every `routes.json` `.files` entry is a
 non-empty string naming a present file, closes lock fd 9 in `epoch_gate`, writes
-the post-swap manifest summary from Python (no `pipefail` `sort | head` SIGPIPE),
+the post-swap manifest summary from Python (no `pipefail` `sort | head` SIGPIPE;
+malformed PAX/sparse `ValueError`/`IndexError`/`OSError`/`UnicodeError` are
+converted to `refused:` lines rather than tracebacks, and all lock-held git
+commands in `scripts/node-b-ci-gate` close fd 9),
 takes `/var/www/go-choir/.exact-lock`, swaps only `exact-current`/`exact-previous`
 (compatible with `scripts/deploy-exact-web --rollback`), never advances
 `ci-gate-floor`, never touches `frontend-current`, and restarts no service.
 
 Proof: built and tested locally; not yet deployed on Node B or passed by both
 RED seats. `.github/scripts/node-b-ci-gate-test` (including section 12 tests for
-valid installs, gzip refusal, PAX sparse refusal, full-dist path-traversal
-refusal with no escape, `routes.json` non-string/absent targets,
-`deploy-exact-web --rollback` compatibility, and gate-level lock/epoch/no-advance
-checks), `.github/scripts/node-b-ci-gate-epoch-test`, `ci-workflow-deploy-guard-test`,
+valid installs, gzip refusal, well-formed PAX 0.1 sparse refusal, old GNU sparse
+type `S` refusal, global PAX sparse metadata refusal, malformed PAX sparse map
+clean refusal with no traceback, full-dist path-traversal refusal with no escape,
+`routes.json` wrong-base/non-string/empty-string/absent/non-object/missing-`files`
+refusals, `deploy-exact-web --rollback` compatibility, and gate-level
+lock/epoch/no-advance checks), `.github/scripts/node-b-ci-gate-epoch-test`, `ci-workflow-deploy-guard-test`,
 `ci-nix-job-contract-test`, `ci-workflow-contract-test`,
 `deploy-workflow-contract-test`, `deploy-impact-classify-test`, and
 `scripts/deploy-exact-web --selftest` (40/40) all passed.
