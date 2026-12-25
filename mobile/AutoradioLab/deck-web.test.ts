@@ -1009,7 +1009,7 @@ describe('W11 review fixes', () => {
     } finally { restore(); }
   });
 
-  test('R-B fallback cascades from a failing lastGood Phonon voice to Heart, and stops cleanly when Heart also fails', async () => {
+  test('R-B fallback cascades from a failing lastGood Phonon voice to Heart, and N3 an unspeakable item bans no voice', async () => {
     resetTelemetryForTest();
     let milesFails = false;
     let heartFails = false;
@@ -1029,15 +1029,109 @@ describe('W11 review fixes', () => {
     expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'maeve', 'miles', 'heart']);
     expect((await deck.state()).item).toBe('c');
     expect((await deck.state()).why).toBe('playing');
-    milesFails = true; heartFails = true;
-    // when every voice in the cast fails, d fails cleanly with no infinite loop
-    const failingAll = scriptedSpeech(() => 'error');
-    const deck2 = createWebDeck({ player: failingAll.player, now: () => 0, prefetch: () => undefined });
-    await deck2.play(seg('d'));
-    await tick(); await tick();
+
+    // N3: when one unspeakable item fails in maeve, miles, AND heart, it fails cleanly with no loop and bans zero voices.
+    let badItem = true;
+    const calls2: { id: string; voice: string }[] = [];
+    let currentId = '';
+    const f2 = scriptedSpeech((v) => { calls2.push({ id: currentId, voice: v }); return badItem ? 'error' : undefined; });
+    const wrapPlay = f2.player.play.bind(f2.player);
+    const player2: SpeechPlayer = { ...f2.player, play(text, voice, speed, now) { currentId = text; return wrapPlay(text, voice, speed, now); } };
+    const deck2 = createWebDeck({ player: player2, now: () => 0, prefetch: () => undefined });
+    badItem = false;
+    await deck2.play({ ...seg('a', 'opening'), paragraphs: 'a' });
+    await deck2.enqueue({ ...seg('b'), paragraphs: 'b' });
+    await deck2.enqueue({ ...seg('c'), paragraphs: 'c' });
+    f2.finish('ended'); await tick(); await tick();
+    badItem = true;
+    f2.finish('ended'); await tick(); await tick();
     const st2 = await deck2.state();
-    expect(failingAll.calls.map((c) => c.voice)).toEqual(['heart']);
-    expect(st2.journal.find((l) => l.type === 'ended' && l.item === 'd')).toMatchObject({ end: 'failed' });
+    expect(calls2.filter((x) => x.id === 'c').map((x) => x.voice)).toEqual(['maeve', 'miles', 'heart']);
+    expect(st2.journal.find((l) => l.type === 'ended' && l.item === 'c')).toMatchObject({ end: 'failed' });
+    badItem = false;
+    await deck2.play({ ...seg('d'), paragraphs: 'd' });
+    await deck2.enqueue({ ...seg('e'), paragraphs: 'e' });
+    f2.finish('ended'); await tick(); await tick();
+    await deck2.play({ ...seg('b-again'), paragraphs: 'b-again' });
+    const dAndLater = calls2.filter((x) => x.id === 'd' || x.id === 'e' || x.id === 'b-again').map((x) => x.voice);
+    expect(dAndLater).toContain('hadley');
+    expect(dAndLater).not.toEqual([]);
+    // confirm maeve, miles and heart were never placed in unavailableVoices by trying a fresh rotation wrap through them
+    await deck2.play({ ...seg('w1'), paragraphs: 'w1' });
+    await deck2.play({ ...seg('w2'), paragraphs: 'w2' });
+    await deck2.play({ ...seg('w3'), paragraphs: 'w3' });
+    await deck2.play({ ...seg('w4'), paragraphs: 'w4' });
+    await deck2.play({ ...seg('w5'), paragraphs: 'w5' });
+    await deck2.play({ ...seg('w6'), paragraphs: 'w6' });
+    await deck2.play({ ...seg('w7'), paragraphs: 'w7' });
+    await deck2.play({ ...seg('w8'), paragraphs: 'w8' });
+    await deck2.play({ ...seg('w9'), paragraphs: 'w9' });
+    const afterC = calls2.filter((x) => x.id.startsWith('w')).map((x) => x.voice);
+    expect(afterC).toContain('maeve');
+    expect(afterC).toContain('miles');
+    expect(afterC).toContain('heart');
+  });
+
+  test('N1 a voice failing while paused parks the fallback until explicit resume and never plays while paused', async () => {
+    resetTelemetryForTest();
+    const calls: string[] = [];
+    let paused = false, pauseCalls = 0, heard = false, samples = 0;
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(_text, voice) {
+        calls.push(voice);
+        paused = false;
+        if (voice === 'miles') {
+          heard = false; samples = 0;
+          report = { ...report, availability: 'ready', playback: 'loading', message: '' };
+          return new Promise<MesmOutcome>((r) => { finish = r; });
+        }
+        heard = true; samples = 1;
+        report = { ...report, availability: 'ready', playback: 'playing', message: '' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() { paused = true; pauseCalls += 1; report = { ...report, playback: 'paused' }; },
+      resume() { paused = false; report = { ...report, playback: 'playing' }; },
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard, samples, at: heard ? 0.5 : 0 }),
+    };
+    const deck = createWebDeck({ player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('a', 'opening'));
+    await deck.enqueue(seg('b'));
+    report = { ...report, playback: 'idle' }; const f1 = finish; finish = undefined; f1?.('ended');
+    await tick(); await tick();
+    expect(calls).toEqual(['heart', 'miles']);
+    expect((await deck.act('pause')).why).toBe('paused_listener');
+    expect(pauseCalls).toBe(1);
+    const f2 = finish; finish = undefined; f2?.('error');
+    await tick(); await tick();
+    expect((await deck.state()).why).toBe('paused_listener');
+    expect(calls).toEqual(['heart', 'miles']);
+    expect(paused).toBe(true);
+    await deck.act('pause');
+    expect(calls).toEqual(['heart', 'miles']);
+    await deck.act('resume');
+    await tick(); await tick();
+    expect(calls).toEqual(['heart', 'miles', 'heart']);
+    expect((await deck.state()).why).toBe('playing');
+  });
+
+  test('N2 a transient Heart failure never removes Heart from the session cast', async () => {
+    resetTelemetryForTest();
+    let heartFails = true;
+    const f = scriptedSpeech((v) => (v === 'heart' && heartFails ? 'error' : undefined));
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('h1', 'opening'));
+    await tick(); await tick();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart']);
+    heartFails = false;
+    await deck.play(seg('h1', 'opening'));
+    await tick(); await tick();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'heart']);
+    expect((await deck.state()).why).toBe('playing');
   });
 
   test('NIT switchMs after a fallback keeps the failed attempt wait time', async () => {

@@ -269,6 +269,10 @@ type Current = {
   voiceRotated?: boolean;
   voicePinned?: boolean;
   voiceTried?: Set<string>;
+  /** Non-Heart voices that failed before sound on this item; promoted to session unavailableVoices only once a fallback proves the item speakable. */
+  voiceFailedCandidates?: string[];
+  /** True when a fallback voice was parked while paused and must start on explicit resume, never while paused. */
+  voiceRetryOnResume?: boolean;
   voiceStartedAt?: number;
   voiceRecorded?: boolean;
   voiceOnsetAt?: number;
@@ -408,6 +412,10 @@ class WebDeckImpl implements WebDeck {
     }
     const switchMs = Math.max(0, Math.round(onset - started - paused));
     cur.voiceSwitchMs = switchMs;
+    for (const bad of cur.voiceFailedCandidates ?? []) {
+      if (bad && bad !== DEFAULT_VOICE_ID && bad !== cur.voiceId) this.unavailableVoices.add(bad);
+    }
+    cur.voiceFailedCandidates = undefined;
     this.lastGoodVoice = cur.voiceId;
     this.loadedVoices.add(cur.voiceId);
     cur.voiceRecorded = true;
@@ -656,19 +664,19 @@ class WebDeckImpl implements WebDeck {
     } catch { /* no microtask */ }
   }
 
-  /** An auto-chosen voice failed or timed out before any sound: drop it from the session cast and cascade lastGood -> Heart on the SAME item. */
+  /** An auto-chosen voice failed or timed out before any sound: cascade lastGood -> Heart on the SAME item without banning Heart or unspeakable-item voices; park if paused. */
   private recoverAutoVoice(cur: Current): boolean {
     if (cur.voiceAuto !== true || cur.rendered || this.heardOf(cur)) return false;
     const failed = cur.voiceId;
     if (!failed) return false;
     const tried = cur.voiceTried ?? (cur.voiceTried = new Set<string>());
-    this.unavailableVoices.add(failed);
     tried.add(failed);
     const lastGood = this.lastGoodVoice ? resolveVoice(this.lastGoodVoice).id : '';
     const fallback = (lastGood && !this.unavailableVoices.has(lastGood) && !tried.has(lastGood))
       ? lastGood
-      : (!this.unavailableVoices.has(DEFAULT_VOICE_ID) && !tried.has(DEFAULT_VOICE_ID) ? DEFAULT_VOICE_ID : '');
+      : (!tried.has(DEFAULT_VOICE_ID) ? DEFAULT_VOICE_ID : '');
     if (!fallback) return false;
+    if (failed !== DEFAULT_VOICE_ID) (cur.voiceFailedCandidates ??= []).push(failed);
     tried.add(fallback);
     if (cur.item.id) this.rememberItemVoice(cur.item.id, fallback);
     cur.token = ++this.token;
@@ -682,6 +690,11 @@ class WebDeckImpl implements WebDeck {
     cur.voiceRotated = false;
     cur.voicePinned = false;
     this.lastSpokenVoice = fallback;
+    if (!deckRunning(this.why)) {
+      cur.voiceRetryOnResume = true;
+      return true;
+    }
+    cur.voiceRetryOnResume = false;
     this.beginSpeechAttempt(cur, fallback);
     return true;
   }
@@ -854,7 +867,14 @@ class WebDeckImpl implements WebDeck {
           cur.movedAt = cur.since; cur.checkedAt = cur.since; cur.waited = 0;
           // Heard before the pause: playing at once, and `listenToSpeech` takes the word back if the sound does not move.
           this.why = cur.rendered ? 'playing' : 'starting';
-          if (cur.kind === 'speech') { try { cur.speech?.resume(); } catch { /* gone */ } }
+          if (cur.kind === 'speech') {
+            if (cur.voiceRetryOnResume && cur.voiceId) {
+              cur.voiceRetryOnResume = false;
+              this.beginSpeechAttempt(cur, cur.voiceId);
+            } else {
+              try { cur.speech?.resume(); } catch { /* gone */ }
+            }
+          }
           else {
             try {
               const p = cur.audio?.play();

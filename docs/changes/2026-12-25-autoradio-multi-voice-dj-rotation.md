@@ -25,11 +25,13 @@ still honoring an explicit accessibility pin; explicit `deps.voice` stays a
 fixed test override), remembers one voice per `itemId` in a bounded 256-entry
 session map so Back/restart/replay keeps its voice, records `lastSpokenVoice`
 and `castIndex` per deck (reset on `wipe()`, with a wipe generation guarding
-in-flight prefetch state), and when an auto-chosen voice fails before sound
-(including replays and `NO_SOUND_MS` loading timeouts) drops it from the
-session cast and replays the SAME item in the last good voice and then Heart
-(may repeat that fallback voice to keep playback running; fails cleanly if both
-fail). It measures cumulative `switchMs` at real first sound onset (using the
+in-flight prefetch state), and when an auto-chosen voice fails before sound (including replays and
+`NO_SOUND_MS` loading timeouts) replays the SAME item in the last good voice
+and then Heart (may repeat that fallback voice to keep playback running; fails
+cleanly if both fail). Heart is never removed from the session cast, failed
+non-Heart voices are only marked unavailable once a fallback voice proves the
+item speakable (so an unspeakable item bans no voice), and a failure while
+paused parks the fallback until explicit resume. It measures cumulative `switchMs` at real first sound onset (using the
 player's first-sound clock when available, excluding paused time before sound,
 and retaining wait across fallback attempts), records zero-PII voice telemetry (explicitly pinned segments excluded from
 `consecutiveRepeats`), and prefetches the next held speech item's rotated voice

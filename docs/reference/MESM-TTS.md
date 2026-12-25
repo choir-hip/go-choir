@@ -273,9 +273,12 @@ driven per segment by `deck-web.ts`). `DJ_ROTATION_CAST` starts on Heart and
 alternates US/UK timbres; adjacent segments do not repeat a voice during normal
 rotation, a session map keeps an item id's assigned voice across replays, and
 when an auto-chosen voice (including a replayed item or a `NO_SOUND_MS` loading
-timeout) fails before sound it is dropped for the session and the same item
-cascades to the last good voice and then Heart (which may repeat a voice so
-playback continues; if both fail, the item fails cleanly). Explicit
+timeout) fails before sound, the same item cascades to the last good voice and
+then Heart (which may repeat a voice so playback continues; if both fail, the
+item fails cleanly). Heart is never removed from the session cast, a failed
+non-Heart voice is only marked unavailable once a fallback voice proves the
+item speakable (so an unspeakable item never bans voices), and a failure while
+paused parks the fallback until explicit resume. Explicit
 accessibility pins always take precedence over `saveData`/`2g`. Device tiers
 for `'auto'` are explicit: `saveData` or `2g`/`slow-2g` keeps Heart with no
 multi-voice downloads or prefetch; other `slow()`/low-memory hosts use the
