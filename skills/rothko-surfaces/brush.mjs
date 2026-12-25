@@ -46,7 +46,7 @@ export function paint(seed = 11) {
   const thick = even(plane((u, v) => { const w = clamp(v + sway(u, v) * 0.12); return broad(u, w) + 0.55 * pulled(u, w) + 0.16 * dry(u, v); }), 2.4);
   const breath = even(plane((u, v) => worn(v, u) + 0.6 * pulled(v, u)), 2.4);
   const inside = (u, v) => Math.min(u, v, 1 - u, 1 - v);
-  const pigment = plane((u, v) => 0.9 * (1 - smooth(clamp((inside(u, v) + 0.035 * worn(u, v) + 0.012 * frayed(u, v)) / 0.11)))).map((v, i) => clamp(v + 0.3 * clamp(breath[i] * 0.5 + 0.35)));
+  const pigment = plane((u, v) => 0.9 * (1 - smooth(clamp((inside(u, v) + 0.035 * worn(u, v) + 0.012 * frayed(u, v)) / 0.075)))).map((v, i) => clamp(v + 0.3 * clamp(breath[i] * 0.5 + 0.35)));
   const hung = (u, v, top, foot) => smooth(clamp((Math.min(u - 0.045, 0.955 - u, v - top, foot - v) + 0.03 * worn(u, v) + 0.012 * frayed(u, v) + 0.006 * dry(u, v)) / 0.075 + 0.35));
   const block = plane((u, v) => Math.max(hung(u, v, 0.04, 0.6), 0.72 * hung(u, v, 0.655, 0.965))).map((v, i) => clamp(v * (0.86 + 0.14 * thick[i])));
   return { pigment, light: thick.map((v) => clamp(v)), dark: thick.map((v) => clamp(-v)), block };

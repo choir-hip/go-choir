@@ -197,5 +197,5 @@ component Launcher
       // the App Dock: outside the scroller, so the open pages stay in reach right above the prompt bar; a search takes its place while one is typed
       if lnc.hasQuery == false
         // the list is cut off here: a band of the sheet's own paint lies over the cut, and the dock's buttons over the band
-        FieldSeam(body=th.paper)
+        FieldSeam(body=th.paper, inset=18)
         OpenPagesDock()

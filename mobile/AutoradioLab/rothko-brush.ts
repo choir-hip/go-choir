@@ -13,6 +13,8 @@
 //  B6 a machine with little room, or a person who asked for less transparency, still gets the washes.
 //  B7 after a change of theme a field keeps the old theme's washes.
 //  B9 the page's ground is flat; or its blocks come so near the tone of a card that cards sink into them; or an ink on the ground loses its gate.
+//  B10 the seam over the App Dock (C17) reaches the thin margin of the sheet's veil, or ends in a straight cut, or its edges are straight lines.
+//  B11 a small field lays thirteen coats closer together than the brush is ragged, in the app or on the landing page.
 import { contrastRatio, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, relativeLuminance, rgb01ToHex, srgbToLinearRgb, type Rgb01 } from './rothko-field.ts';
 import { rgb } from './themes.ts';
 
@@ -20,7 +22,7 @@ import { rgb } from './themes.ts';
 export const BRUSH_LEAST = 40;
 /** How far the paint goes from the body in OKLCH lightness where it lies thickest or thinnest, and how much of the pigment shows at most. */
 export const BRUSH_DEPTH = 0.024;
-export const BRUSH_PIGMENT = 0.2;
+export const BRUSH_PIGMENT = 0.15;
 
 /** One wash: which picture (0 the pigment beneath, 1 lighter paint, 2 darker paint) and where it lies. */
 export type BrushTile = { id: number; x: number; y: number; w: number; h: number };
@@ -78,7 +80,9 @@ export function brushTones(body: string, under: string, inks: readonly string[])
   // A step of 0.024 from black rounds to black: paint near black is lifted further, or it is dead flat (the Chapel's canvases are not).
   const lift = b.l < 0.06 ? 0.075 : BRUSH_DEPTH;
   const up = stroke(lift * most(11, (s) => clears(flat, [stroke(lift * s)])));
-  const down = stroke(-BRUSH_DEPTH * most(11, (s) => clears(flat, [stroke(-BRUSH_DEPTH * s)])));
+  // Paint near white has no room above it: it goes a little further down instead.
+  const sink = b.l > 0.9 ? 0.03 : BRUSH_DEPTH;
+  const down = stroke(-sink * most(11, (s) => clears(flat, [stroke(-sink * s)])));
   const pigment = ground(BRUSH_PIGMENT * most(11, (s) => clears(ground(BRUSH_PIGMENT * s), [up, down])));
   return { light: rgb01ToHex(up), dark: rgb01ToHex(down), pigment: rgb01ToHex(pigment) };
 }

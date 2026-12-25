@@ -6,7 +6,7 @@ import { contrastRatio, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklc
 export const BRUSH_LEAST = 40;
 /** How far the paint goes from the body in OKLCH lightness where it lies thickest or thinnest, and how much of the pigment shows at most. */
 export const BRUSH_DEPTH = 0.024;
-export const BRUSH_PIGMENT = 0.2;
+export const BRUSH_PIGMENT = 0.15;
 
 /** How much larger than the field the light and dark washes are laid, so that each content shows another part of them. */
 export const BRUSH_LARGER = 1.5;
@@ -58,7 +58,8 @@ export function brushTones(body, under, inks) {
   // A step of 0.024 from black rounds to black: paint near black is lifted further, or it is dead flat (the Chapel's canvases are not).
   const lift = b.l < 0.06 ? 0.075 : BRUSH_DEPTH;
   const up = stroke(lift * most(11, (s) => clears(flat, [stroke(lift * s)])));
-  const down = stroke(-BRUSH_DEPTH * most(11, (s) => clears(flat, [stroke(-BRUSH_DEPTH * s)])));
+  const sink = b.l > 0.9 ? 0.03 : BRUSH_DEPTH;
+  const down = stroke(-sink * most(11, (s) => clears(flat, [stroke(-sink * s)])));
   const pigment = ground(BRUSH_PIGMENT * most(11, (s) => clears(ground(BRUSH_PIGMENT * s), [up, down])));
   return { light: rgb01ToHex(up), dark: rgb01ToHex(down), pigment: rgb01ToHex(pigment) };
 }

@@ -330,7 +330,7 @@ describe('K18 G1: the mark opens the menu layer and Simplex only follows live st
     expect(launcher).not.toContain('SectionHeader(label="Open pages, recent first")');
     expect(launcher).not.toContain('StackRow');
     // a seam of paint, not a sharp line, where the list is cut off above the dock (owner, 2026-12-24; C17)
-    expect(launcher).toMatch(/if lnc\.hasQuery == false\n\s+\/\/[^\n]*\n\s+FieldSeam\(body=th\.paper\)\n\s+OpenPagesDock\(\)\s*$/);
+    expect(launcher).toMatch(/if lnc\.hasQuery == false\n\s+\/\/[^\n]*\n\s+FieldSeam\(body=th\.paper, inset=18\)\n\s+OpenPagesDock\(\)\s*$/);
     expect(mark).toContain('layer == "menu" ? "trayOpen"');
     expect(mark).toContain('derive mkHot = (launchLoading == false or layer == "menu")');
     expect(app).toContain('aria-label="Close the menu"');

@@ -30,6 +30,9 @@ import {
   rothkoMask,
 } from './geometry.js';
 
+/** A field with a shorter side than this takes the coats of tier 1 (SMALL in the app's rothko-field.ts). */
+const SMALL = 60;
+
 /** Theme id -> gamut preset. Only these themes carry Rothko fields. */
 export const ROTHKO_FIELD_THEMES = Object.freeze({
   rothko: 'rothko-triad-cinnabar',
@@ -202,7 +205,7 @@ export function createFieldPlanner({ maxEntries = 192 } = {}) {
     return cache.getOrCompute(key, () => {
       const digest = sha256Hex(String(content));
       if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };
-      const ground = rothkoGround(String(content), bucket.width, bucket.height, { tier });
+      const ground = rothkoGround(String(content), bucket.width, bucket.height, { tier: Math.min(bucket.width, bucket.height) < SMALL ? 1 : tier });
       const strokes = (body, under, over) => (brushed ? fieldStrokes(ground, body, under, over.map(rgb01ToHex)) : '');
       if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS), strokes: act ? strokes(rgb01ToHex(act[0]), rgb01ToHex(act[1]), act.slice(2)) : '' };
       const fit = fitGamutToInks(digest, preset, inks);

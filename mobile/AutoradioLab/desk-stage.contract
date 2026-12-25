@@ -99,7 +99,7 @@ component DeskWindowChrome
             row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
               PaintDab(kind="close", on=focused)
         else
-          row width=22 height=40 align-items="center" justify-content="center" opacity=0.35 aria-hidden=true
+          row width=22 height=40 align-items="center" justify-content="center" aria-hidden=true
             PaintDab(kind="close", on=false)
         button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Minimize ${title}`
           row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
