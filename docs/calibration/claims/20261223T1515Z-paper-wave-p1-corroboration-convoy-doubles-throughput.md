@@ -6,7 +6,10 @@ kind: runtime
 p: 0.4
 settle_by: 2026-12-25T15:00Z
 evidence_source: the "paper funnel:" lines in the live Paper VM console log on Node B, first boot that runs the commit adding docs/problems/paper-corroboration-worker-convoy-2026-12-23.md
-status: open
+status: settled
+settled: 2026-12-25T02:00Z
+outcome: lapsed
+evidence: "not measured in time: the console of the first boot that ran the commit (2026-12-23) has rotated off Node B; the oldest boot kept is 2026-12-24T15:35:47Z"
 ---
 Wave P1 at least doubles corroboration throughput. Baseline: 27 finished
 corroborations in 2.25 h (12 an hour) on `8771f3882`. Test: on the first boot

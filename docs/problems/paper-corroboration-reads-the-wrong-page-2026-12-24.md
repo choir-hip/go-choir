@@ -181,3 +181,8 @@ the limit, `after cell` time in a turn (2.0 s now) grows first.
 Each event flush also asked corpusd for its ready list with the ten nearest
 neighbours of up to 100 captures (4 to 14 s, 17 calls in 35 minutes) and used
 only the captures. The flush now asks for the captures alone.
+
+The first boot's last reading (01:46:34Z, 122 minutes): 222 stories opened from
+956 searches, 152 new stories published, 75 an hour. Openings fell to about ten
+an hour once the burst of the 45 new feeds was read, so supply is the limit again
+when the queue of opened stories is written.
