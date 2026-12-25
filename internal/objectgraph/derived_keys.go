@@ -445,6 +445,36 @@ func (d *DerivedKeys) Drop(ctx context.Context, x DerivedKeyExecer, canonicalID 
 	}
 }
 
+const derivedKeyDropBatch = 400
+
+// DropBatch removes the derived keys of many objects in bounded chunks inside
+// the caller's transaction. Failure handling matches Drop: invalidate every
+// family and drop every mark.
+func (d *DerivedKeys) DropBatch(ctx context.Context, x DerivedKeyExecer, canonicalIDs []string) {
+	if d == nil || !d.tableReady.Load() || len(canonicalIDs) == 0 {
+		return
+	}
+	for start := 0; start < len(canonicalIDs); start += derivedKeyDropBatch {
+		chunk := canonicalIDs[start:min(start+derivedKeyDropBatch, len(canonicalIDs))]
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		if _, err := x.ExecContext(ctx, `DELETE FROM `+DerivedKeysTable+` WHERE canonical_id IN (`+marks+`)`, args...); err != nil {
+			d.InvalidateAll(fmt.Sprintf("drop batch (%d ids): %v", len(chunk), err))
+			for _, fam := range derivedFamilies {
+				d.dropMark(ctx, x, fam.Name)
+			}
+			return
+		}
+	}
+	// One of the dropped rows may have been a family's malformed one.
+	for _, fam := range derivedFamilies {
+		d.noteWrite(fam.Name)
+	}
+}
+
 // ensureDerivedKeysTable creates the side table, empty, if it is absent. It
 // is cheap on any store: nothing scales with og_objects. A failure leaves the
 // table unready, which keeps every read on the JSON path and every writer's

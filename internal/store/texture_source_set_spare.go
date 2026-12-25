@@ -20,6 +20,7 @@ type textureRetireSpareReason string
 const (
 	textureRetireSpareKeysNotValidated  textureRetireSpareReason = "keys_not_validated"
 	textureRetireSpareNullDocKey        textureRetireSpareReason = "null_doc_key"
+	textureRetireSpareDocTooLarge       textureRetireSpareReason = "doc_too_large"
 	textureRetireSpareRevisionUnusable  textureRetireSpareReason = "revision_unusable"
 	textureRetireSpareRevisionMetadata  textureRetireSpareReason = "revision_metadata"
 	textureRetireSpareMarker            textureRetireSpareReason = "marker"

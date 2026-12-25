@@ -578,8 +578,16 @@ func withRetireKnobs(t *testing.T) {
 	t.Helper()
 	pause := telemetryRetireChunkPause
 	rest := telemetryRetireRest
+	maxDocRefs := textureSourceSetRetireMaxDocRefs
+	maxRefsPerPass := textureSourceSetRetireMaxRefsPerPass
+	maxRefsPerOp := textureSourceSetRetireMaxRefsPerOp
 	telemetryRetireChunkPause, telemetryRetireRest = time.Millisecond, 0
-	t.Cleanup(func() { telemetryRetireChunkPause, telemetryRetireRest = pause, rest })
+	t.Cleanup(func() {
+		telemetryRetireChunkPause, telemetryRetireRest = pause, rest
+		textureSourceSetRetireMaxDocRefs = maxDocRefs
+		textureSourceSetRetireMaxRefsPerPass = maxRefsPerPass
+		textureSourceSetRetireMaxRefsPerOp = maxRefsPerOp
+	})
 }
 
 // R5: the job applies the policy of section 11.6 and leaves tool.result, the

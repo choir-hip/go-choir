@@ -99,6 +99,18 @@ var (
 	// document does not shrink the pass scan window or barren-pass threshold.
 	// When <= 0, falls back to docsPerOp*maxOps.
 	textureSourceSetRetireDocumentsPerPass = 50
+	// textureSourceSetRetireMaxDocRefs bounds the surviving source_ref rows of
+	// a single document that the live planner will schedule; larger documents
+	// are skipped with spare reason doc_too_large until a revision-indexed
+	// path handles them. <= 0 disables the cap. Never gates apply/replay.
+	textureSourceSetRetireMaxDocRefs = 50000
+	// textureSourceSetRetireMaxRefsPerPass bounds the cumulative surviving
+	// source_ref rows across documents admitted to one planner pass. Always
+	// admits at least one non-oversized document so progress never stalls.
+	textureSourceSetRetireMaxRefsPerPass = 50000
+	// textureSourceSetRetireMaxRefsPerOp bounds the verified source_ref rows
+	// packed into one emitted op. Always packs at least one revision.
+	textureSourceSetRetireMaxRefsPerOp = 2500
 	// textureSourceSetRetireCandidatePage bounds the source_ref.doc_id key
 	// rows one candidate scan page reads via idx_og_key_index_lookup.
 	textureSourceSetRetireCandidatePage = 256
@@ -139,11 +151,13 @@ type textureSourceSetRetireState struct {
 	spared map[string]struct{}
 	order  []string
 	// cursor is the planner's position in the source_ref.doc_id key index:
-	// the next candidate scan resumes after (cursorDoc, cursorID), so spared
-	// revisions or documents are not re-scanned from the front every pass.
-	cursorSet bool
-	cursorDoc string
-	cursorID  string
+	// the next candidate scan resumes after (cursorDoc, cursorID), or after
+	// all rows of cursorDoc when cursorSkipDoc is true, so spared revisions or
+	// oversized documents are not re-scanned from the front every pass.
+	cursorSet     bool
+	cursorDoc     string
+	cursorID      string
+	cursorSkipDoc bool
 }
 
 func (st *textureSourceSetRetireState) snapshot() map[string]struct{} {
@@ -187,12 +201,13 @@ func (st *textureSourceSetRetireState) clear() {
 	st.cursorSet = false
 	st.cursorDoc = ""
 	st.cursorID = ""
+	st.cursorSkipDoc = false
 }
 
-func (st *textureSourceSetRetireState) cursor() (doc, id string, ok bool) {
+func (st *textureSourceSetRetireState) cursor() (doc, id string, skipDoc, ok bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.cursorDoc, st.cursorID, st.cursorSet
+	return st.cursorDoc, st.cursorID, st.cursorSkipDoc, st.cursorSet
 }
 
 func (st *textureSourceSetRetireState) setCursor(doc, id string) {
@@ -201,6 +216,16 @@ func (st *textureSourceSetRetireState) setCursor(doc, id string) {
 	st.cursorSet = true
 	st.cursorDoc = doc
 	st.cursorID = id
+	st.cursorSkipDoc = false
+}
+
+func (st *textureSourceSetRetireState) setCursorSkipDoc(doc string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.cursorSet = true
+	st.cursorDoc = doc
+	st.cursorID = ""
+	st.cursorSkipDoc = true
 }
 
 func (st *textureSourceSetRetireState) clearCursor() {
@@ -209,6 +234,7 @@ func (st *textureSourceSetRetireState) clearCursor() {
 	st.cursorSet = false
 	st.cursorDoc = ""
 	st.cursorID = ""
+	st.cursorSkipDoc = false
 }
 
 // replayDerivedKeyPageSize is larger than the live derivedKeyPageSize: nothing
@@ -462,18 +488,52 @@ func textureSourceSetRetireDocIndexable(docID string) bool {
 // reads use it so live apply and replay select the same rows.
 const textureSourceSetRetireMetadataDocExpr = `CASE WHEN json_valid(h.metadata) THEN CASE json_type(h.metadata, '$.doc_id') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(json_extract(h.metadata, '$.doc_id') AS TEXT) END END`
 
-// textureSourceSetRetireRefsByDocsSQL is the exact doc-scoped source_ref read
-// over the validated source_ref.doc_id key family: one idx_og_key_index_lookup
-// seek per document, then primary-key object and body reads. The plan-shape
-// test EXPLAINs exactly this text.
-func textureSourceSetRetireRefsByDocsSQL(docCount int) (string, []any) {
-	marks := make([]string, docCount)
-	args := make([]any, 0, docCount+1)
-	args = append(args, objectgraph.KeySourceRefDocID)
-	for i := 0; i < docCount; i++ {
-		marks[i] = "?"
-		args = append(args, "")
+// textureSourceSetRetireRevFilterSQL restricts source_ref reads to the target
+// revisions before joining og_bodies. Rows with invalid JSON metadata or a
+// missing/non-text texture_revision_id always pass so malformed rows still join
+// og_bodies and fail closed. Both indexed and legacy paths apply this exact
+// filter so live apply and replay select identical rows.
+func textureSourceSetRetireRevFilterSQL(revIDs []string) (string, []any) {
+	if len(revIDs) == 0 {
+		return "", nil
 	}
+	var conds []string
+	var args []any
+	for start := 0; start < len(revIDs); start += textureSourceSetRetireCandidateBatch {
+		chunk := revIDs[start:min(start+textureSourceSetRetireCandidateBatch, len(revIDs))]
+		marks := make([]string, len(chunk))
+		for i, r := range chunk {
+			marks[i] = "?"
+			args = append(args, r)
+		}
+		conds = append(conds, `trim(CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT)) IN (`+strings.Join(marks, ",")+`)`)
+	}
+	return ` AND (COALESCE(json_valid(h.metadata), 0) = 0 OR COALESCE(json_type(h.metadata, '$.texture_revision_id'), '') <> 'text' OR trim(CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT)) = '' OR ` + strings.Join(conds, " OR ") + `)`, args
+}
+
+// textureSourceSetRetireDocRefCountSQL counts surviving source_ref key-index
+// entries for one document up to limit via COVERING INDEX
+// idx_og_key_index_lookup.
+func textureSourceSetRetireDocRefCountSQL() (string, []any) {
+	return `SELECT COUNT(*) FROM (
+		SELECT 1 FROM og_key_index k INDEXED BY idx_og_key_index_lookup
+		WHERE k.key_name = ? AND k.key_value = ?
+		LIMIT ?
+	)`, []any{objectgraph.KeySourceRefDocID, "", 0}
+}
+
+// textureSourceSetRetireRefsByDocSQL is the single-document source_ref read
+// over the validated source_ref.doc_id covering index in k.canonical_id order
+// (no TEMP B-TREE FOR ORDER BY). Callers must have run both the NULL-key probe
+// and the derive_ok=0 probe first so omitting k.derive_ok = 1 stays exact and
+// lets idx_og_key_index_lookup cover the index scan. revIDs filters out
+// non-target revisions before joining og_bodies. The plan-shape test EXPLAINs
+// exactly this text.
+func textureSourceSetRetireRefsByDocSQL(docID string, revIDs []string) (string, []any) {
+	revFilter, revArgs := textureSourceSetRetireRevFilterSQL(revIDs)
+	args := make([]any, 0, 2+len(revArgs))
+	args = append(args, objectgraph.KeySourceRefDocID, docID)
+	args = append(args, revArgs...)
 	q := `SELECT h.canonical_id,
 		       CAST(h.metadata AS TEXT),
 		       CASE WHEN json_valid(h.metadata) THEN CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT) END,
@@ -482,10 +542,24 @@ func textureSourceSetRetireRefsByDocsSQL(docCount int) (string, []any) {
 		FROM og_key_index k INDEXED BY idx_og_key_index_lookup
 		CROSS JOIN og_objects h ON h.canonical_id = k.canonical_id
 		CROSS JOIN og_bodies b ON b.obj_id = h.obj_id
-		WHERE k.key_name = ? AND k.derive_ok = 1 AND k.key_value IN (` + strings.Join(marks, ",") + `)
-		  AND h.object_kind = 'choir.source_ref'
-		ORDER BY h.canonical_id`
+		WHERE k.key_name = ? AND k.key_value = ?
+		  AND h.object_kind = 'choir.source_ref'` + revFilter + `
+		ORDER BY k.canonical_id`
 	return q, args
+}
+
+// textureSourceSetRetireBadKeyProbeSQL is the strict O(1) derive_ok=0
+// existence probe over idx_og_key_index_bad. Paired with the NULL-key probe it
+// lets textureSourceSetRetireRefsByDocSQL omit k.derive_ok = 1 so
+// idx_og_key_index_lookup remains a covering index without changing fail-closed
+// behavior for non-NULL derive_ok=0 rows.
+func textureSourceSetRetireBadKeyProbeSQL() (string, []any) {
+	return `SELECT 1 FROM og_key_index k INDEXED BY idx_og_key_index_bad
+		CROSS JOIN og_objects h ON h.canonical_id = k.canonical_id
+		WHERE k.key_name = ? AND k.derive_ok = 0
+		  AND k.canonical_id NOT IN ('', 'og_key_index/cursor')
+		  AND h.object_kind = 'choir.source_ref'
+		LIMIT 1`, []any{objectgraph.KeySourceRefDocID}
 }
 
 // textureSourceSetRetireRefsUnindexedProbeSQL is the strict O(1) NULL-key
@@ -522,11 +596,11 @@ func textureSourceSetRetireLegacyNullDocProbeSQL() (string, []any) {
 }
 
 // textureSourceSetRetireLegacyRefsSQL is the fallback read for a store whose
-// source_ref.doc_id family is not validated: the same doc_id selection as the
-// indexed path, using the exact derived-key expression, streamed through
-// idx_og_objects_kind_id. It never runs when the family is validated, and the
-// caller has already failed closed on any NULL doc_id key.
-func textureSourceSetRetireLegacyRefsSQL(docKeys map[string]bool) (string, []any) {
+// source_ref.doc_id family is not validated: the same doc_id selection and
+// revision filter as the indexed path, using the exact derived-key expression,
+// streamed through idx_og_objects_kind_id. It never runs when the family is
+// validated, and the caller has already failed closed on any NULL doc_id key.
+func textureSourceSetRetireLegacyRefsSQL(docKeys map[string]bool, revIDs []string) (string, []any) {
 	names := make([]string, 0, len(docKeys))
 	for v := range docKeys {
 		names = append(names, v)
@@ -548,6 +622,8 @@ func textureSourceSetRetireLegacyRefsSQL(docKeys map[string]bool) (string, []any
 		}
 		conds = append(conds, textureSourceSetRetireMetadataDocExpr+" IN ("+strings.Join(marks, ",")+")")
 	}
+	revFilter, revArgs := textureSourceSetRetireRevFilterSQL(revIDs)
+	args = append(args, revArgs...)
 	return `SELECT h.canonical_id,
 		       CAST(h.metadata AS TEXT),
 		       CASE WHEN json_valid(h.metadata) THEN CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT) END,
@@ -555,7 +631,7 @@ func textureSourceSetRetireLegacyRefsSQL(docKeys map[string]bool) (string, []any
 		       b.body
 		FROM og_objects h INDEXED BY idx_og_objects_kind_id
 		JOIN og_bodies b ON b.obj_id = h.obj_id
-		WHERE h.object_kind = 'choir.source_ref' AND (` + strings.Join(conds, " OR ") + `)
+		WHERE h.object_kind = 'choir.source_ref' AND (` + strings.Join(conds, " OR ") + `)` + revFilter + `
 		ORDER BY h.canonical_id`, args
 }
 
@@ -575,11 +651,20 @@ func textureSourceSetRetireEntitiesByIDSQL(idCount int) string {
 
 // textureSourceSetRetireLoadRows loads every surviving source_ref row readable
 // for the target revisions' documents. With the source_ref.doc_id derived-key
-// family validated it first runs the O(1) indexed NULL-key probe; a NULL key
-// anywhere in the store fails closed and spares every target with zero ref
-// body reads. Otherwise it reads only those documents' key-index rows. Only on
-// an unvalidated store does it fall back to the kind scan, under the same
-// fail-closed NULL-key rule. It never reads source_entity rows here.
+// family validated it first runs the O(1) indexed NULL-key and derive_ok=0
+// probes; either match anywhere in the store fails closed and spares every
+// target with zero ref body reads. Otherwise it reads one document at a time
+// through the covering idx_og_key_index_lookup index in k.canonical_id order.
+// Rows whose h.metadata is valid JSON with a non-empty text
+// $.texture_revision_id outside the batch's target revisions skip joining
+// og_bodies on both indexed and legacy paths (live and replay agree
+// identically). Trust boundary: og_objects.metadata $.texture_revision_id is
+// written atomically with og_bodies from the same TextureSourceRefGraphRecord
+// by lifecycleSourceGraphBatch; malformed metadata, missing/NULL, non-text, or
+// empty/whitespace-only $.texture_revision_id rows still join og_bodies and
+// fail closed. Only on an unvalidated store does it fall back to the kind
+// scan, under the same fail-closed NULL-key rule. It never reads
+// source_entity rows here.
 func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier, targets []textureRetireTarget, useDerived bool) (textureRetireRows, error) {
 	out := textureRetireRows{
 		refs:    map[string][]textureRetireRefRow{},
@@ -711,6 +796,11 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		}
 		return found, nil
 	}
+	targetRevs := make([]string, 0, len(revKeys))
+	for rev := range revKeys {
+		targetRevs = append(targetRevs, rev)
+	}
+	sort.Strings(targetRevs)
 	if useDerived {
 		query, args := textureSourceSetRetireRefsUnindexedProbeSQL()
 		found, err := probe(query, args, "refs_unindexed")
@@ -720,17 +810,21 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		if found {
 			return spareAll(errTextureRetireNullDocKey), nil
 		}
+		badQuery, badArgs := textureSourceSetRetireBadKeyProbeSQL()
+		badFound, err := probe(badQuery, badArgs, "refs_bad_key")
+		if err != nil {
+			return out, err
+		}
+		if badFound {
+			return spareAll(errTextureRetireNullDocKey), nil
+		}
 		docs := make([]string, 0, len(docKeys))
 		for d := range docKeys {
 			docs = append(docs, d)
 		}
 		sort.Strings(docs)
-		for start := 0; start < len(docs); start += textureSourceSetRetireCandidateBatch {
-			chunk := docs[start:min(start+textureSourceSetRetireCandidateBatch, len(docs))]
-			query, args := textureSourceSetRetireRefsByDocsSQL(len(chunk))
-			for i, d := range chunk {
-				args[i+1] = d
-			}
+		for _, d := range docs {
+			query, args := textureSourceSetRetireRefsByDocSQL(d, targetRevs)
 			if err := runQuery(query, args, "refs"); err != nil {
 				return out, err
 			}
@@ -738,7 +832,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		return out, nil
 	}
 	// Unvalidated store only: same fail-closed NULL doc_id probe, then the
-	// exact doc_id selection through the kind scan.
+	// exact doc_id selection and revision filter through the kind scan.
 	probeQuery, probeArgs := textureSourceSetRetireLegacyNullDocProbeSQL()
 	found, err := probe(probeQuery, probeArgs, "refs_legacy_unindexed")
 	if err != nil {
@@ -747,7 +841,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 	if found {
 		return spareAll(errTextureRetireNullDocKey), nil
 	}
-	query, args := textureSourceSetRetireLegacyRefsSQL(docKeys)
+	query, args := textureSourceSetRetireLegacyRefsSQL(docKeys, targetRevs)
 	if query != "" {
 		if err := runQuery(query, args, "refs_legacy"); err != nil {
 			return out, err
@@ -1321,23 +1415,39 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		}
 	}
 
-	// Delete every verified surviving source_ref row, dropping its derived keys
-	// first in the same transaction. choir.source_entity rows are left
-	// untouched (Case B: entity sharing crosses documents, so proving one
-	// unreferenced would need a global scan; version 2 readers ignore rows).
+	// Delete every verified surviving source_ref row in bounded chunks,
+	// dropping derived keys first in the same transaction. choir.source_entity
+	// rows are left untouched (Case B: entity sharing crosses documents, so
+	// proving one unreferenced would need a global scan; version 2 readers
+	// ignore rows).
+	seenDelete := map[string]struct{}{}
+	var deleteIDs []string
 	for _, v := range verified {
-		sort.Strings(v.refIDs)
 		for _, id := range v.refIDs {
-			if derived != nil {
-				derived.Drop(ctx, tx, id)
+			if _, dup := seenDelete[id]; dup {
+				continue
 			}
-			res, err := tx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ?`, id)
-			if err != nil {
-				return 0, fmt.Errorf("texture source set retire: delete ref %s: %w", id, err)
-			}
-			n, _ := res.RowsAffected()
-			removed += n
+			seenDelete[id] = struct{}{}
+			deleteIDs = append(deleteIDs, id)
 		}
+	}
+	sort.Strings(deleteIDs)
+	for start := 0; start < len(deleteIDs); start += textureSourceSetRetireCandidateBatch {
+		chunk := deleteIDs[start:min(start+textureSourceSetRetireCandidateBatch, len(deleteIDs))]
+		if derived != nil {
+			derived.DropBatch(ctx, tx, chunk)
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id IN (`+marks+`)`, args...)
+		if err != nil {
+			return 0, fmt.Errorf("texture source set retire: delete refs batch (%d rows): %w", len(chunk), err)
+		}
+		n, _ := res.RowsAffected()
+		removed += n
 	}
 	if removed > 0 {
 		log.Printf("store: texture source set retire: removed %d ref rows (%d revisions, reason=%q)", removed, len(verified), p.Reason)
@@ -1373,7 +1483,7 @@ type textureSourceSetRetireCandidate struct {
 // the validated source_ref.doc_id key family: keyset order (key_value,
 // canonical_id) through idx_og_key_index_lookup, then a primary-key header
 // read of each source_ref row. The plan-shape test EXPLAINs exactly this text.
-func textureSourceSetRetireCandidateSQL(afterDoc, afterID string, hasCursor bool, limit int) (string, []any) {
+func textureSourceSetRetireCandidateSQL(afterDoc, afterID string, hasCursor, skipDoc bool, limit int) (string, []any) {
 	q := `SELECT k.key_value, h.canonical_id, h.owner_id, h.computer_id,
 		       CASE WHEN json_valid(h.metadata) THEN CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT) END
 		FROM og_key_index k INDEXED BY idx_og_key_index_lookup
@@ -1381,7 +1491,10 @@ func textureSourceSetRetireCandidateSQL(afterDoc, afterID string, hasCursor bool
 		WHERE k.key_name = ? AND k.derive_ok = 1 AND k.key_value IS NOT NULL
 		  AND h.object_kind = 'choir.source_ref'`
 	args := []any{objectgraph.KeySourceRefDocID}
-	if hasCursor {
+	if hasCursor && skipDoc {
+		q += ` AND k.key_value > ?`
+		args = append(args, afterDoc)
+	} else if hasCursor {
 		q += ` AND (k.key_value, k.canonical_id) > (?, ?)`
 		args = append(args, afterDoc, afterID)
 	}
@@ -1396,22 +1509,30 @@ func (s *Store) textureSourceSetRetireDerivedKeysValidated() bool {
 }
 
 // textureSourceSetRetireFindCandidatesDerived walks the source_ref.doc_id key
-// index with a persisted (key_value, canonical_id) cursor, grouping by
-// document and collecting up to limit distinct non-spared revision targets
-// from at most maxDocs distinct documents. It never starts from the front
-// again until the cursor reaches the end of the index, which atEnd reports.
-func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, atEnd bool, err error) {
+// index with a persisted (key_value, canonical_id) cursor (or skip-doc cursor
+// after an oversized document), grouping by document and collecting up to limit
+// distinct non-spared revision targets from at most maxDocs distinct documents.
+// Documents exceeding textureSourceSetRetireMaxDocRefs are skipped and counted
+// in oversizedDocs; documents pushing a non-empty pass over
+// textureSourceSetRetireMaxRefsPerPass stop the pass cleanly for the next one.
+// It never starts from the front again until the cursor reaches the end of the
+// index, which atEnd reports.
+func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, oversizedDocs int, atEnd bool, err error) {
 	if limit <= 0 {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	db := s.retireReader()
 	seen := map[string]bool{}
 	docsTouched := map[string]bool{}
+	docChecked := map[string]bool{}
+	passRefs := 0
 	var out []textureSourceSetRetireCandidate
-	cursorDoc, cursorID, cursorOK := s.textureSourceSetRetire.cursor()
+	cursorDoc, cursorID, cursorSkipDoc, cursorOK := s.textureSourceSetRetire.cursor()
+	prevDoc, prevID, prevSkip, prevOK := cursorDoc, cursorID, cursorSkipDoc, cursorOK
+	countQuery, countBaseArgs := textureSourceSetRetireDocRefCountSQL()
 	for len(out) < limit && (maxDocs <= 0 || len(docsTouched) < maxDocs) {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, oversizedDocs, false, err
 		}
 		want := limit - len(out)
 		if want < 32 {
@@ -1420,10 +1541,10 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 		if want > textureSourceSetRetireCandidatePage {
 			want = textureSourceSetRetireCandidatePage
 		}
-		query, args := textureSourceSetRetireCandidateSQL(cursorDoc, cursorID, cursorOK, want)
+		query, args := textureSourceSetRetireCandidateSQL(cursorDoc, cursorID, cursorOK, cursorSkipDoc, want)
 		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, false, fmt.Errorf("texture source set retire: scan candidates: %w", err)
+			return nil, oversizedDocs, false, fmt.Errorf("texture source set retire: scan candidates: %w", err)
 		}
 		type rawCandidate struct {
 			keyDoc, id, owner, computer, revID sql.NullString
@@ -1433,16 +1554,16 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 			var r rawCandidate
 			if err := rows.Scan(&r.keyDoc, &r.id, &r.owner, &r.computer, &r.revID); err != nil {
 				rows.Close()
-				return nil, false, err
+				return nil, oversizedDocs, false, err
 			}
 			page = append(page, r)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, false, err
+			return nil, oversizedDocs, false, err
 		}
 		if err := rows.Close(); err != nil {
-			return nil, false, err
+			return nil, oversizedDocs, false, err
 		}
 		if textureRetireScanHook != nil {
 			textureRetireScanHook("candidates", len(page))
@@ -1453,16 +1574,53 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 			break
 		}
 		stop := false
+		jumped := false
 		lastDoc, lastID := "", ""
 		for _, r := range page {
 			if !r.id.Valid {
 				continue
 			}
-			lastID = r.id.String
 			if r.keyDoc.Valid {
-				lastDoc = r.keyDoc.String
-				docsTouched[lastDoc] = true
+				doc := r.keyDoc.String
+				if !docChecked[doc] {
+					docChecked[doc] = true
+					if textureSourceSetRetireMaxDocRefs > 0 || textureSourceSetRetireMaxRefsPerPass > 0 {
+						countLimit := max(textureSourceSetRetireMaxDocRefs, textureSourceSetRetireMaxRefsPerPass) + 1
+						var count int
+						if err := db.QueryRowContext(ctx, countQuery, countBaseArgs[0], doc, countLimit).Scan(&count); err != nil {
+							return nil, oversizedDocs, false, fmt.Errorf("texture source set retire: count doc refs: %w", err)
+						}
+						if textureSourceSetRetireMaxDocRefs > 0 && count > textureSourceSetRetireMaxDocRefs {
+							docsTouched[doc] = true
+							oversizedDocs++
+							s.textureSourceSetRetire.setCursorSkipDoc(doc)
+							cursorDoc, cursorID, cursorSkipDoc, cursorOK = doc, "", true, true
+							prevDoc, prevID, prevSkip, prevOK = doc, "", true, true
+							jumped = true
+							if maxDocs > 0 && len(docsTouched) >= maxDocs {
+								stop = true
+							}
+							break
+						}
+						if textureSourceSetRetireMaxRefsPerPass > 0 && len(out) > 0 && passRefs+count > textureSourceSetRetireMaxRefsPerPass {
+							if prevOK {
+								if prevSkip {
+									s.textureSourceSetRetire.setCursorSkipDoc(prevDoc)
+								} else {
+									s.textureSourceSetRetire.setCursor(prevDoc, prevID)
+								}
+							} else {
+								s.textureSourceSetRetire.clearCursor()
+							}
+							return out, oversizedDocs, false, nil
+						}
+						passRefs += count
+					}
+				}
+				lastDoc = doc
+				docsTouched[doc] = true
 			}
+			lastID = r.id.String
 			if r.owner.Valid && r.computer.Valid && r.revID.Valid {
 				ownerID := strings.TrimSpace(r.owner.String)
 				computerID := strings.TrimSpace(r.computer.String)
@@ -1482,10 +1640,17 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 					}
 				}
 			}
+			prevDoc, prevID, prevSkip, prevOK = lastDoc, lastID, false, true
 			if len(out) >= limit || (maxDocs > 0 && len(docsTouched) >= maxDocs) {
 				stop = true
 				break
 			}
+		}
+		if jumped {
+			if stop {
+				break
+			}
+			continue
 		}
 		exhausted := len(page) < want
 		if stop {
@@ -1498,24 +1663,25 @@ func (s *Store) textureSourceSetRetireFindCandidatesDerived(ctx context.Context,
 			break
 		}
 		s.textureSourceSetRetire.setCursor(lastDoc, lastID)
-		cursorDoc, cursorID, cursorOK = lastDoc, lastID, true
+		cursorDoc, cursorID, cursorSkipDoc, cursorOK = lastDoc, lastID, false, true
 	}
-	return out, atEnd, nil
+	return out, oversizedDocs, atEnd, nil
 }
 
 // textureSourceSetRetireFindCandidates walks the validated source_ref.doc_id
 // key index. The live planner never runs the legacy kind scan: an unvalidated
 // family leaves retirement idle until validation finishes.
-func (s *Store) textureSourceSetRetireFindCandidates(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, atEnd bool, err error) {
+func (s *Store) textureSourceSetRetireFindCandidates(ctx context.Context, limit, maxDocs int, spared map[string]struct{}) (found []textureSourceSetRetireCandidate, oversizedDocs int, atEnd bool, err error) {
 	if !s.textureSourceSetRetireDerivedKeysValidated() {
-		return nil, false, nil
+		return nil, 0, false, nil
 	}
 	return s.textureSourceSetRetireFindCandidatesDerived(ctx, limit, maxDocs, spared)
 }
 
 type textureSourceSetRetirePlanned struct {
-	entry  computerevent.TextureSourceSetRetireEntry
-	docKey string
+	entry    computerevent.TextureSourceSetRetireEntry
+	docKey   string
+	refCount int
 }
 
 // textureSourceSetRetirePlan verifies candidate targets on the read pool and
@@ -1623,7 +1789,8 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 				entry: computerevent.TextureSourceSetRetireEntry{
 					RevisionCanonicalID: target.CanonicalID, RunID: prep.runID,
 				},
-				docKey: target.Scope.key() + "\x00" + target.DocID,
+				docKey:   target.Scope.key() + "\x00" + target.DocID,
+				refCount: len(prep.refIDs),
 			})
 		}
 		spared = append(spared, entitySpared...)
@@ -1706,9 +1873,12 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 		docsPerPass = docsPerOp
 	}
 	spared := s.textureSourceSetRetire.snapshot()
-	candidates, atEnd, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerPass, spared)
+	candidates, oversizedDocs, atEnd, err := s.textureSourceSetRetireFindCandidates(ctx, perOp*maxOps, docsPerPass, spared)
 	if err != nil {
 		return pass, err
+	}
+	if oversizedDocs > 0 {
+		pass.spared[textureRetireSpareDocTooLarge] += oversizedDocs
 	}
 	planned, newlySpared, err := s.textureSourceSetRetirePlan(ctx, candidates)
 	if err != nil {
@@ -1735,37 +1905,42 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 	}()
 	// Group verified entries by document BEFORE packing ops, so interleaved
 	// canonical ids do not cut each op down to a handful of revisions; pack
-	// up to perOp revisions from at most docsPerOp documents, then sort each
-	// op's revisions into the strictly ascending order Validate requires.
-	byDoc := map[string][]computerevent.TextureSourceSetRetireEntry{}
+	// up to perOp revisions (and textureSourceSetRetireMaxRefsPerOp refs,
+	// always at least one revision) from at most docsPerOp documents, then
+	// sort each op's revisions into the strictly ascending order Validate
+	// requires.
+	byDoc := map[string][]textureSourceSetRetirePlanned{}
 	var docOrder []string
 	for _, p := range planned {
 		if _, ok := byDoc[p.docKey]; !ok {
 			docOrder = append(docOrder, p.docKey)
 		}
-		byDoc[p.docKey] = append(byDoc[p.docKey], p.entry)
+		byDoc[p.docKey] = append(byDoc[p.docKey], p)
 	}
 	sort.Strings(docOrder)
 	for _, dk := range docOrder {
 		entries := byDoc[dk]
 		sort.Slice(entries, func(i, j int) bool {
-			return entries[i].RevisionCanonicalID < entries[j].RevisionCanonicalID
+			return entries[i].entry.RevisionCanonicalID < entries[j].entry.RevisionCanonicalID
 		})
 		byDoc[dk] = entries
 	}
 	docIdx := 0
+	maxRefsOp := textureSourceSetRetireMaxRefsPerOp
 	// Every verified revision is appended here, because the scan has already
 	// moved past it. Candidate discovery bounds distinct raw document IDs at
 	// docsPerPass and total revisions at perOp*maxOps, while packing groups by
 	// scoped (owner, computer, doc_id) key (so multi-scope stores can emit more
 	// than docsPerPass single-doc ops, bounded above by perOp*maxOps). Each op
-	// holds at most docsPerOp documents and perOp revisions and is its own
-	// transaction with a rest after it.
+	// holds at most docsPerOp documents, perOp revisions and maxRefsOp refs
+	// (always at least one revision) and is its own transaction with a rest
+	// after it.
 	for docIdx < len(docOrder) {
 		if err := ctx.Err(); err != nil {
 			return pass, err
 		}
 		chunk := make([]computerevent.TextureSourceSetRetireEntry, 0, perOp)
+		chunkRefs := 0
 		docsInOp := 0
 		for docIdx < len(docOrder) && len(chunk) < perOp && docsInOp < docsPerOp {
 			dk := docOrder[docIdx]
@@ -1774,12 +1949,22 @@ func (s *Store) retireTextureSourceSetsPass(ctx context.Context) (pass textureSo
 				docIdx++
 				continue
 			}
-			take := min(perOp-len(chunk), len(entries))
-			chunk = append(chunk, entries[:take]...)
-			if take == len(entries) {
+			taken := 0
+			for taken < len(entries) && len(chunk) < perOp {
+				if maxRefsOp > 0 && len(chunk) > 0 && chunkRefs+entries[taken].refCount > maxRefsOp {
+					break
+				}
+				chunk = append(chunk, entries[taken].entry)
+				chunkRefs += entries[taken].refCount
+				taken++
+			}
+			if taken == 0 {
+				break
+			}
+			if taken == len(entries) {
 				docIdx++
 			} else {
-				byDoc[dk] = entries[take:]
+				byDoc[dk] = entries[taken:]
 			}
 			docsInOp++
 		}

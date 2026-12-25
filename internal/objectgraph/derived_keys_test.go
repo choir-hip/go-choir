@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"reflect"
@@ -1358,4 +1359,73 @@ func TestReadSeesAWithdrawalCommittedAfterItsAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDerivedKeysDropBatch(t *testing.T) {
+	ctx := context.Background()
+	db, store := openDerivedStore(t)
+	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
+
+	// No-ops on nil receiver / empty slice must not panic or touch counters.
+	var nilKeys *DerivedKeys
+	nilKeys.DropBatch(ctx, db, []string{"x"})
+	store.derived.DropBatch(ctx, db, nil)
+
+	const dropCount = 450
+	ids := make([]string, dropCount)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < dropCount; i++ {
+		id := fmt.Sprintf("ref-drop-%04d", i)
+		ids[i] = id
+		if _, err := tx.ExecContext(ctx, `INSERT INTO `+DerivedKeysTable+` (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES (?, ?, 'doc-x', 'o1', ?, 'h', 1)`, id, KeySourceRefDocID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+DerivedKeysTable+` (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES ('ref-keep', ?, 'doc-keep', 'o1', ?, 'h', 1)`, KeySourceRefDocID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	writesBefore := store.derived.writes[KeySourceRefDocID].Load()
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.derived.DropBatch(ctx, tx, ids)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.derived.writes[KeySourceRefDocID].Load(); got != writesBefore+1 {
+		t.Fatalf("writes = %d, want %d (one noteWrite per family)", got, writesBefore+1)
+	}
+	rows := readSideRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("remaining key rows = %d, want 1 (ref-keep)", len(rows))
+	}
+	if _, ok := rows["ref-keep|"+KeySourceRefDocID]; !ok {
+		t.Fatalf("ref-keep key row was deleted: %+v", rows)
+	}
+
+	// Failure path withdraws every family.
+	for _, fam := range derivedFamilies {
+		store.derived.setValidated(fam.Name, true)
+	}
+	badExec := errExecer{err: errors.New("boom")}
+	store.derived.DropBatch(ctx, badExec, []string{"ref-keep"})
+	for _, fam := range derivedFamilies {
+		if store.derived.Validated(fam.Name) {
+			t.Fatalf("family %s remained validated after DropBatch error", fam.Name)
+		}
+	}
+}
+
+type errExecer struct{ err error }
+
+func (e errExecer) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	return nil, e.err
 }
