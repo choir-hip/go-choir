@@ -16,7 +16,7 @@
 //  W14 the account card offers no sign-in when signed out in a browser, or offers one on another origin; a phone's words ("this phone") in a browser.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { resetAttempt, signInCancel, signInCancelDeletion, signInRun, signInView, reviewerRun, type SignInEnv } from './app-signin.ts';
-import { authedJSON, bindNative, bindStore, keyState, probeWebSession, resetSeam, webSignInCleaning, webSignInOutstanding, ORIGIN } from './api.ts';
+import { authedJSON, bindNative, bindStore, cleanUnwantedWebSignIn, keyState, probeWebSession, resetSeam, webSignInCleaning, webSignInOutstanding, ORIGIN } from './api.ts';
 import { webSignInEnv } from './web-signin.ts';
 import { accountState } from './account-state.ts';
 import { accountSettled, resetSettled, settleAccount, STAMP_FILE } from './account.ts';
@@ -235,35 +235,165 @@ describe('cancel and two attempts', () => {
     expect((await login()).phase).toBe('done');
     expect(logouts).toBe(0);
   });
-  test('W8 the superseded answer is let go and never resumes: the next account read ends its session', async () => {
+  test('W8 the superseded answer is let go and never resumes: resource reads stay transient and the cleanup mutation ends its session', async () => {
     finish = () => { set('user-a', 'a@b.example'); return new Promise<Response>(() => {}); };
     void login();
     while (!sent('/auth/login/finish').length) await tick();
     signInCancel(env());
-    expect(await keyState()).toMatchObject({ state: 'absent' });
+    // Resource-side probes never log out (Exact can abort them on re-ask).
+    expect(await probeWebSession()).toEqual({ authenticated: false, transient: true });
+    expect(await keyState()).toMatchObject({ state: 'unreadable' });
+    expect((await accountState('', '', 'none', 'web')).state).toBe('unknown');
+    expect(logouts).toBe(0);
+    expect(jar?.id).toBe('user-a');
+    // The dedicated cleanup mutation reads the session and ends it.
+    expect(await cleanUnwantedWebSignIn()).toBe(false);
     expect(jar).toBeNull(); expect(logouts).toBe(1);
+    expect(await keyState()).toMatchObject({ state: 'absent' });
   });
-  test('W8b late cookie after cancel and dropped continuation is cleaned up by subsequent probeWebSession retry', async () => {
+  test('W8b late cookie after cancel and dropped continuation is cleaned up by the dedicated signInClean mutation', async () => {
     finish = () => new Promise<Response>(() => {});
     void login('a@b.example');
     while (!sent('/auth/login/finish').length) await tick();
     signInCancel(env());
     expect(webSignInCleaning()).toBe(true);
-    // Cancel tick ran before cookie landed.
-    expect((await probeWebSession()).authenticated).toBe(false);
+    // Resource-side probe stays transient and never touches logout.
+    expect(await probeWebSession()).toEqual({ authenticated: false, transient: true });
+    expect(logouts).toBe(0);
+    // Cleanup tick before cookie landed keeps the watch while the finish is still out.
+    expect(await cleanUnwantedWebSignIn()).toBe(true);
     expect(logouts).toBe(0);
     expect(webSignInCleaning()).toBe(true);
     // Cookie lands later while the superseded continuation never resumes.
     jar = { id: 'user-a', email: 'a@b.example' };
-    expect((await probeWebSession()).authenticated).toBe(false);
+    expect(await probeWebSession()).toEqual({ authenticated: false, transient: true });
+    expect(logouts).toBe(0);
+    expect(await cleanUnwantedWebSignIn()).toBe(false);
     expect(jar).toBeNull();
     expect(logouts).toBe(1);
     expect(webSignInCleaning()).toBe(false);
     const acct = await Bun.file(new URL('./account.contract', import.meta.url)).text();
     const types = await Bun.file(new URL('./account-types.contract', import.meta.url)).text();
     expect(types).toContain('cleaning: bool');
-    expect(acct).toContain('task webSignInClean when siv.cleaning');
-    expect(acct).toContain('lockTick = lockTick + 1');
+    expect(acct).toContain('mutation signedClean as shape SignInEnd then bumpClean');
+    expect(acct).toContain('task webSignInClean when siv.cleaning and not pending(signedClean)');
+    expect(acct).toContain('send signedClean = signInClean()');
+  });
+  test('W8c watch expiry runs from answered() for cleanup, never mid-endUnwanted, with a 30 s send bound while out', async () => {
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      // 1. Finish takes 14.6 s; cleanup window begins at answeredAt (14.6 s), so at +25 s after send (10.4 s after reply) it still logs out.
+      const answer = deferred<void>();
+      finish = async () => { await answer.promise; return set('user-a', 'a@b.example'); };
+      const run = login('a@b.example');
+      while (!sent('/auth/login/finish').length) await tick();
+      now += 1000;
+      signInCancel(env());
+      now += 13600;
+      // Hold the cleanup GET in flight so we can verify the watch does not expire mid-endUnwanted.
+      const origFetch = globalThis.fetch;
+      const holdSession = deferred<void>();
+      let firstSession = true;
+      globalThis.fetch = (async (url: string, init: Init = {}) => {
+        if (String(url).endsWith('/auth/session') && firstSession) {
+          firstSession = false;
+          await holdSession.promise;
+        }
+        return serve(url, init);
+      }) as never;
+      try {
+        answer.resolve();
+        await tick();
+        now += 10400;                                         // 25 s after send, 10.4 s after answered()
+        expect(webSignInCleaning()).toBe(true);
+        now += 20000;                                         // past answeredAt + 16 s while endUnwanted is active
+        expect(webSignInCleaning()).toBe(true);               // never expires mid-endUnwanted
+        holdSession.resolve();
+        await run;
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+      expect(jar).toBeNull();
+      expect(logouts).toBe(1);
+
+      // 2. While idle after answered(), the watch expires after WATCH_CLEAN_MS (16 s).
+      resetSeam(); resetAttempt(); calls = []; logouts = 0; jar = null;
+      const idleAnswer = deferred<void>();
+      finish = async () => { await idleAnswer.promise; return json(200, { ok: true }); };
+      const idleRun = login('a@b.example');
+      while (!sent('/auth/login/finish').length) await tick();
+      signInCancel(env());
+      now += 29000;
+      expect(webSignInOutstanding()).toBe(true);              // still within 30 s send bound
+      idleAnswer.resolve();
+      await idleRun;
+      // Now answered() ran at `now` with `session` returning NO_SESSION; test idle expiry separately when session is transient after send.
+      resetSeam(); resetAttempt(); calls = []; logouts = 0; jar = null;
+      const expAnswer = deferred<void>();
+      finish = async () => { await expAnswer.promise; return json(200, { ok: true }); };
+      const expRun = login('a@b.example');
+      while (!sent('/auth/login/finish').length) await tick();
+      sessionDown = true;
+      signInCancel(env());
+      expAnswer.resolve();
+      await expRun;
+      expect(webSignInCleaning()).toBe(true);                 // transient session left watch active
+      now += 15000;
+      expect(webSignInCleaning()).toBe(true);                 // within WATCH_CLEAN_MS (16 s) of answeredAt
+      now += 2000;
+      expect(webSignInCleaning()).toBe(false);                // expired past WATCH_CLEAN_MS (16 s) of answeredAt
+      sessionDown = false;
+
+      // 3. While out === true, expires past WATCH_SEND_MS (30 s).
+      resetSeam(); resetAttempt(); calls = []; logouts = 0; jar = null;
+      const slow = deferred<void>();
+      finish = async () => { await slow.promise; return json(200, { ok: true }); };
+      void login('a@b.example');
+      while (!sent('/auth/login/finish').length) await tick();
+      signInCancel(env());
+      now += 29000;
+      expect(webSignInOutstanding()).toBe(true);              // still within 30 s send bound
+      now += 2000;
+      expect(webSignInOutstanding()).toBe(false);             // expired past WATCH_SEND_MS (30 s)
+      slow.resolve();
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  test('W8d a pre-reply NO_SESSION read returning after answered() never clears the watch or coalesces a post-reply read', async () => {
+    const finishAnswer = deferred<void>();
+    const holdPreReply = deferred<void>();
+    let firstSession = true;
+    finish = async () => { await finishAnswer.promise; return set('user-a', 'a@b.example'); };
+    const origFetch = globalThis.fetch;
+    try {
+      const run = login('a@b.example');
+      while (!sent('/auth/login/finish').length) await tick();
+      signInCancel(env());
+      // Intercept GET /auth/session: first cleanup read starts while w.out === true and resolves NO_SESSION after answered().
+      globalThis.fetch = (async (url: string, init: Init = {}) => {
+        if (String(url).endsWith('/auth/session') && firstSession) {
+          firstSession = false;
+          await holdPreReply.promise;
+          return json(200, { authenticated: false });
+        }
+        return serve(url, init);
+      }) as never;
+      const clean = cleanUnwantedWebSignIn();
+      await tick();
+      // Now the finish arrives, sets the cookie, runs answered() (flipping w.out = false), and calls signInSessionRead().
+      finishAnswer.resolve();
+      await tick();
+      holdPreReply.resolve();
+      await Promise.all([clean, run]);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+    expect(jar).toBeNull();
+    expect(logouts).toBe(1);
+    expect(webSignInCleaning()).toBe(false);
   });
   test('W4b thrown cancelled finish clears webSignInOutstanding so the next sign-in proceeds immediately', async () => {
     const answer = deferred<void>();
@@ -294,6 +424,19 @@ describe('where the web path is taken', () => {
   test('W9 a phone has no web environment', () => {
     page(undefined);
     expect(webSignInEnv()).toBeUndefined();
+  });
+  test('W9b platform web without window.choirWeb fails closed instead of calling /auth/app/*', async () => {
+    page(undefined);
+    const failClosed = webSignInEnv('web');
+    expect(failClosed).toBeDefined();
+    expect(failClosed?.eligible).toBe(false);
+    const webOnlyEnv: SignInEnv = { ...env(), web: failClosed };
+    expect((await signInRun(webOnlyEnv, 'signin', 'a@b.example')).phase).toBe('failed');
+    expect(signInView().message).toContain('not available');
+    expect((await signInCancelDeletion(webOnlyEnv)).phase).toBe('failed');
+    expect((await reviewerRun(webOnlyEnv, 'reviewer', 'secret')).phase).toBe('failed');
+    expect(calls).toEqual([]);
+    noKey();
   });
   test('W13 the reviewer sign-in is not sent from a browser', async () => {
     expect((await reviewerRun(env(), 'reviewer', 'secret')).phase).toBe('failed');
@@ -498,7 +641,7 @@ describe('the account after sign-in', () => {
     expect(src).not.toContain('signedCancel =');
     const cancelBlock = src.match(/action cancelSignIn\n([\s\S]*?)(?=\n  \/\/|\n  action )/)?.[1] ?? '';
     const closeBlock = src.match(/action closeAuth\n([\s\S]*?)(?=\n  \/\/|\n  action )/)?.[1] ?? '';
-    expect(cancelBlock).toContain('send signedRun = signInCancel()');
-    expect(closeBlock).toContain('send signedRun = signInCancel()');
+    expect(cancelBlock).toContain('send signedRun = signInCancel(hpg.platform)');
+    expect(closeBlock).toContain('send signedRun = signInCancel(hpg.platform)');
   });
 });

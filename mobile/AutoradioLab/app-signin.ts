@@ -13,8 +13,9 @@
 // A cookie cannot be taken back by ignoring an answer, so a finish is guarded (`webFinish`):
 //  - it is sent only when the server has just said this browser is signed out, so there is no older session it could replace or end;
 //  - from the send until it is confirmed it is on record (api.ts `openWebSignIn`, with the address), and an account read answers "not known";
-//  - if its attempt is no longer wanted (cancelled, superseded), the session is ended through /auth/logout, by its own continuation or, when Exact has let that answer go,
-//    by the next account read; only a session of that address, never after a newer finish was sent (the newer one takes the record over), and for 16 s only (WATCH_MS);
+//  - if its attempt is no longer wanted (cancelled, superseded), the session is ended through /auth/logout, by its own continuation or by the dedicated `signInClean` mutation (never from a resource
+//    read that Exact can cancel on re-ask); only a session of that address, never after a newer finish was sent (the newer one takes the record over), within WATCH_SEND_MS (30 s) while out and
+//    WATCH_CLEAN_MS (16 s) after `answered()`;
 //  - a newer finish is not sent while an older one is out and its cookies have not been seen: the answers could arrive in either order.
 //
 // The key: the finish route answers a bearer key with the grant a device approval gives. It is kept as the Exact secrets `choir.key` and `choir.key-id` (grant `secret.keep`,
