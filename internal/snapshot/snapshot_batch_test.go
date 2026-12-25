@@ -496,3 +496,19 @@ func (s *signalChunks) HoldsChunks(ctx context.Context, d []string) (map[string]
 	}
 	return s.memChunks.HoldsChunks(ctx, d)
 }
+
+func (b *batchChunks) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return b.HoldsChunks(ctx, digests)
+}
+
+func (g *groupStore) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return g.HoldsChunks(ctx, digests)
+}
+
+func (b *blockingChunks) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return b.HoldsChunks(ctx, digests)
+}
+
+func (s *signalChunks) RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error) {
+	return s.HoldsChunks(ctx, digests)
+}

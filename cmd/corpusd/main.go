@@ -150,6 +150,7 @@ func main() {
 	var captureColdClient *s3cold.Client
 	if coldClient, coldErr := s3cold.OpenFromEnv(); coldErr == nil {
 		svc.SetTapeColdFetcher(coldClient)
+		svc.SetSnapshotRootColdStore(coldClient)
 		captureColdClient = coldClient
 		log.Printf("corpusd: tape cold store: enabled (prefix %s, cache %s)", coldClient.Prefix(), filepath.Join(cfg.ArtifactsRoot, "cold-cache", tapestore.SegDirName))
 	} else if errors.Is(coldErr, s3cold.ErrNotConfigured) {

@@ -13,8 +13,14 @@
 //	choir-cold-tier rehydrate-captures [--artifacts-root ...] [--hash <sha256>[,...]] [--dsn <graph dsn>] [--max-files N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier receipts [--dsn <dsn>] [--min-age 336h] [--chunk-rows 50000] [--computer <id>[,<id>]] [--max-chunks N] [--time-budget 15m] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate-receipts [--dsn <dsn>] [--computer <id>[,<id>]] [--max-chunks N] [--dry-run] [--secrets-dir <dir>]
+//	choir-cold-tier snapshot-roots [--artifacts-root ...] [--dsn <dsn>] [--min-age 24h] [--computer <id>[,<id>]] [--time-budget 0] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //
-// receipts and rehydrate-receipts read the database DSN from --dsn or
+// snapshot-roots copies the restore points older than each computer's newest
+// two to S3 and removes the copies whose restore point is gone. It removes no
+// local file; corpusd reads the copies back by itself
+// (internal/platform/snapshot_root_cold.go).
+//
+// receipts, rehydrate-receipts and snapshot-roots read the database DSN from --dsn or
 // $CHOIR_PG_CONTROL_DSN; the password is never part of it: it comes from the
 // credential store (internal/dbcred) and is never printed.
 package main
@@ -89,7 +95,7 @@ func (dryRunPrefixStore) HeadObject(context.Context, string) (tapestore.ColdObje
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures|receipts|rehydrate-receipts [flags]")
+		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures|receipts|rehydrate-receipts|snapshot-roots [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -106,8 +112,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runReceipts(args[1:], stdout, stderr)
 	case "rehydrate-receipts":
 		return runRehydrateReceipts(args[1:], stdout, stderr)
+	case "snapshot-roots":
+		return runSnapshotRoots(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies, rehydrate-captures, receipts or rehydrate-receipts)\n", sub)
+		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies, rehydrate-captures, receipts, rehydrate-receipts or snapshot-roots)\n", sub)
 		return 2
 	}
 }
@@ -643,6 +651,63 @@ func runRehydrateReceipts(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, string(b))
 	if err != nil {
 		fmt.Fprintf(stderr, "choir-cold-tier rehydrate-receipts: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runSnapshotRoots(args []string, stdout, stderr io.Writer) int {
+	const name = "choir-cold-tier snapshot-roots"
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	artifactsRoot := fs.String("artifacts-root", "/var/lib/go-choir/platform-artifacts", "artifacts root holding sha256/file-cas-chunks/")
+	dsn := fs.String("dsn", envOr(platform.EnvPGControlDSN, platform.DefaultPGControlDSN), "platform control database DSN (the password comes from the credential store)")
+	minAge := fs.Duration("min-age", platform.DefaultSnapshotRootArchiveMinAge, "least age of a restore point to archive")
+	var computers listFlag
+	fs.Var(&computers, "computer", "computer id; repeat or comma-separate (empty = all computers)")
+	timeBudget := fs.Duration("time-budget", 0, "soft wall-clock budget to stop cleanly with exit 0 before starting another object (0 = unlimited)")
+	prefix := fs.String("prefix", s3cold.DefaultColdPrefix, "disjoint S3 prefix for cold-tiered objects")
+	dryRun := fs.Bool("dry-run", false, "list what would be archived or expired without any S3 call")
+	secretsDir := fs.String("secrets-dir", "", "override S3 secrets directory (defaults to CHOIR_S3_SECRETS_DIR, CREDENTIALS_DIRECTORY, or /var/lib/go-choir/secrets/s3-backup)")
+	quiet := fs.Bool("quiet", false, "suppress progress lines on stderr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*artifactsRoot) == "" || *minAge < 0 || *timeBudget < 0 {
+		fmt.Fprintf(stderr, "%s: --artifacts-root must be set, and --min-age and --time-budget must not be negative\n", name)
+		return 2
+	}
+	var store platform.SnapshotRootColdStore
+	if !*dryRun {
+		cfg, err := loadS3Config(*secretsDir)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: load S3 config: %v\n", name, err)
+			return 1
+		}
+		client, err := s3cold.NewClient(cfg, s3cold.WithColdPrefix(*prefix))
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: init S3 client: %v\n", name, err)
+			return 1
+		}
+		store = client
+	}
+	db, err := openControlDB(*dsn)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return 1
+	}
+	defer db.Close()
+	opts := platform.SnapshotRootArchiveOptions{Computers: computers, MinAge: *minAge, AllowZeroAge: *minAge == 0, TimeBudget: *timeBudget, DryRun: *dryRun}
+	if !*quiet {
+		opts.Progress = func(msg string) { fmt.Fprintf(stderr, "choir-cold-tier: %s\n", msg) }
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
+	defer cancel()
+	rep, err := platform.ArchiveSnapshotRoots(ctx, db, *artifactsRoot, store, opts)
+	b, _ := json.Marshal(rep)
+	fmt.Fprintln(stdout, string(b))
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return 1
 	}
 	return 0

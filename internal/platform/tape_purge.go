@@ -150,6 +150,11 @@ var tapeKeptComputerTables = []string{
 	// computer (placement.Store.Remove), and a binding never outlives its
 	// placement's epoch.
 	"site_guests",
+	// Which S3 objects hold the computer's older snapshot roots. The purge
+	// drops the roots; the next cold-tier pass then removes the objects and
+	// these rows, which are the only list of them (snapshot_root_cold.go).
+	"computer_snapshot_root_archives",
+	"computer_snapshot_root_packs",
 }
 
 // TapeSweepClassCounts is the files, bytes and rows of one class: a tape

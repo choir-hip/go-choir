@@ -350,6 +350,9 @@ type ChunkStore interface {
 	PutChunk(ctx context.Context, digest string, sealed []byte) error
 	GetChunk(ctx context.Context, digest string) ([]byte, error)
 	HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error)
+	// RestorableChunks is HoldsChunks plus what the host can read back from S3;
+	// only a restore asks it (an uploader must send those chunks again).
+	RestorableChunks(ctx context.Context, digests []string) (map[string]bool, error)
 }
 
 // RootRegistrar is implemented by a ChunkStore whose host sweeps unreferenced
@@ -1830,7 +1833,7 @@ func probeChunksBatch(ctx context.Context, store ChunkStore, chunks []string, on
 		}
 		group := unique[start:min(start+filecas.HeldChunksBatch, len(unique))]
 		stepCtx, stopStep := context.WithTimeout(ctx, restoreStepTimeout)
-		held, err := store.HoldsChunks(stepCtx, group)
+		held, err := store.RestorableChunks(stepCtx, group)
 		stopStep()
 		if onBatch != nil {
 			onBatch()

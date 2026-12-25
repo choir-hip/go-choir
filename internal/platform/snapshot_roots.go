@@ -115,6 +115,12 @@ func (s *Store) recordSnapshotRoot(ctx context.Context, computerID, root string,
 		return err
 	}
 	defer tx.Rollback()
+	// An archive answers for the chunk list it was made from (snapshot_root_cold.go).
+	if _, err := tx.ExecContext(ctx, `UPDATE computer_snapshot_root_archives SET archived_at=NULL WHERE computer_id=? AND root=?
+		AND NOT EXISTS (SELECT 1 FROM computer_snapshot_roots WHERE computer_id=? AND root=? AND chunks=?)`,
+		computerID, root, computerID, root, string(encoded)); err != nil {
+		return fmt.Errorf("snapshot root: record: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO computer_snapshot_roots (computer_id,root,head_sequence,chunks,created_at) VALUES (?,?,?,?,?) ON CONFLICT (computer_id, root) DO UPDATE SET head_sequence=excluded.head_sequence,chunks=excluded.chunks,created_at=excluded.created_at`,
 		computerID, root, headSequence, string(encoded), time.Now().UTC()); err != nil {
 		return fmt.Errorf("snapshot root: record: %w", err)

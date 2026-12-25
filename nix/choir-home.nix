@@ -377,16 +377,17 @@ let
     fi
     exec "${goChoirPackages.corpusd}/bin/choir-cold-tier" "$@"
   '';
-  # One pass, every four hours, three independent steps (K11 D3a tape-seg, D3b
-  # capture-bodies, D3c receipts): a failure in one must not keep the others
+  # One pass, every four hours, four independent steps (K11 D3a tape-seg, D3b
+  # capture-bodies, D3c receipts, and older restore points): a failure in one must not keep the others
   # from running, and must still fail the unit. Each step stops itself at its
-  # own soft time budget, inside the unit's 90-minute timeout.
+  # own soft time budget, inside the unit's two-hour timeout.
   coldTierAllExec = pkgs.writeShellScript "go-choir-cold-tier-all" ''
     set -u
     rc=0
     ${coldTierExec} tape-seg --artifacts-root ${platformArtifactsDir} --min-age 168h --time-budget 25m || rc=1
     ${coldTierExec} capture-bodies --artifacts-root ${platformArtifactsDir} --min-age 168h --workers 16 --time-budget 25m || rc=1
     ${coldTierExec} receipts --min-age 168h --time-budget 15m || rc=1
+    ${coldTierExec} snapshot-roots --artifacts-root ${platformArtifactsDir} --time-budget 20m || rc=1
     exit "$rc"
   '';
   # Common systemd service hardening options applied to all go-choir
@@ -1378,6 +1379,9 @@ in
   # rows are deleted, in bounded chunks, inside a soft time budget. The database password reaches it as a systemd credential, like the
   # other database clients; the DSN carries none. Rollback: stop the timer and
   # run `choir-cold-tier rehydrate-receipts`.
+  # Older restore points (owner, 2026-12-24): the last step copies each
+  # computer's snapshot roots past its newest two to S3 and removes copies whose
+  # root is gone. corpusd brings a pack back when a restore asks for its chunk.
   systemd.services.go-choir-cold-tier = {
     description = "Cold-tier aged sealed tape-seg files, capture bodies, and append receipts to S3";
     restartIfChanged = false;
@@ -1388,7 +1392,7 @@ in
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";
       ExecStart = "${coldTierAllExec}";
-      TimeoutStartSec = "90min";
+      TimeoutStartSec = "120min"; # the four soft budgets add up to 85
       Nice = 19;
       IOSchedulingClass = "idle";
       CPUWeight = 10;
