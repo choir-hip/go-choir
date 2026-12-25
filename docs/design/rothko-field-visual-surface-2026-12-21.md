@@ -70,7 +70,7 @@ On full-resource devices (T2), every field with a short side of at least 40 pt o
 | --- | --- |
 | Digest and generator | `frontend/src/lib/surface/digest.js`, `geometry.js` (`rothkoGround`) |
 | Colour | `frontend/src/lib/surface/color.js` |
-| Brushwork generator & coats | `skills/rothko-surfaces/brush.mjs`, `frontend/src/lib/surface/brush.js`, `frontend/src/lib/surface/brush/*.png` |
+| Brushwork generator & coats | `skills/rothko-surfaces/brush.mjs`, `frontend/src/lib/surface/brush.js`, `frontend/src/lib/surface/brush-pictures.js` |
 | Landing page | `frontend/src/lib/surface/field-surface.js` (Svelte action `rothkoField`), `PublicLanding.svelte` |
 | App, generator, brushwork and colour | `mobile/AutoradioLab/rothko-field.ts`, `mobile/AutoradioLab/rothko-brush.ts`, `mobile/AutoradioLab/assets/brush/*.png` (tests hold landing page and app identical) |
 | App, components | `mobile/AutoradioLab/ground.contract`: `Ground` (a theme tone), `FieldWell` (around a text input), `FieldGround` (any colours); `members-ground.contract` |

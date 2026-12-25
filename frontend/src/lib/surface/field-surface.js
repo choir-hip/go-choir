@@ -205,12 +205,14 @@ export function createFieldPlanner({ maxEntries = 192 } = {}) {
     return cache.getOrCompute(key, () => {
       const digest = sha256Hex(String(content));
       if (mode === 'mask') return { key, bucket, digest, mask: rothkoMask(String(content), bucket.width, bucket.height) };
-      const ground = rothkoGround(String(content), bucket.width, bucket.height, { tier: Math.min(bucket.width, bucket.height) < SMALL ? 1 : tier });
+      const ground = rothkoGround(String(content), bucket.width, bucket.height, { tier: Math.min(bucket.width, bucket.height) < SMALL ? Math.min(tier, 1) : tier });
       const strokes = (body, under, over) => (brushed ? fieldStrokes(ground, body, under, over.map(rgb01ToHex)) : '');
-      if (tone === 'accent') return { key, bucket, digest, ground, svg: fieldSvg(ground, ACCENT_COLORS), strokes: act ? strokes(rgb01ToHex(act[0]), rgb01ToHex(act[1]), act.slice(2)) : '' };
+      // where the washes lie, the two scumbled bands above the body are left out, as in the app (C14)
+      const painted = (colors, washes) => ({ svg: fieldSvg(washes ? { ...ground, coats: ground.coats.slice(0, ground.coats.findIndex((c) => c.opacity === 1) + 1) } : ground, colors), strokes: washes });
+      if (tone === 'accent') return { key, bucket, digest, ground, ...painted(ACCENT_COLORS, act ? strokes(rgb01ToHex(act[0]), rgb01ToHex(act[1]), act.slice(2)) : '') };
       const fit = fitGamutToInks(digest, preset, inks);
       const { undercoat, halo, body } = fit.gamut;
-      return { key, bucket, digest, ground, gamut: fit.gamut, fit, svg: fieldSvg(ground, { undercoat: undercoat.hex, halo: halo.hex, body: body.hex }), strokes: strokes(body.hex, undercoat.hex, inks) };
+      return { key, bucket, digest, ground, gamut: fit.gamut, fit, ...painted({ undercoat: undercoat.hex, halo: halo.hex, body: body.hex }, strokes(body.hex, undercoat.hex, inks)) };
     });
   }
   return { plan, cache };
@@ -325,9 +327,10 @@ export function createFieldSurfaceManager(env = {}) {
   /** The pictures stand once on the page, as properties of its root, whatever the number of fields. */
   let carried = false;
   function carryWashes() {
-    if (carried) return;
+    const style = root()?.style;
+    if (carried || !style?.setProperty) return;
     carried = true;
-    for (const n of ['pigment', 'light', 'dark']) root()?.style?.setProperty?.(`--rf-wash-${n}`, `url("${BRUSH[n]}")`);
+    for (const n of ['pigment', 'light', 'dark']) style.setProperty(`--rf-wash-${n}`, `url("${BRUSH[n]}")`);
   }
 
   function paintPlate(entry, planned) {

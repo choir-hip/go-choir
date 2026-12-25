@@ -212,7 +212,9 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
   for (const themeId of Object.keys(ROTHKO_FIELD_THEMES)) {
     const args = { content: 'pub_1|3', width: 340, height: 180, themeId, inks: THEMES[themeId] };
     const flat = createFieldPlanner().plan(args), brushed = createFieldPlanner().plan({ ...args, brushed: true });
-    assert.equal(flat.strokes, ''); assert.equal(brushed.svg, flat.svg);
+    assert.equal(flat.strokes, ''); assert.equal((flat.svg.match(/<path /g) ?? []).length, 13);
+    // the same coats up to the body; the two scumbled bands give way to the washes
+    assert.equal((brushed.svg.match(/<path /g) ?? []).length, 9); assert.ok(flat.svg.startsWith(brushed.svg.replace(/<\/svg>$/, '')));
     assert.equal((brushed.strokes.match(/<i /g) ?? []).length, 3);
     assert.match(brushed.strokes, /clip-path:polygon\(/);
     for (const [, tone] of brushed.strokes.matchAll(/background:(#[0-9a-f]{6})/g)) for (const ink of args.inks) assert.ok(contrastRatio(parseCssColor(tone), ink) >= 4.5, `${themeId} ${tone}`);
@@ -225,6 +227,10 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
     mgr.register(node, { content: 'pub_1|3' });
     env.drain();
     assert.equal((node.children[0].innerHTML.match(/rf-strokes/g) ?? []).length, count);
+    // every picture a wash is cut from stands on the root, or the wash would be a plain rectangle
+    const html = node.children[0].innerHTML, asked = new Set([...html.matchAll(/var\((--rf-wash-\w+)\)/g)].map((m) => m[1]));
+    assert.equal(asked.size, count * 3);
+    for (const name of asked) assert.match(env.document.documentElement.style.props.get(name) ?? '', /^url\("data:image\/png;base64,/);
   }
   // A machine found slow while the page is open: the same body on four coats, no strokes, at once.
   {
@@ -235,7 +241,7 @@ test('a field is brushed inside its own edge, in tones that keep every ink, and 
     env.slow();
     env.drain();
     const few = node.children[0].innerHTML;
-    assert.equal((full.match(/<path /g) ?? []).length, 13); assert.equal((few.match(/<path /g) ?? []).length, 4);
+    assert.equal((full.match(/<path /g) ?? []).length, 9); assert.equal((few.match(/<path /g) ?? []).length, 4);
     assert.equal(body(few), body(full)); assert.doesNotMatch(few, /rf-strokes/);
   }
   // Toggling prefers-reduced-transparency live removes and restores strokes, and detaches on dispose.

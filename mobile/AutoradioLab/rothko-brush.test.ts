@@ -167,7 +167,7 @@ describe('the brushwork inside a field', () => {
     expect(groundPaint('a|300x36').tiles).toHaveLength(0);
     expect(groundPaint('a|300x60').coats).toHaveLength(9);
     const surface = readFileSync(join(import.meta.dir, '../../frontend/src/lib/surface/field-surface.js'), 'utf8');
-    expect(surface).toContain('tier: Math.min(bucket.width, bucket.height) < SMALL ? 1 : tier');
+    expect(surface).toContain('tier: Math.min(bucket.width, bucket.height) < SMALL ? Math.min(tier, 1) : tier');
     expect(surface).toContain('const SMALL = 60;');
   });
   test('B5 the landing page has the same strokes, places, cuts and pictures', () => {
