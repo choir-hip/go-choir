@@ -6,6 +6,7 @@
 import { authedText, authedToFile, getJSON, nativeLater, accountGeneration, rejectedDigest, refusalSequence, sealingBlocked, signOutUncertain, type NativeReader } from './api.ts';
 import { effectiveDeckState, deckPort } from './deck-native.ts';
 import { unlockWebAudio } from './deck-web.ts';
+import { embedStateOf, installWebEmbed, type EmbedState } from './web-embed.ts';
 import { ensureVoiceChoice } from './voice-choice.ts';
 import { currentWebSpeed } from './web-speed.ts';
 import { refusedHere } from './refused.ts';
@@ -921,3 +922,19 @@ export async function radioPageFacts(storage: Store | undefined, native: NativeR
 }
 
 export { audioEntry, bookEntry };
+
+// The landing page's hook into this app (web-embed.ts): state, play and pause over the bridge
+// window.choirWeb; play/pause press the bar's own Play control (radioPlay -> radioPlayPause), never
+// a search by visible words. No bridge (native, Bun) leaves nothing behind.
+function webEmbedState(): EmbedState {
+  const r = radio;
+  if (!r) return embedStateOf(undefined, false);
+  return embedStateOf(r.rt.view(), r.rt.restored);
+}
+function attachWebEmbed(): void {
+  try {
+    const bridge = (globalThis as { choirWeb?: { press?: (id: string) => boolean } }).choirWeb;
+    if (bridge) installWebEmbed(bridge, webEmbedState);
+  } catch { /* no bridge here */ }
+}
+attachWebEmbed();

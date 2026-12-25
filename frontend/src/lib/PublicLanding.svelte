@@ -14,14 +14,26 @@
   leaves it, and nothing traps the wheel or the touch.
 
   This page is for `/` only and for a visitor who is not signed in; App.svelte
-  decides that. The desktop arrives through the `desktop` slot and is mounted
-  when the visitor is about to reach it, so the front page never waits on it.
+  decides that. Below the edition, the Choir desktop is one same-origin frame
+  of `/exact/`, created only when it nears the view or when Play or Open is
+  pressed; the Autoradio section above it plays in that same frame.
 -->
 <script lang="ts">
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
   import AutopaperStory from '../packages/autopaper/AutopaperStory.svelte';
   import TetraMark from './TetraMark.svelte';
   import { fieldContentKey, rothkoField } from './surface/field-surface.js';
+  import { isSlowHost } from './slow-host.js';
+  import {
+    EMBED_ERROR_TEXT,
+    EMBED_FRAME_SRC,
+    appAddress,
+    autoradioFirstStory,
+    embedView,
+    isAppAddress,
+    latePlayView,
+    shouldCreateFrame,
+  } from './landing-embed.js';
   import {
     editionTime,
     fetchFrontPage,
@@ -153,32 +165,364 @@
   const todayLabel = today.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   const todayISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
-  // ---- the page, and the desktop below it ----
+  // ---- the page, and the one Exact frame below it ----
 
   let scroller: HTMLElement;
   let desktopSection: HTMLElement;
-  let desktopMounted = false;
+  let autoradioSection: HTMLElement;
+  let frameEl: HTMLIFrameElement | undefined;
+
+  /** The one /exact/ frame is created only when something needs it (near a section, Play, Open); never on first load. */
+  let frameRequested = false;
+  let frameLoaded = false;
+  let frameFailed = false;
+  /** Until the person clicks into the frame, a wheel over it scrolls the landing page (pointer-events none + shield). */
+  let frameActivated = false;
+  /** The frame is grown to fill the window, and the page behind it is inert. */
+  let appOpen = false;
+  let playWish = false;
+  let playLate = false;
+  let playPrompt = false;
+  let embedRaw: any = null;
+  let savedScroll = 0;
+  let savedOpener: HTMLElement | null = null;
+  let returningToLanding = false;
+  let pollUntil = 0;
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let promptTimer: ReturnType<typeof setTimeout> | undefined;
+  let loadTimer: ReturnType<typeof setTimeout> | undefined;
+
+  $: firstAutoradioStory = autoradioFirstStory(frontStories, rankFrontStories);
+  $: rawEmbedView = embedView(embedRaw);
+  $: view = playPrompt ? latePlayView(rawEmbedView, true) : rawEmbedView;
+  $: autoradioField = fk('autoradio', firstAutoradioStory?.publication_id || 'none', firstAutoradioStory?.latest_revision ?? '');
 
   function prefersReducedMotion(): boolean {
     return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   }
 
-  /**
-   * Mount the desktop. Its prompt bar takes the keyboard focus when nothing has
-   * it, and the browser scrolls a focused field into view, which would carry the
-   * page down to the desktop on its own; the page itself holds the focus first,
-   * so the desktop waits until the visitor clicks into it.
-   */
-  function mountDesktop() {
-    if (desktopMounted) return;
-    if (typeof document !== 'undefined' && (!document.activeElement || document.activeElement === document.body)) {
-      scroller?.focus({ preventScroll: true });
+  function embedWindow(): Window | null {
+    try {
+      return frameEl?.contentWindow ?? null;
+    } catch (_err) {
+      return null;
     }
-    desktopMounted = true;
+  }
+
+  function embedApi(): any {
+    try {
+      const bridge = (embedWindow() as unknown as { choirWeb?: { embed?: unknown } } | null)?.choirWeb;
+      return bridge && typeof bridge === 'object' ? (bridge.embed ?? null) : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function installedEmbedApi(): any {
+    const api = embedApi();
+    return api && typeof api.state === 'function' && typeof api.play === 'function' && typeof api.pause === 'function' ? api : null;
+  }
+
+  function currentAppAddress(): string {
+    try {
+      const loc = embedWindow()?.location;
+      if (loc) {
+        const address = appAddress(loc.pathname, loc.search, loc.hash);
+        if (address) return address;
+      }
+    } catch (_err) {
+      // about:blank before the frame has navigated
+    }
+    return EMBED_FRAME_SRC;
+  }
+
+  function applyEmbedState(): void {
+    const api = installedEmbedApi();
+    if (!api) return;
+    try {
+      const next = api.state();
+      if (next && typeof next === 'object') embedRaw = next;
+    } catch (_err) {
+      // the app is still loading
+    }
+  }
+
+  /** Run the kept Play wish once the app is ready to hear it. It ran outside the press, so a browser may refuse its sound. */
+  function consumeWish(): void {
+    if (!playWish) return;
+    const api = installedEmbedApi();
+    if (!api) return;
+    let ok = false;
+    try {
+      ok = api.play() === true;
+    } catch (_err) {
+      ok = false;
+    }
+    if (!ok) return;
+    playWish = false;
+    playLate = true;
+    pollUntil = Date.now() + 2500;
+    clearTimeout(promptTimer);
+    promptTimer = setTimeout(() => {
+      promptTimer = undefined;
+      checkLatePrompt();
+    }, 700);
+  }
+
+  function checkLatePrompt(): void {
+    applyEmbedState();
+    const state = embedView(embedRaw);
+    if (!playWish && playLate && (state.state === 'idle' || state.state === 'paused')) playPrompt = true;
+    else if (state.state === 'playing' || state.state === 'starting' || state.state === 'error') playPrompt = false;
+    updatePolling();
+  }
+
+  function updatePolling(): void {
+    const state = embedView(embedRaw);
+    const active =
+      frameRequested && !frameFailed &&
+      (playWish || state.state === 'starting' || state.state === 'playing' || promptTimer !== undefined || Date.now() < pollUntil);
+    if (active && pollTimer === undefined) pollTimer = setInterval(refreshEmbed, 300);
+    if (!active && pollTimer !== undefined) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+  }
+
+  function refreshEmbed(): void {
+    applyEmbedState();
+    consumeWish();
+    applyEmbedState();
+    const state = embedView(embedRaw);
+    if (state.state === 'playing' || state.state === 'starting') {
+      playPrompt = false;
+      playLate = false;
+      clearTimeout(promptTimer);
+      promptTimer = undefined;
+    } else if (state.state === 'error') {
+      playPrompt = false;
+      clearTimeout(promptTimer);
+      promptTimer = undefined;
+    }
+    updatePolling();
+  }
+
+  /** Create the one frame when the trigger allows it. Slow machines wait for a press or the desktop section itself. */
+  function ensureFrame(trigger: string): void {
+    if (frameRequested || frameFailed) return;
+    if (!shouldCreateFrame({ slow: isSlowHost(), trigger })) return;
+    frameRequested = true;
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => {
+      if (frameRequested && !frameLoaded && !frameFailed) markFrameFailed();
+    }, 20000);
+  }
+
+  function markFrameFailed(): void {
+    if (frameFailed) return;
+    frameFailed = true;
+    frameLoaded = false;
+    frameRequested = true;
+    playWish = false;
+    playPrompt = false;
+    playLate = false;
+    clearTimeout(loadTimer);
+    loadTimer = undefined;
+    clearTimeout(promptTimer);
+    promptTimer = undefined;
+    if (pollTimer !== undefined) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+  }
+
+  function onFrameLoad(): void {
+    clearTimeout(loadTimer);
+    loadTimer = undefined;
+    let ok = false;
+    try {
+      const bridge = (embedWindow() as unknown as { choirWeb?: { press?: unknown } } | null)?.choirWeb;
+      ok = !!bridge && typeof bridge.press === 'function';
+    } catch (_err) {
+      ok = false;
+    }
+    if (!ok) {
+      markFrameFailed();
+      return;
+    }
+    frameLoaded = true;
+    refreshEmbed();
+  }
+
+  function onFrameError(): void {
+    markFrameFailed();
+  }
+
+  function activateFrame(): void {
+    frameActivated = true;
+    void tick().then(() => {
+      try {
+        frameEl?.focus({ preventScroll: true });
+      } catch (_err) {
+        // just the focus move
+      }
+    });
+  }
+
+  function pressPlay(): void {
+    if (frameFailed) return;
+    ensureFrame('play');
+    playPrompt = false;
+    playLate = false;
+    pollUntil = Date.now() + 2500;
+    clearTimeout(promptTimer);
+    promptTimer = undefined;
+    const api = installedEmbedApi();
+    if (api) {
+      let ok = false;
+      try {
+        ok = api.play() === true;
+      } catch (_err) {
+        ok = false;
+      }
+      if (ok) {
+        playWish = false;
+        refreshEmbed();
+        updatePolling();
+        return;
+      }
+    }
+    playWish = true;
+    updatePolling();
+    refreshEmbed();
+  }
+
+  function pressPause(): void {
+    if (frameFailed) return;
+    playPrompt = false;
+    playLate = false;
+    pollUntil = Date.now() + 2500;
+    clearTimeout(promptTimer);
+    promptTimer = undefined;
+    const api = installedEmbedApi();
+    if (api) {
+      try {
+        api.pause();
+      } catch (_err) {
+        // the app will say what happened
+      }
+    }
+    refreshEmbed();
+  }
+
+  function onAutoradioPrimary(): void {
+    if (view.buttonAction === 'pause') pressPause();
+    else pressPlay();
+  }
+
+  /** Grow the same frame in place: never moved in the document, so the app never reloads and sound plays on. */
+  function enterApp(opener: HTMLElement | null, push = true): void {
+    ensureFrame('open');
+    if (appOpen) return;
+    if (opener) savedOpener = opener;
+    else if (!savedOpener && document.activeElement instanceof HTMLElement) savedOpener = document.activeElement;
+    savedScroll = scroller?.scrollTop ?? 0;
+    const address = currentAppAddress();
+    if (push && !isAppAddress(window.location.pathname)) {
+      window.history.pushState({ choirApp: address }, '', address);
+    }
+    appOpen = true;
+    frameActivated = true;
+    returningToLanding = false;
+    void tick().then(() => {
+      refreshEmbed();
+      try {
+        frameEl?.focus({ preventScroll: true });
+        frameEl?.contentWindow?.focus?.();
+      } catch (_err) {
+        // just the focus move
+      }
+    });
+  }
+
+  function restoreLanding(): void {
+    const scroll = savedScroll;
+    const opener = savedOpener;
+    const jump = (): void => {
+      if (!scroller || appOpen) return;
+      const previous = scroller.style.scrollBehavior;
+      scroller.style.scrollBehavior = 'auto';
+      scroller.scrollTop = scroll;
+      scroller.style.scrollBehavior = previous;
+    };
+    void tick().then(() => {
+      requestAnimationFrame(() => {
+        if (opener && document.contains(opener)) opener.focus({ preventScroll: true });
+        jump();
+        refreshEmbed();
+        // One more frame, after focus layout settles.
+        requestAnimationFrame(jump);
+      });
+    });
+  }
+
+  function leaveApp(): void {
+    if (!appOpen) return;
+    appOpen = false;
+    returningToLanding = false;
+    restoreLanding();
+  }
+
+  function openAutoradio(ev: MouseEvent): void {
+    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null);
+  }
+
+  function openDesktop(ev: MouseEvent): void {
+    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null);
+  }
+
+  function backToFrontPage(): void {
+    if (!appOpen) return;
+    returningToLanding = true;
+    let steps = 0;
+    const step = (): void => {
+      if (!appOpen) return;
+      if (!isAppAddress(window.location.pathname)) {
+        leaveApp();
+        return;
+      }
+      if (++steps > 60) {
+        // A history that will not move: still leave the frame and put the address back on the front page.
+        window.history.replaceState(window.history.state, '', '/');
+        leaveApp();
+        return;
+      }
+      window.history.back();
+      setTimeout(step, 60);
+    };
+    step();
+  }
+
+  function handlePopState(): void {
+    const atApp = isAppAddress(window.location.pathname);
+    if (atApp) {
+      if (appOpen) return;
+      frameActivated = true;
+      appOpen = true;
+      void tick().then(() => {
+        refreshEmbed();
+        try {
+          frameEl?.focus({ preventScroll: true });
+        } catch (_err) {
+          // just the focus move
+        }
+      });
+      return;
+    }
+    if (appOpen) leaveApp();
   }
 
   function exploreDesktop() {
-    mountDesktop();
     desktopSection?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
   }
 
@@ -188,43 +532,67 @@
 
   onMount(() => {
     let observer: IntersectionObserver | null = null;
+    let deskObserver: IntersectionObserver | null = null;
     let gone = false;
     // A link to /#desktop opens at the desktop.
     if (window.location.hash === '#desktop') {
-      mountDesktop();
+      ensureFrame('desktop-reached');
       requestAnimationFrame(() => desktopSection?.scrollIntoView({ block: 'start' }));
     }
-    // The desktop is watched once the edition has its height: before the front
-    // list arrives the page is short and the desktop only looks near.
+    // The observers are set once the edition has its height: before the front
+    // list arrives the page is short and the sections only look near.
     void loadFront().then(() => {
-      if (gone || desktopMounted) return;
+      if (gone || frameRequested) return;
       if (typeof IntersectionObserver === 'undefined') {
-        mountDesktop();
+        ensureFrame('desktop-near');
         return;
       }
-      // Mount the desktop a little before the visitor reaches it.
-      observer = new IntersectionObserver(
+      const slow = isSlowHost();
+      // The desktop section: near view on a capable machine; on a slow machine only when the
+      // person reaches the section itself (rootMargin 0).
+      deskObserver = new IntersectionObserver(
         (entries) => {
           if (entries.some((entry) => entry.isIntersecting)) {
-            mountDesktop();
-            observer?.disconnect();
+            ensureFrame(slow ? 'desktop-reached' : 'desktop-near');
+            deskObserver?.disconnect();
+            deskObserver = null;
           }
         },
-        { root: scroller, rootMargin: '0px 0px 30% 0px' },
+        { root: scroller, rootMargin: slow ? '0px' : '0px 0px 30% 0px' },
       );
-      observer.observe(desktopSection);
+      deskObserver.observe(desktopSection);
+      // The Autoradio section: near view on a capable machine only; a slow machine skips it.
+      if (!slow) {
+        observer = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              ensureFrame('autoradio-near');
+              observer?.disconnect();
+              observer = null;
+            }
+          },
+          { root: scroller, rootMargin: '0px 0px 30% 0px' },
+        );
+        observer.observe(autoradioSection);
+      }
     });
+    window.addEventListener('popstate', handlePopState);
     return () => {
       gone = true;
       observer?.disconnect();
+      deskObserver?.disconnect();
+      window.removeEventListener('popstate', handlePopState);
       askAbort?.abort();
+      clearTimeout(loadTimer);
+      clearTimeout(promptTimer);
+      if (pollTimer !== undefined) clearInterval(pollTimer);
     };
   });
 </script>
 
-<div class="pl" bind:this={scroller} tabindex="-1" data-public-landing>
+<div class="pl" class:pl-app-open={appOpen} bind:this={scroller} tabindex="-1" data-public-landing>
   <div class="pl-page">
-    <div class="pl-sheet">
+    <div class="pl-sheet" inert={appOpen ? 'true' : undefined}>
       <nav class="pl-bar" aria-label="Choir">
         <a class="pl-brand" href="/" aria-label="Choir">
           <TetraMark label="" size="1.25rem" />
@@ -386,6 +754,50 @@
         {/if}
       </main>
 
+      <section class="pl-autoradio" bind:this={autoradioSection} aria-label="Autoradio" data-landing-autoradio>
+        <div class="pl-sheet">
+          <div class="pl-autoradio-card" use:rothkoField={autoradioField} data-landing-autoradio-card>
+            <div class="pl-autoradio-copy">
+              <h2 class="pl-dept-name" data-landing-autoradio-name>Autoradio</h2>
+              <p class="pl-autoradio-line">A live personal radio made from your paper and your shows.</p>
+              {#if firstAutoradioStory}
+                <p class="pl-autoradio-story" data-landing-autoradio-story>
+                  <span class="pl-autoradio-story-label">Up first</span>
+                  <span class="pl-autoradio-story-title">{firstAutoradioStory.title}</span>
+                </p>
+              {/if}
+            </div>
+            <div class="pl-autoradio-actions">
+              <button
+                type="button"
+                class="pl-button pl-button-primary"
+                data-landing-autoradio-play
+                data-state={view.state}
+                disabled={frameFailed}
+                aria-label={frameFailed ? 'Play Autoradio unavailable' : `${view.buttonLabel} Autoradio`}
+                use:rothkoField={{ ...fk('cta', 'autoradio-play'), tone: view.active ? 'field' : 'accent' }}
+                on:click={onAutoradioPrimary}
+              >{view.buttonLabel}</button>
+              <button
+                type="button"
+                class="pl-button"
+                data-landing-open-autoradio
+                disabled={frameFailed}
+                use:rothkoField={fk('cta', 'open-autoradio')}
+                on:click={openAutoradio}
+              >Open Autoradio</button>
+            </div>
+            <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
+              {#if frameFailed}
+                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_FRAME_SRC}>Open /exact/</a></span>
+              {:else if view.status}
+                <span class="pl-status-text" data-state={view.state}>{view.status}</span>
+              {/if}
+            </p>
+          </div>
+        </div>
+      </section>
+
       <footer class="pl-footer" data-landing-footer>
         <p>
           <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
@@ -395,21 +807,49 @@
     </div>
 
     <section class="pl-desktop" bind:this={desktopSection} id="desktop" aria-label="The Choir desktop" data-landing-desktop>
-      <div class="pl-sheet pl-desktop-head">
+      <div class="pl-sheet pl-desktop-head" inert={appOpen ? 'true' : undefined}>
         <div>
           <p class="pl-label pl-label-flush">Explore the Choir Desktop</p>
           <p class="pl-desktop-note">The same desktop your computer opens to: Autopaper, Texture, Mail and the rest, live below. Sign in to keep your work.</p>
         </div>
         <p class="pl-desktop-actions">
           <button type="button" class="pl-button" data-landing-back use:rothkoField={fk('cta', 'back')} on:click={backToFront}>Back to front page ↑</button>
+          <button type="button" class="pl-button" data-landing-open-desktop disabled={frameFailed} use:rothkoField={fk('cta', 'open-desktop')} on:click={openDesktop}>Open the desktop</button>
           <button type="button" class="pl-button pl-button-primary" data-landing-signin use:rothkoField={{ ...fk('cta', 'signin-desktop'), tone: 'accent' }} on:click={() => dispatch('signin')}>Sign in</button>
         </p>
       </div>
       <div class="pl-sheet">
-        <div class="pl-mat" use:rothkoField={fk('frame', 'desktop')}>
-        <div class="pl-frame" data-landing-frame>
-          {#if desktopMounted}
-            <slot name="desktop" />
+        <div class="pl-mat" class:is-grown={appOpen} use:rothkoField={fk('frame', 'desktop')}>
+        <div class="pl-frame" class:is-grown={appOpen} data-landing-frame>
+          {#if frameFailed}
+            <div class="pl-frame-error" role="status" data-landing-frame-error>
+              <p>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_FRAME_SRC}>Open /exact/</a></p>
+            </div>
+          {:else if frameRequested}
+            <iframe
+              bind:this={frameEl}
+              class="pl-exact-frame"
+              class:is-live={frameActivated}
+              src={EMBED_FRAME_SRC}
+              title="The Choir desktop and Autoradio"
+              allow="autoplay; clipboard-write; publickey-credentials-get; publickey-credentials-create"
+              data-landing-exact-frame
+              on:load={onFrameLoad}
+              on:error={onFrameError}
+              on:focus={() => { frameActivated = true; }}
+            ></iframe>
+            {#if !frameActivated && !appOpen}
+              <div class="pl-frame-shield" aria-hidden="true" data-landing-frame-shield on:click={activateFrame}></div>
+            {/if}
+            {#if appOpen}
+              <button
+                type="button"
+                class="pl-button pl-app-back"
+                data-landing-exit-app
+                use:rothkoField={{ ...fk('cta', 'exit-app'), tone: 'accent' }}
+                on:click={backToFrontPage}
+              >Back to front page</button>
+            {/if}
           {:else}
             <p class="pl-frame-wait" role="status">Opening the desktop…</p>
           {/if}
@@ -1031,6 +1471,82 @@
     font-style: italic;
   }
 
+  /* ---- the Autoradio section above the footer ---- */
+
+  .pl-autoradio {
+    padding: 1.5rem 0 1.2rem;
+  }
+
+  .pl-autoradio-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: var(--pl-field-pad, 1rem 1.25rem 1.1rem);
+    border: 1px solid var(--pl-card-border);
+    border-radius: var(--pl-card-radius);
+    background: var(--pl-card-bg);
+    box-shadow: var(--choir-shadow-soft);
+    backdrop-filter: blur(var(--choir-blur, 12px));
+  }
+
+  .pl-autoradio-copy {
+    min-width: 0;
+  }
+
+  .pl-autoradio-name {
+    margin-bottom: 0.4rem;
+  }
+
+  .pl-autoradio-line {
+    margin: 0;
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  .pl-autoradio-story {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.65rem;
+    margin: 0.75rem 0 0;
+    font-family: var(--choir-font-display, var(--ap-serif));
+  }
+
+  .pl-autoradio-story-label {
+    color: var(--choir-accent);
+    font-family: var(--pl-sans);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .pl-autoradio-story-title {
+    color: var(--choir-fg);
+    font-size: 1.08rem;
+    line-height: 1.35;
+  }
+
+  .pl-autoradio-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--pl-control-gap, 0.65rem);
+    align-items: center;
+  }
+
+  .pl-autoradio-status {
+    min-height: 0;
+    margin-top: 0;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .pl-autoradio-status:empty {
+    display: none;
+  }
+
   /* ---- the desktop below ---- */
 
   .pl-desktop {
@@ -1094,14 +1610,85 @@
     contain: layout paint;
   }
 
-  .pl-frame :global(.desktop) {
+  .pl-exact-frame {
+    display: block;
+    width: 100%;
     height: 100%;
-    min-height: 0;
+    border: 0;
+    background: var(--choir-bg);
+    /* The wheel falls through to the landing page until the person clicks into the frame. */
+    pointer-events: none;
   }
 
-  .pl-frame :global(.desktop-area) {
-    height: auto;
+  .pl-exact-frame.is-live,
+  .pl-frame.is-grown .pl-exact-frame {
+    pointer-events: auto;
+  }
+
+  .pl-frame-shield {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    cursor: pointer;
+    background: transparent;
+  }
+
+  .pl-frame-error {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    padding: 1.5rem;
+    text-align: center;
+  }
+
+  .pl-frame-error p {
+    margin: 0;
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  /* The one frame grown to the window. Only CSS moves it: the iframe stays in place in the document,
+     so it never reloads and sound plays on. The ancestors' containment is lifted so position: fixed
+     answers to the window, not to the page's container. */
+  .pl.pl-app-open {
+    overflow: hidden;
+  }
+
+  .pl.pl-app-open .pl-page {
+    container: none;
+  }
+
+  .pl-mat.is-grown {
+    isolation: auto;
+    padding: 0;
+  }
+
+  .pl-frame.is-grown {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
     min-height: 0;
+    z-index: 10000;
+    border: 0;
+    border-radius: 0;
+    background: var(--choir-bg);
+    box-shadow: none;
+    transform: none;
+    contain: none;
+    overflow: hidden;
+  }
+
+  .pl-frame.is-grown .pl-app-back {
+    position: absolute;
+    top: max(0.65rem, env(safe-area-inset-top));
+    left: max(0.65rem, env(safe-area-inset-left));
+    z-index: 3;
+    min-height: 2.25rem;
+    pointer-events: auto;
   }
 
   .pl-frame-wait {
@@ -1112,6 +1699,12 @@
     color: var(--choir-muted);
     font-family: var(--choir-font-display, var(--ap-serif));
     font-style: italic;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .pl-frame.is-grown {
+      transition: none;
+    }
   }
 
   /* ---- tablet and wide: the same breakpoints as the Autopaper app ---- */
@@ -1146,6 +1739,17 @@
 
     .pl-list-more {
       columns: 2;
+    }
+
+    .pl-autoradio-card {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .pl-autoradio-copy {
+      flex: 1 1 24rem;
     }
   }
 
