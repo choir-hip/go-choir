@@ -641,9 +641,10 @@ Not true, though a reader would assume it:
   were fixed or moot) [8].
 - Review output is not stored (`.agentic-consensus/` is gitignored), and a
   trailer's "review N" resolves to nothing [8].
-- `docs/current-architecture.md` rows are stale in places: the F0 desk-on-
-  call row, the graph-first row, the main-point row, "publishes hourly",
-  and the self-development row [3][4][5][8].
+- `docs/current-architecture.md` was rewritten as a fresh snapshot checked
+  2026-12-25 (hosts, Paper, Exact Web, textures, vectors, world machine,
+  Autoradio, voice, self-development, gaps); this map still holds older
+  notes where the two differ [3][4][5][8].
 
 ## 10. Where the maps disagree with the docs or each other
 
