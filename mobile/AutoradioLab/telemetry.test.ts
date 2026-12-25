@@ -29,6 +29,7 @@
 // T18  flushTelemetry(..., true) racing wipeTelemetry during initial load or an in-flight write never recreates app:/data/telemetry.json.
 // T19  voice-rotation measurement records zero-PII voice events and aggregates segments, rotations, consecutive repeats,
 //      distinct voices and max switch time; sign-out/wipe and reset clear the summary.
+// T20  explicitly pinned-voice segments are excluded from consecutiveRepeats so an accessibility pin does not look like a rotation fault.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { clock } from './clock.ts';
 import { bindNative, getJSON, nextGeneration, resetSeam, ORIGIN } from './api.ts';
@@ -774,5 +775,15 @@ describe('T19 voice-rotation measurement', () => {
     recordVoiceSegment({ voiceId: 'heart', segment: 'story', rotated: false, switchMs: 5 });
     resetVoiceRotation();
     expect(voiceRotationStats().segments).toBe(0);
+  });
+
+  test('T20 explicitly pinned-voice segments do not increment consecutiveRepeats', () => {
+    recordVoiceSegment({ voiceId: 'edwin', segment: 'story', rotated: false, pinned: true, switchMs: 0 });
+    recordVoiceSegment({ voiceId: 'edwin', segment: 'story', rotated: false, pinned: true, switchMs: 0 });
+    recordVoiceSegment({ voiceId: 'edwin', segment: 'story', rotated: false, pinned: true, switchMs: 0 });
+    expect(voiceRotationStats()).toEqual({ segments: 3, rotations: 0, consecutiveRepeats: 0, distinctVoices: 1, switchMsMax: 0 });
+    recordVoiceSegment({ voiceId: 'heart', segment: 'story', rotated: false, switchMs: 0 });
+    recordVoiceSegment({ voiceId: 'heart', segment: 'story', rotated: true, switchMs: 0 });
+    expect(voiceRotationStats().consecutiveRepeats).toBe(1);
   });
 });

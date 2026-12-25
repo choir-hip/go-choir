@@ -18,6 +18,9 @@
 //  P6 a synth overtaken by a newer change is still played.
 //  P7 an output without position/replace throws or has its audio cut.
 //  P8 the old sentence moved on or played out while the new audio was made, and words are repeated or another sentence's audio is spliced in.
+// Review fixes (written before the change):
+//  M12 switching voices aborts the superseded pending load's signal (rapid skip) and releases the previous loaded voice engine.
+//  M13 the browser loader reuses verified shared assets, modules and the shared v3 runtime across voice switches, fetching only the new voice's weights.
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
@@ -206,6 +209,35 @@ describe('the player', () => {
     const p = new MesmTtsPlayer({ load: async () => engine(), open: () => ({ write: () => { throw new Error('device'); }, drain: async () => undefined, pause: () => undefined, resume: () => undefined, stop: () => undefined }) });
     expect(await p.play(two, 'heart')).toBe('error');
   });
+  test('M12 switching voices aborts a superseded load signal and releases the previous loaded voice engine', async () => {
+    const signals: Record<string, AbortSignal | undefined> = {};
+    const loads: string[] = [];
+    let resolveMiles!: (e: MesmEngine) => void;
+    const p = new MesmTtsPlayer({
+      load: (v, signal) => {
+        loads.push(v.id); signals[v.id] = signal;
+        if (v.id === 'miles') return new Promise<MesmEngine>((r) => { resolveMiles = r; });
+        return new Promise<MesmEngine>((_, reject) => { signal?.addEventListener('abort', () => reject(new Error('aborted'))); });
+      },
+      open: speaker().open,
+    });
+    const first = p.play(two, 'heart');
+    await tick();
+    expect(loads).toEqual(['heart']);
+    expect(signals.heart?.aborted).toBe(false);
+    const second = p.play(two, 'miles');
+    expect(signals.heart?.aborted).toBe(true);
+    expect(await first).toBe('cancelled');
+    resolveMiles(engine());
+    expect(await second).toBe('ended');
+    expect(loads).toEqual(['heart', 'miles']);
+    const released: string[] = [];
+    const rp = new MesmTtsPlayer({ load: async (v) => ({ synth: async () => sound(1), release: () => { released.push(v.id); } }), open: speaker().open });
+    expect(await rp.play(two, 'heart')).toBe('ended');
+    expect(await rp.play(two, 'wren')).toBe('ended');
+    await tick();
+    expect(released).toEqual(['heart']);
+  });
   test('B1 a three-sentence item writes every sentence and finishes when setTimeout silently never fires (Exact Web drops timers)', async () => {
     const s = speaker();
     const p = new MesmTtsPlayer({ load: async () => ({ synth: async () => sound(1) }), open: s.open });
@@ -276,6 +308,7 @@ async function until(done: () => boolean): Promise<void> {
 /** A fake deploy: every pinned asset answers with its own bytes; hashing is injected, so no real weights are needed. */
 function deploy(over: { missing?: string; corrupt?: string } = {}) {
   const asked: string[] = [], imported: string[] = [], speeds: number[] = [], made: { which: string; model: string; wasm: string; ids?: number[] }[] = [];
+  let paradeeLoads = 0;
   const text = (b: Uint8Array) => new TextDecoder().decode(b);
   const env = {
     wasm: true,
@@ -289,10 +322,13 @@ function deploy(over: { missing?: string; corrupt?: string } = {}) {
     importModule: async (url: string): Promise<unknown> => {
       imported.push(url);
       if (url.endsWith('v3/paradee.mjs')) {
-        return { loadParadee: async (o: { model: Uint8Array; wasm: Uint8Array }) => ({
-          plan: async (t: string) => [{ ids: [0, t.length, 0] }, { ids: [0, 0] }],
-          engine: { synth: (ids: number[], speed: number) => { speeds.push(speed); made.push({ which: 'heart', model: text(o.model), wasm: text(o.wasm), ids }); return sound(1); } },
-        }) };
+        return { loadParadee: async (o: { model: Uint8Array; wasm: Uint8Array }) => {
+          paradeeLoads += 1;
+          return {
+            plan: async (t: string) => [{ ids: [0, t.length, 0] }, { ids: [0, 0] }],
+            engine: { synth: (ids: number[], speed: number) => { speeds.push(speed); made.push({ which: 'heart', model: text(o.model), wasm: text(o.wasm), ids }); return sound(1); } },
+          };
+        } };
       }
       return {
         relaxedSimdSupported: () => false,
@@ -300,7 +336,7 @@ function deploy(over: { missing?: string; corrupt?: string } = {}) {
       };
     },
   };
-  return { env, asked, imported, speeds, made };
+  return { env, asked, imported, speeds, made, paradeeLoads: () => paradeeLoads };
 }
 
 describe('the browser loader', () => {
@@ -334,6 +370,27 @@ describe('the browser loader', () => {
     expect(err).toBeInstanceOf(Error); expect(err).not.toBeInstanceOf(MesmUnavailable);
     expect(err!.message).toContain('v3/engine/pdn.wasm');
     expect(d.imported).toEqual([]);
+  });
+  test('M13 the loader reuses shared assets, modules and the v3 runtime across voice switches', async () => {
+    const d = deploy();
+    const loader = createWebMesmLoader(d.env);
+    const heart = await loader(resolveVoice('heart'));
+    await heart.synth('Hi.');
+    const maeve = await loader(resolveVoice('maeve'));
+    await maeve.synth('Hi.');
+    const heartAgain = await loader(resolveVoice('heart'));
+    await heartAgain.synth('Hi.');
+    expect(d.paradeeLoads()).toBe(1);
+    expect(d.imported.filter((u) => u.endsWith('v3/paradee.mjs')).length).toBe(1);
+    expect(d.imported.filter((u) => u.endsWith('pv/engine/pdn.mjs')).length).toBe(1);
+    expect(d.asked.filter((u) => u.endsWith('v3/models/v3.pdn')).length).toBe(1);
+    expect(d.asked.filter((u) => u.endsWith('voices/maeve.pdn')).length).toBe(1);
+    expect(d.asked.some((u) => u.endsWith('voices/heart.pdn'))).toBe(false);
+    maeve.release?.();
+    await expect(maeve.synth('Hi.')).rejects.toThrow();
+    const hd = deploy();
+    await createWebMesmLoader(hd.env)(resolveVoice('heart'));
+    expect(hd.asked.every((u) => !u.includes('/pv/') && !u.includes('/voices/'))).toBe(true);
   });
   test('M11 the browser loader passes the requested speed to the publisher engine (pitch-preserving rate)', async () => {
     const d = deploy();

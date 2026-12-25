@@ -142,30 +142,86 @@ export type SegmentVoiceOptions = {
   lastVoiceId?: unknown;
   castIndex?: number;
   compact?: boolean;
+  /** Force the single Heart voice (data-saver / 2G or single-voice budget): no multi-voice rotation. */
+  singleVoice?: boolean;
+  /** Voices unavailable this session (failed loads/syntheses), skipped by natural rotation. */
+  exclude?: ReadonlySet<string> | readonly string[];
   /** A script's named speaker voice; when in the catalog it overrides both rotation and the listener's pin. */
   scriptVoice?: unknown;
 };
 export type SegmentVoicePick = { voice: Voice; rotated: boolean; nextIndex: number };
 
-/** Pick the voice for one speech segment. Script voice wins, then an explicit accessibility pin, else natural rotation.
- *  Rotation advances through the cast from `castIndex` and never repeats `lastVoiceId`, so adjacent segments switch cleanly. */
+/** Pick the voice for one speech segment. Script voice wins, then an explicit single-voice budget or pin, else natural rotation.
+ *  Rotation advances through the cast from `castIndex`, skips excluded/unavailable voices, and never repeats `lastVoiceId`
+ *  when another voice is available, so adjacent segments switch cleanly. */
 export function pickSegmentVoice(opts: SegmentVoiceOptions = {}): SegmentVoicePick {
   const castIndex = typeof opts.castIndex === 'number' && Number.isFinite(opts.castIndex) ? Math.trunc(opts.castIndex) : 0;
   const last = typeof opts.lastVoiceId === 'string' ? opts.lastVoiceId : '';
   const script = known(opts.scriptVoice);
   if (script) return { voice: script, rotated: false, nextIndex: castIndex };
+  if (opts.singleVoice === true) return { voice: HEART, rotated: false, nextIndex: castIndex };
   const pin = known(opts.preference);
   if (pin) return { voice: pin, rotated: false, nextIndex: castIndex };
   const cast = opts.compact === true ? COMPACT_ROTATION_CAST : DJ_ROTATION_CAST;
   const len = cast.length;
-  let index = ((castIndex % len) + len) % len;
+  const exclude = opts.exclude instanceof Set ? opts.exclude : new Set(opts.exclude ?? []);
+  const startIndex = ((castIndex % len) + len) % len;
+  let index = startIndex;
+  let chosen: string | undefined;
   if (last !== '' && len > 1) {
-    let tries = 0;
-    while (cast[index] === last && tries < len) { index = (index + 1) % len; tries += 1; }
+    for (let tries = 0; tries < len; tries++) {
+      const id = cast[index];
+      if (!exclude.has(id) && id !== last) { chosen = id; break; }
+      index = (index + 1) % len;
+    }
+    if (chosen === undefined) {
+      index = startIndex;
+      for (let tries = 0; tries < len; tries++) {
+        const id = cast[index];
+        if (!exclude.has(id)) { chosen = id; break; }
+        index = (index + 1) % len;
+      }
+    }
+  } else {
+    for (let tries = 0; tries < len; tries++) {
+      const id = cast[index];
+      if (!exclude.has(id)) { chosen = id; break; }
+      index = (index + 1) % len;
+    }
   }
-  const voice = resolveVoice(cast[index]);
+  if (chosen === undefined) {
+    const voice = HEART;
+    return { voice, rotated: last !== '' && voice.id !== last, nextIndex: castIndex };
+  }
+  const voice = resolveVoice(chosen);
   const rotated = last !== '' && voice.id !== last;
   return { voice, rotated, nextIndex: (index + 1) % len };
+}
+
+// ---- The device voice budget ------------------------------------------------------------------------------------------
+
+export type RotationTier = 'full' | 'compact' | 'single';
+
+/** True when the browser reports data saving or a 2G line: keep Autoradio on Heart, no multi-voice downloads or prefetch. */
+export function isDataSaverConnection(): boolean {
+  try {
+    const nav = (globalThis as { navigator?: { connection?: { saveData?: unknown; effectiveType?: unknown } } }).navigator;
+    const conn = nav?.connection;
+    if (!conn) return false;
+    if (conn.saveData === true) return true;
+    return conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g';
+  } catch { return false; }
+}
+
+/** True on low-memory / slow hosts marked by the page head script (choirWeb.slow, the same source as slow-host.ts). */
+export function webHostSlow(): boolean {
+  try { return (globalThis as { choirWeb?: { slow?: () => boolean } }).choirWeb?.slow?.() === true; } catch { return false; }
+}
+
+/** Active playback tier: ranked single (saveData/2g) over compact (slow/low-memory) over full (ten voices). */
+export function currentRotationTier(): RotationTier {
+  if (isDataSaverConnection()) return 'single';
+  return webHostSlow() ? 'compact' : 'full';
 }
 
 // ---- the Settings picker (settings.contract) -------------------------------------------------------------------------
@@ -173,9 +229,12 @@ export function pickSegmentVoice(opts: SegmentVoiceOptions = {}): SegmentVoicePi
 export type VoicePickerRow = { id: string; label: string; accent: string; selected: boolean };
 export type VoicePicker = { rows: VoicePickerRow[]; message: string };
 
-const picker = (chosen: string, message = ''): VoicePicker => ({
+const rotationAccent = (tier: RotationTier): string =>
+  tier === 'single' ? 'Uses one voice, Heart, to save data' : tier === 'compact' ? 'Rotates across four voices' : 'Rotates across all ten voices';
+
+const picker = (chosen: string, message = '', tier: RotationTier = currentRotationTier()): VoicePicker => ({
   rows: [
-    { id: AUTO_VOICE_ID, label: 'Natural rotation', accent: 'Rotates across all ten voices', selected: chosen === AUTO_VOICE_ID },
+    { id: AUTO_VOICE_ID, label: 'Natural rotation', accent: rotationAccent(tier), selected: chosen === AUTO_VOICE_ID },
     ...VOICES.map((v) => ({ id: v.id, label: v.label, accent: v.accent === 'uk' ? 'British English' : 'American English', selected: v.id === chosen })),
   ],
   message,

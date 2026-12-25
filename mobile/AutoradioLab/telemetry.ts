@@ -439,7 +439,7 @@ export function recordReport(action: 'sent' | 'failed', status: number, filename
 
 // Voice-rotation measurement: zero-PII allowlisted events and a compact summary (reset at sign-out/wipe).
 
-export type VoiceSegmentInfo = { voiceId?: unknown; segment?: unknown; rotated?: unknown; switchMs?: unknown; at?: unknown };
+export type VoiceSegmentInfo = { voiceId?: unknown; segment?: unknown; rotated?: unknown; switchMs?: unknown; pinned?: unknown; at?: unknown };
 export type VoiceRotationStats = { segments: number; rotations: number; consecutiveRepeats: number; distinctVoices: number; switchMsMax: number };
 
 export function recordVoiceSegment(info: VoiceSegmentInfo = {}): VoiceTelemetryEvent | null {
@@ -447,11 +447,12 @@ export function recordVoiceSegment(info: VoiceSegmentInfo = {}): VoiceTelemetryE
   if (voiceId === '') return null;
   const segment = safeCode(info.segment, 32);
   const rotated = info.rotated === true;
+  const pinned = info.pinned === true;
   const switchMs = Math.max(0, Math.min(600_000, Math.round(finiteNum(info.switchMs) ?? 0)));
   const v = state.voice;
   v.segments += 1;
   if (rotated) v.rotations += 1;
-  if (v.lastVoiceId !== '' && v.lastVoiceId === voiceId) v.consecutiveRepeats += 1;
+  if (!pinned && v.lastVoiceId !== '' && v.lastVoiceId === voiceId) v.consecutiveRepeats += 1;
   v.distinct.add(voiceId);
   v.lastVoiceId = voiceId;
   if (switchMs > v.switchMsMax) v.switchMsMax = switchMs;

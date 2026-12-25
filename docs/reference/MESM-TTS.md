@@ -85,6 +85,21 @@ A browser heap and a device's resident memory measure different things.
   `prefetchMesmVoice(voiceId)` helper (same-origin base check only, never loads
   a second WASM engine), and a loader that fetches
   from `/mesm-tts/` only and checks every file against a pinned size and SHA-256.
+  The loader caches verified shared assets, imported modules and the v3
+  front-end runtime per loader instance; switching voices fetches only the new
+  Phonon `voices/<id>.pdn` weight (Heart fetches no `/pv/` or `/voices/` file),
+  and the player aborts a superseded pending load's `AbortSignal`, calls the old
+  engine's `release()` (when present) before replacing it, and holds one voice
+  engine at a time. Failure list: `mesm-tts.test.ts` (M12/M13). Measured in
+  Bun tests: heart -> maeve -> heart on one loader called `loadParadee` once,
+  imported `v3/paradee.mjs` once and `pv/engine/pdn.mjs` once, fetched
+  `v3/models/v3.pdn` once and `voices/maeve.pdn` once, never fetched a Heart
+  `.pdn`, and aborted a superseded pending load immediately. Manifest sizes:
+  Heart 15 assets 1,930,373 bytes (1.93 MB), compact cast union 21 assets
+  19,496,443 bytes (19.50 MB), full cast union 27 assets 55,177,395 bytes
+  (55.18 MB). Live browser RSS and the publisher engines' internal WASM heap
+  reclamation are not measured here; the design keeps at most one voice's
+  weights referenced after `release()`.
   Playback speed (0.5–3×) is passed to the engine's pitch-preserving `synth` rate,
   and nothing else changes speed: an `AudioBufferSourceNode.playbackRate` stays 1,
   because resampling moves pitch. A change mid-sentence synthesizes the sentence
@@ -255,16 +270,24 @@ auto. Fire-and-forget `.pdn` cache warming avoids loading a second engine in
 RAM. A listener can pin one of the ten voices with `loadVoiceChoice`, or leave
 the default `'auto'` natural rotation (`pickSegmentVoice` in `voice-choice.ts`,
 driven per segment by `deck-web.ts`). `DJ_ROTATION_CAST` starts on Heart and
-alternates US/UK timbres; adjacent segments never repeat a voice, and the
-telemetry summary (`recordVoiceSegment` / `voiceRotationStats`) measures
-distinct voices, consecutive repeats and voice-switch time with zero PII.
-`resolveSpeakerVoice(speaker, choice, overrides)` still gives a scripted
-speaker a catalog voice (falling back to the listener's pin or Heart). Joins
-and level already belong to the voice, not the player. Still to build when
-scripts arrive: synthesis per speaker turn, holding more than one voice loaded
-(each Phonon voice adds its weights to memory), and the Phase 2 native
-`DeckItem.voice` path into iOS `AutoradioKit` and Android `DeckMediaEngine.kt`
-via `NATIVE_VOICE_MAP`.
+alternates US/UK timbres; adjacent segments never repeat a voice, a session
+map keeps an item id's assigned voice across replays, and a rotated voice that
+fails before sound is dropped for the session and the same item replays in the
+last good voice (or Heart). A failed voice never fails the item or stops the
+deck. Device tiers are explicit: `saveData` or `2g`/`slow-2g` keeps Heart with
+no multi-voice downloads or prefetch; other `slow()`/low-memory hosts use the
+four-voice `COMPACT_ROTATION_CAST`; others use all ten. The Settings row 0
+subtitle names that tier truthfully, and explicitly pinned segments are
+excluded from `consecutiveRepeats`. `deck-web.ts` triggers the next held voice
+prefetch in both `startSpeech` and `enqueue` (deduplicated per loaded/in-flight
+voice), and stamps `switchMs` at the first real sound onset, excluding paused
+time before sound. `resolveSpeakerVoice(speaker, choice, overrides)` still
+gives a scripted speaker a catalog voice (falling back to the listener's pin or
+Heart). Joins and level already belong to the voice, not the player. Still to
+build when scripts arrive: synthesis per speaker turn, holding more than one
+voice loaded (each Phonon voice adds its weights to memory), and the Phase 2
+native `DeckItem.voice` path into iOS `AutoradioKit` and Android
+`DeckMediaEngine.kt` via `NATIVE_VOICE_MAP`.
 
 The default phonemizer uses US English even for British voices. Check the UK
 Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising

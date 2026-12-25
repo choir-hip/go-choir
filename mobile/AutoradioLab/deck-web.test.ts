@@ -14,13 +14,21 @@
 //  W10 multi-voice DJ rotation (written before the change): consecutive speech items rotate voices naturally without
 //     repeating, measure switch time, and record diversity metrics; explicit accessibility pins and fixed overrides
 //     stay fixed; compact devices use the four-voice cast; wipe resets cast and metrics; next held speech voice prefetches.
+//  W11 review fixes (written before the change):
+//     B1 a rotated voice that fails to load/synthesize before sound is dropped from the session cast and the SAME item
+//        replays in the last good voice (or Heart), never failing the item or stopping the deck.
+//     R1 replaying the same itemId 3x keeps one voice.
+//     R2 a rapid skip aborts the superseded voice fetch signal.
+//     R3 saveData/2g/slow-2g keeps Autoradio on Heart with 0 speculative prefetch.
+//     R4 play()-then-enqueue() (runtime order) triggers prefetch for the enqueued rotated voice without duplicate fetches.
+//     R5 switchMs is stamped at the real first sound onset even with no poll over a 45 s segment, excluding paused time.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { item, type DeckItem } from './deck.ts';
 import { createWebDeck, estimateSpeechSeconds, isWebDeckHost, setWebDeckForTest, unlockWebAudio, webDeck, type SpeechPlayer, type WebAudioElement } from './deck-web.ts';
 import { deckPort, effectiveDeckState } from './deck-native.ts';
 import { currentVoiceId, forgetVoiceChoice, saveVoiceChoice, wipeVoiceChoice } from './voice-choice.ts';
 import { forgetWebSpeed, saveWebSpeed } from './web-speed.ts';
-import { createWebAudioOutput, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
+import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, resetSharedWebAudioForTest, type MesmOutcome, type MesmReport } from './mesm-tts.ts';
 import { radioMove, resetRadio } from './radio-bridge.ts';
 import { resetTelemetryForTest, voiceRotationStats } from './telemetry.ts';
 
@@ -678,6 +686,7 @@ describe('W10 multi-voice rotation', () => {
     expect(stats.segments).toBe(2);
     expect(stats.rotations).toBe(0);
     expect(stats.distinctVoices).toBe(1);
+    expect(stats.consecutiveRepeats).toBe(0);
   });
 
   test('compact devices rotate the four-voice cast and wipe resets cast and metrics', async () => {
@@ -714,5 +723,215 @@ describe('W10 multi-voice rotation', () => {
     fixed.finish('ended'); await tick(); await fixedDeck.state();
     expect(fixed.calls.map((c) => c.voice)).toEqual(['wren', 'wren']);
     expect(prefetched).toEqual(['miles']);
+  });
+});
+
+describe('W11 review fixes', () => {
+  const seg = (id: string, s = 'story'): DeckItem =>
+    item({ id, kind: 'speech', title: id, paragraphs: 'One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.', segment: s });
+
+  function scriptedSpeech(fail: (voice: string) => MesmOutcome | undefined) {
+    const calls: { text: string; voice: string }[] = [];
+    let heard = { media: 0, samples: 0, words: '' };
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(text, voice) {
+        calls.push({ text, voice });
+        heard = { media: 0, samples: 0, words: '' };
+        const bad = fail(voice);
+        if (bad) {
+          report = { ...report, availability: bad === 'unavailable' ? 'unavailable' : 'error', playback: 'idle', message: 'The voice files are not here.' };
+          return Promise.resolve(bad);
+        }
+        heard = { media: 0, samples: 1, words: text };
+        report = { ...report, availability: 'ready', playback: 'playing', message: '' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() { report = { ...report, playback: 'paused' }; },
+      resume() { report = { ...report, playback: 'playing' }; },
+      stop() { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.('cancelled'); },
+      setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard: heard.samples > 0, samples: heard.samples, at: heard.samples > 0 ? Math.min(1, heard.media / estimateSpeechSeconds(heard.words)) : 0 }),
+    };
+    return {
+      player, calls,
+      finish: (o: MesmOutcome = 'ended') => { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); },
+    };
+  }
+
+  function timedSpeech() {
+    const calls: { text: string; voice: string }[] = [];
+    let heard = false, samples = 0, words = '', firstSound: number | undefined;
+    let finish: ((o: MesmOutcome) => void) | undefined;
+    let report: MesmReport = { availability: 'ready', playback: 'idle', message: '' };
+    const player: SpeechPlayer = {
+      play(text, voice) {
+        calls.push({ text, voice }); heard = false; samples = 0; words = text; firstSound = undefined;
+        report = { ...report, playback: 'playing' };
+        return new Promise<MesmOutcome>((r) => { finish = r; });
+      },
+      pause() {}, resume() {}, stop() { const f = finish; finish = undefined; f?.('cancelled'); }, setSpeed() {},
+      report: () => report,
+      progress: () => ({ heard, samples, at: heard ? Math.min(1, (samples / 24000) / estimateSpeechSeconds(words)) : 0 }),
+      firstSoundAt: () => firstSound,
+    };
+    return {
+      player, calls,
+      sound(at: number) { heard = true; samples = 24000; firstSound = at; },
+      finish(o: MesmOutcome = 'ended') { report = { ...report, playback: 'idle' }; const f = finish; finish = undefined; f?.(o); },
+    };
+  }
+
+  function withNavigator(connection: unknown): () => void {
+    const desc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { value: { connection }, configurable: true, writable: true });
+    return () => { if (desc) Object.defineProperty(globalThis, 'navigator', desc); else delete (globalThis as { navigator?: unknown }).navigator; };
+  }
+
+  test('B1 a rotated-voice failure drops the voice and replays the same item in the last good voice without stopping', async () => {
+    resetTelemetryForTest();
+    const failing = new Set(['miles', 'maeve']);
+    const f = scriptedSpeech((v) => (failing.has(v) ? 'unavailable' : undefined));
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('s1', 'opening'));
+    for (const id of ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's10', 's11', 's12']) await deck.enqueue(seg(id));
+    for (let i = 0; i < 11; i++) {
+      f.finish('ended');
+      await tick(); await tick();
+      const st = await deck.state();
+      expect(st.why).not.toBe('stopped');
+    }
+    const st = await deck.state();
+    expect(st.item).toBe('s12');
+    expect(st.why).toBe('playing');
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'heart', 'maeve', 'heart', 'hadley', 'edwin', 'wren', 'trevor', 'bryony', 'everly', 'hugh', 'heart', 'hadley']);
+    expect(f.calls.filter((c) => c.voice === 'miles').length).toBe(1);
+    expect(f.calls.filter((c) => c.voice === 'maeve').length).toBe(1);
+    for (const id of ['s1', 's2', 's3']) expect(st.journal.find((l) => l.type === 'ended' && l.item === id)).toMatchObject({ end: 'finished', rendered: true });
+    expect(st.journal.some((l) => l.type === 'ended' && l.end === 'failed')).toBe(false);
+  });
+
+  test('B1 fallback uses the last voice that loaded successfully, not always Heart', async () => {
+    resetTelemetryForTest();
+    const f = scriptedSpeech((v) => (v === 'maeve' ? 'error' : undefined));
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('g1', 'opening'));
+    await deck.enqueue(seg('g2'));
+    await deck.enqueue(seg('g3'));
+    f.finish('ended'); await tick(); await deck.state();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles']);
+    f.finish('ended'); await tick(); await tick(); await deck.state();
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'miles', 'maeve', 'miles']);
+    expect((await deck.state()).item).toBe('g3');
+    expect((await deck.state()).why).toBe('playing');
+  });
+
+  test('R1 replaying the same itemId three times keeps its assigned voice', async () => {
+    resetTelemetryForTest();
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: () => undefined });
+    const same = seg('same');
+    await deck.play(same);
+    await deck.play(same);
+    await deck.act('stop');
+    await deck.play(same);
+    expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'heart', 'heart']);
+    await deck.play(seg('other'));
+    expect(f.calls.at(-1)!.voice).toBe('miles');
+  });
+
+  test('R2 a rapid skip aborts the superseded voice fetch signal', async () => {
+    resetTelemetryForTest();
+    const fetched: { url: string; signal?: AbortSignal }[] = [];
+    const env = {
+      wasm: true,
+      fetch: (url: string, init?: { signal?: AbortSignal }) => {
+        fetched.push({ url, signal: init?.signal });
+        return new Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      },
+      importModule: async (): Promise<unknown> => ({}),
+    };
+    const player = new MesmTtsPlayer({
+      load: createWebMesmLoader(env as never),
+      open: () => ({ write() {}, drain: async () => undefined, pause() {}, resume() {}, stop() {} }),
+    });
+    const deck = createWebDeck({ createPlayer: () => player, now: () => 0, prefetch: () => undefined });
+    await deck.play(seg('k1', 'opening'));
+    for (let i = 0; i < 20 && fetched.length === 0; i++) await Promise.resolve();
+    expect(fetched.length).toBeGreaterThan(0);
+    const firstSignal = fetched[0].signal;
+    expect(firstSignal?.aborted).toBe(false);
+    await deck.enqueue(seg('k2'));
+    await deck.act('skip');
+    for (let i = 0; i < 20; i++) await tick();
+    expect(firstSignal?.aborted).toBe(true);
+  });
+
+  test('R3 saveData, 2g and slow-2g stay on Heart with zero speculative prefetch', async () => {
+    for (const connection of [{ saveData: true }, { effectiveType: '2g' }, { effectiveType: 'slow-2g' }]) {
+      resetTelemetryForTest();
+      const restore = withNavigator(connection);
+      try {
+        const prefetched: string[] = [];
+        const f = fakeSpeech();
+        const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: (id) => { prefetched.push(id); }, compact: () => true });
+        await deck.play(seg('d1', 'opening'));
+        await deck.enqueue(seg('d2'));
+        await deck.enqueue(seg('d3'));
+        f.finish('ended'); await tick(); await deck.state();
+        f.finish('ended'); await tick(); await deck.state();
+        expect(f.calls.map((c) => c.voice)).toEqual(['heart', 'heart', 'heart']);
+        expect(prefetched).toEqual([]);
+        expect(voiceRotationStats().rotations).toBe(0);
+      } finally { restore(); }
+    }
+  });
+
+  test('R4 play-then-enqueue prefetches the enqueued rotated voice without duplicating cached or in-flight fetches', async () => {
+    resetTelemetryForTest();
+    const prefetched: string[] = [];
+    const f = fakeSpeech();
+    const deck = createWebDeck({ player: f.player, now: () => 0, prefetch: (id) => { prefetched.push(id); return new Promise<boolean>(() => undefined); } });
+    await deck.play(seg('r1', 'opening'));
+    expect(prefetched).toEqual([]);
+    await deck.enqueue(seg('r2'));
+    expect(prefetched).toEqual(['miles']);
+    await deck.enqueue(seg('r2'));
+    await deck.enqueue(seg('r3'));
+    expect(prefetched).toEqual(['miles']);
+  });
+
+  test('R5 switchMs is stamped at real first sound onset even with no poll over 45 s', async () => {
+    resetTelemetryForTest();
+    let now = 0;
+    const t = timedSpeech();
+    const deck = createWebDeck({ player: t.player, now: () => now, prefetch: () => undefined });
+    await deck.play(seg('long'));
+    now = 100; t.sound(100);
+    now = 45100;
+    t.finish('ended'); await tick();
+    const st = await deck.state();
+    expect(st.journal.find((l) => l.type === 'sounding' && l.item === 'long')).toBeTruthy();
+    expect(voiceRotationStats().switchMsMax).toBe(100);
+  });
+
+  test('R5 paused time before first sound is excluded from switchMs', async () => {
+    resetTelemetryForTest();
+    let now = 0;
+    const t = timedSpeech();
+    const deck = createWebDeck({ player: t.player, now: () => now, prefetch: () => undefined });
+    await deck.play(seg('paused'));
+    now = 1000;
+    expect((await deck.act('pause')).why).toBe('paused_listener');
+    now = 11000;
+    expect((await deck.act('resume')).why).toBe('starting');
+    now = 11100; t.sound(11100);
+    now = 11200;
+    await deck.state();
+    expect(voiceRotationStats().switchMsMax).toBe(1100);
   });
 });

@@ -20,6 +20,8 @@
 //  V21 pickSegmentVoice repeats the previous voice, fails to rotate opening/transition into story, ignores script overrides or explicit pins, or breaks on corrupt preferences.
 //  V22 preference is not auto by default and after sign-out/wipe, or a pinned voice is not returned by preference/currentVoiceId/loadVoiceChoice.
 //  V23 the Settings picker's row 0 is not Natural rotation (selected by default), or choosing it does not return to rotation with a Heart sample.
+// Review fixes (written before the change):
+//  V24 the Natural rotation subtitle is not truthful for the active tier: ten voices on full, four on compact, one (Heart) on data saver/2g.
 import { describe, expect, test } from 'bun:test';
 import { nextGeneration } from './api.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
@@ -399,5 +401,34 @@ describe('natural multi-voice rotation', () => {
     expect(plays).toEqual(['maeve', 'heart']);
     expect(back.message).toBe('');
     expect(voiceSampleLine(resolveVoice('heart'))).toContain('Heart');
+  });
+
+  test('V24 the Natural rotation subtitle matches the active device tier', async () => {
+    const m = mem();
+    const g = globalThis as { navigator?: unknown; choirWeb?: unknown };
+    const navDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const beforeChoir = g.choirWeb;
+    const accent = async (): Promise<string> => (await voicePickerView(m.storage)).rows[0].accent;
+    try {
+      delete g.choirWeb;
+      Object.defineProperty(globalThis, 'navigator', { value: { connection: { effectiveType: '4g', saveData: false } }, configurable: true, writable: true });
+      expect(await accent()).toBe('Rotates across all ten voices');
+      g.choirWeb = { slow: () => true };
+      expect(await accent()).toBe('Rotates across four voices');
+      expect(await accent()).not.toContain('ten');
+      g.choirWeb = { slow: () => false };
+      for (const connection of [{ saveData: true }, { effectiveType: '2g' }, { effectiveType: 'slow-2g' }]) {
+        Object.defineProperty(globalThis, 'navigator', { value: { connection }, configurable: true, writable: true });
+        const a = await accent();
+        expect(a).not.toContain('ten');
+        expect(a.toLowerCase()).toContain('one voice');
+        expect(a).toContain('Heart');
+      }
+      Object.defineProperty(globalThis, 'navigator', { value: { connection: { effectiveType: '3g', saveData: false } }, configurable: true, writable: true });
+      expect(await accent()).toBe('Rotates across all ten voices');
+    } finally {
+      if (navDesc) Object.defineProperty(globalThis, 'navigator', navDesc);
+      if (beforeChoir === undefined) delete g.choirWeb; else g.choirWeb = beforeChoir;
+    }
   });
 });

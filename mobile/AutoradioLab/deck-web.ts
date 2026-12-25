@@ -13,13 +13,14 @@
 // Failure list: deck-web.test.ts (W1 to W8, W10), deck-web-audible.test.ts (A1 to A12).
 import { DECK_HELD_MAX, NO_PLACE, deckRunning, type DeckEnd, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, prefetchMesmVoice, resetSharedWebAudioForTest, unlockWebAudio as unlockAudioContext, webAudioAudible, type MesmOutcome, type MesmProgress, type MesmReport } from './mesm-tts.ts';
-import { currentVoicePreference, pickSegmentVoice, resolveVoice } from './voice-choice.ts';
+import { DEFAULT_VOICE_ID, VOICES, currentVoicePreference, isDataSaverConnection, pickSegmentVoice, resolveVoice, webHostSlow } from './voice-choice.ts';
 import { recordVoiceSegment, resetVoiceRotation } from './telemetry.ts';
 import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
 
 /** What the deck needs of a speech player: MesmTtsPlayer is one, a test passes a fake. */
 export type SpeechPlayer = {
-  play(text: string, voiceId: string, speed?: number): Promise<MesmOutcome>;
+  /** `now` is the deck's millisecond clock, passed so a real player can stamp first-sound onset in the same time base. */
+  play(text: string, voiceId: string, speed?: number, now?: () => number): Promise<MesmOutcome>;
   pause(): void;
   resume(): void;
   stop(): void;
@@ -27,7 +28,11 @@ export type SpeechPlayer = {
   progress(): MesmProgress;
   /** The voice's load missed its deadline: kept once, dropped the second time. */
   loadWasLate?(): void;
+  /** Abort an in-flight voice load superseded by skip/replace/stop/wipe (a loaded voice is kept). */
+  cancelLoad?(): void;
   setSpeed?(speed: number): void;
+  /** The deck-clock timestamp when the current/last play first produced sound, when the player can tell. */
+  firstSoundAt?(): number | undefined;
 };
 
 /** What the deck needs of an HTML audio element: the browser's Audio is one, a test passes a fake. */
@@ -59,6 +64,8 @@ export type WebDeckDeps = {
   preference?: () => string;
   /** Use the four-voice compact cast on low-memory / slow devices (default: choirWeb.slow() === true). */
   compact?: () => boolean;
+  /** Data-saver / 2G budget: single Heart voice, no multi-voice downloads or prefetch (default isDataSaverConnection). */
+  dataSaver?: () => boolean;
   /** Warm the next held speech voice's files (best-effort; tests pass a spy). Default prefetchMesmVoice. */
   prefetch?: (voiceId: string) => unknown;
   /** The listener's playback speed, read when the deck is made (default currentWebSpeed). */
@@ -190,10 +197,8 @@ function defaultAudioReady(): boolean {
   return !isWebDeckHost() || webAudioAudible();
 }
 
-/** Compact cast on low-memory or slow devices detected by the web page host (choirWeb.slow). */
-function defaultCompact(): boolean {
-  try { return (globalThis as { choirWeb?: { slow?: () => boolean } }).choirWeb?.slow?.() === true; } catch { return false; }
-}
+/** The most item ids whose assigned voice is remembered per session. */
+const ITEM_VOICE_MAX = 256;
 
 const gestureTargets = new Set<object>();
 function installGestureUnlock(): void {
@@ -258,11 +263,16 @@ type Current = {
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
   cleanup?: () => void;
-  /** Speech: the chosen voice for this segment, whether it rotated from the previous one, when startSpeech began (ms), and whether it was recorded. */
+  /** Speech: the chosen voice for this segment, whether it rotated from the previous one, whether it came from a listener pin, when startSpeech began (ms), and whether it was recorded. */
   voiceId?: string;
   voiceRotated?: boolean;
+  voicePinned?: boolean;
   voiceStartedAt?: number;
   voiceRecorded?: boolean;
+  voiceOnsetAt?: number;
+  voiceSwitchMs?: number;
+  /** Speech: intervals paused before the first sound, excluded from the voice switch measurement. */
+  voicePauses?: { start: number; end?: number }[];
 };
 
 class WebDeckImpl implements WebDeck {
@@ -280,6 +290,7 @@ class WebDeckImpl implements WebDeck {
   private readonly explicitVoice: (() => string) | undefined;
   private readonly preference: () => string;
   private readonly compact: () => boolean;
+  private readonly dataSaver: () => boolean;
   private readonly prefetch: (voiceId: string) => unknown;
   private readonly createAudio: (url: string) => WebAudioElement | null;
   private readonly audioReady: () => boolean;
@@ -287,12 +298,20 @@ class WebDeckImpl implements WebDeck {
   /** Natural rotation state: the last voice used and the next cast index (both reset on wipe). */
   private lastSpokenVoice = '';
   private castIndex = 0;
+  /** Session rotation memory and availability: bounded itemId -> voice assignment, failed voices, last good voice, loaded/prefetched voices. */
+  private itemVoices = new Map<string, string>();
+  private unavailableVoices = new Set<string>();
+  private lastGoodVoice = '';
+  private loadedVoices = new Set<string>();
+  private prefetchedVoices = new Set<string>();
+  private prefetchInflight = new Set<string>();
 
   constructor(private readonly deps: WebDeckDeps) {
     this.now = deps.now ?? (() => Date.now());
     this.explicitVoice = deps.voice;
     this.preference = deps.preference ?? currentVoicePreference;
-    this.compact = deps.compact ?? defaultCompact;
+    this.compact = deps.compact ?? webHostSlow;
+    this.dataSaver = deps.dataSaver ?? isDataSaverConnection;
     this.prefetch = deps.prefetch ?? ((id) => prefetchMesmVoice(id));
     this.createAudio = deps.createAudio ?? defaultCreateAudio;
     this.audioReady = deps.audioReady ?? defaultAudioReady;
@@ -367,22 +386,68 @@ class WebDeckImpl implements WebDeck {
     this.why = 'playing';
     if (cur.rendered) return;
     cur.rendered = true;
-    this.recordVoice(cur);
+    if (cur.kind === 'speech') this.stampVoiceOnset(cur);
     this.emit('sounding', cur, { block: 0, seconds: clamp(this.elapsedOf(cur), 0, Math.max(0, this.durationOf(cur)) || Number.MAX_SAFE_INTEGER), final: 0, rendered: true });
   }
 
-  /** Record the segment's voice, rotation flag and time from startSpeech to first sound (zero-PII, best-effort). */
-  private recordVoice(cur: Current): void {
-    if (cur.kind !== 'speech' || cur.voiceRecorded || !cur.voiceId) return;
+  /** Stamp the segment's voice, rotation flag and switch time at real first sound onset, excluding paused time before sound. */
+  private stampVoiceOnset(cur: Current): void {
+    if (cur.voiceRecorded || !cur.voiceId) return;
+    const started = cur.voiceStartedAt ?? this.now();
+    const playerOnset = cur.speech?.firstSoundAt?.();
+    const onset = cur.voiceOnsetAt ?? (typeof playerOnset === 'number' && Number.isFinite(playerOnset) ? playerOnset : this.now());
+    cur.voiceOnsetAt = onset;
+    let paused = 0;
+    for (const span of cur.voicePauses ?? []) {
+      const a = Math.max(started, span.start);
+      const b = Math.min(onset, span.end ?? onset);
+      if (b > a) paused += b - a;
+    }
+    const switchMs = Math.max(0, Math.round(onset - started - paused));
+    cur.voiceSwitchMs = switchMs;
+    this.lastGoodVoice = cur.voiceId;
+    this.loadedVoices.add(cur.voiceId);
     cur.voiceRecorded = true;
-    const switchMs = Math.max(0, this.now() - (cur.voiceStartedAt ?? this.now()));
-    try { recordVoiceSegment({ voiceId: cur.voiceId, segment: cur.item.segment, rotated: cur.voiceRotated === true, switchMs }); } catch { /* measurement never breaks playback */ }
+    try { recordVoiceSegment({ voiceId: cur.voiceId, segment: cur.item.segment, rotated: cur.voiceRotated === true, pinned: cur.voicePinned === true, switchMs }); } catch { /* measurement never breaks playback */ }
+  }
+
+  private openVoicePause(cur: Current): void {
+    if (cur.kind !== 'speech' || cur.rendered) return;
+    const spans = (cur.voicePauses ??= []);
+    if (spans.some((s) => s.end === undefined)) return;
+    spans.push({ start: this.now() });
+  }
+
+  private closeVoicePause(cur: Current): void {
+    if (cur.kind !== 'speech' || cur.rendered) return;
+    const open = cur.voicePauses?.find((s) => s.end === undefined);
+    if (open) open.end = this.now();
+  }
+
+  private rememberItemVoice(id: string, voiceId: string): void {
+    if (!id) return;
+    if (this.itemVoices.has(id)) this.itemVoices.delete(id);
+    this.itemVoices.set(id, voiceId);
+    while (this.itemVoices.size > ITEM_VOICE_MAX) {
+      const first = this.itemVoices.keys().next().value;
+      if (first === undefined) break;
+      this.itemVoices.delete(first);
+    }
   }
 
   private warmVoice(voiceId: string): void {
+    if (!voiceId || this.unavailableVoices.has(voiceId)) return;
+    if (this.loadedVoices.has(voiceId) || this.prefetchedVoices.has(voiceId) || this.prefetchInflight.has(voiceId)) return;
     try {
       const p = this.prefetch(voiceId);
-      if (p && typeof (p as Promise<unknown>).catch === 'function') (p as Promise<unknown>).catch(() => undefined);
+      if (p && typeof (p as Promise<unknown>).then === 'function') {
+        this.prefetchInflight.add(voiceId);
+        (p as Promise<unknown>).then((ok) => {
+          if (ok !== false) this.prefetchedVoices.add(voiceId);
+        }, () => undefined).finally(() => { this.prefetchInflight.delete(voiceId); });
+      } else {
+        this.prefetchedVoices.add(voiceId);
+      }
     } catch { /* prefetch is best-effort */ }
   }
 
@@ -402,7 +467,7 @@ class WebDeckImpl implements WebDeck {
     if (deckRunning(this.why)) {
       cur.elapsed = this.elapsedOf(cur);
       cur.since = null;
-      if (cur.kind === 'speech') { try { cur.speech?.pause(); } catch { /* gone */ } }
+      if (cur.kind === 'speech') { try { cur.speech?.pause(); } catch { /* gone */ } this.openVoicePause(cur); }
       else { try { cur.audio?.pause(); } catch { /* gone */ } }
     }
     this.why = 'paused_listener';
@@ -505,32 +570,69 @@ class WebDeckImpl implements WebDeck {
     let player: SpeechPlayer;
     try { player = this.player(); } catch (e) { this.endCurrent('failed', { rendered: false, seconds: 0, reason: reasonOf(e) || 'the voice could not start' }, true); return; }
     cur.speech = player;
-    const compact = this.compact();
-    const preference = this.explicitVoice ? '' : this.preference();
-    let voice: string;
-    let nextIndex = this.castIndex;
-    if (this.explicitVoice) {
-      voice = resolveVoice(this.explicitVoice()).id;
-    } else {
-      const picked = pickSegmentVoice({ itemId: cur.item.id, segment: cur.item.segment, preference, lastVoiceId: this.lastSpokenVoice, castIndex: this.castIndex, compact });
-      voice = picked.voice.id;
-      nextIndex = picked.nextIndex;
-      cur.voiceRotated = picked.rotated;
-      // Warm the next held speech item's voice in the browser HTTP cache when it differs (best-effort, never loads a second engine).
-      const nextSpeech = this.held.find((h) => h.kind !== 'audio');
-      if (nextSpeech) {
-        const nextPick = pickSegmentVoice({ itemId: nextSpeech.id, segment: nextSpeech.segment, preference, lastVoiceId: voice, castIndex: nextIndex, compact });
-        if (nextPick.voice.id !== voice) this.warmVoice(nextPick.voice.id);
-      }
+    const picked = this.chooseVoiceForItem(cur.item);
+    cur.voiceId = picked.voice;
+    cur.voiceRotated = picked.rotated;
+    cur.voicePinned = picked.pinned;
+    if (picked.nextIndex !== undefined) this.castIndex = picked.nextIndex;
+    this.lastSpokenVoice = picked.voice;
+    this.prefetchNextHeld();
+    this.beginSpeechAttempt(cur, picked.voice);
+  }
+
+  /** Choose the voice for a starting item: fixed test voice, data-saver Heart, listener pin, stable item assignment, then rotation. */
+  private chooseVoiceForItem(item: DeckItem): { voice: string; rotated: boolean; pinned: boolean; nextIndex?: number } {
+    if (this.explicitVoice) return { voice: resolveVoice(this.explicitVoice()).id, rotated: false, pinned: false };
+    if (this.dataSaver()) return { voice: DEFAULT_VOICE_ID, rotated: false, pinned: false };
+    const preference = this.preference();
+    const pin = VOICES.find((v) => v.id === preference);
+    if (pin) return { voice: pin.id, rotated: false, pinned: true };
+    const mapped = item.id ? this.itemVoices.get(item.id) : undefined;
+    if (mapped && !this.unavailableVoices.has(mapped) && VOICES.some((v) => v.id === mapped)) {
+      return { voice: mapped, rotated: false, pinned: false };
     }
-    cur.voiceId = voice;
-    this.lastSpokenVoice = voice;
-    this.castIndex = nextIndex;
+    const picked = pickSegmentVoice({
+      itemId: item.id, segment: item.segment, preference, lastVoiceId: this.lastSpokenVoice,
+      castIndex: this.castIndex, compact: this.compact(), exclude: this.unavailableVoices,
+    });
+    if (item.id) this.rememberItemVoice(item.id, picked.voice.id);
+    return { voice: picked.voice.id, rotated: picked.rotated, pinned: false, nextIndex: picked.nextIndex };
+  }
+
+  /** The voice auto rotation would assign to `item` next, without mutating rotation state; undefined when pinned/data-saver/fixed. */
+  private predictAutoVoice(item: DeckItem): string | undefined {
+    if (this.explicitVoice || this.dataSaver()) return undefined;
+    const preference = this.preference();
+    if (VOICES.some((v) => v.id === preference)) return undefined;
+    const mapped = item.id ? this.itemVoices.get(item.id) : undefined;
+    if (mapped && !this.unavailableVoices.has(mapped) && VOICES.some((v) => v.id === mapped)) return mapped;
+    return pickSegmentVoice({
+      itemId: item.id, segment: item.segment, preference, lastVoiceId: this.lastSpokenVoice,
+      castIndex: this.castIndex, compact: this.compact(), exclude: this.unavailableVoices,
+    }).voice.id;
+  }
+
+  /** Warm the next held speech item's rotated voice when it differs from the current voice (no speculative fetch on data-saver). */
+  private prefetchNextHeld(): void {
+    if (this.explicitVoice || this.dataSaver()) return;
+    const preference = this.preference();
+    if (VOICES.some((v) => v.id === preference)) return;
+    const nextSpeech = this.held.find((h) => h.kind !== 'audio');
+    if (!nextSpeech) return;
+    const nextVoice = this.predictAutoVoice(nextSpeech);
+    if (!nextVoice) return;
+    const currentVoice = this.current?.kind === 'speech' && this.current.voiceId ? this.current.voiceId : this.lastSpokenVoice;
+    if (nextVoice !== currentVoice) this.warmVoice(nextVoice);
+  }
+
+  private beginSpeechAttempt(cur: Current, voice: string): void {
+    const player = cur.speech;
+    if (!player) { this.endCurrent('failed', { rendered: false, seconds: 0, reason: 'the voice could not start' }, true); return; }
     let outcome: Promise<MesmOutcome>;
-    try { player.setSpeed?.(this.curSpeed); outcome = player.play(cur.item.paragraphs, voice, this.curSpeed); } catch (e) {
-      this.endCurrent('failed', { rendered: false, seconds: 0, reason: reasonOf(e) || 'the voice could not start' }, true);
-      return;
-    }
+    try {
+      player.setSpeed?.(this.curSpeed);
+      outcome = player.play(cur.item.paragraphs, voice, this.curSpeed, this.now);
+    } catch (e) { this.speechOutcome(cur.token, 'error', reasonOf(e)); return; }
     const token = cur.token;
     const done = (o: MesmOutcome, why = ''): void => { this.speechOutcome(token, o, why); };
     try {
@@ -539,6 +641,37 @@ class WebDeckImpl implements WebDeck {
         (maybe as { then: (yes: (o: MesmOutcome) => void, no: (e: unknown) => void) => unknown }).then((o) => done(o), (e) => done('error', reasonOf(e)));
       } else done(maybe as MesmOutcome);
     } catch (e) { done('error', reasonOf(e)); }
+    // Observe an async player's immediate first sound without waiting for a state poll (Exact Web refuses timers; a microtask is not one).
+    try {
+      Promise.resolve().then(() => {
+        if (this.current === cur && cur.token === token && !cur.rendered) this.refresh();
+      }).catch(() => undefined);
+    } catch { /* no microtask */ }
+  }
+
+  /** A rotated voice failed before any sound: drop it from the session cast and replay the SAME item in the last good voice (or Heart). */
+  private recoverRotatedVoice(cur: Current): boolean {
+    if (cur.voiceRotated !== true || cur.rendered || this.heardOf(cur)) return false;
+    const failed = cur.voiceId;
+    if (!failed) return false;
+    this.unavailableVoices.add(failed);
+    const lastGood = this.lastGoodVoice && this.lastGoodVoice !== failed ? resolveVoice(this.lastGoodVoice).id : '';
+    const fallback = lastGood || (failed !== DEFAULT_VOICE_ID ? DEFAULT_VOICE_ID : '');
+    if (!fallback) return false;
+    if (cur.item.id) this.rememberItemVoice(cur.item.id, fallback);
+    try { cur.speech?.stop(); } catch { /* gone */ }
+    cur.rendered = false;
+    cur.voiceRecorded = false;
+    cur.seen = 0; cur.movedAt = -Infinity; cur.waited = 0; cur.checkedAt = this.now(); cur.elapsed = 0;
+    cur.voicePauses = [];
+    cur.voiceOnsetAt = undefined; cur.voiceSwitchMs = undefined;
+    cur.voiceId = fallback;
+    cur.voiceRotated = false;
+    cur.voicePinned = false;
+    cur.voiceStartedAt = this.now();
+    this.lastSpokenVoice = fallback;
+    this.beginSpeechAttempt(cur, fallback);
+    return true;
   }
 
   private speechOutcome(token: number, outcome: MesmOutcome, why = ''): void {
@@ -547,11 +680,15 @@ class WebDeckImpl implements WebDeck {
     if (outcome === 'cancelled') return;
     if (outcome === 'ended') {
       // An end with nothing heard is no end: never finished, never rendered.
-      if (!this.heardOf(cur)) { this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, true); return; }
+      if (!this.heardOf(cur)) {
+        if (this.recoverRotatedVoice(cur)) return;
+        this.endCurrent('failed', { rendered: false, reason: 'The voice made no sound.' }, true); return;
+      }
       this.markSounding(cur);
       this.endCurrent('finished', { rendered: true, seconds: cur.duration }, true);
       return;
     }
+    if (cur.voiceRotated === true && !cur.rendered && !this.heardOf(cur) && this.recoverRotatedVoice(cur)) return;
     const message = why || cur.speech?.report().message || '';
     this.endCurrent('failed', {
       rendered: this.heardOf(cur),
@@ -657,7 +794,11 @@ class WebDeckImpl implements WebDeck {
   state(): Promise<DeckState> { return Promise.resolve(this.snapshot()); }
 
   play(item: DeckItem): Promise<DeckState> {
-    if (this.current) this.endCurrent('replaced', { rendered: this.heardOf(this.current), seconds: this.elapsedOf(this.current) }, false);
+    if (this.current) {
+      const old = this.current;
+      this.endCurrent('replaced', { rendered: this.heardOf(old), seconds: this.elapsedOf(old) }, false);
+      try { old.speech?.cancelLoad?.(); } catch { /* gone */ }
+    }
     this.silentRun = 0;
     this.startItem(item);
     return Promise.resolve(this.snapshot());
@@ -667,6 +808,7 @@ class WebDeckImpl implements WebDeck {
     this.held = this.held.filter((h) => h.id !== item.id);
     if (at !== undefined && at >= 0 && at < this.held.length) this.held.splice(at);
     if (this.held.length < DECK_HELD_MAX) this.held.push(item);
+    if (this.current && this.current.kind === 'speech' && this.current.voiceId) this.prefetchNextHeld();
     return Promise.resolve(this.snapshot());
   }
 
@@ -694,6 +836,7 @@ class WebDeckImpl implements WebDeck {
         }
         if (!deckRunning(this.why)) {
           if (!this.audioReady()) { this.why = 'paused_listener'; break; }
+          this.closeVoicePause(cur);
           notifyBeforePlay();
           cur.since = this.now();
           cur.movedAt = cur.since; cur.checkedAt = cur.since; cur.waited = 0;
@@ -715,13 +858,19 @@ class WebDeckImpl implements WebDeck {
         break;
       }
       case 'stop': {
-        if (cur) this.endCurrent('stopped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
+        if (cur) {
+          this.endCurrent('stopped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
+          try { cur.speech?.cancelLoad?.(); } catch { /* gone */ }
+        }
         this.held = [];
         this.why = 'stopped';
         break;
       }
       case 'skip': {
-        if (cur) this.endCurrent('skipped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
+        if (cur) {
+          this.endCurrent('skipped', { rendered: this.heardOf(cur), seconds: this.elapsedOf(cur) }, false);
+          try { cur.speech?.cancelLoad?.(); } catch { /* gone */ }
+        }
         this.advance();
         break;
       }
@@ -763,6 +912,7 @@ class WebDeckImpl implements WebDeck {
   wipe(): Promise<DeckState> {
     this.token += 1;
     if (this.current) this.stopMedia(this.current);
+    try { this.speech?.cancelLoad?.(); } catch { /* gone */ }
     try { this.speech?.stop(); } catch { /* gone */ }
     this.curSpeed = 1;
     try { this.deps.player?.setSpeed?.(1); } catch { /* gone */ }
@@ -777,6 +927,12 @@ class WebDeckImpl implements WebDeck {
     this.lastHeard = false;
     this.lastSpokenVoice = '';
     this.castIndex = 0;
+    this.itemVoices.clear();
+    this.unavailableVoices.clear();
+    this.lastGoodVoice = '';
+    this.loadedVoices.clear();
+    this.prefetchedVoices.clear();
+    this.prefetchInflight.clear();
     resetVoiceRotation();
     return Promise.resolve(this.snapshot());
   }

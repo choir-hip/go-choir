@@ -178,8 +178,8 @@ export async function verifyMesmAsset(a: MesmAsset, bytes: Uint8Array): Promise<
 // ---- The player -------------------------------------------------------------------------------------------------------
 
 /** One loaded voice: raw 24 kHz mono audio for one sentence, before joins and level. `speed` is the pitch-preserving neural rate (0.5..3). */
-export type MesmEngine = { synth(sentence: string, speed?: number): Promise<Float32Array> };
-export type MesmLoader = (voice: Voice) => Promise<MesmEngine>;
+export type MesmEngine = { synth(sentence: string, speed?: number): Promise<Float32Array>; release?(): void };
+export type MesmLoader = (voice: Voice, signal?: AbortSignal) => Promise<MesmEngine>;
 /** Where a written chunk sits in its sentence: the chunk is the samples from `offsetSamples` of a sentence `totalSamples` long. */
 export type MesmWriteMeta = { sentence: number; totalSamples: number; offsetSamples: number };
 export type MesmPlayed = { samples: number; audible: boolean; sentence: number; fraction: number };
@@ -226,6 +226,8 @@ type Turn = {
   speedVersion: number; retune: () => void; retuned: Promise<typeof RETUNE>;
   /** The length of each sentence, and of all of them: what turns a place in a sentence into a share of the item. */
   lengths: number[]; before: number[]; total: number;
+  /** The deck clock (when given) and when the first audible chunk was actually scheduled/started. */
+  clock?: () => number; onset?: number; soundQueued?: boolean; stamp?: () => void;
 };
 function armRetune(t: Turn): void {
   t.retuned = new Promise<typeof RETUNE>((r) => { t.retune = () => r(RETUNE); });
@@ -270,17 +272,20 @@ function channelYield(): Promise<void> {
 export class MesmTtsPlayer {
   private token = 0;
   private turn: Turn | null = null;
-  private held: { id: string; engine: Promise<MesmEngine>; late: number; loaded: boolean } | null = null;
+  private held: { id: string; engine: Promise<MesmEngine>; late: number; loaded: boolean; abort?: AbortController; value?: MesmEngine } | null = null;
   private availability: MesmAvailability = 'unavailable';
   private message = '';
   private speed = 1;
   private last: MesmProgress = NO_PROGRESS;
+  private lastFirstSoundAt: number | undefined;
 
   constructor(private readonly seams: { load: MesmLoader; open: () => MesmAudioOutput | null; deadlineMs?: number }) {}
 
   report(): MesmReport {
     return { availability: this.availability, playback: !this.turn ? 'idle' : this.turn.paused ? 'paused' : this.turn.phase, message: this.message };
   }
+  /** Deck-clock timestamp of the first sound of the current/last turn, when a clock was passed to play. */
+  firstSoundAt(): number | undefined { return this.lastFirstSoundAt; }
 
   /** The speech speed for this player (0.5..3, default 1). Live: an in-flight turn synthesizes again at the new speed, so pitch never moves. */
   setSpeed(speed: number): void {
@@ -301,9 +306,34 @@ export class MesmTtsPlayer {
     return { heard: p.audible, samples: p.samples, at: Math.min(1, Math.max(0, at)) };
   }
   /** Nothing came of the voice in time. A slow load is kept once, so the next play goes on waiting for it and not from nothing; one that is late twice, or a loaded voice that hangs, is dropped and loaded again. */
-  loadWasLate(): void { if (this.held && (this.held.loaded || ++this.held.late >= 2)) this.held = null; }
+  loadWasLate(): void {
+    if (!this.held) return;
+    if (this.held.loaded || ++this.held.late >= 2) {
+      const old = this.held;
+      this.held = null;
+      this.dropHeld(old);
+    }
+  }
+  /** Abort a voice load that has not finished yet (a skipped/replaced/stopped item superseded it). A loaded voice is kept. */
+  cancelLoad(): void {
+    const held = this.held;
+    if (!held || held.loaded) return;
+    this.held = null;
+    this.dropHeld(held);
+  }
+  private dropHeld(old: { abort?: AbortController; engine: Promise<MesmEngine>; value?: MesmEngine }): void {
+    try { old.abort?.abort(); } catch { /* already aborted */ }
+    if (old.value) { try { old.value.release?.(); } catch { /* gone */ } return; }
+    old.engine.then((e) => { try { e.release?.(); } catch { /* gone */ } }, () => undefined);
+  }
   pause(): void { if (this.turn) { this.turn.paused = true; try { this.turn.out.pause(); } catch { /* the device is gone */ } } }
-  resume(): void { if (this.turn) { this.turn.paused = false; try { this.turn.out.resume(); } catch { /* the device is gone */ } } }
+  resume(): void {
+    if (this.turn) {
+      this.turn.paused = false;
+      try { this.turn.out.resume(); } catch { /* the device is gone */ }
+      if (this.turn.onset === undefined && this.turn.soundQueued) this.turn.stamp?.();
+    }
+  }
   stop(): void {
     const t = this.turn;
     if (t) this.last = this.read(t);
@@ -314,10 +344,11 @@ export class MesmTtsPlayer {
   }
 
   /** Speaks `text`, ending whatever was speaking. Never rejects. Call it from the person's tap: the audio device opens before any wait. */
-  async play(text: string, voiceId: string, speed?: number): Promise<MesmOutcome> {
+  async play(text: string, voiceId: string, speed?: number, now?: () => number): Promise<MesmOutcome> {
     if (speed !== undefined) this.speed = clampPlayback(speed);
     this.stop();
     this.last = NO_PROGRESS;
+    this.lastFirstSoundAt = undefined;
     const sentences = splitSentences(text);
     if (!sentences.length) return 'ended';
     const v = resolveVoice(voiceId);
@@ -328,7 +359,20 @@ export class MesmTtsPlayer {
     const cancelled = new Promise<typeof CANCELLED>((r) => { cancel = () => r(CANCELLED); });
     const lengths = sentences.map((s) => [...s].length), before = lengths.map((_n, i) => lengths.slice(0, i).reduce((a, b) => a + b, 0));
     const total = lengths.reduce((a, b) => a + b, 0);
-    const t = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false, speedVersion: 0, lengths, before, total } as Turn;
+    const t = { token: this.token, out, cancel, cancelled, phase: 'loading', paused: false, speedVersion: 0, lengths, before, total, clock: now } as Turn;
+    const stampOnset = (): void => {
+      if (t.onset !== undefined || typeof t.clock !== 'function') return;
+      try {
+        const at = Number(t.clock());
+        if (Number.isFinite(at)) { t.onset = at; this.lastFirstSoundAt = at; t.soundQueued = false; }
+      } catch { /* no clock */ }
+    };
+    t.stamp = stampOnset;
+    const noteWrite = (): void => {
+      if (t.onset !== undefined) return;
+      if (t.paused || out?.audible?.() === false) t.soundQueued = true;
+      else stampOnset();
+    };
     armRetune(t);
     this.turn = t;
     /** The value, CANCELLED once this turn is over, or RETUNE when the speed changes first. With `ms`, a wait that runs out is a failure. */
@@ -381,7 +425,9 @@ export class MesmTtsPlayer {
           out.replace!();
           next = live.sentence + 1;
           if (!tail.length) continue;
-          const room = await wait(out.write(tail, { sentence: live.sentence, totalSamples: fresh.length, offsetSamples: offset }));
+          const tailWrite = out.write(tail, { sentence: live.sentence, totalSamples: fresh.length, offsetSamples: offset });
+          noteWrite();
+          const room = await wait(tailWrite);
           if (room === CANCELLED) return 'cancelled';
           continue;
         }
@@ -412,6 +458,7 @@ export class MesmTtsPlayer {
         sounded = true; silent = 0;
         const chunk = audio(raw, next);
         const written = out.write(chunk, { sentence: next, totalSamples: chunk.length, offsetSamples: 0 });
+        noteWrite();
         next += 1;
         // no deadline: a paused queue holds the writer for as long as the listener likes
         const room = await wait(written);
@@ -435,13 +482,20 @@ export class MesmTtsPlayer {
     return this.availability === 'unavailable' ? 'unavailable' : 'error';
   }
 
-  /** One voice is held at a time (a Phonon voice is about 6 MB of weights). */
+  /** One voice is held at a time (a Phonon voice is about 6 MB of weights). Replacing it aborts any pending asset fetch
+   *  and asks the old engine to release its voice buffers before the next voice loads. */
   private engine(v: Voice): Promise<MesmEngine> {
     if (this.held?.id === v.id) return this.held.engine;
-    const engine = Promise.resolve().then(() => this.seams.load(v));
-    const held = { id: v.id, engine, late: 0, loaded: false };
+    if (this.held) {
+      const old = this.held;
+      this.held = null;
+      this.dropHeld(old);
+    }
+    const abort = typeof AbortController === 'function' ? new AbortController() : undefined;
+    const engine = Promise.resolve().then(() => this.seams.load(v, abort?.signal));
+    const held: { id: string; engine: Promise<MesmEngine>; late: number; loaded: boolean; abort?: AbortController; value?: MesmEngine } = { id: v.id, engine, late: 0, loaded: false, abort };
     this.held = held;
-    engine.then(() => { held.loaded = true; }, () => { if (this.held === held) this.held = null; });
+    engine.then((e) => { held.loaded = true; held.value = e; }, () => { if (this.held === held) this.held = null; });
     return engine;
   }
 }
@@ -452,7 +506,7 @@ export type MesmWebEnv = {
   wasm: boolean;
   /** The engine's relaxed-SIMD build may be used. */
   relaxed?: boolean;
-  fetch: (url: string) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
+  fetch: (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
   importModule: (url: string) => Promise<unknown>;
   verify?: (a: MesmAsset, bytes: Uint8Array) => Promise<boolean>;
 };
@@ -472,7 +526,7 @@ export function browserMesmEnv(): MesmWebEnv {
   const wasm = typeof WebAssembly === 'object';
   return {
     wasm, relaxed: wasm && WebAssembly.validate(new Uint8Array(RELAXED_PROBE)),
-    fetch: (url) => globalThis.fetch(url),
+    fetch: (url, init) => globalThis.fetch(url, init),
     importModule: importServed,
   };
 }
@@ -483,44 +537,92 @@ type Paradee = {
 };
 type Phonon = { createEngine(model: Uint8Array, o: { wasm: Uint8Array; int8: boolean; relaxed: boolean; warmup: boolean }): Promise<Pdn> };
 
-/** Fetches a voice's files from `base`, checks each against the pinned sum, then loads the publisher's runtime. The weights and engine it runs are the very bytes checked. */
+/** Fetches a voice's files from `base`, checks each against the pinned sum, then loads the publisher's runtime. The weights and engine it runs are the very bytes checked.
+ *  Verified shared assets and the v3 front-end runtime are reused across voice switches on the same loader; only the new voice's
+ *  `.pdn` weights are fetched, and replacing a voice releases its engine buffers. An aborted `signal` cancels in-flight fetches. */
 export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: string = MESM_ASSET_BASE): MesmLoader {
-  return async (v) => {
+  let sharedFiles: Map<string, Uint8Array> | null = null;
+  let phononFiles: Map<string, Uint8Array> | null = null;
+  let heartRuntime: Promise<{ plan(text: string): Promise<{ ids: number[] }[]>; engine: Pdn }> | null = null;
+  const modules = new Map<string, Promise<unknown>>();
+  const aborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
+  const loadModule = (path: string): Promise<unknown> => {
+    let p = modules.get(path);
+    if (!p) {
+      p = (async (): Promise<unknown> => {
+        try { return await env.importModule(base + path); } catch { throw new MesmUnavailable(`This page cannot load the voice (${path}).`); }
+      })();
+      modules.set(path, p);
+      p.catch(() => { if (modules.get(path) === p) modules.delete(path); });
+    }
+    return p;
+  };
+  const fetchAsset = async (a: MesmAsset, signal?: AbortSignal): Promise<Uint8Array> => {
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+    let bytes: Uint8Array;
+    try {
+      const r = await env.fetch(base + a.path, signal ? { signal } : undefined);
+      if (!r.ok) throw new Error('not found');
+      bytes = new Uint8Array(await r.arrayBuffer());
+    } catch {
+      if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+      throw new MesmUnavailable(`The voice files are not here (${a.path}).`);
+    }
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+    if (!(await (env.verify ?? verifyMesmAsset)(a, bytes))) throw new Error(`A voice file is not the expected one (${a.path}).`);
+    return bytes;
+  };
+  const fetchGroup = async (assets: readonly MesmAsset[], signal?: AbortSignal): Promise<Map<string, Uint8Array>> => {
+    const files = new Map<string, Uint8Array>();
+    await Promise.all(assets.map(async (a) => { files.set(a.path, await fetchAsset(a, signal)); }));
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+    return files;
+  };
+  return async (v, signal) => {
     if (!verifyMesmAssetBase(base)) throw new MesmUnavailable('The voice files must be served by this site.');
     if (!env.wasm) throw new MesmUnavailable('This browser has no WebAssembly.');
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
     const relaxed = env.relaxed === true;
     const unused = relaxed ? '/pdn.wasm' : '/pdn_r.wasm';
-    const files = new Map<string, Uint8Array>();
-    await Promise.all(mesmAssetsFor(v.id).filter((a) => !a.path.endsWith(unused)).map(async (a) => {
-      let bytes: Uint8Array;
-      try {
-        const r = await env.fetch(base + a.path);
-        if (!r.ok) throw new Error('not found');
-        bytes = new Uint8Array(await r.arrayBuffer());
-      } catch { throw new MesmUnavailable(`The voice files are not here (${a.path}).`); }
-      if (!(await (env.verify ?? verifyMesmAsset)(a, bytes))) throw new Error(`A voice file is not the expected one (${a.path}).`);
-      files.set(a.path, bytes);
-    }));
-    const wasm = (dir: string): Uint8Array => files.get(`${dir}/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
-    const load = async (path: string): Promise<unknown> => {
-      try { return await env.importModule(base + path); } catch { throw new MesmUnavailable(`This page cannot load the voice (${path}).`); }
-    };
-    const paradee = (await load('v3/paradee.mjs')) as Paradee;
-    const heart = await paradee.loadParadee({ model: files.get('v3/models/v3.pdn')!, wasm: wasm('v3'), int8: 2, relaxed });
-    let pdn = heart.engine;
-    if (v.engine === 'phonon') {
-      const pv = (await load('pv/engine/pdn.mjs')) as Phonon;
-      pdn = await pv.createEngine(files.get(`voices/${v.id}.pdn`)!, { wasm: wasm('pv'), int8: false, relaxed, warmup: true });
+    if (!sharedFiles) sharedFiles = await fetchGroup(SHARED.filter((a) => !a.path.endsWith(unused)), signal);
+    const shared = sharedFiles;
+    const isHeart = v.engine === 'heart-v3';
+    let voiceBytes: Uint8Array | undefined;
+    if (!isHeart) {
+      if (!phononFiles) phononFiles = await fetchGroup(PHONON.filter((a) => !a.path.endsWith(unused)), signal);
+      const weight = WEIGHTS.get(v.id);
+      if (!weight) throw new MesmUnavailable(`The voice files are not here (voices/${v.id}.pdn).`);
+      voiceBytes = await fetchAsset(weight, signal);
     }
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+    const wasmV3 = shared.get(`v3/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
+    if (!heartRuntime) {
+      const p = (async () => {
+        const paradee = (await loadModule('v3/paradee.mjs')) as Paradee;
+        return paradee.loadParadee({ model: shared.get('v3/models/v3.pdn')!, wasm: wasmV3, int8: 2, relaxed });
+      })();
+      heartRuntime = p;
+      p.catch(() => { if (heartRuntime === p) heartRuntime = null; });
+    }
+    const heart = await heartRuntime;
+    let pdn: Pdn | undefined = heart.engine;
+    if (!isHeart) {
+      const pv = (await loadModule('pv/engine/pdn.mjs')) as Phonon;
+      const wasmPv = phononFiles!.get(`pv/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
+      pdn = await pv.createEngine(voiceBytes!, { wasm: wasmPv, int8: false, relaxed, warmup: true });
+    }
+    let live = true;
     return {
       synth: async (sentence, speed = 1) => {
+        if (!live || !pdn) throw new Error('The voice is no longer loaded.');
         const rate = clampPlayback(speed);
-        const parts = (await heart.plan(sentence)).filter((p) => p.ids.length > 2).map((p) => pdn.synth(p.ids, rate));
+        const parts = (await heart.plan(sentence)).filter((p) => p.ids.length > 2).map((p) => pdn!.synth(p.ids, rate));
         const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
         let o = 0;
         for (const p of parts) { out.set(p, o); o += p.length; }
         return out;
       },
+      release: () => { live = false; if (!isHeart) pdn = undefined; },
     };
   };
 }
