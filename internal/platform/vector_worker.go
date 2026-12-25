@@ -37,9 +37,6 @@ import (
 
 // Variables so tests can shrink them.
 var (
-	// vectorStoryBatch is how many publications one read of the story walk
-	// takes.
-	vectorStoryBatch = 200
 	// vectorBatch is how many inputs go in one embedder call, a size and not a
 	// limit. The worker sends one batch at a time and waits for its answer, so
 	// a search's query, which goes to the same unit, waits behind at most one
@@ -82,7 +79,7 @@ var (
 // boundary and at the end of a phase, never per row. refused counts the
 // passages (stories) or leads (captures) the embedder refused and that are
 // recorded as such; they are not in the gap. want counts only what satisfies
-// the one SQL predicate (captures) or the walk and that predicate (versions),
+// the one SQL predicate (captures) or the versions held and the gap (versions),
 // so remaining is exact: a capture that can never be eligible is in neither
 // have nor want. The exceptions are a capture whose text blob cannot be read
 // now and a version the pass finds not public, which leave want when the pass
@@ -158,6 +155,9 @@ var errEmbedderDown = errors.New("embedder down")
 type VectorPassResult struct {
 	StoryVersions, StoryPassages int
 	Captures                     int
+	// Served are the captures, embedded or refused, the write path named to the
+	// pass (serveNamedCaptures); they are in Captures and Refused too.
+	Served int
 	// Skipped are items that could not be embedded now (unreadable text, an
 	// input the server refused); they stay in the gap and the next pass tries
 	// them again.
@@ -178,9 +178,11 @@ type VectorPassResult struct {
 	StoryGap, CaptureGap int64
 }
 
-// Worked says the pass embedded or removed something.
+// Worked says the pass found something to embed or remove. Captures named to
+// it while it ran are not that: they are embedded, and a steady stream of them
+// is no reason to run pass after pass.
 func (r VectorPassResult) Worked() bool {
-	return r.StoryVersions+r.Captures+r.Removed+r.Refused+r.Imports > 0
+	return r.StoryVersions+r.Captures+r.Removed+r.Refused+r.Imports-r.Served > 0
 }
 
 // ---- what the text of a vector is ----
@@ -324,66 +326,135 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 
 // ---- the derived work list ----
 
-// eligibleStoryVersions lists every version of every published story or
-// opinion piece, newest publication first and newest version first within a
-// publication. The publications come in windows of vectorStoryBatch and their
-// has_version edges in one statement per chunk of publications (the same
-// reading of the edges as publishedVersions: first edge of a revision wins,
-// revision above zero), not one query a publication. Whether a version's
-// access policy is public is read when it is embedded.
+// storyVersionGap lists the versions of published stories and opinion pieces
+// that hold no vector of the model, newest publication first and newest
+// version first within a publication. One statement names the has_version
+// edges whose version has no vector; only their publications are then read,
+// with the reading of the edges publishedVersions makes (first edge of a
+// revision wins, revision above zero), and vecStoryEligibleSQL is asked of
+// what is left. Whether a version's access policy is public is read again
+// when it is embedded.
 //
-// This still walks every publication whenever the story mark moved, and a new
-// story or version moves it. Making it incremental is not a small query: a
-// minor version update deliberately leaves the publication's updated_at alone
-// (2026-12-22), tombstone/state changes touch versions and publications, and a
-// policy object is another row. It needs a durable change feed (or a dirty
-// set written with the objects and edges) plus a reconciliation walk; see
-// docs/problems/corpusd-three-repeated-full-scans-2026-12-24.md.
-func (s *Service) eligibleStoryVersions(ctx context.Context) ([]storyVersionRef, error) {
-	if s.ogStore() == nil {
-		return nil, errors.New("object graph store unavailable")
+// The walk this replaces read every publication, every version edge and the
+// predicate of every version (19,000 and 69,000 on the paper's store, 53 s)
+// each time a story was published, to find the few new ones. This reads no
+// timestamp and keeps no state, so a minor update that leaves the
+// publication's updated_at alone, a merge or a restored story is found all
+// the same.
+func (s *Service) storyVersionGap(ctx context.Context, model string) ([]storyVersionRef, error) {
+	rows, err := s.store.corpus().QueryContext(ctx, `SELECT e.from_id, e.to_id FROM og_edges e WHERE e.kind = 'has_version' AND e.tombstone = FALSE
+		AND NOT EXISTS (SELECT 1 FROM vec_story_passages x WHERE x.version_id = e.to_id AND x.model = ?)`, model)
+	if err != nil {
+		return nil, err
 	}
-	type pubRef struct{ id, title string }
-	var pubs []pubRef
-	seen := map[string]bool{}
-	var after *frontCursor
-	for {
-		rows, err := s.frontPublicationBatch(ctx, after, vectorStoryBatch)
+	defer rows.Close()
+	missing, seen := map[string]bool{}, map[string]bool{}
+	var ids []string
+	for rows.Next() {
+		var pub, version string
+		if err := rows.Scan(&pub, &version); err != nil {
+			return nil, err
+		}
+		missing[version] = true
+		if !seen[pub] {
+			seen[pub] = true
+			ids = append(ids, pub)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	pubs, err := s.store.livePublications(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := s.storyVersionsOf(ctx, pubs)
+	if err != nil {
+		return nil, err
+	}
+	var bare []storyVersionRef
+	for _, ref := range refs {
+		if missing[ref.VersionID] {
+			bare = append(bare, ref)
+		}
+	}
+	ok, err := s.store.sqlEligibleStoryVersions(ctx, bare)
+	if err != nil {
+		return nil, err
+	}
+	var gap []storyVersionRef
+	for _, ref := range bare {
+		if ok[ref.VersionID] {
+			gap = append(gap, ref)
+		}
+	}
+	return gap, nil
+}
+
+// livePublications reads the live publications among ids, newest updated
+// first, as frontPublicationBatch orders them.
+func (s *Store) livePublications(ctx context.Context, ids []string) ([]frontPublicationRow, error) {
+	var out []frontPublicationRow
+	for start := 0; start < len(ids); start += 500 {
+		chunk := ids[start:min(start+500, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.corpus().QueryContext(ctx, `SELECT canonical_id, metadata, updated_at FROM og_objects
+			WHERE canonical_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`) AND object_kind = 'choir.publication' AND tombstone = FALSE`, args...)
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			if seen[row.CanonicalID] {
-				continue
+		for rows.Next() {
+			var row frontPublicationRow
+			var meta string
+			if err := rows.Scan(&row.CanonicalID, &meta, &row.UpdatedAt); err != nil {
+				_ = rows.Close()
+				return nil, err
 			}
-			seen[row.CanonicalID] = true
+			row.Metadata = json.RawMessage(meta)
+			out = append(out, row)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.After(out[j].UpdatedAt)
+		}
+		return out[i].CanonicalID > out[j].CanonicalID
+	})
+	return out, nil
+}
+
+// storyVersionsOf lists every version of the published stories and opinion
+// pieces among pubs, in their order, newest version first within each.
+func (s *Service) storyVersionsOf(ctx context.Context, pubs []frontPublicationRow) ([]storyVersionRef, error) {
+	var out []storyVersionRef
+	for start := 0; start < len(pubs); start += 500 {
+		var ids []string
+		titles := map[string]string{}
+		for _, row := range pubs[start:min(start+500, len(pubs))] {
 			if !s.looksSearchable(row) {
 				continue
 			}
 			var meta frontPublicationMeta
 			_ = json.Unmarshal(row.Metadata, &meta)
-			pubs = append(pubs, pubRef{row.CanonicalID, meta.Title})
-		}
-		if len(rows) < vectorStoryBatch {
-			break
-		}
-		after = frontCursorAt(rows[len(rows)-1])
-	}
-	var out []storyVersionRef
-	for start := 0; start < len(pubs); start += 500 {
-		chunk := pubs[start:min(start+500, len(pubs))]
-		ids := make([]string, len(chunk))
-		for i, p := range chunk {
-			ids[i] = p.id
+			ids = append(ids, row.CanonicalID)
+			titles[row.CanonicalID] = meta.Title
 		}
 		byPub, err := s.store.publishedVersionsOf(ctx, ids)
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range chunk {
-			vs := byPub[p.id]
+		for _, id := range ids {
+			vs := byPub[id]
 			for i := len(vs) - 1; i >= 0; i-- {
-				out = append(out, storyVersionRef{StoryID: p.id, VersionID: vs[i].CanonicalID, Revision: vs[i].Revision, Title: p.title})
+				out = append(out, storyVersionRef{StoryID: id, VersionID: vs[i].CanonicalID, Revision: vs[i].Revision, Title: titles[id]})
 			}
 		}
 	}
@@ -439,38 +510,22 @@ func (s *Store) publishedVersionsOf(ctx context.Context, pubIDs []string) (out m
 	return out, nil
 }
 
-// storyVersionsWithVectors is the set of version ids that hold vectors of the
-// current model. A version is written whole in one transaction, so one row
-// means all its passages.
-func (s *Store) storyVersionsWithVectors(ctx context.Context, model string) (map[string]bool, error) {
-	rows, err := s.corpus().QueryContext(ctx, `SELECT DISTINCT version_id FROM vec_story_passages WHERE model = ?`, model)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out[id] = true
-	}
-	return out, rows.Err()
+// storyVersionsHeld counts the versions that hold vectors of the current
+// model, whether or not a version is still wanted: until the next sweep it
+// counts a withdrawn story's too. A version is written whole in one transaction, so one row means all
+// its passages.
+func (s *Store) storyVersionsHeld(ctx context.Context, model string) (n int64, err error) {
+	err = s.corpus().QueryRowContext(ctx, `SELECT COUNT(DISTINCT version_id) FROM vec_story_passages WHERE model = ?`, model).Scan(&n)
+	return n, err
 }
 
-// captureCounts is the captures that should have a vector (want: projected
-// and satisfying vecCaptureEligibleSQL, the one predicate the sweep and the
-// search use) and the vectors held of the model among them (have; a row
-// recording a refusal counts as held). The two are exact: a capture that can
-// never be eligible is in neither.
-func (s *Store) captureCounts(ctx context.Context, model string) (want, have int64, err error) {
+// capturesHeld counts the vectors held of the model whose capture satisfies
+// vecCaptureEligibleSQL, the one predicate the sweep and the search use (a row
+// recording a refusal counts as held).
+func (s *Store) capturesHeld(ctx context.Context, model string) (n int64, err error) {
 	vectorWholeTableQueries.Add(1)
-	if err = s.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM proj_capture_index v WHERE `+vecCaptureEligibleSQL).Scan(&want); err != nil {
-		return
-	}
-	err = s.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures v WHERE v.model = ? AND `+vecCaptureEligibleSQL, model).Scan(&have)
-	return
+	err = s.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures v WHERE v.model = ? AND `+vecCaptureEligibleSQL, model).Scan(&n)
+	return n, err
 }
 
 // captureGapCount counts eligible projected captures without a row of the
@@ -659,10 +714,21 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		}
 		log.Printf("corpusd vectors inbox: %v", ierr)
 	}
-	// The pass derives the gap itself and so covers every capture the write
-	// path named so far: the set is emptied, and a capture written from here
-	// on is named again.
-	s.store.takePendingCaptures()
+	// The captures the write path named go first, before the counts and the
+	// stories, and again between the steps below. What a step cannot embed now
+	// is in the gap the pass derives.
+	served := 0
+	serve := func() error {
+		n, nref, err := s.serveNamedCaptures(ctx)
+		served += n + nref
+		res.Served = served
+		res.Captures += n
+		res.Refused += nref
+		return err
+	}
+	if err := serve(); err != nil {
+		return res, err
+	}
 	model := embedder.ModelHash
 	started := time.Now()
 	lastLog := started
@@ -676,36 +742,17 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	if err != nil {
 		return res, err
 	}
-	var eligible, gap []storyVersionRef
+	var gap []storyVersionRef
 	walk := !(s.vecIdle.valid && s.vecIdle.mark == mark)
 	storyWant, storyHave := s.vecIdle.want, s.vecIdle.have
 	if walk {
-		eligible, err = s.eligibleStoryVersions(ctx)
-		if err != nil {
+		if gap, err = s.storyVersionGap(ctx, model); err != nil {
 			return res, fmt.Errorf("vectors: list stories: %w", err)
 		}
-		have, err := s.store.storyVersionsWithVectors(ctx, model)
-		if err != nil {
+		if storyHave, err = s.store.storyVersionsHeld(ctx, model); err != nil {
 			return res, err
 		}
-		okSQL, err := s.store.sqlEligibleStoryVersions(ctx, eligible)
-		if err != nil {
-			return res, err
-		}
-		var kept []storyVersionRef
-		for _, ref := range eligible {
-			if okSQL[ref.VersionID] {
-				kept = append(kept, ref)
-			}
-		}
-		eligible = kept
-		for _, ref := range eligible {
-			if !have[ref.VersionID] {
-				gap = append(gap, ref)
-			}
-		}
-		storyWant = int64(len(eligible))
-		storyHave = storyWant - int64(len(gap))
+		storyWant = storyHave + int64(len(gap))
 	}
 	res.StoryGap = int64(len(gap))
 	captureGap, err := s.store.captureGapCount(ctx, model)
@@ -745,6 +792,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		return true
 	}
 	og := s.ogStore()
+	if err := serve(); err != nil {
+		return res, err
+	}
 	if walk {
 		logEmbedGap("stories", started, 0, storyHave, storyWant, refusedStories)
 	}
@@ -787,6 +837,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		if yieldToInbox() {
 			return res, nil
 		}
+		if err := serve(); err != nil {
+			return res, err
+		}
 	}
 	if batchUnits > 0 || len(gap) > 0 {
 		logEmbedGap("stories", batchStart, batchRows, storyHave, storyWant, refusedStories)
@@ -802,19 +855,23 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 
 	// Captures, newest first. The keyset cursor passes over a capture that
 	// cannot have a vector (owner-private, no title and no text) once.
-	capWant, capHave, err := s.store.captureCounts(ctx, model)
+	capHave, err := s.store.capturesHeld(ctx, model)
 	if err != nil {
 		return res, err
 	}
+	capWant := capHave + res.CaptureGap
 	if res.CaptureGap > 0 || walk {
 		logEmbedGap("captures", started, 0, capHave, capWant, refusedCaptures)
 	}
 	var afterEff *time.Time
 	afterID := ""
-	for {
-		if err := ctx.Err(); err != nil {
+	// No gap, no walk: a capture written since the count was named to the
+	// worker by its id (runCaptureIDStep), and the next pass counts again.
+	for res.CaptureGap > 0 {
+		if err := serve(); err != nil {
 			return res, err
 		}
+		servedAtPage := served
 		page, err := s.store.captureGapBatch(ctx, model, afterEff, afterID, vectorGapPage)
 		if err != nil {
 			return res, err
@@ -835,6 +892,13 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 				return res, err
 			}
 			rows := page[start:min(start+vectorBatch, len(page))]
+			if served != servedAtPage {
+				// Something was served since the page was read: a row of it may
+				// have its vector already.
+				if rows, err = s.store.withoutVector(ctx, rows, model); err != nil {
+					return res, err
+				}
+			}
 			batchAt := time.Now()
 			n, skipped, nref, err := s.embedCaptureBatch(ctx, rows)
 			s.store.vec.remaining.Add(-int64(len(rows)))
@@ -852,6 +916,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 			progress("capture")
 			if yieldToInbox() {
 				return res, nil
+			}
+			if err := serve(); err != nil {
+				return res, err
 			}
 		}
 		if len(page) < vectorGapPage {
@@ -1167,14 +1234,21 @@ var (
 		AND position('` + types.LabelOwnerPrivatePrefix + `' in o.metadata) = 0 OFFSET 0)`
 	vecStoryEligibleSQL = `(EXISTS (SELECT 1 FROM og_objects ver WHERE ver.canonical_id = v.version_id AND NOT ver.tombstone)
 		AND EXISTS (SELECT 1 FROM og_objects pub WHERE pub.canonical_id = v.story_id AND pub.object_kind = 'choir.publication' AND NOT pub.tombstone
-			AND pub.metadata::jsonb->>'state' = 'published' AND btrim(COALESCE(pub.metadata::jsonb->>'route_path', '')) <> '')
+			AND ` + vecStoryOpenSQL + `)
 		AND NOT EXISTS (SELECT 1 FROM og_edges pe JOIN og_objects po ON po.canonical_id = pe.to_id
 			WHERE pe.from_id = v.version_id AND pe.kind = 'has_policy' AND NOT pe.tombstone
-			AND CASE WHEN NOT pg_input_is_valid(po.metadata, 'jsonb') THEN true
+			AND ` + vecPolicyClosedSQL + ` OFFSET 0))`
+	// vecPolicyClosedSQL says a policy object (alias po) is not public.
+	vecPolicyClosedSQL = `CASE WHEN NOT pg_input_is_valid(po.metadata, 'jsonb') THEN true
 				WHEN NOT pg_input_is_valid(COALESCE(po.metadata::jsonb->>'access_policy_json', ''), 'jsonb') THEN true
 				WHEN COALESCE(po.metadata::jsonb->>'access_policy_json', '') = '' THEN true
 				ELSE NOT (lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'visibility', ''))) = 'public'
-					AND lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'route', ''))) IN ('', 'public')) END OFFSET 0))`
+					AND lower(btrim(COALESCE((po.metadata::jsonb->>'access_policy_json')::jsonb->>'route', ''))) IN ('', 'public')) END`
+	// vecStoryOpenSQL says a publication (alias pub) is published with a route.
+	// A malformed one is not: the planner may ask this of publications other
+	// than the row's own, and one bad object must not fail every statement.
+	vecStoryOpenSQL = `CASE WHEN pg_input_is_valid(pub.metadata, 'jsonb')
+				THEN pub.metadata::jsonb->>'state' = 'published' AND btrim(COALESCE(pub.metadata::jsonb->>'route_path', '')) <> '' ELSE FALSE END`
 )
 
 // sqlEligibleCaptures returns which of objs satisfy vecCaptureEligibleSQL, the
@@ -1253,6 +1327,100 @@ func storyVectorSweepDeleteSQL() string {
 	return `DELETE FROM ` + vecStoryTable + ` v WHERE NOT ` + vecStoryEligibleSQL
 }
 
+// closedStoryVersions names the versions holding vectors that may no longer be
+// public. It reads four sets whole (versions held, open publications, live
+// versions, versions under a policy that is not public) and compares them
+// here, where the predicate as a DELETE's filter was three index probes and a
+// JSON parse per passage (150,000 on the paper's store, 33 s). It may name a
+// version that is public; the delete asks vecStoryEligibleSQL again, so that
+// predicate alone decides what goes. The held set is read first, so a version
+// written meanwhile is not in it.
+func (s *Store) closedStoryVersions(ctx context.Context) ([]string, error) {
+	type pair struct{ story, version string }
+	var held []pair
+	if err := s.eachRow(ctx, `SELECT DISTINCT story_id, version_id FROM vec_story_passages`, func(rows *sql.Rows) error {
+		var p pair
+		err := rows.Scan(&p.story, &p.version)
+		held = append(held, p)
+		return err
+	}); err != nil || len(held) == 0 {
+		return nil, err
+	}
+	set := func(q string) (map[string]bool, error) {
+		out := map[string]bool{}
+		err := s.eachRow(ctx, q, func(rows *sql.Rows) error {
+			var id string
+			err := rows.Scan(&id)
+			out[id] = true
+			return err
+		})
+		return out, err
+	}
+	open, err := set(`SELECT pub.canonical_id FROM og_objects pub WHERE pub.object_kind = 'choir.publication' AND NOT pub.tombstone
+		AND ` + vecStoryOpenSQL)
+	if err != nil {
+		return nil, err
+	}
+	live, err := set(`SELECT canonical_id FROM og_objects WHERE object_kind = 'choir.publication_version' AND NOT tombstone`)
+	if err != nil {
+		return nil, err
+	}
+	// Few policy objects serve every version, so each is judged once.
+	closed, err := set(`WITH pol AS MATERIALIZED (SELECT DISTINCT to_id FROM og_edges WHERE kind = 'has_policy' AND NOT tombstone),
+		shut AS MATERIALIZED (SELECT po.canonical_id FROM pol JOIN og_objects po ON po.canonical_id = pol.to_id WHERE ` + vecPolicyClosedSQL + `)
+		SELECT e.from_id FROM shut JOIN og_edges e ON e.to_id = shut.canonical_id WHERE e.kind = 'has_policy' AND NOT e.tombstone`)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	named := map[string]bool{}
+	for _, p := range held {
+		if (!open[p.story] || !live[p.version] || closed[p.version]) && !named[p.version] {
+			named[p.version] = true
+			out = append(out, p.version)
+		}
+	}
+	return out, nil
+}
+
+// eachRow runs q and calls f on each row.
+func (s *Store) eachRow(ctx context.Context, q string, f func(*sql.Rows) error) error {
+	rows, err := s.corpus().QueryContext(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := f(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// sweepStoryVectors deletes the vectors of versions that are no longer public.
+func (s *Store) sweepStoryVectors(ctx context.Context) (removed int, err error) {
+	ids, err := s.closedStoryVersions(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for start := 0; start < len(ids); start += 200 {
+		chunk := ids[start:min(start+200, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		res, err := s.corpus().ExecContext(ctx, storyVectorSweepDeleteSQL()+` AND v.version_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)`, args...)
+		if err != nil {
+			return removed, err
+		}
+		if n, err := res.RowsAffected(); err == nil {
+			removed += int(n)
+		}
+	}
+	return removed, nil
+}
+
 // sweepVectors deletes the vectors whose text is no longer public, of the
 // scheduled kinds, and returns the rows deleted. sweepStories is scheduled by
 // the caller (hourly or when the story mark changed); the capture sweep runs
@@ -1265,20 +1433,19 @@ func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err
 	}
 	defer func() { done(shape, n, err) }()
 	removed := 0
-	for _, q := range []struct{ name, sql string }{
-		{vecStoryTable, storyVectorSweepDeleteSQL()},
-		{vecCaptureTable, `DELETE FROM ` + vecCaptureTable + ` v WHERE NOT ` + vecCaptureEligibleSQL},
-	} {
-		if q.name == vecStoryTable && !sweepStories {
-			continue
-		}
-		res, err := s.corpus().ExecContext(ctx, q.sql)
+	if sweepStories {
+		got, err := s.sweepStoryVectors(ctx)
+		removed += got
 		if err != nil {
-			return removed, fmt.Errorf("vectors: sweep %s: %w", q.name, err)
+			return removed, fmt.Errorf("vectors: sweep %s: %w", vecStoryTable, err)
 		}
-		if n, err := res.RowsAffected(); err == nil {
-			removed += int(n)
-		}
+	}
+	res, err := s.corpus().ExecContext(ctx, `DELETE FROM `+vecCaptureTable+` v WHERE NOT `+vecCaptureEligibleSQL)
+	if err != nil {
+		return removed, fmt.Errorf("vectors: sweep %s: %w", vecCaptureTable, err)
+	}
+	if got, err := res.RowsAffected(); err == nil {
+		removed += int(got)
 	}
 	if removed > 0 {
 		log.Printf("corpusd vectors sweep removed=%d (text no longer public)", removed)
@@ -1295,22 +1462,27 @@ func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err
 // errEmbedderDown; the caller leaves the retry to the full pass and its
 // back-off.
 func (s *Service) runCaptureIDStep(ctx context.Context) (embedded int, err error) {
+	embedded, _, err = s.runCaptureIDs(ctx)
+	return embedded, err
+}
+
+func (s *Service) runCaptureIDs(ctx context.Context) (embedded, refused int, err error) {
 	defer func() {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("corpusd vectors ids step err=%v (the full pass takes the retry)", err)
 		}
 	}()
 	if s == nil || s.store == nil || !s.store.VectorsReady() || s.store.embedder() == nil {
-		return 0, nil
+		return 0, 0, nil
 	}
 	ids := s.store.takePendingCaptures()
 	if len(ids) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	started := time.Now()
 	have, err := s.store.captureIDsWithVector(ctx, ids, embedder.ModelHash)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var rows []captureGapRow
 	for _, id := range ids {
@@ -1318,21 +1490,62 @@ func (s *Service) runCaptureIDStep(ctx context.Context) (embedded int, err error
 			rows = append(rows, captureGapRow{ID: id})
 		}
 	}
-	skipped, refused := 0, 0
+	skipped := 0
 	for start := 0; start < len(rows); start += vectorBatch {
 		if err := ctx.Err(); err != nil {
-			return embedded, err
+			return embedded, refused, err
 		}
 		n, sk, nref, err := s.embedCaptureBatch(ctx, rows[start:min(start+vectorBatch, len(rows))])
 		embedded += n
 		skipped += sk
 		refused += nref
 		if err != nil {
-			return embedded, err
+			return embedded, refused, err
 		}
 	}
 	s.store.vec.stepLog.add(len(ids), embedded, skipped, refused, time.Since(started))
-	return embedded, nil
+	return embedded, refused, nil
+}
+
+// serveNamedCaptures embeds the captures written since the last look, from
+// inside a full pass. The event flush asks for a capture's neighbours about a
+// minute after it is written, and one without a vector becomes an event of its
+// own; on the paper's store passes ran back to back for ten minutes while the
+// captures of that time waited behind them (2026-12-25). It returns only what
+// must end the pass: a cancelled context, or an embedder that is down.
+// One look takes the whole set, so under a burst the pass advances a story, or a
+// batch of the backlog, between looks: slower, never stopped.
+func (s *Service) serveNamedCaptures(ctx context.Context) (embedded, refused int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	if s.store.pendingCaptureCount() == 0 {
+		return 0, 0, nil
+	}
+	embedded, refused, err = s.runCaptureIDs(ctx)
+	if ctx.Err() != nil || errors.Is(err, errEmbedderDown) {
+		return embedded, refused, err
+	}
+	return embedded, refused, nil // any other failure is logged there, and the gap still holds the capture
+}
+
+// withoutVector drops the rows that have a vector of the model by now.
+func (s *Store) withoutVector(ctx context.Context, rows []captureGapRow, model string) ([]captureGapRow, error) {
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	have, err := s.captureIDsWithVector(ctx, ids, model)
+	if err != nil {
+		return nil, err
+	}
+	var out []captureGapRow
+	for _, r := range rows {
+		if !have[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // captureIDsWithVector returns which of ids have a row of the model, by
@@ -1396,13 +1609,20 @@ func (s *Service) StartVectorWorker(ctx context.Context) {
 			}
 			backoff := backoffStart
 			down := false
+			backingOff := false
 			for {
+				if !backingOff {
+					// A pass that worked is followed at once by another, which
+					// sweeps and counts first; what was just written goes before
+					// it. An embedder that fails here is the pass's to find.
+					_, _, _ = s.serveNamedCaptures(ctx)
+				}
 				res, err := s.runVectorPass(ctx, checkEvery, idle)
 				if ctx.Err() != nil {
 					return
 				}
 				wait := idle
-				backingOff := false
+				backingOff = false
 				switch {
 				case errors.Is(err, errEmbedderDown):
 					if !down {

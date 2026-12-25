@@ -87,7 +87,9 @@ type CaptureNeighbour struct {
 type CaptureNeighboursResponse struct {
 	Neighbours map[string][]CaptureNeighbour `json:"neighbours"`
 	Unembedded int                           `json:"unembedded"`
-	Excluded   int                           `json:"excluded"`
+	// UnembeddedIDs names them, so the caller can ask again about those alone.
+	UnembeddedIDs []string `json:"unembedded_ids,omitempty"`
+	Excluded      int      `json:"excluded"`
 	// Refused are named captures whose vector the embedder refused (a row with
 	// no embedding); they are neither unembedded nor excluded.
 	Refused     int    `json:"refused"`
@@ -332,6 +334,7 @@ func (s *Store) CaptureNeighbours(ctx context.Context, req CaptureNeighboursRequ
 			for _, o := range rest {
 				if eligible[o.CanonicalID] {
 					res.Unembedded++
+					res.UnembeddedIDs = append(res.UnembeddedIDs, o.CanonicalID)
 				} else {
 					res.Excluded++
 				}

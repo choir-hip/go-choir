@@ -133,7 +133,7 @@ func TestCaptureNeighboursNeedNoEmbedderAndListWhatIsNotEmbeddedYetAsMissing(t *
 	if got := neighbourIDs(res.Neighbours[mustCaptureID(t, "o1", "a")]); len(got) != 1 || got[0] != mustCaptureID(t, "o1", "b") {
 		t.Fatalf("neighbours of a: %v", got)
 	}
-	if res.Unembedded != 1 || res.Excluded != 0 || res.Cut != 0 || res.State != "exact" {
+	if res.Unembedded != 1 || len(res.UnembeddedIDs) != 1 || res.Excluded != 0 || res.Cut != 0 || res.State != "exact" {
 		t.Fatalf("unembedded %d excluded %d cut %d state %q", res.Unembedded, res.Excluded, res.Cut, res.State)
 	}
 }

@@ -118,8 +118,12 @@ func (f *vecFixture) count(t *testing.T, table string) int {
 	return n
 }
 
+// pass runs one full pass over what the tables hold, as after a restart: the
+// captures the fixtures wrote are not named to it (vector_kick_test.go tests
+// those that are).
 func (f *vecFixture) pass(t *testing.T) VectorPassResult {
 	t.Helper()
+	f.store.takePendingCaptures()
 	res, err := f.svc.RunVectorPass(context.Background())
 	if err != nil {
 		t.Fatalf("RunVectorPass: %v", err)
@@ -1292,10 +1296,7 @@ func TestVectorStoryWalkSeesEveryPublicationOfOneSecondAcrossABatchBoundary(t *t
 			t.Fatal(err)
 		}
 	}
-	old := vectorStoryBatch
-	vectorStoryBatch = 3
-	t.Cleanup(func() { vectorStoryBatch = old })
-	refs, err := f.svc.eligibleStoryVersions(context.Background())
+	refs, err := f.svc.eligibleStoryVersionsBy(context.Background(), 3)
 	if err != nil || len(refs) != 8 {
 		t.Fatalf("walk saw %d of 8 publications (%v)", len(refs), err)
 	}
