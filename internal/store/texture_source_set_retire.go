@@ -115,6 +115,10 @@ var (
 // Production leaves it nil.
 var textureRetireScanHook func(phase string, rows int)
 
+// textureRetireAfterPrepareHook, set only by tests, runs after each revision
+// is prepared during planning or apply. Production leaves it nil.
+var textureRetireAfterPrepareHook func(phase string)
+
 // textureSourceSetRetireState is the bounded in-process spare set (planner
 // only; never state, never on the tape).
 type textureSourceSetRetireState struct {
@@ -275,6 +279,95 @@ type textureRetireEntityRequest struct {
 }
 
 const textureRetireObjectCols = `h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, h.content_hash, h.tombstone, b.body, CAST(h.metadata AS TEXT), h.created_at, h.updated_at, h.superseded_by`
+
+// loadTextureSourceSetRetireHeaderTarget reads only a revision's object header
+// (no og_bodies join) to resolve its target document and revision identity
+// before loading source_ref rows. When the header is missing, tombstoned,
+// non-computer-scoped, or lacks valid doc_id/revision_id metadata matching
+// canonicalID, it returns hasHeaderTarget=false so the caller falls back to a
+// single-revision body read that is immediately discarded.
+func loadTextureSourceSetRetireHeaderTarget(ctx context.Context, q textureRetireQuerier, canonicalID string) (textureRetireTarget, bool, bool, error) {
+	row := q.QueryRowContext(ctx, `SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.tombstone, CAST(h.metadata AS TEXT)
+		FROM og_objects h
+		WHERE h.canonical_id = ? AND h.object_kind = 'choir.texture_revision'`, canonicalID)
+	var (
+		canonical, kind, owner, computer string
+		tombstone                        bool
+		metadata                         string
+	)
+	err := row.Scan(&canonical, &kind, &owner, &computer, &tombstone, &metadata)
+	if errors.Is(err, sql.ErrNoRows) {
+		return textureRetireTarget{}, false, false, nil
+	}
+	if err != nil {
+		return textureRetireTarget{}, false, false, fmt.Errorf("texture source set retire: read revision header %s: %w", canonicalID, err)
+	}
+	if objectgraph.ObjectKind(kind) != ogKindTexRev || tombstone {
+		return textureRetireTarget{}, true, false, nil
+	}
+	ownerTrim, computerTrim := strings.TrimSpace(owner), strings.TrimSpace(computer)
+	if ownerTrim == "" || computerTrim == "" || ownerTrim != owner || computerTrim != computer {
+		return textureRetireTarget{}, true, false, nil
+	}
+	fields, ok := textureSourceSetRetireMetadataStrings(json.RawMessage(metadata))
+	if !ok {
+		return textureRetireTarget{}, true, false, nil
+	}
+	revID, hasRev := fields["revision_id"]
+	docID, hasDoc := fields["doc_id"]
+	if !hasRev || !hasDoc {
+		return textureRetireTarget{}, true, false, nil
+	}
+	revTrim, docTrim := strings.TrimSpace(revID), strings.TrimSpace(docID)
+	if revTrim == "" || docTrim == "" || revTrim != revID || docTrim != docID {
+		return textureRetireTarget{}, true, false, nil
+	}
+	expectedID, err := lifecycleCanonicalID(ogKindTexRev, ownerTrim, computerTrim, revTrim)
+	if err != nil || expectedID != canonical {
+		return textureRetireTarget{}, true, false, nil
+	}
+	return textureRetireTarget{
+		Scope:       textureRetireScope{OwnerID: ownerTrim, ComputerID: computerTrim},
+		RevisionID:  revTrim,
+		DocID:       docTrim,
+		CanonicalID: canonical,
+	}, true, true, nil
+}
+
+// resolveTextureSourceSetRetireTargets resolves provisional targets for
+// canonicalIDs without retaining any revision bodies or decoded revisions.
+// Revisions whose headers lack a usable doc_id/revision_id fall back to a
+// one-at-a-time body read that is discarded before the next iteration.
+func resolveTextureSourceSetRetireTargets(ctx context.Context, q textureRetireQuerier, canonicalIDs []string) ([]textureRetireTarget, map[string]textureRetireTarget, error) {
+	var targets []textureRetireTarget
+	provisional := make(map[string]textureRetireTarget, len(canonicalIDs))
+	for _, cid := range canonicalIDs {
+		target, found, hasHeader, err := loadTextureSourceSetRetireHeaderTarget(ctx, q, cid)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !found {
+			continue
+		}
+		if !hasHeader {
+			obj, bodyFound, err := loadTextureSourceSetRetireRevision(ctx, q, cid)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !bodyFound {
+				continue
+			}
+			var valid bool
+			target, _, valid = textureSourceSetRetireTargetOf(obj)
+			if !valid {
+				continue
+			}
+		}
+		targets = append(targets, target)
+		provisional[cid] = target
+	}
+	return targets, provisional, nil
+}
 
 // loadTextureSourceSetRetireRevision reads one revision object by primary key.
 func loadTextureSourceSetRetireRevision(ctx context.Context, q textureRetireQuerier, canonicalID string) (objectgraph.Object, bool, error) {
@@ -1081,28 +1174,13 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		return 0, fmt.Errorf("%w: %v", computerevent.ErrProjectionBatchInvalid, err)
 	}
 
-	type entryState struct {
-		entry  computerevent.TextureSourceSetRetireEntry
-		obj    objectgraph.Object
-		rev    types.Revision
-		target textureRetireTarget
-		usable bool
-	}
-	states := make([]entryState, len(p.Revisions))
-	var targets []textureRetireTarget
+	canonicalIDs := make([]string, len(p.Revisions))
 	for i, entry := range p.Revisions {
-		st := entryState{entry: entry}
-		obj, found, err := loadTextureSourceSetRetireRevision(ctx, tx, entry.RevisionCanonicalID)
-		if err != nil {
-			return 0, err
-		}
-		if found {
-			if target, rev, ok := textureSourceSetRetireTargetOf(obj); ok {
-				st.obj, st.rev, st.target, st.usable = obj, rev, target, true
-				targets = append(targets, target)
-			}
-		}
-		states[i] = st
+		canonicalIDs[i] = entry.RevisionCanonicalID
+	}
+	targets, provisional, err := resolveTextureSourceSetRetireTargets(ctx, tx, canonicalIDs)
+	if err != nil {
+		return 0, err
 	}
 	useDerived := derived != nil && derived.Validated(objectgraph.KeySourceRefDocID)
 	loaded, err := textureSourceSetRetireLoadRows(ctx, tx, targets, useDerived)
@@ -1111,57 +1189,103 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 	}
 
 	type pendingEntry struct {
-		st   entryState
-		prep textureRetirePrepared
+		canonicalID string
+		targetKey   string
+		prep        textureRetirePrepared
 	}
 	var pending []pendingEntry
 	var requests []textureRetireEntityRequest
-	for _, st := range states {
-		if !st.usable {
+	for attempt := 0; attempt < 2; attempt++ {
+		pending = nil
+		requests = nil
+		var actualTargets []textureRetireTarget
+		mismatch := false
+		for _, entry := range p.Revisions {
+			obj, found, err := loadTextureSourceSetRetireRevision(ctx, tx, entry.RevisionCanonicalID)
+			if err != nil {
+				return 0, err
+			}
+			if !found {
+				continue
+			}
+			target, rev, ok := textureSourceSetRetireTargetOf(obj)
+			if !ok {
+				continue
+			}
+			actualTargets = append(actualTargets, target)
+			if attempt == 0 {
+				if prev, had := provisional[entry.RevisionCanonicalID]; !had || prev != target {
+					mismatch = true
+					continue
+				}
+			}
+			key := target.key()
+			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
+			runID := entry.RunID
+			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, &runID, p.AcceptEarlierRowTimes)
+			if textureRetireAfterPrepareHook != nil {
+				textureRetireAfterPrepareHook("apply")
+			}
+			if reason != "" {
+				continue
+			}
+			pending = append(pending, pendingEntry{canonicalID: entry.RevisionCanonicalID, targetKey: key, prep: prep})
+			requests = append(requests, textureRetireEntityRequest{
+				targetKey: key, scope: target.Scope, ids: prep.entityIDs,
+			})
+		}
+		if attempt == 0 && (mismatch || len(actualTargets) != len(provisional)) {
+			// A header omitted or disagreed with its body, or a header-valid
+			// revision turned out unusable; reload refs once for the exact
+			// body-validated target set so cross-target matching and NULL-key
+			// probing match the pre-streaming behavior identically.
+			loaded, err = textureSourceSetRetireLoadRows(ctx, tx, actualTargets, useDerived)
+			if err != nil {
+				return 0, err
+			}
 			continue
 		}
-		key := st.target.key()
-		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, &st.entry.RunID, p.AcceptEarlierRowTimes)
-		if reason != "" {
-			continue
-		}
-		pending = append(pending, pendingEntry{st: st, prep: prep})
-		requests = append(requests, textureRetireEntityRequest{
-			targetKey: key, scope: st.target.Scope, ids: prep.entityIDs,
-		})
+		break
 	}
 	entities, err := textureSourceSetRetireLoadEntities(ctx, tx, requests)
 	if err != nil {
 		return 0, err
 	}
 	type verifiedEntry struct {
-		obj    objectgraph.Object
-		runID  string
-		refIDs []string
+		canonicalID string
+		runID       string
+		refIDs      []string
 	}
 	var verified []verifiedEntry
 	var removed int64
 	for _, pd := range pending {
-		if pd.prep.verifyEntities(entities[pd.st.target.key()]) != "" {
+		if pd.prep.verifyEntities(entities[pd.targetKey]) != "" {
 			continue
 		}
-		verified = append(verified, verifiedEntry{obj: pd.st.obj, runID: pd.prep.runID, refIDs: pd.prep.refIDs})
+		verified = append(verified, verifiedEntry{canonicalID: pd.canonicalID, runID: pd.prep.runID, refIDs: pd.prep.refIDs})
 	}
 	if len(verified) == 0 {
 		return 0, nil
 	}
 
-	// Stamp each verified revision object and recompute its content hash.
+	// Stamp each verified revision object one at a time and recompute its
+	// content hash (hot in the transaction's page cache from the prepare loop).
 	for _, v := range verified {
-		updated := v.obj
-		updated.Metadata, err = textureSourceSetRetireStampMetadata(v.obj.Metadata, v.runID)
+		obj, found, err := loadTextureSourceSetRetireRevision(ctx, tx, v.canonicalID)
 		if err != nil {
-			return 0, fmt.Errorf("texture source set retire: stamp %s: %w", v.obj.CanonicalID, err)
+			return 0, err
+		}
+		if !found {
+			return 0, fmt.Errorf("texture source set retire: reload verified revision %s: not found", v.canonicalID)
+		}
+		updated := obj
+		updated.Metadata, err = textureSourceSetRetireStampMetadata(obj.Metadata, v.runID)
+		if err != nil {
+			return 0, fmt.Errorf("texture source set retire: stamp %s: %w", obj.CanonicalID, err)
 		}
 		updated.ContentHash = objectgraph.ContentHash(updated.ObjectKind, updated.Body, updated.Metadata)
 		if _, err := objectgraph.WriteObjectTx(ctx, tx, updated); err != nil {
-			return 0, fmt.Errorf("texture source set retire: write revision %s: %w", v.obj.CanonicalID, err)
+			return 0, fmt.Errorf("texture source set retire: write revision %s: %w", obj.CanonicalID, err)
 		}
 		if derived != nil {
 			derived.Maintain(ctx, tx, updated.CanonicalID, updated.ObjectKind)
@@ -1374,56 +1498,82 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	}
 	db := s.retireReader()
 	useDerived := s.textureSourceSetRetireDerivedKeysValidated()
-	type checked struct {
-		cand   textureSourceSetRetireCandidate
-		obj    objectgraph.Object
-		rev    types.Revision
-		target textureRetireTarget
-		usable bool
+	canonicalIDs := make([]string, len(candidates))
+	for i, c := range candidates {
+		canonicalIDs[i] = c.target.CanonicalID
 	}
-	states := make([]checked, 0, len(candidates))
-	var targets []textureRetireTarget
-	for _, c := range candidates {
-		st := checked{cand: c}
-		obj, found, err := loadTextureSourceSetRetireRevision(ctx, db, c.target.CanonicalID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if found {
-			if target, rev, ok := textureSourceSetRetireTargetOf(obj); ok {
-				st.obj, st.rev, st.target, st.usable = obj, rev, target, true
-				targets = append(targets, target)
-			}
-		}
-		states = append(states, st)
+	targets, provisional, err := resolveTextureSourceSetRetireTargets(ctx, db, canonicalIDs)
+	if err != nil {
+		return nil, nil, err
 	}
 	loaded, err := textureSourceSetRetireLoadRows(ctx, db, targets, useDerived)
 	if err != nil {
 		return nil, nil, err
 	}
+
 	type pendingEntry struct {
-		st   checked
-		prep textureRetirePrepared
+		canonicalID string
+		target      textureRetireTarget
+		prep        textureRetirePrepared
 	}
 	var pending []pendingEntry
 	var requests []textureRetireEntityRequest
 	var spared []textureRetireSpared
-	for _, st := range states {
-		if !st.usable {
-			spared = append(spared, textureRetireSpared{st.cand.target.CanonicalID, textureRetireSpareRevisionUnusable})
+	for attempt := 0; attempt < 2; attempt++ {
+		pending = nil
+		requests = nil
+		spared = nil
+		var actualTargets []textureRetireTarget
+		mismatch := false
+		for _, c := range candidates {
+			cid := c.target.CanonicalID
+			obj, found, err := loadTextureSourceSetRetireRevision(ctx, db, cid)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !found {
+				spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
+				continue
+			}
+			target, rev, ok := textureSourceSetRetireTargetOf(obj)
+			if !ok {
+				spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
+				continue
+			}
+			actualTargets = append(actualTargets, target)
+			if attempt == 0 {
+				if prev, had := provisional[cid]; !had || prev != target {
+					mismatch = true
+					continue
+				}
+			}
+			key := target.key()
+			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
+			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, nil, true)
+			if textureRetireAfterPrepareHook != nil {
+				textureRetireAfterPrepareHook("plan")
+			}
+			if reason != "" {
+				spared = append(spared, textureRetireSpared{cid, reason})
+				continue
+			}
+			pending = append(pending, pendingEntry{canonicalID: cid, target: target, prep: prep})
+			requests = append(requests, textureRetireEntityRequest{
+				targetKey: key, scope: target.Scope, ids: prep.entityIDs,
+			})
+		}
+		if attempt == 0 && (mismatch || len(actualTargets) != len(provisional)) {
+			// A header omitted or disagreed with its body, or a header-valid
+			// revision turned out unusable; reload refs once for the exact
+			// body-validated target set so cross-target matching and NULL-key
+			// probing match the pre-streaming behavior identically.
+			loaded, err = textureSourceSetRetireLoadRows(ctx, db, actualTargets, useDerived)
+			if err != nil {
+				return nil, nil, err
+			}
 			continue
 		}
-		key := st.target.key()
-		badDoc := loaded.badDocs[st.target.Scope.key()+"\x00"+st.target.DocID]
-		prep, reason := textureSourceSetRetirePrepare(st.obj, st.rev, loaded.refs[key], badDoc, nil, true)
-		if reason != "" {
-			spared = append(spared, textureRetireSpared{st.cand.target.CanonicalID, reason})
-			continue
-		}
-		pending = append(pending, pendingEntry{st: st, prep: prep})
-		requests = append(requests, textureRetireEntityRequest{
-			targetKey: key, scope: st.target.Scope, ids: prep.entityIDs,
-		})
+		break
 	}
 	entities, err := textureSourceSetRetireLoadEntities(ctx, db, requests)
 	if err != nil {
@@ -1431,15 +1581,15 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	}
 	var eligible []textureSourceSetRetirePlanned
 	for _, pd := range pending {
-		if reason := pd.prep.verifyEntities(entities[pd.st.target.key()]); reason != "" {
-			spared = append(spared, textureRetireSpared{pd.st.cand.target.CanonicalID, reason})
+		if reason := pd.prep.verifyEntities(entities[pd.target.key()]); reason != "" {
+			spared = append(spared, textureRetireSpared{pd.canonicalID, reason})
 			continue
 		}
 		eligible = append(eligible, textureSourceSetRetirePlanned{
 			entry: computerevent.TextureSourceSetRetireEntry{
-				RevisionCanonicalID: pd.st.target.CanonicalID, RunID: pd.prep.runID,
+				RevisionCanonicalID: pd.target.CanonicalID, RunID: pd.prep.runID,
 			},
-			docKey: pd.st.target.Scope.key() + "\x00" + pd.st.target.DocID,
+			docKey: pd.target.Scope.key() + "\x00" + pd.target.DocID,
 		})
 	}
 	sort.Slice(eligible, func(i, j int) bool {
