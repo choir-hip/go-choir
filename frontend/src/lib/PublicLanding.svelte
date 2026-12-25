@@ -25,11 +25,14 @@
   import { fieldContentKey, rothkoField } from './surface/field-surface.js';
   import { isSlowHost } from './slow-host.js';
   import {
+    EMBED_AUTORADIO_SRC,
     EMBED_ERROR_TEXT,
     EMBED_FRAME_SRC,
+    EMBED_NO_HOOK_TEXT,
     appAddress,
     autoradioFirstStory,
     embedView,
+    inspectEmbedBridge,
     isAppAddress,
     latePlayView,
     shouldCreateFrame,
@@ -176,6 +179,12 @@
   let frameRequested = false;
   let frameLoaded = false;
   let frameFailed = false;
+  let frameSlow = false;
+  let frameKey = 0;
+  let frameSrc = EMBED_FRAME_SRC;
+  let pendingFrameTarget: string | null = null;
+  let embedHookReady = false;
+  let noHookPrompt = false;
   /** Until the person clicks into the frame, a wheel over it scrolls the landing page (pointer-events none + shield). */
   let frameActivated = false;
   /** The frame is grown to fill the window, and the page behind it is inert. */
@@ -187,6 +196,7 @@
   let savedScroll = 0;
   let savedOpener: HTMLElement | null = null;
   let returningToLanding = false;
+  let backCleanup: (() => void) | null = null;
   let pollUntil = 0;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   let promptTimer: ReturnType<typeof setTimeout> | undefined;
@@ -233,7 +243,21 @@
     } catch (_err) {
       // about:blank before the frame has navigated
     }
-    return EMBED_FRAME_SRC;
+    return frameSrc;
+  }
+
+  function navigateFrameInPlace(target: string): void {
+    const fw = embedWindow();
+    if (!fw) return;
+    try {
+      const cur = appAddress(fw.location.pathname, fw.location.search, fw.location.hash);
+      if (cur === target) return;
+      fw.history.replaceState(fw.history.state, '', target);
+      const Pop = (fw as unknown as { PopStateEvent?: typeof PopStateEvent }).PopStateEvent ?? PopStateEvent;
+      fw.dispatchEvent(new Pop('popstate'));
+    } catch (_err) {
+      // leave the frame where it is
+    }
   }
 
   function applyEmbedState(): void {
@@ -308,20 +332,44 @@
   }
 
   /** Create the one frame when the trigger allows it. Slow machines wait for a press or the desktop section itself. */
+  function startLoadTimer(): void {
+    clearTimeout(loadTimer);
+    loadTimer = setTimeout(() => {
+      loadTimer = undefined;
+      if (frameRequested && !frameLoaded && !frameFailed) frameSlow = true;
+    }, 20000);
+  }
+
   function ensureFrame(trigger: string): void {
     if (frameRequested || frameFailed) return;
     if (!shouldCreateFrame({ slow: isSlowHost(), trigger })) return;
     frameRequested = true;
-    clearTimeout(loadTimer);
-    loadTimer = setTimeout(() => {
-      if (frameRequested && !frameLoaded && !frameFailed) markFrameFailed();
-    }, 20000);
+    frameSlow = false;
+    startLoadTimer();
+  }
+
+  function retryFrame(): void {
+    frameFailed = false;
+    frameLoaded = false;
+    frameSlow = false;
+    embedHookReady = false;
+    noHookPrompt = false;
+    playPrompt = false;
+    playLate = false;
+    embedRaw = null;
+    frameRequested = true;
+    frameKey += 1;
+    startLoadTimer();
+    updatePolling();
   }
 
   function markFrameFailed(): void {
     if (frameFailed) return;
     frameFailed = true;
     frameLoaded = false;
+    frameSlow = false;
+    embedHookReady = false;
+    noHookPrompt = false;
     frameRequested = true;
     playWish = false;
     playPrompt = false;
@@ -339,18 +387,36 @@
   function onFrameLoad(): void {
     clearTimeout(loadTimer);
     loadTimer = undefined;
-    let ok = false;
+    frameSlow = false;
+    let bridge: unknown = null;
     try {
-      const bridge = (embedWindow() as unknown as { choirWeb?: { press?: unknown } } | null)?.choirWeb;
-      ok = !!bridge && typeof bridge.press === 'function';
+      bridge = (embedWindow() as unknown as { choirWeb?: unknown } | null)?.choirWeb ?? null;
     } catch (_err) {
-      ok = false;
+      bridge = null;
     }
+    const { ok, hasPress } = inspectEmbedBridge(bridge);
     if (!ok) {
       markFrameFailed();
       return;
     }
     frameLoaded = true;
+    embedHookReady = hasPress;
+    if (!hasPress) {
+      if (playWish) noHookPrompt = true;
+      playWish = false;
+      playPrompt = false;
+      playLate = false;
+    } else {
+      noHookPrompt = false;
+    }
+    if (pendingFrameTarget) {
+      const target = pendingFrameTarget;
+      pendingFrameTarget = null;
+      navigateFrameInPlace(target);
+      if (appOpen && isAppAddress(window.location.pathname)) {
+        window.history.replaceState({ choirApp: target }, '', target);
+      }
+    }
     refreshEmbed();
   }
 
@@ -372,6 +438,14 @@
   function pressPlay(): void {
     if (frameFailed) return;
     ensureFrame('play');
+    if (frameLoaded && !embedHookReady) {
+      noHookPrompt = true;
+      playWish = false;
+      playPrompt = false;
+      playLate = false;
+      return;
+    }
+    noHookPrompt = false;
     playPrompt = false;
     playLate = false;
     pollUntil = Date.now() + 2500;
@@ -421,13 +495,26 @@
   }
 
   /** Grow the same frame in place: never moved in the document, so the app never reloads and sound plays on. */
-  function enterApp(opener: HTMLElement | null, push = true): void {
+  function enterApp(opener: HTMLElement | null, targetSrc = EMBED_FRAME_SRC, push = true): void {
+    if (!frameRequested && !frameFailed) {
+      frameSrc = targetSrc;
+      pendingFrameTarget = null;
+    } else if (frameLoaded) {
+      pendingFrameTarget = null;
+      if (targetSrc === EMBED_AUTORADIO_SRC) {
+        navigateFrameInPlace(EMBED_AUTORADIO_SRC);
+      } else if (currentAppAddress() === EMBED_AUTORADIO_SRC) {
+        navigateFrameInPlace(EMBED_FRAME_SRC);
+      }
+    } else if (!frameFailed) {
+      pendingFrameTarget = targetSrc;
+    }
     ensureFrame('open');
     if (appOpen) return;
     if (opener) savedOpener = opener;
     else if (!savedOpener && document.activeElement instanceof HTMLElement) savedOpener = document.activeElement;
     savedScroll = scroller?.scrollTop ?? 0;
-    const address = currentAppAddress();
+    const address = frameRequested && frameLoaded ? currentAppAddress() : targetSrc;
     if (push && !isAppAddress(window.location.pathname)) {
       window.history.pushState({ choirApp: address }, '', address);
     }
@@ -466,27 +553,38 @@
     });
   }
 
+  function cancelBackSteps(): void {
+    if (backCleanup) {
+      const cleanup = backCleanup;
+      backCleanup = null;
+      cleanup();
+    }
+  }
+
   function leaveApp(): void {
+    cancelBackSteps();
     if (!appOpen) return;
     appOpen = false;
+    frameActivated = false;
     returningToLanding = false;
     restoreLanding();
   }
 
   function openAutoradio(ev: MouseEvent): void {
-    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null);
+    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null, EMBED_AUTORADIO_SRC);
   }
 
   function openDesktop(ev: MouseEvent): void {
-    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null);
+    enterApp(ev?.currentTarget instanceof HTMLElement ? ev.currentTarget : null, EMBED_FRAME_SRC);
   }
 
   function backToFrontPage(): void {
     if (!appOpen) return;
+    cancelBackSteps();
     returningToLanding = true;
     let steps = 0;
     const step = (): void => {
-      if (!appOpen) return;
+      if (!appOpen || !returningToLanding) return;
       if (!isAppAddress(window.location.pathname)) {
         leaveApp();
         return;
@@ -497,8 +595,30 @@
         leaveApp();
         return;
       }
+      let settled = false;
+      const fw = embedWindow();
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener('popstate', onPop);
+        try { fw?.removeEventListener('popstate', onPop); } catch (_err) { /* detached */ }
+        if (backCleanup === cleanup) backCleanup = null;
+        if (appOpen && returningToLanding) setTimeout(step, 0);
+      };
+      const onPop = (): void => finish();
+      const timer = setTimeout(finish, 400);
+      const cleanup = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        window.removeEventListener('popstate', onPop);
+        try { fw?.removeEventListener('popstate', onPop); } catch (_err) { /* detached */ }
+      };
+      backCleanup = cleanup;
+      window.addEventListener('popstate', onPop);
+      try { fw?.addEventListener('popstate', onPop); } catch (_err) { /* cross-origin or detached */ }
       window.history.back();
-      setTimeout(step, 60);
     };
     step();
   }
@@ -582,6 +702,7 @@
       observer?.disconnect();
       deskObserver?.disconnect();
       window.removeEventListener('popstate', handlePopState);
+      cancelBackSteps();
       askAbort?.abort();
       clearTimeout(loadTimer);
       clearTimeout(promptTimer);
@@ -789,9 +910,13 @@
             </div>
             <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
               {#if frameFailed}
-                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_FRAME_SRC}>Open /exact/</a></span>
+                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_AUTORADIO_SRC}>Open /exact/</a></span>
+              {:else if noHookPrompt}
+                <span class="pl-status-text" data-landing-autoradio-no-hook>{EMBED_NO_HOOK_TEXT}</span>
               {:else if view.status}
                 <span class="pl-status-text" data-state={view.state}>{view.status}</span>
+              {:else if frameSlow && !frameLoaded}
+                <span class="pl-status-text">Still loading the app…</span>
               {/if}
             </p>
           </div>
@@ -821,27 +946,8 @@
       <div class="pl-sheet">
         <div class="pl-mat" class:is-grown={appOpen} use:rothkoField={fk('frame', 'desktop')}>
         <div class="pl-frame" class:is-grown={appOpen} data-landing-frame>
-          {#if frameFailed}
-            <div class="pl-frame-error" role="status" data-landing-frame-error>
-              <p>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_FRAME_SRC}>Open /exact/</a></p>
-            </div>
-          {:else if frameRequested}
-            <iframe
-              bind:this={frameEl}
-              class="pl-exact-frame"
-              class:is-live={frameActivated}
-              src={EMBED_FRAME_SRC}
-              title="The Choir desktop and Autoradio"
-              allow="autoplay; clipboard-write; publickey-credentials-get; publickey-credentials-create"
-              data-landing-exact-frame
-              on:load={onFrameLoad}
-              on:error={onFrameError}
-              on:focus={() => { frameActivated = true; }}
-            ></iframe>
-            {#if !frameActivated && !appOpen}
-              <div class="pl-frame-shield" aria-hidden="true" data-landing-frame-shield on:click={activateFrame}></div>
-            {/if}
-            {#if appOpen}
+          {#if appOpen}
+            <div class="pl-app-bar" data-landing-app-bar>
               <button
                 type="button"
                 class="pl-button pl-app-back"
@@ -849,9 +955,42 @@
                 use:rothkoField={{ ...fk('cta', 'exit-app'), tone: 'accent' }}
                 on:click={backToFrontPage}
               >Back to front page</button>
+            </div>
+          {/if}
+          {#if frameFailed}
+            <div class="pl-frame-error" role="status" data-landing-frame-error>
+              <p>{EMBED_ERROR_TEXT} <a class="pl-link" href={frameSrc}>Open /exact/</a></p>
+              <button type="button" class="pl-button" data-landing-frame-retry on:click={retryFrame}>Retry</button>
+            </div>
+          {:else if frameRequested}
+            {#key frameKey}
+              <iframe
+                bind:this={frameEl}
+                class="pl-exact-frame"
+                class:is-live={frameActivated}
+                src={frameSrc}
+                title="The Choir desktop and Autoradio"
+                allow="autoplay; clipboard-write; publickey-credentials-get; publickey-credentials-create"
+                data-landing-exact-frame
+                on:load={onFrameLoad}
+                on:error={onFrameError}
+                on:focus={() => { frameActivated = true; }}
+              ></iframe>
+            {/key}
+            {#if !frameLoaded && !frameSlow}
+              <p class="pl-frame-loading" role="status">Opening the desktop…</p>
+            {:else if !frameLoaded && frameSlow}
+              <div class="pl-frame-slow" role="status" data-landing-frame-slow>
+                <span>Still loading the app…</span>
+                <button type="button" class="pl-button" data-landing-frame-retry on:click={retryFrame}>Retry</button>
+                <a class="pl-link" href={frameSrc}>Open /exact/</a>
+              </div>
+            {/if}
+            {#if !frameActivated && !appOpen}
+              <div class="pl-frame-shield" aria-hidden="true" data-landing-frame-shield on:click={activateFrame}></div>
             {/if}
           {:else}
-            <p class="pl-frame-wait" role="status">Opening the desktop…</p>
+            <p class="pl-frame-wait" role="status">The interactive desktop loads here.</p>
           {/if}
         </div>
         </div>
@@ -1598,6 +1737,8 @@
 
   .pl-frame {
     position: relative;
+    display: flex;
+    flex-direction: column;
     height: 82vh;
     height: 82dvh;
     min-height: 34rem;
@@ -1612,6 +1753,8 @@
 
   .pl-exact-frame {
     display: block;
+    flex: 1 1 auto;
+    min-height: 0;
     width: 100%;
     height: 100%;
     border: 0;
@@ -1634,9 +1777,13 @@
   }
 
   .pl-frame-error {
-    display: grid;
-    place-items: center;
-    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 1.5rem;
     text-align: center;
   }
@@ -1647,6 +1794,37 @@
     font-family: var(--choir-font-display, var(--ap-serif));
     font-size: 1rem;
     line-height: 1.45;
+  }
+
+  .pl-frame-loading {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    pointer-events: none;
+    background: var(--choir-bg);
+    color: var(--choir-muted);
+    font-family: var(--choir-font-display, var(--ap-serif));
+    font-style: italic;
+  }
+
+  .pl-frame-slow {
+    position: absolute;
+    inset: auto 0.75rem 0.75rem 0.75rem;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--choir-border);
+    border-radius: var(--pl-control-radius);
+    background: var(--choir-panel, var(--choir-bg));
+    color: var(--choir-muted);
+    font-size: 0.92rem;
   }
 
   /* The one frame grown to the window. Only CSS moves it: the iframe stays in place in the document,
@@ -1668,6 +1846,8 @@
   .pl-frame.is-grown {
     position: fixed;
     inset: 0;
+    display: flex;
+    flex-direction: column;
     width: 100vw;
     height: 100vh;
     height: 100dvh;
@@ -1682,18 +1862,27 @@
     overflow: hidden;
   }
 
-  .pl-frame.is-grown .pl-app-back {
-    position: absolute;
-    top: max(0.65rem, env(safe-area-inset-top));
-    left: max(0.65rem, env(safe-area-inset-left));
+  .pl-app-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    padding: max(0.45rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.45rem max(0.75rem, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--choir-border);
+    background: var(--choir-panel, var(--choir-bg));
     z-index: 3;
-    min-height: 2.25rem;
+  }
+
+  .pl-app-bar .pl-app-back {
+    min-height: 2.1rem;
     pointer-events: auto;
   }
 
   .pl-frame-wait {
     display: grid;
     place-items: center;
+    flex: 1 1 auto;
+    min-height: 0;
     height: 100%;
     margin: 0;
     color: var(--choir-muted);

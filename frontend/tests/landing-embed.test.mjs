@@ -15,10 +15,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  EMBED_AUTORADIO_SRC,
   EMBED_FRAME_SRC,
+  EMBED_NO_HOOK_TEXT,
   appAddress,
   autoradioFirstStory,
   embedView,
+  inspectEmbedBridge,
   isAppAddress,
   latePlayView,
   shouldCreateFrame,
@@ -87,6 +90,15 @@ test('E7: only an address under /exact/ is pushed, and reloading it opens the ap
   assert.equal(appAddress('/', '?page=paper', ''), '');
   assert.equal(appAddress('https://evil.test/exact/', '', ''), '');
   assert.equal(EMBED_FRAME_SRC.startsWith('/exact/?page='), true);
+  assert.equal(EMBED_AUTORADIO_SRC, '/exact/');
+  assert.equal(EMBED_NO_HOOK_TEXT, 'Open Autoradio to listen.');
+});
+
+test('E8 E9: an older /exact/ without press still loads and only lacks the Play/Pause hook', () => {
+  assert.deepEqual(inspectEmbedBridge(null), { ok: false, hasPress: false });
+  assert.deepEqual(inspectEmbedBridge({}), { ok: false, hasPress: false });
+  assert.deepEqual(inspectEmbedBridge({ href: () => 'https://choir.news/exact/' }), { ok: true, hasPress: false });
+  assert.deepEqual(inspectEmbedBridge({ href: () => 'https://choir.news/exact/', press: () => true }), { ok: true, hasPress: true });
 });
 
 test('E10: the first story the Autoradio section names is the first ranked front story the page holds, with no request', () => {

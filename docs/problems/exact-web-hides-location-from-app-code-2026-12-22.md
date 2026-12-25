@@ -1,8 +1,6 @@
 # Exact Web hides `location` from app code, so the app never read its own page's origin (2026-12-22)
 
-Status: fixed in lane `exact-landing-embed` (2026-12-25), not yet deployed; the
-address bar is bridged and `configuredOrigin` now reads the page origin from the
-bridge when Exact Web hides `location`.
+Status: the address bar is bridged; the API origin is not fixed.
 
 ## Problem
 
@@ -37,16 +35,3 @@ answer `https://choir.news` URLs then fail (`axis`, `reading`,
 - A test under Bun cannot see Exact's web sandbox; only a browser run can.
 - choir.news sends no `Access-Control-Allow-Origin`, so a local page cannot
   read the live front page.
-
-## Fixed in lane `exact-landing-embed` (2026-12-25)
-
-`origin.ts` `configuredOrigin` used `currentLocationOrigin()`, which Exact Web
-hides, so every request fell back to `https://choir.news` even when the page
-had a `choirWeb.href` origin. It now uses `pageOrigin()` (same-origin for API,
-cookie check and local previews). `origin.test.ts` O3b covers the hidden
-`location` case with a `choirWeb` bridge; `scripts/proofs/exact-landing-embed.mjs`
-served the built `/exact/` from a local HTTPS origin in Chromium and WebKit and
-the app's front list loaded from that origin (the voice files under `/mesm-tts/`
-and public reads proxied GET-only from choir.news). Still not proved: the Exact
-Web driver's own six fixtures, which still answer `https://choir.news` URLs and
-were not run here; the owner's deploy.

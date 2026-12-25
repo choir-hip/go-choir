@@ -3,8 +3,7 @@
 //  C1 a host with no web page (phone, Bun) keeps its behaviour: no key is SignedOutError, nothing is sent, and no request carries `credentials`.
 //  C2 a kept key on a web page is still the Bearer flow, with no `credentials`.
 //  C3 cookie mode: `credentials: 'include'`, no Authorization; the computer comes from one /api/compute/status (also with the cookie), kept until the seam is reset.
-//  C4 a page whose origin is not a valid http(s) page (file:, no page) falls back to choir.news and never sends the cookie;
-//     a valid page origin (preview, localhost, an https page) is the API's own origin, so its cookie request stays same-origin.
+//  C4 a page whose origin is not the API's origin (preview, localhost, third party, file:, no page) never sends the cookie.
 //  C5 a path that is not a plain path on the server is refused before anything is sent.
 //  C6 the probe: 200 authenticated; 200 not, 401, 403 are signed out; 429, 5xx, a redirect, a transport error and a body that is not an answer are transient.
 //  C7 the access cookie lasts five minutes: a 401 renews once through /auth/session and asks again; no session is SignedOutError `refused`; a renewal that
@@ -69,8 +68,7 @@ beforeEach(() => {
   console.log = (...a: unknown[]) => { logged.push(a.join(' ')); };
   globalThis.fetch = (async (u: string, init: RequestInit) => {
     const c = { url: String(u), init }; calls.push(c);
-    let path: string;
-    try { const parsed = new URL(c.url); path = `${parsed.pathname}${parsed.search}`; } catch { path = c.url.replace(ORIGIN, ''); }
+    const path = c.url.replace(ORIGIN, '');
     if (path === '/auth/session') return session();
     if (path === '/api/compute/status') return ended ? json({}, 401) : status();
     return route(path, c);
@@ -113,21 +111,13 @@ describe('who uses the cookie', () => {
     await authedJSON('/api/x');
     expect(calls.at(-1)!.init.credentials).toBe('include');
   });
-  test('C4 a page with no valid web origin never sends the cookie; a valid page origin is the API origin', async () => {
-    for (const href of ['file:///x', 'not a url', undefined]) {
+  test('C4 a page on any other origin never sends it', async () => {
+    for (const href of ['https://preview.choir.news/exact/', 'http://localhost:4173/', 'https://evil.example.com/', 'http://choir.news/', 'file:///x', 'not a url', undefined]) {
       page(href);
       await expect(authedJSON('/api/x')).rejects.toBeInstanceOf(SignedOutError);
       expect(await probeWebSession()).toEqual({ authenticated: false, reason: 'none' });
     }
     expect(calls.length).toBe(0);
-    for (const origin of ['https://preview.choir.news', 'http://localhost:4173']) {
-      page(`${origin}/exact/`);
-      calls = [];
-      const session = await probeWebSession();
-      expect(session).toEqual({ authenticated: true, userId: 'user-a', email: EMAIL });
-      expect(calls[0].url.startsWith(`${origin}/auth/session`)).toBe(true);
-      expect(calls[0].init.credentials).toBe('include');
-    }
   });
   test('C5 a path that could aim elsewhere is refused first', async () => {
     for (const p of ['https://evil.example.com/x', '//evil.example.com/x', 'api/x', '/a/../x', '/x\\y']) await expect(authedJSON(p)).rejects.toThrow('refused');

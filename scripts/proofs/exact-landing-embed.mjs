@@ -38,15 +38,6 @@ mkdirSync(SHOTS, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), 'exact-landing-embed-proof.'));
 const exactOut = resolve(arg('--exact', join(work, 'exact')));
 const frontendDist = join(ROOT, 'frontend', 'dist');
-if (!SKIP_BUILD) {
-  console.log('proof: building the landing (vite) and /exact/ (scripts/build-exact-web)');
-  const vite = spawnSync('npx', ['vite', 'build'], { cwd: join(ROOT, 'frontend'), encoding: 'utf8', env: { ...process.env } });
-  if (vite.status !== 0) { console.error(vite.stdout, vite.stderr); throw new Error('vite build failed'); }
-  const exact = spawnSync(join(ROOT, 'scripts', 'build-exact-web'), ['--out', exactOut], { encoding: 'utf8', env: { ...process.env } });
-  if (exact.status !== 0) { console.error(exact.stdout, exact.stderr); throw new Error('build-exact-web failed'); }
-}
-if (!existsSync(join(frontendDist, 'index.html'))) throw new Error('frontend/dist has no index.html (run without --skip-build)');
-if (!existsSync(join(exactOut, 'index.html'))) throw new Error('no /exact/ build (run without --skip-build)');
 
 // ---- one local origin: the landing, /exact/, public reads and voice files ------------------------------------------
 
@@ -142,6 +133,15 @@ const server = createServer({ key: readFileSync(keyPath), cert: readFileSync(cer
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const ORIGIN = `https://127.0.0.1:${server.address().port}`;
+if (!SKIP_BUILD) {
+  console.log(`proof: building the landing (vite) and /exact/ (scripts/build-exact-web --local ${ORIGIN} --base /exact/)`);
+  const vite = spawnSync('npx', ['vite', 'build'], { cwd: join(ROOT, 'frontend'), encoding: 'utf8', env: { ...process.env } });
+  if (vite.status !== 0) { console.error(vite.stdout, vite.stderr); throw new Error('vite build failed'); }
+  const exact = spawnSync(join(ROOT, 'scripts', 'build-exact-web'), ['--out', exactOut, '--local', ORIGIN, '--base', '/exact/'], { encoding: 'utf8', env: { ...process.env } });
+  if (exact.status !== 0) { console.error(exact.stdout, exact.stderr); throw new Error('build-exact-web failed'); }
+}
+if (!existsSync(join(frontendDist, 'index.html'))) throw new Error('frontend/dist has no index.html (run without --skip-build)');
+if (!existsSync(join(exactOut, 'index.html'))) throw new Error('no /exact/ build (run without --skip-build)');
 console.log(`proof: serving ${ORIGIN} (landing dist + /exact/ + public choir.news GETs + /mesm-tts/)`);
 
 // ---- browser helpers -------------------------------------------------------------------------------------------------
@@ -182,6 +182,12 @@ async function newContext(browser, width, height, { slow = false } = {}) {
 async function waitFront(page, timeout = 30000) {
   await page.waitForSelector('[data-landing-masthead]', { timeout });
   await page.waitForFunction(() => !!document.querySelector('[data-landing-lead]') || !!document.querySelector('[data-landing-empty]'), { timeout });
+}
+
+async function waitFrontStories(page, timeout = 30000) {
+  await page.waitForSelector('[data-landing-lead]', { timeout });
+  const text = await page.locator('[data-landing-edition]').innerText();
+  if (/Nothing on the front page yet/i.test(text)) throw new Error('front stories did not load');
 }
 
 async function exactFrame(page, timeout = 30000) {
@@ -313,19 +319,24 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
         } catch {}
       });
       await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
-      await waitFront(page);
+      await waitFrontStories(page);
       await sleep(1200);
       const bytes = await firstLoadBytes(page);
       afterBytes[name] = bytes;
       const frames = await page.locator('[data-landing-exact-frame]').count();
+      const waitText = (await page.locator('.pl-frame-wait').innerText().catch(() => '')).trim();
+      const editionText = await page.locator('[data-landing-edition]').innerText();
       check(exactRequests.length === 0, `${name}: first load requested nothing under /exact/ (${exactRequests.length})`);
       check(frames === 0, `${name}: no frame was created on first load (${frames})`);
+      check(waitText === 'The interactive desktop loads here.', `${name}: unrequested desktop placeholder is honest (${JSON.stringify(waitText)})`);
+      check(!/Nothing on the front page yet/i.test(editionText), `${name}: front stories loaded before desktop screenshot`);
       check(errors.length === 0, `${name}: no page errors on first load (${errors.join('; ')})`);
       console.log(`     first load after: ${bytes.total} transfer bytes, ${bytes.count} requests`);
       await page.locator('[data-landing-autoradio]').scrollIntoViewIfNeeded();
       await sleep(200);
       await shot(page, `${name}-landing-autoradio.png`, page.locator('[data-landing-autoradio]'));
       await page.locator('[data-landing-desktop]').scrollIntoViewIfNeeded();
+      await exactFrame(page).then((f) => f.waitForSelector('[data-testid^="paper-story-"]', { timeout: 10000 })).catch(() => {});
       await sleep(300);
       await shot(page, `${name}-landing-desktop.png`);
       await context.close();
@@ -384,10 +395,27 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
         const back = document.querySelector('[data-landing-exit-app]');
         return !!frameEl?.classList.contains('is-grown') && !!pl?.classList.contains('pl-app-open') && !!back;
       }, { timeout: 10000 });
-      check(new URL(page.url()).pathname.startsWith('/exact/'), `${name}: growing pushed the app's address (${page.url()})`);
-      await sleep(350);
+      const openUrl = new URL(page.url());
+      check(openUrl.pathname === '/exact/' && openUrl.search === '', `${name}: Open Autoradio pushed /exact/ (${page.url()})`);
+      await frame.waitForSelector('[data-testid="radio-page"]', { timeout: 10000 }).catch(() => {});
+      await sleep(450);
+      const radioInFront = await frame.evaluate(() => {
+        const title = document.querySelector('[data-testid="radio-title"]');
+        if (!title) return false;
+        const r = title.getBoundingClientRect();
+        if (r.width < 10 || r.height < 10) return false;
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!hit && (hit === title || title.contains(hit));
+      });
+      const phonePaperGone = width >= 700 || (await frame.locator('[data-testid="paper-content"]').count()) === 0;
+      check(radioInFront && phonePaperGone, `${name}: Open Autoradio shows Autoradio in front, not Autopaper (inFront=${radioInFront}, phonePaperGone=${phonePaperGone})`);
+      const containerBox = await page.locator('[data-landing-frame]').boundingBox();
+      const barBox = await page.locator('[data-landing-app-bar]').boundingBox();
       const grownBox = await page.locator('[data-landing-exact-frame]').boundingBox();
-      check(!!grownBox && Math.abs(grownBox.width - width) <= 2 && Math.abs(grownBox.height - height) <= 2, `${name}: the frame fills the window (${JSON.stringify(grownBox)})`);
+      check(!!containerBox && Math.abs(containerBox.width - width) <= 2 && Math.abs(containerBox.height - height) <= 2, `${name}: the grown container fills the window (${JSON.stringify(containerBox)})`);
+      const barBottom = barBox ? barBox.y + barBox.height : undefined;
+      check(!!barBox && !!grownBox && barBottom <= grownBox.y + 1, `${name}: the Back strip sits above the frame without overlap (bar.bottom=${barBottom?.toFixed(1)}, iframe.top=${grownBox?.y?.toFixed(1)})`);
+      check(!!barBox && !!grownBox && Math.abs(grownBox.width - width) <= 2 && Math.abs(grownBox.height - (height - barBox.height)) <= 2, `${name}: the frame fills the window below the Back strip (${JSON.stringify(grownBox)})`);
       check(await page.evaluate(() => {
         const now = document.querySelector('[data-landing-exact-frame]');
         return now === window.__landingFrame && document.querySelectorAll('[data-landing-exact-frame]').length === 1;
@@ -420,6 +448,7 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       await page.locator('[data-landing-exit-app]').click();
       await page.waitForFunction(() => !document.querySelector('[data-public-landing]')?.classList.contains('pl-app-open'), { timeout: 10000 });
       check(new URL(page.url()).pathname === '/', `${name}: Back to front page returned to / (${page.url()})`);
+      check(await page.locator('[data-landing-frame-shield]').count() === 1, `${name}: shrinking re-armed the wheel shield (frameActivated reset)`);
       await sleep(300);
       const shrunkBox = await page.locator('[data-landing-exact-frame]').boundingBox();
       check(!!shrunkBox && beforeGrow && Math.abs(shrunkBox.width - beforeGrow.width) <= 4 && Math.abs(shrunkBox.height - beforeGrow.height) <= 4, `${name}: shrinking restored the frame's place (${JSON.stringify(shrunkBox)} vs ${JSON.stringify(beforeGrow)})`);
@@ -429,10 +458,13 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       check(await page.evaluate(() => document.activeElement === document.querySelector('[data-landing-open-autoradio]')), `${name}: shrinking restored focus to the opener`);
       check(await page.evaluate(() => !document.querySelector('[data-public-landing] .pl-sheet')?.hasAttribute('inert')), `${name}: the page behind is no longer inert`);
       await soundClockRunsOn(page, frame, `${name} across shrink`);
-      // Open the desktop grows the same frame too.
+      // Open the desktop grows the same frame too, navigated to Autopaper.
       await page.locator('[data-landing-desktop]').scrollIntoViewIfNeeded();
       await page.locator('[data-landing-open-desktop]').click();
       await page.waitForFunction(() => !!document.querySelector('[data-landing-frame]')?.classList.contains('is-grown'), { timeout: 10000 });
+      check(new URL(page.url()).search === '?page=paper/front', `${name}: Open the desktop pushed Autopaper address (${page.url()})`);
+      await frame.waitForSelector('[data-testid="paper-content"]', { timeout: 15000 });
+      check(true, `${name}: Open the desktop shows Autopaper`);
       check(await page.evaluate(() => document.querySelector('[data-landing-exact-frame]') === window.__landingFrame && document.querySelectorAll('[data-landing-exact-frame]').length === 1), `${name}: Open the desktop grew the same one frame`);
       await page.locator('[data-landing-exit-app]').click();
       await page.waitForFunction(() => !document.querySelector('[data-landing-frame]')?.classList.contains('is-grown'), { timeout: 10000 });
@@ -454,8 +486,16 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       await page.evaluate(() => history.back());
       await page.waitForFunction(() => !document.querySelector('[data-landing-frame]')?.classList.contains('is-grown'), { timeout: 10000 });
       check(new URL(page.url()).pathname === '/', `${name}: the next Back leaves the app to the front page`);
+      // Back to front page button steps via popstate through app-written entries without overshooting off origin.
+      await page.locator('[data-landing-open-autoradio]').click();
+      await page.waitForFunction(() => !!document.querySelector('[data-landing-frame]')?.classList.contains('is-grown'), { timeout: 10000 });
+      await frame.evaluate(() => { window.choirWeb.push('/exact/?page=settings'); });
+      await sleep(150);
+      await page.locator('[data-landing-exit-app]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-landing-frame]')?.classList.contains('is-grown'), { timeout: 10000 });
+      check(new URL(page.url()).origin === ORIGIN && new URL(page.url()).pathname === '/', `${name}: Back strip stepped through app entry cleanly to / (${page.url()})`);
       // Reload at the app's address opens /exact/ alone.
-      await page.evaluate(() => history.forward());
+      await page.locator('[data-landing-open-autoradio]').click();
       await page.waitForFunction(() => new URL(location.href).pathname.startsWith('/exact/'), { timeout: 10000 });
       await sleep(200);
       const appUrl = page.url();
@@ -552,13 +592,57 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       await page.waitForFunction(() => /could not open here/.test(document.querySelector('[data-landing-autoradio-status]')?.textContent || ''), { timeout: 15000 });
       const errorText = (await page.locator('[data-landing-autoradio-status]').innerText()).trim();
       const link = await page.locator('[data-landing-autoradio-status] a').getAttribute('href');
-      check(/could not open here/i.test(errorText) && link === '/exact/?page=paper/front', `${name}: 404 says so in one line with a link (${JSON.stringify(errorText)}, ${link})`);
+      check(/could not open here/i.test(errorText) && link === '/exact/', `${name}: 404 says so in one line with a link (${JSON.stringify(errorText)}, ${link})`);
       await page.waitForFunction(() => /could not open here/.test(document.querySelector('[data-landing-frame-error]')?.textContent || ''), { timeout: 10000 }).catch(() => {});
       check(await page.locator('[data-landing-frame-error] a').count() === 1, `${name}: the desktop frame also says so with a link`);
+      check(await page.locator('[data-landing-frame-error] [data-landing-frame-retry]').count() === 1, `${name}: the desktop frame error offers Retry`);
       await shot(page, `${name}-landing-404.png`, page.locator('[data-landing-autoradio]'));
       check(await page.locator('[data-landing-edition]').count() === 1 && await page.locator('[data-landing-lead]').count() === 1, `${name}: the landing edition is unharmed by the 404`);
       check(errors.length === 0, `${name}: no page errors on the 404 (${errors.join('; ')})`);
       await context.close();
+    }
+
+    // 6. Grown 404 keeps the Back strip reachable; older /exact/ without choirWeb.press stays openable.
+    {
+      const context = await newContext(browser, width, height);
+      const page = await context.newPage();
+      await page.route((url) => new URL(url).pathname === '/exact' || new URL(url).pathname.startsWith('/exact/'), async (route) => {
+        await sleep(300);
+        await route.fulfill({ status: 404, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Not found</title><h1>Not found</h1>' });
+      });
+      await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
+      await waitFront(page);
+      await page.locator('[data-landing-open-autoradio]').click();
+      await page.waitForFunction(() => !!document.querySelector('[data-landing-frame-error]'), { timeout: 10000 });
+      check(await page.locator('[data-landing-app-bar]').isVisible() && await page.locator('[data-landing-exit-app]').isVisible(), `${name}: grown failed frame keeps Back strip visible`);
+      await page.locator('[data-landing-exit-app]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-public-landing]')?.classList.contains('pl-app-open'), { timeout: 10000 });
+      check(new URL(page.url()).pathname === '/', `${name}: Back strip exits a grown failed frame to /`);
+      await context.close();
+
+      const oldContext = await newContext(browser, width, height);
+      const oldPage = await oldContext.newPage();
+      await oldPage.route((url) => { const p = new URL(url).pathname; return p === '/exact' || p === '/exact/'; }, async (route) => {
+        const response = await route.fetch();
+        const orig = await response.text();
+        const html = orig.replace(/press:\(id\)=>\{.*?\},embed:null/, 'embed:null');
+        if (html === orig) throw new Error('could not strip press hook from /exact/ html');
+        const headers = { ...response.headers() };
+        delete headers['content-encoding'];
+        delete headers['content-length'];
+        await route.fulfill({ status: response.status(), headers, body: html });
+      });
+      await oldPage.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
+      await waitFront(oldPage);
+      await oldPage.locator('[data-landing-autoradio]').scrollIntoViewIfNeeded();
+      await waitAppReady(oldPage);
+      await oldPage.locator('[data-landing-autoradio-play]').click();
+      await oldPage.waitForSelector('[data-landing-autoradio-no-hook]', { timeout: 5000 });
+      const noHook = (await oldPage.locator('[data-landing-autoradio-no-hook]').innerText()).trim();
+      check(noHook === 'Open Autoradio to listen.', `${name}: older /exact/ without press says to open Autoradio (${JSON.stringify(noHook)})`);
+      check(!(await oldPage.locator('[data-landing-open-autoradio]').isDisabled()), `${name}: older /exact/ without press keeps Open Autoradio enabled`);
+      check(await oldPage.locator('[data-landing-frame-error]').count() === 0, `${name}: older /exact/ without press is not treated as failed`);
+      await oldContext.close();
     }
   } catch (error) {
     check(false, `${name}: scenario threw: ${String(error && error.stack || error).slice(0, 500)}`);
