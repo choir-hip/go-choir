@@ -8,9 +8,10 @@
 # a program. For exactweb the caller supplies a static JS/WASM tar whose
 # SHELL_SHA/ROUTES_SHA come from the caller (not verified against
 # DEPLOY_COMMIT), so exactweb trusts the production-environment CI key to
-# publish static assets served at /exact/ (same-origin with /api/*); any old
-# CI key in nix/choir-host.nix must be retired and owner sign-off recorded
-# before Phase 2 enables CI uploads.
+# publish static assets served at /exact/ (same-origin with /api/*); the
+# pre-2026-12 CI key in nix/choir-host.nix was retired on 2026-12-25 per owner
+# sign-off; Phase 2 must serialize exact-web.yml main upload concurrency before
+# enabling CI uploads.
 #
 #   receipt
 #   prebuild DEPLOY_COMMIT=<sha> DEPLOY_FRONTEND=<bool> DEPLOY_HOST=<bool>

@@ -42,15 +42,22 @@ the `production`-environment CI key to publish static JS/WASM on the product
 origin. On 2026-12-25 the owner signed off on activating Phase 1/2 on Node B
 under that trust boundary and retiring the pre-2026-12 key
 `github-actions-deploy@go-choir` in `nix/choir-host.nix` (verified unused in
-Node B `journalctl -u sshd` across `06:28Z–08:17Z`, 10/10 deploys using
+Node B `journalctl -u sshd` across `06:28Z–08:17Z`, 10/10 recent Node B sshd
+accepts for `choir-deploy` using
 `SHA256:hOaJLbmf+Cm4thk6yyr62twDphe4df75mWLsaHQdbxI`), leaving only
 `github-actions-deploy-2026-12@go-choir` (`production` environment) authorized.
-Phase 2 also serializes `exact-web.yml` `main` upload concurrency so an older
-build cannot overwrite a newer one.
+Phase 2 must serialize `exact-web.yml` `main` upload concurrency (currently
+grouped by `github.sha`, not yet serialized) so an older build cannot overwrite
+a newer one.
 
-Proof: built and tested locally; both RED review seats passed (Seat 1 DeepSeek
-on `e7b4033ec` and Seat 2 Claude Sonnet 5.6 on `b914c1cee`). Not yet deployed
-on Node B. Follow-up after Seat 2 and CI run `51723451164` moved `program` and
+Proof: built and tested locally; both RED review seats passed on `exactweb`
+(Seat 1 DeepSeek on `e7b4033ec` and Seat 2 Claude Sonnet 5.6 on `b914c1cee`)
+and both non-author RED review seats passed on the key-retirement commit
+`26df4d19c` (Seat 1 DeepSeek and Seat 2 Claude Sonnet 5.6). Verified on Node B
+(2026-12-25): `/root/.ssh/authorized_keys` is 0 bytes and
+`/etc/ssh/authorized_keys.d/root` contains only the owner key
+(`SHA256:EJY2gPBOY8EjPjxImbSnw6g5w1Jf7HM/MYg4yCc3104`), with no CI deploy key.
+Not yet deployed on Node B. Follow-up after Seat 2 and CI run `51723451164` moved `program` and
 `stream_file` out of `local` in `run()` so bash 5.x EXIT traps always clean up
 `/run/go-choir-ci-exactweb.*` on `set -e` failures, and allowed Python 3.14's
 clean `routes.json has invalid or wrong base` refusal alongside Python 3.12's
