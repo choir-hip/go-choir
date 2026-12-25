@@ -3,8 +3,8 @@
 //  L1 the launcher opens from the mark with the key page glyphs and Open pages, and has no Mode heading/card or menu-mode-* rows
 //     (no Manual chat, Live voice, Radio or Rooms stub).
 //  L2 less transparency is asked for, or no longer, while the menu is open: the sheet has no contour of the kind it now needs, and stretches the other kind.
-//  L3 the Choir Desk is a row of its own and not an icon (owner, 2026-12-24), or the second page of icons cannot be reached without a swipe, or the marks do not say
-//     which page is shown.
+//  L3 the Choir Desk is not an icon on a second page; or a mark does not turn the page, or does not say which page is shown, there and back.
+//  L4 after a search the grid is laid out on its first page while the marks still say the second (review, 2026-12-24).
 test "L1 the launcher shows the key pages and no Mode band or stubs"
   clock data
   tap "bar-mark"
@@ -45,17 +45,39 @@ test "L2 the open menu gets the contour it needs when the person changes the tra
   expect tree missing "veil-bar"
   expect no failures
 
-test "L3 the Choir Desk is an icon on the second page, reached by its mark"
+test "L3 a mark turns the page of icons, there and back, and Choir Desk opens from the second"
   clock data
   tap "bar-mark"
   clock settle
   clock data
-  expect tree has "place-choir-desk"
   expect tree missing "launcher-desk-card"
-  expect tree has "launcher-page-1"
+  expect tree has "launcher-page-shown-1"
+  tap "launcher-page-2"
+  clock settle
+  expect tree has "launcher-page-shown-2"
+  expect tree missing "launcher-page-shown-1"
+  tap "launcher-page-1"
+  clock settle
+  expect tree has "launcher-page-shown-1"
   tap "launcher-page-2"
   clock settle
   tap "place-choir-desk"
   clock settle
   expect tree has "choir-desk-tabs"
+  expect no failures
+
+test "L4 a search leaves the grid on its first page, and the marks say so"
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "launcher-page-2"
+  clock settle
+  expect tree has "launcher-page-shown-2"
+  type "launcher-search" "choir"
+  clock settle
+  expect tree missing "launcher-icon-pages"
+  type "launcher-search" ""
+  clock settle
+  expect tree has "launcher-page-shown-1"
+  expect tree missing "launcher-page-shown-2"
   expect no failures

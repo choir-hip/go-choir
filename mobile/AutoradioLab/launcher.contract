@@ -4,7 +4,7 @@
 // plus search over pages, files and stories. Titles are human: a page's title, else one made from its slug; never an address.
 // The panel is placed by the bar (bar.contract); the scrim behind the page is the root's.
 // testIds: launcher-layer, launcher-search, launcher-open-<address>, launcher-close-<address>, search-hit-<address>,
-// place-<slug> (radio, notebook, paper, textures, files, mail, books, podcasts (named Shows), settings as glyphs; activity, told, components in More), launcher-nohits.
+// place-<slug> (radio, notebook, paper, textures, files, mail, imported, podcasts (named Shows), settings and choir-desk as glyphs; activity, told, components in More), launcher-page-<n>, launcher-page-shown-<n>, launcher-nohits.
 use Theme, PageList, LauncherData, LauncherHit from "@choir/autoradio"
 use Layer, kindOf, kindWord, pageName, SectionHeader from "./ui.contract"
 use OpenPagesDock from "./app-dock.contract"
@@ -102,9 +102,46 @@ component PageMark
     on: bool
     turn: action
   view
-    button press=turn(n) testId=`launcher-page-${n + 1}` role="tab" aria-selected=on aria-label=`Page ${n + 1} of 2` appearance="none" width=44 height=44
+    button press=turn(n) testId=`launcher-page-${n + 1}` aria-current=(on ? "page" : "false") aria-label=`Show page ${n + 1} of 2` appearance="none" width=44 height=44
       row width=44 height=44 align-items="center" justify-content="center" pointer-events="none"
-        box width=(on ? 18 : 7) height=4 background-color=(on ? th.accent : th.muted)
+        box testId=(on ? `launcher-page-shown-${n + 1}` : `launcher-page-other-${n + 1}`) width=(on ? 18 : 7) height=4 background-color=(on ? th.accent : th.muted)
+
+// The icons in pages. Its state is its own, so that a grid laid out again (after a search) starts on its first page with the first mark.
+component IconPages
+  state iconPage = 0
+  state pageWide = 0
+  action widened(w: number, h: number)
+    pageWide = w
+  action turned(x: number, y: number)
+    if pageWide > 0
+      iconPage = max(0, min(1, round(x / pageWide)))
+  action turnTo(n: number)
+    // "nearest": with "start" the menu's own scroller moves sideways too, by its padding
+    scrollIntoView(`icons-${n}`, block="nearest", inline="nearest", behavior="smooth")
+  view
+    column width="100%" padding="8px 20px 0px 20px" box-sizing="border-box" testId="launcher-key-pages"
+      // nine glyphs: a row holds `cols` of them (3), so three even rows
+      // 20 points at the sides: the icons are cut inside the solid paint (C11, C15 of the design system)
+      // the pages of the grid: the key pages, then the desks. Each holds nine at most; one more desk is one more glyph on the second.
+      scroll testId="launcher-icon-pages" scroll=turned resize=widened overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" width="100%" flex-shrink=0
+        row width="100%" align-items="flex-start"
+          row id="icons-0" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
+            // nine glyphs: a row holds `cols` of them (3), so three even rows
+            KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
+            KeyGlyph(slug="notebook", name="My notebook", address="notebook:", cols=3)
+            KeyGlyph(slug="paper", name="Paper", address="paper:front", cols=3)
+            KeyGlyph(slug="textures", name="Textures", address="textures:", cols=3)
+            KeyGlyph(slug="files", name="Files", address="file:/", cols=3)
+            KeyGlyph(slug="mail", name="Mail", address="mailbox:inbox", cols=3)
+            KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
+            KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
+            KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
+          row id="icons-1" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
+            KeyGlyph(slug="choir-desk", name="Choir Desk", address="choir-desk:", cols=3)
+    // a mark for each page: where one is, and the way across without a swipe
+    row width="100%" justify-content="center" padding="0px 0px 4px 0px"
+      PageMark(n=0, on=(iconPage == 0), turn=turnTo)
+      PageMark(n=1, on=(iconPage == 1), turn=turnTo)
 
 component Launcher
   inject
@@ -116,16 +153,6 @@ component Launcher
     lq: string
     editLq: action
     openPage: action
-  state iconPage = 0
-  state pageWide = 0
-  action widened(w: number, h: number)
-    pageWide = w
-  action turned(x: number, y: number)
-    if pageWide > 0
-      iconPage = round(x / pageWide)
-  action turnTo(n: number)
-    // "nearest": with "start" the menu's own scroller moves sideways too, by its padding
-    scrollIntoView(`icons-${n}`, block="nearest", inline="nearest", behavior="smooth")
   view
     Layer(testId="launcher-layer")
       scroll testId="launcher-scroll" overflow-x="hidden" flex=1 min-height=0 width="100%"
@@ -159,29 +186,7 @@ component Launcher
               text "Nothing found." testId="launcher-nohits" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           if lnc.hasQuery == false
             LauncherWell(testId="launcher-key-card", minHeight=0)
-              column width="100%" padding="8px 20px 0px 20px" box-sizing="border-box" testId="launcher-key-pages"
-                // nine glyphs: a row holds `cols` of them (3), so three even rows
-                // 20 points at the sides: the icons are cut inside the solid paint (C11, C15 of the design system)
-                // the pages of the grid: the key pages, then the desks. Each holds nine at most; one more desk is one more glyph, and a tenth starts another page.
-                scroll testId="launcher-icon-pages" scroll=turned resize=widened overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory" width="100%" flex-shrink=0
-                  row width="100%" align-items="flex-start"
-                    row id="icons-0" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
-                      // nine glyphs: a row holds `cols` of them (3), so three even rows
-                      KeyGlyph(slug="radio", name="Autoradio", address="radio:", cols=3)
-                      KeyGlyph(slug="notebook", name="My notebook", address="notebook:", cols=3)
-                      KeyGlyph(slug="paper", name="Paper", address="paper:front", cols=3)
-                      KeyGlyph(slug="textures", name="Textures", address="textures:", cols=3)
-                      KeyGlyph(slug="files", name="Files", address="file:/", cols=3)
-                      KeyGlyph(slug="mail", name="Mail", address="mailbox:inbox", cols=3)
-                      KeyGlyph(slug="imported", name="Imported documents", address="imported:", cols=3)
-                      KeyGlyph(slug="podcasts", name="Shows", address="shows:", cols=3)           // the old Podcasts square: same slot, glyph and test id (place-podcasts); `podcasts:` still resolves to shows:
-                      KeyGlyph(slug="settings", name="Settings", address="settings:root", cols=3)
-                    row id="icons-1" flex-shrink=0 flex-wrap="wrap" gap=0 width="100%" scroll-snap-align="start" scroll-snap-stop="always"
-                      KeyGlyph(slug="choir-desk", name="Choir Desk", address="choir-desk:", cols=3)
-              // a mark for each page: where one is, and the way across without a swipe
-              row width="100%" justify-content="center" padding="0px 0px 4px 0px"
-                PageMark(n=0, on=(iconPage == 0), turn=turnTo)
-                PageMark(n=1, on=(iconPage == 1), turn=turnTo)
+              IconPages()
             CeramicOrnament()
             SectionHeader(label="More")
             LauncherWell(testId="launcher-more-card", minHeight=0)

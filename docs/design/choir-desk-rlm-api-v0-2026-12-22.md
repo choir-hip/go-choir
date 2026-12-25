@@ -135,7 +135,7 @@ On choir.news the proxy serves the `scripts/build-exact-web` output under
 `/var/www/go-choir/exact-current`), with any page address answered by
 `shell.html`. No deploy step installs a build there yet, so it answers 404.
 
-The desk is also one tap from the menu: the mark, then Choir Desk.
+The desk is also in the menu: the mark, then the Choir Desk icon on the second page of icons.
 
 **Addresses** (`web-route.ts`, over `desk-layout.ts`'s codec; web only). The
 launch address is read from `#/p/...`, `?page=...` or the path below the
