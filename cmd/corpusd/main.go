@@ -298,6 +298,7 @@ func main() {
 		log.Fatalf("corpusd youtube oauth: %v", err)
 	}
 	platform.RegisterYouTubeRoutes(s, handler)
+	platform.RegisterVectorRoutes(s, handler)
 	handler.StartYouTubeSweep(context.Background())
 	// A scheduled tape sweep is stopped at a batch boundary and waited for
 	// up to the shutdown deadline, before the store closes (its tombstone

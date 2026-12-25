@@ -1284,6 +1284,9 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 			s.podcastCache.reset()
 		}
 		s.releasePodcastClaim(t.EpisodeID)
+		if canonical, cerr := podcastCanonical(ogKindPodcastEpisode, t.EpisodeID); cerr == nil {
+			s.store.NotePodcastTranscriptsWritten(canonical)
+		}
 		return len(existing.Segments), true, nil
 	}
 	now := time.Now().UTC()
@@ -1295,6 +1298,14 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 	}
 	if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
 		return 0, false, err
+	}
+	// A replaced transcript's old vectors must go: the passages are replaced
+	// whole on the next embed, and the new text must not keep old vectors.
+	episodeCanonical, canonicalErr := podcastCanonical(ogKindPodcastEpisode, t.EpisodeID)
+	if canonicalErr == nil {
+		if derr := s.store.deletePodcastPassagesForEpisode(ctx, episodeCanonical); derr != nil {
+			log.Printf("corpusd podcast: clear old vectors for %s: %v", t.EpisodeID, derr)
+		}
 	}
 	ep.HasTranscript = true
 	if t.StableFile != nil {
@@ -1311,6 +1322,9 @@ func (s *Service) PutPodcastTranscript(ctx context.Context, t PodcastTranscript)
 	}
 	s.podcastCache.reset()
 	s.releasePodcastClaim(t.EpisodeID)
+	if canonicalErr == nil {
+		s.store.NotePodcastTranscriptsWritten(episodeCanonical)
+	}
 	return len(t.Segments), false, nil
 }
 
@@ -1326,6 +1340,9 @@ func (s *Service) GetPodcastTranscript(ctx context.Context, og *ObjectGraphStore
 			return nil, nil
 		}
 		return nil, err
+	}
+	if obj.Tombstone {
+		return nil, nil
 	}
 	var t PodcastTranscript
 	if err := json.Unmarshal(obj.Body, &t); err != nil {
@@ -1578,6 +1595,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		}
 	}
 	written := 0
+	var writtenClipCanonicals []string
 	for _, row := range distinct {
 		if skipWrite[row.ClipID] {
 			continue
@@ -1601,6 +1619,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
 			return 0, err
 		}
+		writtenClipCanonicals = append(writtenClipCanonicals, obj.CanonicalID)
 		written++
 	}
 	for route := range clipsOfRoute {
@@ -1632,6 +1651,9 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		}
 	}
 	s.podcastCache.reset()
+	if len(writtenClipCanonicals) > 0 {
+		s.store.NotePodcastClipsWritten(writtenClipCanonicals...)
+	}
 	return written, nil
 }
 

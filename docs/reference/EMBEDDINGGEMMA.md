@@ -711,6 +711,33 @@ cat /var/lib/go-choir/platform-artifacts/vector-import/done/captures.jsonl.job.j
 scripts/status-vectors                                                                    # from a checkout: the last import and have/want/remaining
 ```
 
+### 0.11.5 Takes, podcast and owner-texture vectors (2026-12-25; built, not deployed)
+
+`internal/platform/vector_content.go`, `vector_status.go`, `vector_search.go`,
+`vector_import.go`, `vector_worker.go`; `scripts/status-vectors`. Three tables
+beside the two above, each halfvec(256) with HNSW under its own advisory lock:
+`vec_takes` (one vector per live non-drill take: responds_to title plus
+transcript), `vec_podcast_passages` (an episode's transcript cut on segment
+boundaries at 1,800 runes target, 2,400 max, replaced whole in one
+transaction) and `vec_podcast_clips` (quote plus transcript span, at most
+2,400 runes). `vec_story_passages.publish_mode` (auto|opinion|owner) is added
+by a metadata-only ALTER and a one-time opinion backfill; public owner-mode
+Textures follow the Autopaper owner allowlist, and default reads stay
+auto|opinion through the shared predicate. `loadStoryVersionText` projects a
+`choir.texture_doc.v2` body through `texturedoc.ProjectV2` with
+`AudiencePublic` and skips the version on failure; the stored v2 content blob
+is never embedded. Write paths name committed ids (takes, transcripts, clips,
+story versions); the worker serves named ids in priority order between every
+batch of four and derives gaps from id/kind-index queries that never select
+bodies. The import file accepts `podcast_passage` (episode canonical id,
+ordinal) and `podcast_clip` (clip canonical id) with the same text_sha and
+0.999 sample checks, writing an episode whole; `GET
+/internal/platform/vectors/podcast-export` (host-internal only) streams the
+missing podcast inputs with the exact embedder input string from the worker's
+cutter. `GET /internal/platform/vectors/status` and `scripts/status-vectors`
+report per table eligible, embedded, refused, gap, coverage, freshness and
+fast-step versus backfill counts. No public search route yet.
+
 ## 0.12 The BLAS thread team (measured on Node B, 2026-11-19)
 
 The server's build links a BLAS backend (`libggml-blas.so`, OpenBLAS 0.3.33

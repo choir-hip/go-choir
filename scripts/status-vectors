@@ -35,6 +35,13 @@ What it reads (internal/platform/vector_worker.go, vector_search.go):
               with its counts and the rows dropped by reason.
   searches    `op=vector_search shape=vector_stories|vector_captures ms= rows=`
               in the last hour: a count and the mean ms of each shape.
+  status      `op=vector_status shape=takes|podcast_passages|podcast_clips|
+              story_passages|captures eligible= embedded= refused= gap=
+              coverage= freshness_s= fast_step= backfill=` (written once per
+              pass for the new tables): the newest line of each table gives its
+              eligible, embedded, refused, gap, coverage percent, freshness
+              (age in seconds of the oldest eligible row without a vector) and
+              the process's fast-step versus backfill counts.
 The journal carries ids and counts only; no text is printed.
 """
 import json
@@ -46,7 +53,7 @@ NODE = "node-b"
 
 REMOTE = r"""
 echo "##GAP"
-journalctl -u go-choir-corpusd --since '-3 days' --no-pager -o cat --utc 2>/dev/null | grep -aE 'op=embed_gap|op=vector_import|pgvector extension is not installed|pgvector [0-9.]+ is older' | tail -n 200
+journalctl -u go-choir-corpusd --since '-3 days' --no-pager -o cat --utc 2>/dev/null | grep -aE 'op=embed_gap|op=vector_import|op=vector_status|pgvector extension is not installed|pgvector [0-9.]+ is older' | tail -n 200
 echo "##SEARCH"
 journalctl -u go-choir-corpusd --since '-1 hour' --no-pager -o cat --utc 2>/dev/null | grep -a 'op=vector_search' | tail -n 20000
 echo "##END"
@@ -54,6 +61,7 @@ echo "##END"
 
 GAP_RE = re.compile(r"op=embed_gap shape=(stories|captures) ms=([0-9.]+) rows=(\d+) have=(\d+) want=(\d+) remaining=(\d+) model=([0-9a-f]+)(?: refused=(\d+))?")
 SEARCH_RE = re.compile(r"op=vector_search shape=(vector_stories|vector_captures) ms=([0-9.]+) rows=(\d+)")
+STATUS_RE = re.compile(r"op=vector_status shape=(takes|podcast_passages|podcast_clips|story_passages|captures) eligible=(\d+) embedded=(\d+) refused=(\d+) gap=(\d+) coverage=([0-9.]+) freshness_s=([0-9.]+) fast_step=(\d+) backfill=(\d+)")
 
 
 IMPORT_RE = re.compile(r"op=vector_import shape=(\S+) ms=(\d+) rows=(\d+) written=(\d+) refused=(\d+) sample_min_cosine=([0-9.]+) err=(\S*) reasons=(\S*) job=(\S+) state=(\S+) file=(\S*)")
@@ -66,6 +74,7 @@ def compute(text):
     last_import = None
     extension = None  # the newest of: an embed_gap line (ok) or an extension error (missing)
     search = {"vector_stories": [], "vector_captures": []}
+    status = {}
     for ln in text.splitlines():
         im = IMPORT_RE.search(ln)
         if im:
@@ -84,10 +93,16 @@ def compute(text):
                                "remaining": int(m.group(6)), "model": m.group(7),
                                "refused": int(m.group(8) or 0)}
             continue
+        m = STATUS_RE.search(ln)
+        if m:
+            status[m.group(1)] = {"eligible": int(m.group(2)), "embedded": int(m.group(3)), "refused": int(m.group(4)),
+                                  "gap": int(m.group(5)), "coverage": float(m.group(6)), "freshness_s": float(m.group(7)),
+                                  "fast_step": int(m.group(8)), "backfill": int(m.group(9))}
+            continue
         m = SEARCH_RE.search(ln)
         if m:
             search[m.group(1)].append(float(m.group(2)))
-    rep = {"gap": gap, "import": last_import, "searches": {}, "extension": extension or "unknown (no worker line in the last 3 days)"}
+    rep = {"gap": gap, "import": last_import, "searches": {}, "status": status, "extension": extension or "unknown (no worker line in the last 3 days)"}
     for shape, ms in search.items():
         rep["searches"][shape] = {"count": len(ms), "mean_ms": round(sum(ms) / len(ms), 2) if ms else None}
     lines = ["pgvector  %s" % rep["extension"]]
@@ -107,6 +122,12 @@ def compute(text):
     for shape in ("vector_stories", "vector_captures"):
         s = rep["searches"][shape]
         lines.append("%-16s last hour: %d searches, mean %s" % (shape, s["count"], ("%.2f ms" % s["mean_ms"]) if s["count"] else "-"))
+    for shape in ("takes", "podcast_passages", "podcast_clips", "story_passages", "captures"):
+        st = status.get(shape)
+        if st is None:
+            continue
+        lines.append("%-16s eligible %d  embedded %d  refused %d  gap %d  coverage %.2f%%  freshness %.0fs  fast_step %d  backfill %d" % (
+            shape, st["eligible"], st["embedded"], st["refused"], st["gap"], st["coverage"], st["freshness_s"], st["fast_step"], st["backfill"]))
     rep["text"] = "\n".join(lines)
     return rep
 

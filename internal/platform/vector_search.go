@@ -294,7 +294,7 @@ func joinPartial(have, list, why string) string {
 }
 
 // vectorStoryQuery is one read of the story list: the near nearest passages
-// by distance alone, each with whether vecStoryEligibleSQL keeps it now. A
+// by distance alone, each with whether vecStoryVectorEligibleSQL keeps it now. A
 // passage whose text stopped being public is so marked and the caller drops
 // it, before the sweep has removed its vector.
 //
@@ -309,8 +309,8 @@ func vectorStoryQuery(lit string, window func([]any) (string, []any), near int) 
 	args := []any{lit, embedder.ModelHash}
 	w, args := window(args)
 	args = append(args, lit, near)
-	return `SELECT v.story_id, v.version_id, v.ordinal, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - v.dist AS score, ` + vecStoryEligibleSQL + ` AS eligible
-		FROM (SELECT v.story_id, v.version_id, v.ordinal, v.day, v.text_sha, v.embedding <=> ?::halfvec(256) AS dist
+	return `SELECT v.story_id, v.version_id, v.ordinal, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - v.dist AS score, ` + vecStoryVectorEligibleSQL + ` AS eligible
+		FROM (SELECT v.story_id, v.version_id, v.ordinal, v.day, v.text_sha, v.publish_mode, v.embedding <=> ?::halfvec(256) AS dist
 			FROM vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + `
 			ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, args
 }
@@ -556,4 +556,282 @@ func joinSentence(a, b string) string {
 		return b
 	}
 	return a + "; " + b
+}
+
+// ---- takes, podcast passages and podcast clips ----
+
+type VectorTakeHit struct {
+	TakeID          string  `json:"take_id"`
+	PublisherKey    string  `json:"publisher_key"`
+	RespondsToRoute string  `json:"responds_to_route,omitempty"`
+	TextSHA         string  `json:"text_sha"`
+	Day             string  `json:"day"`
+	Score           float64 `json:"score"`
+}
+
+type VectorTakeSearchResult struct {
+	Hits        []VectorTakeHit `json:"hits"`
+	ExactScan   bool            `json:"exact_scan"`
+	Approximate bool            `json:"approximate"`
+	Partial     string          `json:"partial,omitempty"`
+	Unavailable string          `json:"unavailable,omitempty"`
+}
+
+type VectorPodcastPassageHit struct {
+	EpisodeID string  `json:"episode_id"`
+	Ordinal   int     `json:"ordinal"`
+	StartSec  float64 `json:"start_sec"`
+	EndSec    float64 `json:"end_sec"`
+	FirstSeg  int     `json:"first_seg"`
+	LastSeg   int     `json:"last_seg"`
+	TextSHA   string  `json:"text_sha"`
+	Day       string  `json:"day"`
+	Score     float64 `json:"score"`
+}
+
+type VectorPodcastPassageSearchResult struct {
+	Hits        []VectorPodcastPassageHit `json:"hits"`
+	ExactScan   bool                      `json:"exact_scan"`
+	Approximate bool                      `json:"approximate"`
+	Partial     string                    `json:"partial,omitempty"`
+	Unavailable string                    `json:"unavailable,omitempty"`
+}
+
+type VectorPodcastClipHit struct {
+	ClipID     string  `json:"clip_id"`
+	EpisodeID  string  `json:"episode_id"`
+	StoryRoute string  `json:"story_route"`
+	StartSec   float64 `json:"start_sec"`
+	EndSec     float64 `json:"end_sec"`
+	TextSHA    string  `json:"text_sha"`
+	Day        string  `json:"day"`
+	Score      float64 `json:"score"`
+}
+
+type VectorPodcastClipSearchResult struct {
+	Hits        []VectorPodcastClipHit `json:"hits"`
+	ExactScan   bool                   `json:"exact_scan"`
+	Approximate bool                   `json:"approximate"`
+	Partial     string                 `json:"partial,omitempty"`
+	Unavailable string                 `json:"unavailable,omitempty"`
+}
+
+func (s *Store) newTableSearchReady(ctx context.Context, resUnavailable *string) bool {
+	if s == nil {
+		*resUnavailable = "no store"
+		return false
+	}
+	if why := s.vec.unsupportedReason(); why != "" {
+		*resUnavailable = why
+		return false
+	}
+	if !s.VectorsReady() {
+		present, err := s.vectorTablesPresent(ctx)
+		if err != nil || !present {
+			*resUnavailable = "the vector tables do not exist yet"
+			if err != nil {
+				*resUnavailable += ": " + err.Error()
+			}
+			return false
+		}
+		s.vec.ready.Store(true)
+	}
+	return true
+}
+
+func vectorSearchWindow(since, until time.Time) func([]any) (string, []any) {
+	return func(args []any) (string, []any) {
+		var b strings.Builder
+		if !since.IsZero() {
+			b.WriteString(` AND v.day >= ?::date`)
+			args = append(args, since.UTC().Format("2006-01-02"))
+		}
+		if !until.IsZero() {
+			b.WriteString(` AND v.day < ?::date`)
+			args = append(args, until.UTC().Format("2006-01-02"))
+		}
+		return b.String(), args
+	}
+}
+
+func clampVectorLimit(n int) int {
+	if n <= 0 {
+		return vectorSearchDefaultLimit
+	}
+	return min(n, vectorSearchMaxLimit)
+}
+
+// readNearestWidening reads rows from near (a subquery with LIMIT) and keeps
+// those filtered true, widening four times until limit are kept or the read
+// gave every row.
+func readNearestWidening[T any](ctx context.Context, tx *sql.Tx, limit int, build func(near int) (string, []any), scan func(*sql.Rows) (T, bool, error)) ([]T, error) {
+	for near := limit + vectorStoryNearSpare; ; near *= 4 {
+		q, args := build(near)
+		rows, err := queryRows(ctx, tx, q, args, func(rows *sql.Rows) (struct {
+			v  T
+			ok bool
+		}, error) {
+			v, ok, err := scan(rows)
+			return struct {
+				v  T
+				ok bool
+			}{v, ok}, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		var out []T
+		for _, r := range rows {
+			if r.ok {
+				out = append(out, r.v)
+			}
+		}
+		if len(out) >= limit || len(rows) < near {
+			if len(out) > limit {
+				out = out[:limit]
+			}
+			return out, nil
+		}
+	}
+}
+
+// SearchVectorTakes returns the nearest live, non-drill takes (never a blocked
+// publisher's) for a 256-value query vector, with optional day window. blocked
+// publishers are keys as TakeBlockedPublishers returns them.
+func (s *Store) SearchVectorTakes(ctx context.Context, vector []float32, limit int, since, until time.Time, blockedPublishers []string) (VectorTakeSearchResult, error) {
+	var res VectorTakeSearchResult
+	if len(vector) != embedder.Dim {
+		return res, fmt.Errorf("vector search: vector of %d values, want %d", len(vector), embedder.Dim)
+	}
+	if !s.newTableSearchReady(ctx, &res.Unavailable) {
+		return res, nil
+	}
+	limit = clampVectorLimit(limit)
+	lit := vecLiteral(vector)
+	window := vectorSearchWindow(since, until)
+	blocked := map[string]bool{}
+	for _, k := range blockedPublishers {
+		blocked[k] = true
+	}
+	cw, cargs := window([]any{embedder.ModelHash})
+	out, mode, partial, err := runVectorList(ctx, s, limit, boundedCountSQL(`vec_takes v WHERE v.model = ? AND v.embedding IS NOT NULL`+cw), cargs, func(ctx context.Context, tx *sql.Tx) ([]VectorTakeHit, error) {
+		return readNearestWidening(ctx, tx, limit, func(near int) (string, []any) {
+			args := []any{lit, embedder.ModelHash}
+			w, args := window(args)
+			args = append(args, lit, near)
+			return `SELECT v.take_id, v.publisher_key, v.responds_to_route, v.text_sha, to_char(v.day, 'YYYY-MM-DD'), 1 - v.dist AS score, ` + vecTakeEligibleSQL + ` AS eligible
+				FROM (SELECT v.take_id, v.publisher_key, v.responds_to_route, v.text_sha, v.day, v.embedding <=> ?::halfvec(256) AS dist
+					FROM vec_takes v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + `
+					ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, args
+		}, func(rows *sql.Rows) (VectorTakeHit, bool, error) {
+			var h VectorTakeHit
+			var eligible bool
+			err := rows.Scan(&h.TakeID, &h.PublisherKey, &h.RespondsToRoute, &h.TextSHA, &h.Day, &h.Score, &eligible)
+			return h, eligible && !blocked[h.PublisherKey], err
+		})
+	})
+	if errors.Is(err, errVectorsUnsupported) {
+		res.Unavailable = err.Error()
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	res.Hits = out
+	res.ExactScan = mode == vecModeExact
+	res.Approximate = mode == vecModeIndex
+	res.Partial = partial
+	return res, nil
+}
+
+// SearchVectorPodcastPassages returns the nearest eligible podcast passages
+// for a query vector with optional day window. Hits carry the transcript span
+// (episode id, ordinal, start/end seconds, first/last segment) and score.
+func (s *Store) SearchVectorPodcastPassages(ctx context.Context, vector []float32, limit int, since, until time.Time) (VectorPodcastPassageSearchResult, error) {
+	var res VectorPodcastPassageSearchResult
+	if len(vector) != embedder.Dim {
+		return res, fmt.Errorf("vector search: vector of %d values, want %d", len(vector), embedder.Dim)
+	}
+	if !s.newTableSearchReady(ctx, &res.Unavailable) {
+		return res, nil
+	}
+	limit = clampVectorLimit(limit)
+	lit := vecLiteral(vector)
+	window := vectorSearchWindow(since, until)
+	cw, cargs := window([]any{embedder.ModelHash})
+	out, mode, partial, err := runVectorList(ctx, s, limit, boundedCountSQL(`vec_podcast_passages v WHERE v.model = ? AND v.embedding IS NOT NULL`+cw), cargs, func(ctx context.Context, tx *sql.Tx) ([]VectorPodcastPassageHit, error) {
+		return readNearestWidening(ctx, tx, limit, func(near int) (string, []any) {
+			args := []any{lit, embedder.ModelHash}
+			w, args := window(args)
+			args = append(args, lit, near)
+			return `SELECT v.episode_id, v.ordinal, v.start_sec, v.end_sec, v.first_seg, v.last_seg, v.text_sha, to_char(v.day, 'YYYY-MM-DD'), 1 - v.dist AS score, ` + vecPodcastPassageEligibleSQL + ` AS eligible
+				FROM (SELECT v.episode_id, v.ordinal, v.start_sec, v.end_sec, v.first_seg, v.last_seg, v.text_sha, v.day, v.embedding <=> ?::halfvec(256) AS dist
+					FROM vec_podcast_passages v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + `
+					ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, args
+		}, func(rows *sql.Rows) (VectorPodcastPassageHit, bool, error) {
+			var h VectorPodcastPassageHit
+			var eligible bool
+			err := rows.Scan(&h.EpisodeID, &h.Ordinal, &h.StartSec, &h.EndSec, &h.FirstSeg, &h.LastSeg, &h.TextSHA, &h.Day, &h.Score, &eligible)
+			return h, eligible, err
+		})
+	})
+	if errors.Is(err, errVectorsUnsupported) {
+		res.Unavailable = err.Error()
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	res.Hits = out
+	res.ExactScan = mode == vecModeExact
+	res.Approximate = mode == vecModeIndex
+	res.Partial = partial
+	return res, nil
+}
+
+// SearchVectorPodcastClips returns the nearest eligible podcast clips for a
+// query vector with optional day window.
+func (s *Store) SearchVectorPodcastClips(ctx context.Context, vector []float32, limit int, since, until time.Time) (VectorPodcastClipSearchResult, error) {
+	var res VectorPodcastClipSearchResult
+	if len(vector) != embedder.Dim {
+		return res, fmt.Errorf("vector search: vector of %d values, want %d", len(vector), embedder.Dim)
+	}
+	if !s.newTableSearchReady(ctx, &res.Unavailable) {
+		return res, nil
+	}
+	limit = clampVectorLimit(limit)
+	lit := vecLiteral(vector)
+	window := vectorSearchWindow(since, until)
+	cw, cargs := window([]any{embedder.ModelHash})
+	out, mode, partial, err := runVectorList(ctx, s, limit, boundedCountSQL(`vec_podcast_clips v WHERE v.model = ? AND v.embedding IS NOT NULL`+cw), cargs, func(ctx context.Context, tx *sql.Tx) ([]VectorPodcastClipHit, error) {
+		return readNearestWidening(ctx, tx, limit, func(near int) (string, []any) {
+			args := []any{lit, embedder.ModelHash}
+			w, args := window(args)
+			args = append(args, lit, near)
+			return `SELECT v.clip_id, v.episode_id, v.story_route, v.start_sec, v.end_sec, v.text_sha, to_char(v.day, 'YYYY-MM-DD'), 1 - v.dist AS score, ` + vecPodcastClipEligibleSQL + ` AS eligible
+				FROM (SELECT v.clip_id, v.episode_id, v.story_route, v.start_sec, v.end_sec, v.text_sha, v.day, v.embedding <=> ?::halfvec(256) AS dist
+					FROM vec_podcast_clips v WHERE v.model = ? AND v.embedding IS NOT NULL` + w + `
+					ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, args
+		}, func(rows *sql.Rows) (VectorPodcastClipHit, bool, error) {
+			var h VectorPodcastClipHit
+			var eligible bool
+			err := rows.Scan(&h.ClipID, &h.EpisodeID, &h.StoryRoute, &h.StartSec, &h.EndSec, &h.TextSHA, &h.Day, &h.Score, &eligible)
+			return h, eligible, err
+		})
+	})
+	if errors.Is(err, errVectorsUnsupported) {
+		res.Unavailable = err.Error()
+		return res, nil
+	}
+	if err != nil {
+		return res, err
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	res.Hits = out
+	res.ExactScan = mode == vecModeExact
+	res.Approximate = mode == vecModeIndex
+	res.Partial = partial
+	return res, nil
 }

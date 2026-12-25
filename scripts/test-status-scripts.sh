@@ -731,6 +731,15 @@ env -u BASH_ENV python3 "$vectors" --fixture "$root/vec.log" --json >"$root/out"
 check "V5 json carries the numbers" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"gap\"][\"captures\"][\"remaining\"]==486 and d[\"searches\"][\"vector_stories\"][\"count\"]==2" "$root/out"'
 env -u BASH_ENV python3 "$vectors" --fixture "$root/nonexistent.log" >"$root/out" 2>&1; rc=$?
 check "V5 an unreadable fixture exits 2" '[ "$rc" = 2 ]'
+cat >"$root/vec3.log" <<'EOF'
+2026/12/25 04:00:00 corpusd retrieval op=vector_status shape=takes eligible=0 embedded=0 refused=0 gap=0 coverage=0.00 freshness_s=0 fast_step=3 backfill=1
+2026/12/25 04:00:01 corpusd retrieval op=vector_status shape=podcast_passages eligible=5500 embedded=100 refused=2 gap=5398 coverage=1.82 freshness_s=86400 fast_step=12 backfill=90
+2026/12/25 04:00:02 corpusd retrieval op=vector_status shape=podcast_clips eligible=40 embedded=40 refused=0 gap=0 coverage=100.00 freshness_s=0 fast_step=40 backfill=0
+EOF
+env -u BASH_ENV python3 "$vectors" --fixture "$root/vec3.log" >"$root/out" 2>&1
+check "V8 vector_status line shows each table's eligible, embedded, refused, gap, coverage, freshness, fast_step and backfill" 'grep -q "^podcast_passages eligible 5500  embedded 100  refused 2  gap 5398  coverage 1.82%  freshness 86400s  fast_step 12  backfill 90" "$root/out" && grep -qE "^podcast_clips +eligible 40  embedded 40  refused 0  gap 0  coverage 100.00%  freshness 0s  fast_step 40  backfill 0" "$root/out"'
+env -u BASH_ENV python3 "$vectors" --fixture "$root/vec3.log" --json >"$root/out" 2>&1
+check "V8 json carries the status table numbers" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); t=d[\"status\"][\"podcast_passages\"]; assert t[\"gap\"]==5398 and t[\"fast_step\"]==12 and t[\"freshness_s\"]==86400, d" "$root/out"'
 
 # search usage (the hourly's "search usage" block and its history file). Failure list, written before the code:
 #  U1  a gateway line outside the last hour is counted in it, one from before 00:00 UTC or after now is counted

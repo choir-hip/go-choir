@@ -469,6 +469,7 @@ func (s *Service) getTakeRow(ctx context.Context, og *ObjectGraphStore, id strin
 func (s *Service) putTakeRow(ctx context.Context, og *ObjectGraphStore, row takeRow, now time.Time) error {
 	obj, err := podcastObject(ogKindTake, row.TakeID, row, map[string]any{
 		"publisher_key": row.PublisherKey, "publisher": row.Publisher, "state": row.State, "published_at": row.PublishedAt,
+		"drill": row.Drill,
 	}, now)
 	if err != nil {
 		return err
@@ -590,6 +591,12 @@ func (s *Service) PublishTake(ctx context.Context, in TakeIn) (*Take, error) {
 	}
 	if err := s.putTakeRow(ctx, og, row, now); err != nil {
 		return nil, err
+	}
+	// Name the new take to the vector worker after the write committed; it is
+	// non-blocking and the vector is derived state (the full pass finds it if a
+	// restart forgets the id).
+	if canonical, cerr := podcastCanonical(ogKindTake, id); cerr == nil {
+		s.store.NoteTakesWritten(canonical)
 	}
 	t := row.public()
 	return &t, nil
@@ -751,6 +758,28 @@ func (s *Service) takeActionHiddenSets(ctx context.Context, og *ObjectGraphStore
 	return hiddenTakes, hiddenPublishers, nil
 }
 
+// TakeBlockedPublishers returns the publisher keys the caller has blocked, for
+// the take vector search's query-time filter. callerKey is the proxy's
+// account key; an empty callerKey returns no blocks and an invalid one is
+// refused like the list route. The keys are opaque hashes, never handles.
+func (s *Service) TakeBlockedPublishers(ctx context.Context, callerKey string) (map[string]bool, error) {
+	if strings.TrimSpace(callerKey) == "" {
+		return map[string]bool{}, nil
+	}
+	if len(callerKey) != 64 || !validFileCASDigest(callerKey) {
+		return nil, takeInvalid("the listener is not named")
+	}
+	og, err := s.takeStore()
+	if err != nil {
+		return nil, err
+	}
+	_, hiddenPublishers, err := s.takeActionHiddenSets(ctx, og, callerKey)
+	if err != nil {
+		return nil, err
+	}
+	return hiddenPublishers, nil
+}
+
 // ListMyTakes is the publisher's own list: their live takes, newest first,
 // each with the outcomes it has.
 func (s *Service) ListMyTakes(ctx context.Context, publisherKey string) (*TakesResponse, error) {
@@ -909,6 +938,13 @@ func (s *Service) removeTake(ctx context.Context, og *ObjectGraphStore, row *tak
 	row.Transcript, row.RespondsTo = "", nil
 	if err := s.putTakeRow(ctx, og, *row, time.Now().UTC()); err != nil {
 		return err
+	}
+	// Remove the take's vector at once (the query predicate also hides a
+	// non-live take before the sweep). The vector table may not exist yet.
+	if canonical, cerr := podcastCanonical(ogKindTake, row.TakeID); cerr == nil {
+		if verr := s.store.deleteTakeVector(ctx, canonical); verr != nil {
+			log.Printf("corpusd takes: delete take %s vector: %v", row.TakeID, verr)
+		}
 	}
 	// The bytes are deleted; the outcome rows stay as counts.
 	if err := og.DeleteObject(ctx, canonical); err != nil {

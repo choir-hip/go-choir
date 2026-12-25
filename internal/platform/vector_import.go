@@ -55,8 +55,10 @@ import (
 )
 
 const (
-	vectorKindStory   = "story_passage"
-	vectorKindCapture = "capture"
+	vectorKindStory          = "story_passage"
+	vectorKindCapture        = "capture"
+	vectorKindPodcastPassage = "podcast_passage"
+	vectorKindPodcastClip    = "podcast_clip"
 	// vectorImportMinCosine is the agreement a re-embedded sample must reach.
 	vectorImportMinCosine = 0.999
 	// vectorImportSamples is how many rows are re-embedded, and the least a
@@ -225,7 +227,7 @@ func scanVectorFile(path string, fn func(i int, row vectorFileRow, v []float32) 
 // a later story passage, a capture's lead.
 func importStratum(row vectorFileRow) int {
 	switch {
-	case row.Kind == vectorKindCapture:
+	case row.Kind == vectorKindCapture || row.Kind == vectorKindPodcastClip:
 		return 2
 	case row.Ordinal == 0:
 		return 0
@@ -239,6 +241,7 @@ type rowInput struct {
 	Input, TextSHA string
 	Owner, Comp    string
 	StoryID        string
+	EpisodeID      string
 	Day            time.Time
 	reason         string
 }
@@ -266,6 +269,32 @@ type vectorRowDeriver struct {
 	vt      storyVersionText
 	vtOK    bool
 	vtErr   error
+	epKey   string
+	ep      podcastEpisodeVectors
+	epOK    bool
+	epErr   error
+	clipKey string
+	clip    clipVectors
+	clipOK  bool
+	clipErr error
+}
+
+func (d *vectorRowDeriver) episodeVectors(ctx context.Context, episodeCanonical string) (podcastEpisodeVectors, bool, error) {
+	if d.epKey == episodeCanonical {
+		return d.ep, d.epOK, d.epErr
+	}
+	d.epKey = episodeCanonical
+	d.ep, d.epOK, d.epErr = d.s.loadEpisodeVectors(ctx, d.og, episodeCanonical)
+	return d.ep, d.epOK, d.epErr
+}
+
+func (d *vectorRowDeriver) clipVectors(ctx context.Context, clipCanonical string) (clipVectors, bool, error) {
+	if d.clipKey == clipCanonical {
+		return d.clip, d.clipOK, d.clipErr
+	}
+	d.clipKey = clipCanonical
+	d.clip, d.clipOK, d.clipErr = d.s.loadClipVectors(ctx, d.og, clipCanonical)
+	return d.clip, d.clipOK, d.clipErr
 }
 
 func (d *vectorRowDeriver) storyVersion(ctx context.Context, versionID string) (storyID string, vt storyVersionText, ok bool, err error) {
@@ -334,6 +363,31 @@ func (d *vectorRowDeriver) derive(ctx context.Context, row vectorFileRow) rowInp
 			return rowInput{reason: "no_text"} // the worker's rule: nothing to embed
 		}
 		return rowInput{Input: embedder.DocumentInput(title, lead), TextSHA: embedder.TextSHA(lead), Owner: obj.OwnerID, Comp: obj.ComputerID, Day: captureDay(obj)}
+	case vectorKindPodcastPassage:
+		data, ok, err := d.episodeVectors(ctx, row.ID)
+		if err != nil {
+			return rowInput{reason: importErrReason(err)}
+		}
+		if !ok {
+			return rowInput{reason: "not_public"}
+		}
+		if row.Ordinal < 0 || row.Ordinal >= len(data.Passages) {
+			return rowInput{reason: "bad_ordinal"}
+		}
+		p := data.Passages[row.Ordinal]
+		return rowInput{Input: embedder.DocumentInput(podcastTitle(&data.Episode), p.Text), TextSHA: embedder.TextSHA(p.Text), EpisodeID: row.ID, Day: data.Day}
+	case vectorKindPodcastClip:
+		cv, ok, err := d.clipVectors(ctx, row.ID)
+		if err != nil {
+			return rowInput{reason: importErrReason(err)}
+		}
+		if !ok {
+			return rowInput{reason: "not_public"}
+		}
+		if row.Ordinal != 0 {
+			return rowInput{reason: "bad_ordinal"}
+		}
+		return rowInput{Input: cv.Input, TextSHA: embedder.TextSHA(cv.Text), EpisodeID: cv.EpisodeCanonical, Day: cv.Day}
 	}
 	return rowInput{reason: "not_found"}
 }
@@ -360,7 +414,7 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 		if row.Dim != embedder.Dim {
 			return fmt.Errorf("%w: row %d has dim %d, want %d", ErrVectorImportRefused, i+1, row.Dim, embedder.Dim)
 		}
-		if row.Kind != vectorKindStory && row.Kind != vectorKindCapture {
+		if row.Kind != vectorKindStory && row.Kind != vectorKindCapture && row.Kind != vectorKindPodcastPassage && row.Kind != vectorKindPodcastClip {
 			return fmt.Errorf("%w: row %d has kind %q", ErrVectorImportRefused, i+1, row.Kind)
 		}
 		strata = append(strata, int8(importStratum(row)))
@@ -507,12 +561,16 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 		return res, fmt.Errorf("%w: a sample of %d rows (seed %d) agrees only to cosine %.5f, need %.3f", ErrVectorImportRefused, res.Samples, res.SampleSeed, res.MinCosine, vectorImportMinCosine)
 	}
 
-	// Pass 3: write. Rows of a story version are contiguous; the version is
-	// written whole when every passage is present and matches, else dropped.
+	// Pass 3: write. Rows of a story version and of a podcast episode are
+	// contiguous; the version/episode is written whole when every passage is
+	// present and matches, else dropped. A podcast clip is one row.
 	var storyGroup []vectorFileRow
 	oversizedID := ""
 	var storyVecs [][]float32
+	var episodeGroup []vectorFileRow
+	var episodeVecs [][]float32
 	var capBatch []captureVectorRow
+	var clipBatch []podcastClipVectorRow
 	flushStory := func() error {
 		if len(storyGroup) == 0 {
 			return nil
@@ -555,7 +613,7 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 				res.reject("text_mismatch", len(storyGroup))
 				return nil
 			}
-			rows[ord] = storyVectorRow{StoryID: story, VersionID: versionID, Ordinal: ord, TextSHA: storyGroup[i].TextSHA, Day: vt.Day, Vec: storyVecs[i]}
+			rows[ord] = storyVectorRow{StoryID: story, VersionID: versionID, Ordinal: ord, TextSHA: storyGroup[i].TextSHA, Day: vt.Day, PublishMode: vt.PublishMode, Vec: storyVecs[i]}
 		}
 		if err := s.store.writeStoryVersionVectors(ctx, story, versionID, rows); err != nil {
 			if ctx.Err() != nil {
@@ -563,6 +621,105 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 			}
 			res.reject("write_failed", len(rows))
 			log.Printf("corpusd vectors import version=%s not written: %v", versionID, err)
+			return nil
+		}
+		res.Written += len(rows)
+		return nil
+	}
+	flushEpisode := func() error {
+		if len(episodeGroup) == 0 {
+			return nil
+		}
+		defer func() { episodeGroup, episodeVecs = nil, nil }()
+		episodeID := episodeGroup[0].ID
+		data, ok, err := deriver.episodeVectors(ctx, episodeID)
+		if err != nil {
+			res.reject(importErrReason(err), len(episodeGroup))
+			return nil
+		}
+		if !ok {
+			res.reject("not_public", len(episodeGroup))
+			return nil
+		}
+		if len(episodeGroup) != len(data.Passages) {
+			res.reject("incomplete_version", len(episodeGroup))
+			return nil
+		}
+		for _, r := range episodeGroup {
+			if oversizedKeys[rowKey(r)] {
+				res.reject("oversized", len(episodeGroup))
+				return nil
+			}
+		}
+		have, herr := s.store.episodeIDsWithVector(ctx, []string{episodeID}, embedder.ModelHash)
+		if herr != nil {
+			res.reject(importErrReason(herr), len(episodeGroup))
+			return nil
+		}
+		if have[episodeID] {
+			res.reject("already_embedded", len(episodeGroup))
+			return nil
+		}
+		byOrd := map[int]int{}
+		for i, r := range episodeGroup {
+			byOrd[r.Ordinal] = i
+		}
+		rows := make([]podcastPassageRow, len(data.Passages))
+		for ord, p := range data.Passages {
+			i, found := byOrd[ord]
+			if !found {
+				res.reject("incomplete_version", len(episodeGroup))
+				return nil
+			}
+			if episodeGroup[i].TextSHA != embedder.TextSHA(p.Text) {
+				res.reject("text_mismatch", len(episodeGroup))
+				return nil
+			}
+			rows[ord] = podcastPassageRow{EpisodeID: episodeID, Ordinal: ord, StartSec: p.StartSec, EndSec: p.EndSec, FirstSeg: p.FirstSeg, LastSeg: p.LastSeg,
+				TextSHA: episodeGroup[i].TextSHA, Day: data.Day, Vec: episodeVecs[i]}
+		}
+		if err := s.store.writePodcastPassages(ctx, episodeID, rows); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			res.reject("write_failed", len(rows))
+			log.Printf("corpusd vectors import episode=%s not written: %v", episodeID, err)
+			return nil
+		}
+		res.Written += len(rows)
+		return nil
+	}
+	flushClips := func() error {
+		if len(clipBatch) == 0 {
+			return nil
+		}
+		defer func() { clipBatch = nil }()
+		ids := make([]string, len(clipBatch))
+		for i := range clipBatch {
+			ids[i] = clipBatch[i].ClipID
+		}
+		have, herr := s.store.clipIDsWithVector(ctx, ids, embedder.ModelHash)
+		if herr != nil {
+			res.reject(importErrReason(herr), len(clipBatch))
+			return nil
+		}
+		var rows []podcastClipVectorRow
+		for _, r := range clipBatch {
+			if have[r.ClipID] {
+				res.reject("already_embedded", 1)
+				continue
+			}
+			rows = append(rows, r)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		if err := s.store.writePodcastClipVectors(ctx, rows); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			res.reject("write_failed", len(rows))
+			log.Printf("corpusd vectors import podcast clips not written: %v", err)
 			return nil
 		}
 		res.Written += len(rows)
@@ -620,11 +777,49 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 					return flushCaptures()
 				}
 			}
+		case vectorKindPodcastPassage:
+			if len(episodeGroup) > 0 && episodeGroup[0].ID != row.ID {
+				if err := flushEpisode(); err != nil {
+					return err
+				}
+			}
+			if len(episodeGroup) >= vectorImportMaxGroupRows {
+				res.reject("oversized_version", len(episodeGroup)+1)
+				episodeGroup, episodeVecs = nil, nil
+				return nil
+			}
+			episodeGroup = append(episodeGroup, row)
+			episodeVecs = append(episodeVecs, v)
+		case vectorKindPodcastClip:
+			if oversizedKeys[rowKey(row)] {
+				res.reject("oversized", 1)
+				return nil
+			}
+			in := deriver.derive(ctx, row)
+			switch {
+			case in.reason != "":
+				res.reject(in.reason, 1)
+			case in.TextSHA != row.TextSHA:
+				res.reject("text_mismatch", 1)
+			default:
+				cv, _, _ := deriver.clipVectors(ctx, row.ID)
+				clipBatch = append(clipBatch, podcastClipVectorRow{ClipID: row.ID, EpisodeID: cv.EpisodeCanonical, StoryRoute: cv.Clip.StoryRoute,
+					StartSec: cv.Clip.Start, EndSec: cv.Clip.End, TextSHA: in.TextSHA, Day: cv.Day, Vec: v})
+				if len(clipBatch) >= 200 {
+					return flushClips()
+				}
+			}
 		}
 		return nil
 	})
 	if err == nil {
 		err = flushStory()
+	}
+	if err == nil {
+		err = flushEpisode()
+	}
+	if err == nil {
+		err = flushClips()
 	}
 	if err == nil {
 		err = flushCaptures()

@@ -835,6 +835,12 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	if err := s.graphStore.PublishTextureToGraph(ctx, graphParams); err != nil {
 		return nil, fmt.Errorf("platform publish: graph write: %w", err)
 	}
+	// The version is committed: hand its id to the vector worker (non-blocking;
+	// the gap derives it again after a restart). Fast step only; the full pass
+	// covers what a restart forgot.
+	if s.store != nil {
+		s.store.NoteStoryVersionsWritten(versionCanonicalID)
+	}
 	// A minor update keeps og_objects.updated_at, so the derived piece index's
 	// updated_at watermark will not revisit this row; invalidate it explicitly.
 	if minorUpdate {

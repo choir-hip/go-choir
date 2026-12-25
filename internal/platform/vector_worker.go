@@ -32,6 +32,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/capturefts"
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -155,9 +156,15 @@ var errEmbedderDown = errors.New("embedder down")
 type VectorPassResult struct {
 	StoryVersions, StoryPassages int
 	Captures                     int
+	Takes                        int
+	PodcastPassages              int
+	PodcastClips                 int
 	// Served are the captures, embedded or refused, the write path named to the
 	// pass (serveNamedCaptures); they are in Captures and Refused too.
 	Served int
+	// FastServed are just-written takes, clips, transcripts and stories served
+	// by id during this pass; they are in their own counts and Refused too.
+	FastServed int
 	// Skipped are items that could not be embedded now (unreadable text, an
 	// input the server refused); they stay in the gap and the next pass tries
 	// them again.
@@ -178,13 +185,15 @@ type VectorPassResult struct {
 	// the captures without one when the pass comes to them, after the stories
 	// and after the captures named meanwhile were embedded.
 	StoryGap, CaptureGap int64
+	TakeGap              int64
+	PodcastGap           int64
 }
 
 // Worked says the pass found something to embed or remove. Captures named to
 // it while it ran are not that: they are embedded, and a steady stream of them
 // is no reason to run pass after pass.
 func (r VectorPassResult) Worked() bool {
-	return r.StoryVersions+r.Captures+r.Removed+r.Refused+r.Imports-r.Served > 0
+	return r.StoryVersions+r.Captures+r.Takes+r.PodcastPassages+r.PodcastClips+r.Removed+r.Refused+r.Imports-r.Served-r.FastServed > 0
 }
 
 // ---- what the text of a vector is ----
@@ -269,13 +278,16 @@ type storyVersionRef struct {
 	StoryID, VersionID string
 	Revision           int
 	Title              string
+	// PublishMode is the publication's mode: auto, opinion or owner.
+	PublishMode string
 }
 
 // storyVersionText is a version's passages: what the vectors are made of.
 type storyVersionText struct {
-	Title    string
-	Day      time.Time
-	Passages []string
+	Title       string
+	Day         time.Time
+	PublishMode string
+	Passages    []string
 }
 
 // loadStoryVersionText reads a published version's text and cuts its
@@ -289,7 +301,11 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 		return out, false, fmt.Errorf("story %s: %w", storyID, err)
 	}
 	var meta frontPublicationMeta
-	if storyObj.Tombstone || json.Unmarshal(storyObj.Metadata, &meta) != nil || !s.looksSearchable(frontPublicationRow{Metadata: storyObj.Metadata}) {
+	if storyObj.Tombstone || json.Unmarshal(storyObj.Metadata, &meta) != nil {
+		return out, false, nil
+	}
+	mode := s.vectorStoryMode(meta)
+	if mode == "" {
 		return out, false, nil
 	}
 	versionObj, err := og.GetObject(ctx, versionID)
@@ -299,7 +315,7 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 	if versionObj.Tombstone {
 		return out, false, nil
 	}
-	manifest, err := s.frontManifest(ctx, og, versionID)
+	manifest, err := s.vectorStoryManifest(ctx, og, versionID)
 	if err != nil {
 		return out, false, err
 	}
@@ -311,6 +327,16 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 		return out, false, err
 	}
 	content := string(raw)
+	// A choir.texture_doc.v2 body's stored content is the owner-audience
+	// projection. Project strictly for the public audience; if that fails the
+	// version is skipped and the raw/owner text is never embedded.
+	if isTextureDocV2(manifest.BodyDoc) {
+		public, ok := publicV2Text(manifest.BodyDoc, manifest.SourceEntities)
+		if !ok {
+			return out, false, nil
+		}
+		content = public
+	}
 	// The title as the Mac's export takes it (embed-pass-export.py:
 	// str(man.get("title") or pmeta.get("title") or "").strip()): the
 	// version's manifest title, else the publication's, then stripped. A
@@ -320,10 +346,121 @@ func (s *Service) loadStoryVersionText(ctx context.Context, og *ObjectGraphStore
 		out.Title = strings.TrimSpace(meta.Title)
 	}
 	out.Day = versionObj.CreatedAt.UTC()
+	out.PublishMode = mode
 	for _, sp := range capturefts.Passages(content) {
 		out.Passages = append(out.Passages, passageText(content[sp.Start:sp.End]))
 	}
 	return out, true, nil
+}
+
+// vectorStoryMode names the publish mode of a publication that may have
+// vectors: auto stories and opinion pieces as before, and public owner-mode
+// Textures (hand published). Owner mode follows the Autopaper owner allowlist
+// (CORPUSD_AUTOPAPER_OWNERS), so test/drill owners stay excluded in production.
+func (s *Service) vectorStoryMode(meta frontPublicationMeta) string {
+	if meta.State != "published" || strings.TrimSpace(meta.RoutePath) == "" {
+		return ""
+	}
+	switch meta.PublishMode {
+	case PublishModeAuto:
+		if s.isAutopaperStory(meta) {
+			return PublishModeAuto
+		}
+	case PublishModeOpinion:
+		if s.isOpinionPiece(meta) {
+			return PublishModeOpinion
+		}
+	case PublishModeOwner:
+		owner := strings.TrimSpace(meta.OwnerID)
+		if owner == "" {
+			return ""
+		}
+		if s.ownerAllowedForStoryVectors(owner) {
+			return PublishModeOwner
+		}
+	}
+	return ""
+}
+
+func (s *Service) ownerAllowedForStoryVectors(ownerID string) bool {
+	ownerID = strings.TrimSpace(ownerID)
+	if ownerID == "" {
+		return false
+	}
+	s.frontMu.RLock()
+	defer s.frontMu.RUnlock()
+	return s.autopaperOwners == nil || s.autopaperOwners[ownerID]
+}
+
+// vectorStoryManifestFields is the manifest data the vector loader needs,
+// including the structured body and source entities a v2 body must be
+// projected with.
+type vectorStoryManifestFields struct {
+	Title          string
+	StorageRef     string
+	AccessPolicy   json.RawMessage
+	BodyDoc        json.RawMessage
+	SourceEntities json.RawMessage
+}
+
+func (s *Service) vectorStoryManifest(ctx context.Context, og *ObjectGraphStore, versionCanonicalID string) (vectorStoryManifestFields, error) {
+	var out vectorStoryManifestFields
+	edges, err := og.ListEdgesByKind(ctx, versionCanonicalID, "has_manifest")
+	if err != nil {
+		return out, fmt.Errorf("platform vectors: manifest edges of %s: %w", versionCanonicalID, err)
+	}
+	if len(edges) == 0 {
+		return out, fmt.Errorf("platform vectors: no manifest for %s", versionCanonicalID)
+	}
+	obj, err := og.GetObject(ctx, edges[0].ToID)
+	if err != nil {
+		return out, fmt.Errorf("platform vectors: get manifest of %s: %w", versionCanonicalID, err)
+	}
+	var raw struct {
+		Title                    string          `json:"title"`
+		StorageRef               string          `json:"storage_ref"`
+		AccessPolicy             json.RawMessage `json:"access_policy"`
+		BodyDoc                  json.RawMessage `json:"body_doc"`
+		StructuredSourceEntities json.RawMessage `json:"structured_source_entities"`
+	}
+	if err := json.Unmarshal(obj.Body, &raw); err != nil {
+		return out, fmt.Errorf("platform vectors: parse manifest of %s: %w", versionCanonicalID, err)
+	}
+	out.Title, out.StorageRef, out.AccessPolicy = raw.Title, raw.StorageRef, raw.AccessPolicy
+	out.BodyDoc, out.SourceEntities = raw.BodyDoc, raw.StructuredSourceEntities
+	return out, nil
+}
+
+// isTextureDocV2 reports whether a stored body_doc carries the v2 schema tag.
+func isTextureDocV2(raw json.RawMessage) bool {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return false
+	}
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	return json.Unmarshal(raw, &head) == nil && head.Schema == texturedoc.SchemaV2
+}
+
+// publicV2Text is the public text projection of a v2 body through texturedoc's
+// validated audience-public projection. ok is false for any parse, entity or
+// validation failure (never falls back to raw/owner text).
+func publicV2Text(bodyDoc, entitiesRaw json.RawMessage) (string, bool) {
+	doc, err := texturedoc.ParseV2(bodyDoc)
+	if err != nil {
+		return "", false
+	}
+	var entities []texturedoc.SourceEntity
+	if trimmed := strings.TrimSpace(string(entitiesRaw)); trimmed != "" && trimmed != "null" {
+		if err := json.Unmarshal(entitiesRaw, &entities); err != nil {
+			return "", false
+		}
+	}
+	proj, err := texturedoc.ProjectV2(doc, entities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
+	if err != nil {
+		return "", false
+	}
+	return proj.Text, true
 }
 
 // ---- the derived work list ----
@@ -440,14 +577,19 @@ func (s *Service) storyVersionsOf(ctx context.Context, pubs []frontPublicationRo
 	for start := 0; start < len(pubs); start += 500 {
 		var ids []string
 		titles := map[string]string{}
+		modes := map[string]string{}
 		for _, row := range pubs[start:min(start+500, len(pubs))] {
-			if !s.looksSearchable(row) {
+			var meta frontPublicationMeta
+			if json.Unmarshal(row.Metadata, &meta) != nil {
 				continue
 			}
-			var meta frontPublicationMeta
-			_ = json.Unmarshal(row.Metadata, &meta)
+			mode := s.vectorStoryMode(meta)
+			if mode == "" {
+				continue
+			}
 			ids = append(ids, row.CanonicalID)
 			titles[row.CanonicalID] = meta.Title
+			modes[row.CanonicalID] = mode
 		}
 		byPub, err := s.store.publishedVersionsOf(ctx, ids)
 		if err != nil {
@@ -456,7 +598,7 @@ func (s *Service) storyVersionsOf(ctx context.Context, pubs []frontPublicationRo
 		for _, id := range ids {
 			vs := byPub[id]
 			for i := len(vs) - 1; i >= 0; i-- {
-				out = append(out, storyVersionRef{StoryID: id, VersionID: vs[i].CanonicalID, Revision: vs[i].Revision, Title: titles[id]})
+				out = append(out, storyVersionRef{StoryID: id, VersionID: vs[i].CanonicalID, Revision: vs[i].Revision, Title: titles[id], PublishMode: modes[id]})
 			}
 		}
 	}
@@ -599,6 +741,15 @@ func (s *Store) captureGapBatch(ctx context.Context, model string, afterEff *tim
 //
 // When the embedder cannot answer its health check the error wraps errEmbedderDown.
 func (s *Service) embedInputs(ctx context.Context, shape string, inputs []string) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
+	return s.embedInputsBetween(ctx, shape, inputs, nil)
+}
+
+// embedInputsBetween is embedInputs with between called between every batch of
+// up to vectorBatch inputs (and after the last): the worker uses it to serve
+// just-written captures/stories between the batches of a long transcript or a
+// backlog story. A between error stops the call the same way an embedder error
+// does.
+func (s *Service) embedInputsBetween(ctx context.Context, shape string, inputs []string, between func() error) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
 	emb := s.store.embedder()
 	if emb == nil {
 		return nil, nil, nil, fmt.Errorf("%w: no embedder configured", errEmbedderDown)
@@ -611,6 +762,11 @@ func (s *Service) embedInputs(ctx context.Context, shape string, inputs []string
 		done(shape, end-start, err)
 		if err == nil {
 			copy(out[start:end], vecs)
+			if between != nil {
+				if berr := between(); berr != nil {
+					return nil, nil, nil, berr
+				}
+			}
 			continue
 		}
 		if ctx.Err() != nil {
@@ -645,6 +801,11 @@ func (s *Service) embedInputs(ctx context.Context, shape string, inputs []string
 					failed = map[int]error{}
 				}
 				failed[i] = err
+			}
+		}
+		if between != nil {
+			if berr := between(); berr != nil {
+				return nil, nil, nil, berr
 			}
 		}
 	}
@@ -716,20 +877,17 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		}
 		log.Printf("corpusd vectors inbox: %v", ierr)
 	}
-	// The captures the write path named go first, before the counts and the
-	// stories, and again between the steps below. What a step cannot embed now
-	// is in the gap the pass derives.
+	// The ids the write path named (captures first, then stories, takes,
+	// clips and new transcripts) go before the gap work and again between
+	// every step and every embed batch below. What a step cannot embed now is
+	// in the gap the pass derives.
 	served := 0
 	servedSkipped := map[string]bool{}
 	var refusedStories, refusedCaptures int64
 	serve := func() error {
-		n, skipped, nref, err := s.serveNamedCaptures(ctx, servedSkipped)
-		served += n + nref
-		res.Served = served
-		res.Captures += n
-		res.Skipped += skipped
-		res.Refused += nref
+		nref, err := s.serveNamedFast(ctx, &res, servedSkipped)
 		refusedCaptures += int64(nref)
+		served = res.Served
 		return err
 	}
 	if err := serve(); err != nil {
@@ -744,9 +902,12 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// what the last complete walk saw, the walk (a publication's edge read each)
 	// is not repeated. The mark is a hint derived from the tables and held in
 	// this process only; a restart walks once.
-	if refusedStories, refusedCaptures, err = s.store.vectorRefusedCounts(ctx, model); err != nil {
+	refusedCounts, err := s.store.vectorRefusedCountsAll(ctx, model)
+	if err != nil {
 		return res, err
 	}
+	refusedStories, refusedCaptures = refusedCounts.Stories, refusedCounts.Captures
+	refusedTakes, refusedPassages, refusedClips := refusedCounts.Takes, refusedCounts.PodcastPassages, refusedCounts.PodcastClips
 	var gap []storyVersionRef
 	walk := !(s.vecIdle.valid && s.vecIdle.mark == mark)
 	storyWant, storyHave := s.vecIdle.want, s.vecIdle.have
@@ -760,6 +921,10 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		storyWant = storyHave + int64(len(gap))
 	}
 	res.StoryGap = int64(len(gap))
+	s.logPassNewTableStatus(ctx)
+	if walk || res.StoryGap == 0 {
+		logVectorStatusLine(s.store.storyTableStatus(ctx, time.Now().UTC(), storyHave, storyWant, res.StoryGap, refusedStories))
+	}
 	s.store.vec.remaining.Store(res.StoryGap)
 	if res.StoryGap > 0 {
 		log.Printf("corpusd vectors pass start stories=%d", res.StoryGap)
@@ -804,7 +969,7 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		n, nref, err := s.embedStoryVersion(ctx, og, ref)
+		n, nref, err := s.embedStoryVersionWith(ctx, og, ref, vectorPathBackfill, serve)
 		s.store.vec.remaining.Add(-1)
 		switch {
 		case errors.Is(err, errEmbedderDown) || ctx.Err() != nil:
@@ -853,6 +1018,90 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		s.vecIdle = vecIdleMark{valid: true, mark: mark, want: storyWant, have: storyHave}
 	}
 
+	takeGap, err := s.store.takeGapCount(ctx, model)
+	if err != nil {
+		return res, err
+	}
+	res.TakeGap = takeGap
+	passGapEpisodes, clipGap, err := s.store.podcastGapCounts(ctx, model)
+	if err != nil {
+		return res, err
+	}
+	res.PodcastGap = passGapEpisodes
+	s.store.vec.remaining.Store(res.TakeGap + passGapEpisodes + clipGap)
+
+	// Takes, newest first. One vector per live, non-drill take.
+	if res.TakeGap > 0 || walk {
+		takeHave, herr := s.store.takesHeld(ctx, model)
+		if herr != nil {
+			return res, herr
+		}
+		takeWant := takeHave + res.TakeGap
+		if res.TakeGap > 0 {
+			logEmbedGap("takes", started, 0, takeHave, takeWant, refusedTakes)
+		}
+		var afterTake *time.Time
+		afterTakeID := ""
+		for res.TakeGap > 0 {
+			if err := serve(); err != nil {
+				return res, err
+			}
+			page, err := s.store.takeGapBatch(ctx, model, afterTake, afterTakeID, vectorGapPage)
+			if err != nil {
+				return res, err
+			}
+			if len(page) == 0 {
+				break
+			}
+			last := page[len(page)-1]
+			afterTake, afterTakeID = &last.UpdatedAt, last.ID
+			for start := 0; start < len(page); start += vectorBatch {
+				if err := ctx.Err(); err != nil {
+					return res, err
+				}
+				rows := page[start:min(start+vectorBatch, len(page))]
+				ids := make([]string, len(rows))
+				for i := range rows {
+					ids[i] = rows[i].ID
+				}
+				haveMap, herr := s.store.takeIDsWithVector(ctx, ids, model)
+				if herr != nil {
+					return res, herr
+				}
+				var todo []string
+				for _, r := range rows {
+					if !haveMap[r.ID] {
+						todo = append(todo, r.ID)
+					}
+				}
+				batchAt := time.Now()
+				n, nref, sk, err := s.embedTakeBatch(ctx, og, todo, vectorPathBackfill, serve)
+				s.store.vec.remaining.Add(-int64(len(todo)))
+				res.Takes += n
+				res.Skipped += sk
+				res.Refused += nref
+				refusedTakes += int64(nref)
+				takeHave += int64(n + nref)
+				takeWant -= int64(sk)
+				embeddedTotal.Add(int64(n))
+				logEmbedGap("takes", batchAt, n, takeHave, takeWant, refusedTakes)
+				if err != nil {
+					return res, err
+				}
+				progress("take")
+				if yieldToInbox() {
+					return res, nil
+				}
+				if err := serve(); err != nil {
+					return res, err
+				}
+			}
+			if len(page) < vectorGapPage {
+				break
+			}
+		}
+	}
+
 	// Captures, newest first. The keyset cursor passes over a capture that
 	// cannot have a vector (owner-private, no title and no text) once.
 	// Counted here and not at the start: what is named while the stories are
@@ -865,12 +1114,13 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	if res.CaptureGap, err = s.store.captureGapCount(ctx, model); err != nil {
 		return res, err
 	}
-	s.store.vec.remaining.Store(res.CaptureGap)
+	s.store.vec.remaining.Store(res.CaptureGap + res.TakeGap + passGapEpisodes + clipGap)
 	capHave, err := s.store.capturesHeld(ctx, model)
 	if err != nil {
 		return res, err
 	}
 	capWant := capHave + res.CaptureGap
+	logVectorStatusLine(s.store.captureTableStatus(ctx, time.Now().UTC(), capHave, capWant, res.CaptureGap, refusedCaptures))
 	if res.CaptureGap > 0 || walk {
 		logEmbedGap("captures", started, 0, capHave, capWant, refusedCaptures)
 	}
@@ -879,6 +1129,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// No gap, no walk: a capture written since the count was named to the
 	// worker by its id (runCaptureIDStep), and the next pass counts again.
 	for res.CaptureGap > 0 {
+		if err := serve(); err != nil {
+			return res, err
+		}
 		servedAtPage := served
 		page, err := s.store.captureGapBatch(ctx, model, afterEff, afterID, vectorGapPage)
 		if err != nil {
@@ -926,6 +1179,7 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 			var n, skipped, nref int
 			if len(rows) > 0 {
 				n, skipped, nref, err = s.embedCaptureBatch(ctx, rows, nil)
+				s.addWriteCount(vectorPathBackfill, &s.store.vec.writes.Captures, n+nref)
 			}
 			res.Captures += n
 			res.Skipped += skipped
@@ -948,6 +1202,141 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		}
 		if len(page) < vectorGapPage {
 			break // a short page is the end of the gap
+		}
+	}
+
+	// Podcast backfill: missing clips and transcripts newest first. Each
+	// transcript's passages are embedded in batches of four and the named ids
+	// are served between batches, so a capture never waits behind an episode.
+	if passGapEpisodes > 0 || clipGap > 0 {
+		passHave, clipHave, pherr := s.store.podcastHeld(ctx, model)
+		if pherr != nil {
+			return res, pherr
+		}
+		passWant := passHave + passGapEpisodes
+		clipWant := clipHave + clipGap
+		logEmbedGap("podcast_passages", started, 0, passHave, passWant, refusedPassages)
+		logEmbedGap("podcast_clips", started, 0, clipHave, clipWant, refusedClips)
+		var afterUpd *time.Time
+		afterPodID := ""
+		var clipBuf []string
+		flushClips := func() error {
+			if len(clipBuf) == 0 {
+				return nil
+			}
+			ids := clipBuf
+			clipBuf = nil
+			haveMap, herr := s.store.clipIDsWithVector(ctx, ids, model)
+			if herr != nil {
+				return herr
+			}
+			var todo []string
+			for _, id := range ids {
+				if !haveMap[id] {
+					todo = append(todo, id)
+				}
+			}
+			if len(todo) == 0 {
+				return nil
+			}
+			at := time.Now()
+			n, nref, sk, err := s.embedClipBatch(ctx, og, todo, vectorPathBackfill, serve)
+			s.store.vec.remaining.Add(-int64(len(todo)))
+			res.PodcastClips += n
+			res.Skipped += sk
+			res.Refused += nref
+			refusedClips += int64(nref)
+			clipHave += int64(n + nref)
+			clipWant -= int64(sk)
+			embeddedTotal.Add(int64(n))
+			logEmbedGap("podcast_clips", at, n, clipHave, clipWant, refusedClips)
+			return err
+		}
+		for passGapEpisodes+clipGap > 0 {
+			if err := serve(); err != nil {
+				return res, err
+			}
+			page, err := s.store.podcastGapBatch(ctx, model, afterUpd, afterPodID, vectorGapPage)
+			if err != nil {
+				return res, err
+			}
+			if len(page) == 0 {
+				break
+			}
+			last := page[len(page)-1]
+			afterUpd, afterPodID = &last.UpdatedAt, last.ID
+			for i, r := range page {
+				if err := ctx.Err(); err != nil {
+					return res, err
+				}
+				if r.Kind == string(ogKindPodcastClip) {
+					clipBuf = append(clipBuf, r.ID)
+					if len(clipBuf) >= vectorBatch || i == len(page)-1 {
+						if err := flushClips(); err != nil {
+							return res, err
+						}
+					}
+					continue
+				}
+				if err := flushClips(); err != nil {
+					return res, err
+				}
+				at := time.Now()
+				epCanonical := r.ID
+				if r.Kind == string(ogKindPodcastTranscript) {
+					if got, cerr := episodeCanonicalFromTranscript(r.ID); cerr == nil {
+						epCanonical = got
+					}
+				}
+				haveNow, herr := s.store.episodeIDsWithVector(ctx, []string{epCanonical}, model)
+				if herr != nil {
+					return res, herr
+				}
+				if haveNow[epCanonical] {
+					// A concurrent import wrote it since this page was read.
+					s.store.vec.remaining.Add(-1)
+					passHave++
+					passWant--
+					continue
+				}
+				n, nref, ok, err := s.embedPodcastEpisode(ctx, og, epCanonical, vectorPathBackfill, serve)
+				s.store.vec.remaining.Add(-1)
+				if err != nil {
+					if ctx.Err() != nil {
+						return res, ctx.Err()
+					}
+					if errors.Is(err, errEmbedderDown) {
+						return res, err
+					}
+					res.Skipped++
+					passWant--
+					log.Printf("corpusd vectors transcript episode=%s skipped err=%v", r.ID, err)
+				} else if !ok {
+					res.Skipped++
+					passWant--
+				} else {
+					res.PodcastPassages += n
+					res.Refused += nref
+					refusedPassages += int64(nref)
+					passHave++
+					passWant--
+					embeddedTotal.Add(int64(n))
+				}
+				logEmbedGap("podcast_passages", at, n, passHave, passWant, refusedPassages)
+				progress("podcast_passage")
+				if yieldToInbox() {
+					return res, nil
+				}
+				if err := serve(); err != nil {
+					return res, err
+				}
+			}
+			if err := flushClips(); err != nil {
+				return res, err
+			}
+			if len(page) < vectorGapPage {
+				break
+			}
 		}
 	}
 
@@ -975,36 +1364,7 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 // version's other passages and never that one. It returns the passages
 // embedded, 0 for a version that must not have vectors.
 func (s *Service) embedStoryVersion(ctx context.Context, og *ObjectGraphStore, ref storyVersionRef) (embedded, refused int, err error) {
-	vt, ok, err := s.loadStoryVersionText(ctx, og, ref.StoryID, ref.VersionID)
-	if err != nil || !ok || len(vt.Passages) == 0 {
-		return 0, 0, err
-	}
-	inputs := make([]string, len(vt.Passages))
-	for i, p := range vt.Passages {
-		inputs[i] = embedder.DocumentInput(vt.Title, p)
-	}
-	vecs, refusals, failed, err := s.embedInputs(ctx, "story", inputs)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(failed) > 0 {
-		for i, ferr := range failed {
-			return 0, 0, fmt.Errorf("passage %d of the version could not be embedded now (tried again next pass): %w", i, ferr)
-		}
-	}
-	rows := make([]storyVectorRow, len(vecs))
-	for i := range vecs {
-		rows[i] = storyVectorRow{StoryID: ref.StoryID, VersionID: ref.VersionID, Ordinal: i, TextSHA: embedder.TextSHA(vt.Passages[i]), Day: vt.Day, Vec: vecs[i], Refused: refusals[i]}
-		if vecs[i] != nil {
-			embedded++
-		} else {
-			refused++
-		}
-	}
-	if err := s.store.writeStoryVersionVectors(ctx, ref.StoryID, ref.VersionID, rows); err != nil {
-		return 0, 0, err
-	}
-	return embedded, refused, nil
+	return s.embedStoryVersionWith(ctx, og, ref, vectorPathBackfill, nil)
 }
 
 type storyVectorRow struct {
@@ -1012,6 +1372,7 @@ type storyVectorRow struct {
 	Ordinal            int
 	TextSHA            string
 	Day                time.Time
+	PublishMode        string
 	// Vec is nil for a passage the embedder refused; Refused says why.
 	Vec     []float32
 	Refused string
@@ -1048,11 +1409,15 @@ func (s *Store) writeStoryVersionVectors(ctx context.Context, storyID, versionID
 		return err
 	}
 	for _, r := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO vec_story_passages (story_id, version_id, ordinal, text_sha, day, model, embedding, refused, embedded_on)
-			VALUES (?, ?, ?, ?, ?::date, ?, NULLIF(?, '')::halfvec(256), ?, (now() AT TIME ZONE 'UTC')::date)
+		mode := r.PublishMode
+		if mode == "" {
+			mode = PublishModeAuto
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO vec_story_passages (story_id, version_id, ordinal, text_sha, day, model, embedding, refused, embedded_on, publish_mode)
+			VALUES (?, ?, ?, ?, ?::date, ?, NULLIF(?, '')::halfvec(256), ?, (now() AT TIME ZONE 'UTC')::date, ?)
 			ON CONFLICT (story_id, version_id, ordinal) DO UPDATE SET text_sha = EXCLUDED.text_sha, day = EXCLUDED.day, model = EXCLUDED.model,
-				embedding = EXCLUDED.embedding, refused = EXCLUDED.refused, embedded_on = EXCLUDED.embedded_on`,
-			storyID, versionID, r.Ordinal, r.TextSHA, r.Day.UTC().Format("2006-01-02"), embedder.ModelHash, vecParam(r.Vec), r.Refused); err != nil {
+				embedding = EXCLUDED.embedding, refused = EXCLUDED.refused, embedded_on = EXCLUDED.embedded_on, publish_mode = EXCLUDED.publish_mode`,
+			storyID, versionID, r.Ordinal, r.TextSHA, r.Day.UTC().Format("2006-01-02"), embedder.ModelHash, vecParam(r.Vec), r.Refused, mode); err != nil {
 			return err
 		}
 	}
@@ -1264,12 +1629,26 @@ var (
 	vecCaptureEligibleSQL = `EXISTS (SELECT 1 FROM og_objects o WHERE o.canonical_id = v.capture_id AND o.object_kind = '` + string(objectgraph.WebCaptureObjectKind) + `'
 		AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = '' AND o.owner_id = v.owner_id AND o.computer_id = v.computer_id AND v.owner_id <> '' AND v.computer_id <> ''
 		AND position('` + types.LabelOwnerPrivatePrefix + `' in o.metadata) = 0 OFFSET 0)`
-	vecStoryEligibleSQL = `(EXISTS (SELECT 1 FROM og_objects ver WHERE ver.canonical_id = v.version_id AND NOT ver.tombstone)
+	vecStoryPublicSQL = `(EXISTS (SELECT 1 FROM og_objects ver WHERE ver.canonical_id = v.version_id AND NOT ver.tombstone)
 		AND EXISTS (SELECT 1 FROM og_objects pub WHERE pub.canonical_id = v.story_id AND pub.object_kind = 'choir.publication' AND NOT pub.tombstone
 			AND ` + vecStoryOpenSQL + `)
 		AND NOT EXISTS (SELECT 1 FROM og_edges pe JOIN og_objects po ON po.canonical_id = pe.to_id
 			WHERE pe.from_id = v.version_id AND pe.kind = 'has_policy' AND NOT pe.tombstone
 			AND ` + vecPolicyClosedSQL + ` OFFSET 0))`
+	// vecStoryEligibleSQL is the public predicate over the publication and
+	// version objects alone (no vector-table reference), so a published story
+	// that has no vector row yet, or a database without vec_story_passages,
+	// still answers eligibility. The sweep, the writer's gap and the corpus
+	// pair check use it.
+	vecStoryEligibleSQL = vecStoryPublicSQL
+	// vecStoryVectorEligibleSQL is the same public predicate for a
+	// vec_story_passages row alias v, restricted to the default publish modes
+	// (auto stories and opinion pieces; owner-mode rows never appear in a
+	// default vector read).
+	vecStoryVectorEligibleSQL = `(` + vecStoryPublicSQL + ` AND v.publish_mode IN ('auto','opinion'))`
+	// vecStoryWritableSQL is the public predicate the writer's gap and the
+	// sweep use: owner-mode rows are public too and must not be swept.
+	vecStoryWritableSQL = vecStoryPublicSQL
 	// vecPolicyClosedSQL says a policy object (alias po) is not public.
 	vecPolicyClosedSQL = `CASE WHEN NOT pg_input_is_valid(po.metadata, 'jsonb') THEN true
 				WHEN NOT pg_input_is_valid(COALESCE(po.metadata::jsonb->>'access_policy_json', ''), 'jsonb') THEN true
@@ -1330,7 +1709,7 @@ func (s *Store) sqlEligibleStoryVersions(ctx context.Context, refs []storyVersio
 			vals[i] = "(?::text, ?::text)"
 			args = append(args, r.StoryID, r.VersionID)
 		}
-		rows, err := s.corpus().QueryContext(ctx, `SELECT v.version_id FROM (VALUES `+strings.Join(vals, ",")+`) AS v(story_id, version_id) WHERE `+vecStoryEligibleSQL, args...)
+		rows, err := s.corpus().QueryContext(ctx, `SELECT v.version_id FROM (VALUES `+strings.Join(vals, ",")+`) AS v(story_id, version_id) WHERE `+vecStoryWritableSQL, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -1356,7 +1735,7 @@ func (s *Store) sqlEligibleStoryVersions(ctx context.Context, refs []storyVersio
 // the policy subquery's OFFSET 0 keeps it a probe per version through
 // idx_og_edges_from rather than a hashed SubPlan over every og_edges row.
 func storyVectorSweepDeleteSQL() string {
-	return `DELETE FROM ` + vecStoryTable + ` v WHERE NOT ` + vecStoryEligibleSQL
+	return `DELETE FROM ` + vecStoryTable + ` v WHERE NOT ` + vecStoryWritableSQL
 }
 
 // closedStoryVersions names the versions holding vectors that may no longer be
@@ -1479,6 +1858,11 @@ func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err
 	if got, err := res.RowsAffected(); err == nil {
 		removed += int(got)
 	}
+	if got, nerr := s.sweepNewVectors(ctx); nerr != nil {
+		return removed, fmt.Errorf("vectors: sweep takes/podcasts: %w", nerr)
+	} else {
+		removed += got
+	}
 	if removed > 0 {
 		log.Printf("corpusd vectors sweep removed=%d (text no longer public)", removed)
 	}
@@ -1534,6 +1918,7 @@ func (s *Service) runCaptureIDs(ctx context.Context, skippedOut map[string]bool)
 			return embedded, skipped, refused, err
 		}
 	}
+	s.addWriteCount(vectorPathFast, &s.store.vec.writes.Captures, embedded+refused)
 	s.store.vec.stepLog.add(len(ids), embedded, skipped, refused, time.Since(started))
 	return embedded, skipped, refused, nil
 }
@@ -1646,7 +2031,7 @@ func (s *Service) StartVectorWorker(ctx context.Context) {
 					// A pass that worked is followed at once by another, which
 					// sweeps and counts first; what was just written goes before
 					// it. An embedder that fails here is the pass's to find.
-					_, _, _, _ = s.serveNamedCaptures(ctx, nil)
+					_ = s.runNamedFastStep(ctx)
 				}
 				res, err := s.runVectorPass(ctx, checkEvery, idle)
 				if ctx.Err() != nil {
@@ -1698,7 +2083,7 @@ func (s *Service) StartVectorWorker(ctx context.Context) {
 							if backingOff {
 								continue
 							}
-							if _, err := s.runCaptureIDStep(ctx); err != nil && ctx.Err() == nil {
+							if err := s.runNamedFastStep(ctx); err != nil && ctx.Err() == nil {
 								// Hand the retry to a full pass, which tells an
 								// embedder that is down from a failure of one
 								// input and owns the back-off.

@@ -474,6 +474,7 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 		}
 		var lit string
 		err = s.corpus().QueryRowContext(ctx, `SELECT v.embedding::text FROM `+vecStoryTable+` v WHERE v.story_id = ? AND v.version_id = ? AND v.model = ? AND v.embedding IS NOT NULL
+			AND v.publish_mode IN ('auto','opinion')
 			ORDER BY v.ordinal LIMIT 1`, storyID, st.VersionID, embedder.ModelHash).Scan(&lit)
 		if err != nil {
 			if isNoRows(err) {

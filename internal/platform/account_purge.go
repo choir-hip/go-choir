@@ -344,6 +344,11 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 		errs = append(errs, err)
 	}
 	c.ProjectionRows = map[string]int64{}
+	// Vector rows of the account's takes and publications. Takes are keyed by
+	// the hashed publisher key; story passages by the publication canonical id.
+	if err := s.purgeVectorRowsOfAccount(ctx, og, userID, takeKey, &c); err != nil {
+		errs = append(errs, err)
+	}
 	for _, table := range purgeProjectionTables {
 		var reg *string
 		if err := s.store.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+table).Scan(&reg); err != nil || reg == nil {
@@ -434,6 +439,56 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 	}
 	log.Printf("corpusd: operation=account_purge takes=%d authors_detached=%d captures=%d errors=%d", c.TakesDeleted, c.AuthorsDetached, c.CapturesDeleted, len(errs))
 	return c, errors.Join(errs...)
+}
+
+// purgeVectorRowsOfAccount removes the account's vec_takes rows (by publisher
+// key) and vec_story_passages rows of publications the account owns. Absent
+// vector tables are skipped.
+func (s *Service) purgeVectorRowsOfAccount(ctx context.Context, og *ObjectGraphStore, userID, takeKey string, c *AccountPurgeCounts) error {
+	db := s.store.corpus()
+	tableExists := func(name string) bool {
+		var reg *string
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+name).Scan(&reg); err != nil || reg == nil {
+			return false
+		}
+		return true
+	}
+	if tableExists("vec_takes") {
+		res, err := db.ExecContext(ctx, `DELETE FROM vec_takes WHERE publisher_key = ?`, takeKey)
+		if err != nil {
+			return fmt.Errorf("vec_takes: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		c.ProjectionRows["vec_takes"] = n
+	}
+	if tableExists("vec_story_passages") {
+		pubs, err := listAllOwned(ctx, og, "choir.publication", userID)
+		if err != nil {
+			return fmt.Errorf("publications for vectors: %w", err)
+		}
+		var total int64
+		ids := make([]string, 0, len(pubs))
+		for _, o := range pubs {
+			ids = append(ids, o.CanonicalID)
+		}
+		for start := 0; start < len(ids); start += 200 {
+			chunk := ids[start:min(start+200, len(ids))]
+			args := make([]any, len(chunk))
+			ph := make([]string, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+				ph[i] = "?"
+			}
+			res, err := db.ExecContext(ctx, `DELETE FROM vec_story_passages WHERE story_id IN (`+strings.Join(ph, ",")+`)`, args...)
+			if err != nil {
+				return fmt.Errorf("vec_story_passages: %w", err)
+			}
+			n, _ := res.RowsAffected()
+			total += n
+		}
+		c.ProjectionRows["vec_story_passages"] = total
+	}
+	return nil
 }
 
 // detachPublicationAuthors rewrites the byline of every publication the

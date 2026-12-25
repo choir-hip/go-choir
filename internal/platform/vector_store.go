@@ -49,17 +49,26 @@ import (
 )
 
 const (
-	vecStoryTable       = "vec_story_passages"
-	vecCaptureTable     = "vec_captures"
-	vecStoryIndex       = "idx_vsp_hnsw"
-	vecCaptureIndex     = "idx_vc_hnsw"
-	vecImageCorpusTable = "vec_image_corpus"
-	vecImageCorpusIndex = "idx_vic_hnsw"
+	vecStoryTable          = "vec_story_passages"
+	vecCaptureTable        = "vec_captures"
+	vecTakeTable           = "vec_takes"
+	vecPodcastPassageTable = "vec_podcast_passages"
+	vecPodcastClipTable    = "vec_podcast_clips"
+	vecStoryIndex          = "idx_vsp_hnsw"
+	vecCaptureIndex        = "idx_vc_hnsw"
+	vecTakeIndex           = "idx_vtk_hnsw"
+	vecPodcastPassageIndex = "idx_vpp_hnsw"
+	vecPodcastClipIndex    = "idx_vpc_hnsw"
+	vecImageCorpusTable    = "vec_image_corpus"
+	vecImageCorpusIndex    = "idx_vic_hnsw"
 	// Advisory lock keys of the index builds: one process builds an index
 	// at a time, and a process that finds the lock taken goes on.
-	vecStoryIndexLockKey       = 7330212470811
-	vecCaptureIndexLockKey     = 7330212470812
-	vecImageCorpusIndexLockKey = 7330212470814
+	vecStoryIndexLockKey          = 7330212470811
+	vecCaptureIndexLockKey        = 7330212470812
+	vecImageCorpusIndexLockKey    = 7330212470814
+	vecTakeIndexLockKey           = 7330212470815
+	vecPodcastPassageIndexLockKey = 7330212470816
+	vecPodcastClipIndexLockKey    = 7330212470817
 )
 
 // The tables. A row with a NULL embedding and a non-empty refused is a passage
@@ -79,12 +88,52 @@ CREATE TABLE IF NOT EXISTS vec_story_passages (
 	embedding   halfvec(256),
 	refused     TEXT NOT NULL DEFAULT '',
 	embedded_on DATE NOT NULL,
+	publish_mode TEXT NOT NULL DEFAULT 'auto',
 	PRIMARY KEY (story_id, version_id, ordinal)
 );
 CREATE TABLE IF NOT EXISTS vec_captures (
 	capture_id  TEXT NOT NULL PRIMARY KEY,
 	owner_id    TEXT NOT NULL,
 	computer_id TEXT NOT NULL,
+	text_sha    TEXT NOT NULL,
+	day         DATE NOT NULL,
+	model       TEXT NOT NULL,
+	embedding   halfvec(256),
+	refused     TEXT NOT NULL DEFAULT '',
+	embedded_on DATE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vec_takes (
+	take_id           TEXT NOT NULL PRIMARY KEY,
+	publisher_key     TEXT NOT NULL,
+	responds_to_route TEXT NOT NULL DEFAULT '',
+	text_sha          TEXT NOT NULL,
+	day               DATE NOT NULL,
+	model             TEXT NOT NULL,
+	embedding         halfvec(256),
+	refused           TEXT NOT NULL DEFAULT '',
+	embedded_on       DATE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vec_podcast_passages (
+	episode_id TEXT NOT NULL,
+	ordinal    INTEGER NOT NULL,
+	start_sec  DOUBLE PRECISION NOT NULL,
+	end_sec    DOUBLE PRECISION NOT NULL,
+	first_seg  INTEGER NOT NULL,
+	last_seg   INTEGER NOT NULL,
+	text_sha   TEXT NOT NULL,
+	day        DATE NOT NULL,
+	model      TEXT NOT NULL,
+	embedding  halfvec(256),
+	refused    TEXT NOT NULL DEFAULT '',
+	embedded_on DATE NOT NULL,
+	PRIMARY KEY (episode_id, ordinal)
+);
+CREATE TABLE IF NOT EXISTS vec_podcast_clips (
+	clip_id     TEXT NOT NULL PRIMARY KEY,
+	episode_id  TEXT NOT NULL,
+	story_route TEXT NOT NULL,
+	start_sec   DOUBLE PRECISION NOT NULL,
+	end_sec     DOUBLE PRECISION NOT NULL,
 	text_sha    TEXT NOT NULL,
 	day         DATE NOT NULL,
 	model       TEXT NOT NULL,
@@ -102,6 +151,16 @@ var vectorPlainIndexes = []struct{ name, ddl string }{
 	// the per-pass refused counts filter by model and refused
 	{"idx_vsp_refused_model", `CREATE INDEX idx_vsp_refused_model ON vec_story_passages(model) WHERE refused <> ''`},
 	{"idx_vc_refused_model", `CREATE INDEX idx_vc_refused_model ON vec_captures(model) WHERE refused <> ''`},
+	{"idx_vtk_day", `CREATE INDEX idx_vtk_day ON vec_takes(day)`},
+	{"idx_vtk_responds_to", `CREATE INDEX idx_vtk_responds_to ON vec_takes(responds_to_route)`},
+	{"idx_vtk_refused_model", `CREATE INDEX idx_vtk_refused_model ON vec_takes(model) WHERE refused <> ''`},
+	{"idx_vpp_episode", `CREATE INDEX idx_vpp_episode ON vec_podcast_passages(episode_id)`},
+	{"idx_vpp_day", `CREATE INDEX idx_vpp_day ON vec_podcast_passages(day)`},
+	{"idx_vpp_refused_model", `CREATE INDEX idx_vpp_refused_model ON vec_podcast_passages(model) WHERE refused <> ''`},
+	{"idx_vpc_story_route", `CREATE INDEX idx_vpc_story_route ON vec_podcast_clips(story_route)`},
+	{"idx_vpc_episode", `CREATE INDEX idx_vpc_episode ON vec_podcast_clips(episode_id)`},
+	{"idx_vpc_day", `CREATE INDEX idx_vpc_day ON vec_podcast_clips(day)`},
+	{"idx_vpc_refused_model", `CREATE INDEX idx_vpc_refused_model ON vec_podcast_clips(model) WHERE refused <> ''`},
 }
 
 // vectorState is the vector index's in-memory state: the embedder and the
@@ -141,6 +200,31 @@ type vectorState struct {
 	// inboxShort counts, per inbox file, consecutive imports whose sample fell
 	// short of the floor in a draw of only part of the file (countShortDraw).
 	inboxShort map[string]int
+	// Named ids of the other kinds written since the worker last looked, and
+	// the process's fast-step versus backfill write counts (none durable).
+	pendingStories     map[string]uint64
+	pendingTakes       map[string]uint64
+	pendingTranscripts map[string]uint64
+	pendingClips       map[string]uint64
+	writes             vectorWritePaths
+	fastBusy           [5]atomic.Bool
+	// storyModeChecked remembers that the one-time backfill of existing
+	// publish_mode rows has run in this process.
+	storyModeChecked atomic.Bool
+}
+
+// vectorPathCount counts rows embedded or refused through the fast named
+// path and through the gap/backfill path. In memory only.
+type vectorPathCount struct {
+	Fast, Backfill atomic.Int64
+}
+
+type vectorWritePaths struct {
+	Takes           vectorPathCount
+	Stories         vectorPathCount
+	Captures        vectorPathCount
+	PodcastPassages vectorPathCount
+	PodcastClips    vectorPathCount
 }
 
 func (v *vectorState) kickChan() chan struct{} {
@@ -277,6 +361,93 @@ func (s *Store) NoteCapturesWritten(ids ...string) {
 	}
 }
 
+// notePending adds ids to one kind's pending map under pendMu. It keeps the
+// same memory bound as captures: the oldest id is dropped when the set is full.
+func (s *Store) notePending(m *map[string]uint64, ids ...string) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	s.vec.pendMu.Lock()
+	if *m == nil {
+		*m = map[string]uint64{}
+	}
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		if _, held := (*m)[id]; !held && len(*m) >= vectorPendingMax {
+			oldest, oldestSeq := "", uint64(0)
+			for k, q := range *m {
+				if oldest == "" || q < oldestSeq {
+					oldest, oldestSeq = k, q
+				}
+			}
+			delete(*m, oldest)
+		}
+		s.vec.pendSeq++
+		(*m)[id] = s.vec.pendSeq
+	}
+	s.vec.pendMu.Unlock()
+	select {
+	case s.vec.wakeChan() <- struct{}{}:
+	default:
+	}
+}
+
+// NoteStoryVersionsWritten hands the worker publication version canonical ids
+// just committed. Non-blocking; a repeat is one id.
+func (s *Store) NoteStoryVersionsWritten(ids ...string) {
+	s.notePending(&s.vec.pendingStories, ids...)
+}
+
+// NoteTakesWritten hands the worker take canonical ids just committed.
+func (s *Store) NoteTakesWritten(ids ...string) {
+	s.notePending(&s.vec.pendingTakes, ids...)
+}
+
+// NotePodcastTranscriptsWritten hands the worker episode canonical ids whose
+// transcript was just written or kept.
+func (s *Store) NotePodcastTranscriptsWritten(ids ...string) {
+	s.notePending(&s.vec.pendingTranscripts, ids...)
+}
+
+// NotePodcastClipsWritten hands the worker clip canonical ids just committed.
+func (s *Store) NotePodcastClipsWritten(ids ...string) {
+	s.notePending(&s.vec.pendingClips, ids...)
+}
+
+func (s *Store) takePendingMap(m *map[string]uint64) []string {
+	s.vec.pendMu.Lock()
+	ids := make([]string, 0, len(*m))
+	for id := range *m {
+		ids = append(ids, id)
+	}
+	*m = nil
+	s.vec.pendMu.Unlock()
+	sort.Strings(ids)
+	return ids
+}
+
+func (s *Store) pendingMapCount(m *map[string]uint64) int {
+	s.vec.pendMu.Lock()
+	defer s.vec.pendMu.Unlock()
+	return len(*m)
+}
+
+func (s *Store) takePendingStoryVersions() []string { return s.takePendingMap(&s.vec.pendingStories) }
+func (s *Store) takePendingTakes() []string         { return s.takePendingMap(&s.vec.pendingTakes) }
+func (s *Store) takePendingPodcastTranscripts() []string {
+	return s.takePendingMap(&s.vec.pendingTranscripts)
+}
+func (s *Store) takePendingPodcastClips() []string { return s.takePendingMap(&s.vec.pendingClips) }
+
+// pendingNamedTotal counts all named ids held for the worker.
+func (s *Store) pendingNamedTotal() int {
+	s.vec.pendMu.Lock()
+	defer s.vec.pendMu.Unlock()
+	return len(s.vec.pending) + len(s.vec.pendingStories) + len(s.vec.pendingTakes) + len(s.vec.pendingTranscripts) + len(s.vec.pendingClips)
+}
+
 // takePendingCaptures empties the set and returns its ids, sorted.
 func (s *Store) takePendingCaptures() []string {
 	s.vec.pendMu.Lock()
@@ -322,7 +493,8 @@ func vecLiteral(v []float32) string {
 // lock on them).
 func (s *Store) vectorTablesPresent(ctx context.Context) (bool, error) {
 	var ok bool
-	err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('vec_story_passages') IS NOT NULL AND to_regclass('vec_captures') IS NOT NULL`).Scan(&ok)
+	err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('vec_story_passages') IS NOT NULL AND to_regclass('vec_captures') IS NOT NULL
+		AND to_regclass('vec_takes') IS NOT NULL AND to_regclass('vec_podcast_passages') IS NOT NULL AND to_regclass('vec_podcast_clips') IS NOT NULL`).Scan(&ok)
 	return ok, err
 }
 
@@ -421,6 +593,8 @@ func (s *Store) ensureVectorTables(ctx context.Context) error {
 	var firstErr error
 	for _, ix := range []struct{ table, name, key string }{
 		{vecStoryTable, vecStoryIndex, "story"}, {vecCaptureTable, vecCaptureIndex, "capture"},
+		{vecTakeTable, vecTakeIndex, "take"}, {vecPodcastPassageTable, vecPodcastPassageIndex, "podcast_passage"},
+		{vecPodcastClipTable, vecPodcastClipIndex, "podcast_clip"},
 		{vecImageCorpusTable, vecImageCorpusIndex, "image"},
 	} {
 		if err := s.ensureVectorIndex(ctx, ix.table, ix.name, ix.key); err != nil {
@@ -438,9 +612,10 @@ func (s *Store) ensureVectorTables(ctx context.Context) error {
 // and alters only what differs: an ALTER on every pass would take an exclusive
 // lock that conflicts with the HNSW build.
 func (s *Store) migrateVectorColumns(ctx context.Context) error {
-	for _, table := range []string{vecStoryTable, vecCaptureTable} {
+	db := s.corpus()
+	for _, table := range []string{vecStoryTable, vecCaptureTable, vecTakeTable, vecPodcastPassageTable, vecPodcastClipTable} {
 		var exists bool
-		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass(?) IS NOT NULL`, table).Scan(&exists); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT to_regclass(?) IS NOT NULL`, table).Scan(&exists); err != nil {
 			return fmt.Errorf("vectors: read %s: %w", table, err)
 		}
 		if !exists {
@@ -448,19 +623,45 @@ func (s *Store) migrateVectorColumns(ctx context.Context) error {
 		}
 		var hasRefused bool
 		var embNullable string
-		if err := s.corpus().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = 'refused'),
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = 'refused'),
 			COALESCE((SELECT is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = 'embedding'), 'YES')`, table, table).Scan(&hasRefused, &embNullable); err != nil {
 			return fmt.Errorf("vectors: read columns of %s: %w", table, err)
 		}
 		if !hasRefused {
-			if _, err := s.corpus().ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN IF NOT EXISTS refused TEXT NOT NULL DEFAULT ''`); err != nil {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN IF NOT EXISTS refused TEXT NOT NULL DEFAULT ''`); err != nil {
 				return fmt.Errorf("vectors: add refused to %s: %w", table, err)
 			}
 		}
 		if embNullable == "NO" {
-			if _, err := s.corpus().ExecContext(ctx, `ALTER TABLE `+table+` ALTER COLUMN embedding DROP NOT NULL`); err != nil {
+			if _, err := db.ExecContext(ctx, `ALTER TABLE `+table+` ALTER COLUMN embedding DROP NOT NULL`); err != nil {
 				return fmt.Errorf("vectors: embedding of %s nullable: %w", table, err)
 			}
+		}
+	}
+	// publish_mode on vec_story_passages: ADD COLUMN with a constant default is
+	// metadata only in PostgreSQL 11+ (no rewrite, brief lock). Existing rows
+	// are 'auto' after the add; one backfill per process fixes the opinion (and
+	// any owner) rows from their publication's metadata.
+	var hasMode bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = 'publish_mode')`, vecStoryTable).Scan(&hasMode); err != nil {
+		return fmt.Errorf("vectors: read publish_mode of %s: %w", vecStoryTable, err)
+	}
+	if !hasMode {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE `+vecStoryTable+` ADD COLUMN IF NOT EXISTS publish_mode TEXT NOT NULL DEFAULT 'auto'`); err != nil {
+			return fmt.Errorf("vectors: add publish_mode to %s: %w", vecStoryTable, err)
+		}
+		s.vec.storyModeChecked.Store(false)
+	}
+	if !s.vec.storyModeChecked.Swap(true) {
+		if _, err := db.ExecContext(ctx, `UPDATE `+vecStoryTable+` v SET publish_mode = p.mode
+			FROM (
+				SELECT canonical_id, metadata::jsonb->>'publish_mode' AS mode
+				FROM og_objects
+				WHERE object_kind = 'choir.publication' AND pg_input_is_valid(metadata, 'jsonb')
+					AND metadata::jsonb->>'publish_mode' IN ('opinion', 'owner')
+			) p
+			WHERE v.story_id = p.canonical_id AND v.publish_mode <> p.mode`); err != nil {
+			return fmt.Errorf("vectors: backfill publish_mode: %w", err)
 		}
 	}
 	return nil
@@ -481,6 +682,12 @@ func (s *Store) ensureVectorIndex(ctx context.Context, table, index, which strin
 		lockKey = vecCaptureIndexLockKey
 	case "image":
 		lockKey = vecImageCorpusIndexLockKey
+	case "take":
+		lockKey = vecTakeIndexLockKey
+	case "podcast_passage":
+		lockKey = vecPodcastPassageIndexLockKey
+	case "podcast_clip":
+		lockKey = vecPodcastClipIndexLockKey
 	}
 	conn, err := s.corpus().Conn(ctx)
 	if err != nil {

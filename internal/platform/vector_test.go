@@ -124,6 +124,10 @@ func (f *vecFixture) count(t *testing.T, table string) int {
 func (f *vecFixture) pass(t *testing.T) VectorPassResult {
 	t.Helper()
 	f.store.takePendingCaptures()
+	f.store.takePendingStoryVersions()
+	f.store.takePendingTakes()
+	f.store.takePendingPodcastTranscripts()
+	f.store.takePendingPodcastClips()
 	res, err := f.svc.RunVectorPass(context.Background())
 	if err != nil {
 		t.Fatalf("RunVectorPass: %v", err)

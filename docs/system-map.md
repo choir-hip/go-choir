@@ -388,7 +388,23 @@ related-story and corpus story queries the indexed probe plan.
 `choir.publication` lookups by `source_doc_id` and `merged_into` use the
 `og_lookup_field_keys` rows once that field's backfill switches it live, and
 the JSON comparison before then; the page backfill reads `og_objects_pkey`
-without locking matching rows and locks only missing or wrong rows.
+without locking matching rows and locks only missing or wrong rows. **As of
+2026-12-25 (built, not deployed):** `vec_takes`, `vec_podcast_passages` and
+`vec_podcast_clips` sit beside the story and capture tables (halfvec(256),
+HNSW, their own advisory locks): takes one vector per live non-drill take,
+podcast transcripts cut on segment boundaries, clips one vector each; public
+owner-mode Textures get story vectors under the Autopaper owner allowlist;
+default reads (search, related, ask) stay auto|opinion through the shared
+predicate, v2 bodies embed only their public projection, and delete/yank
+sweeps and account purge remove the derived rows. A new take, transcript,
+clip or published version is named to the worker and embedded by a fast step,
+with named captures/stories served between every batch of four; podcast
+backfill is newest first from cheap id/kind gaps and can also arrive by the
+operator export route (`GET /internal/platform/vectors/podcast-export`) into
+the import (`podcast_passage`, `podcast_clip`). `GET
+/internal/platform/vectors/status` and `scripts/status-vectors` report
+eligible, embedded, refused, gap, coverage, freshness and fast-step versus
+backfill counts per table.
 Entities: 78 export lines in 3.6 h, a hand read found 29% not entities and
 24% duplicates [4]. Publishing: about 40 publishes an hour; in 3.6 h there
 were 144 publishes of 70 stories and 173 holds, about 84 of them for fewer
