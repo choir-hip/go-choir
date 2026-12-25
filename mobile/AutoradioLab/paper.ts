@@ -58,6 +58,30 @@ export async function fetchFrontReply(limit = LIST_LIMIT, opts?: { force?: boole
   if (!opts?.timeoutMs) frontInflight = { gen, limit: want, p: mine };
   return mine;
 }
+export type FrontPageReply = { stories: Story[]; nextCursor: string; body: unknown };
+
+/** Fetch one page of the public front list (`cursor` and/or `section`), keeping news/opinion separation consistent with `load()`.
+ *  Page 1 of the news front delegates to `fetchFrontReply` so the Paper tab and Autoradio share coalescing and the 30s cache. */
+export async function fetchFrontPage(opts?: { limit?: number; cursor?: string; section?: string; timeoutMs?: number }): Promise<FrontPageReply> {
+  const limit = opts?.limit ?? LIST_LIMIT;
+  const cursor = opts?.cursor?.trim() ?? '';
+  const section = opts?.section?.trim() ?? '';
+  let reply: Reply;
+  if (cursor === '' && section === '') {
+    reply = await fetchFrontReply(limit, opts?.timeoutMs ? { timeoutMs: opts.timeoutMs } : undefined);
+  } else {
+    const query: Record<string, string | number> = { limit };
+    if (cursor !== '') query.cursor = cursor;
+    if (section !== '') query.section = section;
+    reply = await getJSON(FRONT_PATH, query, opts?.timeoutMs);
+  }
+  const parsed = parseList(reply.body);
+  const stories = section === MAGAZINE ? parsed.filter(isMagazinePiece) : parsed.filter((s) => !isOpinion(s));
+  const nextRaw = reply.body && typeof reply.body === 'object' && !Array.isArray(reply.body) ? (reply.body as Record<string, unknown>).next_cursor : '';
+  const nextCursor = typeof nextRaw === 'string' ? nextRaw.trim() : '';
+  return { stories, nextCursor, body: reply.body };
+}
+
 /** The last good front list, kept for an offline start. */
 export const CACHE_FILE = 'app:/data/paper-front.json';
 

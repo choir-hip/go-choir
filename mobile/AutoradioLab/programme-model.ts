@@ -389,10 +389,35 @@ export function plainWords(err: { kind: 'cancelled' | 'empty' | 'signedOut' | 't
   }
 }
 
+/** Canonical route key for dedupe across wire/sheet variants: trims, strips `pub:`, strips `@vN`, strips leading `/`, strips trailing `/vN`. */
+export function canonicalRoute(raw: string): string {
+  return raw.trim().replace(/^pub:/, '').split('@')[0].replace(/^\/+/, '').replace(/\/v[1-9][0-9]*$/, '');
+}
+
 /** The routes of the stories the sheet already holds, from its entries' sources and cites. */
 export function toldRoutes(entries: Entry[]): Set<string> {
   const out = new Set<string>();
   for (const e of entries) for (const ref of [...(e.cites ?? []).map((c) => c.ref), e.source?.ref ?? '']) if (ref.startsWith('pub:')) out.add(ref.slice(4).split('@')[0]);
+  out.delete('');
+  return out;
+}
+
+/** Canonical story routes and clip keys (`clip:<id>`) already held on the sheet (heard, skipped, on air, or ahead). */
+export function toldCanonicalRoutes(entries: Entry[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of entries) {
+    if (e.source?.clip_id) out.add('clip:' + e.source.clip_id.trim());
+    for (const ref of [...(e.cites ?? []).map((c) => c.ref), e.source?.ref ?? '']) {
+      const r = ref.trim();
+      if (r.startsWith('pub:')) {
+        const c = canonicalRoute(r);
+        if (c !== '') out.add(c);
+      } else if (r.startsWith('clip:')) {
+        const id = r.slice(5).split('#')[0].trim();
+        if (id !== '') out.add('clip:' + id);
+      }
+    }
+  }
   out.delete('');
   return out;
 }

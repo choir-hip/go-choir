@@ -43,6 +43,7 @@ import { wipeTold, TOLD_FILE } from './cards.ts';
 import { wipeRecent, RECENT_FILE } from './recent-pages.ts';
 import { wipeSteer, STEER_FILE } from './steer.ts';
 import { wipeRadio, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE } from './radio-bridge.ts';
+import { wipeTaste, TASTE_FILE } from './radio-taste.ts';
 import { DEMO_MARKER } from './demo-leftovers.ts';
 import { lap } from './lap.ts';
 import { credentialsAbsent, accountGeneration, announceGeneration, authedJSON, authedURL, forgetCredentials, nextGeneration, resetSession, beginSignOut, abortSignOut, keyState, webCookieMode, logoutWebSession, webAccountChanges, nativeLater, HTTPError, type KeyState } from './api.ts';
@@ -105,6 +106,7 @@ export const WIPES: Wipe[] = [
   { name: 'vectors', run: async (s) => { await wipeLiveVectors(s); await rmAll(s, [VECTORS_DIR]); } },       // the live in-memory store first, then the files
   { name: 'content', run: async (s) => { await wipeLiveContent(); await rmAll(s, [CONTENT_DB, `${CONTENT_DB}-wal`, `${CONTENT_DB}-shm`]); } },  // stops a running sync (generation), empties the open db
   { name: 'radio', run: (s) => wipeRadio(s as never) },                                                        // the run sheet and the deck (radio-bridge.ts): the sheet's file, its pending ops, what was on air
+  { name: 'radio-taste', run: (s) => wipeTaste(s) },                                                           // local seen-route ledger and listening taste model (radio-taste.ts)
   { name: 'pages', run: (s) => wipePages(s) },                                                                  // the deck's open set (pages.ts): only the radio stays
   { name: 'desk-frames', run: (s) => wipeDeskFrames(s) },                                                       // the desk's window geometry (desk-layout.ts)
   { name: 'told-paper', run: (s) => wipeTold(s) },                                                                 // what the listener told the paper (cards.ts)
@@ -131,7 +133,7 @@ export const WIPES: Wipe[] = [
 export const wipedPaths = (): string[] => [
   podcast.LIBRARY_FILE, podcast.FEED_DIR, showsYouTube.RECENTS_FILE, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
   VECTORS_DIR, CONTENT_DB, PAGES_FILE, DESK_FRAMES_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE, SURVEY_FILE, CARRY_FILE,
-  DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE, VOICE_CHOICE_FILE, WEB_SPEED_FILE,
+  DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE, VOICE_CHOICE_FILE, WEB_SPEED_FILE, TASTE_FILE,
 ];
 
 /** Run each wipe; the names of the ones that threw. Logs ids, never content. The signed-in seam is reset first: a new account generation (a reply

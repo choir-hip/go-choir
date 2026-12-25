@@ -4,7 +4,7 @@
 // The route answers an event stream to a POST, which shared code cannot read as it arrives (docs/reference/exact/gaps.md 36): the whole answer is read when it ends, so the entries of one write arrive together.
 import { lapYield, lap } from './lap.ts';
 import { cutBytes, oneLine, paperStory } from './runsheet-entries.ts';
-import { AHEAD_FLOOR_SECONDS, StretchDecoder, askOutcome, entryFrom, placeOp, plainWords, shouldAskMore, toldRoutes, type Incoming } from './programme-model.ts';
+import { AHEAD_FLOOR_SECONDS, StretchDecoder, askOutcome, canonicalRoute, entryFrom, placeOp, plainWords, shouldAskMore, toldCanonicalRoutes, toldRoutes, type Incoming } from './programme-model.ts';
 import { parseStory, rankStoriesForRadio, type Story } from './paper-model.ts';
 import { candidateJSON, candidates as takeCandidates, merged, title as takeTitle, type Kept, type Take } from './takes.ts';
 import { usable, type Clip } from './clips.ts';
@@ -22,13 +22,17 @@ export const validRoute = (r: string): boolean => r !== '' && new TextEncoder().
 
 /** The candidates from the front list (the paper's prominence/newest order, today's news before older stories). `skipping`: routes already told in this listening. `onlyRoutes`: a list handed over, in its order. */
 export function fromFront(front: unknown, now: number, skipping: Set<string> = new Set(), onlyRoutes?: string[]): Candidate[] {
+  const skipCanonical = new Set<string>();
+  for (const r of skipping) { const c = canonicalRoute(r); if (c !== '') skipCanonical.add(c); }
   const rows = Array.isArray(obj(front).stories) ? (obj(front).stories as unknown[]) : [];
   const parsed: { s: Story; row: Record<string, unknown> }[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const s = parseStory(row);
-    if (!s || !validRoute(s.route) || skipping.has(s.route) || seen.has(s.route)) continue;
-    seen.add(s.route);
+    if (!s || !validRoute(s.route)) continue;
+    const ck = canonicalRoute(s.route);
+    if (ck === '' || skipCanonical.has(ck) || seen.has(ck)) continue;
+    seen.add(ck);
     parsed.push({ s, row: obj(row) });
   }
   const n = (r: Record<string, unknown>, k: string): number | undefined => (typeof r[k] === 'number' && Number.isFinite(r[k]) ? Math.trunc(r[k] as number) : undefined);
@@ -51,12 +55,17 @@ export function fromFront(front: unknown, now: number, skipping: Set<string> = n
 /** The radio never waits: what plays when nothing is ahead. The paper's front stories (in the order given: the paper's weight first) that the sheet does not already hold, as entries the phone places
  *  at the end; their words are fetched when each starts. `removed` are the routes of fill stories the listener took off the sheet: a removal sticks. The saved queue goes before these; nothing is made up when every story is told. */
 export const FILL_STORIES = 3;
-export function frontFill(stories: { route: string; title: string }[], entries: Entry[], n = FILL_STORIES, removed: ReadonlySet<string> = new Set()): Entry[] {
-  const told = new Set([...toldRoutes(entries), ...removed]), seen = new Set<string>(), out: Entry[] = [];
+export function frontFill(stories: { route: string; title: string }[], entries: Entry[], n = FILL_STORIES, removed: ReadonlySet<string> = new Set(), extraSeen: ReadonlySet<string> = new Set()): Entry[] {
+  const told = toldCanonicalRoutes(entries);
+  for (const r of removed) { const c = canonicalRoute(r); if (c !== '') told.add(c); }
+  for (const r of extraSeen) { const c = canonicalRoute(r); if (c !== '') told.add(c); }
+  const seen = new Set<string>(), out: Entry[] = [];
   for (const s of stories) {
     if (out.length >= n) break;
-    if (!validRoute(s.route) || told.has(s.route) || seen.has(s.route)) continue;
-    seen.add(s.route);
+    if (!validRoute(s.route)) continue;
+    const ck = canonicalRoute(s.route);
+    if (ck === '' || told.has(ck) || seen.has(ck)) continue;
+    seen.add(ck);
     out.push(paperStory(s.route, s.title, 'phone'));
   }
   return out;
@@ -185,6 +194,12 @@ export type WriterDeps = {
   /** 'listening': there is no account, or the person has not agreed to outside AI answers (consent.ts): the radio plays the paper's own stories in the paper's order and the desk is not asked (nothing goes to a model).
    *  'desk' (the default): the desk is asked. A mode that cannot be read is 'desk': a signed-in listener is never downgraded by a failed read (the post itself still refuses with no key or no consent). */
   mode?(): Promise<'desk' | 'listening'>;
+  /** Persistent canonical seen keys (`radio-taste.ts`), merged with `toldCanonicalRoutes(sheet.entries)` in listening mode so repeats cannot return after `trimTail` or relaunch. */
+  seenRoutes?(): ReadonlySet<string>;
+  /** Local taste + survey + diversity ranker for listening mode (defaults to `rankStoriesForRadio`). */
+  rankListening?(stories: Story[], now: number): Story[];
+  /** Paginate Autopaper (`next_cursor` and Magazine) when unseen stories in the current pool drop below `minUnseen`. */
+  moreFront?(minUnseen: number): Promise<Story[]>;
 };
 /** Listening only: how many of the paper's stories one ask places, and the length each is reckoned at (a story's real length is not known before it is read; the writer asks again when about one is left). */
 export const LISTEN_BATCH = 4, LISTEN_STORY_SECONDS = 180;
@@ -285,7 +300,7 @@ export class Writer {
     this.lastId = fl.id; this.flights.push(fl); this.asks.push(cause); this.publish(true);
     const live = (): boolean => gen === this.d.generation() && stops === this.stops && this.flights.includes(fl);
     fl.task = (async () => {
-      let sig = '', fkey = '', unchanged = false;
+      let sig = '', fkey = '', unchanged = false, listeningDone = false;
       let added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
       try {
         const now = this.d.now();
@@ -293,23 +308,57 @@ export class Writer {
         const front = await this.d.front();
         await yieldTurn('after the front list');
         const listening = (await this.d.mode?.().catch(() => 'desk' as const)) === 'listening';                          // the front list's decoding and the candidates below are not one turn (the proof's radioWrite took 146 ms and was refused: no desk entries followed)
+        if (listening) {
+          const currentSkipping = (): Set<string> => {
+            const s = toldCanonicalRoutes(store.sheet.entries);
+            if (this.d.seenRoutes) for (const k of this.d.seenRoutes()) { const c = canonicalRoute(k); if (c !== '') s.add(c); }
+            return s;
+          };
+          const pool: Story[] = [];
+          const poolSeen = new Set<string>();
+          const addStories = (stories: Story[]): void => {
+            const skipNow = currentSkipping();
+            for (const s of stories) {
+              if (!validRoute(s.route)) continue;
+              const ck = canonicalRoute(s.route);
+              if (ck === '' || skipNow.has(ck) || poolSeen.has(ck)) continue;
+              const title = cutBytes(oneLine(s.title), MAX_TITLE_BYTES), dek = cutBytes(oneLine(s.dek), MAX_DEK_BYTES);
+              if (title === '' || dek === '') continue;
+              poolSeen.add(ck);
+              pool.push(s);
+            }
+          };
+          const rawRows = Array.isArray(obj(front).stories) ? (obj(front).stories as unknown[]) : [];
+          const frontStories: Story[] = [];
+          for (const row of rawRows) { const s = parseStory(row); if (s) frontStories.push(s); }
+          addStories(frontStories);
+          if (pool.length < LISTEN_BATCH && this.d.moreFront) {
+            try { addStories(await this.d.moreFront(LISTEN_BATCH)); } catch { /* stay with the stories already loaded */ }
+          }
+          const ranked = this.d.rankListening ? this.d.rankListening(pool, now.getTime()) : rankStoriesForRadio(pool, now.getTime());
+          if (ranked.length === 0) {
+            listeningDone = true;
+            console.log('writer: listening only: no unseen stories available, no desk request');
+          } else {
+            // Listening only: the paper's own stories, none sent anywhere. Re-check canonical seen routes before each placement so concurrent frontFill or listener actions across yieldTurn never duplicate.
+            let placed = 0;
+            for (const s of ranked) {
+              if (placed >= LISTEN_BATCH) break;
+              if (!live()) return;
+              if (currentSkipping().has(canonicalRoute(s.route))) continue;
+              const title = cutBytes(oneLine(s.title), MAX_TITLE_BYTES);
+              const e = { ...paperStory(s.route, title, 'phone'), est_seconds: LISTEN_STORY_SECONDS };
+              const r = store.place(e, 'end', { by: 'phone', reason: 'listening only: the paper, in its own order' });
+              if (r?.applied) { added += 1; received += 1; placed += 1; this.applied += 1; } else dropped += 1;
+              await yieldTurn('after placing a story');
+            }
+            listeningDone = true;
+            console.log(`writer: listening only: ${added} of the paper's stories placed, no desk request`);
+          }
+        } else {
         let items = fromFront(front, now.getTime(), skipping);
         if (items.length === 0 && skipping.size > 0) items = fromFront(front, now.getTime());   // everything told: the desk is still asked, with the whole list
         if (items.length === 0) { failure = { kind: 'empty' }; throw new Error('no story to tell'); }
-        if (listening) {
-          // Listening only: the paper's own stories, front list first, none sent anywhere. Placed by the phone, so the sheet says whose they are.
-          for (const c of items.slice(0, LISTEN_BATCH)) {
-            if (!live()) return;
-            const e = { ...paperStory(c.route, c.title, 'phone'), est_seconds: LISTEN_STORY_SECONDS };
-            const r = store.place(e, 'end', { by: 'phone', reason: 'listening only: the paper, in its own order' });
-            if (r?.applied) { added += 1; received += 1; this.applied += 1; } else dropped += 1;
-            // Each placement saves the whole sheet (the desk's path below ends its turn the same way: 4 placements in one turn took 149 ms in the app's engine). What may change across the yield: a sign-out or stop (the generation
-            // or `stops` moves, or this flight is let go), and other answers (a pulse, a listener's op) may run and change the sheet. The loop is still right: `live()` is asked before each placement, so nothing is placed for an account
-            // that left, and `items` was decided before the loop; the placements are ops by the paper's own order that stand whatever else ran between them.
-            await yieldTurn('after placing a story');
-          }
-          throw Object.assign(new Error('listening only'), { kind: 'listening' });          // what is placed stands; the rest of the ask is the desk's and is not made
-        }
         // The takes and the edition are read before the precheck (a local read each): a dry answer's inputs are the front list, the takes the desk may play and the edition; any of them changing is a reason to ask.
         const { takes: all, kept } = await this.d.takes();
         const editionText = await this.d.edition();
@@ -346,20 +395,27 @@ export class Writer {
             await yieldTurn('after placing an entry');                        // each placement saves the whole sheet: one turn is 100 ms of CPU, and a stretch is dozens of entries
           } else if (ev.type === 'error' && added === 0) failure = { kind: 'other' };
         }
+        }
       } catch (err) {
         const k = (err as { kind?: string } | undefined)?.kind;
-        if (k === 'listening') { console.log(`writer: listening only: ${added} of the paper's stories placed, no desk request`); }
-        else if (k === 'unchanged') { unchanged = true; console.log('writer: nothing the desk is given has changed since it had nothing to add; not asked'); }
+        if (k === 'unchanged') { unchanged = true; console.log('writer: nothing the desk is given has changed since it had nothing to add; not asked'); }
         else console.log(`writer: the desk's stretch failed (${cause}): ${k ?? 'other'}, status ${(err as { status?: number } | undefined)?.status ?? 'none'}, ${err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)}`);
         if (!failure && !unchanged) failure = { kind: k === 'signedOut' || k === 'transport' ? k : 'other' };
       }
       if (!live()) return;                                                                   // stop() already cleared the flags; a later ask owns them now
       if (firstAt !== undefined) this.latency = Math.max(0.5, (firstAt - started) / 1000);
+      const t = this.nowMs();
+      if (listeningDone && added === 0) {
+        // Listening mode exhausted unseen stories cleanly: never show a desk error notice or trigger title-only offlineFill repeats.
+        this.drop(fl); this.dry = true; this.reasked = false;
+        this.failures = 0; this.holdUntil = 0; this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt; this.notice = '';
+        this.publish(false);
+        return;
+      }
       const out = askOutcome({ added, received, dropped, failed: failure !== undefined && failure.kind !== 'empty', cause, airId });
       this.drop(fl); this.dry = out.dry;
       if (added > 0) this.flights = [];                                                      // answered: any other ask of the spell is older, its answer would be dropped as such
       if (added > 0 || failure) this.reasked = false;
-      const t = this.nowMs();
       if (added > 0) { this.failures = 0; this.holdUntil = 0; this.dryAt = -1; this.dryKey = ''; }
       else if (failure) { this.failures += 1; this.holdUntil = Math.max(1, t) + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1)); }
       else if (unchanged) { this.dryChecked = Math.max(0, t); }

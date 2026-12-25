@@ -172,6 +172,8 @@ fs.read app:/data/voice-choice.json
 fs.write app:/data/voice-choice.json
 fs.read app:/data/web-speed.json
 fs.write app:/data/web-speed.json
+fs.read app:/data/radio-taste.json
+fs.write app:/data/radio-taste.json
 sqlite.open app:/data/content.db`;
 
 // The sign-in's environment: the platform's passkey screen, the secret store of this answer, and a revoke for a key that is minted and not kept. The key passes through this data layer only.

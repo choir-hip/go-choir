@@ -41,6 +41,7 @@ import { textureSource } from './content.ts';
 import { textureWriteAutomatic } from './texture-edit.ts';
 import { decodeSheet, ahead as aheadOf, type Entry, type Sheet } from './runsheet-model.ts';
 import { levelOf, clampLevel, readSurvey, recordTopics, tidyLabel, type Env as SurveyEnv } from './onboarding-survey.ts';
+import { learnedInterestsForCarry, readTaste } from './radio-taste.ts';
 
 export const CARRY_FILE = 'app:/data/state-carry.json';
 /** The run sheet's file (radio-bridge.ts SHEET_FILE; state-carry.test.ts keeps the two equal). Only read here. */
@@ -142,7 +143,9 @@ async function readText(storage: Storage | undefined, path: string): Promise<str
 export async function readSnapshot(storage: Storage | undefined, signedIn = false): Promise<Snapshot> {
   const survey = await readSurvey(storage);
   const sheet = sheetTitles(await readText(storage, SHEET_PATH));
-  return { interests: survey.origin === 'signedOut' || signedIn ? survey.picks.map((p) => ({ label: p.label, level: p.level })) : [], queue: sheet.queue, heard: sheet.heard };
+  const explicit = survey.origin === 'signedOut' || signedIn ? survey.picks.map((p) => ({ label: p.label, level: p.level })) : [];
+  const learned = learnedInterestsForCarry(await readTaste(storage));
+  return { interests: [...explicit, ...learned], queue: sheet.queue, heard: sheet.heard };
 }
 
 // ---- the kept file

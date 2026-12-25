@@ -1,0 +1,462 @@
+// Local, user-owned listening history and taste model for Autoradio (works logged out and on free tier without any hidden server dossier).
+//
+// Two jobs in one small, bounded, generation-fenced file (`app:/data/radio-taste.json`, wiped at sign-out via account.ts WIPES):
+//   1. Persistent canonical seen-route / clip ledger (`seen`, bounded to MAX_SEEN=2000): stops repeats after `runsheet-model.ts` `trimTail`
+//      evicts entries past 50 and across relaunches.
+//   2. Four-stroke local ranking model (predict -> observe outcome -> update & record Brier calibration): learns from skips, completions,
+//      removals, clears, explicit plays, replays, queues, and "Keep listening", combined with explicit `onboarding-survey.ts` topic picks.
+//      With zero taste signals and zero survey picks, `rankStoriesForListening` returns `rankStoriesForRadio` unchanged (cold-start parity).
+//
+// Failure list (tested in radio-taste.test.ts):
+//   T1  parseTaste reads by shape, clamps scores/counts/calibration, bounds seen and maps, and never throws on corrupt/oversized input.
+//   T2  recordSignal marks seen for heard/skipped/removed/cleared/failed (NOT queued/played/replayed/kept) and caps seen at MAX_SEEN newest.
+//   T3  early skip (<30s, block 0) penalizes harder than late skip; failed playback marks seen with zero topic penalty; plays/replays/queues/keeps boost.
+//   T4  calibration updates total/heard/brierSum using the pre-update prediction (p_pred recorded before weights move).
+//   T5  cold-start invariant: empty taste + empty survey preserves exact rankStoriesForRadio order; learned preferences reorder unseen stories and respect Skip.
+//   T6  diversity damping discourages a 3rd consecutive story from the same section when alternatives exist.
+//   T7  persistence uses writeCurrent (generation-fenced), wipeTaste removes the file cleanly, and learnedInterestsForCarry surfaces strong settled sections.
+import type { Storage } from './app.contract.d.ts';
+import { accountGeneration, writeCurrent } from './api.ts';
+import { HOUSE, display, isOpinion, key as topicKey, rankStoriesForRadio, type Story } from './paper-model.ts';
+import type { Pick as SurveyPick } from './onboarding-survey.ts';
+import { canonicalRoute } from './programme-model.ts';
+
+export const TASTE_FILE = 'app:/data/radio-taste.json';
+export const MAX_SEEN = 2000;
+export const MAX_SECTIONS = 40;
+export const MAX_ENTITIES = 200;
+export const MAX_KINDS = 10;
+export const MAX_SHOWS = 60;
+export const SCORE_MIN = -6;
+export const SCORE_MAX = 6;
+export const HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_ENTITY_FEATURES = 5;
+const EARLY_SKIP_SECONDS = 30;
+const DIVERSITY_PENALTY = 1.4;
+const SKIP_SURVEY_PENALTY = 3.5;
+
+export type SeenOutcome = 'heard' | 'skipped' | 'removed' | 'failed';
+export type SignalKind = 'heard' | 'skipped' | 'removed' | 'cleared' | 'played' | 'replayed' | 'queued' | 'kept' | 'failed';
+export type StoryMeta = {
+  key: string;
+  section?: string;
+  sections?: string[];
+  entities?: { id: string; label: string }[];
+  kind?: string;
+  show?: string;
+};
+export type FeatureStat = { score: number; pos: number; neg: number; updatedAt: number };
+export type SeenEntry = { key: string; at: number; outcome: SeenOutcome };
+export type TasteState = {
+  v: 1;
+  seen: SeenEntry[];
+  sections: Record<string, FeatureStat>;
+  entities: Record<string, FeatureStat>;
+  kinds: Record<string, FeatureStat>;
+  shows: Record<string, FeatureStat>;
+  calibration: { total: number; heard: number; brierSum: number };
+};
+
+export type SignalEvent = {
+  kind: SignalKind;
+  meta: StoryMeta;
+  now: number;
+  seconds?: number;
+  block?: number;
+  estSeconds?: number;
+  survey?: readonly SurveyPick[];
+};
+
+const VALID_OUTCOMES = new Set<SeenOutcome>(['heard', 'skipped', 'removed', 'failed']);
+const HOUSE_KEY_BY_LABEL = new Map(HOUSE.map((h) => [topicKey(h.label), topicKey(h.id)] as const));
+const SURVEY_BIAS: Record<number, number> = { 0: -4.0, 1: -0.35, 2: 0.35, 3: 1.1 };
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const clamp = (n: number, lo: number, hi: number): number => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : 0);
+const nonNegInt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(1_000_000, Math.floor(v)) : 0);
+const timeVal = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const safeKey = (raw: string): string => {
+  const k = raw.trim().slice(0, 260);
+  return k;
+};
+const sectionNorm = (raw: string): string => {
+  const k = topicKey(raw);
+  if (k === '') return '';
+  return HOUSE_KEY_BY_LABEL.get(k) ?? k;
+};
+
+export const freshTaste = (): TasteState => ({
+  v: 1,
+  seen: [],
+  sections: {},
+  entities: {},
+  kinds: {},
+  shows: {},
+  calibration: { total: 0, heard: 0, brierSum: 0 },
+});
+
+function parseStatMap(raw: unknown, max: number): Record<string, FeatureStat> {
+  if (!isObj(raw)) return {};
+  const entries: [string, FeatureStat][] = [];
+  for (const [k, v] of Object.entries(raw)) {
+    const clean = safeKey(k);
+    if (clean === '' || !isObj(v)) continue;
+    const score = clamp(typeof v.score === 'number' ? v.score : 0, SCORE_MIN, SCORE_MAX);
+    const pos = nonNegInt(v.pos);
+    const neg = nonNegInt(v.neg);
+    const updatedAt = timeVal(v.updatedAt);
+    entries.push([clean, { score, pos, neg, updatedAt }]);
+  }
+  if (entries.length > max) {
+    entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    entries.length = max;
+  }
+  return Object.fromEntries(entries);
+}
+
+/** T1: Read TasteState strictly by shape; corrupt, wrong-typed or oversized files fall back safely without throwing. */
+export function parseTaste(text: string | undefined): TasteState {
+  const out = freshTaste();
+  if (!text) return out;
+  try {
+    const o = JSON.parse(text);
+    if (!isObj(o)) return out;
+    if (Array.isArray(o.seen)) {
+      const latest = new Map<string, SeenEntry>();
+      for (const item of o.seen) {
+        if (!isObj(item) || typeof item.key !== 'string') continue;
+        const k = safeKey(item.key);
+        const outcome = typeof item.outcome === 'string' && VALID_OUTCOMES.has(item.outcome as SeenOutcome) ? (item.outcome as SeenOutcome) : 'heard';
+        if (k === '') continue;
+        const at = timeVal(item.at);
+        const prev = latest.get(k);
+        if (!prev || at >= prev.at) latest.set(k, { key: k, at, outcome });
+      }
+      const list = [...latest.values()];
+      list.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      out.seen = list.slice(0, MAX_SEEN);
+    }
+    out.sections = parseStatMap(o.sections, MAX_SECTIONS);
+    out.entities = parseStatMap(o.entities, MAX_ENTITIES);
+    out.kinds = parseStatMap(o.kinds, MAX_KINDS);
+    out.shows = parseStatMap(o.shows, MAX_SHOWS);
+    if (isObj(o.calibration)) {
+      const total = nonNegInt(o.calibration.total);
+      const heard = Math.min(total, nonNegInt(o.calibration.heard));
+      const brierSum = typeof o.calibration.brierSum === 'number' && Number.isFinite(o.calibration.brierSum) && o.calibration.brierSum >= 0
+        ? Math.min(total, o.calibration.brierSum)
+        : 0;
+      out.calibration = { total, heard, brierSum };
+    }
+  } catch {
+    return freshTaste();
+  }
+  return out;
+}
+
+export function seenRouteSet(t: TasteState): Set<string> {
+  const out = new Set<string>();
+  for (const s of t.seen) if (s.key !== '') out.add(s.key);
+  return out;
+}
+
+function mapHasSignals(m: Record<string, FeatureStat>): boolean {
+  for (const v of Object.values(m)) if (v.pos + v.neg > 0) return true;
+  return false;
+}
+
+export function hasTasteSignals(t: TasteState): boolean {
+  return mapHasSignals(t.sections) || mapHasSignals(t.entities) || mapHasSignals(t.kinds) || mapHasSignals(t.shows);
+}
+
+/** Extract pure ranking metadata from an Autopaper Story. */
+export function storyMetaOf(s: Story): StoryMeta {
+  return {
+    key: canonicalRoute(s.route),
+    ...(s.section !== '' ? { section: s.section } : {}),
+    ...(s.sections.length > 0 ? { sections: s.sections } : {}),
+    ...(s.entities.length > 0 ? { entities: s.entities } : {}),
+    kind: isOpinion(s) ? 'opinion' : 'news',
+  };
+}
+
+function decayFactor(updatedAt: number, now: number): number {
+  if (!(now > 0 && updatedAt > 0 && now > updatedAt)) return 1;
+  return Math.pow(0.5, (now - updatedAt) / HALF_LIFE_MS);
+}
+
+function metaSectionKeys(meta: StoryMeta): { primary: string; extras: string[] } {
+  const primary = meta.section ? sectionNorm(meta.section) : '';
+  const extras: string[] = [];
+  const seen = new Set<string>();
+  if (primary !== '') seen.add(primary);
+  for (const sec of meta.sections ?? []) {
+    const k = sectionNorm(sec);
+    if (k !== '' && !seen.has(k)) { seen.add(k); extras.push(k); }
+  }
+  return { primary, extras };
+}
+
+function metaEntityKeys(meta: StoryMeta): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const e of meta.entities ?? []) {
+    const k = topicKey(e.id !== '' ? e.id : e.label);
+    if (k !== '' && !seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+      if (out.length >= MAX_ENTITY_FEATURES) break;
+    }
+  }
+  return out;
+}
+
+function surveyMatchForMeta(meta: StoryMeta, survey: readonly SurveyPick[]): { bias: number; skipped: boolean } {
+  if (survey.length === 0) return { bias: 0, skipped: false };
+  const { primary, extras } = metaSectionKeys(meta);
+  const secKeys = new Set<string>([primary, ...extras].filter((x) => x !== ''));
+  if (meta.section) secKeys.add(sectionNorm(display(meta.section)));
+  const entKeys = new Set<string>();
+  for (const e of meta.entities ?? []) {
+    const lk = topicKey(e.label);
+    if (lk !== '') entKeys.add(lk);
+    const ik = topicKey(e.id);
+    if (ik !== '') entKeys.add(ik);
+  }
+  let bias = 0;
+  let skipped = false;
+  let hits = 0;
+  for (const p of survey) {
+    const pk = sectionNorm(p.label);
+    const rawKey = topicKey(p.label);
+    const matched = (pk !== '' && secKeys.has(pk)) || (rawKey !== '' && (secKeys.has(rawKey) || entKeys.has(rawKey)));
+    if (!matched) continue;
+    const lvl = Math.min(3, Math.max(0, Math.round(p.level)));
+    if (lvl === 0) skipped = true;
+    bias += SURVEY_BIAS[lvl] ?? 0;
+    hits += 1;
+    if (hits >= 3) break;
+  }
+  return { bias: clamp(bias, -4.5, 2.5), skipped };
+}
+
+function predictMetaProb(meta: StoryMeta, taste: TasteState, survey: readonly SurveyPick[], now: number): { prob: number; skippedBySurvey: boolean } {
+  let logit = 0;
+  const { primary, extras } = metaSectionKeys(meta);
+  if (primary !== '') {
+    const st = taste.sections[primary];
+    if (st) logit += st.score * decayFactor(st.updatedAt, now);
+  }
+  if (extras.length > 0) {
+    let extraSum = 0;
+    for (const k of extras) {
+      const st = taste.sections[k];
+      if (st) extraSum += st.score * decayFactor(st.updatedAt, now) * 0.4;
+    }
+    logit += clamp(extraSum, -1.5, 1.5);
+  }
+  const entKeys = metaEntityKeys(meta);
+  if (entKeys.length > 0) {
+    let entSum = 0;
+    for (const k of entKeys) {
+      const st = taste.entities[k];
+      if (st) entSum += st.score * decayFactor(st.updatedAt, now) * 0.35;
+    }
+    logit += clamp(entSum, -1.5, 1.5);
+  }
+  if (meta.kind) {
+    const k = topicKey(meta.kind);
+    const st = taste.kinds[k];
+    if (st) logit += st.score * decayFactor(st.updatedAt, now) * 0.5;
+  }
+  if (meta.show) {
+    const k = topicKey(meta.show);
+    const st = taste.shows[k];
+    if (st) logit += st.score * decayFactor(st.updatedAt, now) * 0.6;
+  }
+  const sv = surveyMatchForMeta(meta, survey);
+  logit += sv.bias;
+  const p = 1 / (1 + Math.exp(-clamp(logit, -8, 8)));
+  return { prob: clamp(p, 0.05, 0.95), skippedBySurvey: sv.skipped };
+}
+
+/** Forecasted engagement probability in [0.05, 0.95] from local taste stats and onboarding survey picks. */
+export function predictEngageProb(story: Story, taste: TasteState, survey: readonly SurveyPick[] = [], now = 0): number {
+  return predictMetaProb(storyMetaOf(story), taste, survey, now).prob;
+}
+
+function pruneMap(m: Record<string, FeatureStat>, max: number): Record<string, FeatureStat> {
+  const keys = Object.keys(m);
+  if (keys.length <= max) return m;
+  const sorted = keys.sort((a, b) => m[b].updatedAt - m[a].updatedAt || (a < b ? -1 : a > b ? 1 : 0));
+  const out: Record<string, FeatureStat> = {};
+  for (let i = 0; i < max; i++) out[sorted[i]] = m[sorted[i]];
+  return out;
+}
+
+function bumpFeature(m: Record<string, FeatureStat>, k: string, delta: number, positive: boolean, settled: boolean, now: number): void {
+  if (k === '' || delta === 0) return;
+  const prev = m[k];
+  const base = prev ? prev.score * decayFactor(prev.updatedAt, now) : 0;
+  m[k] = {
+    score: clamp(base + delta, SCORE_MIN, SCORE_MAX),
+    pos: (prev?.pos ?? 0) + (settled && positive ? 1 : !settled && positive ? 1 : 0),
+    neg: (prev?.neg ?? 0) + (settled && !positive ? 1 : !settled && !positive ? 1 : 0),
+    updatedAt: Math.max(prev?.updatedAt ?? 0, timeVal(now)),
+  };
+}
+
+function signalDelta(ev: SignalEvent): { base: number; positive: boolean; seenOutcome: SeenOutcome | null; settled: boolean } {
+  switch (ev.kind) {
+    case 'heard': return { base: 1.0, positive: true, seenOutcome: 'heard', settled: true };
+    case 'kept': return { base: 1.5, positive: true, seenOutcome: null, settled: false };
+    case 'replayed': return { base: 1.5, positive: true, seenOutcome: null, settled: false };
+    case 'played': return { base: 1.25, positive: true, seenOutcome: null, settled: false };
+    case 'queued': return { base: 1.0, positive: true, seenOutcome: null, settled: false };
+    case 'skipped': {
+      const early = (ev.seconds ?? 0) < EARLY_SKIP_SECONDS && (ev.block ?? 0) === 0;
+      return { base: early ? -1.0 : -0.35, positive: false, seenOutcome: 'skipped', settled: true };
+    }
+    case 'removed': return { base: -0.8, positive: false, seenOutcome: 'removed', settled: false };
+    case 'cleared': return { base: -0.2, positive: false, seenOutcome: 'removed', settled: false };
+    case 'failed': return { base: 0, positive: false, seenOutcome: 'failed', settled: false };
+  }
+}
+
+/** T2-T4: Fold one listener signal into a new bounded TasteState (pure: returns a new state object). */
+export function recordSignal(taste: TasteState, ev: SignalEvent): TasteState {
+  const key = safeKey(ev.meta.key);
+  const { base, positive, seenOutcome, settled } = signalDelta(ev);
+  const pPred = settled ? predictMetaProb(ev.meta, taste, ev.survey ?? [], ev.now).prob : 0.5;
+  const sections = { ...taste.sections };
+  const entities = { ...taste.entities };
+  const kinds = { ...taste.kinds };
+  const shows = { ...taste.shows };
+  let seen = taste.seen.slice();
+  const calibration = { ...taste.calibration };
+
+  if (key !== '' && seenOutcome !== null) {
+    const at = timeVal(ev.now);
+    const idx = seen.findIndex((s) => s.key === key);
+    if (idx >= 0) seen[idx] = { key, at: Math.max(seen[idx].at, at), outcome: seenOutcome };
+    else seen.push({ key, at, outcome: seenOutcome });
+    seen.sort((a, b) => b.at - a.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    if (seen.length > MAX_SEEN) seen = seen.slice(0, MAX_SEEN);
+  }
+
+  if (settled) {
+    const y = positive ? 1 : 0;
+    calibration.total += 1;
+    calibration.heard += y;
+    calibration.brierSum += (pPred - y) * (pPred - y);
+  }
+
+  const modulation = settled ? (positive ? 1.25 - 0.5 * pPred : 0.75 + 0.5 * pPred) : 1;
+  const delta = base * modulation;
+  if (delta !== 0) {
+    const { primary, extras } = metaSectionKeys(ev.meta);
+    if (primary !== '') bumpFeature(sections, primary, delta, positive, settled, ev.now);
+    for (const sec of extras) bumpFeature(sections, sec, delta * 0.5, positive, settled, ev.now);
+    for (const ent of metaEntityKeys(ev.meta)) bumpFeature(entities, ent, delta * 0.5, positive, settled, ev.now);
+    if (ev.meta.kind) bumpFeature(kinds, topicKey(ev.meta.kind), delta * 0.5, positive, settled, ev.now);
+    if (ev.meta.show) bumpFeature(shows, topicKey(ev.meta.show), delta, positive, settled, ev.now);
+  }
+
+  return {
+    v: 1,
+    seen,
+    sections: pruneMap(sections, MAX_SECTIONS),
+    entities: pruneMap(entities, MAX_ENTITIES),
+    kinds: pruneMap(kinds, MAX_KINDS),
+    shows: pruneMap(shows, MAX_SHOWS),
+    calibration,
+  };
+}
+
+/** T5-T6: Rank unseen stories for listening mode using base rank, local taste, survey picks, and section diversity damping.
+ *  Cold-start invariant: zero taste signals and zero survey picks returns `rankStoriesForRadio(stories, now)` directly. */
+export function rankStoriesForListening(
+  stories: Story[],
+  now: number,
+  taste: TasteState,
+  survey: readonly SurveyPick[] = [],
+  recentSections: readonly string[] = [],
+): Story[] {
+  const deduped: Story[] = [];
+  const seen = new Set<string>();
+  for (const s of stories) {
+    const k = canonicalRoute(s.route);
+    if (k === '' || seen.has(k)) continue;
+    seen.add(k);
+    deduped.push(s);
+  }
+  const base = rankStoriesForRadio(deduped, now);
+  if (!hasTasteSignals(taste) && survey.length === 0) return base;
+  const len = Math.max(1, base.length);
+  const scored = base.map((s, idx) => {
+    const meta = storyMetaOf(s);
+    const { prob, skippedBySurvey } = predictMetaProb(meta, taste, survey, now);
+    const baseScore = 1.0 - idx / len;
+    const score = baseScore + (prob - 0.5) * 2.2 - (skippedBySurvey ? SKIP_SURVEY_PENALTY : 0);
+    return { s, idx, sec: metaSectionKeys(meta).primary, score };
+  });
+  const remaining = scored.slice();
+  const tail = recentSections.slice(-2).map(sectionNorm);
+  const out: Story[] = [];
+  while (remaining.length > 0) {
+    const streakSec = tail.length >= 2 && tail[tail.length - 1] !== '' && tail[tail.length - 1] === tail[tail.length - 2] ? tail[tail.length - 1] : '';
+    let bestAt = 0;
+    let bestScore = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const eff = cand.score - (streakSec !== '' && cand.sec === streakSec ? DIVERSITY_PENALTY : 0);
+      if (eff > bestScore || (eff === bestScore && cand.idx < remaining[bestAt].idx)) {
+        bestScore = eff;
+        bestAt = i;
+      }
+    }
+    const chosen = remaining.splice(bestAt, 1)[0];
+    out.push(chosen.s);
+    tail.push(chosen.sec);
+    if (tail.length > 2) tail.shift();
+  }
+  return out;
+}
+
+/** T7: Readable topic interests inferred from strong settled local signals, for transparent carry into the listener's notebook at sign-in.
+ *  Explicit onboarding survey picks always take precedence (state-carry.ts appends these after explicit picks and dedupes by topicKey). */
+export function learnedInterestsForCarry(taste: TasteState): { label: string; level: number }[] {
+  const out: { label: string; level: number; strength: number; key: string }[] = [];
+  for (const [k, st] of Object.entries(taste.sections)) {
+    if (st.pos + st.neg < 2) continue;
+    let level = -1;
+    if (st.score <= -1.5) level = 0;
+    else if (st.score >= 1.5) level = 3;
+    else if (st.score >= 0.7) level = 2;
+    if (level < 0) continue;
+    const label = display(k);
+    if (label === '') continue;
+    out.push({ label, level, strength: Math.abs(st.score), key: k });
+  }
+  out.sort((a, b) => b.strength - a.strength || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return out.map(({ label, level }) => ({ label, level }));
+}
+
+// ---- persistence (generation-fenced, zero fire-and-forget) ----
+
+export async function readTaste(storage: Storage | undefined): Promise<TasteState> {
+  if (!storage) return freshTaste();
+  try { return parseTaste(new TextDecoder().decode(await storage.fs.readFile(TASTE_FILE))); }
+  catch { return freshTaste(); }
+}
+
+export async function writeTaste(gen: number, storage: Storage | undefined, taste: TasteState): Promise<boolean> {
+  if (!storage || gen !== accountGeneration()) return false;
+  return writeCurrent(gen, storage, TASTE_FILE, new TextEncoder().encode(JSON.stringify(taste)));
+}
+
+export async function wipeTaste(storage: Storage | undefined): Promise<void> {
+  if (!storage) return;
+  try { await storage.fs.rm(TASTE_FILE); }
+  catch (e) { try { await storage.fs.stat(TASTE_FILE); } catch { return; } throw e; }
+}

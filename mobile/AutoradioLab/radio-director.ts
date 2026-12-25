@@ -99,6 +99,8 @@ export type Hooks = {
   onChange?: () => void;
   /** An entry ended (heard or skipped): the host writes ahead. */
   onEntryEnded?: (e: Entry, played: boolean) => void;
+  /** Listener and playback outcome signals for the local taste model (radio-taste.ts). */
+  onListenerSignal?: (ev: { kind: 'heard' | 'skipped' | 'failed' | 'removed' | 'cleared' | 'kept'; entry: Entry; report?: AirReport }) => void;
   /** The radio never waits: asked when the radio is wanted and nothing is ahead, for what plays next from what the phone already holds (the paper's front stories not yet on the sheet). Placed at the end, by the phone. */
   fill?: (removed: ReadonlySet<string>) => Entry[];
 };
@@ -203,7 +205,13 @@ export class Director {
   queue(e: Entry, words?: Words): void { if (words) this.provided.set(e.id, words); this.placed(this.store.place(e, 'queued')); }
   /** An address too long for the server is not placed, and the listener is told so. */
   private placed(r: { dropped?: string }): void { if (r.dropped === 'ref_too_long') { this.message = 'That address is too long to add.'; this.messageAt = this.store.now().getTime(); this.changed(); } }
-  remove(index: number): void { const a = this.store.ahead(index + 1); if (index >= 0 && index < a.length) this.store.remove(a[index].id); }
+  remove(index: number): void {
+    const a = this.store.ahead(index + 1);
+    if (index < 0 || index >= a.length) return;
+    const target = a[index];
+    const r = this.store.remove(target.id);
+    if (r.applied) this.hooks.onListenerSignal?.({ kind: 'removed', entry: target });
+  }
   /** Tap an item in Up next: play it now. The entries before it stay ahead. */
   playUpcoming(index: number): void {
     const a = this.store.ahead(index + 1);
@@ -213,14 +221,23 @@ export class Director {
     this.pressPending = true;
     try { this.store.move(a[index].id, 'now'); } finally { this.pressPending = false; }
   }
-  clearUpcoming(): void { this.dropRemembered(); this.store.clearAhead(); }
+  clearUpcoming(): void {
+    this.dropRemembered();
+    const list = this.store.ahead();
+    const r = this.store.clearAhead();
+    if (r.applied) for (const e of list) this.hooks.onListenerSignal?.({ kind: 'cleared', entry: e });
+  }
 
   /** Skip, the next button, a swipe on the now-playing card, the lock screen's next, and "next" by voice: one op, `skip(on air)`. With nothing
    *  on air it starts what is next. */
   next(report: AirReport = NO_REPORT): void {
     this.dropRemembered();
     this.wants = true;
-    if (this.store.onAir()) this.store.skipOnAir(report); else this.advanceIfIdle();
+    const air = this.store.onAir();
+    if (air) {
+      const r = this.store.skipOnAir(report);
+      if (r?.applied) this.hooks.onListenerSignal?.({ kind: 'skipped', entry: air, report });
+    } else this.advanceIfIdle();
   }
   /** Back: the start of this entry when it has gone on a little (or it is audio), else the entry before it, aired again. Returns what the deck
    *  should do when the answer is not an op: restart the entry, or seek the audio to its start. */
@@ -433,7 +450,10 @@ export class Director {
     else this.store.airedEnded(id, 'skipped', 'failed');
     this.provided.delete(id);
     const e = this.store.entry(id);
-    if (e) this.hooks.onEntryEnded?.(e, played);
+    if (e) {
+      this.hooks.onEntryEnded?.(e, played);
+      this.hooks.onListenerSignal?.({ kind: played ? 'heard' : 'failed', entry: e, report });
+    }
   }
 
   /** The spoken document that was playing ran out of blocks. `anyPlayed`: a block made sound. A late end of a replaced document closes nothing. */

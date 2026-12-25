@@ -110,6 +110,8 @@ export type RuntimeDeps = {
   prefetchWords?: (route: string) => Promise<void>;
   /** Where the listener's place is kept (listen-place.ts): read once at the restore, written by `savePlace` (a mutation). None: the relaunch starts entries from their beginning and never as paused. */
   place?: Storage;
+  /** Listener and playback outcome signals forwarded to the local taste model (radio-taste.ts). */
+  onListenerSignal?: (ev: { kind: 'heard' | 'skipped' | 'failed' | 'removed' | 'cleared' | 'kept'; entry: Entry; report?: AirReport }) => void;
 };
 
 const SPEAKS = new Set<Entry['kind']>(['opening', 'transition', 'story', 'answer', 'result']);
@@ -160,6 +162,7 @@ export class RadioRuntime {
   private resolvers: Partial<Resolvers>;
   private native?: { facts(): Promise<NativeFacts> };
   private onChange?: () => void;
+  private onListenerSignal?: RuntimeDeps['onListenerSignal'];
   private now: () => Date;
   private hasWords: (route: string) => boolean = () => true;                 // a host with no prefetcher (tests, the web) starts from its resolver
   private prefetchWords: (route: string) => Promise<void> = async () => undefined;
@@ -190,6 +193,7 @@ export class RadioRuntime {
   constructor(d: RuntimeDeps) {
     this.now = d.now ?? clockNow;
     this.deck = d.deck; this.resolvers = d.resolvers ?? {}; this.native = d.native; this.onChange = d.onChange;
+    this.onListenerSignal = d.onListenerSignal;
     this.hasWords = d.hasWords ?? this.hasWords; this.prefetchWords = d.prefetchWords ?? this.prefetchWords;
     this.placeStore = d.place;
     this.store = new RunSheetStore({ storage: d.storage, poster: d.poster, now: d.now, generation: d.generation });
@@ -201,6 +205,7 @@ export class RadioRuntime {
       canAir: (e) => this.canAir(e),
       aheadChanged: () => { this.chain = this.chain.then(() => this.keepHeld()).then(() => undefined, () => undefined); },       // in the pump's chain: the answer that pumps waits for it (a native call started outside an answer is never run)
       onChange: () => this.onChange?.(),
+      onListenerSignal: d.onListenerSignal,
       fill: d.fill,
     });
     this.director.onCommand = (c) => this.command(c);
@@ -321,6 +326,7 @@ export class RadioRuntime {
     const prev = this.known.get(air.id);
     if (prev) this.known.set(air.id, { ...prev, end: 0, clipRecord: '' });
     this.note('hold', air.id, 'keep_end');
+    this.onListenerSignal?.({ kind: 'kept', entry: air });
     this.onChange?.();
   }
   isKept(id: string): boolean { return this.kept.has(id); }

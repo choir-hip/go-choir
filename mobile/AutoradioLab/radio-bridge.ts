@@ -12,6 +12,9 @@ import { currentWebSpeed } from './web-speed.ts';
 import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill } from './radio-writer.ts';
+import { canonicalRoute, toldCanonicalRoutes } from './programme-model.ts';
+import { freshTaste, parseTaste, rankStoriesForListening, readTaste, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
+import { readSurvey, type Pick as SurveyPick } from './onboarding-survey.ts';
 import { applyTurnOps, resetTurnLog, turnQueueJSON } from './voice-queue.ts';
 import { routePoster, signedInRequester } from './runsheet-store.ts';
 import { authedJSON, isSignedOut, isUnreadable } from './api.ts';
@@ -38,8 +41,8 @@ import { perform } from './radio-model.ts';
 import { voiceFacts, respondsOf, airAddressOf } from './voice-facts.ts';
 import { nowOf, runOf } from './radio-follow.ts';
 import { htmlToText } from './mail-model.ts';
-import { parseList, rankStoriesForRadio, FRONT_LIMIT, type Story } from './paper-model.ts';
-import { listing, heldFront, fetchFrontReply, clearFrontCache } from './paper.ts';
+import { parseList, rankStoriesForRadio, FRONT_LIMIT, LIST_LIMIT, MAGAZINE, type Story } from './paper-model.ts';
+import { listing, heldFront, fetchFrontPage, clearFrontCache } from './paper.ts';
 import { parseEpisodeKey, episodeAddress } from './podcast-model.ts';
 import { cachedCandidates, episodeArtwork } from './podcast.ts';
 import { loadKept, takesOf, without, type Kept, type Take } from './takes.ts';
@@ -50,7 +53,7 @@ import { recordCache, recordPlayback } from './telemetry.ts';
 import { radioPiPStop, stopPiPForWipe, takePublished } from './pip-bridge.ts';
 import { resolvePiPPlan } from './pip-plan.ts';
 import { decodeEntry, decodeSheet, onAirEntry, type Entry, type Sheet } from './runsheet-model.ts';
-import type { Storage as RunStorage } from './runsheet-store.ts';
+import type { AirReport, Storage as RunStorage } from './runsheet-store.ts';
 import type { RadioFacts } from './radio-page.ts';
 
 type Store = { fs: { readFile(p: string): Promise<Uint8Array>; atomicWriteFile(p: string, b: Uint8Array): Promise<void>; rm(p: string): Promise<void>; rename?(from: string, to: string): Promise<void> } };
@@ -68,7 +71,8 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 /** A mutation in flight (or called for): `due` is a pulse that said the work is due and the mutation not started yet, `running` the mutation's body. Each goes stale (WORK_STALE_MS) so a continuation that never ends cannot stop the radio. */
 type Flag = { phase: 'due' | 'running'; at: number; key?: string };
-export type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
+type Archive = { stories: Story[]; byRoute: Map<string, Story>; newsCursor: string; newsExhausted: boolean; newsInitialized: boolean; magCursor: string; magExhausted: boolean };
+export type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; archive: Archive; taste: TasteState; tasteLoaded: boolean; tasteDirty: boolean; surveyPicks: SurveyPick[]; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
@@ -87,6 +91,7 @@ export async function wipeRadio(storage: Store | undefined): Promise<void> {
     if (storage) { try { await storage.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch (e) { if (!/ENOENT|no such file|not found/i.test(String((e as Error)?.message ?? e))) sheetFileStuck = true; } }
     if (storage) { try { await storage.fs.rm(SHEET_BAD_FILE); } catch { /* absent; a set-aside sheet is the old account's too */ } }
     if (storage) { try { await storage.fs.rm(PLACE_FILE); } catch { /* absent; the place names the old account's entry, and without its sheet it is never used */ } }
+    if (storage) { try { await wipeTaste(storage as never); } catch { /* absent or removed by account wipe */ } }
   }
 }
 /** The sheet file could not be removed by the last wipe: the next radio removes it again and starts EMPTY (a sheet that outlived a sign-out is not the next account's). */
@@ -220,20 +225,170 @@ function resolvers(state: Radio): Partial<Resolvers> {
   };
 }
 
+function mergeArchive(archive: Archive, incoming: Story[]): number {
+  let added = 0;
+  for (const s of incoming) {
+    const ck = canonicalRoute(s.route);
+    if (ck === '') continue;
+    const prev = archive.byRoute.get(ck);
+    if (!prev) { archive.stories.push(s); added += 1; }
+    archive.byRoute.set(ck, s);
+  }
+  return added;
+}
+
+function recentSectionsOf(state: Radio): string[] {
+  const out: string[] = [];
+  const entries = state.rt.store.sheet.entries;
+  for (let i = entries.length - 1; i >= 0 && out.length < 2; i--) {
+    const e = entries[i];
+    if (e.kind === 'opening' || e.kind === 'transition' || e.kind === 'answer' || e.kind === 'result') continue;
+    const ref = e.source?.ref ?? '';
+    if (!ref.startsWith('pub:')) continue;
+    const s = state.archive.byRoute.get(canonicalRoute(ref));
+    if (s && s.section !== '') out.unshift(s.section);
+  }
+  return out;
+}
+
+function refreshFrontOrder(state: Radio): void {
+  if (state.archive.stories.length === 0) return;
+  const now = clock.ms;
+  const ranked = rankStoriesForListening(state.archive.stories, now, state.taste, state.surveyPicks, recentSectionsOf(state));
+  state.front.stories = ranked.map((s) => ({ route: s.route, title: s.title }));
+}
+
+function storyMetaOfEntry(state: Radio, entry: Entry): StoryMeta | null {
+  if (entry.kind === 'opening' || entry.kind === 'transition' || entry.kind === 'answer' || entry.kind === 'result') return null;
+  if (entry.kind === 'clip' || entry.source?.clip_id) {
+    const id = entry.source?.clip_id?.trim() || (entry.source?.ref.startsWith('clip:') ? entry.source.ref.slice(5).split('#')[0].trim() : '');
+    if (id === '') return null;
+    const pubCite = (entry.cites ?? []).find((c) => c.ref.startsWith('pub:'));
+    const story = pubCite ? state.archive.byRoute.get(canonicalRoute(pubCite.ref)) : undefined;
+    return {
+      key: 'clip:' + id,
+      ...(story?.section ? { section: story.section } : {}),
+      ...(story?.sections.length ? { sections: story.sections } : {}),
+      ...(story?.entities.length ? { entities: story.entities } : {}),
+      kind: 'clip',
+      ...(entry.source?.label ? { show: entry.source.label } : {}),
+    };
+  }
+  const ref = entry.source?.ref ?? '';
+  if (ref.startsWith('pub:')) {
+    const ck = canonicalRoute(ref);
+    const story = state.archive.byRoute.get(ck);
+    if (story) return storyMetaOf(story);
+    return ck === '' ? null : { key: ck, kind: 'news' };
+  }
+  const pubCite = (entry.cites ?? []).find((c) => c.ref.startsWith('pub:'));
+  if (pubCite) {
+    const ck = canonicalRoute(pubCite.ref);
+    const story = state.archive.byRoute.get(ck);
+    if (story) return storyMetaOf(story);
+    return ck === '' ? null : { key: ck, kind: 'news' };
+  }
+  if (entry.kind === 'episode' || entry.kind === 'video' || entry.kind === 'take') {
+    const key = ref.trim();
+    if (key === '') return null;
+    return { key, kind: entry.kind, ...(entry.source?.label ? { show: entry.source.label } : {}) };
+  }
+  return null;
+}
+
+function recordRadioSignal(state: Radio, kind: SignalKind, entry: Entry | undefined, report?: AirReport): void {
+  if (!entry) return;
+  const meta = storyMetaOfEntry(state, entry);
+  if (!meta) return;
+  state.taste = recordSignal(state.taste, {
+    kind,
+    meta,
+    now: clock.ms,
+    seconds: report?.seconds,
+    block: report?.block,
+    estSeconds: entry.est_seconds,
+    survey: state.surveyPicks,
+  });
+  state.tasteDirty = true;
+  refreshFrontOrder(state);
+}
+
+async function ensureTasteLoaded(r: Radio, storage: Store | undefined): Promise<void> {
+  if (r.tasteLoaded) return;
+  const gen = accountGeneration();
+  const [loaded, survey] = await Promise.all([readTaste(storage as never), readSurvey(storage as never)]);
+  if (radio !== r || gen !== accountGeneration()) return;
+  // Preserve any signals recorded in-memory before the read finished (merge seen + prefer loaded stats when memory has none).
+  const hadMem = r.tasteDirty;
+  if (!hadMem) {
+    r.taste = loaded;
+  } else {
+    const mergedSeen = [...r.taste.seen, ...loaded.seen];
+    r.taste = parseTaste(JSON.stringify({
+      v: 1,
+      seen: mergedSeen,
+      sections: { ...loaded.sections, ...r.taste.sections },
+      entities: { ...loaded.entities, ...r.taste.entities },
+      kinds: { ...loaded.kinds, ...r.taste.kinds },
+      shows: { ...loaded.shows, ...r.taste.shows },
+      calibration: r.taste.calibration.total >= loaded.calibration.total ? r.taste.calibration : loaded.calibration,
+    }));
+  }
+  r.surveyPicks = survey.picks;
+  r.tasteLoaded = true;
+  refreshFrontOrder(r);
+}
+
+async function flushTaste(r: Radio): Promise<void> {
+  if (!r.tasteDirty || !r.storage) return;
+  r.tasteDirty = false;
+  const ok = await writeTaste(r.gen, r.storage as never, r.taste);
+  if (!ok && radio === r) r.tasteDirty = true;
+}
+
+const MAX_ARCHIVE_STORIES = 2500;
+function pruneArchive(archive: Archive, skip: ReadonlySet<string>): void {
+  if (archive.stories.length <= MAX_ARCHIVE_STORIES) return;
+  const unseen: Story[] = [];
+  const seen: Story[] = [];
+  for (const s of archive.stories) {
+    const ck = canonicalRoute(s.route);
+    if (ck === '') continue;
+    if (skip.has(ck)) seen.push(s);
+    else unseen.push(s);
+  }
+  const keepSeen = Math.max(0, MAX_ARCHIVE_STORIES - unseen.length);
+  const kept = [...unseen, ...(keepSeen > 0 ? seen.slice(-keepSeen) : [])];
+  archive.stories = kept;
+  archive.byRoute = new Map(kept.map((s) => [canonicalRoute(s.route), s]));
+}
+
 async function makeRadio(storage: Store | undefined, native: NativeReader | undefined): Promise<Radio> {
-  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], images: new Map(), stories: [] }, tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
+  const archive: Archive = { stories: [], byRoute: new Map(), newsCursor: '', newsExhausted: false, newsInitialized: false, magCursor: '', magExhausted: false };
+  const state: Radio = { frontFresh: false, frontTriedAt: -1, lastRadioTick: 0, restoreFails: 0, restoreTold: false, pulses: 0, beatHalfSec: -1, gen: accountGeneration(), setKey: '', rt: undefined as never, writer: undefined as never, storage, web: { url: '' }, inbox: [], takeList: [], front: { at: 0, published: {}, versions: {}, lines: [], images: new Map(), stories: [] }, archive, taste: freshTaste(), tasteLoaded: !storage, tasteDirty: false, surveyPicks: [], tick: 0, beat: 0, started: false, ready: false, readySince: 0, fetchFront: undefined as never, native, launchBootNoted: false, launchContentNoted: false, launchRestoredNoted: false };
   const rt = new RadioRuntime({
     deck: deckPort(), storage: runStorage(storage), poster: routePoster(signedInRequester(authedJSON)), generation: accountGeneration, resolvers: resolvers(state), hasWords: (route) => wordCache.has(route), prefetchWords: async (route) => { await storyText(route, storage); }, place: placeStorage(storage),
     native: { facts: () => readFacts(state) },
-    fill: (removed) => frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed),
+    fill: (removed) => frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed, seenRouteSet(state.taste)),
+    onListenerSignal: (ev) => { recordRadioSignal(state, ev.kind, ev.entry, ev.report); },
     onChange: () => { state.tick += 1; },
   });
   state.rt = rt;
   if (!storage) rt.markRestored();                                // no storage (a host without app storage, a test): there is no file to read
   const front = async (timeoutMs?: number): Promise<unknown> => {
     let body: unknown, stories: Story[];
-    try { body = (await fetchFrontReply(FRONT_LIMIT, timeoutMs ? { timeoutMs } : undefined)).body; await yieldTurn('front list received'); stories = parseList(body); state.frontFresh = true; }
-    catch (e) {
+    try {
+      const page = await fetchFrontPage({ limit: LIST_LIMIT, timeoutMs });
+      body = page.body;
+      await yieldTurn('front list received');
+      stories = page.stories;
+      state.archive.newsCursor = state.archive.newsInitialized ? state.archive.newsCursor : page.nextCursor;
+      if (!state.archive.newsInitialized) {
+        state.archive.newsExhausted = page.nextCursor === '';
+        state.archive.newsInitialized = true;
+      }
+      state.frontFresh = true;
+    } catch (e) {
       // Offline: the radio opens from the paper's last good front list (paper.ts keeps it for an offline start) and the desk is not asked; the error stands for the caller.
       stories = (await listing('', storage as never)).stories;
       if (stories.length === 0) throw e;
@@ -242,6 +397,44 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
     useStories(state, stories);
     if (body === undefined) throw new Error('offline: the last front page');
     return body;
+  };
+  const moreFront = async (minUnseen: number): Promise<Story[]> => {
+    const skipNow = (): Set<string> => {
+      const skip = toldCanonicalRoutes(rt.store.sheet.entries);
+      for (const k of seenRouteSet(state.taste)) skip.add(canonicalRoute(k));
+      return skip;
+    };
+    const countUnseen = (): number => {
+      const skip = skipNow();
+      let n = 0;
+      for (const s of state.archive.stories) {
+        if (s.title.trim() === '' || s.dek.trim() === '') continue;
+        if (!skip.has(canonicalRoute(s.route))) n += 1;
+      }
+      return n;
+    };
+    for (let fetches = 0; fetches < 3 && countUnseen() < minUnseen; fetches++) {
+      if (!state.archive.newsExhausted && state.archive.newsCursor !== '') {
+        const prev = state.archive.newsCursor;
+        try {
+          const page = await fetchFrontPage({ limit: LIST_LIMIT, cursor: prev });
+          mergeArchive(state.archive, page.stories);
+          state.archive.newsCursor = page.nextCursor;
+          if (page.stories.length === 0 || page.nextCursor === '' || page.nextCursor === prev) state.archive.newsExhausted = true;
+        } catch { break; }
+      } else if (!state.archive.magExhausted) {
+        const prev = state.archive.magCursor;
+        try {
+          const page = await fetchFrontPage({ limit: LIST_LIMIT, section: MAGAZINE, cursor: prev || undefined });
+          mergeArchive(state.archive, page.stories);
+          state.archive.magCursor = page.nextCursor;
+          if (page.stories.length === 0 || page.nextCursor === '' || page.nextCursor === prev) state.archive.magExhausted = true;
+        } catch { break; }
+      } else break;
+    }
+    pruneArchive(state.archive, skipNow());
+    useStories(state, state.archive.stories, false);
+    return state.archive.stories;
   };
   state.fetchFront = front;
   state.writer = new Writer({
@@ -261,11 +454,18 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
     },
     edition: async () => '',
     mode: () => deskMode(),                                          // no account: the paper plays in its own order and nothing goes to a model (consent.ts)
+    seenRoutes: () => seenRouteSet(state.taste),
+    rankListening: (stories, now) => rankStoriesForListening(stories, now, state.taste, state.surveyPicks, recentSectionsOf(state)),
+    moreFront,
     // The offline story fill: the stories the phone holds whole (content-run.ts), as the Swift LocalStories gave them; the entry builder is runsheet-entries.ts.
     offlineFill: async () => {
       const entries = rt.store.sheet.entries;
       const told = entries.filter((e) => e.state !== 'ahead').map((e) => e.title), held = new Set(entries.map((e) => e.id));
-      return (await offlineStories(storage as never, { told, held })).map((l) => heldStory(l.id, l.title, l.text, l.address));
+      const skip = toldCanonicalRoutes(entries);
+      for (const k of seenRouteSet(state.taste)) skip.add(canonicalRoute(k));
+      return (await offlineStories(storage as never, { told, held }))
+        .filter((l) => { const ck = canonicalRoute(l.address); return ck === '' || !skip.has(ck); })
+        .map((l) => heldStory(l.id, l.title, l.text, l.address));
     },
     post: async (body) => {
       try { return await authedText(PROGRAMME_PATH, { method: 'POST', body }); }
@@ -277,16 +477,20 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
   return state;
 }
 
-/** The radio's copy of a front list: the opening's headlines, the fill (what plays when nothing is ahead: the paper's weight first, the list's order between equals), and the voice's candidates. */
-function useStories(state: Radio, stories: Story[]): void {
+/** The radio's copy of a front list: the opening's headlines, the fill (what plays when nothing is ahead: taste-ranked for listening, cold-start identical to the paper's weight), and the voice's candidates. */
+function useStories(state: Radio, stories: Story[], updateLines = true): void {
   const now = clock.ms;
-  const byWeight = rankStoriesForRadio(stories, now).map((s) => ({ route: s.route, title: s.title }));
-  state.front = { at: now / 1000, published: {}, versions: {}, lines: stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek })), images: new Map(), stories: byWeight };
+  mergeArchive(state.archive, stories);
+  if (updateLines) {
+    state.front.at = now / 1000;
+    state.front.lines = stories.slice(0, 10).map((s) => ({ title: s.title, dek: s.dek }));
+  }
   for (const story of stories) {
     if (story.updated !== null) state.front.published[story.route] = story.updated / 1000;
     state.front.versions[story.route] = story.versions;
     if (story.image) state.front.images.set(story.route, story.image);
   }
+  refreshFrontOrder(state);
 }
 
 /** The front list the phone already holds (the paper's last good one, paper.ts), with no request: what the radio starts from. A fresh one comes in the background (`radioWrite`). */
@@ -340,11 +544,12 @@ async function peekBootSheet(r: Radio, storage: Store | undefined): Promise<Shee
  *  false, and the pulse keeps saying `hold` until a hold restores it. Never a kept promise: another answer's refusal must not become this one's empty sheet. */
 async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean> {
   if (r.rt.restored) return true;
-  if (sheetFileStuck) { r.bootPreview = undefined; try { await storage?.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch { /* still there: not read either */ } r.rt.markRestored(); return true; }
+  if (sheetFileStuck) { r.bootPreview = undefined; try { await storage?.fs.rm(SHEET_FILE); sheetFileStuck = false; } catch { /* still there: not read either */ } r.rt.markRestored(); await ensureTasteLoaded(r, storage); return true; }
   const preloaded = r.bootPreview && r.bootPreview.gen === accountGeneration() ? r.bootPreview.raw : undefined;
   try {
     await r.rt.restore(preloaded);
     r.bootPreview = undefined;
+    await ensureTasteLoaded(r, storage);
     if (!r.launchRestoredNoted) { r.launchRestoredNoted = true; recordPlayback('recover', { reason: 'launch_restored', at: clock.ms }); }
     return true;
   }
@@ -366,6 +571,7 @@ async function restoreOf(r: Radio, storage: Store | undefined): Promise<boolean>
       catch (m) { if (refusedHere(m)) return false; /* the next hold gives up again, as itself */ }
     }
     r.rt.markRestored();
+    await ensureTasteLoaded(r, storage);
     console.log(`radio: restore: the run sheet could not be read (${why}; ${r.restoreFails} failed read${r.restoreFails === 1 ? '' : 's'}): ${kept}, and the radio starts with an empty sheet`);
     return true;
   }
@@ -578,6 +784,7 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   lap('hold: peeked');
   if (gone()) return EMPTY_PULSE;
   await r.rt.savePlace();                                          // the listener's place, when it moved (listen-place.ts): what a relaunch takes up
+  await flushTaste(r);
 
   r.lastHoldDone = { sig: `${r.tick}|${r.lastRadioTick}`, dsSeq: r.rt.deckSeq(), at: flagNow(r) };
   console.log(`radio: hold: ${r.rt.store.ahead().length} ahead on the sheet, the deck holds ${r.rt.deckLine().held}, playing ${r.rt.deckLine().item || 'nothing'}`);
@@ -595,6 +802,7 @@ async function writeInner(r: Radio, storage: Store | undefined): Promise<Pulse> 
   resetLapClock();
   lap('radioWrite: start');
   if (!(await restoreOf(r, storage))) throw new Error('The radio is still reading its list. Try again in a moment.');
+  await ensureTasteLoaded(r, storage);
   await turnEnd();
   if (radio !== r) return EMPTY_PULSE;
   lap('radioWrite: radio ready');
@@ -610,6 +818,7 @@ async function writeInner(r: Radio, storage: Store | undefined): Promise<Pulse> 
   if (asked) waits.push(r.writer.settleWithin(2 * ASK_DEADLINE_MS, mine));
   if (r.rt.store.flushTask) waits.push(r.rt.store.flushTask);
   await Promise.all(waits.map((t) => t.catch(() => undefined)));
+  await flushTaste(r);
   return { tick: r.tick, write: false, hold: false, live: false, beat: 0, slow: false, refused: rejectedDigest() !== '', refusalSeq: refusalSequence() };
 }
 
@@ -643,8 +852,13 @@ export async function queueAdd(storage: Store | undefined, native: NativeReader 
   unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = requestEntry(kind, ref, title);
-  if (e) { if (mode === 'now') r.rt.play(e); else if (mode === 'next') r.rt.playNext(e); else r.rt.queue(e); }
+  if (e) {
+    if (mode === 'now') { r.rt.play(e); recordRadioSignal(r, 'played', e); }
+    else if (mode === 'next') { r.rt.playNext(e); recordRadioSignal(r, 'queued', e); }
+    else { r.rt.queue(e); recordRadioSignal(r, 'queued', e); }
+  }
   await r.rt.pump({ freshFacts: true });
+  await flushTaste(r);
   return queueView(storage, native);
 }
 
@@ -659,7 +873,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
     case 'fwd15': await rt.seekBy(15); break;
     case 'seek': { const f = Number(arg), d = rt.view().duration; if (Number.isFinite(f) && d > 0) await rt.seekTo(Math.min(Math.max(f, 0), 1) * d); break; }
     case 'remove': { const i = Number(arg); if (Number.isInteger(i)) rt.remove(i); break; }
-    case 'playAt': { const i = Number(arg); if (Number.isInteger(i)) rt.playUpcoming(i); break; }
+    case 'playAt': { const i = Number(arg); if (Number.isInteger(i)) { const target = rt.store.ahead(i + 1)[i]; rt.playUpcoming(i); if (target) recordRadioSignal(r, 'played', target); } break; }
     case 'skip': rt.skip(); break;
     case 'clear': rt.clear(); break;
     case 'keep': await rt.keepEnd(); break;
@@ -669,6 +883,7 @@ export async function queueAct(storage: Store | undefined, native: NativeReader 
     default: break;
   }
   await rt.pump({ freshFacts: true });
+  await flushTaste(r);
   return queueView(storage, native);
 }
 
@@ -727,13 +942,15 @@ export async function radioPlayAudio(storage: Store | undefined, native: NativeR
   if (op === 'keep') {                                  // "Keep listening" to a clip: the clip no longer ends, the episode goes on from where it is (the deck's act, the player's own rule)
     const k = await workRadio(storage, native); k.writer.listenerActed();
     await k.rt.keepEnd(id);
+    await flushTaste(k);
     return { status: 'ok', message: '' };
   }
   if (url === '') return { status: 'error', message: 'This episode has no audio to play.' };
   const r = await workRadio(storage, native); r.writer.listenerActed();
   const e = audioEntry({ url, title: title === '' ? 'Episode' : title, show, ...(start > 0 ? { start } : {}), ...(id !== '' ? { episode_id: id } : {}) });
-  if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
+  if (op === 'queue') { r.rt.queue(e); recordRadioSignal(r, 'queued', e); } else { r.rt.play(e); recordRadioSignal(r, 'played', e); }
   await r.rt.pump({ freshFacts: true });
+  await flushTaste(r);
   return { status: 'ok', message: '' };
 }
 
@@ -788,8 +1005,9 @@ export async function radioQueueVideos(storage: Store | undefined, native: Nativ
 export async function radioPlayEntry(storage: Store | undefined, native: NativeReader | undefined, op: string, e: Entry): Promise<void> {
   unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
-  if (op === 'queue') r.rt.queue(e); else r.rt.play(e);
+  if (op === 'queue') { r.rt.queue(e); recordRadioSignal(r, 'queued', e); } else { r.rt.play(e); recordRadioSignal(r, 'played', e); }
   await r.rt.pump({ freshFacts: true });
+  await flushTaste(r);
 }
 
 /** Read an imported document aloud (or queue it): the words are the document's own, one line per block from block `at`; the entry is the sheet's book entry. */
@@ -810,9 +1028,10 @@ export async function radioStart(storage: Store | undefined, native: NativeReade
 export async function radioPlayStory(storage: Store | undefined, native: NativeReader | undefined, route: string, title: string): Promise<Ack> {
   unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
-  if (route !== '') r.rt.play(paperStory(route, title));
+  if (route !== '') { const e = paperStory(route, title); r.rt.play(e); recordRadioSignal(r, 'played', e); }
   await turnEnd();
   await r.rt.pump({ freshFacts: true });
+  await flushTaste(r);
   const air = r.rt.store.onAir();
   console.log(`radio: play story ${route === '' ? '(no route)' : route.slice(0, 60)}: on air ${air ? air.id + ' ' + air.state : 'nothing'}, ahead ${r.rt.store.ahead().length}, director playing ${r.rt.director.playingId ?? 'none'}, message "${r.rt.director.message}"`);
   return ACK;
@@ -828,7 +1047,7 @@ export async function radioMove(storage: Store | undefined, native: NativeReader
   unlockWebAudio();
   const r = await workRadio(storage, native); r.writer.listenerActed();
   if (move === 'previous') await r.rt.previous(); else r.rt.skip();
-  await r.rt.pump({ freshFacts: true }); return ACK;
+  await r.rt.pump({ freshFacts: true }); await flushTaste(r); return ACK;
 }
 
 /** The gestures on the Autoradio page: reorder (one `move`), remove (a swipe), play (a tap on a row), replay (a tap on Heard). */
@@ -839,11 +1058,20 @@ export async function radioPageAct(storage: Store | undefined, native: NativeRea
   if (g) {
     const a = perform(r.rt.store.sheet, g, r.rt.store.mintOpId());
     if (a.kind === 'op') r.rt.store.apply(a.op);
-    else if (a.kind === 'remove') r.rt.store.remove(a.id);
-    else if (a.kind === 'playUpcoming') r.rt.playUpcoming(a.index);
-    else if (a.kind === 'placeNow') r.rt.play(a.entry);
+    else if (a.kind === 'remove') {
+      const target = r.rt.store.entry(a.id);
+      const res = r.rt.store.remove(a.id);
+      if (res.applied && target) recordRadioSignal(r, 'removed', target);
+    } else if (a.kind === 'playUpcoming') {
+      const target = r.rt.store.ahead(a.index + 1)[a.index];
+      r.rt.playUpcoming(a.index);
+      if (target) recordRadioSignal(r, 'played', target);
+    } else if (a.kind === 'placeNow') {
+      r.rt.play(a.entry);
+      recordRadioSignal(r, 'replayed', a.entry);
+    }
   }
-  await r.rt.pump({ freshFacts: true }); return ACK;
+  await r.rt.pump({ freshFacts: true }); await flushTaste(r); return ACK;
 }
 
 /** A reported take, or every take of a blocked publisher (Apple Guideline 1.2), leaves the radio at once: the held list the page and the desk read, the entries waiting in Up next, and, if one is on air, the radio goes
@@ -859,6 +1087,7 @@ export async function hideTakes(storage: Store | undefined, native: NativeReader
   const air = r.rt.store.onAir();
   if (air && theirs(air)) r.rt.skip();
   await r.rt.pump({ freshFacts: true });
+  await flushTaste(r);
 }
 
 /** What the bar shows of what plays, for both phones: a pure function of the deck's state and the on-air entry (radio-follow.ts `runOf`), both arguments (the contract's `ds` and `rair`). It reads no runtime state. */
