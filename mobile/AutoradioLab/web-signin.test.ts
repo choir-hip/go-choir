@@ -16,7 +16,7 @@
 //  W14 the account card offers no sign-in when signed out in a browser, or offers one on another origin; a phone's words ("this phone") in a browser.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { resetAttempt, signInCancel, signInCancelDeletion, signInRun, signInView, reviewerRun, type SignInEnv } from './app-signin.ts';
-import { authedJSON, bindNative, bindStore, keyState, probeWebSession, resetSeam, ORIGIN } from './api.ts';
+import { authedJSON, bindNative, bindStore, keyState, probeWebSession, resetSeam, webSignInCleaning, webSignInOutstanding, ORIGIN } from './api.ts';
 import { webSignInEnv } from './web-signin.ts';
 import { accountState } from './account-state.ts';
 import { accountSettled, resetSettled, settleAccount, STAMP_FILE } from './account.ts';
@@ -191,9 +191,16 @@ describe('cancel and two attempts', () => {
     expect(logouts).toBe(1); expect(jar?.id).toBe('user-a');
     expect(signInView().phase).toBe('done');
   });
-  test('W6 already signed in (another tab, an older session): no finish is sent and nothing is ended', async () => {
+  test('W6 already signed in as the same address: no finish is sent and nothing is ended', async () => {
+    jar = { id: 'user-a', email: 'a@b.example' };
+    expect((await login('a@b.example')).phase).toBe('done');
+    expect(sent('/auth/login/finish')).toEqual([]);
+    expect(logouts).toBe(0); expect(jar?.id).toBe('user-a');
+  });
+  test('W6 already signed in as another address: no finish is sent, old session kept, refused', async () => {
     jar = { id: 'user-old', email: 'old@b.example' };
-    expect((await login()).phase).toBe('done');
+    expect((await login('b@b.example')).phase).toBe('failed');
+    expect(signInView().message).toContain('another account');
     expect(sent('/auth/login/finish')).toEqual([]);
     expect(logouts).toBe(0); expect(jar?.id).toBe('user-old');
   });
@@ -235,6 +242,41 @@ describe('cancel and two attempts', () => {
     signInCancel(env());
     expect(await keyState()).toMatchObject({ state: 'absent' });
     expect(jar).toBeNull(); expect(logouts).toBe(1);
+  });
+  test('W8b late cookie after cancel and dropped continuation is cleaned up by subsequent probeWebSession retry', async () => {
+    finish = () => new Promise<Response>(() => {});
+    void login('a@b.example');
+    while (!sent('/auth/login/finish').length) await tick();
+    signInCancel(env());
+    expect(webSignInCleaning()).toBe(true);
+    // Cancel tick ran before cookie landed.
+    expect((await probeWebSession()).authenticated).toBe(false);
+    expect(logouts).toBe(0);
+    expect(webSignInCleaning()).toBe(true);
+    // Cookie lands later while the superseded continuation never resumes.
+    jar = { id: 'user-a', email: 'a@b.example' };
+    expect((await probeWebSession()).authenticated).toBe(false);
+    expect(jar).toBeNull();
+    expect(logouts).toBe(1);
+    expect(webSignInCleaning()).toBe(false);
+    const acct = await Bun.file(new URL('./account.contract', import.meta.url)).text();
+    const types = await Bun.file(new URL('./account-types.contract', import.meta.url)).text();
+    expect(types).toContain('cleaning: bool');
+    expect(acct).toContain('task webSignInClean when siv.cleaning');
+    expect(acct).toContain('lockTick = lockTick + 1');
+  });
+  test('W4b thrown cancelled finish clears webSignInOutstanding so the next sign-in proceeds immediately', async () => {
+    const answer = deferred<void>();
+    finish = async () => { await answer.promise; throw new Error('network reset'); };
+    const run = login('a@b.example');
+    while (!sent('/auth/login/finish').length) await tick();
+    signInCancel(env());
+    answer.resolve();
+    expect((await run).phase).toBe('cancelled');
+    expect(webSignInOutstanding()).toBe(false);
+    finish = () => set('user-a', 'a@b.example');
+    expect((await login('a@b.example')).phase).toBe('done');
+    expect(jar?.id).toBe('user-a');
   });
 });
 
@@ -302,6 +344,46 @@ describe('refusals', () => {
     finish = () => json(503, {});
     expect((await signInCancelDeletion(env())).phase).toBe('failed');
     expect(signInView().offer).toBe(true);
+  });
+  test('W11b pre-send refusals in signInCancelDeletion keep the offer unspent and never report done when already signed in', async () => {
+    // 1. web.outstanding() blocks sending
+    finish = () => json(403, { error: 'account_deletion_pending', cancel_token: 'tok-out', purge_after: '' });
+    await login();
+    calls = [];
+    const outEnv: SignInEnv = { ...env(), web: { ...env().web!, outstanding: () => true } };
+    expect((await signInCancelDeletion(outEnv)).phase).toBe('failed');
+    expect(signInView().offer).toBe(true);
+    expect(sent('/auth/account/delete/cancel')).toEqual([]);
+
+    // 2. already signed in fails and keeps the offer
+    resetAttempt();
+    finish = () => json(403, { error: 'account_deletion_pending', cancel_token: 'tok-in', purge_after: '' });
+    await login();
+    calls = [];
+    jar = { id: 'user-a', email: 'a@b.example' };
+    expect((await signInCancelDeletion(env())).phase).toBe('failed');
+    expect(signInView().offer).toBe(true);
+    expect(sent('/auth/account/delete/cancel')).toEqual([]);
+
+    // 3. !web.eligible fails and keeps the offer
+    resetAttempt(); jar = null;
+    finish = () => json(403, { error: 'account_deletion_pending', cancel_token: 'tok-orig', purge_after: '' });
+    await login();
+    calls = [];
+    const origEnv: SignInEnv = { ...env(), web: { ...env().web!, eligible: false } };
+    expect((await signInCancelDeletion(origEnv)).phase).toBe('failed');
+    expect(signInView().offer).toBe(true);
+    expect(sent('/auth/account/delete/cancel')).toEqual([]);
+
+    // 4. UNCHECKED (/auth/session down) fails and keeps the offer
+    resetAttempt(); jar = null;
+    finish = () => json(403, { error: 'account_deletion_pending', cancel_token: 'tok-chk', purge_after: '' });
+    await login();
+    calls = [];
+    sessionDown = true;
+    expect((await signInCancelDeletion(env())).phase).toBe('failed');
+    expect(signInView().offer).toBe(true);
+    expect(sent('/auth/account/delete/cancel')).toEqual([]);
   });
 });
 

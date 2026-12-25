@@ -36,8 +36,10 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const EXACT2 = process.env.EXACT2 || '/Users/wiz/Dev/go-choir/.lane/trees/qa-mac/mobile/.exact-src';
-const DEFAULT_PW = '/private/tmp/claude-501/-Users-wiz-Dev-go-choir/69bd77bc-8069-41ca-b5fb-9a259c0ca835/scratchpad/probe/node_modules/playwright/index.mjs';
+const EXACT2 = process.env.EXACT2 || path.join(REPO_ROOT, 'mobile/.exact-src');
+if (!fs.existsSync(EXACT2)) {
+  throw new Error(`EXACT2 not found at ${EXACT2}; set EXACT2=/path/to/mobile/.exact-src`);
+}
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
@@ -47,11 +49,33 @@ const outIdx = args.indexOf('--out');
 const outDir = outIdx >= 0 && args[outIdx + 1] ? path.resolve(args[outIdx + 1]) : null;
 if (outDir) fs.mkdirSync(outDir, { recursive: true });
 
+function normalizePw(mod) {
+  return mod?.chromium ? mod : mod?.default?.chromium ? mod.default : mod;
+}
+
 async function loadPlaywright() {
-  const candidate = process.env.PLAYWRIGHT_PATH || DEFAULT_PW;
-  if (fs.existsSync(candidate)) return import(candidate);
-  const req = createRequire(import.meta.url);
-  return import(req.resolve('playwright'));
+  if (process.env.PLAYWRIGHT_PATH) return normalizePw(await import(process.env.PLAYWRIGHT_PATH));
+  const pkgCandidates = [path.join(REPO_ROOT, 'frontend/package.json')];
+  try {
+    const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+    const absCommon = path.resolve(REPO_ROOT, commonDir);
+    if (path.basename(absCommon) === '.git') {
+      pkgCandidates.push(path.join(path.dirname(absCommon), 'frontend/package.json'));
+    }
+  } catch { /* ignore */ }
+  for (const pkg of pkgCandidates) {
+    if (!fs.existsSync(pkg)) continue;
+    try {
+      const req = createRequire(pkg);
+      return normalizePw(await import(req.resolve('@playwright/test')));
+    } catch { /* try next */ }
+  }
+  try {
+    const req = createRequire(import.meta.url);
+    return normalizePw(await import(req.resolve('playwright')));
+  } catch {
+    throw new Error('Playwright not found: install frontend dependencies or set PLAYWRIGHT_PATH=/path/to/playwright/index.mjs');
+  }
 }
 
 function freePort() {
@@ -112,6 +136,17 @@ async function checkNoBearerLeak(page, label) {
         if (String(k).includes('choir_sk_') || v.includes('choir_sk_')) hits.push(`localStorage:${k}`);
       }
     } catch (e) { hits.push(`localStorage_err:${e}`); }
+    try {
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const k = sessionStorage.key(i);
+        const v = sessionStorage.getItem(k) || '';
+        if (String(k).includes('choir_sk_') || v.includes('choir_sk_')) hits.push(`sessionStorage:${k}`);
+      }
+    } catch (e) { hits.push(`sessionStorage_err:${e}`); }
+    try {
+      if ((document.cookie || '').includes('choir_sk_')) hits.push('document.cookie:choir_sk_');
+      if (/(?:^|;\s*)(choir_access|choir_refresh)=/.test(document.cookie || '')) hits.push('document.cookie:session_not_httponly');
+    } catch (e) { hits.push(`cookie_err:${e}`); }
     try {
       if (indexedDB.databases) {
         const dbs = await indexedDB.databases();
@@ -372,8 +407,23 @@ async function main() {
           chromiumErrors.push(`console.error: ${t}`);
         }
       });
+      const authRequests = [];
       page.on('requestfailed', (req) => browserLogs.push(`reqfail: ${req.method()} ${req.url()} ${req.failure()?.errorText}`));
-      page.on('response', (res) => { if (res.url().includes('/auth/')) browserLogs.push(`auth: ${res.status()} ${res.request().method()} ${res.url()}`); });
+      page.on('response', (res) => {
+        if (res.url().includes('/auth/')) {
+          authRequests.push(res.url());
+          browserLogs.push(`auth: ${res.status()} ${res.request().method()} ${res.url()}`);
+        }
+      });
+      const checkHttpOnlySessionCookies = async (label) => {
+        const { cookies } = await cdp.send('Network.getAllCookies');
+        for (const name of ['choir_access', 'choir_refresh']) {
+          const c = cookies.find((x) => x.name === name);
+          assert(c, `${label}: missing ${name} cookie`);
+          assert(c.httpOnly === true, `${label}: ${name} cookie must be HttpOnly`);
+          assert(c.secure === true, `${label}: ${name} cookie must be Secure`);
+        }
+      };
       const cdp = await context.newCDPSession(page);
       await cdp.send('WebAuthn.enable');
       const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
@@ -412,7 +462,8 @@ async function main() {
       const credsAfterCreate = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
       assert(credsAfterCreate.credentials.length === 1, `expected 1 credential, got ${credsAfterCreate.credentials.length}`);
       await checkNoBearerLeak(page, 'after-create');
-      console.log('PASS chromium: create account (code + passkey ceremony, 1 credential, zero choir_sk_)');
+      await checkHttpOnlySessionCookies('after-create');
+      console.log('PASS chromium: create account (code + passkey ceremony, 1 credential, HttpOnly+Secure cookies, zero choir_sk_)');
 
       // Step 3: Reload and verify still signed in via HttpOnly cookie.
       await page.reload({ waitUntil: 'domcontentloaded' });
@@ -462,7 +513,10 @@ async function main() {
       const finalSess = await pageSession(page);
       assert(finalSess.body?.authenticated === true, `expected signed in after re-login reload, got ${JSON.stringify(finalSess)}`);
       await checkNoBearerLeak(page, 'after-relogin');
-      console.log('PASS chromium: sign in again + reload + zero choir_sk_');
+      await checkHttpOnlySessionCookies('after-relogin');
+      const forbiddenAuth = authRequests.filter((u) => u.includes('/auth/app/') || u.includes('/auth/api-keys'));
+      assert(forbiddenAuth.length === 0, `browser called forbidden auth route(s): ${forbiddenAuth.join(', ')}`);
+      console.log('PASS chromium: sign in again + reload + HttpOnly+Secure cookies + zero /auth/app/ + zero choir_sk_');
 
       assert(chromiumErrors.length === 0, `chromium errors: ${chromiumErrors.join(' | ')}`);
       await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
@@ -487,7 +541,7 @@ async function main() {
       await testId(wkPage, 'signup-email').fill(email);
       if (outDir) await wkPage.screenshot({ path: path.join(outDir, 'webkit-signin-screen.png') });
       assert(wkErrors.length === 0, `webkit errors: ${wkErrors.join(' | ')}`);
-      console.log('PASS webkit: sign-in screen up to passkey call (email field, recovery link, no reviewer password box); Safari passkey ceremony NOT proved');
+      console.log('PASS webkit: sign-in form renders cleanly (email field, recovery link, no reviewer password box); Safari passkey ceremony NOT proved');
     } finally {
       await wk.close();
     }
