@@ -49,10 +49,10 @@ export function storyPictures(list: unknown): StoryPicture[] {
   return out;
 }
 
-/** The artwork address as https, or "" when it is empty, not a web address, or carries a space. */
+/** The artwork address as https, or "" when it is empty, not a web address, or carries a space or a control character. */
 export function artworkAddress(s: string | undefined | null): string {
   const t = (s ?? '').trim();
-  if (t === '' || /\s/.test(t) || t.length > 2048) return '';
+  if (t === '' || /[\s\u0000-\u001f\u007f]/.test(t) || t.length > 2048) return '';
   const w = webURL(t);
   return w === '' ? '' : https(w);
 }

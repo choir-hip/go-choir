@@ -5,6 +5,7 @@
 // (referencesToggleTarget, and relatedLinkTarget for a story row). Failure list: tests/autopaper-unified-references.spec.js.
 
 import { escapeHTML, parsePublicationRoute, storyPath } from '../../lib/app-sdk';
+import { publishedImageCredit, safeImageURL } from './texture-published-image';
 import { relatedAgeLabel, visibleRelatedLinks, type RelatedStories } from './texture-related-stories';
 
 /** The rows shown before "Show all". */
@@ -29,6 +30,10 @@ export type Reference = {
   reason: string;
   /** The age of a related story, '' when unknown. */
   meta: string;
+  /** The story's picture, its alt and its credit line; all '' when there is no safe picture. */
+  imageUrl: string;
+  imageAlt: string;
+  imageCredit: string;
 };
 
 type PublishedSourceLike = { number?: number; title?: string; url?: string; host?: string; citations?: { quote?: string }[] };
@@ -113,6 +118,13 @@ export function headlineAndExcerpt(title: unknown, host: string, excerpt: unknow
   return { title: t && t !== 'Source' ? t : host || 'Source', excerpt: '' };
 }
 
+/** The picture fields of a server record: nothing unless the address is safe to load; the headline stands in for a missing alt. */
+function pictureOf(o: any, title: string): { imageUrl: string; imageAlt: string; imageCredit: string } {
+  const imageUrl = safeImageURL(o?.image_url);
+  if (!imageUrl) return { imageUrl: '', imageAlt: '', imageCredit: '' };
+  return { imageUrl, imageAlt: clean(o.image_alt) || title, imageCredit: publishedImageCredit(o.image_provenance) };
+}
+
 function keysOf(r: Reference): string[] {
   const k: string[] = [];
   if (r.route) k.push(`r:${r.route.toLowerCase()}`);
@@ -137,6 +149,13 @@ function put(list: Reference[], index: Map<string, Reference>, x: Reference): vo
   if (!have.excerpt) have.excerpt = x.excerpt;
   if (!have.reason) have.reason = x.reason;
   if (!have.meta) have.meta = x.meta;
+  // the picture travels whole to a row that has none; a row with one only takes what it lacks
+  if (!have.imageUrl) {
+    if (x.imageUrl) { have.imageUrl = x.imageUrl; have.imageAlt = x.imageAlt; have.imageCredit = x.imageCredit; }
+  } else {
+    if (!have.imageAlt) have.imageAlt = x.imageAlt;
+    if (!have.imageCredit) have.imageCredit = x.imageCredit;
+  }
   for (const k of keysOf(have)) if (!index.has(k)) index.set(k, have);
 }
 
@@ -174,6 +193,7 @@ export function unifyReferences(bundle: any, published: { sources?: PublishedSou
       put(out, index, {
         key: clean(raw.id) || `ref-${n}`, kind, targetKind: route ? 'story' : 'external', title: hl.title, excerpt: hl.excerpt, url, host, route,
         publicationId: clean(raw.publication_id), numbers, reason: clean(raw.reason), meta: '',
+        ...pictureOf(String(raw.target_kind).startsWith('podcast_') ? null : raw, hl.title),
       });
     }
   } else {
@@ -184,6 +204,7 @@ export function unifyReferences(bundle: any, published: { sources?: PublishedSou
       put(out, index, {
         key: `src-${s.number}`, kind: 'citation', targetKind: route ? 'story' : 'external', title: hl.title, excerpt: hl.excerpt, url: s.url, host, route,
         publicationId: '', numbers: [s.number], reason: '', meta: '',
+        ...pictureOf(null, ''),
       });
     }
   }
@@ -192,6 +213,7 @@ export function unifyReferences(bundle: any, published: { sources?: PublishedSou
     put(out, index, {
       key: `rel-${parsePublicationRoute(String(link.route.bare)).slug}`, kind: 'related', targetKind: 'story', title: clean(link.title), excerpt: cleanExcerpt(link.dek),
       url: '', host: '', route: bareStoryRoute(link.route.bare), publicationId: clean(link.publication_id), numbers: [], reason: clean(link.reason), meta: relatedAgeLabel(link.updated_at, now),
+      ...pictureOf(link, clean(link.title)),
     });
   }
   const used = new Set<string>();
@@ -258,15 +280,19 @@ export function renderReferencesHTML(refs: Reference[], expanded: boolean, media
   const shown = expanded ? refs : refs.slice(0, REFERENCES_COLLAPSED);
   const items = shown.map((r) => {
     const label = `<span class="reference-label">${escapeHTML(referenceLabel(r))}</span>`;
-    const body = `${label}<span class="reference-title">${escapeHTML(r.title)}</span>${r.excerpt ? `<span class="reference-excerpt">${escapeHTML(r.excerpt)}</span>` : ''}`;
+    const words = `${label}<span class="reference-title">${escapeHTML(r.title)}</span>${r.excerpt ? `<span class="reference-excerpt">${escapeHTML(r.excerpt)}</span>` : ''}`;
+    const body = r.imageUrl
+      ? `<span class="reference-thumb" data-reference-thumb><img src="${escapeHTML(r.imageUrl)}" alt="${escapeHTML(r.imageAlt || r.title)}" loading="lazy" decoding="async"></span><span class="reference-body">${words}</span>`
+      : words;
+    const cls = r.imageUrl ? 'reference-link reference-link--with-thumb' : 'reference-link';
     let inner: string;
     if (r.route) {
       const slug = parsePublicationRoute(r.route).slug;
-      inner = `<a class="reference-link" href="${escapeHTML(storyPath(slug))}" data-related-link data-related-route="${escapeHTML(r.route)}" data-related-title="${escapeHTML(r.title)}" data-related-publication-id="${escapeHTML(r.publicationId)}" data-related-reason="${escapeHTML(r.reason)}">${body}</a>`;
+      inner = `<a class="${cls}" href="${escapeHTML(storyPath(slug))}" data-related-link data-related-route="${escapeHTML(r.route)}" data-related-title="${escapeHTML(r.title)}" data-related-publication-id="${escapeHTML(r.publicationId)}" data-related-reason="${escapeHTML(r.reason)}">${body}</a>`;
     } else if (r.url) {
-      inner = `<a class="reference-link" href="${escapeHTML(r.url)}" rel="noopener noreferrer" target="_blank">${body}</a>`;
+      inner = `<a class="${cls}" href="${escapeHTML(r.url)}" rel="noopener noreferrer" target="_blank">${body}</a>`;
     } else {
-      inner = `<span class="reference-link">${body}</span>`;
+      inner = `<span class="${cls}">${body}</span>`;
     }
     return `<li class="reference-item" data-reference-kind="${r.kind}">${inner}</li>`;
   }).join('');

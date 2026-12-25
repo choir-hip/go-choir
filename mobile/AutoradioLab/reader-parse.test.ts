@@ -9,6 +9,7 @@
 //  P16 ONE splitter decides the sentences: sentenceTexts(b)[i] is exactly what the runs numbered sent=i say (a sentence made only of a citation keeps its place, never shifting the next), on a paragraph with abbreviations, decimals and quotes where a plain split on full stops would differ.
 //  P17 each block carries the citations that sit in it (`citeRows`), joined once in the model so the page's row reads its own and never searches the document's list; a table cell has an id its row keys by.
 //  P14 tables, embeds (caption, title, alt, kind), legacy ** bold, adjacent published citations of one source collapse.   P15 related reads `links`.
+//  P19 a related link's picture (image_url, image_alt, image_provenance) is read; no alt falls back to the title; a javascript:, data:, spaced or control-character address is dropped with its alt and credit.
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { block, checkLabel, contextOf, hostOf, joinCites, mdBlocks, mdInline, parseAddress, parseBundle, parseRelated, parseRevision, sentenceTexts, splitRoute } from './reader-parse.ts';
@@ -183,8 +184,24 @@ describe('reader document model', () => {
     expect(d.cites.length).toBe(2);
   });
   test('P15 related reads links, then the older guesses; a story with no route or title is dropped', () => {
-    expect(parseRelated({ links: [{ title: 'A', route: '/pub/a', dek: 'd' }, { title: '', route: 'x' }, { title: 'C', route: { bare: 'pub/c' } }, { title: 'D' }] })).toEqual([{ address: 'pub:pub/a', title: 'A', dek: 'd' }, { address: 'pub:pub/c', title: 'C', dek: '' }]);
+    expect(parseRelated({ links: [{ title: 'A', route: '/pub/a', dek: 'd' }, { title: '', route: 'x' }, { title: 'C', route: { bare: 'pub/c' } }, { title: 'D' }] })).toEqual([{ address: 'pub:pub/a', title: 'A', dek: 'd', imageUrl: '', imageAlt: '', imageCredit: '' }, { address: 'pub:pub/c', title: 'C', dek: '', imageUrl: '', imageAlt: '', imageCredit: '' }]);
     expect(parseRelated({ related: [{ title: 'Z', route: 'z' }] }).length).toBe(1); expect(parseRelated({})).toEqual([]);
+  });
+  test("P19 a related link's picture is read, with alt and credit; an unsafe address leaves no picture", () => {
+    const l = (title: string, extra: Record<string, unknown>) => ({ title, route: `/pub/${title}`, ...extra });
+    const out = parseRelated({ links: [
+      l('a', { image_url: 'https://choir.news/api/platform/images/img-1/web', image_alt: 'Harbour', image_provenance: { creator: 'Jane', license: 'CC BY 4.0' } }),
+      l('b', { image_url: 'http://x.example/b.jpg' }),
+      l('c', { image_url: 'javascript:alert(1)', image_alt: 'x', image_provenance: { ai_generated: true } }),
+      l('d', { image_url: 'data:image/png;base64,AAAA' }),
+      l('e', { image_url: 'https://x.example/e\u0001.jpg' }),
+      l('f', { image_url: 'https://x.example/f g.jpg' }),
+    ] });
+    expect(out.map((r) => [r.imageUrl, r.imageAlt, r.imageCredit])).toEqual([
+      ['https://choir.news/api/platform/images/img-1/web', 'Harbour', 'Photo: Jane · CC BY 4.0'],
+      ['https://x.example/b.jpg', 'b', ''],
+      ['', '', ''], ['', '', ''], ['', '', ''], ['', '', ''],
+    ]);
   });
   test('P18 corpus publication_span preserves pinned /v<n> as kind=texture pub:<route>', () => {
     const body = bodyDoc('{"type":"paragraph","content":[{"type":"text","text":"Earlier"},{"type":"source_ref","attrs":{"id":"a1","source_entity_id":"s1"}}]}');

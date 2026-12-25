@@ -5,7 +5,7 @@
 //  V3 only valid https artwork is accepted (http, data, malformed rejected); a YouTube video suppresses the visual stage; no image means no slide.
 //  P1 the Picture in Picture button shows on an audio-only segment with no picture, or with nothing on air; it must need a slide, episode art or an already open window.
 //  P2 a failed start says nothing: the native or bridge reason must reach the page, only for the segment that asked, and never while the window is open.
-//  V4 radio-types.contract carries the slide shape and fields; radio.contract draws the square-cornered 16:9 plate and metadata only when a slide exists.
+//  V4 radio-types.contract carries the slide shape and fields; radio.contract draws the whole photo (never cropped) on a square-cornered plate, with metadata, only when a slide exists.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { make } from './radio-model.ts';
@@ -132,12 +132,19 @@ describe('V4 contract shapes and stage', () => {
       expect(types).toMatch(new RegExp(`shape RadioPageInfo[\\s\\S]*\\n  ${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     }
   });
-  test('the on-air stage draws the square-cornered 16:9 plate and quiet metadata only when a story image exists', () => {
+  test('the on-air stage draws the whole uncropped photo and quiet metadata only when a story image exists', () => {
     expect(radio).toContain('if rp.onAir and rp.videoEmbedUrl == "" and rp.slideUrl != ""');
     expect(radio).toContain('testId="radio-visual-stage"');
     expect(radio).toContain('testId="radio-visual-meta"');
     expect(radio).toContain('testId="radio-visual-count"');
-    expect(radio).toContain('image rp.slideUrl width="100%" aspect-ratio=16/9 object-fit="cover" aria-label=rp.slideAlt border-radius=0 animation=tIn(th.reducedMotion, 0)');
+    // the story photo is shown whole (never cropped, never forced to 16:9) in a controlled-height box on a paper ground
+    const stage = radio.split('\n').filter((l) => l.includes('testId="radio-visual-stage"'));
+    expect(stage).toHaveLength(1);
+    expect(stage[0]).toContain('image rp.slideUrl width="100%" height=240 max-height=320 object-fit="contain" aria-label=rp.slideAlt border-radius=0 animation=tIn(th.reducedMotion, 0) -exact-exit-animation=tOut(th.reducedMotion, 0)');
+    expect(stage[0]).not.toContain('object-fit="cover"');
+    expect(stage[0]).not.toContain('aspect-ratio=16/9');
+    expect(radio).toMatch(/box width="100%" height=240 max-height=320 position="relative" z-index=0\n\s+Ground\(seed=rp\.slideUrl, tone="paper"\)\n\s+for visualKey in \[rp\.slideUrl\] key=visualKey/);
+    expect(radio).toContain('use FieldGround, Ground from "./ground.contract"');
     expect(radio).toContain('text rp.slideCredit');
     expect(radio).toContain('`${rp.slideIndex + 1} / ${rp.slideCount}`');
     expect(radio).toContain('key=visualKey');

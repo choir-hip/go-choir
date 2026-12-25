@@ -7,9 +7,14 @@
  *   W4 A cited Autopaper story is an in-app anchor (data-related-link, /pub/texture/<slug>); an external source is an anchor with rel="noopener noreferrer"; markup in
  *      a title or excerpt is escaped and a javascript: URL never becomes a link.
  *   W5 An older bundle (no `references`) falls back to the published sources plus the related stories; nothing at all renders nothing.
+ *   T1 A related story's picture reaches its row as a thumbnail; a cited story that is also related is one "both" row that keeps the picture.
+ *   T2 A javascript:, data:, http:, backslash or control-character address is never an image; a quote in an address or alt cannot break out of its attribute.
+ *   T3 A row without a picture has no thumbnail markup at all.
+ *   T4 A picture is cropped (object-fit: cover, a forced aspect), or the published artwork's overlap clips at the top when no headline precedes it.
  *
  *   cd frontend && npx playwright test tests/autopaper-unified-references.spec.js
  */
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 import { closeSources, loadSource } from './helpers/source-modules.js';
@@ -123,5 +128,58 @@ test.describe('pictures', () => {
     expect(html).toContain('Ada &lt;Lovelace&gt;');
     expect(html).toContain('href="https://commons.wikimedia.org/wiki/File:A.jpg"');
     expect(M.renderReferencesHTML([], false, M.mediaOf({}))).toBe('');
+  });
+});
+
+test.describe('story pictures', () => {
+  const img = '/api/platform/images/img-1/web';
+  const cited = ext(1, { target_kind: 'story', url: '', host: '', title: 'Council votes', route: '/pub/texture/rel-1', publication_id: 'p-rel-1' });
+  const withPic = link(1, { image_url: img, image_alt: 'The chamber', image_provenance: { ai_generated: true } });
+
+  test('T1 a related picture is a thumbnail; the "both" row keeps it, from either side', () => {
+    const [r, ...rest] = M.unifyReferences({ references: [cited] }, null, related(withPic));
+    expect(rest).toHaveLength(0);
+    expect([r.kind, r.imageUrl, r.imageAlt, r.imageCredit]).toEqual(['both', img, 'The chamber', 'AI illustration']);
+    const html = M.renderReferencesHTML([r], false);
+    expect(html).toContain('class="reference-link reference-link--with-thumb"');
+    expect(html).toContain(`<span class="reference-thumb" data-reference-thumb><img src="${img}" alt="The chamber" loading="lazy" decoding="async"></span><span class="reference-body">`);
+    const [own] = M.unifyReferences({ references: [{ ...cited, image_url: img }] }, null, related(link(1)));
+    expect([own.kind, own.imageUrl, own.imageAlt]).toEqual(['both', img, 'Council votes']);
+  });
+
+  test('T2 unsafe addresses are no image; markup in an address or alt is escaped', () => {
+    for (const bad of ['javascript:alert(1)', 'data:image/png;base64,AAAA', 'http://x.example/a.jpg', 'https://x.example/a\\b.jpg', 'https://x.example/a\u0001.jpg', 'https://', '//x.example/a.jpg']) {
+      const out = M.unifyReferences({ references: [ext(2, { image_url: bad, image_alt: 'x' })] }, null, related(link(3, { image_url: bad, image_alt: 'x' })));
+      expect(out.map((r) => [r.imageUrl, r.imageAlt, r.imageCredit]), bad).toEqual([['', '', ''], ['', '', '']]);
+      expect(M.renderReferencesHTML(out, false), bad).not.toContain('<img');
+    }
+    const html = M.renderReferencesHTML(M.unifyReferences({}, null, related(link(1, { image_url: 'https://x.example/a.jpg?q="onerror="alert(1)', image_alt: '"><script>alert(2)</script>' }))), false);
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('"onerror="');
+    expect(html).toContain('alt="&quot;&gt;&lt;script&gt;');
+  });
+
+  test('T3 a row without a picture has no thumbnail container', () => {
+    const html = M.renderReferencesHTML(M.unifyReferences({ references: [ext(1)] }, null, related(link(2))), false);
+    expect(html).not.toContain('reference-thumb');
+    expect(html).not.toContain('reference-link--with-thumb');
+    expect(html).not.toContain('reference-body');
+  });
+
+  test('T4 pictures are shown whole, and the artwork overlaps only under a headline', () => {
+    const css = readFileSync(new URL('../src/packages/texture/texture-related-stories.css', import.meta.url), 'utf8');
+    const rule = (text, selector) => { const at = text.indexOf(`${selector} {`); expect(at, selector).toBeGreaterThan(-1); return text.slice(at, text.indexOf('}', at)); };
+    for (const selector of ['.reference-picture img', '.reference-thumb img']) {
+      expect(rule(css, selector)).toContain('object-fit: contain');
+      expect(rule(css, selector)).not.toMatch(/cover|aspect-ratio/);
+    }
+    const app = readFileSync(new URL('../src/packages/texture/App.svelte', import.meta.url), 'utf8');
+    const plate = rule(app, ':global(.texture-published-figure img)');
+    for (const d of ['width: auto', 'max-width: 100%', 'height: auto', 'max-height: 36rem', 'object-fit: contain']) expect(plate).toContain(d);
+    expect(plate).not.toContain('cover');
+    expect(rule(app, '.rendered-doc :global(.texture-published-figure)')).toContain('margin: 0 0 1.4rem;');
+    expect(rule(app, ':global(h1 + .texture-published-figure)')).toContain('margin: -2.25rem 0 1.6rem;');
+    expect(rule(app, ':global(h1 + .texture-published-figure)')).toContain('z-index: 1');
+    expect(app).toMatch(/\.rendered-doc :global\(h1\) \{\s+position: relative;\s+z-index: 2;/);
   });
 });

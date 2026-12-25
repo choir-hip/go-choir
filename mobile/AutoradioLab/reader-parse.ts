@@ -887,7 +887,8 @@ export function parseRelated(o: unknown): ReaderDoc['related'] {
     const rt = typeof s.route === 'string' ? s.route : obj(s.route) ? (typeof s.route.bare === 'string' ? s.route.bare : str(s.route.path)) : '';
     const clean = rt.startsWith('/') ? rt.slice(1) : rt;
     if (clean === '') continue;
-    out.push({ address: `pub:${clean}`, title, dek: str(s.dek) });
+    const art = storyImage(s.image_url, s.image_alt, s.image_provenance);
+    out.push({ address: `pub:${clean}`, title, dek: str(s.dek), imageUrl: art?.url ?? '', imageAlt: art ? art.alt || title : '', imageCredit: art?.credit ?? '' });
   }
   return out;
 }

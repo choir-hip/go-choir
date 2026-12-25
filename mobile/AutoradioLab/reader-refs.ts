@@ -2,6 +2,8 @@
 // `sources` the reader builds from the citations) with the stories the related route answers, so a story that is both cited and related is ONE row (kind "both"). Every row has a headline and a short
 // excerpt, never just a host: a title that is empty or only the host takes its headline from the excerpt, a quote or the URL's slug. The page shows the first COLLAPSED_REFS rows and the rest on a tap;
 // `orderRefs` puts a balanced mix of cited and related rows first so both are in the first view. Failure list: reader-unified-refs.test.ts.
+import { storyImage } from './artwork.ts';
+
 export const COLLAPSED_REFS = 6;
 /** The most cited rows the collapsed view prefers when both kinds exist; related rows get at least the rest (2 when there are 2). */
 const CITED_FIRST = 4;
@@ -11,9 +13,10 @@ const EXCERPT_MAX = 240;
 export type Ref = {
   key: string; kind: string; targetKind: string; title: string; excerpt: string; url: string; host: string; route: string;
   address: string; publicationId: string; citationLabel: string; firstNumber: number; metaLabel: string; reason: string;
+  imageUrl: string; imageAlt: string; imageCredit: string;
 };
 type Source = { number: number; entityId: string; title: string; host: string; url: string; kind: string; target: string; quotes: string[]; anchor: string };
-type Related = { address: string; title: string; dek: string };
+type Related = { address: string; title: string; dek: string; imageUrl: string; imageAlt: string; imageCredit: string };
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -136,6 +139,12 @@ function put(list: Entry[], index: Map<string, Entry>, x: Entry): void {
   if (have.title === '' || (bareHost(have.title, have.host) && !bareHost(x.title, x.host))) have.title = x.title;
   if (have.excerpt === '') have.excerpt = x.excerpt;
   if (have.reason === '') have.reason = x.reason;
+  // the picture travels whole (address, alt, credit) to a row that has none; a row with one only takes what it lacks
+  if (have.imageUrl === '' && x.imageUrl !== '') { have.imageUrl = x.imageUrl; have.imageAlt = x.imageAlt; have.imageCredit = x.imageCredit; }
+  else if (have.imageUrl !== '') {
+    if (have.imageAlt === '') have.imageAlt = x.imageAlt;
+    if (have.imageCredit === '') have.imageCredit = x.imageCredit;
+  }
   if ((!have.podcastMeta || have.podcastMeta === '') && x.podcastMeta && x.podcastMeta !== '') have.podcastMeta = x.podcastMeta;
   for (const k of entryKeys(have)) if (!index.has(k)) index.set(k, have);
 }
@@ -150,7 +159,7 @@ function finish(list: Entry[]): Ref[] {
   });
 }
 function entry(o: Partial<Entry> & { kind: string; title: string }): Entry {
-  return { key: '', targetKind: 'external', excerpt: '', url: '', host: '', route: '', address: '', publicationId: '', citationLabel: '', firstNumber: 0, metaLabel: '', reason: '', nums: [], ...o };
+  return { key: '', targetKind: 'external', excerpt: '', url: '', host: '', route: '', address: '', publicationId: '', citationLabel: '', firstNumber: 0, metaLabel: '', reason: '', imageUrl: '', imageAlt: '', imageCredit: '', nums: [], ...o };
 }
 
 /** Slice A's `references`, falling back to `sources` for the excerpt and title a reference lacks; duplicates (a story twice, a page twice) become one row. */
@@ -187,7 +196,9 @@ export function refsFromReferences(list: unknown, sources: Source[]): Ref[] {
       }
       podcastMeta = [clean(str(raw.show)), podcastRangeLabel(raw.start_sec, raw.end_sec)].filter((x) => x !== '').join(' · ');
     }
+    const art = pod ? undefined : storyImage(raw.image_url, raw.image_alt, raw.image_provenance);
     put(out, index, entry({
+      imageUrl: art?.url ?? '', imageAlt: art ? art.alt || hl.title : '', imageCredit: art?.credit ?? '',
       key, kind, targetKind: pod ? rawTargetKind : story ? 'story' : 'external', title: hl.title, excerpt: hl.excerpt, url, host, route: story ? route : '', address: story ? addressOfRoute(route) : '',
       publicationId: pod ? '' : str(raw.publication_id), reason: str(raw.reason), nums, podcastKey, podcastMeta,
     }));
@@ -219,7 +230,7 @@ export function mergeRelated(refs: Ref[], related: Related[]): Ref[] {
   for (const x of related) {
     const route = x.address.startsWith('pub:') ? x.address.slice(4) : '';
     if (route === '') continue;
-    put(out, index, entry({ key: `rel-${routeKey(route)}`, kind: 'related', targetKind: 'story', title: clean(x.title), excerpt: cleanExcerpt(x.dek), route, address: x.address }));
+    put(out, index, entry({ key: `rel-${routeKey(route)}`, kind: 'related', targetKind: 'story', title: clean(x.title), excerpt: cleanExcerpt(x.dek), route, address: x.address, imageUrl: x.imageUrl ?? '', imageAlt: x.imageAlt ?? '', imageCredit: x.imageCredit ?? '' }));
   }
   return finish(out);
 }

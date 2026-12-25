@@ -28,7 +28,8 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function safeImageURL(value: unknown): string {
+/** A picture address the reader may load: the platform's own `/api/…` path or an https URL with a host; '' otherwise. */
+export function safeImageURL(value: unknown): string {
   const raw = text(value);
   if (!raw || /[\u0000-\u001f\\]/.test(raw)) return '';
   if (raw.startsWith('/api/')) return raw;

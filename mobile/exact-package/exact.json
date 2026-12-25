@@ -372,7 +372,10 @@
     "ReaderRelated": {
       "address": "string",
       "title": "string",
-      "dek": "string"
+      "dek": "string",
+      "imageUrl": "string",
+      "imageAlt": "string",
+      "imageCredit": "string"
     },
     "ReaderDoc": {
       "address": "string",
@@ -427,7 +430,10 @@
       "citationLabel": "string",
       "firstNumber": "number",
       "metaLabel": "string",
-      "reason": "string"
+      "reason": "string",
+      "imageUrl": "string",
+      "imageAlt": "string",
+      "imageCredit": "string"
     },
     "RetrievalAsk": {
       "id": "string",

@@ -43,7 +43,7 @@ describe('a story', () => {
     const f = fake();
     const d = await R.loadReader('pub:pub/x', f.net);
     expect(d.status).toBe('ready'); expect(d.title).toBe('Harbor barrier'); expect(d.address).toBe('pub:pub/x');
-    expect(d.blocks.map((b) => b.text)).toEqual(['The council voted.']); expect(d.permalink).toBe('pub/x/v1'); expect(d.related).toEqual([{ address: 'pub:pub/n', title: 'Next', dek: 'd' }]);
+    expect(d.blocks.map((b) => b.text)).toEqual(['The council voted.']); expect(d.permalink).toBe('pub/x/v1'); expect(d.related).toEqual([{ address: 'pub:pub/n', title: 'Next', dek: 'd', imageUrl: '', imageAlt: '', imageCredit: '' }]);
     expect(f.calls.every((c) => !c.authed)).toBe(true); expect(f.count('/publications/resolve')).toBe(1); expect(f.count('/publications/related')).toBe(1);
     expect(f.calls.find((c) => c.path.endsWith('/resolve'))?.query).toEqual({ route: 'pub/x' });
   });
@@ -344,12 +344,24 @@ describe('a story with artwork', () => {
     const f = fake({ pub: (p) => (p.endsWith('/related') ? {} : withImage({ image_url: 'javascript:alert(1)' })) });
     expect((await R.loadReader('pub:pub/x', f.net)).imageUrl).toBe('');
   });
-  test('reader.contract draws the image under the head only when there is one, with the credit under it', () => {
+  test('reader.contract draws the image uncropped under the head, overlapping up behind the text only when there is one, with the credit under it', () => {
     const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
     expect(c).toContain('if doc.imageUrl != ""');
-    expect(c).toContain('image doc.imageUrl width="100%" height=220 object-fit="cover" aria-label=doc.imageAlt');
+    expect(c).toContain('image doc.imageUrl width="100%" height=280 max-height=340 object-fit="contain" aria-label=doc.imageAlt');
+    expect(c).toContain('Ground(seed=doc.imageUrl, tone="paper")');
+    expect(c).not.toMatch(/image (doc\.imageUrl|p\.url)[^\n]*"cover"/);
+    // the text block stays strictly above the picture, which is pulled up only inside the `if`
+    const head = c.slice(c.indexOf('component ReaderHead'), c.indexOf('component ReaderArticle'));
+    expect(head).toMatch(/column [^\n]*position="relative" z-index=2/);
+    expect(head).toMatch(/if doc\.imageUrl != ""\n\s+column [^\n]*position="relative" z-index=1 margin-top=-28 testId="reader-image"/);
+    expect(head.match(/margin-top=-/g)).toHaveLength(1);
     expect(c).toContain('if doc.imageCredit != ""');
     expect(c).toContain('testId="reader-image-credit"');
+  });
+  test('reader.contract shows source pictures uncropped and a thumbnail only on a related row that has a picture', () => {
+    const c = require('node:fs').readFileSync(new URL('./reader.contract', import.meta.url), 'utf8') as string;
+    expect(c).toContain('image p.url width="100%" height=220 max-height=260 object-fit="contain" aria-label=p.alt');
+    expect(c).toMatch(/if r\.imageUrl != ""\n\s+box width=76 height=56 flex-shrink=0 position="relative" z-index=0\n\s+Ground\(seed=r\.imageUrl, tone="card"\)\n\s+image r\.imageUrl width=76 height=56 object-fit="contain" aria-label=\(r\.imageAlt != "" \? r\.imageAlt : r\.title\) testId=`reader-reference-img-\$\{r\.key\}`/);
   });
 });
 

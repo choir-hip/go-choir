@@ -5,6 +5,7 @@
 //  U4 a cited `target_kind: "story"` reference and a related story open in the app (`pub:<route>`, no external URL); an external citation keeps its URL and has no address.
 //  U5 with no `references` (an older bundle) the list is built from `sources` + `related`; with `references` it prefers them and still merges /related without repeating a story.
 //  U6 the shapes carried to the page: citationLabel ("1, 4" / "Related"), the quiet uppercase metadata label, the excerpt kept to a clean length.
+//  U7 a related story's picture reaches its row; a cited story that is also related is one "both" row that keeps the picture, whichever side carried it; a reference's own picture is read; unsafe addresses and podcast rows have none.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import * as R from './reader.ts';
 import { COLLAPSED_REFS, headlineOf, mergeRelated, orderRefs, refsFromReferences, refsFromSources } from './reader-refs.ts';
@@ -184,5 +185,29 @@ describe('podcast references', () => {
       pod({ id: 't2', target_kind: 'podcast_transcript', clip_id: '', episode_id: 'ep-42', start_sec: 10.5, end_sec: 10.9, citation_numbers: [2] }),
     ], []);
     expect(refs.length).toBe(2);
+  });
+});
+
+describe('U7 pictures', () => {
+  const img = 'https://choir.news/api/platform/images/img-1/web';
+  const pic = (r: { imageUrl: string; imageAlt: string; imageCredit: string }) => [r.imageUrl, r.imageAlt, r.imageCredit];
+  const cited = { ...ext(1), target_kind: 'story', url: '', host: '', title: 'Council votes', route: '/pub/texture/council', publication_id: 'p-council' };
+  const relPic = { address: 'pub:pub/texture/council', title: 'Council votes', dek: 'Dek.', imageUrl: img, imageAlt: 'The chamber', imageCredit: 'AI illustration' };
+  test('a cited row that is also related takes the related picture as kind "both"', () => {
+    const [r, ...rest] = mergeRelated(refsFromReferences([cited], []), [relPic]);
+    expect(rest).toEqual([]); expect(r.kind).toBe('both'); expect(pic(r)).toEqual([img, 'The chamber', 'AI illustration']);
+  });
+  test('a legacy sources row takes the related picture; a related row without one has empty strings', () => {
+    const src = [{ number: 1, entityId: 'e', title: 'Council votes', host: 'choir.news', url: 'https://choir.news/pub/texture/council', kind: 'web', target: '', quotes: [], anchor: 'a' }];
+    const [r, bare] = mergeRelated(refsFromSources(src), [relPic, relItem(2) as never]);
+    expect(pic(r)).toEqual([img, 'The chamber', 'AI illustration']); expect(pic(bare)).toEqual(['', '', '']);
+  });
+  test("a reference's own picture is read (alt falls back to the headline) and survives a picture-less related link", () => {
+    const [r] = mergeRelated(refsFromReferences([{ ...cited, image_url: img, image_provenance: { ai_generated: true } }], []), [{ ...relPic, imageUrl: '', imageAlt: '', imageCredit: '' }]);
+    expect(pic(r)).toEqual([img, 'Council votes', 'AI illustration']);
+  });
+  test('an unsafe address and a podcast clip have no picture', () => {
+    const rows = refsFromReferences([ext(1, { image_url: 'javascript:alert(1)' }), ext(2, { image_url: 'data:image/png;base64,AAAA' }), ext(3, { target_kind: 'podcast_clip', clip_id: 'c', image_url: img })], []);
+    expect(rows.map(pic)).toEqual([['', '', ''], ['', '', ''], ['', '', '']]);
   });
 });

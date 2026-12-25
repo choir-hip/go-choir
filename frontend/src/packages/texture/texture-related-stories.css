@@ -38,6 +38,32 @@
   overflow-wrap: anywhere;
 }
 
+/* A related story with a picture: the whole picture beside its words. */
+.rendered-doc .reference-link--with-thumb {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.rendered-doc .reference-thumb {
+  display: block;
+  flex: 0 0 5.5rem;
+}
+
+.rendered-doc .reference-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 4.5rem;
+  object-fit: contain;
+}
+
+.rendered-doc .reference-body {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .rendered-doc a.reference-link:hover,
 .rendered-doc a.reference-link:focus-visible {
   background: var(--choir-state-hover);
@@ -111,8 +137,9 @@
 .rendered-doc .reference-picture img {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: cover;
+  height: auto;
+  max-height: 14rem;
+  object-fit: contain;
 }
 
 .rendered-doc .reference-picture figcaption a {

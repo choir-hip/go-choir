@@ -2434,17 +2434,36 @@
     cursor: default;
   }
 
-  /* A story's artwork: a flat, square-cornered plate with a quiet credit. */
+  /* A story's artwork: a flat, square-cornered plate with a quiet credit, shown whole. */
   .rendered-doc :global(.texture-published-figure) {
     margin: 0 0 1.4rem;
   }
 
   .rendered-doc :global(.texture-published-figure img) {
     display: block;
-    width: 100%;
-    max-height: 28rem;
-    object-fit: cover;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 36rem;
+    object-fit: contain;
     border-radius: 0;
+  }
+
+  /* Editorial overlap: the artwork reaches up behind the headline above it. Without a headline it keeps its own margin, so it never clips at the top. */
+  .rendered-doc :global(h1) {
+    position: relative;
+    z-index: 2;
+  }
+
+  .rendered-doc :global(h1 + .texture-published-figure) {
+    position: relative;
+    z-index: 1;
+    margin: -2.25rem 0 1.6rem;
+  }
+
+  /* A halo of the page's own colour keeps the headline readable where it lies on the picture. */
+  .rendered-doc :global(h1:has(+ .texture-published-figure)) {
+    text-shadow: 0 0 0.3em var(--choir-surface-pane), 0 0 0.15em var(--choir-surface-pane);
   }
 
   .rendered-doc :global(.texture-published-credit) {
