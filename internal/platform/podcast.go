@@ -1429,7 +1429,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		if err := finiteSeconds("end", c.End); err != nil {
 			return 0, err
 		}
-		if d := c.End - c.Start; d < podcastClipMinSeconds || d > podcastClipMaxSeconds {
+		if d, ok := exactDurationInBounds(c.Start, c.End); !ok {
 			return 0, podcastInvalid("clip %d: %.1f seconds is outside %.0f to %.0f", i, d, podcastClipMinSeconds, podcastClipMaxSeconds)
 		}
 		if ep.DurationSeconds > 0 && c.End > ep.DurationSeconds+5 {

@@ -210,8 +210,11 @@ type Service struct {
 		m  map[string]entityCountEntry
 	}
 	// pieces is the derived BM25 index over the published archive
-	// (publication_pieces_index.go).
-	pieces pieceIndex
+	// (publication_pieces_index.go); otherPublicPieces holds public
+	// publications outside Autopaper stories and opinion pieces (such as
+	// public owner-mode Textures) for SearchPublished.
+	pieces            pieceIndex
+	otherPublicPieces pieceIndex
 }
 
 type citationInput struct {

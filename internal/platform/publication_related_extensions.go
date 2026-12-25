@@ -423,7 +423,7 @@ func (s *Store) storiesNearVersion(ctx context.Context, version string, perPassa
 	defer func() { _ = tx.Rollback() }()
 	type passage struct{ story, vec string }
 	own, err := queryRows(ctx, tx, `SELECT story_id, embedding::text FROM vec_story_passages
-		WHERE version_id = ? AND model = ? AND embedding IS NOT NULL ORDER BY ordinal LIMIT 16`, []any{version, embedder.ModelHash}, func(rows *sql.Rows) (passage, error) {
+		WHERE version_id = ? AND model = ? AND publish_mode IN ('auto','opinion') AND embedding IS NOT NULL ORDER BY ordinal LIMIT 16`, []any{version, embedder.ModelHash}, func(rows *sql.Rows) (passage, error) {
 		var p passage
 		err := rows.Scan(&p.story, &p.vec)
 		return p, err
@@ -455,4 +455,176 @@ func (s *Store) storiesNearVersion(ctx context.Context, version string, perPassa
 		return out[i].PublicationID < out[j].PublicationID
 	})
 	return out, nil
+}
+
+// podcastsNearVersion returns featured-eligible podcast clip and passage
+// candidates nearest to up to the story version's first 3 stored auto/opinion
+// passage embeddings (zero embedder calls). Missing or empty podcast tables
+// degrade silently via SAVEPOINT.
+func (s *Store) podcastsNearVersion(ctx context.Context, version string, perPassage int) ([]VectorPodcastClipHit, []VectorPodcastPassageHit, error) {
+	if s == nil || version == "" || perPassage <= 0 {
+		return nil, nil, nil
+	}
+	ctx, cancel := withVectorDeadline(ctx)
+	defer cancel()
+	tx, err := s.beginVectorRead(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	own, err := queryRows(ctx, tx, `SELECT embedding::text FROM vec_story_passages
+		WHERE version_id = ? AND model = ? AND publish_mode IN ('auto','opinion') AND embedding IS NOT NULL ORDER BY ordinal LIMIT 3`,
+		[]any{version, embedder.ModelHash}, func(rows *sql.Rows) (string, error) {
+			var vec string
+			return vec, rows.Scan(&vec)
+		})
+	if err != nil || len(own) == 0 {
+		return nil, nil, err
+	}
+	bestClips := map[string]VectorPodcastClipHit{}
+	bestPassages := map[string]VectorPodcastPassageHit{}
+	tryRead := func(fn func() error) error {
+		if _, serr := tx.ExecContext(ctx, `SAVEPOINT rel_pod`); serr != nil {
+			return serr
+		}
+		if rerr := fn(); rerr != nil {
+			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT rel_pod`)
+			if ctx.Err() != nil || isStatementTimeout(rerr) || errors.Is(rerr, context.DeadlineExceeded) {
+				return rerr
+			}
+			if strings.Contains(rerr.Error(), "does not exist") || strings.Contains(rerr.Error(), "42P01") {
+				return nil
+			}
+			return rerr
+		}
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT rel_pod`)
+		return nil
+	}
+	for _, lit := range own {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if rerr := tryRead(func() error {
+			hits, err := readNearestWidening(ctx, tx, perPassage, func(near int) (string, []any) {
+				return `SELECT v.clip_id, v.episode_id, v.story_route, v.start_sec, v.end_sec, v.text_sha, to_char(v.day, 'YYYY-MM-DD'), 1 - v.dist AS score, ` + vecPodcastClipEligibleSQL + ` AS eligible
+					FROM (SELECT v.clip_id, v.episode_id, v.story_route, v.start_sec, v.end_sec, v.text_sha, v.day, v.embedding <=> ?::halfvec(256) AS dist
+						FROM vec_podcast_clips v WHERE v.model = ? AND v.embedding IS NOT NULL
+						ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, []any{lit, embedder.ModelHash, lit, near}
+			}, func(rows *sql.Rows) (VectorPodcastClipHit, bool, error) {
+				var h VectorPodcastClipHit
+				var eligible bool
+				err := rows.Scan(&h.ClipID, &h.EpisodeID, &h.StoryRoute, &h.StartSec, &h.EndSec, &h.TextSHA, &h.Day, &h.Score, &eligible)
+				return h, eligible, err
+			})
+			if err != nil {
+				return err
+			}
+			for _, h := range hits {
+				if b, ok := bestClips[h.ClipID]; !ok || h.Score > b.Score {
+					bestClips[h.ClipID] = h
+				}
+			}
+			return nil
+		}); rerr != nil {
+			return nil, nil, rerr
+		}
+		if rerr := tryRead(func() error {
+			hits, err := readNearestWidening(ctx, tx, perPassage, func(near int) (string, []any) {
+				return `SELECT v.episode_id, v.ordinal, v.start_sec, v.end_sec, v.first_seg, v.last_seg, v.text_sha, to_char(v.day, 'YYYY-MM-DD'), 1 - v.dist AS score, ` + vecPodcastPassageEligibleSQL + ` AS eligible
+					FROM (SELECT v.episode_id, v.ordinal, v.start_sec, v.end_sec, v.first_seg, v.last_seg, v.text_sha, v.day, v.embedding <=> ?::halfvec(256) AS dist
+						FROM vec_podcast_passages v WHERE v.model = ? AND v.embedding IS NOT NULL
+						ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, []any{lit, embedder.ModelHash, lit, near}
+			}, func(rows *sql.Rows) (VectorPodcastPassageHit, bool, error) {
+				var h VectorPodcastPassageHit
+				var eligible bool
+				err := rows.Scan(&h.EpisodeID, &h.Ordinal, &h.StartSec, &h.EndSec, &h.FirstSeg, &h.LastSeg, &h.TextSHA, &h.Day, &h.Score, &eligible)
+				return h, eligible, err
+			})
+			if err != nil {
+				return err
+			}
+			for _, h := range hits {
+				if b, ok := bestPassages[h.EpisodeID]; !ok || h.Score > b.Score {
+					bestPassages[h.EpisodeID] = h
+				}
+			}
+			return nil
+		}); rerr != nil {
+			return nil, nil, rerr
+		}
+	}
+	clips := make([]VectorPodcastClipHit, 0, len(bestClips))
+	for _, h := range bestClips {
+		clips = append(clips, h)
+	}
+	sort.Slice(clips, func(i, j int) bool {
+		if clips[i].Score != clips[j].Score {
+			return clips[i].Score > clips[j].Score
+		}
+		return clips[i].ClipID < clips[j].ClipID
+	})
+	passages := make([]VectorPodcastPassageHit, 0, len(bestPassages))
+	for _, h := range bestPassages {
+		passages = append(passages, h)
+	}
+	sort.Slice(passages, func(i, j int) bool {
+		if passages[i].Score != passages[j].Score {
+			return passages[i].Score > passages[j].Score
+		}
+		return passages[i].EpisodeID < passages[j].EpisodeID
+	})
+	return clips, passages, nil
+}
+
+const relatedPodcastLimit = 3
+
+// relatedPodcastCandidates reads featured-only related podcast clips and
+// bounded-snippet passages using the story's stored passage embeddings (zero
+// embedder calls).
+func (s *Service) relatedPodcastCandidates(ctx context.Context, og *ObjectGraphStore, selfVersion string, t relatedTuning) ([]AskedPodcastClip, []AskedPodcastPassage, error) {
+	if s == nil || s.store == nil || selfVersion == "" || t.VectorThreshold <= 0 {
+		return nil, nil, nil
+	}
+	if why := s.store.vec.unsupportedReason(); why != "" {
+		return nil, nil, nil
+	}
+	if !s.store.VectorsReady() {
+		present, err := s.store.vectorTablesPresent(ctx)
+		if err != nil || !present {
+			return nil, nil, nil
+		}
+	}
+	clipHits, passHits, err := s.store.podcastsNearVersion(ctx, selfVersion, max(relatedPodcastLimit*3, 8))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		if isStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		log.Printf("related: podcast vectors unavailable: %v", err)
+		return nil, nil, nil
+	}
+	var keptClips []VectorPodcastClipHit
+	for _, h := range clipHits {
+		if !math.IsNaN(h.Score) && h.Score >= t.VectorThreshold {
+			keptClips = append(keptClips, h)
+		}
+	}
+	var keptPassages []VectorPodcastPassageHit
+	for _, h := range passHits {
+		if !math.IsNaN(h.Score) && h.Score >= t.VectorThreshold {
+			keptPassages = append(keptPassages, h)
+		}
+	}
+	if len(keptClips) == 0 && len(keptPassages) == 0 {
+		return nil, nil, nil
+	}
+	featured, err := s.featuredFeedSet(ctx, og)
+	if err != nil || len(featured) == 0 {
+		return nil, nil, err
+	}
+	clips := s.hydrateFeaturedPodcastClips(ctx, og, featured, keptClips, relatedPodcastLimit)
+	passages := s.hydrateFeaturedPodcastPassages(ctx, og, featured, keptPassages, relatedPodcastLimit)
+	return clips, passages, nil
 }

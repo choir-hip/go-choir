@@ -284,6 +284,8 @@ func TestPodcastCitableReadClipAndBoundedTranscript(t *testing.T) {
 		{EpisodeID: f.episodeID, End: f64p(20)},
 		{EpisodeID: f.episodeID, Start: f64p(10), End: f64p(14)},     // < 5s
 		{EpisodeID: f.episodeID, Start: f64p(10), End: f64p(911)},    // > 900s
+		{EpisodeID: f.episodeID, Start: f64p(0), End: f64p(4.9996)},  // < 5s exact
+		{EpisodeID: f.episodeID, Start: f64p(0), End: f64p(900.0004)}, // > 900s exact
 		{EpisodeID: f.episodeID, Start: f64p(1790), End: f64p(1820)}, // > duration + 5
 		{EpisodeID: f.episodeID, Start: f64p(-1), End: f64p(10)},
 		{EpisodeID: f.episodeID, Start: f64p(math.NaN()), End: f64p(10)},
@@ -292,6 +294,25 @@ func TestPodcastCitableReadClipAndBoundedTranscript(t *testing.T) {
 	for i, q := range badQueries {
 		if _, err := f.lab.svc.ReadPublishedPodcast(ctx, q); !errors.Is(err, ErrPodcastInvalid) {
 			t.Fatalf("bad query %d (%+v): err = %v, want ErrPodcastInvalid", i, q, err)
+		}
+	}
+
+	// F5: Exact rational duration bounds accept exact 5.000s and 900.000s spans
+	// even when IEEE-754 float subtraction drifts below 5 or above 900.
+	for _, span := range []struct{ start, end float64 }{
+		{3.008, 8.008},
+		{3.008, 903.008},
+	} {
+		out, err := f.lab.svc.ReadPublishedPodcast(ctx, PublishedPodcastQuery{
+			EpisodeID: f.episodeID,
+			Start:     f64p(span.start),
+			End:       f64p(span.end),
+		})
+		if err != nil {
+			t.Fatalf("F5 exact span %v..%v rejected: %v", span.start, span.end, err)
+		}
+		if out.SourceKind != "podcast_transcript" {
+			t.Fatalf("F5 exact span %v..%v source_kind = %q", span.start, span.end, out.SourceKind)
 		}
 	}
 

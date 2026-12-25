@@ -180,12 +180,14 @@ func defaultRelatedTuning() relatedTuning {
 // RelatedStories is the answer for one story: the same body shape whether
 // the story has links, none, or is unknown.
 type RelatedStories struct {
-	Route       string        `json:"route"`
-	Revision    int           `json:"revision"`
-	Basis       RelatedBasis  `json:"basis"`
-	Partial     bool          `json:"partial"`
-	GeneratedAt time.Time     `json:"generated_at"`
-	Links       []RelatedLink `json:"links"`
+	Route           string                `json:"route"`
+	Revision        int                   `json:"revision"`
+	Basis           RelatedBasis          `json:"basis"`
+	Partial         bool                  `json:"partial"`
+	GeneratedAt     time.Time             `json:"generated_at"`
+	Links           []RelatedLink         `json:"links"`
+	PodcastClips    []AskedPodcastClip    `json:"podcast_clips,omitempty"`
+	PodcastPassages []AskedPodcastPassage `json:"podcast_passages,omitempty"`
 }
 
 // RelatedBasis says why a list is what it is, so an operator or a test can
@@ -674,7 +676,27 @@ func (s *Service) relatedWalk(ctx context.Context, bare string, limit int, t rel
 	out.Revision = latest.Revision
 	key := fmt.Sprintf("%s|%d|%s|%d", head.routeMeta.TargetID, latest.Revision, out.Basis.Mode, limit)
 	if cached, ok := c.get(key); ok {
-		return cached, nil
+		res := *cached
+		res.PodcastClips = nil
+		res.PodcastPassages = nil
+		if ctx.Err() == nil {
+			clips, passages, perr := s.relatedPodcastCandidates(ctx, og, latest.CanonicalID, t)
+			if perr != nil {
+				if ctx.Err() != nil || isStatementTimeout(perr) || errors.Is(perr, context.DeadlineExceeded) {
+					res.Partial = true
+				} else {
+					log.Printf("related: podcasts unavailable: %v", perr)
+				}
+			} else {
+				if len(clips) > 0 {
+					res.PodcastClips = clips
+				}
+				if len(passages) > 0 {
+					res.PodcastPassages = passages
+				}
+			}
+		}
+		return &res, nil
 	}
 
 	pubObj, err := og.GetObject(ctx, head.routeMeta.TargetID)
@@ -730,13 +752,37 @@ func (s *Service) relatedWalk(ctx context.Context, bare string, limit int, t rel
 	if relatedFloorOn(t) && len(out.Links) < min(t.MinLinks, limit) {
 		out.Links = floorRelated(self, out.Links, s.relatedFloorPool(ctx, t), now, t, min(t.MinLinks, limit))
 	}
+	if !partial && ctx.Err() == nil {
+		// Cache only story links: podcast fields depend on live featured-feed,
+		// owner, and tombstone state and must never be served stale from cache.
+		storyOnly := *out
+		storyOnly.PodcastClips = nil
+		storyOnly.PodcastPassages = nil
+		c.put(key, &storyOnly)
+	}
+	if ctx.Err() == nil {
+		clips, passages, perr := s.relatedPodcastCandidates(ctx, og, latest.CanonicalID, t)
+		if perr != nil {
+			if ctx.Err() != nil || isStatementTimeout(perr) || errors.Is(perr, context.DeadlineExceeded) {
+				partial = true
+			} else {
+				log.Printf("related: podcasts unavailable: %v", perr)
+			}
+		} else {
+			if len(clips) > 0 {
+				out.PodcastClips = clips
+			}
+			if len(passages) > 0 {
+				out.PodcastPassages = passages
+			}
+		}
+	}
 	if partial || ctx.Err() != nil {
 		// Over budget: keep whatever strong, vector, relies_on and floor
-		// links were collected, flag partial, and never cache the answer.
+		// links were collected and flag partial.
 		out.Partial = true
 		return out, nil
 	}
-	c.put(key, out)
 	return out, nil
 }
 

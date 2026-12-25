@@ -6,9 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -668,7 +671,65 @@ func (s *Service) ExportPublicationByRoute(ctx context.Context, routePath, forma
 	}, nil
 }
 
-// SearchPublished searches published textures via the object graph.
+// searchPublishedSemanticMin is the minimum cosine similarity required for a
+// semantic-only hit (no exact substring/title match) in SearchPublished.
+const searchPublishedSemanticMin = 0.50
+
+// searchAllPublicStoryVectors reads nearest public vec_story_passages across
+// all publish modes (including public owner-mode Textures) using
+// vecStoryEligibleSQL, for SearchPublished only.
+func (s *Service) searchAllPublicStoryVectors(ctx context.Context, query string, limit int) ([]VectorStoryHit, error) {
+	if s == nil || s.store == nil || limit <= 0 || strings.TrimSpace(query) == "" {
+		return nil, nil
+	}
+	if why := s.store.vec.unsupportedReason(); why != "" {
+		return nil, nil
+	}
+	if !s.store.VectorsReady() {
+		present, err := s.store.vectorTablesPresent(ctx)
+		if err != nil || !present {
+			return nil, nil
+		}
+		s.store.vec.ready.Store(true)
+	}
+	emb := s.store.searchEmbedder()
+	if emb == nil {
+		return nil, nil
+	}
+	vs, err := emb.Embed(ctx, []string{embedder.QueryInput(query)})
+	if err != nil || len(vs) == 0 {
+		return nil, err
+	}
+	lit := vecLiteral(vs[0])
+	ctx, cancel := withVectorDeadline(ctx)
+	defer cancel()
+	tx, err := s.store.beginVectorRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	hits, err := readNearestWidening(ctx, tx, limit, func(near int) (string, []any) {
+		return `SELECT v.story_id, v.version_id, v.ordinal, to_char(v.day, 'YYYY-MM-DD'), v.text_sha, 1 - v.dist AS score, ` + vecStoryEligibleSQL + ` AS eligible
+			FROM (SELECT v.story_id, v.version_id, v.ordinal, v.day, v.text_sha, v.publish_mode, v.embedding <=> ?::halfvec(256) AS dist
+				FROM vec_story_passages v WHERE v.model = ? AND v.embedding IS NOT NULL
+				ORDER BY v.embedding <=> ?::halfvec(256) LIMIT ?) v`, []any{lit, embedder.ModelHash, lit, near}
+	}, func(rows *sql.Rows) (VectorStoryHit, bool, error) {
+		var h VectorStoryHit
+		var eligible bool
+		err := rows.Scan(&h.PublicationID, &h.VersionID, &h.Ordinal, &h.Day, &h.TextSHA, &h.Score, &eligible)
+		return h, eligible, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
+	return hits, nil
+}
+
+// SearchPublished searches published textures via the derived BM25 indexes
+// (stories, opinion, and other public publications) plus bounded semantic
+// vectors over all public publications (including public owner-mode Textures).
+// It no longer performs an O(N) linear scan of publishedPieceScanMax rows.
 func (s *Service) SearchPublished(ctx context.Context, query string) (*RetrievalSearchResponse, error) {
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("platform service unavailable")
@@ -680,16 +741,100 @@ func (s *Service) SearchPublished(ctx context.Context, query string) (*Retrieval
 	query = strings.TrimSpace(query)
 	lowerQuery := strings.ToLower(query)
 
-	// Every publication, newest first, up to the scan cap (this read used to
-	// stop at the first 100 rows), then follow edges to get route + version +
-	// blob.
-	pubObjs, _, err := s.scanPublicationRows(ctx, publishedPieceScanMax)
-	if err != nil {
-		return nil, fmt.Errorf("platform retrieval: list publications: %w", err)
+	if _, err := s.refreshPieceIndex(ctx, publishedPieceSliceBudget, false); err != nil {
+		return nil, fmt.Errorf("platform retrieval: refresh index: %w", err)
+	}
+
+	const candCap = 60
+	type pubCand struct {
+		id       string
+		bm25     float64
+		vecScore float64
+		updated  time.Time
+		matched  bool
+	}
+	byID := map[string]*pubCand{}
+	var order []string
+	addCand := func(id string, bm25, vec float64, updated time.Time, matched bool) {
+		c := byID[id]
+		if c == nil {
+			c = &pubCand{id: id}
+			byID[id] = c
+			order = append(order, id)
+		}
+		if bm25 > c.bm25 {
+			c.bm25 = bm25
+		}
+		if vec > c.vecScore {
+			c.vecScore = vec
+		}
+		if updated.After(c.updated) {
+			c.updated = updated
+		}
+		c.matched = c.matched || matched
+	}
+
+	if lowerQuery == "" {
+		r1 := s.pieces.recent(candCap)
+		r2 := s.otherPublicPieces.recent(candCap)
+		for _, c := range r1 {
+			addCand(c.id, 0, 0, c.updated, false)
+		}
+		for _, c := range r2 {
+			addCand(c.id, 0, 0, c.updated, false)
+		}
+		sort.SliceStable(order, func(i, j int) bool {
+			a, b := byID[order[i]], byID[order[j]]
+			if !a.updated.Equal(b.updated) {
+				return a.updated.After(b.updated)
+			}
+			return a.id > b.id
+		})
+	} else {
+		if terms := distinctQueryTerms(query); len(terms) > 0 {
+			c1, _ := s.pieces.rank(terms, candCap)
+			c2, _ := s.otherPublicPieces.rank(terms, candCap)
+			for _, c := range c1 {
+				addCand(c.id, c.score, 0, c.updated, true)
+			}
+			for _, c := range c2 {
+				addCand(c.id, c.score, 0, c.updated, true)
+			}
+		}
+		if len(query) <= askQueryMaxBytes {
+			vctx, vcancel := context.WithTimeout(ctx, publishedPieceVectorDeadline)
+			vecHits, _ := s.searchAllPublicStoryVectors(vctx, query, 40)
+			vcancel()
+			seenVec := map[string]bool{}
+			for _, h := range vecHits {
+				if h.PublicationID == "" || seenVec[h.PublicationID] {
+					continue
+				}
+				seenVec[h.PublicationID] = true
+				addCand(h.PublicationID, 0, h.Score, time.Time{}, true)
+			}
+		}
+		if len(order) > 80 {
+			sort.SliceStable(order, func(i, j int) bool {
+				a, b := byID[order[i]], byID[order[j]]
+				sa := a.bm25 + a.vecScore*10
+				sb := b.bm25 + b.vecScore*10
+				if sa != sb {
+					return sa > sb
+				}
+				return a.id < b.id
+			})
+			order = order[:80]
+		}
 	}
 
 	results := []RetrievalSearchResult{}
-	for _, pubObj := range pubObjs {
+	for _, pubCanonID := range order {
+		cand := byID[pubCanonID]
+		pubObj, err := og.GetObject(ctx, pubCanonID)
+		if err != nil || pubObj.Tombstone {
+			continue
+		}
 		var pubMeta struct {
 			PublicationID string `json:"publication_id"`
 			Title         string `json:"title"`
@@ -736,7 +881,6 @@ func (s *Service) SearchPublished(ctx context.Context, query string) (*Retrieval
 		_ = json.Unmarshal(blobObj.Metadata, &blobMeta)
 
 		// Get route via routes_to edge (find route objects pointing to this publication).
-		// Since routes point TO publications, we need to query edges by to_id.
 		routeRows, err := og.store.corpus().QueryContext(ctx,
 			`SELECT from_id FROM og_edges WHERE to_id = ? AND kind = 'routes_to' AND tombstone = FALSE LIMIT 1`,
 			pubObj.CanonicalID)
@@ -792,7 +936,10 @@ func (s *Service) SearchPublished(ctx context.Context, query string) (*Retrieval
 				score += 3
 			}
 			if score == 0 {
-				continue
+				if cand.vecScore < searchPublishedSemanticMin {
+					continue
+				}
+				score = max(1, int(math.Round(cand.vecScore*10)))
 			}
 		}
 		results = append(results, RetrievalSearchResult{
@@ -807,8 +954,16 @@ func (s *Service) SearchPublished(ctx context.Context, query string) (*Retrieval
 			Snippet:              snippet(content, query),
 			Score:                score,
 		})
-		if len(results) >= 20 {
+		if lowerQuery == "" && len(results) >= 20 {
 			break
+		}
+	}
+	if lowerQuery != "" {
+		sort.SliceStable(results, func(i, j int) bool {
+			return results[i].Score > results[j].Score
+		})
+		if len(results) > 20 {
+			results = results[:20]
 		}
 	}
 	return &RetrievalSearchResponse{Query: query, Results: results}, nil

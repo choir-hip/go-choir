@@ -160,32 +160,56 @@ type pieceLoad struct {
 // loadPiece reads a publication's latest published version. ok is false for
 // anything research does not search or cannot read.
 func (s *Service) loadPiece(ctx context.Context, og *ObjectGraphStore, row frontPublicationRow) (pieceLoad, bool) {
+	load, ok, _ := s.loadPublicationRow(ctx, og, row, true)
+	return load, ok
+}
+
+// loadPublicPublication reads any active public publication's latest published
+// version (including public owner-mode Textures). permanent is true when the
+// row is deterministically non-public/ineligible (not a transient read error).
+func (s *Service) loadPublicPublication(ctx context.Context, og *ObjectGraphStore, row frontPublicationRow) (pieceLoad, bool, bool) {
+	return s.loadPublicationRow(ctx, og, row, false)
+}
+
+func (s *Service) loadPublicationRow(ctx context.Context, og *ObjectGraphStore, row frontPublicationRow, requirePieceKind bool) (pieceLoad, bool, bool) {
 	var meta frontPublicationMeta
 	if err := json.Unmarshal(row.Metadata, &meta); err != nil {
-		return pieceLoad{}, false
+		return pieceLoad{}, false, true
 	}
 	if meta.State != "published" || strings.TrimSpace(meta.RoutePath) == "" {
-		return pieceLoad{}, false
+		return pieceLoad{}, false, true
 	}
 	kind := s.pieceKind(meta)
+	if requirePieceKind && kind == "" {
+		return pieceLoad{}, false, true
+	}
 	if kind == "" {
-		return pieceLoad{}, false
+		kind = "publication"
 	}
 	versions, err := publishedVersions(ctx, og, row.CanonicalID)
-	if err != nil || len(versions) == 0 {
-		return pieceLoad{}, false
+	if err != nil {
+		return pieceLoad{}, false, false
+	}
+	if len(versions) == 0 {
+		return pieceLoad{}, false, true
 	}
 	versionObj, err := og.GetObject(ctx, versions[len(versions)-1].CanonicalID)
 	if err != nil {
-		return pieceLoad{}, false
+		return pieceLoad{}, false, false
 	}
 	manifest, err := s.frontManifest(ctx, og, versionObj.CanonicalID)
-	if err != nil || !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) || manifest.StorageRef == "" {
-		return pieceLoad{}, false
+	if err != nil {
+		return pieceLoad{}, false, false
+	}
+	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
+		return pieceLoad{}, false, true
+	}
+	if manifest.StorageRef == "" {
+		return pieceLoad{}, false, false
 	}
 	contentBytes, err := s.readBlob(manifest.StorageRef)
 	if err != nil {
-		return pieceLoad{}, false
+		return pieceLoad{}, false, false
 	}
 	return pieceLoad{
 		meta:    meta,
@@ -193,7 +217,58 @@ func (s *Service) loadPiece(ctx context.Context, og *ObjectGraphStore, row front
 		title:   strings.TrimSpace(firstNonEmpty(meta.Title, manifest.Title)),
 		content: string(contentBytes),
 		route:   normalizePublicationRoutePath(meta.RoutePath),
-	}, true
+	}, true, false
+}
+
+func (ix *pieceIndex) ensureInitLocked() {
+	if ix.slot == nil {
+		ix.slot = map[string]int32{}
+		ix.postings = map[string][]piecePosting{}
+	}
+}
+
+func (ix *pieceIndex) removeAndClear(id string) {
+	ix.mu.Lock()
+	ix.removeLocked(id)
+	delete(ix.dirty, id)
+	delete(ix.gaveUp, id)
+	ix.mu.Unlock()
+}
+
+func (ix *pieceIndex) putAndClear(id, title, content string, updated time.Time) {
+	ix.mu.Lock()
+	ix.ensureInitLocked()
+	ix.putLocked(id, title, content, updated)
+	delete(ix.dirty, id)
+	delete(ix.gaveUp, id)
+	ix.mu.Unlock()
+}
+
+func (ix *pieceIndex) markDirty(row frontPublicationRow) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if at, ok := ix.gaveUp[row.CanonicalID]; ok && at.Equal(row.UpdatedAt) {
+		return
+	}
+	delete(ix.gaveUp, row.CanonicalID)
+	if ix.dirty == nil {
+		ix.dirty = map[string]*pieceDirty{}
+	}
+	d := ix.dirty[row.CanonicalID]
+	if d == nil {
+		d = &pieceDirty{}
+		ix.dirty[row.CanonicalID] = d
+	}
+	d.row = row
+	d.fails++
+	if d.fails >= pieceDirtyMaxFails {
+		log.Printf("corpusd: published piece index: giving up on %s after %d failed loads", row.CanonicalID, d.fails)
+		delete(ix.dirty, row.CanonicalID)
+		if ix.gaveUp == nil {
+			ix.gaveUp = map[string]time.Time{}
+		}
+		ix.gaveUp[row.CanonicalID] = row.UpdatedAt
+	}
 }
 
 // removeLocked drops a document's postings. The caller holds mu.
@@ -286,10 +361,20 @@ func (s *Service) refreshPieceIndex(ctx context.Context, budget time.Duration, w
 	deadline := time.Now().Add(budget)
 	ix.mu.RLock()
 	retry := make([]frontPublicationRow, 0, len(ix.dirty))
+	seenRetry := make(map[string]bool, len(ix.dirty))
 	for _, d := range ix.dirty {
 		retry = append(retry, d.row)
+		seenRetry[d.row.CanonicalID] = true
 	}
 	ix.mu.RUnlock()
+	s.otherPublicPieces.mu.RLock()
+	for _, d := range s.otherPublicPieces.dirty {
+		if !seenRetry[d.row.CanonicalID] {
+			retry = append(retry, d.row)
+			seenRetry[d.row.CanonicalID] = true
+		}
+	}
+	s.otherPublicPieces.mu.RUnlock()
 	for _, row := range retry {
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			break
@@ -304,6 +389,7 @@ func (s *Service) refreshPieceIndex(ctx context.Context, budget time.Duration, w
 			ix.removeLocked(row.CanonicalID)
 			delete(ix.dirty, row.CanonicalID)
 			ix.mu.Unlock()
+			s.otherPublicPieces.removeAndClear(row.CanonicalID)
 			continue
 		}
 		s.indexPieceRow(ctx, og, row)
@@ -337,6 +423,7 @@ func (s *Service) refreshPieceIndex(ctx context.Context, budget time.Duration, w
 					delete(ix.pending, p.id)
 				}
 				ix.mu.Unlock()
+				s.otherPublicPieces.removeAndClear(p.id)
 			}
 			continue
 		}
@@ -349,6 +436,7 @@ func (s *Service) refreshPieceIndex(ctx context.Context, budget time.Duration, w
 				delete(ix.pending, p.id)
 			}
 			ix.mu.Unlock()
+			s.otherPublicPieces.removeAndClear(p.id)
 			continue
 		}
 		s.indexPieceRow(ctx, og, frontPublicationRow{
@@ -445,47 +533,43 @@ func (s *Service) looksSearchable(row frontPublicationRow) bool {
 	return meta.State == "published" && strings.TrimSpace(meta.RoutePath) != "" && s.pieceKind(meta) != ""
 }
 
+func (s *Service) looksPublicPublication(row frontPublicationRow) bool {
+	var meta frontPublicationMeta
+	if json.Unmarshal(row.Metadata, &meta) != nil {
+		return false
+	}
+	return meta.State == "published" && strings.TrimSpace(meta.RoutePath) != ""
+}
+
 func (s *Service) indexPieceRow(ctx context.Context, og *ObjectGraphStore, row frontPublicationRow) {
 	load, ok := s.loadPiece(ctx, og, row)
 	ix := &s.pieces
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	if !ok {
-		if s.looksSearchable(row) {
-			// A published piece that could not be read: keep what is indexed
-			// and retry on the next refresh.
-			if at, ok := ix.gaveUp[row.CanonicalID]; ok && at.Equal(row.UpdatedAt) {
-				return
-			}
-			delete(ix.gaveUp, row.CanonicalID)
-			if ix.dirty == nil {
-				ix.dirty = map[string]*pieceDirty{}
-			}
-			d := ix.dirty[row.CanonicalID]
-			if d == nil {
-				d = &pieceDirty{}
-				ix.dirty[row.CanonicalID] = d
-			}
-			d.row = row
-			d.fails++
-			if d.fails >= pieceDirtyMaxFails {
-				log.Printf("corpusd: published piece index: giving up on %s after %d failed loads", row.CanonicalID, d.fails)
-				delete(ix.dirty, row.CanonicalID)
-				if ix.gaveUp == nil {
-					ix.gaveUp = map[string]time.Time{}
-				}
-				ix.gaveUp[row.CanonicalID] = row.UpdatedAt
-			}
-			return
-		}
-		// Not a searchable piece now (withdrawn, or never one).
-		ix.removeLocked(row.CanonicalID)
-		delete(ix.dirty, row.CanonicalID)
+	if ok {
+		ix.putAndClear(row.CanonicalID, load.title, load.content, row.UpdatedAt)
+		s.otherPublicPieces.removeAndClear(row.CanonicalID)
 		return
 	}
-	ix.putLocked(row.CanonicalID, load.title, load.content, row.UpdatedAt)
+	if s.looksSearchable(row) {
+		// A published piece that could not be read: keep what is indexed
+		// and retry on the next refresh.
+		ix.markDirty(row)
+		return
+	}
+	// Not a searchable piece now (withdrawn, or an owner-mode / other public
+	// publication). Remove from s.pieces first without nesting mutexes.
+	ix.mu.Lock()
+	ix.removeLocked(row.CanonicalID)
 	delete(ix.dirty, row.CanonicalID)
-	delete(ix.gaveUp, row.CanonicalID)
+	ix.mu.Unlock()
+
+	if pubLoad, pubOK, permanent := s.loadPublicPublication(ctx, og, row); pubOK {
+		s.otherPublicPieces.putAndClear(row.CanonicalID, pubLoad.title, pubLoad.content, row.UpdatedAt)
+		return
+	} else if !permanent && s.looksPublicPublication(row) {
+		s.otherPublicPieces.markDirty(row)
+		return
+	}
+	s.otherPublicPieces.removeAndClear(row.CanonicalID)
 }
 
 // WarmPublishedPieceIndex builds the index from the store, in the
@@ -503,9 +587,10 @@ func (s *Service) WarmPublishedPieceIndex(ctx context.Context) {
 }
 
 type pieceCandidate struct {
-	id    string
-	score float64
-	slot  int32
+	id      string
+	score   float64
+	slot    int32
+	updated time.Time
 }
 
 // rank scores every live document that holds at least one query term and
@@ -562,7 +647,7 @@ func (ix *pieceIndex) recent(n int) []pieceCandidate {
 	var out []pieceCandidate
 	for slot := range ix.docs {
 		if ix.docs[slot].live {
-			out = append(out, pieceCandidate{id: ix.docs[slot].id, score: 1, slot: int32(slot)})
+			out = append(out, pieceCandidate{id: ix.docs[slot].id, score: 1, slot: int32(slot), updated: ix.docs[slot].updated})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

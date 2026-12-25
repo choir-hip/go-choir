@@ -18,6 +18,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
@@ -59,6 +61,8 @@ const (
 	askRecencyHalfLife = 72 * time.Hour
 	askRecencyFloor    = 0.05
 	askRRFK            = 60.0
+	askExtraLimit      = 5
+	askExtraOverfetch  = 15
 )
 
 // askDeadline bounds the whole read, the vector half and the row reads
@@ -96,16 +100,64 @@ type AskedStory struct {
 	VectorScore float64 `json:"vector_score,omitempty"`
 }
 
+// AskedTake is one live, non-drill take matched by vector for a listener's ask.
+// PublisherKey is never serialized.
+type AskedTake struct {
+	TakeID          string  `json:"take_id"`
+	Publisher       string  `json:"publisher"`
+	RespondsToRoute string  `json:"responds_to_route,omitempty"`
+	RespondsToTitle string  `json:"responds_to_title,omitempty"`
+	Transcript      string  `json:"transcript"`
+	PublishedAt     string  `json:"published_at,omitempty"`
+	DurationSeconds float64 `json:"duration_seconds,omitempty"`
+	VectorScore     float64 `json:"vector_score,omitempty"`
+}
+
+// AskedPodcastClip is one featured-feed podcast clip matched by vector.
+type AskedPodcastClip struct {
+	ClipID       string  `json:"clip_id"`
+	EpisodeID    string  `json:"episode_id"`
+	StoryRoute   string  `json:"story_route,omitempty"`
+	Show         string  `json:"show"`
+	EpisodeTitle string  `json:"episode_title"`
+	PublishedAt  string  `json:"published_at,omitempty"`
+	AudioURL     string  `json:"audio_url,omitempty"`
+	StartSec     float64 `json:"start_sec"`
+	EndSec       float64 `json:"end_sec"`
+	Quote        string  `json:"quote"`
+	Handle       string  `json:"handle"`
+	VectorScore  float64 `json:"vector_score,omitempty"`
+}
+
+// AskedPodcastPassage is one featured-feed bounded transcript passage matched
+// by vector. Snippet is capped to podcastQuoteMaxRunes (never a full transcript).
+type AskedPodcastPassage struct {
+	EpisodeID    string  `json:"episode_id"`
+	Show         string  `json:"show"`
+	EpisodeTitle string  `json:"episode_title"`
+	PublishedAt  string  `json:"published_at,omitempty"`
+	StartSec     float64 `json:"start_sec"`
+	EndSec       float64 `json:"end_sec"`
+	FirstSeg     int     `json:"first_seg"`
+	LastSeg      int     `json:"last_seg"`
+	Snippet      string  `json:"snippet"`
+	Handle       string  `json:"handle"`
+	VectorScore  float64 `json:"vector_score,omitempty"`
+}
+
 // PublishedAsk is the answer. Vector is "answered", or the reason the vector
 // half did not run (the keyword rows are still answered). Capped says the
 // keyword index is still being built. Partial says rows may be missing because
 // some could not be read (a count, never a definite nothing).
 type PublishedAsk struct {
-	Query   string       `json:"query"`
-	Stories []AskedStory `json:"stories"`
-	Vector  string       `json:"vector"`
-	Capped  bool         `json:"capped,omitempty"`
-	Partial string       `json:"partial,omitempty"`
+	Query           string                `json:"query"`
+	Stories         []AskedStory          `json:"stories"`
+	Takes           []AskedTake           `json:"takes,omitempty"`
+	PodcastClips    []AskedPodcastClip    `json:"podcast_clips,omitempty"`
+	PodcastPassages []AskedPodcastPassage `json:"podcast_passages,omitempty"`
+	Vector          string                `json:"vector"`
+	Capped          bool                  `json:"capped,omitempty"`
+	Partial         string                `json:"partial,omitempty"`
 }
 
 // askVectorHit is one story the vector half found, best first.
@@ -120,18 +172,21 @@ type askVectorHit struct {
 // is logged with every ask (askVectors) and a shortfall is marked "short".
 func askVectorPassageLimit(n int) int { return min(n*2, askMaxPassages) }
 
-// askVectors runs the vector half: the nearest story passages for the query,
-// one hit per publication, best first. why is empty when it answered.
-func (s *Service) askVectors(ctx context.Context, query string, n int) ([]askVectorHit, string) {
-	if s.askVectorHook != nil {
-		return s.askVectorHook(ctx, query, n)
-	}
+// askVectors runs the story vector half using a precomputed query vector (or
+// embeds the query via searchVectorsBounded when qVec is nil).
+func (s *Service) askVectorsWithQueryVector(ctx context.Context, query string, qVec []float32, n int) ([]askVectorHit, string) {
 	if s.store == nil {
 		return nil, "no store"
 	}
 	passages := askVectorPassageLimit(n)
 	started := time.Now()
-	vr, why := s.store.searchVectorsBounded(ctx, VectorSearchRequest{Query: query, StoryLimit: passages})
+	req := VectorSearchRequest{StoryLimit: passages}
+	if qVec != nil {
+		req.Vector = qVec
+	} else {
+		req.Query = query
+	}
+	vr, why := s.store.searchVectorsBounded(ctx, req)
 	ms := time.Since(started).Milliseconds()
 	if why != "" {
 		log.Printf("corpusd: published ask vector: ms=%d asked=%d passages=0 stories=0 failed=%q", ms, passages, why)
@@ -166,6 +221,316 @@ func (s *Service) askVectors(ctx context.Context, query string, n int) ([]askVec
 	return out, note
 }
 
+// askVectors runs the vector half: the nearest story passages for the query,
+// one hit per publication, best first. why is empty when it answered.
+func (s *Service) askVectors(ctx context.Context, query string, n int) ([]askVectorHit, string) {
+	if s.askVectorHook != nil {
+		return s.askVectorHook(ctx, query, n)
+	}
+	return s.askVectorsWithQueryVector(ctx, query, nil, n)
+}
+
+func podcastEpisodeHandle(episodeID string, startSec, endSec float64) string {
+	return fmt.Sprintf("podcast:ep:%s#t=%d-%d", episodeID, int(math.Round(startSec*1000)), int(math.Round(endSec*1000)))
+}
+
+func podcastPassageSnippet(tr *PodcastTranscript, firstSeg, lastSeg, maxRunes int) string {
+	if tr == nil || len(tr.Segments) == 0 || maxRunes <= 0 {
+		return ""
+	}
+	if firstSeg < 0 {
+		firstSeg = 0
+	}
+	if lastSeg >= len(tr.Segments) {
+		lastSeg = len(tr.Segments) - 1
+	}
+	if firstSeg > lastSeg {
+		return ""
+	}
+	var parts []string
+	for i := firstSeg; i <= lastSeg; i++ {
+		text := strings.TrimSpace(tr.Segments[i].Text)
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.TrimSpace(cutRunes(strings.Join(parts, " "), maxRunes))
+}
+
+func (s *Service) hydrateAskedTakes(ctx context.Context, og *ObjectGraphStore, hits []VectorTakeHit, hiddenTakes, blockedPublishers map[string]bool, limit int) []AskedTake {
+	if len(hits) == 0 || limit <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(hits))
+	seen := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		if h.TakeID == "" || seen[h.TakeID] || hiddenTakes[h.TakeID] || blockedPublishers[h.PublisherKey] {
+			continue
+		}
+		seen[h.TakeID] = true
+		ids = append(ids, h.TakeID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	objs, err := og.GetObjects(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	var out []AskedTake
+	seenOut := make(map[string]bool, limit)
+	for _, h := range hits {
+		if len(out) >= limit {
+			break
+		}
+		if h.TakeID == "" || seenOut[h.TakeID] || hiddenTakes[h.TakeID] || blockedPublishers[h.PublisherKey] {
+			continue
+		}
+		obj, ok := objs[h.TakeID]
+		if !ok || obj.Tombstone || obj.ObjectKind != ogKindTake {
+			continue
+		}
+		var r takeRow
+		if json.Unmarshal(obj.Body, &r) != nil {
+			continue
+		}
+		if r.State != TakeStateLive || r.Drill || hiddenTakes[r.TakeID] || blockedPublishers[r.PublisherKey] {
+			continue
+		}
+		seenOut[h.TakeID] = true
+		item := AskedTake{
+			TakeID:          r.TakeID,
+			Publisher:       r.Publisher,
+			Transcript:      strings.TrimSpace(cutRunes(strings.TrimSpace(r.Transcript), podcastQuoteMaxRunes)),
+			PublishedAt:     r.PublishedAt,
+			DurationSeconds: r.DurationSeconds,
+			VectorScore:     h.Score,
+		}
+		if r.RespondsTo != nil {
+			item.RespondsToRoute = r.RespondsTo.Route
+			item.RespondsToTitle = r.RespondsTo.Title
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (s *Service) hydrateFeaturedPodcastClips(ctx context.Context, og *ObjectGraphStore, featured map[string]bool, hits []VectorPodcastClipHit, limit int) []AskedPodcastClip {
+	if len(hits) == 0 || len(featured) == 0 || limit <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	clipIDs := make([]string, 0, len(hits))
+	seenClipID := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		if h.ClipID != "" && !seenClipID[h.ClipID] {
+			seenClipID[h.ClipID] = true
+			clipIDs = append(clipIDs, h.ClipID)
+		}
+	}
+	if len(clipIDs) == 0 {
+		return nil
+	}
+	clipObjs, err := og.GetObjects(ctx, clipIDs)
+	if err != nil {
+		return nil
+	}
+	type clipCandidate struct {
+		hit         VectorPodcastClipHit
+		row         podcastClipRow
+		epCanonical string
+		trCanonical string
+	}
+	cands := make([]clipCandidate, 0, len(hits))
+	depIDs := make([]string, 0, len(hits)*2)
+	seenDep := make(map[string]bool, len(hits)*2)
+	seenOut := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		if h.ClipID == "" || seenOut[h.ClipID] {
+			continue
+		}
+		clipObj, ok := clipObjs[h.ClipID]
+		if !ok || clipObj.Tombstone || clipObj.ObjectKind != ogKindPodcastClip || clipObj.OwnerID != podcastOwner {
+			continue
+		}
+		var row podcastClipRow
+		if json.Unmarshal(clipObj.Body, &row) != nil || row.ClipID == "" || row.EpisodeID == "" {
+			continue
+		}
+		epCanonical, err := podcastCanonical(ogKindPodcastEpisode, row.EpisodeID)
+		if err != nil {
+			continue
+		}
+		if h.EpisodeID != "" && h.EpisodeID != epCanonical {
+			continue
+		}
+		trCanonical, err := transcriptCanonicalFromEpisode(epCanonical)
+		if err != nil {
+			continue
+		}
+		seenOut[h.ClipID] = true
+		cands = append(cands, clipCandidate{hit: h, row: row, epCanonical: epCanonical, trCanonical: trCanonical})
+		if !seenDep[epCanonical] {
+			seenDep[epCanonical] = true
+			depIDs = append(depIDs, epCanonical)
+		}
+		if !seenDep[trCanonical] {
+			seenDep[trCanonical] = true
+			depIDs = append(depIDs, trCanonical)
+		}
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	depObjs, err := og.GetObjects(ctx, depIDs)
+	if err != nil {
+		return nil
+	}
+	var out []AskedPodcastClip
+	for _, c := range cands {
+		if len(out) >= limit {
+			break
+		}
+		epObj, ok := depObjs[c.epCanonical]
+		if !ok || epObj.Tombstone || epObj.ObjectKind != ogKindPodcastEpisode || epObj.OwnerID != podcastOwner {
+			continue
+		}
+		trObj, ok := depObjs[c.trCanonical]
+		if !ok || trObj.Tombstone || trObj.ObjectKind != ogKindPodcastTranscript || trObj.OwnerID != podcastOwner {
+			continue
+		}
+		var ep PodcastEpisode
+		if json.Unmarshal(epObj.Body, &ep) != nil || ep.EpisodeID == "" {
+			continue
+		}
+		norm, nerr := NormalizeFeedURL(ep.FeedURL)
+		if nerr != nil || !featured[norm] {
+			continue
+		}
+		publishedAt := ""
+		if !ep.Published.IsZero() {
+			publishedAt = ep.Published.UTC().Format(time.RFC3339)
+		}
+		out = append(out, AskedPodcastClip{
+			ClipID:       c.row.ClipID,
+			EpisodeID:    ep.EpisodeID,
+			StoryRoute:   c.row.StoryRoute,
+			Show:         ep.Show,
+			EpisodeTitle: ep.Title,
+			PublishedAt:  publishedAt,
+			AudioURL:     ep.EnclosureURL,
+			StartSec:     c.row.Start,
+			EndSec:       c.row.End,
+			Quote:        strings.TrimSpace(cutRunes(strings.TrimSpace(c.row.Quote), podcastQuoteMaxRunes)),
+			Handle:       "podcast:clip:" + c.row.ClipID,
+			VectorScore:  c.hit.Score,
+		})
+	}
+	return out
+}
+
+func (s *Service) hydrateFeaturedPodcastPassages(ctx context.Context, og *ObjectGraphStore, featured map[string]bool, hits []VectorPodcastPassageHit, limit int) []AskedPodcastPassage {
+	if len(hits) == 0 || len(featured) == 0 || limit <= 0 || ctx.Err() != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(hits)*2)
+	seenID := make(map[string]bool, len(hits)*2)
+	for _, h := range hits {
+		if h.EpisodeID == "" {
+			continue
+		}
+		if !seenID[h.EpisodeID] {
+			seenID[h.EpisodeID] = true
+			ids = append(ids, h.EpisodeID)
+		}
+		if trCanon, err := transcriptCanonicalFromEpisode(h.EpisodeID); err == nil && !seenID[trCanon] {
+			seenID[trCanon] = true
+			ids = append(ids, trCanon)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	objs, err := og.GetObjects(ctx, ids)
+	if err != nil {
+		return nil
+	}
+	var out []AskedPodcastPassage
+	seenEp := make(map[string]bool, limit)
+	for _, h := range hits {
+		if len(out) >= limit {
+			break
+		}
+		if h.EpisodeID == "" || seenEp[h.EpisodeID] {
+			continue
+		}
+		epObj, ok := objs[h.EpisodeID]
+		if !ok || epObj.Tombstone || epObj.ObjectKind != ogKindPodcastEpisode || epObj.OwnerID != podcastOwner {
+			continue
+		}
+		var ep PodcastEpisode
+		if json.Unmarshal(epObj.Body, &ep) != nil || ep.EpisodeID == "" {
+			continue
+		}
+		norm, nerr := NormalizeFeedURL(ep.FeedURL)
+		if nerr != nil || !featured[norm] {
+			continue
+		}
+		trCanon, err := transcriptCanonicalFromEpisode(h.EpisodeID)
+		if err != nil {
+			continue
+		}
+		trObj, ok := objs[trCanon]
+		if !ok || trObj.Tombstone || trObj.ObjectKind != ogKindPodcastTranscript || trObj.OwnerID != podcastOwner {
+			continue
+		}
+		var tr PodcastTranscript
+		if json.Unmarshal(trObj.Body, &tr) != nil {
+			continue
+		}
+		if h.FirstSeg < 0 || h.LastSeg < h.FirstSeg || h.LastSeg >= len(tr.Segments) {
+			continue
+		}
+		var snippet string
+		if h.TextSHA != "" {
+			matched := ""
+			for _, p := range cutPodcastPassages(tr.Segments[h.FirstSeg : h.LastSeg+1]) {
+				if embedder.TextSHA(p.Text) == h.TextSHA {
+					matched = p.Text
+					break
+				}
+			}
+			if matched == "" {
+				continue
+			}
+			snippet = strings.TrimSpace(cutRunes(strings.TrimSpace(matched), podcastQuoteMaxRunes))
+		} else {
+			snippet = podcastPassageSnippet(&tr, h.FirstSeg, h.LastSeg, podcastQuoteMaxRunes)
+		}
+		if snippet == "" {
+			continue
+		}
+		seenEp[h.EpisodeID] = true
+		publishedAt := ""
+		if !ep.Published.IsZero() {
+			publishedAt = ep.Published.UTC().Format(time.RFC3339)
+		}
+		out = append(out, AskedPodcastPassage{
+			EpisodeID:    ep.EpisodeID,
+			Show:         ep.Show,
+			EpisodeTitle: ep.Title,
+			PublishedAt:  publishedAt,
+			StartSec:     h.StartSec,
+			EndSec:       h.EndSec,
+			FirstSeg:     h.FirstSeg,
+			LastSeg:      h.LastSeg,
+			Snippet:      snippet,
+			Handle:       podcastEpisodeHandle(ep.EpisodeID, h.StartSec, h.EndSec),
+			VectorScore:  h.Score,
+		})
+	}
+	return out
+}
+
 // askScore combines reciprocal rank fusion over the keyword and vector halves
 // with an exponential recency multiplier on the story's update time.
 func askScore(keywordRank, vectorRank int, updatedAt, now time.Time) float64 {
@@ -197,6 +562,13 @@ func askScore(keywordRank, vectorRank int, updatedAt, now time.Time) float64 {
 // AskPublished answers one ask. limit is how many stories each half is asked
 // for (default 15, at most 20) and how many the answer returns.
 func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*PublishedAsk, error) {
+	return s.AskPublishedFor(ctx, query, limit, "")
+}
+
+// AskPublishedFor answers one ask scoped for callerKey (filtering blocked
+// publishers and reported takes when callerKey is non-empty). An invalid
+// callerKey is refused like ListTakesFor / TakeBlockedPublishers.
+func (s *Service) AskPublishedFor(ctx context.Context, query string, limit int, callerKey string) (*PublishedAsk, error) {
 	if s == nil || s.store == nil {
 		return nil, fmt.Errorf("platform service unavailable")
 	}
@@ -214,30 +586,201 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 	if limit > askMaxLimit {
 		limit = askMaxLimit
 	}
+	callerKey = strings.TrimSpace(callerKey)
+	hiddenTakes := map[string]bool{}
+	blockedPublishers := map[string]bool{}
+	var blockedList []string
+	if callerKey != "" {
+		if len(callerKey) != 64 || !validFileCASDigest(callerKey) {
+			return nil, takeInvalid("the listener is not named")
+		}
+		var err error
+		hiddenTakes, blockedPublishers, err = s.takeActionHiddenSets(ctx, og, callerKey)
+		if err != nil {
+			return nil, err
+		}
+		for k := range blockedPublishers {
+			blockedList = append(blockedList, k)
+		}
+	}
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, askDeadline)
 	defer cancel()
 
 	// The vector half starts first and runs beside the keyword half: it is the
-	// slower one (the query embedding, then the passage query), and it must not
-	// wait for the index walk.
+	// slower one (one query embedding, then parallel story/take/podcast reads),
+	// and it must not wait for the index walk.
 	type vectorAnswer struct {
 		hits []askVectorHit
 		why  string
 	}
+	type extraAnswer struct {
+		takes    []VectorTakeHit
+		clips    []VectorPodcastClipHit
+		passages []VectorPodcastPassageHit
+	}
 	vecDone := make(chan vectorAnswer, 1)
-	go func() {
-		// A panic here would end the process (no handler goroutine above it):
-		// it becomes "the vector half did not answer", logged with its stack.
-		defer func() {
-			if r := recover(); r != nil {
-				log.Printf("corpusd: published ask vector half panicked: %v\n%s", r, debug.Stack())
-				vecDone <- vectorAnswer{why: "the vector half did not answer: it failed"}
-			}
+	extraDone := make(chan extraAnswer, 1)
+	if s.askVectorHook != nil {
+		extraDone <- extraAnswer{}
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("corpusd: published ask vector half panicked: %v\n%s", r, debug.Stack())
+					vecDone <- vectorAnswer{why: "the vector half did not answer: it failed"}
+				}
+			}()
+			h, w := s.askVectorHook(ctx, query, limit*askOverfetch)
+			vecDone <- vectorAnswer{h, w}
 		}()
-		h, w := s.askVectors(ctx, query, limit*askOverfetch)
-		vecDone <- vectorAnswer{h, w}
-	}()
+	} else {
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("corpusd: published ask vector half panicked: %v\n%s", r, debug.Stack())
+					select {
+					case vecDone <- vectorAnswer{why: "the vector half did not answer: it failed"}:
+					default:
+					}
+					select {
+					case extraDone <- extraAnswer{}:
+					default:
+					}
+				}
+			}()
+			if why := s.store.vec.unsupportedReason(); why != "" {
+				vecDone <- vectorAnswer{why: why}
+				extraDone <- extraAnswer{}
+				return
+			}
+			if !s.store.VectorsReady() {
+				present, err := s.store.vectorTablesPresent(ctx)
+				if err != nil || !present {
+					why := "the vector tables do not exist yet"
+					if err != nil {
+						why += ": " + err.Error()
+					}
+					vecDone <- vectorAnswer{why: why}
+					extraDone <- extraAnswer{}
+					return
+				}
+				s.store.vec.ready.Store(true)
+			}
+			emb := s.store.searchEmbedder()
+			if emb == nil {
+				vecDone <- vectorAnswer{why: "no embedder is configured"}
+				extraDone <- extraAnswer{}
+				return
+			}
+			doneEmbed := s.store.retrievalTimer(retrievalVectorEmbed)
+			vs, err := emb.Embed(ctx, []string{embedder.QueryInput(query)})
+			doneEmbed("query", 1, err)
+			if err != nil || len(vs) == 0 {
+				why := "the embedder did not answer"
+				if err != nil {
+					why += ": " + err.Error()
+				}
+				vecDone <- vectorAnswer{why: why}
+				extraDone <- extraAnswer{}
+				return
+			}
+			qVec := vs[0]
+
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("corpusd: published ask stories vector panicked: %v\n%s", r, debug.Stack())
+						vecDone <- vectorAnswer{why: "the vector half did not answer: it failed"}
+					}
+				}()
+				h, w := s.askVectorsWithQueryVector(ctx, query, qVec, limit*askOverfetch)
+				vecDone <- vectorAnswer{h, w}
+			}()
+
+			takeCh := make(chan []VectorTakeHit, 1)
+			clipCh := make(chan []VectorPodcastClipHit, 1)
+			passCh := make(chan []VectorPodcastPassageHit, 1)
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("corpusd: published ask takes vector panicked: %v\n%s", r, debug.Stack())
+						takeCh <- nil
+					}
+				}()
+				res, err := s.store.SearchVectorTakes(ctx, qVec, askExtraOverfetch, time.Time{}, time.Time{}, blockedList)
+				if err != nil || res.Unavailable != "" {
+					takeCh <- nil
+					return
+				}
+				takeCh <- res.Hits
+			}()
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("corpusd: published ask podcast clips vector panicked: %v\n%s", r, debug.Stack())
+						clipCh <- nil
+					}
+				}()
+				res, err := s.store.SearchVectorPodcastClips(ctx, qVec, askExtraOverfetch, time.Time{}, time.Time{})
+				if err != nil || res.Unavailable != "" {
+					clipCh <- nil
+					return
+				}
+				clipCh <- res.Hits
+			}()
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Printf("corpusd: published ask podcast passages vector panicked: %v\n%s", r, debug.Stack())
+						passCh <- nil
+					}
+				}()
+				res, err := s.store.SearchVectorPodcastPassages(ctx, qVec, askExtraOverfetch, time.Time{}, time.Time{})
+				if err != nil || res.Unavailable != "" {
+					passCh <- nil
+					return
+				}
+				passCh <- res.Hits
+			}()
+
+			var ea extraAnswer
+			for remaining := 3; remaining > 0; remaining-- {
+				select {
+				case h := <-takeCh:
+					ea.takes = h
+					takeCh = nil
+				case h := <-clipCh:
+					ea.clips = h
+					clipCh = nil
+				case h := <-passCh:
+					ea.passages = h
+					passCh = nil
+				case <-ctx.Done():
+					// Drain any sibling channels that already finished before exiting.
+					if takeCh != nil {
+						select {
+						case ea.takes = <-takeCh:
+						default:
+						}
+					}
+					if clipCh != nil {
+						select {
+						case ea.clips = <-clipCh:
+						default:
+						}
+					}
+					if passCh != nil {
+						select {
+						case ea.passages = <-passCh:
+						default:
+						}
+					}
+					remaining = 1
+				}
+			}
+			extraDone <- ea
+		}()
+	}
 
 	// An index that cannot catch up inside the deadline is answered from what
 	// is indexed and says so (Capped); only a real store error fails the ask.
@@ -441,6 +984,47 @@ func (s *Service) AskPublished(ctx context.Context, query string, limit int) (*P
 	if failed > 0 {
 		out.Partial = fmt.Sprintf("%d %s failed", failed, map[bool]string{true: "row read", false: "row reads"}[failed == 1])
 		log.Printf("corpusd: published ask: %s (q=%d bytes, %d stories answered)", out.Partial, len(query), len(out.Stories))
+	}
+	var ea extraAnswer
+	select {
+	case ea = <-extraDone:
+	default:
+		if ctx.Err() == nil && rctx.Err() == nil {
+			wait := time.NewTimer(50 * time.Millisecond)
+			select {
+			case ea = <-extraDone:
+			case <-wait.C:
+			case <-ctx.Done():
+				select {
+				case ea = <-extraDone:
+				default:
+				}
+			case <-rctx.Done():
+				select {
+				case ea = <-extraDone:
+				default:
+				}
+			}
+			if !wait.Stop() {
+				select {
+				case <-wait.C:
+				default:
+				}
+			}
+		}
+	}
+	if rctx.Err() == nil && len(ea.takes) > 0 {
+		out.Takes = s.hydrateAskedTakes(rctx, og, ea.takes, hiddenTakes, blockedPublishers, askExtraLimit)
+	}
+	if rctx.Err() == nil && (len(ea.clips) > 0 || len(ea.passages) > 0) {
+		if featured, ferr := s.featuredFeedSet(rctx, og); ferr == nil && len(featured) > 0 {
+			if len(ea.clips) > 0 {
+				out.PodcastClips = s.hydrateFeaturedPodcastClips(rctx, og, featured, ea.clips, askExtraLimit)
+			}
+			if len(ea.passages) > 0 {
+				out.PodcastPassages = s.hydrateFeaturedPodcastPassages(rctx, og, featured, ea.passages, askExtraLimit)
+			}
+		}
 	}
 	return out, nil
 }

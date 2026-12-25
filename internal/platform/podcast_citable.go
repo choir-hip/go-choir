@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -385,8 +386,8 @@ func (s *Service) ReadPublishedPodcast(ctx context.Context, q PublishedPodcastQu
 	if err := finiteSeconds("end", *q.End); err != nil {
 		return nil, err
 	}
-	d := *q.End - *q.Start
-	if d < podcastClipMinSeconds || d > podcastClipMaxSeconds {
+	d, ok := exactDurationInBounds(*q.Start, *q.End)
+	if !ok {
 		return nil, podcastInvalid("%.1f seconds is outside %.0f to %.0f", d, podcastClipMinSeconds, podcastClipMaxSeconds)
 	}
 	tr, err := s.readCanonicalPodcastTranscript(ctx, og, episodeID)
@@ -425,6 +426,22 @@ func (s *Service) ReadPublishedPodcast(ctx context.Context, q PublishedPodcastQu
 		Truncated:       truncated,
 		Blocks:          blocks,
 	}, nil
+}
+
+// exactDurationInBounds checks podcastClipMinSeconds <= end-start <=
+// podcastClipMaxSeconds using exact decimal rationals so IEEE-754 drift (e.g.
+// 8.008 - 3.008 = 4.999999999999999) never refuses an exact boundary span.
+func exactDurationInBounds(start, end float64) (float64, bool) {
+	sr, ok1 := new(big.Rat).SetString(strconv.FormatFloat(start, 'f', -1, 64))
+	er, ok2 := new(big.Rat).SetString(strconv.FormatFloat(end, 'f', -1, 64))
+	if !ok1 || !ok2 {
+		return end - start, false
+	}
+	diff := new(big.Rat).Sub(er, sr)
+	minR := big.NewRat(int64(podcastClipMinSeconds), 1)
+	maxR := big.NewRat(int64(podcastClipMaxSeconds), 1)
+	f, _ := diff.Float64()
+	return f, diff.Cmp(minR) >= 0 && diff.Cmp(maxR) <= 0
 }
 
 // HandleInternalPublishedPodcast serves GET /internal/platform/published/podcast.
