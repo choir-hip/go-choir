@@ -18,7 +18,7 @@ type V2Spec struct {
 // v2Structs are the types of the surface, by the name the lock gives them.
 var v2Structs = []any{
 	DocV2{}, RootV2{}, RootAttrs{}, Para{}, Span{}, Ref{}, Claims{}, ClaimRow{}, Matrix{}, MatrixColumn{}, MatrixRow{}, MatrixCell{}, Timeline{},
-	TimelineEvent{}, Scenario{}, ScenarioParam{}, ScenarioOutput{}, ExprNode{}, Clip{}, Figure{}, Changed{}, Frame{}, QuoteSpan{}, QuoteRange{},
+	TimelineEvent{}, Scenario{}, ScenarioParam{}, ScenarioOutput{}, ExprNode{}, Clip{}, Figure{}, Changed{}, Frame{}, Transclusion{}, QuoteSpan{}, QuoteRange{},
 }
 
 // v2Enums are the closed vocabularies. Each is the list the validator reads.
@@ -46,6 +46,7 @@ var v2Quotas = map[string]float64{
 	"MaxChangedIDs": MaxChangedIDs, "MaxClipMillis": MaxClipMillis, "MaxFingerprint": MaxFingerprint, "MaxPathRunes": MaxPathRunes,
 	"MaxEventRunes": MaxEventRunes, "MaxExprMagnitude": MaxExprMagnitude,
 	"MaxQuoteSegments": MaxQuoteSegments, "MaxQuoteOffset": MaxQuoteOffset,
+	"MaxTransclusions": MaxTransclusions, "MaxTransclusionRunes": MaxTransclusionRunes,
 }
 
 // v2Rules are the constants a change to which changes what is accepted, without being a bound: any change is major.

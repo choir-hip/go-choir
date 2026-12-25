@@ -16,7 +16,7 @@ import { parseBundle, parseRevision, typedBlocksOf } from './reader-parse.ts';
 import * as R from './reader.ts';
 import { resetSeam, type Reply } from './api.ts';
 import { merge, type Body } from './texture-body.ts';
-import { corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
+import { corpusImageId, corpusImageURL, figureHero, genericText, parseValues, publicView, refsOfBlock, scenarioView, shapeBlock, stepOf, toTyped, typedText, type Obj, type TypedBlock } from './texture-v2.ts';
 import { evalFlat, flattenExpr, formatNumber, type Scenario } from './texture-scenario.ts';
 
 const HERE = import.meta.dir;
@@ -33,11 +33,11 @@ const wholeJSON = (v: unknown): string => JSON.stringify(v);
 // the server's text less its numbered markers, white space collapsed the same way on both sides
 const norm = (s: string): string => s.replace(/\[\d+\]/g, '').replace(/[ ]+/g, ' ').replace(/ +([;.,)])/g, '$1').split('\n').map((l) => l.trim()).join('\n').trim();
 
-const TYPED = ['claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame'];
+const TYPED = ['claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame', 'transclusion'];
 
 describe('V1 every block kind is drawn', () => {
   const doc = asRevision(everything);
-  test('the eight typed kinds are typed blocks, each a reader block of kind v2 with its text', () => {
+  test('the nine typed kinds are typed blocks, each a reader block of kind v2 with its text', () => {
     const typed = typedBlocksOf(doc);
     expect(typed.map((t) => t.type).sort()).toEqual([...TYPED].sort());
     const v2 = doc.blocks.filter((b) => b.kind === 'v2');
@@ -140,7 +140,7 @@ describe('V3 the shapes the page decodes are the contract\'s', () => {
     expect(doc.status).toBe('ready');
     const out = await R.readerTypedShared('texture:d1', 0, '');
     expect(conforms(out, 'TextureBlocks', 'out')).toBeNull();
-    expect(out.blocks.length).toBe(8);
+    expect(out.blocks.length).toBe(9);
   });
   test('conforms() itself refuses what is wrong', () => {
     const t = typedBlocksOf(asRevision(everything))[0];
@@ -453,5 +453,27 @@ describe('a prose citation with a tier and a span', () => {
   test('keeps both fields through an edit of its paragraph', () => {
     const merged = merge(body as unknown as Body, 'The ruling stands.', 'The ruling still stands.');
     expect(wholeJSON(merged.body)).toContain(wholeJSON(attrs));
+  });
+});
+
+describe('transclusion block (v3.0.0)', () => {
+  test('toTyped, typedText, refsOfBlock and malformed fallback', () => {
+    const withCap = toTyped({ type: 'transclusion', id: 'tr1', ref: { source_entity_id: 'src_b' }, quote: 'The harbor reopened.', caption: 'Harbor report', derived_from: [{ source_entity_id: 'src_b' }] }, 'tr1')!;
+    expect(withCap.transclusion).toBeDefined();
+    expect(refsOfBlock(withCap)).toEqual([{ source_entity_id: 'src_b' }]);
+    expect(typedText(withCap)).toBe('"The harbor reopened." — Harbor report');
+
+    const noCap = toTyped({ type: 'transclusion', id: 'tr2', ref: { source_entity_id: 'src_a' }, quote: 'Seven to four.', derived_from: [{ source_entity_id: 'src_a' }] }, 'tr2')!;
+    expect(typedText(noCap)).toBe('"Seven to four."');
+
+    expect(toTyped({ type: 'transclusion', id: 'bad1', quote: 'Missing ref.' }, 'bad1')).toBeNull();
+    expect(toTyped({ type: 'transclusion', id: 'bad2', ref: { source_entity_id: 'src_a' }, quote: '' }, 'bad2')).toBeNull();
+
+    const badDoc = parseRevision({
+      revision_id: 'r', content: '',
+      body_doc: { schema: 'choir.texture_doc.v2', doc: { type: 'doc', attrs: { id: 'd' }, content: [{ type: 'transclusion', id: 'bad3', quote: 'Fallback words.', caption: 'Cap' }] } },
+      source_entities: [],
+    }, { doc_id: 'd', title: '' }, 'texture:d', []);
+    expect(badDoc.blocks[0].text).toContain('Fallback words.');
   });
 });

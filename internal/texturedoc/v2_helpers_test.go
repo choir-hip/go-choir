@@ -77,6 +77,7 @@ const richV2 = `{
    ], "derived_from": [{"source_entity_id": "src_a"}]},
   {"type": "clip", "id": "k1", "source": {"source_entity_id": "src_c"}, "start_ms": 723000, "end_ms": 761000, "fingerprint": "AQEBAQEBAQEBAQEBAQEBAQ==", "caption": "The mayor discusses the veto.", "derived_from": [{"source_entity_id": "src_c"}]},
   {"type": "figure", "id": "f1", "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000", "caption": "Budget by line.", "alt": "A bar chart of budget lines.", "ref": {"source_entity_id": "src_d"}, "derived_from": [{"source_entity_id": "src_d"}]},
+  {"type": "transclusion", "id": "tr1", "ref": {"source_entity_id": "src_b"}, "quote": "A narrow margin carried the vote.", "caption": "Vote report", "derived_from": [{"source_entity_id": "src_b"}]},
   {"type": "changed", "id": "ch1", "since": "rev-6", "added": ["c1r2"], "retired": ["c0r9"], "reworded": ["p1"]}
  ]}
 }`

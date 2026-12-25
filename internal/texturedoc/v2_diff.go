@@ -84,6 +84,7 @@ func CheckRefsKept(base, next DocV2) error {
 	nextByText := map[string]ClaimRow{}
 	nextParas := map[string]*Para{}
 	nextLedgers := map[string]*Claims{}
+	nextTransclusions := map[string]*Transclusion{}
 	for _, b := range next.Doc.Content {
 		if b.Claims != nil {
 			nextLedgers[b.Claims.ID] = b.Claims
@@ -94,6 +95,9 @@ func CheckRefsKept(base, next DocV2) error {
 		}
 		if b.Para != nil {
 			nextParas[b.Para.ID] = b.Para
+		}
+		if b.Transclusion != nil {
+			nextTransclusions[b.Transclusion.ID] = b.Transclusion
 		}
 	}
 	for _, b := range base.Doc.Content {
@@ -129,6 +133,18 @@ func CheckRefsKept(base, next DocV2) error {
 			}
 			if lost := lostRefs(refKeys(b.Para.DerivedFrom), refKeys(cur.DerivedFrom)); lost != "" {
 				return fmt.Errorf("para %s keeps its words but its derived_from lost %s", b.Para.ID, lost)
+			}
+		}
+		if b.Transclusion != nil {
+			cur, ok := nextTransclusions[b.Transclusion.ID]
+			if !ok || normalizeClaim(cur.Quote) != normalizeClaim(b.Transclusion.Quote) {
+				continue
+			}
+			if lost := lostRefs(refKeys([]Ref{b.Transclusion.Ref}), refKeys([]Ref{cur.Ref})); lost != "" {
+				return fmt.Errorf("transclusion %s keeps its quote but lost its source %s", b.Transclusion.ID, lost)
+			}
+			if lost := lostRefs(refKeys(b.Transclusion.DerivedFrom), refKeys(cur.DerivedFrom)); lost != "" {
+				return fmt.Errorf("transclusion %s keeps its quote but its derived_from lost %s", b.Transclusion.ID, lost)
 			}
 		}
 	}

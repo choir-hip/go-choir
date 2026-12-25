@@ -407,6 +407,26 @@ component FrameView
       KindLabel(label="Framing", detail=during)
       text body font-family=th.fontText font-size=remv(size * 1.05) line-height=lh color=th.fg
 
+component TransclusionView
+  inject
+    th: Theme
+  props
+    t: TextureBlock
+    b: ReaderBlock
+    address: string
+    size: number
+    lh: number
+  derive quote = match t.transclusion { case some(x) => x.quote, case none => "" }
+  derive caption = match t.transclusion { case some(x) => (match x.caption { case some(c) => c, case none => "" }), case none => "" }
+  derive ids = match t.transclusion { case some(x) => [x.ref.source_entity_id], case none => [] }
+  view
+    row width="100%" gap=12 align-items="stretch" testId=`v2-transclusion-${t.id}`
+      box width=3 align-self="stretch" background-color=th.accent
+      column flex=1 min-width=0 gap=4
+        KindLabel(label="Transclusion", detail=caption)
+        text `“${quote}”` font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
+        RefPills(b=b, address=address, ids=ids)
+
 // One typed block of the reader, by its kind. `size` and `lh` are the reader's reading size and line height.
 component V2Block
   inject
@@ -441,3 +461,5 @@ component V2Block
           ChangedView(t=t)
         if t.type == "frame"
           FrameView(t=t, size=size, lh=lh)
+        if t.type == "transclusion"
+          TransclusionView(t=t, b=b, address=address, size=size, lh=lh)

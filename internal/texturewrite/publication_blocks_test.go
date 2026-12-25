@@ -87,4 +87,27 @@ func TestPublicationBlocksV1V2AndFallback(t *testing.T) {
 			t.Fatalf("%s fallback blocks = %+v", name, gotFB)
 		}
 	}
+
+	// F1e: v2 transclusion block projects quote and optional caption with its ID and kind.
+	v2Transclusion := json.RawMessage(`{
+		"schema": "choir.texture_doc.v2",
+		"doc": {
+			"type": "doc",
+			"attrs": {"id": "doc-tr"},
+			"content": [
+				{"type": "transclusion", "id": "tr-1", "ref": {"source_entity_id": "s1"}, "quote": "The harbor reopened at dawn.", "caption": "Morning dispatch", "derived_from": [{"source_entity_id": "s1"}]},
+				{"type": "transclusion", "id": "tr-2", "ref": {"source_entity_id": "s1"}, "quote": "Vessels cleared the channel.", "derived_from": [{"source_entity_id": "s1"}]}
+			]
+		}
+	}`)
+	gotTR := PublicationBlocks(v2Transclusion, "fallback unused")
+	if len(gotTR) != 2 {
+		t.Fatalf("transclusion blocks = %+v, want 2", gotTR)
+	}
+	if gotTR[0].ID != "tr-1" || gotTR[0].Kind != "transclusion" || gotTR[0].Text != "The harbor reopened at dawn. Morning dispatch" {
+		t.Fatalf("tr[0] = %+v", gotTR[0])
+	}
+	if gotTR[1].ID != "tr-2" || gotTR[1].Kind != "transclusion" || gotTR[1].Text != "Vessels cleared the channel." {
+		t.Fatalf("tr[1] = %+v", gotTR[1])
+	}
 }

@@ -2,12 +2,12 @@
 //
 // The web reader draws choir.texture_doc.v2 (K19 T4: src/packages/texture/texture-v2.js and texture-v2-scenario.js; the phone's twin is mobile/AutoradioLab/texture-v2.ts). Reading only.
 // FAILURE LIST (written before the code):
-//  W1 every block kind is drawn: the shared fixture (mobile/fixtures/texture-v2/projection.json, written by the server's Go test) gives each of the nine kinds a block with its own markup.
+//  W1 every block kind is drawn: the shared fixture (mobile/fixtures/texture-v2/projection.json, written by the server's Go test) gives each of the ten kinds a block with its own markup; transclusion renders quoted text, citation marker, and optional caption instead of unattributed prose.
 //  W2 each block carries every word of the server's text projection of it (less the numbered markers): owner and public, every fixture case.
 //  W3 D1: a public reader never gets a claims row that is not `supported`, a ledger with none, or the id of a hidden row or a retired thing in `changed`; the owner gets every row, each with its status named.
-//  W4 a kind this reader does not know, and a known kind with malformed fields, is shown as its words and never dropped; a scenario outside the grammar or one that cannot be computed never runs.
+//  W4 a kind this reader does not know, and a known kind with malformed fields (including transclusion missing ref or with empty/whitespace quote), is shown as its words and never dropped; a scenario outside the grammar or one that cannot be computed never runs.
 //  W5 a scenario: the outputs are the server's doubles (the shared scenario-eval.json) for every case; a value outside the range is held in it; the page's delegated handler recomputes the outputs from the inputs.
-//  W6 nothing a model wrote is markup, a script, a handler, a style, a class or a link: every tag and attribute of every fixture and of a hostile document is of a closed list, every value is escaped, the only href is the source's own https address.
+//  W6 nothing a model wrote is markup, a script, a handler, a style, a class or a link: every tag and attribute of every fixture and of a hostile document (including transclusion quote and caption) is of a closed list, every value is escaped, the only href is the source's own https address.
 //  W7 one source has one number on a page: the prose's and the typed blocks' markers are drawn from one ordered list, in order of first citation across the whole document; the prose subset is the host's v1 renderer, once.
 //  W8 a v1 document, a document that is not a document and an unknown schema draw nothing here (v1 stays v1, byte for byte, in the host's own renderer).
 //  W9 the stylesheet reads colour from the theme only (no hex literal; every token without a fallback is one a theme defines) and writes no radius or shadow (Rothko-flat).
@@ -36,7 +36,7 @@ const tokens = (text) => text.replace(/\[\d+\]/g, ' ').split(/[^\p{L}\p{N}.]+/u)
 
 test('W1 every block kind is drawn with its own markup', () => {
   const html = draw(everything, 'owner');
-  for (const kind of ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'changed', 'frame']) assert.match(html, new RegExp(`data-v2-kind="${kind}"`), kind);
+  for (const kind of ['para', 'claims', 'matrix', 'timeline', 'scenario', 'clip', 'figure', 'transclusion', 'changed', 'frame']) assert.match(html, new RegExp(`data-v2-kind="${kind}"`), kind);
   assert.match(html, /<table class="v2-table"><caption>Budget lines<\/caption>/);
   assert.match(html, /<th scope="col" class="v2-numeric">2026<\/th>/);
   assert.match(html, /<td class="v2-numeric"><span class="v2-cell">12\.5 M<\/span>/);
@@ -48,7 +48,37 @@ test('W1 every block kind is drawn with its own markup', () => {
   assert.match(html, /Forecast · resolves by 2026-12-12/);
   assert.match(html, /clip">?[\s\S]*12:03–12:41/);
   assert.match(html, /<svg class="v2-plate"/);
+  assert.match(html, /data-v2-kind="transclusion"[\s\S]*<q class="v2-quote">A narrow margin carried the vote\.<\/q>[\s\S]*<span class="v2-ref">/);
   assert.match(html, /Changed|What changed/);
+});
+
+test('W1 transclusion renders quote, citation marker, optional caption, and shared numbering across owner and public', () => {
+  const trCase = byName('a transclusion block');
+  for (const audience of ['owner', 'public']) {
+    const html = draw(trCase, audience);
+    assert.match(html, /<figure class="v2-block v2-transclusion" data-v2-kind="transclusion">/);
+    assert.match(html, /<q class="v2-quote">A narrow margin carried the vote\.<\/q>/);
+    assert.match(html, /<span class="v2-refs"><span class="v2-ref">1<\/span><\/span>/);
+    assert.match(html, /<figcaption class="v2-transclusion-caption">Vote report<\/figcaption>/);
+    assert.deepEqual(audit(html), []);
+  }
+  const noCap = renderTextureV2HTML({
+    schema: TEXTURE_DOC_SCHEMA_V2,
+    doc: {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', attrs: { id: 'p0' }, content: [{ type: 'text', text: 'First cites ' }, { type: 'source_ref', attrs: { source_entity_id: 's1' } }] },
+        { type: 'transclusion', id: 'tr_nocap', ref: { source_entity_id: 's2' }, quote: 'Quoted line.', derived_from: [{ source_entity_id: 's2' }] },
+      ],
+    },
+  }, [{ source_entity_id: 's1' }, { source_entity_id: 's2' }], {
+    audience: 'public',
+    sourceEntityID: entityID,
+    renderRef: (id, ordered) => `<span class="v2-ref">${ordered.findIndex((e) => entityID(e) === id) + 1}</span>`,
+  });
+  assert.ok(!noCap.includes('v2-transclusion-caption'), `empty caption must omit figcaption: ${noCap}`);
+  assert.match(noCap, /<q class="v2-quote">Quoted line\.<\/q><span class="v2-refs"><span class="v2-ref">2<\/span><\/span>/);
+  assert.deepEqual(audit(noCap), []);
 });
 
 for (const audience of ['owner', 'public']) {
@@ -101,10 +131,13 @@ test('W4 a block this reader cannot draw is shown as its words, never dropped', 
     { type: 'claims', id: 'c', rows: [{ id: 'r', claim: 'Rates rose.', verdict: 'maybe', refs: [], as_of: '2026-01-01' }] },
     { type: 'matrix', id: 'm', caption: 'Broken table', columns: [{ label: 'A', numeric: false }], rows: [{ cells: [{ value: '1' }, { value: '2' }] }] },
     { type: 'clip', id: 'k', source: { source_entity_id: 's' }, start_ms: 9, end_ms: 3, caption: 'Backwards clip', fingerprint: 'x' },
+    { type: 'transclusion', id: 'tr_noref', quote: 'Missing source quote', caption: 'Missing source caption' },
+    { type: 'transclusion', id: 'tr_empty', ref: { source_entity_id: 's' }, quote: '   ', caption: 'Empty quote caption' },
   ]), [], { audience: 'owner' });
-  for (const word of ['Votes by week', 'Week one', 'Hand counted', 'Rates rose.', 'Broken table', 'Backwards clip']) assert.ok(words(html).includes(word), word);
+  for (const word of ['Votes by week', 'Week one', 'Hand counted', 'Rates rose.', 'Broken table', 'Backwards clip', 'Missing source quote', 'Missing source caption', 'Empty quote caption']) assert.ok(words(html).includes(word), word);
   assert.ok(!html.includes('data-v2-kind="claims"'));
-  assert.equal((html.match(/class="v2-words"/g) || []).length, 9);
+  assert.ok(!html.includes('data-v2-kind="transclusion"'));
+  assert.equal((html.match(/class="v2-words"/g) || []).length, 12);
   assert.equal(genericText({ type: 'x', id: 'i', image: 'sha256:abc', caption: ' Hello ', items: [{ label: 'L1', source_entity_id: 'src', value: 'V1' }], fingerprint: 'zzz' }), 'Hello\nL1\nV1');
 });
 test('W4 a scenario outside the grammar or one that cannot be computed is its words', () => {
@@ -216,6 +249,7 @@ test('W6 a hostile string in every field of every block is text, and the only hr
     { type: 'scenario', id: h, caption: h, as_of: h, params: [{ name: 'a', unit: h, min: 0, max: 1, default: 0.5, ref }], outputs: [{ name: 'o', unit: h, expr: { op: 'param', name: 'a' } }] },
     { type: 'clip', id: 'k', source: ref, start_ms: 0, end_ms: 5000, caption: h, fingerprint: h },
     { type: 'figure', id: 'f', image: h, caption: h, alt: h, ref },
+    { type: 'transclusion', id: 'tr_h', ref, quote: h, caption: h, derived_from: [ref] },
     { type: 'changed', id: 'ch', since: h, added: [h], retired: [h], reworded: [h] },
     { type: 'frame', id: 'fr', text: h, from: h, to: h },
     { type: h, id: 'u', caption: h },

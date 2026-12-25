@@ -30,7 +30,8 @@
 }
 
 .rendered-doc .v2-note,
-.rendered-doc .v2-alt {
+.rendered-doc .v2-alt,
+.rendered-doc .v2-transclusion-caption {
   margin: 0.4rem 0 0;
   color: var(--choir-text-muted, var(--choir-text-primary));
   font-size: 0.8rem;
@@ -282,6 +283,7 @@
 
 /* clip, figure, changed, framing */
 .rendered-doc .v2-clip,
+.rendered-doc .v2-transclusion,
 .rendered-doc .v2-changed {
   padding-left: 0.8rem;
   border-left: 3px solid var(--choir-accent);
@@ -296,9 +298,15 @@
   font-weight: 600;
 }
 
-.rendered-doc .v2-figure {
+.rendered-doc .v2-figure,
+.rendered-doc .v2-transclusion {
   margin-left: 0;
   margin-right: 0;
+}
+
+.rendered-doc .v2-transclusion-quote {
+  margin: 0.25rem 0;
+  line-height: 1.55;
 }
 
 .rendered-doc .v2-plate {
