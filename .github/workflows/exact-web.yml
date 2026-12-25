@@ -1,0 +1,89 @@
+# Builds the Exact Web site (what https://choir.news/exact/ serves) from this commit and keeps it as an artifact.
+# It installs nothing: it reads no secret and never reaches Node B. Publishing is still by hand
+# (scripts/deploy-exact-web); docs/design/choir-news-exact-wimp-lens-2026-12-21.md, item C3, is the step after this one.
+name: Exact Web
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'lane/**']
+    paths:
+      - 'mobile/**'
+      - scripts/build-exact-web
+      - scripts/deploy-exact-web
+      - .github/workflows/exact-web.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exact-web-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build Exact Web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      EXACT2: ${{ github.workspace }}/.exact-ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # The pin and our patches decide what is compiled; the cache key is exactly those.
+      - name: Cache Exact's compiled crates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/exact
+            ${{ github.workspace }}/.exact-ci/target
+          key: exact-web-v1-${{ runner.os }}-${{ hashFiles('mobile/exact.pin', 'mobile/exact-patches/*.patch') }}
+
+      # The version the app pins (mobile/AutoradioLab/exact.mjs ensureBun).
+      - name: Install Bun
+        run: npm install --global bun@1.4.2
+
+      - name: Exact at mobile/exact.pin, with our patches
+        run: |
+          set -euo pipefail
+          pin="$(tr -d ' \n' < mobile/exact.pin)"
+          [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$EXACT2"
+          git -C "$EXACT2" fetch -q --depth 1 https://github.com/expo/exact.git "$pin"
+          git -C "$EXACT2" checkout -q FETCH_HEAD
+          for patch in mobile/exact-patches/*.patch; do git -C "$EXACT2" apply "$PWD/$patch"; done
+          sh mobile/scripts/check-exact-pin.sh
+
+      # Exact's own web setup: the web nightly with rust-src, wasm-bindgen, Binaryen and the locked crates; no Hermes. CHROME set means no browser is downloaded.
+      - name: Exact's build tools
+        run: |
+          set -euo pipefail
+          cd "$EXACT2"
+          bun install --frozen-lockfile
+          CHROME="$(command -v google-chrome)" bun scripts/exact.mjs setup --platform web
+
+      - name: Build /exact/
+        run: |
+          set -euo pipefail
+          time scripts/build-exact-web --out "$RUNNER_TEMP/exact-web"
+
+      # The same checks a deploy makes before it swaps anything in.
+      - name: The build is one the deploy accepts
+        run: |
+          set -euo pipefail
+          scripts/deploy-exact-web --selftest
+          scripts/deploy-exact-web --dist "$RUNNER_TEMP/exact-web" --dry-run
+          (cd "$RUNNER_TEMP/exact-web" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+
+      - name: Keep the build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exact-web-${{ github.sha }}
+          path: ${{ runner.temp }}/exact-web
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
