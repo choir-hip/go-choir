@@ -123,6 +123,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "GET", "/internal/platform/published/search"),
 	relayedCall(8086, "GET", "/internal/platform/published/ask"),
 	relayedCall(8086, "GET", "/internal/platform/published/story"),
+	relayedCall(8086, "GET", "/internal/platform/published/podcast"),
 	relayedCall(8086, "GET", "/internal/platform/published/podcast-clips"),
 	relayedCall(8086, "GET", "/internal/platform/publications/versions/<id>"),
 	relayedCall(8086, "GET", "/internal/platform/opeds"),

@@ -224,6 +224,30 @@ describe('reader document model', () => {
     expect([d.cites[3].kind, d.cites[3].target]).toEqual(['texture', 'texture:doc-9@rev-2']);
     expect([d.cites[4].kind, d.cites[4].target]).toEqual(['web', '']);
   });
+  test('P20 server-validated podcast_clip keeps safe audio URL without promoting to texture; forged podcast: URI stays empty', () => {
+    const body = bodyDoc('{"type":"paragraph","content":[{"type":"text","text":"Pod"},{"type":"source_ref","attrs":{"id":"a1","source_entity_id":"pod"}},{"type":"source_ref","attrs":{"id":"a2","source_entity_id":"forged-pod"}},{"type":"source_ref","attrs":{"id":"a3","source_entity_id":"unsafe-pod"}}]}');
+    const ents = JSON.stringify([
+      { source_entity_id: 'pod', target_route: '/pub/texture/forged-route', entity: { target: { kind: 'audio', uri: 'podcast:clip:clip-1', id: 'obj:choir.podcast_clip:platform:c1' }, display: { title: 'Raw clip' } } },
+      { source_entity_id: 'forged-pod', entity: { target: { kind: 'audio', uri: 'PODCAST:clip:clip-2', id: 'obj:choir.podcast_clip:platform:c2' }, display: { title: 'Forged clip' } } },
+      { source_entity_id: 'unsafe-pod', entity: { target: { kind: 'audio', uri: 'https://evil.example/phish', id: 'obj:choir.podcast_clip:platform:c3' }, display: { title: 'Unsafe pod' } } },
+    ]);
+    const o = {
+      ...bundle({
+        body,
+        entities: ents,
+        trans: '[{"anchor_id":"a1","ref":{"doc":"obj:choir.podcast_clip:platform:c1","cid":"clip:0"},"snapshot_text":"Dockworkers ratified the deal."}]',
+      }),
+      payload: { resolved_blocks: [{ doc: 'obj:choir.podcast_clip:platform:c1', cid: 'clip:0', url: 'podcast:clip:clip-1', text: 'Dockworkers ratified the deal.' }] },
+      references: [
+        { id: 'pod', kind: 'cited', target_kind: 'podcast_clip', title: 'The Briefing — Episode 42', audio_url: 'https://cdn.example/ep42.mp3', url: 'https://cdn.example/ep42.mp3', host: 'cdn.example', show: 'The Briefing', clip_id: 'clip-1', start_sec: 10, end_sec: 40 },
+        { id: 'unsafe-pod', kind: 'cited', target_kind: 'podcast_clip', title: 'Unsafe Episode', audio_url: 'javascript:alert(1)', url: 'javascript:alert(1)', clip_id: 'clip-3', start_sec: 10, end_sec: 40 },
+      ],
+    };
+    const d = parseBundle(o, 'pub:/pub/texture/curr');
+    expect([d.cites[0].kind, d.cites[0].target, d.cites[0].url, d.cites[0].title]).toEqual(['web', '', 'https://cdn.example/ep42.mp3', 'The Briefing — Episode 42']);
+    expect([d.cites[1].kind, d.cites[1].target, d.cites[1].url]).toEqual(['web', '', '']);
+    expect([d.cites[2].kind, d.cites[2].target, d.cites[2].url]).toEqual(['web', '', '']);
+  });
 });
 
 describe('one splitter', () => {

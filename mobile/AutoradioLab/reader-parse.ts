@@ -12,7 +12,7 @@
 //  12. Versions: a story's revision above latest is clamped (a document's list raises latest instead); "newer" only when latest > revision; a corrupt count is capped at 500 rows.   13. A first heading equal to the title is dropped.
 import type { Result } from './app.contract.d.ts';
 import { shortDate } from './textures.ts';
-import { orderRefs, refsFromReferences, refsFromSources } from './reader-refs.ts';
+import { orderRefs, refsFromReferences, refsFromSources, safeUrl } from './reader-refs.ts';
 import { storyImage, storyPictures } from './artwork.ts';
 import { BLOCK_KINDS, V2_SCHEMA, genericText, refsOfBlock, spanText, toTyped, typedText, viewContent, type Audience, type Para, type TypedBlock } from './texture-v2.ts';
 
@@ -185,8 +185,8 @@ export function contextOf(quote: string, block: string): { before: string; hit: 
   return { before: block.slice(0, s), hit: block.slice(s, e), after: block.slice(e) };
 }
 
-type Ctx = { entities: Map<string, Obj>; transclusions: Map<string, Obj>; resolved: Map<string, Obj>; checks: Map<string, Obj>; manifestAnchors: Map<string, Obj>; storyRoutes: Map<string, string>; externalIds: Set<string> };
-const newCtx = (): Ctx => ({ entities: new Map(), transclusions: new Map(), resolved: new Map(), checks: new Map(), manifestAnchors: new Map(), storyRoutes: new Map(), externalIds: new Set() });
+type Ctx = { entities: Map<string, Obj>; transclusions: Map<string, Obj>; resolved: Map<string, Obj>; checks: Map<string, Obj>; manifestAnchors: Map<string, Obj>; storyRoutes: Map<string, string>; externalIds: Set<string>; podcastRefs: Map<string, { url: string; title: string }> };
+const newCtx = (): Ctx => ({ entities: new Map(), transclusions: new Map(), resolved: new Map(), checks: new Map(), manifestAnchors: new Map(), storyRoutes: new Map(), externalIds: new Set(), podcastRefs: new Map() });
 
 function makeCite(anchor: string, number: number, blockId: string, entityId: string, ctx: Ctx, nodeRef: Obj | null): Cite {
   const entity = ctx.entities.get(entityId);
@@ -195,6 +195,7 @@ function makeCite(anchor: string, number: number, blockId: string, entityId: str
   const c: Cite = { anchor, number, blockId, entityId, title: '', host: '', url: '', kind: 'unknown', target: '', quote: '', before: '', hit: '', after: '', check: 'pending', checkLabel: 'Not yet checked' };
   const serverRoute = ctx.storyRoutes.get(entityId) ?? '';
   const rejectedByServer = ctx.externalIds.has(entityId);
+  const pod = ctx.podcastRefs.get(entityId);
   const uriRoute = uri.startsWith('pub:') ? validStoryRoute(uri.slice(4)) : validStoryRoute(uri);
   const storyTarget = !rejectedByServer && (serverRoute !== '' || isPublicationSpanKind(kindRaw) || uri.startsWith('pub:/pub/texture/'))
     ? (serverRoute !== '' ? (uriRoute !== '' && bareStoryRoute(uriRoute) === serverRoute ? uriRoute : serverRoute) : uriRoute)
@@ -204,13 +205,19 @@ function makeCite(anchor: string, number: number, blockId: string, entityId: str
     c.kind = 'texture';
     c.target = `pub:${storyTarget}`;
     c.title = firstNonEmpty([display.title, display.label], 'Autopaper story');
+  } else if (pod !== undefined) {
+    c.kind = 'web';
+    c.url = pod.url;
+    c.host = hostOf(c.url);
+    c.title = firstNonEmpty([pod.title, display.title, display.label], 'Podcast');
   } else if (isPrivateTextureKind(kindRaw, uri)) {
     c.kind = 'texture';
     const raw = uri.startsWith('texture:') ? uri.slice(8) : tid;
     c.target = raw === '' ? '' : `texture:${raw}`;
     c.title = firstNonEmpty([display.title, display.label], 'A Texture');
   } else {
-    c.kind = 'web'; c.url = uri; c.host = hostOf(uri);
+    const webUrl = uri.toLowerCase().trimStart().startsWith('podcast:') ? '' : uri;
+    c.kind = 'web'; c.url = webUrl; c.host = hostOf(webUrl);
     c.title = firstNonEmpty([display.title, display.label], c.host === '' ? 'Source' : c.host);
   }
   const tr = ctx.transclusions.get(anchor), ck = ctx.checks.get(anchor);
@@ -223,7 +230,7 @@ function makeCite(anchor: string, number: number, blockId: string, entityId: str
   const blk = cid === '' ? undefined : ctx.resolved.get(cid);
   if (blk) {
     const text = str(blk.text);
-    if (c.url === '' && typeof blk.url === 'string' && c.kind === 'web') { c.url = blk.url; c.host = hostOf(blk.url); }
+    if (c.url === '' && typeof blk.url === 'string' && !blk.url.startsWith('podcast:') && safeUrl(blk.url) !== '' && c.kind === 'web') { c.url = blk.url; c.host = hostOf(blk.url); }
     if ((c.title === c.host || c.title === 'Source') && typeof blk.title === 'string' && trim(blk.title) !== '') c.title = trim(blk.title);
     const parts = contextOf(c.quote, text); c.before = parts.before; c.hit = parts.hit; c.after = parts.after;
   }
@@ -779,6 +786,11 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
     else {
       const validated = bareStoryRoute(str(r.route)) || bareStoryRoute(str(r.target_route));
       if (validated !== '') ctx.storyRoutes.set(id, validated);
+    }
+    if (tk === 'podcast_clip' || tk === 'podcast_transcript') {
+      const rawAudio = str(r.audio_url);
+      const podUrl = rawAudio !== '' ? safeUrl(rawAudio) : safeUrl(str(r.url));
+      ctx.podcastRefs.set(id, { url: podUrl, title: trim(str(r.title)) });
     }
   }
   for (const e of arr(artifact.source_entities)) if (typeof e.source_entity_id === 'string' && !ctx.entities.has(e.source_entity_id)) ctx.entities.set(e.source_entity_id, e);

@@ -243,3 +243,59 @@ func TestGuestPublishedStoryCarveOutIsNarrow(t *testing.T) {
 		t.Fatalf("corpusd was reached by a refused call: %v", reached)
 	}
 }
+
+func TestGuestPublishedPodcastCarveOutIsNarrow(t *testing.T) {
+	var reached []string
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = append(reached, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		_ = json.NewEncoder(w).Encode(platform.PublishedPodcastResponse{SourceKind: "podcast_clip", ClipID: "clip-1"})
+	}))
+	defer corpusd.Close()
+	guests := map[string]vmctl.GuestOwnership{"10.200.1.2": {Found: true, UserID: "reader-owner", ComputerID: "computer-reader"}}
+	vmctlServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			RemoteAddr string `json:"remote_addr"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_ = json.NewEncoder(w).Encode(guests[strings.Split(req.RemoteAddr, ":")[0]])
+	}))
+	defer vmctlServer.Close()
+	handler, _, _ := testProxyEnv(t)
+	handler.cfg.CorpusdURL = corpusd.URL
+	handler.vmctlClient = vmctl.NewClient(vmctlServer.URL)
+	srv := server.NewServer("proxy-test", "0")
+	RegisterRoutes(srv, handler)
+	send := func(method, path, from string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		req.RemoteAddr = from + ":40000"
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := send(http.MethodGet, "/internal/platform/published/podcast?clip_id=clip-1", "10.200.1.2"); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), "podcast_clip") {
+		t.Fatalf("bound guest published/podcast = %d %s", rec.Code, rec.Body)
+	}
+	if len(reached) != 1 || !strings.HasPrefix(reached[0], "GET /internal/platform/published/podcast?clip_id=") {
+		t.Fatalf("corpusd saw %v", reached)
+	}
+	reached = nil
+	if rec := send(http.MethodGet, "/internal/platform/published/podcast?clip_id=clip-1", "10.200.77.2"); rec.Code != http.StatusForbidden {
+		t.Fatalf("unbound caller reached published/podcast: %d", rec.Code)
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		if rec := send(method, "/internal/platform/published/podcast?clip_id=clip-1", "10.200.1.2"); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s published/podcast by a guest = %d, want 403", method, rec.Code)
+		}
+	}
+	for _, path := range []string{"/internal/platform/published/podcast/extra", "/internal/platform/published/podcasts", "/internal/platform/podcast-transcript"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "10.200.1.2:40000"
+		if err := handler.requirePlatformObjectGraphCaller(req); err == nil {
+			t.Fatalf("guest GET %s passed the object graph caller check", path)
+		}
+	}
+	if len(reached) != 0 {
+		t.Fatalf("corpusd was reached by a refused call: %v", reached)
+	}
+}

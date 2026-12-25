@@ -144,3 +144,45 @@ describe('fallback and the whole fetch', () => {
     expect(d.refs.map((r) => r.title)).toEqual(['Next']); expect(d.refs[0].address).toBe('pub:pub/n');
   });
 });
+
+describe('podcast references', () => {
+  const pod = (over: Record<string, unknown> = {}) => ({
+    id: 'p1', kind: 'cited', target_kind: 'podcast_clip', title: 'The Briefing — Episode 42',
+    excerpt: 'Dockworkers ratified the port agreement.', url: 'https://cdn.example/ep42.mp3',
+    audio_url: 'https://cdn.example/ep42.mp3', host: 'cdn.example', show: 'The Briefing',
+    episode_id: 'ep-42', clip_id: 'clip-1', start_sec: 65, end_sec: 140,
+    citation_numbers: [1], ...over,
+  });
+  test('U8 podcast_clip and podcast_transcript format metaLabel, keep safe audio URL, and never set story address', () => {
+    const refs = refsFromReferences([
+      pod(),
+      pod({ id: 'p2', kind: 'related', target_kind: 'podcast_transcript', clip_id: '', start_sec: 3661, end_sec: 3725, citation_numbers: [] }),
+    ], []);
+    expect(refs[0].targetKind).toBe('podcast_clip');
+    expect(refs[0].address).toBe('');
+    expect(refs[0].url).toBe('https://cdn.example/ep42.mp3');
+    expect(refs[0].metaLabel).toBe('PODCAST · The Briefing · 1:05–2:20');
+    expect(refs[1].targetKind).toBe('podcast_transcript');
+    expect(refs[1].address).toBe('');
+    expect(refs[1].metaLabel).toBe('RELATED PODCAST · The Briefing · 1:01:01–1:02:05');
+  });
+  test('U8 unsafe audio_url is stripped; distinct clips from one episode stay separate while duplicate clip collapses', () => {
+    const refs = refsFromReferences([
+      pod({ id: 'unsafe', audio_url: 'javascript:alert(1)', url: 'https://cdn.example/fallback.mp3', clip_id: 'clip-unsafe' }),
+      pod({ id: 'c1-a', clip_id: 'clip-1', citation_numbers: [1] }),
+      pod({ id: 'c1-b', clip_id: 'clip-1', citation_numbers: [3] }),
+      pod({ id: 'c2', clip_id: 'clip-2', start_sec: 200, end_sec: 240, citation_numbers: [2] }),
+    ], []);
+    expect(refs.length).toBe(3);
+    expect(refs[0].url).toBe('');
+    expect(refs[1].citationLabel).toBe('1, 3');
+    expect(refs[2].metaLabel).toBe('PODCAST · The Briefing · 3:20–4:00');
+  });
+  test('U8 distinct sub-second transcript spans stay separate rows', () => {
+    const refs = refsFromReferences([
+      pod({ id: 't1', target_kind: 'podcast_transcript', clip_id: '', episode_id: 'ep-42', start_sec: 10.1, end_sec: 10.4, citation_numbers: [1] }),
+      pod({ id: 't2', target_kind: 'podcast_transcript', clip_id: '', episode_id: 'ep-42', start_sec: 10.5, end_sec: 10.9, citation_numbers: [2] }),
+    ], []);
+    expect(refs.length).toBe(2);
+  });
+});

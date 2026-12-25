@@ -88,16 +88,36 @@ function headlineAndRest(title: string, host: string, excerpt: string, quotes: s
 }
 export function headlineOf(title: string, host: string, excerpt: string, quotes: string[], url: string): string { return headlineAndRest(title, host, excerpt, quotes, url).title; }
 
+function formatPodcastTime(sec: number): string {
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number): string => (n < 10 ? `0${n}` : String(n));
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+function podcastRangeLabel(start: unknown, end: unknown): string {
+  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) return '';
+  return `${formatPodcastTime(start)}–${formatPodcastTime(end)}`;
+}
+function isPodcastTarget(tk: string): boolean { return tk === 'podcast_clip' || tk === 'podcast_transcript'; }
 function numbersLabel(nums: number[]): string { return Array.from(new Set(nums)).sort((a, b) => a - b).join(', '); }
-function labelOf(r: { kind: string; targetKind: string; host: string; title: string }): string {
+function labelOf(r: { kind: string; targetKind: string; host: string; title: string; podcastMeta?: string }): string {
+  if (isPodcastTarget(r.targetKind)) {
+    const base = r.kind === 'related' ? 'RELATED PODCAST' : r.kind === 'both' ? 'CITED PODCAST · RELATED' : 'PODCAST';
+    return r.podcastMeta && r.podcastMeta !== '' ? `${base} · ${r.podcastMeta}` : base;
+  }
   const story = r.targetKind === 'story';
   if (r.kind === 'related') return story ? 'RELATED STORY' : r.host !== '' && !bareHost(r.title, r.host) ? `RELATED · ${r.host}` : 'RELATED';
   if (story) return r.kind === 'both' ? 'CITED STORY · RELATED' : 'CITED STORY';
   return r.host !== '' && hostKey(r.title) !== hostKey(r.host) ? `SOURCE · ${r.host}` : 'SOURCE';
 }
 
-type Entry = Ref & { nums: number[] };
+type Entry = Ref & { nums: number[]; podcastKey?: string; podcastMeta?: string };
 function entryKeys(e: Entry): string[] {
+  if (isPodcastTarget(e.targetKind)) {
+    return [`pod:${e.podcastKey && e.podcastKey !== '' ? e.podcastKey : e.key}`];
+  }
   const k: string[] = [];
   if (e.route !== '' && routeKey(e.route) !== '') k.push(`r:${routeKey(e.route)}`);
   if (e.publicationId !== '') k.push(`p:${e.publicationId}`);
@@ -110,22 +130,23 @@ function put(list: Entry[], index: Map<string, Entry>, x: Entry): void {
   if (!have) { list.push(x); for (const k of entryKeys(x)) index.set(k, x); return; }
   have.nums = have.nums.concat(x.nums);
   if (have.kind !== x.kind) have.kind = 'both';
-  if (have.route === '' && x.route !== '') { have.route = x.route; have.address = x.address; have.targetKind = 'story'; }
+  if (have.route === '' && x.route !== '' && !isPodcastTarget(have.targetKind)) { have.route = x.route; have.address = x.address; have.targetKind = 'story'; }
   if (have.publicationId === '') have.publicationId = x.publicationId;
   if (have.url === '') { have.url = x.url; if (have.host === '') have.host = x.host; }
   if (have.title === '' || (bareHost(have.title, have.host) && !bareHost(x.title, x.host))) have.title = x.title;
   if (have.excerpt === '') have.excerpt = x.excerpt;
   if (have.reason === '') have.reason = x.reason;
+  if ((!have.podcastMeta || have.podcastMeta === '') && x.podcastMeta && x.podcastMeta !== '') have.podcastMeta = x.podcastMeta;
   for (const k of entryKeys(have)) if (!index.has(k)) index.set(k, have);
 }
 function finish(list: Entry[]): Ref[] {
   const used = new Set<string>();
   return list.map((e) => {
-    const { nums, ...r } = e;
+    const { nums, podcastKey: _pk, podcastMeta, ...r } = e;
     let key = r.key; for (let n = 2; used.has(key); n++) key = `${r.key}~${n}`; used.add(key);
     const kind = r.kind;
     const cited = kind !== 'related';
-    return { ...r, key, firstNumber: nums.length > 0 ? Math.min(...nums) : 0, citationLabel: cited ? numbersLabel(nums) : 'Related', metaLabel: labelOf({ kind, targetKind: r.targetKind, host: r.host, title: r.title }) };
+    return { ...r, key, firstNumber: nums.length > 0 ? Math.min(...nums) : 0, citationLabel: cited ? numbersLabel(nums) : 'Related', metaLabel: labelOf({ kind, targetKind: r.targetKind, host: r.host, title: r.title, podcastMeta }) };
   });
 }
 function entry(o: Partial<Entry> & { kind: string; title: string }): Entry {
@@ -142,15 +163,33 @@ export function refsFromReferences(list: unknown, sources: Source[]): Ref[] {
     const nums = (Array.isArray(raw.citation_numbers) ? raw.citation_numbers : []).filter((n): n is number => typeof n === 'number' && Number.isFinite(n)).map(Math.trunc);
     const wire = str(raw.kind); // Slice A's `kind` is "cited" | "related" ("citation" is read as the same); a missing or unknown kind follows the citation numbers
     const kind = wire === 'related' ? 'related' : (wire === 'cited' || wire === 'citation') ? 'citation' : nums.length > 0 ? 'citation' : 'related';
-    const rawUrl = str(raw.url); const url = safeUrl(rawUrl);
-    const route = str(raw.route) !== '' ? str(raw.route) : str(raw.target_kind) === 'story' ? storyRouteOfUrl(url) : '';
-    const story = str(raw.target_kind) === 'story' && route !== '';
+    const rawTargetKind = str(raw.target_kind);
+    const pod = isPodcastTarget(rawTargetKind);
+    const rawUrl = str(raw.url);
+    const rawAudio = str(raw.audio_url);
+    const url = pod ? (rawAudio !== '' ? safeUrl(rawAudio) : safeUrl(rawUrl)) : safeUrl(rawUrl);
+    const route = pod ? '' : (str(raw.route) !== '' ? str(raw.route) : rawTargetKind === 'story' ? storyRouteOfUrl(url) : '');
+    const story = !pod && rawTargetKind === 'story' && route !== '';
     const host = clean(str(raw.host)) !== '' ? hostKey(str(raw.host)) : hostOfUrl(url);
     const src = sources.find((s) => nums.includes(s.number));
     const hl = headlineAndRest(str(raw.title) !== '' ? str(raw.title) : src?.title ?? '', host, str(raw.excerpt), src?.quotes ?? [], url);
+    const key = str(raw.id) !== '' ? str(raw.id) : `ref-${i}`;
+    let podcastKey: string | undefined;
+    let podcastMeta: string | undefined;
+    if (pod) {
+      const clipId = str(raw.clip_id);
+      const episodeId = str(raw.episode_id);
+      if (clipId !== '') podcastKey = `clip:${clipId}`;
+      else if (episodeId !== '' && typeof raw.start_sec === 'number' && typeof raw.end_sec === 'number' && Number.isFinite(raw.start_sec) && Number.isFinite(raw.end_sec)) {
+        podcastKey = `ep:${episodeId}:${Math.round(raw.start_sec * 1000)}-${Math.round(raw.end_sec * 1000)}`;
+      } else {
+        podcastKey = `ref:${key}`;
+      }
+      podcastMeta = [clean(str(raw.show)), podcastRangeLabel(raw.start_sec, raw.end_sec)].filter((x) => x !== '').join(' · ');
+    }
     put(out, index, entry({
-      key: str(raw.id) !== '' ? str(raw.id) : `ref-${i}`, kind, targetKind: story ? 'story' : 'external', title: hl.title, excerpt: hl.excerpt, url, host, route: story ? route : '', address: story ? addressOfRoute(route) : '',
-      publicationId: str(raw.publication_id), reason: str(raw.reason), nums,
+      key, kind, targetKind: pod ? rawTargetKind : story ? 'story' : 'external', title: hl.title, excerpt: hl.excerpt, url, host, route: story ? route : '', address: story ? addressOfRoute(route) : '',
+      publicationId: pod ? '' : str(raw.publication_id), reason: str(raw.reason), nums, podcastKey, podcastMeta,
     }));
   }
   return finish(out);

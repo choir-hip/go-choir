@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/podcastfp"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -175,17 +176,25 @@ type PublicationSourceEntity struct {
 // Kind is "cited" (a source the document cites) or "related"; TargetKind is
 // "story" for an own-host published Choir story and "external" otherwise.
 type PublicationReference struct {
-	ID              string `json:"id"`
-	Kind            string `json:"kind"`
-	TargetKind      string `json:"target_kind"`
-	Title           string `json:"title"`
-	Excerpt         string `json:"excerpt,omitempty"`
-	URL             string `json:"url,omitempty"`
-	Host            string `json:"host,omitempty"`
-	Route           string `json:"route,omitempty"`
-	PublicationID   string `json:"publication_id,omitempty"`
-	CitationNumbers []int  `json:"citation_numbers,omitempty"`
-	Reason          string `json:"reason,omitempty"`
+	ID              string                `json:"id"`
+	Kind            string                `json:"kind"`
+	TargetKind      string                `json:"target_kind"`
+	Title           string                `json:"title"`
+	Excerpt         string                `json:"excerpt,omitempty"`
+	URL             string                `json:"url,omitempty"`
+	Host            string                `json:"host,omitempty"`
+	Route           string                `json:"route,omitempty"`
+	PublicationID   string                `json:"publication_id,omitempty"`
+	CitationNumbers []int                 `json:"citation_numbers,omitempty"`
+	Reason          string                `json:"reason,omitempty"`
+	AudioURL        string                `json:"audio_url,omitempty"`
+	Show            string                `json:"show,omitempty"`
+	EpisodeTitle    string                `json:"episode_title,omitempty"`
+	EpisodeID       string                `json:"episode_id,omitempty"`
+	ClipID          string                `json:"clip_id,omitempty"`
+	StartSec        *float64              `json:"start_sec,omitempty"`
+	EndSec          *float64              `json:"end_sec,omitempty"`
+	Fingerprint     *podcastfp.ClipRecord `json:"fingerprint,omitempty"`
 }
 
 type PublicationTransclusion struct {

@@ -21,18 +21,21 @@ import (
 // than as a bare hostname.
 
 type citationSourceInfo struct {
-	index         int
-	source        PublicationSourceEntity
-	raw           map[string]any
-	targetID      string
-	uri           string
-	captureID     string
-	pubVersionID  string
-	refDoc        string
-	refCID        string
-	explicitTitle string
-	metaRoute     string
-	transclusions []PublicationTransclusion
+	index               int
+	source              PublicationSourceEntity
+	raw                 map[string]any
+	targetID            string
+	uri                 string
+	captureID           string
+	pubVersionID        string
+	podcastClipID       string
+	podcastTranscriptID string
+	podcastCIDs         []string
+	refDoc              string
+	refCID              string
+	explicitTitle       string
+	metaRoute           string
+	transclusions       []PublicationTransclusion
 }
 
 type citationStoryTarget struct {
@@ -122,11 +125,23 @@ func (s *Service) enrichPublicationCitations(
 			if isPublicationVersionCanonicalID(doc) && info.pubVersionID == "" {
 				info.pubVersionID = doc
 			}
-			if info.refDoc == "" && (isCaptureCanonicalID(doc) || isPublicationVersionCanonicalID(doc)) {
+			if isPodcastClipCanonicalID(doc) && info.podcastClipID == "" {
+				info.podcastClipID = doc
+			}
+			if isPodcastTranscriptCanonicalID(doc) && info.podcastTranscriptID == "" {
+				info.podcastTranscriptID = doc
+			}
+			isPod := isPodcastClipCanonicalID(doc) || isPodcastTranscriptCanonicalID(doc)
+			if info.refDoc == "" && (isCaptureCanonicalID(doc) || isPublicationVersionCanonicalID(doc) || isPod) {
 				info.refDoc = doc
 			}
-			if cid := strings.TrimSpace(tr.Ref.CID); cid != "" && info.refCID == "" {
-				info.refCID = cid
+			if cid := strings.TrimSpace(tr.Ref.CID); cid != "" {
+				if info.refCID == "" {
+					info.refCID = cid
+				}
+				if isPod {
+					info.podcastCIDs = append(info.podcastCIDs, cid)
+				}
 			}
 		}
 		if info.captureID == "" {
@@ -137,7 +152,7 @@ func (s *Service) enrichPublicationCitations(
 			}
 		}
 		if info.refDoc == "" {
-			info.refDoc = firstNonEmpty(info.pubVersionID, info.captureID)
+			info.refDoc = firstNonEmpty(info.pubVersionID, info.podcastClipID, info.podcastTranscriptID, info.captureID)
 		}
 		if info.captureID != "" {
 			captureIDs[info.captureID] = true
@@ -246,6 +261,38 @@ func (s *Service) enrichPublicationCitations(
 		storyTargets[route] = got
 		return got
 	}
+	podcastClips := map[string]*canonicalPodcastClip{}
+	podcastClipFor := func(id string) *canonicalPodcastClip {
+		if id == "" {
+			return nil
+		}
+		if got, ok := podcastClips[id]; ok {
+			return got
+		}
+		got, err := s.readCanonicalPodcastClip(ctx, og, id)
+		if err != nil {
+			podcastClips[id] = nil
+			return nil
+		}
+		podcastClips[id] = got
+		return got
+	}
+	podcastTranscripts := map[string]*canonicalPodcastTranscript{}
+	podcastTranscriptFor := func(id string) *canonicalPodcastTranscript {
+		if id == "" {
+			return nil
+		}
+		if got, ok := podcastTranscripts[id]; ok {
+			return got
+		}
+		got, err := s.readCanonicalPodcastTranscript(ctx, og, id)
+		if err != nil {
+			podcastTranscripts[id] = nil
+			return nil
+		}
+		podcastTranscripts[id] = got
+		return got
+	}
 	citationNumbers := publicationReferenceNumbers(bodyDoc, sourceEntities)
 
 	for i := range infos {
@@ -274,9 +321,20 @@ func (s *Service) enrichPublicationCitations(
 		//      the URI is empty or on our own host, so an external URL with forged
 		//      target_route metadata cannot adopt a public story's identity.
 		var story *citationStoryTarget
+		var podClip *canonicalPodcastClip
+		var podTranscript *canonicalPodcastTranscript
+		isPodcastAnchor := info.podcastClipID != "" || info.podcastTranscriptID != ""
 		targetKind := firstString(mapValue(info.raw["target"]), "kind")
 		if info.pubVersionID != "" {
 			story = s.citationStoryTargetForVersion(ctx, og, info.pubVersionID)
+		} else if isPodcastAnchor {
+			// Corpus podcast references come ONLY from verified transclusion
+			// anchors (tr.Ref.Doc), never untrusted target metadata or target.id.
+			if info.podcastClipID != "" {
+				podClip = podcastClipFor(info.podcastClipID)
+			} else {
+				podTranscript = podcastTranscriptFor(info.podcastTranscriptID)
+			}
 		} else if info.captureID == "" && (targetKind == "publication_span" || targetKind == "publication_version") && strings.HasPrefix(strings.TrimSpace(info.uri), "pub:") {
 			if bare, _, ok := parsePublicationRoute(normalizePublicationRoutePath(strings.TrimPrefix(strings.TrimSpace(info.uri), "pub:"))); ok {
 				story = storyForRoute(bare)
@@ -307,12 +365,21 @@ func (s *Service) enrichPublicationCitations(
 			}
 		}
 
+		hadPodcastURI := isPodcastPseudoURI(info.uri)
+		filteredURLs := make([]string, 0, len(urls))
+		for _, u := range urls {
+			if isPodcastPseudoURI(u) {
+				hadPodcastURI = true
+				continue
+			}
+			filteredURLs = append(filteredURLs, u)
+		}
 		host := ""
-		citationURL := firstNonEmpty(urls...)
+		citationURL := firstNonEmpty(filteredURLs...)
 		if citationURL != "" {
 			host = citationHost(citationURL)
 		}
-		if host == "" && ownHost != "" {
+		if host == "" && ownHost != "" && !hadPodcastURI && !isPodcastAnchor {
 			host = citationHost(ownHost)
 		}
 		sourceID := firstNonEmpty(info.source.SourceEntityID, info.source.ID)
@@ -399,6 +466,74 @@ func (s *Service) enrichPublicationCitations(
 			if story.Dek != "" {
 				ref.Excerpt = citationExcerpt(story.Dek)
 			}
+		} else if podClip != nil {
+			ref.TargetKind = "podcast_clip"
+			ref.ClipID = podClip.row.ClipID
+			ref.EpisodeID = podClip.ep.EpisodeID
+			ref.Show = podClip.ep.Show
+			ref.EpisodeTitle = podClip.ep.Title
+			ref.AudioURL = podClip.ep.EnclosureURL
+			ref.URL = podClip.ep.EnclosureURL
+			ref.Host = citationHost(podClip.ep.EnclosureURL)
+			if block == nil || block.Version == "" || block.Version == podClip.contentHash {
+				ref.StartSec = floatPtr(podClip.row.Start)
+				ref.EndSec = floatPtr(podClip.row.End)
+				ref.Fingerprint = podClip.row.Fingerprint
+			}
+			if t := formatPodcastRefTitle(podClip.ep.Show, podClip.ep.Title); t != "" {
+				ref.Title = t
+			}
+			if ref.Excerpt == "" {
+				ref.Excerpt = citationExcerpt(podClip.row.Quote)
+			}
+		} else if podTranscript != nil {
+			ref.TargetKind = "podcast_transcript"
+			ref.EpisodeID = podTranscript.ep.EpisodeID
+			ref.Show = podTranscript.ep.Show
+			ref.EpisodeTitle = podTranscript.ep.Title
+			ref.AudioURL = podTranscript.ep.EnclosureURL
+			ref.URL = podTranscript.ep.EnclosureURL
+			ref.Host = citationHost(podTranscript.ep.EnclosureURL)
+			if t := formatPodcastRefTitle(podTranscript.ep.Show, podTranscript.ep.Title); t != "" {
+				ref.Title = t
+			}
+			cids := info.podcastCIDs
+			if len(cids) == 0 && info.refCID != "" {
+				cids = []string{info.refCID}
+			}
+			haveSpan := false
+			var minStart, maxEnd float64
+			firstSegText := ""
+			for _, cid := range cids {
+				idx, ok := parsePodcastSegmentCID(cid)
+				if !ok || idx >= len(podTranscript.tr.Segments) {
+					continue
+				}
+				seg := podTranscript.tr.Segments[idx]
+				if !haveSpan {
+					minStart, maxEnd = seg.Start, seg.End
+					firstSegText = seg.Text
+					haveSpan = true
+				} else {
+					if seg.Start < minStart {
+						minStart = seg.Start
+					}
+					if seg.End > maxEnd {
+						maxEnd = seg.End
+					}
+				}
+			}
+			if haveSpan && (block == nil || block.Version == "" || block.Version == podTranscript.contentHash) {
+				ref.StartSec = floatPtr(minStart)
+				ref.EndSec = floatPtr(maxEnd)
+				if ref.Excerpt == "" {
+					ref.Excerpt = citationExcerpt(firstSegText)
+				}
+			}
+		}
+		if isPodcastPseudoURI(ref.URL) {
+			ref.URL = ""
+			ref.Host = ""
 		}
 		references = append(references, ref)
 

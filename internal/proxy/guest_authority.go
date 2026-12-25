@@ -343,7 +343,9 @@ func (h *Handler) checkGuestObjectGraphRequest(r *http.Request, ownership *vmctl
 		// desk's turn asks the paper for a listener's words.
 		// published/story serves quotable blocks of one active public story
 		// directly from the corpus without creating web captures.
-		if r.URL.Path == "/internal/platform/published/search" || r.URL.Path == "/internal/platform/published/ask" || r.URL.Path == "/internal/platform/published/story" {
+		// published/podcast serves only featured-feed podcast clips or 5-900s
+		// bounded spans (max 16 KiB per call; never private subscribed feeds).
+		if r.URL.Path == "/internal/platform/published/search" || r.URL.Path == "/internal/platform/published/ask" || r.URL.Path == "/internal/platform/published/story" || r.URL.Path == "/internal/platform/published/podcast" {
 			return nil
 		}
 		// A computer's own feeds (op-eds on its stories, notices for its

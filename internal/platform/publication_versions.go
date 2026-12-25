@@ -522,46 +522,113 @@ func (s *Service) publicationVersionBlockDoc(ctx context.Context, versionID stri
 	return sourcegraph.CaptureBlocks{Blocks: blocks}, meta, nil
 }
 
-// resolveAnchors pins every anchor's capture or corpus publication blocks: a
-// cite or a quoted embed pins the one block its Ref names, an embed without a
-// block pins the whole capture. A Ref whose version or block hash no longer
-// matches what was cited is refused, so a version never pins text its author
-// did not cite. Blocks are deduplicated in first-anchor order.
+// podcastClipBlockDoc loads a featured podcast clip directly from the corpus
+// for anchor resolution without creating any web_capture row. It also returns
+// the episode's canonical transcript ID so resolveAnchors enforces one shared
+// byte cap across clips and direct transcript citations.
+func (s *Service) podcastClipBlockDoc(ctx context.Context, clipID string) (sourcegraph.CaptureBlocks, objectgraph.WebCaptureMetadata, string, error) {
+	var doc sourcegraph.CaptureBlocks
+	clip, err := s.readCanonicalPodcastClip(ctx, s.ogStore(), clipID)
+	if err != nil {
+		return doc, objectgraph.WebCaptureMetadata{}, "", fmt.Errorf("%w: %s: %v", errCaptureUnavailable, clipID, err)
+	}
+	blocks := []sourcefetch.Block{{ID: "clip:0", Kind: "podcast_clip", Text: clip.row.Quote}}
+	remaining := podcastCitableCapMaxChars - len(clip.row.Quote)
+	segBlocks, _ := podcastOverlapBlocks(clip.tr, clip.row.Start, clip.row.End, remaining)
+	for _, b := range segBlocks {
+		blocks = append(blocks, sourcefetch.Block{ID: b.ID, Kind: b.Kind, Text: b.Text})
+	}
+	meta := objectgraph.WebCaptureMetadata{
+		DocHash: clip.contentHash,
+		URL:     "podcast:clip:" + clip.row.ClipID,
+		Title:   formatPodcastRefTitle(clip.ep.Show, clip.ep.Title),
+	}
+	return sourcegraph.CaptureBlocks{Blocks: blocks}, meta, clip.transcriptCanonicalID, nil
+}
+
+// podcastTranscriptBlockDoc loads a featured episode's transcript segments for
+// explicit segment-level anchor verification (never whole-transcript embeds).
+func (s *Service) podcastTranscriptBlockDoc(ctx context.Context, transcriptID string) (sourcegraph.CaptureBlocks, objectgraph.WebCaptureMetadata, string, error) {
+	var doc sourcegraph.CaptureBlocks
+	tr, err := s.readCanonicalPodcastTranscript(ctx, s.ogStore(), transcriptID)
+	if err != nil {
+		return doc, objectgraph.WebCaptureMetadata{}, "", fmt.Errorf("%w: %s: %v", errCaptureUnavailable, transcriptID, err)
+	}
+	blocks := make([]sourcefetch.Block, 0, len(tr.tr.Segments))
+	for i, seg := range tr.tr.Segments {
+		blocks = append(blocks, sourcefetch.Block{ID: fmt.Sprintf("seg:%d", i), Kind: "transcript_segment", Text: seg.Text})
+	}
+	meta := objectgraph.WebCaptureMetadata{
+		DocHash: tr.contentHash,
+		URL:     "podcast:ep:" + tr.ep.EpisodeID,
+		Title:   formatPodcastRefTitle(tr.ep.Show, tr.ep.Title),
+	}
+	return sourcegraph.CaptureBlocks{Blocks: blocks}, meta, tr.canonicalID, nil
+}
+
+// resolveAnchors pins every anchor's capture or corpus publication/podcast
+// blocks: a cite or a quoted embed pins the one block its Ref names, an embed
+// without a block pins the whole capture (except podcast transcripts, which
+// must name bounded segment blocks). A Ref whose version or block hash no
+// longer matches what was cited is refused, so a version never pins text its
+// author did not cite. Blocks are deduplicated in first-anchor order.
 func (s *Service) resolveAnchors(ctx context.Context, anchors []PublicationAnchor) ([]PublicationAnchor, []ResolvedBlock, error) {
 	type captureDoc struct {
-		blocks sourcegraph.CaptureBlocks
-		meta   objectgraph.WebCaptureMetadata
+		blocks       sourcegraph.CaptureBlocks
+		meta         objectgraph.WebCaptureMetadata
+		transcriptID string
 	}
 	captures := map[string]captureDoc{}
+	transcriptBytes := map[string]int{}
+	seenTranscriptSeg := map[string]bool{}
 	var resolved []ResolvedBlock
 	seen := map[string]bool{}
-	pin := func(doc captureDoc, captureID string, cid, text, kind string) ResolvedBlock {
+	pin := func(doc captureDoc, captureID string, cid, text, kind string) error {
 		rb := ResolvedBlock{Doc: captureID, Version: doc.meta.DocHash, CID: cid, Hash: blockTextHash(text), Kind: kind, Text: text, URL: doc.meta.URL, Title: doc.meta.Title}
 		key := captureID + "\x00" + cid
 		if !seen[key] {
+			if kind == "transcript_segment" && doc.transcriptID != "" {
+				segKey := doc.transcriptID + "\x00" + cid
+				if !seenTranscriptSeg[segKey] {
+					if transcriptBytes[doc.transcriptID]+len(text) > podcastCitableCapMaxChars {
+						return fmt.Errorf("exceeds bounded transcript excerpt limit (%d bytes) for %s", podcastCitableCapMaxChars, doc.transcriptID)
+					}
+					transcriptBytes[doc.transcriptID] += len(text)
+					seenTranscriptSeg[segKey] = true
+				}
+			}
 			seen[key] = true
 			resolved = append(resolved, rb)
 		}
-		return rb
+		return nil
 	}
 	out := make([]PublicationAnchor, 0, len(anchors))
 	for _, a := range anchors {
+		if strings.TrimSpace(a.Ref.Doc) != a.Ref.Doc {
+			return nil, nil, fmt.Errorf("citation %s has non-canonical whitespace in doc id %q", a.AnchorID, a.Ref.Doc)
+		}
 		doc, ok := captures[a.Ref.Doc]
 		if !ok {
 			var (
-				blocks sourcegraph.CaptureBlocks
-				meta   objectgraph.WebCaptureMetadata
-				err    error
+				blocks       sourcegraph.CaptureBlocks
+				meta         objectgraph.WebCaptureMetadata
+				transcriptID string
+				err          error
 			)
-			if isPublicationVersionCanonicalID(a.Ref.Doc) {
+			switch {
+			case isPublicationVersionCanonicalID(a.Ref.Doc):
 				blocks, meta, err = s.publicationVersionBlockDoc(ctx, a.Ref.Doc)
-			} else {
+			case isPodcastClipCanonicalID(a.Ref.Doc):
+				blocks, meta, transcriptID, err = s.podcastClipBlockDoc(ctx, a.Ref.Doc)
+			case isPodcastTranscriptCanonicalID(a.Ref.Doc):
+				blocks, meta, transcriptID, err = s.podcastTranscriptBlockDoc(ctx, a.Ref.Doc)
+			default:
 				blocks, meta, err = s.captureBlockDoc(ctx, a.Ref.Doc)
 			}
 			if err != nil {
 				return nil, nil, fmt.Errorf("citation %s: %w", a.AnchorID, err)
 			}
-			doc = captureDoc{blocks: blocks, meta: meta}
+			doc = captureDoc{blocks: blocks, meta: meta, transcriptID: transcriptID}
 			captures[a.Ref.Doc] = doc
 		}
 		if a.Ref.Version != "" && a.Ref.Version != doc.meta.DocHash {
@@ -569,11 +636,16 @@ func (s *Service) resolveAnchors(ctx context.Context, anchors []PublicationAncho
 		}
 		a.CIDs = []string{}
 		if a.Ref.CID == "" {
+			if isPodcastTranscriptCanonicalID(a.Ref.Doc) {
+				return nil, nil, fmt.Errorf("citation %s of podcast transcript %s must name a specific segment block", a.AnchorID, a.Ref.Doc)
+			}
 			if a.Relation != anchorRelationEmbeds {
 				return nil, nil, fmt.Errorf("citation %s of %s names no block", a.AnchorID, a.Ref.Doc)
 			}
 			for _, b := range doc.blocks.Blocks {
-				pin(doc, a.Ref.Doc, b.ID, b.Text, b.Kind)
+				if err := pin(doc, a.Ref.Doc, b.ID, b.Text, b.Kind); err != nil {
+					return nil, nil, fmt.Errorf("citation %s: %w", a.AnchorID, err)
+				}
 				a.CIDs = append(a.CIDs, b.ID)
 			}
 			out = append(out, a)
@@ -588,7 +660,9 @@ func (s *Service) resolveAnchors(ctx context.Context, anchors []PublicationAncho
 			if a.Ref.Hash != "" && a.Ref.Hash != blockTextHash(b.Text) {
 				return nil, nil, fmt.Errorf("citation %s cites block %s of %s with hash %s, but the block hashes to %s", a.AnchorID, b.ID, a.Ref.Doc, a.Ref.Hash, blockTextHash(b.Text))
 			}
-			pin(doc, a.Ref.Doc, b.ID, b.Text, b.Kind)
+			if err := pin(doc, a.Ref.Doc, b.ID, b.Text, b.Kind); err != nil {
+				return nil, nil, fmt.Errorf("citation %s: %w", a.AnchorID, err)
+			}
 			a.CIDs = append(a.CIDs, b.ID)
 			break
 		}

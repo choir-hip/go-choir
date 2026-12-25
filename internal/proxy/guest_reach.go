@@ -132,6 +132,8 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/published/ask", h.HandlePlatformObjectGraph)
 	// Corpus-native read of an active public published story's blocks.
 	s.HandleFunc("/internal/platform/published/story", h.HandlePlatformObjectGraph)
+	// Bounded read of a featured-feed podcast clip or transcript span.
+	s.HandleFunc("/internal/platform/published/podcast", h.HandlePlatformObjectGraph)
 	// A computer's polls of its op-ed and notice feeds, and the paper's
 	// verdict post (the proxy scopes each to the owner it bound).
 	s.HandleFunc("/internal/platform/opeds", h.HandlePlatformObjectGraph)
