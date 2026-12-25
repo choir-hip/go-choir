@@ -738,6 +738,69 @@ ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$tb1" S
 [ "$status" -ne 0 ] || fail "exactweb accepted malformed PAX sparse tar"
 grep -Fq "Traceback" <<<"$ew_err" && fail "malformed PAX sparse tar emitted a traceback: $ew_err"
 grep -Fq "refused: upload is not a valid uncompressed tar archive" <<<"$ew_err" || fail "malformed PAX sparse tar did not hit tar refusal: $ew_err"
+# (e) Chained PAX headers (3000 headers; previously RecursionError) refused cleanly without traceback.
+python3 - "$ew_tmp/paxchain.tar" <<'PY'
+import sys, tarfile
+def hdr(name, size, typeflag):
+    b = bytearray(512)
+    b[0:len(name)] = name
+    b[100:108] = b"0000644\x00"
+    b[108:116] = b"0000000\x00"
+    b[116:124] = b"0000000\x00"
+    b[124:136] = f"{size:011o}\x00".encode()
+    b[136:148] = b"00000000000\x00"
+    b[148:156] = b"        "
+    b[156:157] = typeflag
+    b[257:263] = b"ustar\x00"
+    b[263:265] = b"00"
+    chk = sum(b)
+    b[148:156] = f"{chk:06o}\x00 ".encode()
+    return bytes(b)
+pax_body = b"11 foo=bar\n".ljust(512, b"\x00")
+with open(sys.argv[1], "wb") as f:
+    for i in range(3000):
+        f.write(hdr(f"PaxHeaders/h{i}".encode(), 11, tarfile.XHDTYPE))
+        f.write(pax_body)
+    f.write(hdr(b"a.txt", 0, tarfile.REGTYPE))
+    f.write(b"\x00" * 1024)
+PY
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT=1 TOTAL_BYTES=30000000 SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/paxchain.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted 3000 chained PAX headers"
+grep -Fq "Traceback" <<<"$ew_err" && fail "chained PAX headers emitted a traceback: $ew_err"
+grep -Fq "refused: upload is not a valid uncompressed tar archive" <<<"$ew_err" || fail "chained PAX headers did not hit clean tar refusal: $ew_err"
+# (f) Huge GNU longname sizes (2**80 OverflowError, 2**62 MemoryError) refused cleanly without traceback.
+for exp in 80 62; do
+  python3 - "$ew_tmp/huge_${exp}.tar" "$exp" <<'PY'
+import sys, tarfile
+out, exp = sys.argv[1], int(sys.argv[2])
+val = 1 << exp
+b = bytearray(512)
+name = b"././@LongLink"
+b[0:len(name)] = name
+b[100:108] = b"0000644\x00"
+b[108:116] = b"0000000\x00"
+b[116:124] = b"0000000\x00"
+b[124:136] = bytes([0x80]) + val.to_bytes(11, "big")
+b[136:148] = b"00000000000\x00"
+b[148:156] = b"        "
+b[156:157] = tarfile.GNUTYPE_LONGNAME
+b[257:263] = b"ustar\x00"
+b[263:265] = b"00"
+chk = sum(b)
+b[148:156] = f"{chk:06o}\x00 ".encode()
+with open(out, "wb") as f:
+    f.write(b)
+    f.write(b"\x00" * 1024)
+PY
+  status=0
+  ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT=1 TOTAL_BYTES=1024 SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+    "$ew_prog" --test-root "$ew_root" <"$ew_tmp/huge_${exp}.tar" 2>&1) || status=$?
+  [ "$status" -ne 0 ] || fail "exactweb accepted huge GNU longname (2**${exp})"
+  grep -Fq "Traceback" <<<"$ew_err" && fail "huge GNU longname (2**${exp}) emitted a traceback: $ew_err"
+  grep -Fq "refused: upload is not a valid uncompressed tar archive" <<<"$ew_err" || fail "huge GNU longname (2**${exp}) did not hit clean tar refusal: $ew_err"
+done
 # Lock refusal.
 mkdir "$ew_root/.exact-lock"
 ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$rs1" >/dev/null 2>&1 && { rmdir "$ew_root/.exact-lock"; fail "exactweb ignored .exact-lock"; }
@@ -758,5 +821,9 @@ epoch_body=$(sed -n '/^epoch_gate() {/,/^}/p' "$gate")
 grep -F 'bash "$copy"' <<<"$epoch_body" | grep -Fq '9>&-' || fail "epoch_gate child inherits lock fd 9"
 deployed_base_body=$(sed -n '/^deployed_base() {/,/^}/p' "$gate")
 grep -F 'cat-file' <<<"$deployed_base_body" | grep -Fq '9>&-' || fail "deployed_base git call inherits lock fd 9"
+timeout_line_nc=$(grep -vE '^[[:space:]]*#' <<<"$run_body" | grep -nF 'timeout 300 head -c' | head -n 1 | cut -d: -f1 || true)
+[ -n "$timeout_line_nc" ] || fail "exactweb stdin read lacks timeout 300"
+[ "$timeout_line_nc" -lt "$lock_line_nc" ] || fail "exactweb stdin read (${timeout_line_nc}) must happen before lock_gate (${lock_line_nc})"
+[ "$(grep -vE '^[[:space:]]*#' <<<"$run_body" | grep -c 'check_freeze' || true)" -ge 2 ] || fail "run() must re-check freeze after acquiring the lock"
 
 echo "node-b-ci-gate tests passed"

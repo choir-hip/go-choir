@@ -214,7 +214,9 @@ try:
             os.chmod(dest, 0o644)
             total_bytes += written
             seen_files.add(rel)
-except (tarfile.TarError, ValueError, IndexError, OSError, UnicodeError) as exc:
+# fail() raises SystemExit (BaseException), so Exception catches every parser
+# error (RecursionError, MemoryError, OverflowError, ValueError, etc.) cleanly.
+except Exception as exc:
     fail(f"upload is not a valid uncompressed tar archive: {exc}")
 
 if len(seen_files) != want_count:
@@ -250,7 +252,7 @@ if routes_sha != want_routes_sha:
 
 try:
     table = json.loads(routes_bytes.decode("utf-8"))
-except (UnicodeDecodeError, ValueError, RecursionError):
+except Exception:
     fail("routes.json is not valid UTF-8 JSON")
 if not isinstance(table, dict) or table.get("base") != "/exact/":
     fail("routes.json has invalid or wrong base")
@@ -276,7 +278,7 @@ try:
         sf.write(f"sha shell.html {shell_sha}\n")
         sf.write(f"wasm {wasms[0]}\n")
         sf.write(f"plan {plans[0]}\n")
-except (OSError, UnicodeError) as exc:
+except Exception as exc:
     fail(f"cannot write install summary: {exc}")
 PY
 

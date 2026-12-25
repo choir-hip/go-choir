@@ -3,8 +3,14 @@
 # docs/problems/ci-deploys-to-node-b-as-root-2026-10-21.md).
 #
 # CI logs in as choir-deploy, whose only authorized key is forced to run
-# `sudo -n <this gate> -- "$SSH_ORIGINAL_COMMAND"` (nix/node-b.nix). The
-# caller picks a verb and typed values, never a program:
+# `sudo -n <this gate> -- "$SSH_ORIGINAL_COMMAND"` (nix/node-b.nix). For
+# receipt, prebuild, and deploy the caller picks a verb and typed values, never
+# a program. For exactweb the caller supplies a static JS/WASM tar whose
+# SHELL_SHA/ROUTES_SHA come from the caller (not verified against
+# DEPLOY_COMMIT), so exactweb trusts the production-environment CI key to
+# publish static assets served at /exact/ (same-origin with /api/*); any old
+# CI key in nix/choir-host.nix must be retired and owner sign-off recorded
+# before Phase 2 enables CI uploads.
 #
 #   receipt
 #   prebuild DEPLOY_COMMIT=<sha> DEPLOY_FRONTEND=<bool> DEPLOY_HOST=<bool>
@@ -333,6 +339,29 @@ run() {
   local commit
   commit=$(env_val DEPLOY_COMMIT)
 
+  local program="" stream_file=""
+  trap 'rm -f ${program:+"$program"} ${stream_file:+"$stream_file"}' EXIT
+
+  # Buffer exactweb stdin with a bounded size and timeout BEFORE taking the
+  # deploy lock, so a stalled or idle SSH upload cannot block deploys.
+  if [ "$verb" = exactweb ]; then
+    local fc tb max_stream got_bytes read_status=0
+    fc=$(env_val FILE_COUNT)
+    tb=$(env_val TOTAL_BYTES)
+    max_stream=$((tb + fc * 1024 + 1048576))
+    ((max_stream > exactweb_max_stream)) && max_stream=$exactweb_max_stream
+    stream_file=$(mktemp /run/go-choir-ci-exactweb.XXXXXX)
+    timeout 300 head -c "$((max_stream + 1))" >"$stream_file" || read_status=$?
+    if [ "$read_status" -eq 124 ]; then
+      refuse "exactweb upload timed out"
+    elif [ "$read_status" -ne 0 ]; then
+      refuse "could not read exactweb upload"
+    fi
+    got_bytes=$(wc -c <"$stream_file" | tr -d ' ')
+    ((got_bytes > 0)) || refuse "exactweb upload is empty"
+    ((got_bytes <= max_stream)) || refuse "exactweb upload exceeds bound (${max_stream} bytes)"
+  fi
+
   # A deploy holds the lock from before its first git command through its
   # run: the floor check (F1), and the clone and fetch of /opt/go-choir,
   # which a running deploy's program resets and cleans under the lock
@@ -341,6 +370,8 @@ run() {
   # so it never races a deploy's git reset or clean (and never moves the floor).
   [ "$verb" = deploy ] && lock_gate
   [ "$verb" = exactweb ] && lock_gate
+  # Re-check freeze after acquiring the lock (and after buffering stdin).
+  check_freeze
 
   export HOME=/root
   # The clone and the fetch do not inherit the lock fd: an automatic gc or
@@ -363,31 +394,18 @@ run() {
     epoch_gate "$repo" "$(deployed_base "$repo" "$checked_floor")" "$commit" "$(epoch_mode)"
   fi
 
-  local program stream_file=""
   program=$(mktemp /run/go-choir-ci-gate.XXXXXX)
-  trap 'rm -f "$program" ${stream_file:+"$stream_file"}' EXIT
   git -C "$repo" show "${commit}:${script}" >"$program" 9>&- ||
     refuse "commit ${commit} has no ${script}"
   [ "$verb" = deploy ] && advance_floor "$repo" "$commit" "$checked_floor"
 
   echo "node-b-ci-gate: ${verb} ${commit} as root from ${script}" >&2
   # A clean root environment, as a NixOS root login would have it, plus the
-  # typed values. deploy/prebuild run with stdin closed; exactweb receives a
-  # strictly bounded copy of stdin (never more than its manifest plus slack,
-  # capped at 100 MiB). The child does not inherit the lock fd, so nothing it
-  # leaves running can hold the lock.
+  # typed values. deploy/prebuild run with stdin closed; exactweb receives the
+  # buffered, bounded stdin copy prepared before taking the lock. The child does
+  # not inherit the lock fd, so nothing it leaves running can hold the lock.
   local status=0
   if [ "$verb" = exactweb ]; then
-    local fc tb max_stream got_bytes
-    fc=$(env_val FILE_COUNT)
-    tb=$(env_val TOTAL_BYTES)
-    max_stream=$((tb + fc * 1024 + 1048576))
-    ((max_stream > exactweb_max_stream)) && max_stream=$exactweb_max_stream
-    stream_file=$(mktemp /run/go-choir-ci-exactweb.XXXXXX)
-    head -c "$((max_stream + 1))" >"$stream_file" 9>&- || refuse "could not read exactweb upload"
-    got_bytes=$(wc -c <"$stream_file" | tr -d ' ')
-    ((got_bytes > 0)) || refuse "exactweb upload is empty"
-    ((got_bytes <= max_stream)) || refuse "exactweb upload exceeds bound (${max_stream} bytes)"
     env -i HOME=/root USER=root LOGNAME=root SHELL=/run/current-system/sw/bin/bash \
       PATH=/run/wrappers/bin:/run/current-system/sw/bin "${env[@]}" \
       /run/current-system/sw/bin/bash -c \
