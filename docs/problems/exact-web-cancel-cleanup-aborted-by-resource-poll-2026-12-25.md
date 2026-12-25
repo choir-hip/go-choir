@@ -1,6 +1,6 @@
 # Exact Web cancel cleanup aborted by resource polling (2026-12-25)
 
-Standing: governing | kind: happened | settled-by: live Chromium drill against real `cmd/auth` with delayed `/auth/session` and `/auth/login/finish` responses in `scripts/proofs/exact-web-passkey-signin.mjs` (Step 5b) passing after the fix, plus `web-signin.test.ts` `W8`, `W8b`, `W8c`, and `W9b` | note: Safari's real WebAuthn ceremony remains unproven locally
+Standing: governing | kind: happened | settled-by: live Chromium drill against real `cmd/auth` with delayed `/auth/session` and `/auth/login/finish` responses in `scripts/proofs/exact-web-passkey-signin.mjs` (Step 5b) passing after the fix, plus `web-signin.test.ts` `W8`, `W8b`, `W8c`, `W8d`, and `W9b` | note: Safari's real WebAuthn ceremony remains unproven locally
 
 ## Problem
 
@@ -37,3 +37,4 @@ Three defects combined:
 
 - Playwright WebKit has no virtual authenticator or `--host-resolver-rules`, so Safari's real WebAuthn ceremony is still not proved locally.
 - The local proof covers Chromium with proxy-injected delays against real `cmd/auth`; staging verification awaits landing.
+- The cancel watch is memory-only: reloading or closing the tab after Cancel, or a logout that keeps failing for the full 16 s cleanup window, can still leave the browser signed in.
