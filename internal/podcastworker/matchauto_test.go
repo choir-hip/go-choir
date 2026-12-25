@@ -22,6 +22,7 @@ package podcastworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -624,5 +625,181 @@ func TestR2_TheDefaultMatchCadenceIsTenMinutes(t *testing.T) {
 	c.defaults()
 	if c.MatchEvery != 10*time.Minute {
 		t.Fatalf("R2: MatchEvery = %s", c.MatchEvery)
+	}
+}
+
+// V-Host-1b failure list:
+//   V1. Client.Clips still sends limit=200 (truncating 50 routes x 6 clips).
+//   V2. Client.PassageHints fails to batch >25 routes, drops window/per_story,
+//       fails to map episode_id -> EpisodeKey, or swallows unavailable responses.
+//   V3. Matcher.Run ignores PassageHints, fails to rematch when hints arrive,
+//       thrashes when hints are unchanged, or poisons storyState when hints fail.
+
+func TestClientClipsRequestsLimit300(t *testing.T) { // V1
+	var gotLimit string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotLimit = r.URL.Query().Get("limit")
+		w.Write([]byte(`{"clips":[]}`))
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Clips(context.Background(), []string{"/pub/texture/a"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotLimit != "300" {
+		t.Fatalf("Clips limit = %q, want 300", gotLimit)
+	}
+}
+
+func TestClientPassageHintsChunksAndMapsFields(t *testing.T) { // V2
+	var batchSizes []int
+	var gotSince, gotUntil string
+	var gotPerStory int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/platform/operator/podcasts/passage-hints" {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		var body struct {
+			Stories  []string `json:"stories"`
+			Since    string   `json:"since"`
+			Until    string   `json:"until"`
+			PerStory int      `json:"per_story"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		batchSizes = append(batchSizes, len(body.Stories))
+		gotSince, gotUntil, gotPerStory = body.Since, body.Until, body.PerStory
+		w.Write([]byte(`{"hints":{"` + body.Stories[0] + `":[{"episode_id":"ep-1","ordinal":2,"start_sec":10,"end_sec":42,"first_seg":3,"last_seg":7,"score":0.88}]}}`))
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := make([]string, 26)
+	for i := range routes {
+		routes[i] = fmt.Sprintf("/pub/texture/r-%d", i)
+	}
+	since := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	got, err := c.PassageHints(context.Background(), routes, since, until, 12)
+	if err != nil {
+		t.Fatalf("PassageHints: %v", err)
+	}
+	if len(batchSizes) != 2 || batchSizes[0] != 25 || batchSizes[1] != 1 {
+		t.Fatalf("batchSizes = %v, want [25 1]", batchSizes)
+	}
+	if gotSince != since.Format(time.RFC3339) || gotUntil != until.Format(time.RFC3339) || gotPerStory != 12 {
+		t.Fatalf("forwarded params = (%q, %q, %d)", gotSince, gotUntil, gotPerStory)
+	}
+	if len(got["/pub/texture/r-0"]) != 1 || got["/pub/texture/r-0"][0].EpisodeKey != "ep-1" || got["/pub/texture/r-0"][0].FirstSeg != 3 || got["/pub/texture/r-0"][0].LastSeg != 7 {
+		t.Fatalf("mapped hints = %+v", got["/pub/texture/r-0"])
+	}
+	// Unavailable must return an error so matcher does not persist an empty hint digest.
+	unavail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"hints":{},"unavailable":"vectors down"}`))
+	}))
+	defer unavail.Close()
+	c2, _ := NewClient(unavail.URL, "k")
+	if _, err := c2.PassageHints(context.Background(), []string{"/pub/texture/a"}, time.Time{}, time.Time{}, 0); err == nil {
+		t.Fatal("expected error on unavailable hints response")
+	}
+}
+
+type hintMatchBackend struct {
+	*fakeMatchBackend
+	hints        map[string][]podcastmatch.PassageHint
+	err          error
+	calls        int
+	lastSince    time.Time
+	lastUntil    time.Time
+	lastPerStory int
+}
+
+func (h *hintMatchBackend) PassageHints(_ context.Context, _ []string, since, until time.Time, perStory int) (map[string][]podcastmatch.PassageHint, error) {
+	h.calls++
+	h.lastSince = since
+	h.lastUntil = until
+	h.lastPerStory = perStory
+	if h.err != nil {
+		return nil, h.err
+	}
+	return h.hints, nil
+}
+
+func TestMatcherPassageHintsRematchIdempotenceAndDegradation(t *testing.T) { // V3
+	b := &hintMatchBackend{
+		fakeMatchBackend: newFakeMatch(),
+		hints: map[string][]podcastmatch.PassageHint{
+			"/pub/texture/ferry": {{EpisodeKey: "ep-1", FirstSeg: 8, LastSeg: 12, StartSec: 56, EndSec: 90.5, Score: 0.91}},
+		},
+	}
+	var logs []string
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	m := newMatcher(b, &logs)
+	m.StatePath = statePath
+	// Temporary outage first: runs BM25-only and records the distinct no-hint marker.
+	b.err = errors.New("vectors down")
+	rep, err := m.Run(context.Background())
+	if err != nil {
+		t.Fatalf("hints error should degrade, not fail: %v", err)
+	}
+	if rep.Written != 1 || rep.Hints != 0 {
+		t.Fatalf("degraded run = %+v, want Written=1 Hints=0", rep)
+	}
+	wantUntil := matchNow.Add(-2*time.Hour + m.Params.After).UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	if !b.lastUntil.Equal(wantUntil) || b.lastPerStory != defaultPassageHintsPerStory {
+		t.Fatalf("PassageHints window/perStory = (%s, %s, %d), want until=%s perStory=%d", b.lastSince, b.lastUntil, b.lastPerStory, wantUntil, defaultPassageHintsPerStory)
+	}
+	foundLog := false
+	for _, l := range logs {
+		if strings.Contains(l, "passage hints unavailable") {
+			foundLog = true
+		}
+	}
+	if !foundLog {
+		t.Fatalf("expected degradation log, got %v", logs)
+	}
+
+	// Repeated run during the same outage must skip unchanged stories (no CPU thrash).
+	repOutage2, err := m.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repOutage2.Unchanged != 2 || repOutage2.Stories != 0 {
+		t.Fatalf("second outage run = %+v, want Unchanged=2 Stories=0", repOutage2)
+	}
+
+	// Recovery run with hints restored must rematch because "|hints:..." differs from "|nohints".
+	b.err = nil
+	rep2, err := m.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep2.Stories != 2 || rep2.Hints != 1 {
+		t.Fatalf("recovery run = %+v, want Stories=2 Hints=1", rep2)
+	}
+
+	// Third run with identical hints is completely unchanged.
+	rep3, err := m.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep3.Unchanged != 2 || rep3.Stories != 0 {
+		t.Fatalf("unchanged run = %+v, want Unchanged=2 Stories=0", rep3)
+	}
+
+	// Adding a new hint triggers a rematch for that story only.
+	b.hints["/pub/texture/other"] = []podcastmatch.PassageHint{{EpisodeKey: "pad-0", FirstSeg: 8, LastSeg: 10, StartSec: 56, EndSec: 76.5, Score: 0.77}}
+	rep4, err := m.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep4.Stories != 1 || rep4.Unchanged != 1 || rep4.Hints != 1 {
+		t.Fatalf("new-hint rematch = %+v, want Stories=1 Unchanged=1 Hints=1", rep4)
 	}
 }

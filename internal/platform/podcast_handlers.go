@@ -23,6 +23,7 @@ const (
 	PodcastTranscriptsPath    = "/internal/platform/operator/podcasts/transcripts"
 	PodcastClipsWritePath     = "/internal/platform/operator/podcasts/clips"
 	PodcastClipsPrunePath     = "/internal/platform/operator/podcasts/clips/prune"
+	PodcastPassageHintsPath   = "/internal/platform/operator/podcasts/passage-hints"
 	PodcastFeedsListedPath    = "/internal/platform/operator/podcasts/feeds/listed"
 	// PodcastAccountFeedsPath takes the phone's subscription snapshot report
 	// (POST, trusted proxy caller and X-Authenticated-User required).
@@ -276,6 +277,24 @@ func (h *Handler) HandlePodcastClipsPrune(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"pruned": n})
+}
+
+// HandlePodcastPassageHints serves POST of host-internal semantic podcast
+// passage hints built from stored story vectors (zero embedder calls).
+func (h *Handler) HandlePodcastPassageHints(w http.ResponseWriter, r *http.Request) {
+	if h.podcastRefuse(w, r, http.MethodPost) {
+		return
+	}
+	var req PodcastPassageHintsRequest
+	if !decodePodcastBody(w, r, &req) {
+		return
+	}
+	resp, err := h.service.PodcastPassageHints(r.Context(), req)
+	if err != nil {
+		podcastFail(w, "passage hints", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // HandlePodcastPopular serves GET of the popular list.

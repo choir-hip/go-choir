@@ -28,7 +28,7 @@ import (
 const (
 	gistRunes            = 700
 	episodesBeforeStory  = 48 * time.Hour
-	episodesAfterStory   = 6 * time.Hour
+	episodesAfterStory   = 48 * time.Hour
 	candidateWindowsKept = 12
 )
 

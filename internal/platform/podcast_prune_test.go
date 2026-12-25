@@ -240,3 +240,44 @@ func TestPodcastRoutesRefuseAnyoneButTheHostIncludesPrune(t *testing.T) {
 		t.Fatalf("prune from a guest address = %d, want 403", rec.Code)
 	}
 }
+
+func TestPrunePodcastClipsResetsCacheOnMidBatchFailure(t *testing.T) {
+	f, ctx, harbor, _, _, ids := pruneFixture(t, 100, 200)
+	// Prime the public read cache before the batch mutates clip 0 and fails on clip 1.
+	if got, err := f.svc.ListPodcastClips(ctx, []string{harbor}, nil, 0); err != nil || len(got.Clips) != 2 {
+		t.Fatalf("before prune: %v %+v", err, got)
+	}
+	og, err := f.svc.podcastStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon1, err := podcastCanonical(ogKindPodcastClip, ids[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj1, err := og.GetObject(ctx, canon1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj1.Body = []byte(`{corrupt`)
+	if err := og.PutObject(corpusdWriter(ctx), obj1); err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.svc.PrunePodcastClips(ctx, []PodcastClipPruneIn{
+		{ClipID: ids[0], StatusCode: 404},
+		{ClipID: ids[1], StatusCode: 404},
+	})
+	if err == nil || n != 1 {
+		t.Fatalf("mid-batch failure: n=%d err=%v, want 1 and decode error", n, err)
+	}
+	// Without any manual cache reset, the public read must omit the pruned first clip.
+	got, err := f.svc.ListPodcastClips(ctx, []string{harbor}, nil, 0)
+	if err != nil {
+		t.Fatalf("public read after mid-batch prune error: %v", err)
+	}
+	for _, c := range got.Clips {
+		if c.ClipID == ids[0] {
+			t.Fatalf("stale cache still returned pruned clip %s after mid-batch failure", ids[0])
+		}
+	}
+}

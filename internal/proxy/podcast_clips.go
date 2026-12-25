@@ -39,12 +39,13 @@ const (
 
 // podcastOperatorRoutes maps an operator path and method to corpusd's route.
 var podcastOperatorRoutes = map[string]map[string]string{
-	podcastOperatorPrefix + "episodes":     {http.MethodGet: platform.PodcastEpisodesPath, http.MethodPost: platform.PodcastEpisodesPath},
-	podcastOperatorPrefix + "transcripts":  {http.MethodPut: platform.PodcastTranscriptsPath},
-	podcastOperatorPrefix + "clips":        {http.MethodPut: platform.PodcastClipsWritePath},
-	podcastOperatorPrefix + "clips/prune":  {http.MethodPost: platform.PodcastClipsPrunePath},
-	podcastOperatorPrefix + "feeds":        {http.MethodGet: platform.PodcastOperatorFeedsPath},
-	podcastOperatorPrefix + "feeds/listed": {http.MethodPut: platform.PodcastFeedsListedPath},
+	podcastOperatorPrefix + "episodes":      {http.MethodGet: platform.PodcastEpisodesPath, http.MethodPost: platform.PodcastEpisodesPath},
+	podcastOperatorPrefix + "transcripts":   {http.MethodPut: platform.PodcastTranscriptsPath},
+	podcastOperatorPrefix + "clips":         {http.MethodPut: platform.PodcastClipsWritePath},
+	podcastOperatorPrefix + "clips/prune":   {http.MethodPost: platform.PodcastClipsPrunePath},
+	podcastOperatorPrefix + "passage-hints": {http.MethodPost: platform.PodcastPassageHintsPath},
+	podcastOperatorPrefix + "feeds":         {http.MethodGet: platform.PodcastOperatorFeedsPath},
+	podcastOperatorPrefix + "feeds/listed":  {http.MethodPut: platform.PodcastFeedsListedPath},
 }
 
 func isPodcastOperatorPath(path string) bool {
@@ -63,14 +64,15 @@ func isPodcastOperatorPath(path string) bool {
 // guid to corpusd, whose GetPodcastTranscriptFor reads a stored transcript of a
 // featured feed and fetches nothing.
 var podcastWorkerKeyRoutes = map[string]bool{
-	http.MethodGet + " " + podcastOperatorPrefix + "episodes":     true,
-	http.MethodPost + " " + podcastOperatorPrefix + "episodes":    true,
-	http.MethodPut + " " + podcastOperatorPrefix + "transcripts":  true,
-	http.MethodPut + " " + podcastOperatorPrefix + "clips":        true,
-	http.MethodPost + " " + podcastOperatorPrefix + "clips/prune": true,
-	http.MethodGet + " " + podcastOperatorPrefix + "feeds":        true,
-	http.MethodPut + " " + podcastOperatorPrefix + "feeds/listed": true,
-	http.MethodGet + " " + podcastTranscriptPublicPath:            true,
+	http.MethodGet + " " + podcastOperatorPrefix + "episodes":       true,
+	http.MethodPost + " " + podcastOperatorPrefix + "episodes":      true,
+	http.MethodPut + " " + podcastOperatorPrefix + "transcripts":    true,
+	http.MethodPut + " " + podcastOperatorPrefix + "clips":          true,
+	http.MethodPost + " " + podcastOperatorPrefix + "clips/prune":   true,
+	http.MethodPost + " " + podcastOperatorPrefix + "passage-hints": true,
+	http.MethodGet + " " + podcastOperatorPrefix + "feeds":          true,
+	http.MethodPut + " " + podcastOperatorPrefix + "feeds/listed":   true,
+	http.MethodGet + " " + podcastTranscriptPublicPath:              true,
 }
 
 // podcastKeyRoute reports whether a request is one the transcription worker's

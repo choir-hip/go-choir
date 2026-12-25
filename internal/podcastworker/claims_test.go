@@ -345,8 +345,8 @@ func TestContentV2InvalidatesPersistedV1WrittenStateAndUpgradesSameStartClip(t *
 }
 
 // TestFullSegmentV4InvalidatesPersistedFullSegmentV3State proves that bumping
-// matcherAlgoVersion from "full-segment-v3" to "full-segment-v4" forces recent
-// stories to re-match once under the 48h post-update window and 6-clip cap.
+// matcherAlgoVersion forces recent stories to re-match once under the upgraded
+// algorithm version (invalidating both "full-segment-v3" and "full-segment-v4").
 func TestFullSegmentV4InvalidatesPersistedFullSegmentV3State(t *testing.T) {
 	b := newFakeMatch()
 	statePath := t.TempDir() + "/match-state.json"
@@ -358,25 +358,28 @@ func TestFullSegmentV4InvalidatesPersistedFullSegmentV3State(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	persisted := strings.Replace(string(raw), `"algo_version": "full-segment-v4"`, `"algo_version": "full-segment-v3"`, 1)
-	if persisted == string(raw) {
-		t.Fatalf("state file did not carry full-segment-v4: %s", raw)
-	}
-	if err := os.WriteFile(statePath, []byte(persisted), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	b.held = nil
-	m2 := &Matcher{B: b, Params: podcastmatch.DefaultParams, StatePath: statePath, Logf: func(string, ...any) {}, Now: func() time.Time { return matchNow }}
-	rep, err := m2.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rep.Unchanged != 0 || rep.Stories == 0 || rep.Written == 0 {
-		t.Fatalf("full-segment-v4 did not invalidate full-segment-v3 state: %+v", rep)
-	}
-	rewritten, err := os.ReadFile(statePath)
-	if err != nil || !strings.Contains(string(rewritten), `"algo_version": "full-segment-v4"`) {
-		t.Fatalf("state was not rewritten with full-segment-v4: %s (%v)", rewritten, err)
+	wantLine := `"algo_version": "` + matcherAlgoVersion + `"`
+	for _, oldVer := range []string{"full-segment-v3", "full-segment-v4"} {
+		persisted := strings.Replace(string(raw), wantLine, `"algo_version": "`+oldVer+`"`, 1)
+		if persisted == string(raw) {
+			t.Fatalf("state file did not carry %s: %s", matcherAlgoVersion, raw)
+		}
+		if err := os.WriteFile(statePath, []byte(persisted), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.held = nil
+		m2 := &Matcher{B: b, Params: podcastmatch.DefaultParams, StatePath: statePath, Logf: func(string, ...any) {}, Now: func() time.Time { return matchNow }}
+		rep, err := m2.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep.Unchanged != 0 || rep.Stories == 0 || rep.Written == 0 {
+			t.Fatalf("%s did not invalidate %s state: %+v", matcherAlgoVersion, oldVer, rep)
+		}
+		rewritten, err := os.ReadFile(statePath)
+		if err != nil || !strings.Contains(string(rewritten), wantLine) {
+			t.Fatalf("state was not rewritten with %s: %s (%v)", matcherAlgoVersion, rewritten, err)
+		}
 	}
 }
 

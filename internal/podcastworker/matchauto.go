@@ -40,7 +40,9 @@ const StoryWindow = 72 * time.Hour
 // matcherAlgoVersion is hashed into each story's episode-set digest so an
 // upgrade of the clip extractor or default matcher window/cap re-matches
 // recent transcripts once cleanly.
-const matcherAlgoVersion = "full-segment-v4"
+const matcherAlgoVersion = "full-segment-v5"
+
+const defaultPassageHintsPerStory = 16
 
 // MatchBackend is all the matcher can reach: platform reads and the clips write.
 type MatchBackend interface {
@@ -49,6 +51,12 @@ type MatchBackend interface {
 	Transcript(ctx context.Context, feedURL, guid string) ([]Segment, error)
 	PutClipsEach(ctx context.Context, clips []ClipIn) []error
 	Clips(ctx context.Context, routes []string) ([]HeldClip, error)
+}
+
+// PassageHintBackend is an optional extension of MatchBackend supplying
+// semantic candidate spans computed from stored vectors (zero model calls).
+type PassageHintBackend interface {
+	PassageHints(ctx context.Context, routes []string, since, until time.Time, perStory int) (map[string][]podcastmatch.PassageHint, error)
 }
 
 type storyState struct {
@@ -98,6 +106,7 @@ type MatchReport struct {
 	Unchanged      int // in the window, nothing new since the last match
 	Scored         int
 	Passages       int
+	Hints          int
 	Accepted       int
 	Rejected       map[podcastmatch.Rule]int
 	Written        int
@@ -255,9 +264,13 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 		return rep, nil
 	}
 	earliest := now
-	for _, st := range stories {
+	latest := now
+	for i, st := range stories {
 		if t := st.UpdatedAt.Add(-m.Params.Before); t.Before(earliest) {
 			earliest = t
+		}
+		if t := st.UpdatedAt.Add(m.Params.After); i == 0 || t.After(latest) {
+			latest = t
 		}
 	}
 	eps, err := m.B.Episodes(ctx, earliest, transcribedListing)
@@ -277,6 +290,24 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 		seenAudio[audioKey(e)] = true
 		have = append(have, e)
 	}
+	allRoutes := make([]string, 0, len(stories))
+	for _, st := range stories {
+		allRoutes = append(allRoutes, st.Route.Bare)
+	}
+	var hints map[string][]podcastmatch.PassageHint
+	hintsOK := true
+	if hb, ok := m.B.(PassageHintBackend); ok {
+		// vec_podcast_passages day bounds are [since UTC date, until UTC date),
+		// so advance until to the next UTC midnight to include latest's day.
+		hintUntil := latest.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+		gotHints, herr := hb.PassageHints(ctx, allRoutes, earliest, hintUntil, defaultPassageHintsPerStory)
+		if herr != nil {
+			hintsOK = false
+			m.logf("podcast-worker match: passage hints unavailable, running BM25 only: %v", herr)
+		} else {
+			hints = gotHints
+		}
+	}
 	// Which stories have something new to match against.
 	digests := map[string]string{}
 	subjects := map[string]bool{}
@@ -288,7 +319,21 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 			}
 		}
 		sort.Strings(ids)
-		sum := sha256.Sum256([]byte(matcherAlgoVersion + "|" + strings.Join(ids, ",")))
+		digestInput := matcherAlgoVersion + "|" + strings.Join(ids, ",")
+		if hintsOK {
+			hkeys := make([]string, 0, len(hints[st.Route.Bare]))
+			for _, h := range hints[st.Route.Bare] {
+				hkeys = append(hkeys, fmt.Sprintf("%s:%d-%d", h.EpisodeKey, h.FirstSeg, h.LastSeg))
+			}
+			sort.Strings(hkeys)
+			digestInput += "|hints:" + strings.Join(hkeys, ",")
+		} else {
+			// Record a distinct no-hint marker so outages do not rematch every
+			// unchanged story every 10 minutes, while recovery ("|hints:...")
+			// triggers a single clean rematch.
+			digestInput += "|nohints"
+		}
+		sum := sha256.Sum256([]byte(digestInput))
 		digests[st.Route.Bare] = hex.EncodeToString(sum[:8])
 		if old, ok := m.state.Stories[st.Route.Bare]; ok && old.Version == st.LatestRevision && old.Digest == digests[st.Route.Bare] {
 			rep.Unchanged++
@@ -361,7 +406,14 @@ func (m *Matcher) Run(ctx context.Context) (MatchReport, error) {
 		ms = append(ms, podcastmatch.Story{ID: st.Route.Bare, Title: st.Title, Dek: st.Dek, Updated: st.UpdatedAt})
 		byRoute[st.Route.Bare] = st
 	}
-	res, err := podcastmatch.MatchSubjects(ctx, ms, subjects, held, pm, m.Params)
+	subjectHints := make(map[string][]podcastmatch.PassageHint, len(subjects))
+	for route := range subjects {
+		if hs := hints[route]; len(hs) > 0 {
+			subjectHints[route] = hs
+			rep.Hints += len(hs)
+		}
+	}
+	res, err := podcastmatch.MatchSubjectsWithHints(ctx, ms, subjects, held, pm, subjectHints, m.Params)
 	if err != nil {
 		return rep, err
 	}
@@ -476,6 +528,6 @@ func (m *Matcher) report(r MatchReport) {
 	if m.DryRun {
 		verb = fmt.Sprintf("dry run: would write %d (already written %d)", r.WouldWrite, r.AlreadyWritten)
 	}
-	m.logf("podcast-worker match: stories considered %d (unchanged %d), passages scored %d, passages judged %d, accepted %d, rejected %s, %s, requests %d",
-		r.Stories, r.Unchanged, r.Scored, r.Passages, r.Accepted, strings.Join(rej, " "), verb, r.Requests)
+	m.logf("podcast-worker match: stories considered %d (unchanged %d), passages scored %d, passages judged %d, hints %d, accepted %d, rejected %s, %s, requests %d",
+		r.Stories, r.Unchanged, r.Scored, r.Passages, r.Hints, r.Accepted, strings.Join(rej, " "), verb, r.Requests)
 }

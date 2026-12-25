@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/podcastfp"
+	"github.com/yusefmosiah/go-choir/internal/podcastmatch"
 	"github.com/yusefmosiah/go-choir/internal/shadowmeter"
 )
 
@@ -413,7 +414,7 @@ func (c *Client) PruneClips(ctx context.Context, clips []ClipPruneIn) (int, erro
 func (c *Client) Clips(ctx context.Context, routes []string) ([]HeldClip, error) {
 	var out []HeldClip
 	for start := 0; start < len(routes); start += 50 {
-		q := url.Values{"limit": {"200"}}
+		q := url.Values{"limit": {"300"}}
 		for _, r := range routes[start:min(start+50, len(routes))] {
 			q.Add("route", r)
 		}
@@ -439,6 +440,71 @@ func (c *Client) Clips(ctx context.Context, routes []string) ([]HeldClip, error)
 		}
 		for _, k := range ans.Clips {
 			out = append(out, HeldClip{ClipID: k.ClipID, Route: k.Story.Route, FeedURL: k.FeedURL, GUID: k.GUID, AudioURL: k.AudioURL, Start: k.Start, End: k.End, Quote: k.Quote, Support: k.Support, Version: k.Story.Version, Fingerprint: k.Fingerprint})
+		}
+	}
+	return out, nil
+}
+
+const passageHintsBatchSize = 25
+
+// PassageHints fetches semantic podcast passage hints for the given story bare
+// routes in batches of at most 25 routes. Zero embedder calls occur on the
+// server (it reuses stored story passage vectors). An unavailable response is
+// returned as an error so callers can fall back to BM25 without caching an
+// empty hint digest.
+func (c *Client) PassageHints(ctx context.Context, routes []string, since, until time.Time, perStory int) (map[string][]podcastmatch.PassageHint, error) {
+	out := make(map[string][]podcastmatch.PassageHint, len(routes))
+	if len(routes) == 0 {
+		return out, nil
+	}
+	for start := 0; start < len(routes); start += passageHintsBatchSize {
+		batch := routes[start:min(start+passageHintsBatchSize, len(routes))]
+		req := map[string]any{
+			"stories": batch,
+		}
+		if !since.IsZero() {
+			req["since"] = since.UTC().Format(time.RFC3339)
+		}
+		if !until.IsZero() {
+			req["until"] = until.UTC().Format(time.RFC3339)
+		}
+		if perStory > 0 {
+			req["per_story"] = perStory
+		}
+		var ans struct {
+			Hints map[string][]struct {
+				EpisodeID string  `json:"episode_id"`
+				Ordinal   int     `json:"ordinal"`
+				StartSec  float64 `json:"start_sec"`
+				EndSec    float64 `json:"end_sec"`
+				FirstSeg  int     `json:"first_seg"`
+				LastSeg   int     `json:"last_seg"`
+				Score     float64 `json:"score"`
+			} `json:"hints"`
+			Unavailable string `json:"unavailable"`
+		}
+		if err := c.do(ctx, http.MethodPost, opBase+"passage-hints", req, &ans); err != nil {
+			return nil, err
+		}
+		if ans.Unavailable != "" {
+			return nil, fmt.Errorf("passage hints unavailable: %s", ans.Unavailable)
+		}
+		for route, list := range ans.Hints {
+			if len(list) == 0 {
+				continue
+			}
+			mapped := make([]podcastmatch.PassageHint, 0, len(list))
+			for _, h := range list {
+				mapped = append(mapped, podcastmatch.PassageHint{
+					EpisodeKey: h.EpisodeID,
+					FirstSeg:   h.FirstSeg,
+					LastSeg:    h.LastSeg,
+					StartSec:   h.StartSec,
+					EndSec:     h.EndSec,
+					Score:      h.Score,
+				})
+			}
+			out[route] = mapped
 		}
 	}
 	return out, nil

@@ -78,6 +78,9 @@ type FrontStory struct {
 	Entities []StoryEntityRef `json:"entities,omitempty"`
 	// canonical is the publication's object id, for the batched entity read.
 	canonical string
+	// latestVersionID is the canonical id of the latest published version,
+	// used by host-internal vector readers without re-walking edges.
+	latestVersionID string
 }
 
 // FrontRoute is a story's bare link (serves the latest version in place)
@@ -681,21 +684,22 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		respondsTo = opinionRespondsTo(manifest.RespondsTo, versionMeta.RespondsTo)
 	}
 	return FrontStory{
-		ImageFields:    s.publicationHero(ctx, versionMeta.PublicationVersionID, versionMeta.SupersedesVersionID),
-		Kind:           kind,
-		Author:         author,
-		RespondsTo:     respondsTo,
-		PublicationID:  firstNonEmpty(meta.PublicationID, versionMeta.PublicationID),
-		Title:          title,
-		Dek:            dek,
-		UpdatedAt:      updatedAt.UTC(),
-		VersionCount:   len(versions),
-		LatestRevision: latest.Revision,
-		Route:          FrontRoute{Bare: bare, Permalink: versionPermalink(bare, latest.Revision)},
-		Prominence:     manifest.Prominence,
-		SourceCount:    sourceCount,
-		Words:          words,
-		canonical:      pub.CanonicalID,
+		ImageFields:     s.publicationHero(ctx, versionMeta.PublicationVersionID, versionMeta.SupersedesVersionID),
+		Kind:            kind,
+		Author:          author,
+		RespondsTo:      respondsTo,
+		PublicationID:   firstNonEmpty(meta.PublicationID, versionMeta.PublicationID),
+		Title:           title,
+		Dek:             dek,
+		UpdatedAt:       updatedAt.UTC(),
+		VersionCount:    len(versions),
+		LatestRevision:  latest.Revision,
+		Route:           FrontRoute{Bare: bare, Permalink: versionPermalink(bare, latest.Revision)},
+		Prominence:      manifest.Prominence,
+		SourceCount:     sourceCount,
+		Words:           words,
+		canonical:       pub.CanonicalID,
+		latestVersionID: latest.CanonicalID,
 	}, true, nil
 }
 

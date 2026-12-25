@@ -100,6 +100,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(PodcastTranscriptsPath, h.HandlePodcastTranscripts)
 	s.HandleFunc(PodcastClipsWritePath, h.HandlePodcastClipsWrite)
 	s.HandleFunc(PodcastClipsPrunePath, h.HandlePodcastClipsPrune)
+	s.HandleFunc(PodcastPassageHintsPath, h.HandlePodcastPassageHints)
 	s.HandleFunc(PodcastFeedsListedPath, h.HandlePodcastFeedsListed)
 	s.HandleFunc(PodcastAccountFeedsPath, h.HandlePodcastAccountFeeds)
 	s.HandleFunc(PodcastOperatorFeedsPath, h.HandlePodcastOperatorFeeds)

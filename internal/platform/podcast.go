@@ -1364,11 +1364,12 @@ func (s *Service) GetPodcastTranscript(ctx context.Context, og *ObjectGraphStore
 
 // podcastStory is a story a clip can be for: a recent front story.
 type podcastStory struct {
-	Route    string
-	Title    string
-	Dek      string
-	Revision int
-	Updated  time.Time
+	Route     string
+	Title     string
+	Dek       string
+	Revision  int
+	Updated   time.Time
+	VersionID string
 }
 
 // recentPodcastStories lists the front stories updated within the window.
@@ -1383,7 +1384,7 @@ func (s *Service) recentPodcastStories(ctx context.Context, window time.Duration
 		if st.Kind == "opinion" || st.UpdatedAt.Before(cutoff) || st.Route.Bare == "" {
 			continue
 		}
-		out = append(out, podcastStory{Route: st.Route.Bare, Title: st.Title, Dek: st.Dek, Revision: st.LatestRevision, Updated: st.UpdatedAt})
+		out = append(out, podcastStory{Route: st.Route.Bare, Title: st.Title, Dek: st.Dek, Revision: st.LatestRevision, Updated: st.UpdatedAt, VersionID: st.latestVersionID})
 	}
 	return out, nil
 }

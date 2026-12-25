@@ -138,6 +138,7 @@ var workerRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/api/platform/operator/podcasts/feeds"},
 	{http.MethodPut, "/api/platform/operator/podcasts/feeds/listed"},
 	{http.MethodPost, "/api/platform/operator/podcasts/clips/prune"},
+	{http.MethodPost, "/api/platform/operator/podcasts/passage-hints"},
 	{http.MethodGet, "/api/platform/podcast-transcript?feed=https://a.example.test/f.xml&guid=g"},
 }
 
@@ -147,14 +148,15 @@ var podcastOnly = []string{"operator:podcasts"}
 // spelled out here and not read from the proxy: editing the proxy's list or
 // table without editing this one fails a test.
 var workerKeySet = map[string]bool{
-	"GET /api/platform/operator/podcasts/episodes":     true,
-	"POST /api/platform/operator/podcasts/episodes":    true,
-	"PUT /api/platform/operator/podcasts/transcripts":  true,
-	"PUT /api/platform/operator/podcasts/clips":        true,
-	"GET /api/platform/operator/podcasts/feeds":        true,
-	"PUT /api/platform/operator/podcasts/feeds/listed": true,
-	"POST /api/platform/operator/podcasts/clips/prune": true,
-	"GET /api/platform/podcast-transcript":             true,
+	"GET /api/platform/operator/podcasts/episodes":       true,
+	"POST /api/platform/operator/podcasts/episodes":      true,
+	"PUT /api/platform/operator/podcasts/transcripts":    true,
+	"PUT /api/platform/operator/podcasts/clips":          true,
+	"GET /api/platform/operator/podcasts/feeds":          true,
+	"PUT /api/platform/operator/podcasts/feeds/listed":   true,
+	"POST /api/platform/operator/podcasts/clips/prune":   true,
+	"POST /api/platform/operator/podcasts/passage-hints": true,
+	"GET /api/platform/podcast-transcript":               true,
 }
 
 // refusedOperatorPodcastRoutes is where a route added to podcastOperatorRoutes
@@ -238,6 +240,10 @@ func TestOperatorPodcastsScopeRefusesOtherMethodsAndSpellings(t *testing.T) {
 		{http.MethodGet, "/api/platform/operator/podcasts/clips"},
 		{http.MethodPost, "/api/platform/operator/podcasts/clips"},
 		{http.MethodGet, "/api/platform/operator/podcasts/clips/prune"},
+		{http.MethodGet, "/api/platform/operator/podcasts/passage-hints"},
+		{http.MethodPut, "/api/platform/operator/podcasts/passage-hints"},
+		{http.MethodDelete, "/api/platform/operator/podcasts/passage-hints"},
+		{http.MethodPost, "/api/platform/operator/podcasts/passage-hints/"},
 		{http.MethodDelete, "/api/platform/operator/podcasts/clips"},
 		{http.MethodHead, "/api/platform/operator/podcasts/episodes"},
 		{http.MethodGet, "/api/platform/operator/podcasts/episodes/"},
