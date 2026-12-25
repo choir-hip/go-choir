@@ -28,8 +28,8 @@ import { plainDate } from './account-delete.ts';
 /** The server answers a passkey sign-in of an account whose deletion is pending with 403 `account_deletion_pending` and a one-use cancel token (internal/auth/deletion_handlers.go); no key is made. */
 export const CANCEL_DELETION_PATH = '/auth/account/delete/cancel';
 class DeletionPending extends Error { constructor(readonly token: string, readonly purgeOn: string) { super('account_deletion_pending'); } }
-/** The browser's sign-in could not be checked or finished; the message is the person's. */
-class WebRefused extends Error {}
+/** The browser's sign-in could not be checked or finished; `unsent` marks refusals before any finish request left the browser (so a deletion-cancel token is kept). */
+class WebRefused extends Error { constructor(message: string, readonly unsent = false) { super(message); } }
 class DeletionPurging extends Error { constructor() { super('account_deletion_purging'); } }
 let offer: { token: string; purgeOn: string; email: string } | null = null;
 
@@ -169,21 +169,29 @@ const UNCHECKED = 'Could not check your sign-in just now. Try again in a moment.
 const UNCONFIRMED = 'The sign-in could not be confirmed. Reload the page to see whether you are signed in.';
 
 /** Send the request that sets the session cookies, and end at a confirmed session (the head of this file). `done`: signed in; `gone`: this attempt is no longer wanted and nothing of it is left
- * signed in; otherwise the server's refusal, which set no cookie. `already`: the browser was signed in before anything was sent. */
-async function webFinish(env: SignInEnv, web: WebSignIn, id: string, email: string, send: () => Promise<Reply>): Promise<'done' | 'already' | 'gone' | { refused: Reply }> {
+ * signed in; otherwise the server's refusal, which set no cookie. `{ already }`: the browser was already signed in as that email before anything was sent. */
+async function webFinish(env: SignInEnv, web: WebSignIn, id: string, email: string, send: () => Promise<Reply>): Promise<'done' | { already: string } | 'gone' | { refused: Reply }> {
   const before = await web.session();                              // also ends what an unwanted earlier attempt set
   if (!live(id)) return 'gone';
-  if (before.authenticated) return 'already';
-  if ('transient' in before) throw new WebRefused(UNCHECKED);
-  if (web.outstanding()) throw new WebRefused('Choir is still finishing your last try. Try again in a moment.');
+  if (before.authenticated) return { already: before.email };
+  if ('transient' in before) throw new WebRefused(UNCHECKED, true);
+  if (web.outstanding()) throw new WebRefused('Choir is still finishing your last try. Try again in a moment.', true);
   const watch = web.sending(email, () => live(id));
   let reply: Reply | null = null, failure: unknown = null;
-  try { reply = await send(); watch.answered(); } catch (e) { failure = e; }
+  try { reply = await send(); } catch (e) { failure = e; } finally { watch.answered(); }
   if (reply && reply.status !== 200) { watch.close(); return live(id) ? { refused: reply } : 'gone'; }
-  if (!live(id)) { await web.session(); return 'gone'; }             // late: its cookies are ended
+  if (!live(id)) {
+    const late = await web.session();
+    if (!late.authenticated && !('transient' in late)) watch.close();
+    return 'gone';
+  }
   let now = await web.session();
   if (!now.authenticated && 'transient' in now) now = await web.session();
-  if (!live(id)) { await web.session(); return 'gone'; }
+  if (!live(id)) {
+    const late = await web.session();
+    if (!late.authenticated && !('transient' in late)) watch.close();
+    return 'gone';
+  }
   watch.close();                                                    // wanted: whatever is set is the person's, and the account card shows it
   if (now.authenticated) return 'done';
   if (failure) throw failure;
@@ -191,8 +199,13 @@ async function webFinish(env: SignInEnv, web: WebSignIn, id: string, email: stri
 }
 
 /** End an attempt on webFinish's answer. */
-function webEnd(env: SignInEnv, web: WebSignIn, id: string, mode: CeremonyMode, out: 'done' | 'already'): void {
-  if (out === 'already' && mode === 'create') throw new WebRefused(SIGNED_IN_ALREADY);
+function webEnd(env: SignInEnv, web: WebSignIn, id: string, mode: CeremonyMode, email: string, out: 'done' | { already: string }): void {
+  if (typeof out === 'object') {
+    if (mode === 'create') throw new WebRefused(SIGNED_IN_ALREADY, true);
+    if (out.already.toLowerCase() !== email.trim().toLowerCase()) {
+      throw new WebRefused('This browser is already signed in to another account. Sign out first to switch accounts.', true);
+    }
+  }
   web.adopt();
   dispatch(env, { t: 'done', id });
 }
@@ -207,7 +220,7 @@ export async function signInRun(env: SignInEnv, mode: CeremonyMode, email = '', 
   const web = env.web;
   const ceremony: CeremonyEnv = web ? { ...env.ceremony, origin: web.origin ?? env.ceremony.origin, cookies: true } : env.ceremony;
   try {
-    if (web && !web.eligible) throw new WebRefused(NOT_HERE);                              // never the phone's path in a browser
+    if (web && !web.eligible) throw new WebRefused(NOT_HERE, true);                              // never the phone's path in a browser
     if (web && mode === 'signin' && email.trim() === '') throw new WebRefused('Enter your email address, then sign in.');
     if (mode === 'create' && email.trim() === '') throw new CeremonyError('email');
     let credential: unknown;
@@ -235,8 +248,8 @@ export async function signInRun(env: SignInEnv, mode: CeremonyMode, email = '', 
       const path = mode === 'create' ? '/auth/register/finish' : '/auth/login/finish';
       const out = await webFinish(env, web, id, email.trim(), () => postPublic(ceremony, path, credential));
       if (out === 'gone') return left(id);
-      if (typeof out === 'object') { sameRefusals(out.refused); throw refusal(out.refused); }
-      webEnd(env, web, id, mode, out);
+      if (typeof out === 'object' && 'refused' in out) { sameRefusals(out.refused); throw refusal(out.refused); }
+      webEnd(env, web, id, mode, email, out);
       return left(id);
     }
     minted = await finish(env, mode, credential);
@@ -271,10 +284,11 @@ export async function signInCancelDeletion(env: SignInEnv): Promise<{ phase: Pha
     let r: Reply;
     if (web) {
       // With no `app` the cancel route issues the web session (internal/auth/deletion_handlers.go), so it is a finish like the others.
-      if (!web.eligible) throw new WebRefused(NOT_HERE);
+      if (!web.eligible) throw new WebRefused(NOT_HERE, true);
       const out = await webFinish(env, web, id, email, () => postPublic({ ...env.ceremony, origin: web.origin ?? env.ceremony.origin, cookies: true }, CANCEL_DELETION_PATH, { cancel_token: token }));
       if (out === 'gone') return left(id);
-      if (typeof out !== 'object') { webEnd(env, web, id, 'signin', out); return left(id); }
+      if (typeof out === 'object' && 'already' in out) throw new WebRefused('This browser is already signed in. Sign out first to cancel the deletion.', true);
+      if (out === 'done') { webEnd(env, web, id, 'signin', email, out); return left(id); }
       r = out.refused;
     } else r = await postPublic(env.ceremony, CANCEL_DELETION_PATH, { cancel_token: token, app: env.appId });
     if (r.status === 409) throw new CeremonyError('failed', 'begun');
@@ -289,7 +303,7 @@ export async function signInCancelDeletion(env: SignInEnv): Promise<{ phase: Pha
     dispatch(env, { t: 'done', id });
   } catch (e) {
     if (minted) await env.revoke(minted.key, minted.keyId).catch(() => undefined);
-    if ((e instanceof CeremonyError && e.kind === 'offline' || e instanceof WebRefused && e.message === UNCHECKED) && !offer) offer = { token, purgeOn, email };   // no answer came, or nothing was sent: the token may be unspent
+    if (((e instanceof CeremonyError && e.kind === 'offline') || (e instanceof WebRefused && e.unsent)) && !offer) offer = { token, purgeOn, email };   // no answer came, or nothing was sent: the token may be unspent
     const why = e instanceof CeremonyError ? e.message : '';
     const message = why === 'begun' ? 'The removal has begun and cannot be undone.'
       : why === 'expired' ? 'The offer to cancel ran out. Please sign in again.'

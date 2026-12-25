@@ -3,7 +3,7 @@ import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
 import { clipAct, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileWindowInfo, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
-import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut } from './api.ts';
+import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut, webSignInCleaning } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
 import { settingsComputer, computerAct } from './computer.ts';
 import { activityPage } from './activity.ts';
@@ -381,7 +381,7 @@ const sources: Sources = {
   signInCancel: (_a, store) => signInCancel(signInEnv(store)),
   signInCancelDeletion: (_a, store) => signInCancelDeletion(signInEnv(store)),
   signInOpen: (_a, store) => signInReset(signInEnv(store)),
-  signInView: ([_tick]) => signInView(),
+  signInView: ([_tick]) => ({ ...signInView(), cleaning: webSignInCleaning() }),
   accountSignOut: ([platform], store, storage, native) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; return accountSignOut(storage, store, native as never, { platform: platformSeen }); },
   // Delete account (account-delete.ts): one run; the view is read again while it is working.
   accountDeleteRun: async ([platform], store, storage, native) => { const p = String(platform ?? ''); if (p !== '') platformSeen = p; const v = await deleteRun(deleteEnv(store, storage, native, platformSeen)); return { phase: v.phase, rev: v.rev }; },

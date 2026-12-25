@@ -277,7 +277,7 @@ export async function webCookieMode(): Promise<boolean> {
 // A WEB FINISH THAT MAY SET COOKIES (app-signin.ts, the head of the file). One at most; a newer one takes its place. While its attempt is wanted an account read answers "not known", so nothing
 // is reconciled or shown on a session that may yet be ended; once it is not wanted, a session of its address is ended by whoever reads first: its own continuation, or the next account read when
 // Exact has let that answer go. It is forgotten after `WATCH_MS`: the finish has a 15 s deadline, and after that a sign-in of the same address elsewhere in this browser is not ours to end.
-const WATCH_MS = 30000;
+const WATCH_MS = 16000;
 type Watch = { email: string; since: number; wanted: () => boolean; out: boolean };
 let watch: Watch | null = null;
 const watched = (): Watch | null => { if (watch && Date.now() - watch.since > WATCH_MS) watch = null; return watch; };
@@ -287,6 +287,8 @@ export function openWebSignIn(email: string, wanted: () => boolean): { answered(
   return { answered: () => { mine.out = false; }, close: () => { if (watch === mine) watch = null; } };
 }
 export const webSignInOutstanding = (): boolean => watched()?.out === true;
+/** True while a cancelled/superseded browser finish still has an active cleanup watch within WATCH_MS. */
+export const webSignInCleaning = (): boolean => { const w = watched(); return w !== null && !w.wanted(); };
 
 const NO_SESSION: WebSession = { authenticated: false, reason: 'none' };
 const TRANSIENT: WebSession = { authenticated: false, transient: true };

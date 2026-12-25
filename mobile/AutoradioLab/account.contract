@@ -78,6 +78,12 @@ members Autoradio
   // The view is asked again twice a second while an attempt runs (the machine changes under a running answer, with no event to carry it), and not at all otherwise.
   task sivWatch when pending(signedRun) or pending(revRun) key=sivTick
     after(500, bumpSiv)
+  // A cancelled or superseded browser finish may still land its cookie after the cancel tick (or after Exact dropped its continuation): poll accountState every 1 s until endUnwanted clears the watch or WATCH_MS (16 s) expires.
+  action bumpClean
+    sivTick = sivTick + 1
+    lockTick = lockTick + 1
+  task webSignInClean when siv.cleaning key=sivTick
+    after(1000, bumpClean)
   // Opening the screen starts clean: an old failure is not shown again (a running attempt is left alone).
   action signIn
     authOpen = true
