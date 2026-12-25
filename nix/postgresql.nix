@@ -73,8 +73,23 @@ in
     ensureUsers = [{ name = appUser; }];
   };
 
-  # PostgreSQL may use at most 4 GiB of the host, page cache excluded.
-  systemd.services.postgresql.serviceConfig.MemoryMax = "4G";
+  # A cgroup's memory limit counts the page cache of the files it reads (cgroup
+  # v2, memory.stat "file"), so this is also how much of the databases may stay
+  # in memory. At 4 GiB on Node B primary (choirSite.isHome), with 35 GB of
+  # databases, the kernel dropped and read again 71 MB/s mean (106 TB refaulted
+  # in 15 days) while 20 GiB of the host was free for cache
+  # (docs/problems/postgres-page-cache-is-capped-at-4-gib-2026-12-25.md).
+  # MemoryHigh=8G starts reclaiming PostgreSQL's cache before competing with
+  # guests or hitting vmctl's admission floor; MemoryMax=12G caps a runaway.
+  # Standby sites (choirPostgres.onSite, e.g. Node A shared 31 GiB host running
+  # WAL replay only) stay at 4G unchanged.
+  systemd.services.postgresql.serviceConfig =
+    if config.choirSite.isHome then {
+      MemoryHigh = "8G";
+      MemoryMax = "12G";
+    } else {
+      MemoryMax = "4G";
+    };
 
   # The application password and the role/database setup, idempotent on every
   # start. The password is generated once (hex, 0600, never printed) and set
