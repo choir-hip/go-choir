@@ -38,9 +38,10 @@ test "the desk opens from the menu, offline, and shows its six views"
   tap "choir-desk-tab-architecture"
   clock settle
   expect tree has "choir-desk-architecture"
-  expect tree has "choir-desk-graph"
-  expect tree has "choir-desk-graph-node-stage-1"
-  expect tree has "choir-desk-graph-edge-stage-1-stage-2"
+  expect tree has "choir-desk-v4-architecture"
+  expect tree has "choir-desk-v4-graph-g_arch"
+  expect tree has "choir-desk-v4-graph-node-g_arch-texture"
+  expect tree has "choir-desk-v4-scene-sc_arch"
   tap "choir-desk-tab-docs"
   clock settle
   expect tree has "choir-desk-docs"

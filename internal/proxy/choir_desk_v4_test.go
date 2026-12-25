@@ -1,0 +1,434 @@
+package proxy
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/texturedoc"
+)
+
+// Failure list for Slice V4-2 Choir Desk v4 bundles:
+//  1. Public route requires auth, omits public cache header, or leaks owner
+//     diagnostics (commit SHAs, VM/computer IDs, RSS/disk/WAL/pending routes,
+//     non-supported claims).
+//  2. Owner route admits signed-out or non-operator callers, or omits no-store.
+//  3. Any returned bodyDoc fails ParseV4/ValidateV4 or spokenText drifts from
+//     ProjectV4.
+//  4. Non-GET/HEAD requests are accepted instead of 405 with Allow: GET, HEAD;
+//     HEAD returns a body.
+//  5. A panic inside the public cache probe wedges subsequent callers.
+
+func TestChoirDeskV4PublicAndOwnerRoutes(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	prevNow := choirTelemetryNow
+	choirTelemetryNow = func() time.Time { return now }
+	t.Cleanup(func() { choirTelemetryNow = prevNow })
+
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(healthyChoirTelemetryGuest(now))
+	}))
+	t.Cleanup(guest.Close)
+	h, priv, paperID := choirTelemetryWorld(t, guest.URL, now.Add(-3*time.Minute))
+
+	// Public route: 200 unsigned, public cache, valid v4 docs, zero owner leaks.
+	pubReq := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil)
+	pubRec := httptest.NewRecorder()
+	h.HandleAPI(pubRec, pubReq)
+	if pubRec.Code != http.StatusOK {
+		t.Fatalf("public status = %d, want 200: %s", pubRec.Code, pubRec.Body.String())
+	}
+	if got := pubRec.Header().Get("Cache-Control"); got != "public, max-age=15" {
+		t.Fatalf("public Cache-Control = %q", got)
+	}
+	rawPub := pubRec.Body.String()
+	for _, secret := range []string{paperID, "paper-commit-sha", "guest-commit-sha", "PRIVATE STORY TITLE", "42.5", "1.25", "RSSGiB", "DiskPct", "WALMiB", "Pending", "partial", "contested", "unsupported"} {
+		if strings.Contains(rawPub, secret) {
+			t.Fatalf("public response leaked %q: %s", secret, rawPub)
+		}
+	}
+	var pubResp choirDeskTexturesResponse
+	if err := json.Unmarshal(pubRec.Body.Bytes(), &pubResp); err != nil {
+		t.Fatalf("decode public response: %v", err)
+	}
+	if pubResp.SchemaVersion != choirDeskTexturesSchemaVersion || pubResp.Tier != "public" || len(pubResp.Textures) != 3 {
+		t.Fatalf("unexpected public envelope: %+v", pubResp)
+	}
+	for _, b := range pubResp.Textures {
+		doc, err := texturedoc.ParseV4(b.BodyDoc)
+		if err != nil {
+			t.Fatalf("public bundle %s ParseV4 failed: %v", b.ID, err)
+		}
+		if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+			t.Fatalf("public bundle %s ValidateV4 failed: %v", b.ID, err)
+		}
+		proj, err := texturedoc.ProjectV4(doc, b.SourceEntities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
+		if err != nil || b.SpokenText != proj.Text {
+			t.Fatalf("public bundle %s spokenText drifted: err=%v got=%q want=%q", b.ID, err, b.SpokenText, proj.Text)
+		}
+	}
+
+	// HEAD returns 200 with empty body.
+	headReq := httptest.NewRequest(http.MethodHead, "https://choir.news"+choirDeskTexturesPath, nil)
+	headRec := httptest.NewRecorder()
+	h.HandleAPI(headRec, headReq)
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 {
+		t.Fatalf("public HEAD = %d len=%d", headRec.Code, headRec.Body.Len())
+	}
+
+	// POST returns 405 with Allow: GET, HEAD.
+	for _, p := range []string{choirDeskTexturesPath, choirDeskOwnerTexturesPath} {
+		postReq := httptest.NewRequest(http.MethodPost, "https://choir.news"+p, nil)
+		postRec := httptest.NewRecorder()
+		h.HandleAPI(postRec, postReq)
+		if postRec.Code != http.StatusMethodNotAllowed || postRec.Header().Get("Allow") != "GET, HEAD" {
+			t.Fatalf("POST %s = %d Allow=%q", p, postRec.Code, postRec.Header().Get("Allow"))
+		}
+	}
+
+	// Owner route fails closed for signed-out and non-operator.
+	unauthReq := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskOwnerTexturesPath, nil)
+	unauthRec := httptest.NewRecorder()
+	h.HandleAPI(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusUnauthorized || unauthRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unsigned owner route = %d Cache-Control=%q", unauthRec.Code, unauthRec.Header().Get("Cache-Control"))
+	}
+
+	nonOpCookie := issueTestAccessJWTWithEmail(priv, "other-user", "other@example.com")
+	nonOpReq := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskOwnerTexturesPath, nil)
+	nonOpReq.AddCookie(&http.Cookie{Name: "choir_access", Value: nonOpCookie})
+	nonOpRec := httptest.NewRecorder()
+	h.HandleAPI(nonOpRec, nonOpReq)
+	if nonOpRec.Code != http.StatusForbidden {
+		t.Fatalf("non-operator owner route = %d, want 403", nonOpRec.Code)
+	}
+
+	// Authenticated platform operator gets owner tier with valid v4 bundles.
+	opCookie := issueTestAccessJWTWithEmail(priv, "owner-1", "owner@example.com")
+	opReq := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskOwnerTexturesPath, nil)
+	opReq.AddCookie(&http.Cookie{Name: "choir_access", Value: opCookie})
+	opRec := httptest.NewRecorder()
+	h.HandleAPI(opRec, opReq)
+	if opRec.Code != http.StatusOK || opRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("operator owner route = %d Cache-Control=%q: %s", opRec.Code, opRec.Header().Get("Cache-Control"), opRec.Body.String())
+	}
+	var opResp choirDeskTexturesResponse
+	if err := json.Unmarshal(opRec.Body.Bytes(), &opResp); err != nil {
+		t.Fatalf("decode owner response: %v", err)
+	}
+	if opResp.Tier != "owner" || len(opResp.Textures) != 3 {
+		t.Fatalf("unexpected owner envelope: %+v", opResp)
+	}
+	if !strings.Contains(opRec.Body.String(), "DiskPct") || !strings.Contains(opRec.Body.String(), "WALMiB") {
+		t.Fatalf("owner response missing owner metrics: %s", opRec.Body.String())
+	}
+	for _, b := range opResp.Textures {
+		doc, err := texturedoc.ParseV4(b.BodyDoc)
+		if err != nil {
+			t.Fatalf("owner bundle %s ParseV4 failed: %v", b.ID, err)
+		}
+		if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+			t.Fatalf("owner bundle %s ValidateV4 failed: %v", b.ID, err)
+		}
+		proj, err := texturedoc.ProjectV4(doc, b.SourceEntities, texturedoc.ProjectOptions{Audience: texturedoc.AudienceOwner})
+		if err != nil || b.SpokenText != proj.Text {
+			t.Fatalf("owner bundle %s spokenText drifted: err=%v got=%q want=%q", b.ID, err, b.SpokenText, proj.Text)
+		}
+	}
+}
+
+func TestChoirDeskV4PublicCacheRecoversFromPanic(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	prevNow := choirTelemetryNow
+	calls := 0
+	choirTelemetryNow = func() time.Time {
+		calls++
+		if calls == 2 {
+			panic("simulated probe panic")
+		}
+		return now
+	}
+	t.Cleanup(func() { choirTelemetryNow = prevNow })
+
+	h, _, _ := choirTelemetryWorld(t, "", now)
+	func() {
+		defer func() { _ = recover() }()
+		req := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil)
+		rec := httptest.NewRecorder()
+		h.HandleAPI(rec, req)
+	}()
+	h.choirDeskV4Mu.Lock()
+	inflight := h.choirDeskV4Cache.inflight
+	h.choirDeskV4Mu.Unlock()
+	if inflight != nil {
+		t.Fatal("cache inflight channel stayed wedged after panic")
+	}
+	// Subsequent request succeeds cleanly instead of hanging.
+	req := httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil)
+	rec := httptest.NewRecorder()
+	h.HandleAPI(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post-panic public request = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestChoirDeskV4NonHealthyStatesAndEmptySummary(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	cases := []struct {
+		name        string
+		status      string
+		summary     string
+		wantPub     string
+		wantGraphSt string
+	}{
+		{name: "degraded_empty_summary", status: "degraded", summary: "", wantPub: "degraded", wantGraphSt: "warn"},
+		{name: "broken_whitespace_summary", status: "broken", summary: "  host\t\n\rdown   now  ", wantPub: "degraded", wantGraphSt: "warn"},
+		{name: "unknown_empty_summary", status: "unknown", summary: "   ", wantPub: "unknown", wantGraphSt: "neutral"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			telem := choirTelemetryResponse{
+				SchemaVersion: choirTelemetrySchemaVersion,
+				Tier:          choirTelemetryTierOwner,
+				MeasuredAt:    now.Format(time.RFC3339),
+				Stale:         false,
+				Health: choirTelemetryHealth{
+					Status:         tc.status,
+					Summary:        tc.summary,
+					NewestStoryMin: 12.5,
+					DiskUsedPct:    61.2,
+					WALMiB:         3.4,
+					PendingRoutes:  7,
+				},
+				Computers: []choirTelemetryComputer{{ID: "vm-secret-1", RSSGiB: 2.5}},
+			}
+			for _, tier := range []string{"public", choirTelemetryTierOwner} {
+				resp, err := buildChoirDeskV4Textures(tier, telem, 4, 9, true, true, now)
+				if err != nil {
+					t.Fatalf("buildChoirDeskV4Textures(%s) failed: %v", tier, err)
+				}
+				raw, err := json.Marshal(resp)
+				if err != nil {
+					t.Fatalf("marshal %s: %v", tier, err)
+				}
+				if tier == "public" {
+					for _, secret := range []string{"vm-secret-1", "61.2", "3.4", "DiskPct", "WALMiB", "Pending", "partial", "contested", "unsupported"} {
+						if strings.Contains(string(raw), secret) {
+							t.Fatalf("public response leaked %q: %s", secret, string(raw))
+						}
+					}
+					if !strings.Contains(string(raw), tc.wantPub) {
+						t.Fatalf("public response missing status %q: %s", tc.wantPub, string(raw))
+					}
+				} else {
+					if !strings.Contains(string(raw), "DiskPct") || !strings.Contains(string(raw), "partial") {
+						t.Fatalf("owner response missing owner diagnostics: %s", string(raw))
+					}
+				}
+				aud := texturedoc.AudiencePublic
+				if tier == choirTelemetryTierOwner {
+					aud = texturedoc.AudienceOwner
+				}
+				for _, b := range resp.Textures {
+					doc, err := texturedoc.ParseV4(b.BodyDoc)
+					if err != nil {
+						t.Fatalf("%s/%s ParseV4 failed: %v", tier, b.ID, err)
+					}
+					if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+						t.Fatalf("%s/%s ValidateV4 failed: %v", tier, b.ID, err)
+					}
+					proj, err := texturedoc.ProjectV4(doc, b.SourceEntities, texturedoc.ProjectOptions{Audience: aud})
+					if err != nil || b.SpokenText != proj.Text {
+						t.Fatalf("%s/%s spokenText drifted: err=%v got=%q want=%q", tier, b.ID, err, b.SpokenText, proj.Text)
+					}
+					if tier == "public" && b.ID == "briefing" {
+						var foundPublish bool
+						for _, blk := range doc.Doc.Content {
+							if blk.Graph != nil {
+								for _, n := range blk.Graph.Nodes {
+									if n.ID == "publish" {
+										foundPublish = true
+										if n.Status != tc.wantGraphSt {
+											t.Fatalf("publish graph status = %q, want %q", n.Status, tc.wantGraphSt)
+										}
+									}
+								}
+							}
+						}
+						if !foundPublish {
+							t.Fatal("briefing graph missing publish node")
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	// B2: Front page unreadable + unmeasured newestStoryMin -> omit chart & chart cue, never fabricate 0.
+	unmeasuredTelem := choirTelemetryResponse{
+		SchemaVersion: choirTelemetrySchemaVersion,
+		Tier:          "public",
+		MeasuredAt:    now.Format(time.RFC3339),
+		Stale:         true,
+		Health: choirTelemetryHealth{
+			Status:         "unknown",
+			Summary:        "",
+			NewestStoryMin: -1,
+			DiskUsedPct:    -1,
+			WALMiB:         -1,
+			PendingRoutes:  -1,
+		},
+		Computers: []choirTelemetryComputer{},
+	}
+	pubResp, err := buildChoirDeskV4Textures("public", unmeasuredTelem, 0, 0, false, false, now)
+	if err != nil {
+		t.Fatalf("unmeasured public build failed: %v", err)
+	}
+	rawPub, _ := json.Marshal(pubResp)
+	for _, forbidden := range []string{"0 stories", "FreshMin", `"y":0`, "Sampled"} {
+		if strings.Contains(string(rawPub), forbidden) {
+			t.Fatalf("unmeasured public response fabricated %q: %s", forbidden, string(rawPub))
+		}
+	}
+	for _, b := range pubResp.Textures {
+		doc, err := texturedoc.ParseV4(b.BodyDoc)
+		if err != nil {
+			t.Fatalf("unmeasured public/%s ParseV4 failed: %v", b.ID, err)
+		}
+		if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+			t.Fatalf("unmeasured public/%s ValidateV4 failed: %v", b.ID, err)
+		}
+		if b.ID == "briefing" || b.ID == "health" {
+			for _, blk := range doc.Doc.Content {
+				if blk.Chart != nil {
+					t.Fatalf("unmeasured public/%s must omit empty chart", b.ID)
+				}
+			}
+		}
+	}
+
+	// B2 (owner): Paper guest unreachable -> omit owner chart points, never emit -1.0% or 0.0 percent.
+	ownerUnmeasured, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, unmeasuredTelem, 0, 0, false, false, now)
+	if err != nil {
+		t.Fatalf("unmeasured owner build failed: %v", err)
+	}
+	rawOwnerUnm, _ := json.Marshal(ownerUnmeasured)
+	for _, forbidden := range []string{"-1.0%", "0.0%", "0.0 percent", "0 pending routes", "DiskPct", "WALMiB", "RSSGiB", "Pending"} {
+		if strings.Contains(string(rawOwnerUnm), forbidden) {
+			t.Fatalf("unmeasured owner response fabricated %q: %s", forbidden, string(rawOwnerUnm))
+		}
+	}
+	if !strings.Contains(string(rawOwnerUnm), "not measured") {
+		t.Fatalf("unmeasured owner response missing 'not measured': %s", string(rawOwnerUnm))
+	}
+	for _, b := range ownerUnmeasured.Textures {
+		doc, err := texturedoc.ParseV4(b.BodyDoc)
+		if err != nil {
+			t.Fatalf("unmeasured owner/%s ParseV4 failed: %v", b.ID, err)
+		}
+		if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+			t.Fatalf("unmeasured owner/%s ValidateV4 failed: %v", b.ID, err)
+		}
+	}
+
+	// B3: 8-story sample wording explicitly says "The newest 8 front-page stories cite ...".
+	sampleTelem := unmeasuredTelem
+	sampleTelem.Health.Status = "ok"
+	sampleTelem.Health.NewestStoryMin = 3.2
+	sampleTelem.Stale = false
+	sampleResp, err := buildChoirDeskV4Textures("public", sampleTelem, 8, 24, true, true, now)
+	if err != nil {
+		t.Fatalf("sample public build failed: %v", err)
+	}
+	rawSample, _ := json.Marshal(sampleResp)
+	if !strings.Contains(string(rawSample), "The newest 8 front-page stories cite 24 source links.") {
+		t.Fatalf("sample public wording missing bounded sample phrasing: %s", string(rawSample))
+	}
+
+	// F2: Front stories whose SourceCount is nil must not emit "0 source links" or a Sources:0 chart point.
+	nilSrcResp, err := buildChoirDeskV4Textures("public", sampleTelem, 2, 0, false, true, now)
+	if err != nil {
+		t.Fatalf("nil-source public build failed: %v", err)
+	}
+	rawNilSrc, _ := json.Marshal(nilSrcResp)
+	for _, forbidden := range []string{"0 source links", `"X":"Sources"`, `"x":"Sources"`, "0 citations"} {
+		if strings.Contains(string(rawNilSrc), forbidden) {
+			t.Fatalf("nil-source public response fabricated %q: %s", forbidden, string(rawNilSrc))
+		}
+	}
+	if !strings.Contains(string(rawNilSrc), "source counts are not measured") {
+		t.Fatalf("nil-source public response missing unmeasured source-count wording: %s", string(rawNilSrc))
+	}
+	// Static pipeline/architecture nodes must stay "neutral" (not hard-coded "ok").
+	for _, b := range nilSrcResp.Textures {
+		doc, err := texturedoc.ParseV4(b.BodyDoc)
+		if err != nil {
+			t.Fatalf("nil-source/%s ParseV4 failed: %v", b.ID, err)
+		}
+		for _, blk := range doc.Doc.Content {
+			if blk.Graph != nil {
+				for _, n := range blk.Graph.Nodes {
+					if n.ID != "publish" && n.Status != "neutral" {
+						t.Fatalf("graph %s node %s status = %q, want neutral", blk.Graph.ID, n.ID, n.Status)
+					}
+				}
+			}
+		}
+	}
+
+	// Extreme finite/non-finite numbers + hostile summary with markup, URL, citation tokens, >60 words.
+	hostileWords := "see <b>http://evil.example/x</b> {{cite r1}} *bad* _x_ ~~y~~ `z` \u202e " + strings.Repeat("word ", 65)
+	for _, tc := range []struct {
+		name string
+		val  float64
+		pend int64
+	}{
+		{"nan", math.NaN(), -1},
+		{"pos_inf", math.Inf(1), math.MaxInt64},
+		{"neg_inf", math.Inf(-1), -5},
+		{"huge_finite", 1e300, math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			telem := choirTelemetryResponse{
+				SchemaVersion: choirTelemetrySchemaVersion,
+				Tier:          choirTelemetryTierOwner,
+				MeasuredAt:    now.Format(time.RFC3339),
+				Stale:         false,
+				Health: choirTelemetryHealth{
+					Status:         "ok",
+					Summary:        hostileWords,
+					NewestStoryMin: tc.val,
+					DiskUsedPct:    tc.val,
+					WALMiB:         tc.val,
+					PendingRoutes:  tc.pend,
+				},
+				Computers: []choirTelemetryComputer{{ID: "vm-1", RSSGiB: tc.val}},
+			}
+			resp, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, telem, 8, 12, true, true, now)
+			if err != nil {
+				t.Fatalf("hostile owner build (%s) failed: %v", tc.name, err)
+			}
+			for _, b := range resp.Textures {
+				if strings.Contains(string(b.BodyDoc), "+Inf") || strings.Contains(string(b.BodyDoc), "NaN") || strings.Contains(string(b.BodyDoc), "://") || strings.Contains(string(b.BodyDoc), "<b>") || strings.Contains(string(b.BodyDoc), "{{") || strings.Contains(b.SpokenText, "://") || strings.Contains(b.SpokenText, "<b>") || strings.Contains(b.SpokenText, "{{") {
+					t.Fatalf("hostile owner bundle %s leaked raw value (%s): %s", b.ID, tc.name, string(b.BodyDoc))
+				}
+				doc, err := texturedoc.ParseV4(b.BodyDoc)
+				if err != nil {
+					t.Fatalf("hostile owner/%s ParseV4 failed: %v", b.ID, err)
+				}
+				if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+					t.Fatalf("hostile owner/%s ValidateV4 failed: %v", b.ID, err)
+				}
+			}
+		})
+	}
+}

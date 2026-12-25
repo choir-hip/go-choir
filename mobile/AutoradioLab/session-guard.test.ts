@@ -12,6 +12,7 @@ const ALLOWED: Record<string, string> = {
   'api.ts': 'defines SignedOutError and the shared helpers (isUnreadable, unreadableWords, signedOutStatus); keptSession throws unknown or locked, never none, for a failed read',
   'app.ts': 'the delete post maps through signedOutStatus (503 for unreadable) and hasKey through keyAnswer',
   'choir-desk-telemetry.ts': 'the live read catches isSignedOut(e) and maps it to the public live/snapshot fallback (fail-closed); locked and unknown fold into the same public view, never owner data or signed-in health',
+  'choir-desk-v4.ts': 'owner-textures catches isSignedOut(e) and maps through signedOutStatus (503 for locked/unknown) and unreadableWords: falls back to public v4 bundles with the unreadable note without caching them as signed-in, never claiming signed out or leaking owner data',
   'computer.ts': 'plain() asks unreadableWords first; the phase-failed branch uses plain()',
   'consent.ts': 'deskMode only chooses a mode and says no words: present is the desk, a read that threw is the desk, absent or an unreadable key (no error) is listening only (the paper plays, nothing goes to a model)',
   'content-run.ts': 'a SignedOutError that is unreadable makes the sync offline with the unreadable words (asked again); only none and refused are signedout',

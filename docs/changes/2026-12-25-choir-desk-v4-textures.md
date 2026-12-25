@@ -1,0 +1,14 @@
+---
+date: 2026-12-25
+title: Slice V4-2 Choir Desk conversion to validated choir.texture_doc.v4 visualizations
+class: red
+---
+What: Added host proxy routes `GET/HEAD /api/desk/choir/textures` (public tier, 15s panic-safe singleflight cache including per-goroutine panic recovery, strictly filtered through `texturedoc.PublicViewV4` + `FilterSourceEntities` + `ValidateV4` + `ProjectV4` with zero owner diagnostics/commits/computer IDs; unmeasured readings are omitted from charts and described as "not measured", and front-page counts are labeled as the newest sample of up to 8 stories) and `GET/HEAD /api/desk/choir/owner-textures` (owner tier behind `authorizePlatformOperator`, `Cache-Control: no-store`, source-timeout-bounded front probe, sanitized/clamped summary and numeric values, validated `choir.texture_doc.v4` bundles carrying measured owner runtime metrics and diagnostics) in `internal/proxy/choir_desk_v4.go` and `internal/proxy/handlers.go`. Factored pure-prop `ChartPanel`, `GraphPanel`, and `ScenePanel` in `mobile/AutoradioLab/texture-block-views.contract`, added `mobile/AutoradioLab/choir-desk-v4.ts` (+ unit tests) with strict public-tier rejection (`hasOwnerLeak` refuses `tier: "owner"` envelopes/bundles and owner markers on the public path, and public speech is always derived from filtered typed blocks rather than trusting server `spokenText`), `accountGeneration()` fencing, sign-out cache wipe registration in `account.ts`, unreadable-key handling via `signedOutStatus`/`unreadableWords` (never cached as signed-in), and deterministic offline v4 fallback bundles, and wired interactive v4 Briefing, Health, Architecture, and Listen controls into Choir Desk's Overview, Live, and Architecture tabs (`choir-desk.contract`, `members-choirdesk.contract`, `choir-desk-types.contract`, `app.contract`, `app.ts`, plus `session-guard.test.ts`, `sign-rule.test.ts`, `choir-desk.test.contract`, and `docs/current-architecture.md`).
+
+Why: Per owner ruling of 2026-12-25, converting Choir Desk visualizations to `choir.texture_doc.v4` Exact Textures is the core acceptance evaluation proving Exact Textures end to end (interactive chart/graph/scene panels, `StateAt` stepping, `ProjectV4` speech projection, and strict public/owner D1 tier separation).
+
+Proof: Not proved live yet (pending two-seat RED review, CI, deploy, and Slice V4-3 E2E acceptance proof on `d@e` and staging). Local verification recorded in the Slice V4-2 handoff report.
+
+Replaced: Replaced `ChoirGraphView(g=chd.pipelineGraph)` on Choir Desk's Architecture tab with the v4 `GraphPanel` + `ScenePanel` backed by `choir.desk.textures.v4` bundles. Snapshot/live telemetry views remain alongside during transition until Slice V4-3 closes.
+
+Undo: Revert the commit. Existing `choir.desk.snapshot.v0`, `/api/desk/choir/telemetry`, and v1/v2/`3.0.0` documents remain unchanged.

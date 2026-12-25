@@ -535,9 +535,103 @@ component TransclusionView
         text `“${quote}”` font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
         RefPills(b=b, address=address, ids=ids)
 
-component ChartView
+// Pure-prop v4 visualization panels shared by Reader (ChartView/GraphView/SceneView) and Choir Desk (choir-desk.contract).
+component ChartPanel
   inject
     th: Theme
+  props
+    cv: V4ChartView
+    idPrefix: string
+    onSelect: action
+  view
+    column width="100%" gap=8 testId=`${idPrefix}-chart-${cv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
+      Ground(seed=cv.block, tone="card")
+      KindLabel(label=`Chart (${cv.kind})`, detail=cv.axisDetail)
+      text cv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
+      svg viewBox="0 0 360 160" width="100%" height=160 preserveAspectRatio="xMidYMid meet" aria-hidden=true
+        path d="M24 14 L24 138 L346 138" stroke=th.muted stroke-width=1 fill="none"
+        for bar in cv.bars key=bar.key
+          rect x=bar.x y=bar.y width=bar.w height=bar.h fill=(bar.tone == "ok" ? th.success : (bar.tone == "bad" ? th.danger : (bar.tone == "warn" or bar.tone == "secondary" ? th.accent2 : (bar.tone == "neutral" ? th.muted : th.accent)))) stroke=(bar.focused ? th.fg : "none") stroke-width=(bar.focused ? 2 : 0)
+        for ln in cv.lines key=ln.key
+          path d=ln.d fill="none" stroke=(ln.focused ? th.accent : (ln.tone == "ok" ? th.success : (ln.tone == "bad" ? th.danger : (ln.tone == "warn" or ln.tone == "secondary" ? th.accent2 : (ln.tone == "neutral" ? th.muted : th.accent))))) stroke-width=(ln.focused ? 3 : 2)
+        for dot in cv.dots key=dot.key
+          rect x=dot.x y=dot.y width=6 height=6 fill=(dot.selected or dot.focused ? th.fg : (dot.tone == "ok" ? th.success : (dot.tone == "bad" ? th.danger : (dot.tone == "warn" or dot.tone == "secondary" ? th.accent2 : (dot.tone == "neutral" ? th.muted : th.accent)))))
+      for sum in cv.summaries key=sum.key
+        text sum.text font-family=th.fontLabel font-size="-exact-caption2" color=(sum.focused ? th.accent : th.muted) font-variant-numeric="tabular-nums"
+      for ann in cv.annotations key=ann.key
+        text ann.text font-family=th.fontLabel font-size="-exact-caption2" color=(ann.focused ? th.fg : th.accent2)
+      row width="100%" gap=6 flex-wrap="wrap"
+        for pt in cv.points key=pt.key
+          button press=onSelect(pt.stateKey, pt.key) testId=`${idPrefix}-chart-point-${cv.block}-${pt.key}` appearance="none"
+            row padding="4px 8px" position="relative" z-index=0
+              Ground(seed=pt.key, tone="paper")
+              text pt.label font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(pt.selected or pt.focused ? th.accent : th.fg) font-variant-numeric="tabular-nums"
+      text cv.selectedDetail testId=`${idPrefix}-chart-readout-${cv.block}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+
+component GraphPanel
+  inject
+    th: Theme
+  props
+    gv: V4GraphView
+    idPrefix: string
+    onSelect: action
+  view
+    column width="100%" gap=8 testId=`${idPrefix}-graph-${gv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
+      Ground(seed=gv.block, tone="card")
+      KindLabel(label=`Graph (${gv.layout})`, detail=`${gv.nodes.length.toFixed(0)} nodes · ${gv.edges.length.toFixed(0)} edges`)
+      text gv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
+      svg viewBox="0 0 360 180" width="100%" height=180 preserveAspectRatio="xMidYMid meet" aria-hidden=true
+        for ed in gv.edges key=ed.key
+          path d=ed.d stroke=th.muted stroke-width=1.5 fill="none"
+        for nd in gv.nodes key=nd.id
+          rect x=(nd.x - 18) y=(nd.y - 10) width=36 height=20 fill=(nd.status == "ok" ? th.success : (nd.status == "bad" ? th.danger : (nd.status == "warn" ? th.accent2 : th.muted))) fill-opacity=(nd.selected or nd.focused ? 0.9 : 0.35) stroke=(nd.selected ? th.fg : (nd.focused ? th.accent : th.muted)) stroke-width=(nd.selected or nd.focused ? 2 : 1)
+      row width="100%" gap=6 flex-wrap="wrap"
+        for nd in gv.nodes key=nd.id
+          button press=onSelect(nd.stateKey, nd.id) testId=`${idPrefix}-graph-node-${gv.block}-${nd.id}` appearance="none"
+            row padding="4px 8px" position="relative" z-index=0
+              Ground(seed=nd.id, tone="paper")
+              text `${nd.label} · ${nd.status}` font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(nd.selected or nd.focused ? th.accent : th.fg)
+      text gv.selectedDetail testId=`${idPrefix}-graph-readout-${gv.block}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      for ed in gv.edges key=ed.key
+        text ed.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+
+component ScenePanel
+  inject
+    th: Theme
+  props
+    sv: V4SceneView
+    idPrefix: string
+    onSelect: action
+  view
+    column width="100%" gap=8 testId=`${idPrefix}-scene-${sv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
+      Ground(seed=sv.block, tone="card")
+      KindLabel(label="Scene", detail=sv.clockLabel)
+      text sv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
+      row width="100%" gap=8 align-items="center" flex-wrap="wrap"
+        button press=onSelect(`fr:${sv.block}`, `${sv.prevFrame.toFixed(0)}`) disabled=(sv.hasPrev == false) testId=`${idPrefix}-scene-prev-${sv.block}` appearance="none"
+          row min-height=44 padding="0 12px" align-items="center" position="relative" z-index=0 opacity=(sv.hasPrev ? 1 : 0.35)
+            Ground(seed=`${sv.block}-prev`, tone="paper")
+            text "Prev" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.fg
+        button press=onSelect(`fr:${sv.block}`, `${sv.nextFrame.toFixed(0)}`) disabled=(sv.hasNext == false) testId=`${idPrefix}-scene-next-${sv.block}` appearance="none"
+          row min-height=44 padding="0 12px" align-items="center" position="relative" z-index=0 opacity=(sv.hasNext ? 1 : 0.35)
+            Ground(seed=`${sv.block}-next`, tone="paper")
+            text "Next" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.fg
+        button press=onSelect(`fr:${sv.block}`, `${sv.resetFrame.toFixed(0)}`) testId=`${idPrefix}-scene-reset-${sv.block}` appearance="none"
+          row min-height=44 padding="0 12px" align-items="center"
+            text "Reset" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
+      row width="100%" gap=6 flex-wrap="wrap"
+        for cue in sv.cues key=cue.id
+          button press=onSelect(`fr:${sv.block}`, `${cue.startFrame.toFixed(0)}`) testId=`${idPrefix}-scene-cue-${sv.block}-${cue.id}` appearance="none"
+            row padding="4px 8px" position="relative" z-index=0
+              Ground(seed=cue.id, tone="paper")
+              text cue.label font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(cue.active ? th.accent : th.fg) font-variant-numeric="tabular-nums"
+      text sv.targetLabel font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
+      text sv.spokenText testId=`${idPrefix}-scene-spoken-${sv.block}` font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
+      for cue in sv.cues key=`sum-${cue.id}`
+        text cue.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+
+component ChartView
+  inject
     rv4: V4View
     v4Set: action
   props
@@ -547,35 +641,13 @@ component ChartView
     live: bool
   derive views = live ? rv4.charts.filter(c => c.block == t.id) : []
   view
-    column width="100%" gap=8 testId=`v4-chart-${t.id}` box-sizing="border-box" padding=16 position="relative" z-index=0
-      Ground(seed=t.id, tone="card")
+    column width="100%" gap=8
       for cv in views.slice(0, 1) key=cv.block
-        KindLabel(label=`Chart (${cv.kind})`, detail=cv.axisDetail)
-        text cv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
-        svg viewBox="0 0 360 160" width="100%" height=160 preserveAspectRatio="xMidYMid meet" aria-hidden=true
-          path d="M24 14 L24 138 L346 138" stroke=th.muted stroke-width=1 fill="none"
-          for bar in cv.bars key=bar.key
-            rect x=bar.x y=bar.y width=bar.w height=bar.h fill=(bar.tone == "ok" ? th.success : (bar.tone == "bad" ? th.danger : (bar.tone == "warn" or bar.tone == "secondary" ? th.accent2 : (bar.tone == "neutral" ? th.muted : th.accent)))) stroke=(bar.focused ? th.fg : "none") stroke-width=(bar.focused ? 2 : 0)
-          for ln in cv.lines key=ln.key
-            path d=ln.d fill="none" stroke=(ln.focused ? th.accent : (ln.tone == "ok" ? th.success : (ln.tone == "bad" ? th.danger : (ln.tone == "warn" or ln.tone == "secondary" ? th.accent2 : (ln.tone == "neutral" ? th.muted : th.accent))))) stroke-width=(ln.focused ? 3 : 2)
-          for dot in cv.dots key=dot.key
-            rect x=dot.x y=dot.y width=6 height=6 fill=(dot.selected or dot.focused ? th.fg : (dot.tone == "ok" ? th.success : (dot.tone == "bad" ? th.danger : (dot.tone == "warn" or dot.tone == "secondary" ? th.accent2 : (dot.tone == "neutral" ? th.muted : th.accent)))))
-        for sum in cv.summaries key=sum.key
-          text sum.text font-family=th.fontLabel font-size="-exact-caption2" color=(sum.focused ? th.accent : th.muted) font-variant-numeric="tabular-nums"
-        for ann in cv.annotations key=ann.key
-          text ann.text font-family=th.fontLabel font-size="-exact-caption2" color=(ann.focused ? th.fg : th.accent2)
-        row width="100%" gap=6 flex-wrap="wrap"
-          for pt in cv.points key=pt.key
-            button press=v4Set(pt.stateKey, pt.key) testId=`v4-chart-point-${t.id}-${pt.key}` appearance="none"
-              row padding="4px 8px" position="relative" z-index=0
-                Ground(seed=pt.key, tone="paper")
-                text pt.label font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(pt.selected or pt.focused ? th.accent : th.fg) font-variant-numeric="tabular-nums"
-        text cv.selectedDetail testId=`v4-chart-readout-${t.id}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+        ChartPanel(cv=cv, idPrefix="v4", onSelect=v4Set)
         RefPills(b=b, address=address, ids=cv.refIds)
 
 component GraphView
   inject
-    th: Theme
     rv4: V4View
     v4Set: action
   props
@@ -585,30 +657,13 @@ component GraphView
     live: bool
   derive views = live ? rv4.graphs.filter(g => g.block == t.id) : []
   view
-    column width="100%" gap=8 testId=`v4-graph-${t.id}` box-sizing="border-box" padding=16 position="relative" z-index=0
-      Ground(seed=t.id, tone="card")
+    column width="100%" gap=8
       for gv in views.slice(0, 1) key=gv.block
-        KindLabel(label=`Graph (${gv.layout})`, detail=`${gv.nodes.length.toFixed(0)} nodes · ${gv.edges.length.toFixed(0)} edges`)
-        text gv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
-        svg viewBox="0 0 360 180" width="100%" height=180 preserveAspectRatio="xMidYMid meet" aria-hidden=true
-          for ed in gv.edges key=ed.key
-            path d=ed.d stroke=th.muted stroke-width=1.5 fill="none"
-          for nd in gv.nodes key=nd.id
-            rect x=(nd.x - 18) y=(nd.y - 10) width=36 height=20 fill=(nd.status == "ok" ? th.success : (nd.status == "bad" ? th.danger : (nd.status == "warn" ? th.accent2 : th.muted))) fill-opacity=(nd.selected or nd.focused ? 0.9 : 0.35) stroke=(nd.selected ? th.fg : (nd.focused ? th.accent : th.muted)) stroke-width=(nd.selected or nd.focused ? 2 : 1)
-        row width="100%" gap=6 flex-wrap="wrap"
-          for nd in gv.nodes key=nd.id
-            button press=v4Set(nd.stateKey, nd.id) testId=`v4-graph-node-${t.id}-${nd.id}` appearance="none"
-              row padding="4px 8px" position="relative" z-index=0
-                Ground(seed=nd.id, tone="paper")
-                text `${nd.label} · ${nd.status}` font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(nd.selected or nd.focused ? th.accent : th.fg)
-        text gv.selectedDetail testId=`v4-graph-readout-${t.id}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
-        for ed in gv.edges key=ed.key
-          text ed.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+        GraphPanel(gv=gv, idPrefix="v4", onSelect=v4Set)
         RefPills(b=b, address=address, ids=gv.refIds)
 
 component SceneView
   inject
-    th: Theme
     rv4: V4View
     v4Set: action
   props
@@ -618,33 +673,9 @@ component SceneView
     live: bool
   derive views = live ? rv4.scenes.filter(s => s.block == t.id) : []
   view
-    column width="100%" gap=8 testId=`v4-scene-${t.id}` box-sizing="border-box" padding=16 position="relative" z-index=0
-      Ground(seed=t.id, tone="card")
+    column width="100%" gap=8
       for sv in views.slice(0, 1) key=sv.block
-        KindLabel(label="Scene", detail=sv.clockLabel)
-        text sv.caption font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg
-        row width="100%" gap=8 align-items="center" flex-wrap="wrap"
-          button press=v4Set(`fr:${sv.block}`, `${sv.prevFrame.toFixed(0)}`) disabled=(sv.hasPrev == false) testId=`v4-scene-prev-${t.id}` appearance="none"
-            row min-height=44 padding="0 12px" align-items="center" position="relative" z-index=0 opacity=(sv.hasPrev ? 1 : 0.35)
-              Ground(seed=`${sv.block}-prev`, tone="paper")
-              text "Prev" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.fg
-          button press=v4Set(`fr:${sv.block}`, `${sv.nextFrame.toFixed(0)}`) disabled=(sv.hasNext == false) testId=`v4-scene-next-${t.id}` appearance="none"
-            row min-height=44 padding="0 12px" align-items="center" position="relative" z-index=0 opacity=(sv.hasNext ? 1 : 0.35)
-              Ground(seed=`${sv.block}-next`, tone="paper")
-              text "Next" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.fg
-          button press=v4Set(`fr:${sv.block}`, `${sv.resetFrame.toFixed(0)}`) testId=`v4-scene-reset-${t.id}` appearance="none"
-            row min-height=44 padding="0 12px" align-items="center"
-              text "Reset" font-family=th.fontAction font-size="-exact-footnote" font-weight=600 color=th.accent
-        row width="100%" gap=6 flex-wrap="wrap"
-          for cue in sv.cues key=cue.id
-            button press=v4Set(`fr:${sv.block}`, `${cue.startFrame.toFixed(0)}`) testId=`v4-scene-cue-${t.id}-${cue.id}` appearance="none"
-              row padding="4px 8px" position="relative" z-index=0
-                Ground(seed=cue.id, tone="paper")
-                text cue.label font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(cue.active ? th.accent : th.fg) font-variant-numeric="tabular-nums"
-        text sv.targetLabel font-family=th.fontLabel font-size="-exact-caption1" color=th.muted
-        text sv.spokenText testId=`v4-scene-spoken-${t.id}` font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
-        for cue in sv.cues key=`sum-${cue.id}`
-          text cue.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+        ScenePanel(sv=sv, idPrefix="v4", onSelect=v4Set)
         RefPills(b=b, address=address, ids=sv.refIds)
 
 // One typed block of the reader, by its kind. `size` and `lh` are the reader's reading size and line height.

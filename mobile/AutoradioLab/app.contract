@@ -713,8 +713,13 @@ component Autoradio
     chdDocRef
     chdDocTranscludable
     chdSpeaking
+    chdSpokeRef
     chdListenNote
     chdListenPress
+    chdv4
+    chdV4State
+    chdV4Set
+    chdListenV4
     vpk
     vpkChoose
     // ---- WIMP desk stage (members-deskstage.contract) ----

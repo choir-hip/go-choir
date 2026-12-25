@@ -1,6 +1,8 @@
 // The Choir Desk's data contract, `choir.desk.snapshot.v0` (docs/design/choir-desk-rlm-api-v0-2026-12-22.md): the shape a future desk RLM
 // serves and the shape choir-desk.ts answers. Numbers not measured are -1, text not known is "". A field is added here and nowhere else.
 
+use V4ChartView, V4GraphView, V4SceneView from "./texture-block-views.contract"
+
 shape ChoirMeta
   generatedAt: string
   repoHead: string
@@ -292,3 +294,24 @@ shape ChoirDeskView
   snapshot: ChoirDeskSnapshot
   pipelineGraph: ChoirGraphLayout
   textures: ChoirTextureRef[]
+
+// Validated choir.texture_doc.v4 bundles backing Choir Desk Overview, Live, and Architecture (choir-desk-v4.ts).
+shape ChoirDeskV4View
+  origin: string
+  tier: string
+  measuredAt: string
+  stale: bool
+  note: string
+  briefingRef: string
+  briefingSpoken: string
+  briefingScenes: V4SceneView[]
+  briefingCharts: V4ChartView[]
+  briefingGraphs: V4GraphView[]
+  healthRef: string
+  healthSpoken: string
+  healthCharts: V4ChartView[]
+  healthScenes: V4SceneView[]
+  archRef: string
+  archSpoken: string
+  archGraphs: V4GraphView[]
+  archScenes: V4SceneView[]

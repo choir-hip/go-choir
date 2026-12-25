@@ -52,6 +52,7 @@ import { wipePicks, PICKS_FILE } from './edition-picks.ts';
 import { wipeOnboarding, PROGRESS_FILE as ONBOARDING_FILE } from './onboarding.ts';
 import { forgetChoirDesk } from './choir-desk.ts';
 import { forgetChoirTelemetry } from './choir-desk-telemetry.ts';
+import { forgetChoirDeskV4 } from './choir-desk-v4.ts';
 import { wipeConsent, CONSENT_FILE } from './consent.ts';
 import { forgetModelTests } from './models.ts';
 import { wipeLearn } from './voicelearn.ts';
@@ -117,6 +118,7 @@ export const WIPES: Wipe[] = [
   { name: 'reprompt-cache', run: async (s) => { await wipeReprompt(s); await rmAll(s, [REPROMPT_CACHE_FILE]); } },       // the cached learned reprompt placeholder (reprompt.ts)
   { name: 'choir-desk', run: async () => forgetChoirDesk() },                                                     // the server snapshot and last live front page, in memory only (choir-desk.ts)
   { name: 'choir-desk-telemetry', run: async () => forgetChoirTelemetry() },                                      // the last live telemetry reading, in memory only (choir-desk-telemetry.ts)
+  { name: 'choir-desk-v4', run: async () => forgetChoirDeskV4() },                                                // the cached v4 Choir Desk bundles, in memory only (choir-desk-v4.ts)
   { name: 'dictation', run: async () => { await wipeDictation(); } },                                               // the composer's dictation state and native cancel
   { name: 'voice-choice', run: (s) => wipeVoiceChoice(s) },                                                     // the speaking voice the listener chose (voice-choice.ts)
   { name: 'web-speed', run: (s) => wipeWebSpeed(s) },                                                           // the web Autoradio playback speed (web-speed.ts)

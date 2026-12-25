@@ -263,6 +263,9 @@ type Handler struct {
 	routeCacheMu  sync.Mutex
 	routeCache    map[string]routeCacheEntry
 
+	choirDeskV4Mu    sync.Mutex
+	choirDeskV4Cache choirDeskV4CacheEntry
+
 	// router is the placement router (placement_route.go), built on first
 	// use from cfg and vmctlClient.
 	router     *placementRouter
@@ -1083,6 +1086,12 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	case path == choirPublicTelemetryPath:
 		h.HandleChoirPublicTelemetry(w, r)
+		return
+	case path == choirDeskTexturesPath:
+		h.HandleChoirDeskPublicTextures(w, r)
+		return
+	case path == choirDeskOwnerTexturesPath:
+		h.HandleChoirDeskOwnerTextures(w, r)
 		return
 	case path == "/api/compute/recovery":
 		h.HandleComputeRecovery(w, r)

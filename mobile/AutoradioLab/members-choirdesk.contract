@@ -1,13 +1,14 @@
 // Members file (Choir Desk): the desk page's view, station filter and opened station, and its three sources (choir-desk.ts, choir-desk-telemetry.ts),
 // as if written in the root. All are asked only while the page is in front. A refresh raises `chdTick`: the desk route and the owner-only live
 // telemetry route are asked on open and on Refresh; the Live view falls back to the shipped public snapshot when the owner route is unavailable.
-use ChoirDeskView, ChoirFront, ChoirTelemetryView, ChoirListen from "./choir-desk-types.contract"
+use ChoirDeskView, ChoirDeskV4View, ChoirFront, ChoirTelemetryView, ChoirListen from "./choir-desk-types.contract"
 
 members Autoradio
   state chdTab = "overview"
   state chdFilter = "all"
   state chdOpen = ""
   state chdTick = 0
+  state chdV4State = ""
   // Docs tab: the selected repo doc's read-only preview. Previewing leaves the source file unchanged.
   state chdDocPath = ""
   derive chdDocPreview = chd.snapshot.docs.items.filter(d => d.path == chdDocPath)
@@ -28,6 +29,7 @@ members Autoradio
   derive chdListenNote = match chdSpeak { case some(r) => (chdSpokeRef == chdDocRef ? r.message : ""), case none => "" }
   derive chdShown = pg.top == "choir-desk:"
   resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
+  resource chdv4 = choirDeskV4(au.signedIn, chdTick, chdV4State) when chdShown as shape ChoirDeskV4View else empty()
   resource chf = choirFront(chdTick) when chdShown as shape ChoirFront else empty()
   resource cht = choirTelemetry(au.signedIn, chdTick) when chdShown as shape ChoirTelemetryView else empty()
 
@@ -38,6 +40,14 @@ members Autoradio
     chdOpen = ""
   action chdToggle(id: string)
     chdOpen = chdOpen == id ? "" : id
+  action chdV4Set(key: string, v: string)
+    chdV4State = chdV4State.split(";").filter(x => x != "" and x.startsWith(`${key}=`) == false).concat([`${key}=${v}`]).join(";")
+  action chdListenV4(ref: string, spoken: string)
+    if chdSpeaking and chdSpokeRef == ref
+      send chdHush = choirDeskHush()
+    else
+      chdSpokeRef = ref
+      send chdSpeak = choirDeskListen(ref, spoken)
   action chdListenPress
     if chdSpeaking
       send chdHush = choirDeskHush()

@@ -210,7 +210,7 @@ describe('D8, D9 purity and wiring', () => {
     expect(read('./launcher.contract')).toContain('KeyGlyph(slug="choir-desk", name="Choir Desk", address="choir-desk:"');
     const page = read('./choir-desk.contract');
     for (const id of ['choir-desk-tabs', 'choir-desk-overview', 'choir-desk-live', 'choir-desk-campaign', 'choir-desk-learning', 'choir-desk-architecture', 'choir-desk-docs', 'choir-desk-origin', 'choir-desk-refresh']) expect(page).toContain(id);
-    for (const id of ['ChoirTab(id="live", label="Live")', 'choir-desk-live-health', 'choir-desk-live-computers-empty', 'choir-desk-live-activity-empty', 'ChoirGraphView(g=chd.pipelineGraph)']) expect(page).toContain(id);
+    for (const id of ['ChoirTab(id="live", label="Live")', 'choir-desk-live-health', 'choir-desk-live-computers-empty', 'choir-desk-live-activity-empty', 'GraphPanel(gv=gv, idPrefix="choir-desk-v4", onSelect=chdV4Set)', 'choir-desk-v4-briefing', 'choir-desk-v4-health', 'choir-desk-v4-architecture']) expect(page).toContain(id);
     expect(read('./members-choirdesk.contract')).toContain('resource cht = choirTelemetry(au.signedIn, chdTick) when chdShown as shape ChoirTelemetryView');
     expect(read('./app.contract')).toContain('cht');
     expect(read('./app.ts')).toContain('choirTelemetry: ([signedIn, tick]) => choirTelemetry(');

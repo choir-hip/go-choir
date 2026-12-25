@@ -61,6 +61,7 @@ import * as reprompt from './reprompt.ts';
 import * as survey from './onboarding-survey.ts';
 import * as carry from './state-carry.ts';
 import { choirDesk, choirFront } from './choir-desk.ts';
+import { choirDeskV4 } from './choir-desk-v4.ts';
 import { choirTelemetry } from './choir-desk-telemetry.ts';
 import { brushPaint } from './rothko-brush.ts';
 import { fieldPaintForCite as fieldPaintForCiteOf, groundPaint, groundTones } from './rothko-field.ts';
@@ -219,6 +220,7 @@ const sources: Sources = {
   aboutBuild: ([tick]) => aboutBuild({ tick }),
   // The Choir Desk (choir-desk.ts): the shipped or served snapshot, and the public front page.
   choirDesk: ([filter, tick]) => choirDesk(filter, tick),
+  choirDeskV4: ([signedIn, tick, v4State]) => choirDeskV4({ signedIn: signedIn === true, tick: typeof tick === 'number' ? tick : 0, v4State: String(v4State ?? '') }),
   choirFront: ([tick]) => choirFront(tick),
   // The Choir Desk Live tab (choir-desk-telemetry.ts): the owner-only live route when signed in, the shipped public snapshot otherwise.
   choirTelemetry: ([signedIn, tick]) => choirTelemetry({ signedIn: signedIn === true, tick: typeof tick === 'number' ? tick : 0 }),
