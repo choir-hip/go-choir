@@ -51,10 +51,12 @@ NEEDED = [
     "internal/texturedoc/golden/",
     "internal/texturedoc/lock/",
     "frontend/src/lib/surface/",  # rothko-parity.test.ts holds the website's field and the app's field to the same drawing
+    "frontend/src/lib/slow-host.js",  # slow-host.test.ts holds app.json to the same text
+    "skills/rothko-surfaces/",  # rothko-brush.test.ts holds the painted strokes to the numbers they are made from
     "scripts/android-deck-tests/",  # android-package.test.ts checks that the Kotlin deck test exists
 ]
 # unpacked into the scratch copy: all of mobile/, and the files outside it the tests read by relative path
-ARCHIVE = ["mobile", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "internal/texturedoc/golden", "internal/texturedoc/lock", "frontend/src/lib/surface", "scripts/android-deck-tests"]
+ARCHIVE = ["mobile", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "internal/texturedoc/golden", "internal/texturedoc/lock", "frontend/src/lib/surface", "frontend/src/lib/slow-host.js", "skills/rothko-surfaces", "scripts/android-deck-tests"]
 STUB = '{"name":"@exact/passkeys","version":"1.0.0","private":true}\n'
 FAILING = re.compile(r"^\s*\(fail\)\s+(.*?)(?:\s+\[[\d.]+ ?m?s\])?\s*$")
 
@@ -208,7 +210,8 @@ def selftest():
         os.makedirs(os.path.join(repo, "internal/texturedoc/lock"))
         os.makedirs(os.path.join(repo, "scripts/android-deck-tests"))
         os.makedirs(os.path.join(repo, "frontend/src/lib/surface"))
-        for f, c in [("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("frontend/src/lib/surface/index.js", "export {};"), ("internal/proxy/youtube.go", "package proxy"), ("internal/texturedoc/golden/g.json", "{}"), ("internal/texturedoc/lock/l.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
+        os.makedirs(os.path.join(repo, "skills/rothko-surfaces"))
+        for f, c in [("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("frontend/src/lib/surface/index.js", "export {};"), ("frontend/src/lib/slow-host.js", "export {};"), ("skills/rothko-surfaces/brush.mjs", "export {};"), ("internal/proxy/youtube.go", "package proxy"), ("internal/texturedoc/golden/g.json", "{}"), ("internal/texturedoc/lock/l.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
             with open(os.path.join(repo, f), "w") as h:
                 h.write(c)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
@@ -254,6 +257,8 @@ def selftest():
                     "lock": os.path.isfile(os.path.join(scratch, "internal/texturedoc/lock/l.json")),
                     "deck": os.path.isfile(os.path.join(scratch, "scripts/android-deck-tests/k.kt")),
                     "surface": os.path.isfile(os.path.join(scratch, "frontend/src/lib/surface/index.js")),
+                    "slow": os.path.isfile(os.path.join(scratch, "frontend/src/lib/slow-host.js")),
+                    "skill": os.path.isfile(os.path.join(scratch, "skills/rothko-surfaces/brush.mjs")),
                     "bun": bun == fakebun,
                 }
                 run.seen = seen
