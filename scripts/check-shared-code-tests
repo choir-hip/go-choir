@@ -8,9 +8,16 @@ the pinned Bun. A landing turned main red because nothing local ran it
 Android native compilation is ON HOLD until marketing readiness (owner, 2026-12-19).
 The shared-code suite still runs in full, including its Android-facing assertions.
 
-  scripts/check-shared-code-tests --changed-from <ref>          the landing step (the landing script runs it after the gates)
+  scripts/check-shared-code-tests --changed-from <ref> [--covered-by-lane-run]
+                                                                the landing step (the landing script runs it after the gates)
   scripts/check-shared-code-tests --needed --changed-from <ref> exit 0 when the diff <ref>..HEAD needs it, 1 when not
   scripts/check-shared-code-tests --selftest
+
+With --covered-by-lane-run, ask GitHub through lane-run-green (the same authority scripts/gates
+--covered-by-lane-run uses; no file or flag stands in for it) whether the "Autoradio Shared-Code Tests"
+job's `Shared-code tests` step concluded success on attempt 1 of exactly HEAD on a lane push. When it
+did, and the change touches no file listed in scripts/gates-self-certifying.txt, the local bun run is
+skipped and the reason is printed; otherwise the tests run here and the reason is printed.
 
 When no changed path is one the tests read, it prints one line and exits 0. Otherwise it unpacks HEAD
 (mobile/ and the files outside it that the tests read) into a scratch directory with `git archive`, writes the
@@ -26,6 +33,7 @@ run_check; the command line has no way to name one.
 Not done here: the same suite with Exact present, as a lane runs it (about six minutes, and it needs the
 build tree's Exact checkout). The problem record says so.
 """
+import fnmatch
 import os
 import re
 import shutil
@@ -147,22 +155,101 @@ def run_check(top, bun, runner=real_runner, timeout=TIMEOUT, tmpdir=None, out=No
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def self_certifying_match(files, list_path):
+    """Return the first changed path matching gates-self-certifying.txt (fail-closed if unreadable)."""
+    try:
+        with open(list_path, "r") as f:
+            raw_patterns = f.read().splitlines()
+    except OSError:
+        return "<unreadable self-certification list>"
+    patterns = []
+    for line in raw_patterns:
+        pat = line.strip()
+        if not pat or pat.startswith("#"):
+            continue
+        if not pat.startswith("."):
+            pat = "scripts/" + pat
+        patterns.append(pat)
+    for path in files:
+        if path == "scripts/check-shared-code-tests":
+            return path
+        for pat in patterns:
+            if fnmatch.fnmatchcase(path, pat):
+                return path
+    return None
+
+
+def covered_by_lane_run(top, all_changed, script_dir, out=None):
+    """Ask lane-run-green whether the lane push run already proved Shared-code tests for HEAD."""
+    out = out or sys.stdout
+    hit_sc = self_certifying_match(all_changed, os.path.join(script_dir, "gates-self-certifying.txt"))
+    if hit_sc:
+        print("check-shared-code-tests: not narrowed: this commit changes %s, which decides the verdict; running locally" % hit_sc, file=out, flush=True)
+        return False
+    r_head = subprocess.run(["git", "-C", top, "rev-parse", "HEAD"], capture_output=True, text=True)
+    head = r_head.stdout.strip()
+    if r_head.returncode != 0 or not head:
+        print("check-shared-code-tests: not narrowed: git cannot resolve HEAD; running locally", file=out, flush=True)
+        return False
+    helper = os.path.join(script_dir, "lane-run-green")
+    if not (os.path.isfile(helper) and os.access(helper, os.X_OK)):
+        print("check-shared-code-tests: not narrowed: lane-run-green is not beside this script; running locally", file=out, flush=True)
+        return False
+    r = subprocess.run(
+        [helper, "--step-ok", "Autoradio Shared-Code Tests", "Shared-code tests", head],
+        cwd=top,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+    last = (lines[-1] if lines else "exit %d" % r.returncode)[:240]
+    if r.returncode == 0:
+        print("check-shared-code-tests: covered by lane run (%s)" % last, file=out, flush=True)
+        return True
+    print("check-shared-code-tests: not narrowed: %s; running locally" % last, file=out, flush=True)
+    return False
+
+
 def main(argv):
     if argv == ["--selftest"]:
         return selftest()
-    if "--changed-from" not in argv or argv.index("--changed-from") + 1 >= len(argv):
-        print("usage: scripts/check-shared-code-tests [--needed] --changed-from <ref> | --selftest", file=sys.stderr)
+    usage = "usage: scripts/check-shared-code-tests [--needed | --covered-by-lane-run] --changed-from <ref> | --selftest"
+    need_only = False
+    covered = False
+    ref = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--needed":
+            need_only = True
+        elif a == "--covered-by-lane-run":
+            covered = True
+        elif a == "--changed-from":
+            if i + 1 >= len(argv):
+                print(usage, file=sys.stderr)
+                return 2
+            ref = argv[i + 1]
+            i += 1
+        else:
+            print(usage, file=sys.stderr)
+            return 2
+        i += 1
+    if not ref or (need_only and covered):
+        print(usage, file=sys.stderr)
         return 2
-    ref = argv[argv.index("--changed-from") + 1]
     top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
     if not top:
         print("check-shared-code-tests: not in a git checkout", file=sys.stderr)
         return 2
-    hit = needed(changed_files(ref, top))
-    if "--needed" in argv:
+    all_changed = changed_files(ref, top)
+    hit = needed(all_changed)
+    if need_only:
         return 0 if hit else 1
     if not hit:
         print("check-shared-code-tests: not needed: no path the shared-code tests read changed since %s" % ref[:12])
+        return 0
+    if covered and covered_by_lane_run(top, all_changed, os.path.dirname(os.path.abspath(__file__))):
         return 0
     print("check-shared-code-tests: needed, changed: %s%s" % (", ".join(hit[:5]), " ..." if len(hit) > 5 else ""), flush=True)
     return run_check(top, pinned_bun())
@@ -305,6 +392,64 @@ def selftest():
         b = Buf()
         rc = run_check(repo, fl, real_runner, 5, tmp, b)
         check("real runner: a failed install fails the step and test is not run", rc == 1 and "ran install" in b.s and "ran test" not in b.s, b.s)
+
+        # --covered-by-lane-run cases
+        r = subprocess.run(me + ["--needed", "--covered-by-lane-run", "--changed-from", "HEAD"], cwd=repo, capture_output=True, text=True)
+        check("--needed --covered-by-lane-run exits 2", r.returncode == 2, "rc=%d" % r.returncode)
+
+        real_sc = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gates-self-certifying.txt")
+        if os.path.exists(real_sc):
+            sc_lines = [l.strip() for l in open(real_sc).read().splitlines()]
+            check("real gates-self-certifying.txt lists check-shared-code-tests", "check-shared-code-tests" in sc_lines)
+
+        sdir = os.path.join(T, "sdir")
+        os.makedirs(sdir)
+        sc_file = os.path.join(sdir, "gates-self-certifying.txt")
+        with open(sc_file, "w") as h:
+            h.write("# comment\nland\nland-*\ncheck-shared-code-tests\ngates-self-certifying.txt\n.github/workflows/ci.yml\n")
+        lrg = os.path.join(sdir, "lane-run-green")
+        with open(lrg, "w") as h:
+            h.write('#!/bin/sh\necho "lane-run-green: fake rc=${FAKE_LRG_RC:-0} args=$*"\nexit "${FAKE_LRG_RC:-0}"\n')
+        os.chmod(lrg, 0o755)
+
+        b = Buf()
+        old_rc = os.environ.get("FAKE_LRG_RC")
+        try:
+            os.environ["FAKE_LRG_RC"] = "0"
+            ok_cov = covered_by_lane_run(repo, ["mobile/AutoradioLab/a.test.ts"], sdir, b)
+            check("covered: green exit 0 skips local run", ok_cov and "covered by lane run" in b.s and "Autoradio Shared-Code Tests" in b.s and "Shared-code tests" in b.s, b.s)
+
+            for code in (1, 2, 3, 4, 5):
+                b = Buf()
+                os.environ["FAKE_LRG_RC"] = str(code)
+                ok_cov = covered_by_lane_run(repo, ["mobile/AutoradioLab/a.test.ts"], sdir, b)
+                check("covered: lane-run-green exit %d falls back locally" % code, (not ok_cov) and "not narrowed:" in b.s and ("fake rc=%d" % code) in b.s, b.s)
+
+            os.environ["FAKE_LRG_RC"] = "0"
+            for bad_path in ("scripts/check-shared-code-tests", ".github/workflows/ci.yml", "scripts/land-extra", "scripts/gates-self-certifying.txt"):
+                b = Buf()
+                ok_cov = covered_by_lane_run(repo, ["mobile/AutoradioLab/a.test.ts", bad_path], sdir, b)
+                check("covered: self-certifying %s forces local run" % bad_path, (not ok_cov) and "not narrowed:" in b.s and bad_path in b.s, b.s)
+
+            empty_dir = os.path.join(T, "sdir-empty")
+            os.makedirs(empty_dir)
+            with open(os.path.join(empty_dir, "gates-self-certifying.txt"), "w") as h:
+                h.write("land\n")
+            b = Buf()
+            ok_cov = covered_by_lane_run(repo, ["mobile/AutoradioLab/a.test.ts"], empty_dir, b)
+            check("covered: missing lane-run-green helper forces local run", (not ok_cov) and "not narrowed:" in b.s and "lane-run-green" in b.s, b.s)
+
+            nosc_dir = os.path.join(T, "sdir-nosc")
+            os.makedirs(nosc_dir)
+            shutil.copy2(lrg, os.path.join(nosc_dir, "lane-run-green"))
+            b = Buf()
+            ok_cov = covered_by_lane_run(repo, ["mobile/AutoradioLab/a.test.ts"], nosc_dir, b)
+            check("covered: missing gates-self-certifying.txt fails closed", (not ok_cov) and "not narrowed:" in b.s and "unreadable" in b.s, b.s)
+        finally:
+            if old_rc is None:
+                os.environ.pop("FAKE_LRG_RC", None)
+            else:
+                os.environ["FAKE_LRG_RC"] = old_rc
     finally:
         shutil.rmtree(T, ignore_errors=True)
     print("selftest: %d passed, %d failed" % (passed, failed))

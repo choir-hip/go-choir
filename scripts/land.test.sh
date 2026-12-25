@@ -621,6 +621,7 @@ case "$out" in *"landing its 1 commit(s) unchanged"*"no candidate"*) ok "direct:
 # scripts/gates is told to look for the lane's own green run (and decides itself: scripts/selftest-gates-covered);
 # a train that is not the lane's own commits, and a docs-only change, never ask
 case "$out" in *"gates (true --covered-by-lane-run)"*) ok "direct: the gates are asked to lean on the lane run";; *) bad "direct: gates flag" "$out";; esac
+case "$out" in *"shared-code tests (scripts/check-shared-code-tests --covered-by-lane-run)"*) ok "direct: shared-code tests are asked to lean on the lane run";; *) bad "direct: shared-code tests flag" "$out";; esac
 git fetch -q origin main; base=$(git rev-parse origin/main)
 lane laneDir2 c/c.go 'package c
 func C() int { return 92 }'; lanesha=$(git rev-parse laneDir2); git checkout -q --detach "$base"
@@ -643,6 +644,7 @@ git checkout -q -B laneOld "$base~1" 2>/dev/null; mkdir -p c; printf 'package c\
 FAKE_LANE_RUN="completed success" act laneOld
 expect "direct: a lane behind main lands through a candidate" 0 $rc
 case "$out" in *"gates (true)"*) ok "a cherry-picked train runs every gate";; *) bad "a cherry-picked train must not narrow the gates" "$out";; esac
+case "$out" in *"shared-code tests (scripts/check-shared-code-tests)"*) ok "a cherry-picked train runs shared-code tests locally";; *) bad "a cherry-picked train must not narrow shared-code tests" "$out";; esac
 case "$out" in *"landing its"*"unchanged"*) bad "a lane behind main was landed unchanged" "$out";; *) ok "direct: a lane behind main is not landed unchanged";; esac
 # two lanes are a train: no shortcut
 git fetch -q origin main

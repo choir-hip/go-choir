@@ -19,3 +19,4 @@ ci-required-jobs
 .github/scripts/ci-docs-like-paths
 .github/scripts/ci-workflow-contract-test
 .github/scripts/ci-nix-job-contract-test
+check-shared-code-tests

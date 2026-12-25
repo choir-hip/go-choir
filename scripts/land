@@ -668,6 +668,7 @@ verify() { # $1 = run suites (1/0)
   if [ "$DIRECT" = 1 ] && [ "$DOCS" = 0 ] && [ "$VERIFY" = actions ]; then gates_args="--covered-by-lane-run"; fi
   lt_step gates; say "gates ($GATES${gates_args:+ $gates_args})"
   $GATES $gates_args >"$out" 2>&1 || fail_step "gates (a missing reviewer trailer is reported by check-guest-security-epoch; land never adds one)" "$out"
+  grep -E '^gates: (not narrowed:|the portable|the nix|lane-run-green:|[0-9]+ (portable|nix) checks not repeated)' "$out" || true
   tail -n1 "$out"
   if [ "$NIX" = 1 ]; then
     if command -v nix >/dev/null 2>&1; then
@@ -685,9 +686,11 @@ verify() { # $1 = run suites (1/0)
   python3 -I "$SELF_DIR/check-app-compiles" --changed-from "$BASE" >"$out" 2>&1 || fail_step "app compile (the iPhone app does not compile, or the build tree is not free: see below)" "$out"
   awk '/^check-app-compiles: Android ON HOLD/ { hold = $0 } { last = $0 } END { if (hold && hold != last) print hold; print last }' "$out"
   # The phone-app shared-code tests, as CI runs them (scripts/check-shared-code-tests; docs/problems/a-landing-turned-main-red-because-landings-do-not-run-the-shared-code-tests-2026-11-28.md).
-  lt_step "shared-code tests"; say "shared-code tests (scripts/check-shared-code-tests)"
-  python3 -I "$SELF_DIR/check-shared-code-tests" --changed-from "$BASE" >"$out" 2>&1 || fail_step "shared-code tests (the phone-app bun test fails as CI runs it: the failing tests are named below)" "$out"
-  tail -n1 "$out"
+  sct_args=""
+  if [ "$DIRECT" = 1 ] && [ "$DOCS" = 0 ] && [ "$VERIFY" = actions ]; then sct_args="--covered-by-lane-run"; fi
+  lt_step "shared-code tests"; say "shared-code tests (scripts/check-shared-code-tests${sct_args:+ $sct_args})"
+  python3 -I "$SELF_DIR/check-shared-code-tests" --changed-from "$BASE" $sct_args >"$out" 2>&1 || fail_step "shared-code tests (the phone-app bun test fails as CI runs it: the failing tests are named below)" "$out"
+  awk '/^check-shared-code-tests: (not narrowed:|covered by lane run)/ { print; printed=1 } { last = $0 } END { if (last && (!printed || last !~ /^check-shared-code-tests: (not narrowed:|covered by lane run)/)) print last }' "$out"
   rm -f "$out"
   [ "$1" = 1 ] || return 0
   have_work || { say "no suites to run"; return 0; }
