@@ -198,10 +198,11 @@ let lastNative = '';
 /** What app.ts calls at every answer: a handle that is missing or not available NEVER replaces a usable one (the first real run showed Settings, Files and Mail signed out for a whole
  * launch although the key answered: a source answered without a usable native handle, and the next source's call found none). Logged on change, with the source's name. */
 export function adoptNative(native: NativeReader | null | undefined, source = ''): void {
+  const wasUsable = !!reader && reader.available !== false;
   const usable = !!native && native.available !== false;
   const state = usable ? 'usable' : native ? 'unavailable' : 'missing';
   if (state !== lastNative) { lastNative = state; console.log(`api: native handle ${state} (answering ${source})`); }
-  if (usable && native !== reader) invalidateWebSessionCache();
+  if (usable && (!wasUsable || native !== reader)) invalidateWebSessionCache();
   if (usable) reader = native!; else if (!reader) reader = native ?? undefined;
 }
 
@@ -315,17 +316,18 @@ const TRANSIENT: WebSession = { authenticated: false, transient: true };
 /** How long a definitive cookie-session answer is reused (ms): short, so cross-tab sign-in and expiry are noticed promptly; every credential/session boundary clears it. */
 const WEB_SESSION_CACHE_MS = 2000;
 let webSessionCache: { sess: WebSession; at: number; origin: string } | null = null;
+let webSessionKnownAuth = '';
 let webSessionEpoch = 0;
-let sessionFlight: Promise<WebSession> | null = null;
+let sessionFlight: { origin: string; p: Promise<WebSession> } | null = null;
+let freshSessionFlight: { origin: string; p: Promise<WebSession> } | null = null;
 let webSessionNow = (): number => Date.now();
 /** For tests: the clock the short session cache reads (reset by resetSeam). */
 export function setWebSessionClockForTest(now?: () => number): void { webSessionNow = now ?? (() => Date.now()); }
 function dropWebSessionCache(): void { webSessionCache = null; webSessionEpoch += 1; }
-function invalidateWebSessionCache(): void { dropWebSessionCache(); sessionFlight = null; }
+function invalidateWebSessionCache(): void { dropWebSessionCache(); webSessionKnownAuth = ''; sessionFlight = null; freshSessionFlight = null; }
 
 /** GET /auth/session and nothing else. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
-async function readWebSession(): Promise<WebSession> {
-  const origin = apiOrigin();
+async function readWebSession(origin = apiOrigin()): Promise<WebSession> {
   if (!webCookieEligible(origin)) return NO_SESSION;
   let status = 0;
   let body: { authenticated?: unknown; user?: { id?: unknown; email?: unknown } | null } | null = null;
@@ -393,46 +395,67 @@ export async function cleanUnwantedWebSignIn(): Promise<boolean> {
   return webSignInCleaning();
 }
 
-async function recordWebSession(s: WebSession): Promise<WebSession> {
+async function recordWebSession(s: WebSession, origin: string, epoch: number): Promise<WebSession> {
+  if (epoch !== webSessionEpoch) return s;
   if (!s.authenticated) {
-    if (!('transient' in s) && discovered?.digest === WEB_SESSION) discovered = null;
+    if (!('transient' in s)) {
+      webSessionKnownAuth = '';
+      if (discovered?.digest === WEB_SESSION) discovered = null;
+    }
     return s;
   }
   const account = await webDigest(s.userId);
+  if (epoch !== webSessionEpoch) return s;
   if (webAccount !== '' && webAccount !== account) { webChanges += 1; nextGeneration(); resetSession(); }
+  else webSessionKnownAuth = origin;
   webAccount = account;
   return s;
 }
 
 function cachedWebSession(origin: string): WebSession | null {
   if (!webSessionCache) return null;
+  if (webSessionCache.origin !== origin) {
+    webSessionCache = null;
+    if (webSessionKnownAuth !== origin) webSessionKnownAuth = '';
+    return null;
+  }
   const age = webSessionNow() - webSessionCache.at;
-  if (webSessionCache.origin !== origin || age < 0 || age >= WEB_SESSION_CACHE_MS) { dropWebSessionCache(); return null; }
+  if (age < 0 || age >= WEB_SESSION_CACHE_MS) { webSessionCache = null; return null; }
   return webSessionCache.sess;
 }
 
 /** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session, and a definitive answer (NO_SESSION or authenticated, never TRANSIENT) is reused for at most WEB_SESSION_CACHE_MS.
- * `fresh` bypasses and refreshes the cache (401 cookie rotation always asks fresh; signInSessionRead always asks fresh and clears it). Every credential/session boundary clears it.
+ * `fresh` bypasses and invalidates any older cache/flight while coalescing concurrent fresh callers (e.g. simultaneous 401 cookie rotations) into one GET /auth/session; `signInSessionRead` always asks fresh and clears it. Every credential/session boundary clears it.
  * While any finish watch is active (wanted or unwanted), return TRANSIENT and never call POST /auth/logout from a resource read that Exact may cancel on re-ask. */
 export async function probeWebSession(fresh = false): Promise<WebSession> {
   const origin = apiOrigin();
   if (!webCookieEligible(origin)) return NO_SESSION;
   if (watched()) return TRANSIENT;
-  if (!fresh) {
+  if (fresh) {
+    if (freshSessionFlight && freshSessionFlight.origin === origin) return freshSessionFlight.p;
+    invalidateWebSessionCache();
+  } else {
     const hit = cachedWebSession(origin);
     if (hit) return hit;
-    if (sessionFlight) return sessionFlight;
+    if (sessionFlight && sessionFlight.origin === origin) return sessionFlight.p;
   }
   const epoch = webSessionEpoch;
   const run = (async (): Promise<WebSession> => {
-    const s = await recordWebSession(await readWebSession());
-    if ('transient' in s) { if (epoch === webSessionEpoch) dropWebSessionCache(); }
-    else if (epoch === webSessionEpoch) webSessionCache = { sess: s, at: webSessionNow(), origin: apiOrigin() };
+    const s = await recordWebSession(await readWebSession(origin), origin, epoch);
+    if (epoch === webSessionEpoch) {
+      if ('transient' in s) webSessionCache = null;
+      else webSessionCache = { sess: s, at: webSessionNow(), origin };
+    }
     return s;
   })();
-  if (fresh) return run;
-  sessionFlight = run;
-  run.then(() => { if (sessionFlight === run) sessionFlight = null; }, () => { if (sessionFlight === run) sessionFlight = null; });
+  const flight = { origin, p: run };
+  sessionFlight = flight;
+  if (fresh) freshSessionFlight = flight;
+  const clear = () => {
+    if (sessionFlight === flight) sessionFlight = null;
+    if (freshSessionFlight === flight) freshSessionFlight = null;
+  };
+  run.then(clear, clear);
   return run;
 }
 
@@ -567,12 +590,16 @@ function scrub(text: string, key: string): string { return key ? text.split(key)
 /** `key` is the Bearer key, or '' for the browser's cookie session (a kept key is never empty). */
 async function send(path: string, opts: Authed, accept: string, extra: Record<string, unknown> = {}): Promise<{ r: Response; key: string }> {
   if (!plainPath(path)) throw new Error('refused: a signed-in path is a plain absolute path on the server');
+  const origin = apiOrigin();
   const sess = await keptSession();
-  if (!sess && !webCookieEligible(apiOrigin())) throw new SignedOutError('not signed in', await noSessionReason());
-  if (!sess) {
+  if (!sess && !webCookieEligible(origin)) throw new SignedOutError('not signed in', await noSessionReason());
+  if (!sess && (webSessionKnownAuth !== origin || watched() !== null)) {
+    const preEpoch = webSessionEpoch;
+    const preGen = generation;
     const s = await probeWebSession();
+    if (generation !== preGen) throw new SignedOutError('signed out while the request was in flight');
     if (!s.authenticated) {
-      if ('transient' in s) throw new SignedOutError('the session could not be checked', 'unknown');
+      if ('transient' in s || webSessionEpoch !== preEpoch) throw new SignedOutError('the session could not be checked', 'unknown');
       webSessionRefused();                               // known signed out: refuse without firing /api/compute/status or the route (0 401s)
     }
   }
@@ -738,7 +765,7 @@ export type KeyState = 'present' | 'absent' | 'unreadable';
  * On a same-origin web page with no kept key the same three answers come from the cookie session: authenticated, not, or could not be asked. */
 export async function keyState(): Promise<{ state: KeyState; digest: string; error?: boolean; noStore?: boolean }> {
   const kept = await storedKeyState();
-  if (kept.state === 'present') { dropWebSessionCache(); return kept; }   // a kept key (adoptKey) wins over any cookie answer
+  if (kept.state === 'present') { invalidateWebSessionCache(); return kept; }   // a kept key (adoptKey) wins over any cookie answer
   if (!webCookieEligible(apiOrigin())) return kept;
   const source = credentials();
   if (kept.state === 'unreadable' && source && source.available !== false) return kept;

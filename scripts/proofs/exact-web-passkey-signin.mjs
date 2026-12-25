@@ -210,13 +210,14 @@ async function openSignIn(page) {
 
 /** Counts the signed-out boot's auth traffic during the first 4.5 s after navigation starts. */
 function watchSignedOutBoot(page, windowMs = 4500) {
-  const counts = { active: false, startedAt: 0, sessionGets: 0, status401: 0 };
+  const counts = { active: false, startedAt: 0, sessionGets: 0, statusReqs: 0, status401: 0 };
   const live = () => counts.active && Date.now() - counts.startedAt <= windowMs;
   page.on('request', (req) => {
     if (!live()) return;
     try {
       const u = new URL(req.url());
       if (req.method() === 'GET' && u.pathname === '/auth/session') counts.sessionGets += 1;
+      if (u.pathname === '/api/compute/status') counts.statusReqs += 1;
     } catch { /* non-URL request */ }
   });
   page.on('response', (res) => {
@@ -230,6 +231,7 @@ function watchSignedOutBoot(page, windowMs = 4500) {
     start() {
       counts.startedAt = Date.now();
       counts.sessionGets = 0;
+      counts.statusReqs = 0;
       counts.status401 = 0;
       counts.active = true;
     },
@@ -237,10 +239,11 @@ function watchSignedOutBoot(page, windowMs = 4500) {
       const left = windowMs - (Date.now() - counts.startedAt);
       if (left > 0) await page.waitForTimeout(left);
       counts.active = false;
-      console.log(`proof: ${label} signed-out boot (${windowMs} ms): GET /auth/session=${counts.sessionGets}, 401 /api/compute/status=${counts.status401}`);
-      assert(counts.sessionGets <= 1, `${label}: signed-out boot fired ${counts.sessionGets} GET /auth/session (must be <= 1)`);
+      console.log(`proof: ${label} signed-out boot (${windowMs} ms): GET /auth/session=${counts.sessionGets}, /api/compute/status=${counts.statusReqs} (401=${counts.status401})`);
+      assert(counts.sessionGets === 1, `${label}: signed-out boot fired ${counts.sessionGets} GET /auth/session (must be === 1)`);
+      assert(counts.statusReqs === 0, `${label}: signed-out boot fired ${counts.statusReqs} /api/compute/status (must be 0)`);
       assert(counts.status401 === 0, `${label}: signed-out boot fired ${counts.status401} 401 /api/compute/status (must be 0)`);
-      return { sessionGets: counts.sessionGets, status401: counts.status401 };
+      return { sessionGets: counts.sessionGets, statusReqs: counts.statusReqs, status401: counts.status401 };
     },
   };
 }

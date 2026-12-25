@@ -4,23 +4,34 @@ title: Exact Web signed-out boot shares one session probe and fires zero 401 com
 class: red
 ---
 What: added a short, strictly-invalidated cookie-session cache in
-`mobile/AutoradioLab/api.ts` (`WEB_SESSION_CACHE_MS = 2000`, monotonic-testable
+`mobile/AutoradioLab/api.ts` (`WEB_SESSION_CACHE_MS = 2000`, injectable clock
 via `setWebSessionClockForTest`) holding only definitive probes (`NO_SESSION`
-or authenticated), never `TRANSIENT`. `probeWebSession(true)` bypasses and
-refreshes the cache, `signInSessionRead()` always reads fresh and clears it,
-and opening/answering/closing a web sign-in watch, `cleanUnwantedWebSignIn`,
+or authenticated), never `TRANSIENT`. `probeWebSession(true)` invalidates any
+older cache/flight while coalescing concurrent fresh callers (e.g. simultaneous
+401 cookie rotations) into one shared `freshSessionFlight`,
+`signInSessionRead()` always reads fresh and clears it, and
+opening/answering/closing a web sign-in watch, `cleanUnwantedWebSignIn`,
 `logoutWebSession`, `nextGeneration`, `resetSession`, `resetSeam`,
-`adoptNative` (on a changed usable handle), `forgetCredentials`, and a present
-stored key (`keyState`) all invalidate it; an in-flight read that started before
-an invalidation never writes the cache. Cookie-mode `send()` now probes the
-session (sharing the cache) before any authed route: known signed-out refuses
-with the same `SignedOutError('not signed in', 'refused')` and rejected digest
-that a 401 produced, without firing `/api/compute/status` or the route (0
-401s); `TRANSIENT` throws `SignedOutError(..., 'unknown')` without caching,
-wiping, or firing a route; authenticated sessions still discover
-`/api/compute/status` once; and the 401 cookie-rotation retry calls
-`probeWebSession(true)` so a real 401 always rotates cookies fresh. No Go
-changes, zero `choir_sk_` keys, zero `/auth/app/*` requests.
+`adoptNative` (on a newly usable or changed usable handle),
+`forgetCredentials`, and a present stored key (`keyState`) all invalidate the
+cache, both flights, and `webSessionKnownAuth`; an in-flight read that started
+before an invalidation never writes the cache, clears `discovered`/
+`webSessionKnownAuth`, or bumps account generation. Cookie-mode `send()` now
+probes the session (sharing the cache) before any authed route unless
+`webSessionKnownAuth` already confirms the same origin is authenticated (and
+no watch is active): known signed-out refuses with the same
+`SignedOutError('not signed in', 'refused')` and rejected digest that a 401
+produced, without firing `/api/compute/status` or the route (0 401s);
+`TRANSIENT` throws `SignedOutError(..., 'unknown')` without caching, wiping,
+or firing a route; a late `NO_SESSION` after `webSessionEpoch` moved throws
+`unknown` without marking refused; an account switch found during precheck
+throws `SignedOutError('signed out while the request was in flight')` before
+sending the old account's request; already-authenticated cookie requests skip
+repeat `/auth/session` prechecks until a boundary or a real 401 (so transient
+`/auth/session` 429/5xx errors do not block working signed-in calls); and the
+401 cookie-rotation retry calls `probeWebSession(true)` so simultaneous 401s
+share one fresh cookie rotation. No Go changes, zero `choir_sk_` keys, zero
+`/auth/app/*` requests.
 Why: a live WebKit trace of `https://choir.news/exact/` at `309822791`,
 `2026-12-25T07:44:41Z`, showed every signed-out visit firing 7×
 `GET /auth/session` (all `200 {"authenticated":false}`) plus 3× `401 GET
@@ -35,16 +46,18 @@ Proof: all 20 auth Bun test files (`account-delete`, `account-state`,
 `onboarding`, `origin`, `passkey-ceremony`, `reviewer-signin`,
 `session-guard`, `session-reasons`, `session-unreadable`, `settings`,
 `signin-cancel-deletion`, `take-session`, `texture-v2`, `web-session`,
-`web-signin`) passed with `568 pass, 0 fail, 3077 expect()`;
+`web-signin`) passed with `574 pass, 0 fail, 3123 expect()` (including
+regression tests for Seat 1 B1/B2/R1–R3/N1–N3 and Seat 2 R1–R6);
 `bun exact.mjs contract build app.contract --json --errors-only` printed `[]`;
-from-scratch `node scripts/proofs/exact-web-passkey-signin.mjs` (new signed-out
-boot check: `GET /auth/session <= 1`, `401 /api/compute/status === 0` in first
-4.5 s) exited 0: before on the unfixed tree Chromium boot counted
-`GET /auth/session=7, 401 /api/compute/status=2` (live WebKit trace 7/3), after
-fix Chromium boot counted `1 / 0` and WebKit boot counted `1 / 0`, with all
-existing Chromium passkey create/reload/sign-out/cancel/slow-cancel/re-login
-checks and the WebKit sign-in-screen check passing. Not proved on staging;
-deployed proof awaits landing.
+from-scratch `node scripts/proofs/exact-web-passkey-signin.mjs` (strict
+signed-out boot check: `GET /auth/session === 1`, `/api/compute/status === 0`,
+`401 /api/compute/status === 0` in first 4.5 s) exited 0: before on the unfixed
+tree Chromium boot counted `GET /auth/session=7, 401 /api/compute/status=2`
+(live WebKit trace 7/3), after fix Chromium boot counted `1 / 0 (401=0)` and
+WebKit boot counted `1 / 0 (401=0)`, with all existing Chromium passkey
+create/reload/sign-out/cancel/slow-cancel/re-login checks and the WebKit
+sign-in-screen check passing. Not proved on staging; awaiting 2-seat RED
+re-review and landing.
 Replaced: `probeWebSession()`'s immediate post-resolve `sessionFlight` reset
 (no cache) and cookie-mode `send()` firing `/api/compute/status` before checking
 a known signed-out session.
