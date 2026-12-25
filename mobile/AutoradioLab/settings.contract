@@ -220,6 +220,7 @@ component RootScreen
     voicep: VoiceProfile
     learnVoice: action
     forgetVoice: action
+    inBrowser: bool
   view
     ToolScroll(id="settings")
       ScreenTitle(label="Settings", back=false)
@@ -238,7 +239,7 @@ component RootScreen
       Breath(size=12)
       SectionLabel(label="You and your computer")
       PlainList(testId="settings-card-you")
-        NavRow(address="settings:account", title="Account and devices", subtitle=(acctInfo.handle == "" ? "Who is signed in on this phone" : acctInfo.handle), testId="settings-nav-account")
+        NavRow(address="settings:account", title="Account and devices", subtitle=(acctInfo.handle == "" ? (inBrowser ? "Who is signed in on this browser" : "Who is signed in on this phone") : acctInfo.handle), testId="settings-nav-account")
         NavRow(address="settings:computer", title="Computer", subtitle=(cmpt.updateAvailable ? "An update is waiting" : (cmpt.state == "" ? "Status, wake, restart to update" : cmpt.state)), testId="settings-nav-computer")
       SectionLabel(label="Listening")
       PlainList(testId="settings-card-listening")
@@ -335,6 +336,7 @@ component AccountScreen
     signOut: action
     signIn: action
     acs: AccountView
+    inBrowser: bool
   view
     ToolScroll(id="settings")
       ScreenTitle(label="Account and devices", back=true)
@@ -357,7 +359,7 @@ component AccountScreen
         text signOutNote testId="settings-signout-message" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.danger
       if acs.message != ""
         text acs.message testId="settings-account-state" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg
-      text "This phone holds its own key. Signing out removes the key from this phone and ends it on the server. Your computer and your documents stay where they are." font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
+      text (inBrowser ? "This browser is signed in with a cookie. Signing out ends that session here and clears what this browser kept for your account. Your computer and your documents stay where they are." : "This phone holds its own key. Signing out removes the key from this phone and ends it on the server. Your computer and your documents stay where they are.") testId="settings-account-note" font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
       row gap=12 width="100%"
         button press=refreshAccount testId="settings-account-refresh" appearance="none"
           ActionButton(label="Refresh", testId="settings-account-refresh-box", primary=false, danger=false)
@@ -368,7 +370,7 @@ component AccountScreen
         // one Sign in and one Sign out, worded so they do not contradict: a refused phone signs in again, or clears its stored key (sign-out is local first: it removes the key and this phone's data)
         if au.signedIn
           button press=signOut testId="settings-signout" appearance="none"
-            ActionButton(label=(acs.state == "rejected" ? "Clear this phone" : "Sign out"), testId="settings-signout-box", primary=false, danger=true)
+            ActionButton(label=(acs.state == "rejected" ? (inBrowser ? "Clear this browser" : "Clear this phone") : "Sign out"), testId="settings-signout-box", primary=false, danger=true)
       // Takes you blocked (Apple Guideline 1.2): only a signed-in listener has any
       if au.signedIn
         TakeBlocks()

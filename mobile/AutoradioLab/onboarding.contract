@@ -36,6 +36,20 @@ keyframes obReveal
 
 // ---------------------------------------------------------------- sign-in
 
+component SignInEmailField
+  inject
+    th: Theme
+    authEmail: string
+    editAuthEmail: action
+    emailSubmit: action
+  view
+    column width="100%"
+      FieldWell(seed="signup-email", tone="card")
+        input type="text" inputmode="email" autocapitalize="none" autocorrect="off" value=authEmail input=editAuthEmail submit=emailSubmit placeholder="Your email address" aria-label="Your email address" testId="signup-email" width="100%" box-sizing="border-box" enterkeyhint="go" min-height=44
+          font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
+          ::placeholder
+            color=th.muted
+
 component SignInScreen
   inject
     th: Theme
@@ -55,13 +69,14 @@ component SignInScreen
     editNamePass: action
     nameSignIn: action
     emailSubmit: action
+    inBrowser: bool
   view
     column position="absolute" inset=0 padding=24 gap=20 align-items="center" justify-content="center" overflow-y="auto"
       column testId="ob-mark-slot" width=72 height=72 align-items="center" justify-content="center"
         Mark(state="idle")
       column gap=8 align-items="center"
         text "Autoradio" font-size="-exact-large-title" font-weight=700 role="heading" aria-level=2 font-family=th.fontHead color=th.fg
-        text "Sign in with a passkey, or create an account. A new account first checks your email address with a code we send." testId="signin-intro" text-align="center" font-size="-exact-body" line-height=1.45 font-family=th.fontText color=th.muted
+        text (inBrowser ? "Enter your email address, then sign in with your passkey, or create an account. A new account first checks the address with a code we send." : "Sign in with a passkey, or create an account. A new account first checks your email address with a code we send.") testId="signin-intro" text-align="center" font-size="-exact-body" line-height=1.45 font-family=th.fontText color=th.muted
       if siv.pending or signRunning
         column gap=12 align-items="center" width="100%" max-width="26.25rem"
           if nameLogin
@@ -72,15 +87,16 @@ component SignInScreen
             Btn(label="Cancel", primary=false, wide=false)
       if not siv.pending and not signRunning
         column gap=16 align-items="center" width="100%" max-width="26.25rem"
+          // In a browser the server signs in by address, so the field comes first; on a phone the passkey alone signs in, and the field is for a new account.
+          if inBrowser
+            SignInEmailField()
           button press=signInPasskey testId="signin" appearance="none" width="100%"
             Btn(label="Sign in with a passkey", primary=true, wide=true)
+          if inBrowser
+            text "Lost your passkey? Recover the account by email" href="https://choir.news/recover" testId="signin-recover" font-family=th.fontLabel font-size="-exact-footnote" color=th.accent text-align="center"
           text "New here?" testId="signin-or" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted text-align="center"
-          column width="100%"
-            FieldWell(seed="signup-email", tone="card")
-              input type="text" inputmode="email" autocapitalize="none" autocorrect="off" value=authEmail input=editAuthEmail submit=emailSubmit placeholder="Your email address" aria-label="Your email address" testId="signup-email" width="100%" box-sizing="border-box" enterkeyhint="go" min-height=44
-                font-family=th.fontText font-size=17 color=th.fg padding="10px 16px" border-width=0 background-color="transparent"
-                ::placeholder
-                  color=th.muted
+          if not inBrowser
+            SignInEmailField()
           // A user name in the field (no "@"): a second field and Sign in. An address keeps the flow below exactly.
           if nameLogin
             column width="100%" gap=8

@@ -10,7 +10,7 @@
 // Plain errors, each one a `kind` the screen words (`ceremonyMessage`): the person cancelled, there is no passkey for this site on this phone,
 // the passkey exists already, sign-up is closed (the server's waitlist answer), the phone is offline. Nothing here logs a challenge or a credential.
 
-export type CeremonyKind = 'cancelled' | 'exists' | 'closed' | 'offline' | 'unsupported' | 'busy' | 'refused' | 'email' | 'code' | 'unproved' | 'failed';
+export type CeremonyKind = 'nobody' | 'cancelled' | 'exists' | 'closed' | 'offline' | 'unsupported' | 'busy' | 'refused' | 'email' | 'code' | 'unproved' | 'failed';
 
 export class CeremonyError extends Error {
   kind: CeremonyKind;
@@ -23,7 +23,8 @@ export type Passkeys = {
   get(options: { publicKey: unknown }): Promise<unknown>;
 };
 
-export type CeremonyEnv = { origin: string; passkeys: Passkeys; fetch?: typeof fetch };
+/** `cookies`: the browser's sign-in (app-signin.ts `web`): every call carries the server's HttpOnly cookies and follows no redirect. A phone never says it. */
+export type CeremonyEnv = { origin: string; passkeys: Passkeys; fetch?: typeof fetch; cookies?: boolean };
 
 /** A deadline, not a limit. */
 export const CEREMONY_TIMEOUT_MS = 15000;
@@ -43,7 +44,7 @@ export async function postPublic(env: CeremonyEnv, path: string, body: unknown):
   try {
     response = await doFetch(env.origin + path, {
       method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(body), exactTimeout: CEREMONY_TIMEOUT_MS,
+      body: JSON.stringify(body), exactTimeout: CEREMONY_TIMEOUT_MS, ...(env.cookies ? { credentials: 'include', redirect: 'manual' } : {}),
     } as RequestInit);
   } catch { throw new CeremonyError('offline'); }
   let parsed: unknown = null;
@@ -60,6 +61,7 @@ export function refusal(reply: Reply): CeremonyError {
   if (reply.status === 403 && code === 'address_unproved') return new CeremonyError('unproved', text);
   if (reply.status === 400 && (code === 'proof_required' || /invalid or expired code/i.test(text))) return new CeremonyError('code', text);
   if (reply.status === 409) return new CeremonyError('exists', text);
+  if (reply.status === 404 && /user not found|no registered passkeys/i.test(text)) return new CeremonyError('nobody', text);      // the web's sign-in by address
   if (reply.status === 429) return new CeremonyError('busy', text);
   if (reply.status === 400 && /valid email|email is required/i.test(text)) return new CeremonyError('email', text);
   if (reply.status === 503) return new CeremonyError('busy', text);
@@ -108,8 +110,19 @@ export async function getCeremony(env: CeremonyEnv, beginPath: string = LOGIN_BE
 }
 
 /** The words for a failure, plain and short. `mode`: what the person was doing. A cancel on sign-in also covers "no passkey for choir.news on this phone": the platform answers the two alike. */
-export function ceremonyMessage(e: unknown, mode: 'create' | 'signin'): string {
+export function ceremonyMessage(e: unknown, mode: 'create' | 'signin', web = false): string {
   const kind: CeremonyKind = e instanceof CeremonyError ? e.kind : 'failed';
+  if (web) {
+    // A browser is not "this phone", and its recovery page is a link on the same screen.
+    switch (kind) {
+      case 'cancelled': return mode === 'create' ? 'No passkey was made.' : 'No passkey was used. If you have none for Choir here, create an account or recover one below.';
+      case 'exists': return mode === 'create' ? 'You already have this passkey, or the email already has an account (we mailed it a recovery link). Sign in instead.' : 'No passkey here works for this account. Recover the account by email.';
+      case 'unsupported': return 'This browser cannot use passkeys.';
+      case 'refused': return 'This page could not be verified for choir.news. Try again later.';
+      case 'unproved': return "This account's email address has not been verified. Recover the account by email, then sign in.";
+      case 'nobody': return 'No passkey is on file for that address. Create an account first, or recover the account by email.';
+    }
+  }
   switch (kind) {
     case 'cancelled': return mode === 'create' ? 'No passkey was made.' : 'No passkey was used. If this phone has none for Choir, create an account first.';
     case 'exists': return mode === 'create' ? 'This phone already has this passkey, or the email already has an account (we mailed it a recovery link). Sign in instead.' : 'This phone has no passkey that works here. Create an account first.';

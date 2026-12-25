@@ -10,6 +10,8 @@
 
 import { ORIGIN } from './app.ts';
 import { configuredOrigin, webCookieEligible } from './origin.ts';
+import type { WebSession } from './app-signin.ts';
+export type { WebSession };
 import { COMPUTER_ID_NAME, KEY_ID_NAME, KEY_NAME } from './app-signin.ts';
 import type { Storage } from './app.contract.d.ts';
 import { WORDS } from './words.ts';
@@ -259,11 +261,6 @@ async function noSessionReason(): Promise<SignedOutReason> {
 /** The discovery key and the refused mark of the cookie session: never a SHA-256, so it can never equal a key's digest. */
 const WEB_SESSION = 'web-cookie';
 const WEB_TIMEOUT_MS = 8000;
-export type WebSession =
-  | { authenticated: true; userId: string; email: string }
-  | { authenticated: false; reason: 'none' }
-  | { authenticated: false; transient: true };
-
 /** The last account the cookie answered for (a digest, memory only), and how often it has become another one. */
 let webAccount = '';
 let webChanges = 0;
@@ -277,29 +274,83 @@ export async function webCookieMode(): Promise<boolean> {
   try { return (await keptSession()) === null; } catch { return false; }
 }
 
-/** GET /auth/session. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
-export async function probeWebSession(): Promise<WebSession> {
-  const none: WebSession = { authenticated: false, reason: 'none' };
-  const transient: WebSession = { authenticated: false, transient: true };
+// A WEB FINISH THAT MAY SET COOKIES (app-signin.ts, the head of the file). One at most; a newer one takes its place. While its attempt is wanted an account read answers "not known", so nothing
+// is reconciled or shown on a session that may yet be ended; once it is not wanted, a session of its address is ended by whoever reads first: its own continuation, or the next account read when
+// Exact has let that answer go. It is forgotten after `WATCH_MS`: the finish has a 15 s deadline, and after that a sign-in of the same address elsewhere in this browser is not ours to end.
+const WATCH_MS = 30000;
+type Watch = { email: string; since: number; wanted: () => boolean; out: boolean };
+let watch: Watch | null = null;
+const watched = (): Watch | null => { if (watch && Date.now() - watch.since > WATCH_MS) watch = null; return watch; };
+export function openWebSignIn(email: string, wanted: () => boolean): { answered(): void; close(): void } {
+  const mine: Watch = { email: email.toLowerCase(), since: Date.now(), wanted, out: true };
+  watch = mine;
+  return { answered: () => { mine.out = false; }, close: () => { if (watch === mine) watch = null; } };
+}
+export const webSignInOutstanding = (): boolean => watched()?.out === true;
+
+const NO_SESSION: WebSession = { authenticated: false, reason: 'none' };
+const TRANSIENT: WebSession = { authenticated: false, transient: true };
+
+/** GET /auth/session and nothing else. Only an explicit answer signs out: anything else (a deploy's 5xx, 429, no network, a body that is no answer) is `transient`. */
+async function readWebSession(): Promise<WebSession> {
   const origin = apiOrigin();
-  if (!webCookieEligible(origin)) return none;
+  if (!webCookieEligible(origin)) return NO_SESSION;
   let status = 0;
   let body: { authenticated?: unknown; user?: { id?: unknown; email?: unknown } | null } | null = null;
   try {
     const r = await fetch(`${origin}/auth/session`, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'include', redirect: 'manual', exactTimeout: WEB_TIMEOUT_MS } as RequestInit);
     status = r.status;
     if (status === 200) body = JSON.parse(await r.text());
-  } catch { return transient; }
-  if (status === 401 || status === 403 || (status === 200 && body?.authenticated === false)) {
-    if (discovered?.digest === WEB_SESSION) discovered = null;
-    return none;
-  }
+  } catch { return TRANSIENT; }
+  if (status === 401 || status === 403 || (status === 200 && body?.authenticated === false)) return NO_SESSION;
   const userId = body?.authenticated === true && typeof body.user?.id === 'string' ? body.user.id : '';
-  if (userId === '') return transient;
-  const account = await webDigest(userId);
+  if (userId === '') return TRANSIENT;
+  return { authenticated: true, userId, email: typeof body?.user?.email === 'string' ? body.user.email : '' };
+}
+
+/** End the session an unwanted attempt set, if this browser holds one of its address. */
+async function endUnwanted(w: Watch): Promise<WebSession> {
+  const s = await readWebSession();
+  if (!s.authenticated || s.email.toLowerCase() !== w.email) return s;
+  if (watch !== w) return s;                                   // a newer finish was sent meanwhile: its session is not ours
+  if (!(await logoutWebSession())) return TRANSIENT;          // still on record: the next read tries again
+  if (watch === w) watch = null;
+  if (discovered?.digest === WEB_SESSION) discovered = null;
+  nextGeneration(); resetSession();                            // a reply asked under that session is dropped
+  console.log('api: the session of a sign-in that was given up is ended');
+  return NO_SESSION;
+}
+
+/** The session as the sign-in asks for it: its own wanted finish does not hide it. */
+export async function signInSessionRead(): Promise<WebSession> {
+  const w = watched();
+  return w && !w.wanted() ? endUnwanted(w) : readWebSession();
+}
+
+/** The session as the rest of the app reads it. Concurrent probes share one in-flight GET /auth/session (no stale caching; signInSessionRead always asks fresh). */
+let sessionFlight: Promise<WebSession> | null = null;
+export async function probeWebSession(): Promise<WebSession> {
+  if (!webCookieEligible(apiOrigin())) return NO_SESSION;
+  const w = watched();
+  if (w && w.wanted()) return TRANSIENT;
+  let s: WebSession;
+  if (w) {
+    s = await endUnwanted(w);
+  } else {
+    if (!sessionFlight) {
+      const p = readWebSession().finally(() => { if (sessionFlight === p) sessionFlight = null; });
+      sessionFlight = p;
+    }
+    s = await sessionFlight;
+  }
+  if (!s.authenticated) {
+    if (!('transient' in s) && discovered?.digest === WEB_SESSION) discovered = null;
+    return s;
+  }
+  const account = await webDigest(s.userId);
   if (webAccount !== '' && webAccount !== account) { webChanges += 1; nextGeneration(); resetSession(); }
   webAccount = account;
-  return { authenticated: true, userId, email: typeof body?.user?.email === 'string' ? body.user.email : '' };
+  return s;
 }
 
 /** POST /auth/logout: the server ends this browser's session and clears the cookies. False when it did not answer that it did. */
@@ -613,9 +664,9 @@ async function storedKeyState(): Promise<{ state: KeyState; digest: string; erro
 }
 
 /** For tests: forget what was discovered. */
-export function resetSession(): void { discovered = null; discovering = null; }
+export function resetSession(): void { discovered = null; discovering = null; sessionFlight = null; }
 /** For tests: the generation and the rest as a fresh process has them. */
-export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; }
+export function resetSeam(): void { resetSession(); bootSent = null; uncertainAbort = false; generation = 0; reader = undefined; secrets = undefined; blockedDigest = null; lastNative = ''; lastFlags = ''; nativeAnswered = false; rejected = ''; rejectedSeq = 0; webAccount = ''; webChanges = 0; watch = null; }
 
 /** The computer id today's sign-in kept in the Keychain, or null when there is none (the Account screen names it when the key answers none). REJECTS with a SignedOutError `unknown` when the read was refused or malformed: its one caller (settings.ts settingsAccount) catches that and shows no id. */
 export async function keptComputerId(): Promise<string | null> { return keptItem('computer-id'); }

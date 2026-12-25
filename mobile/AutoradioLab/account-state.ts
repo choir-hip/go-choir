@@ -1,7 +1,8 @@
 // What the app says about the account, from the facts: the stored key as three answers (api.ts keyState), whether the server refused it (a 401), and whether there is anywhere to read a key from (the secret store of an answer). One list of words (words.ts). "Unreadable" is NOT signed out: a key that cannot be read yet (locked before the first unlock) says "Unlock your phone to continue", offers no
 // sign-in and wipes nothing (account.ts reconcile never wipes on unreadable); the contract re-asks it when the app comes back to the front and every few seconds while locked, so it cannot stick.
 // A bridge error, or no answer from a native package yet, is "unknown": nothing is shown. A host with no secret store at all cannot sign in: "noSignIn", no button.
-import { keyState, hasCredentialSource, rejectedDigest, webCookieMode, ORIGIN } from './api.ts';
+import { keyState, hasCredentialSource, rejectedDigest, webCookieMode, apiOrigin, ORIGIN } from './api.ts';
+import { webCookieEligible } from './origin.ts';
 import { WORDS } from './words.ts';
 import { APP_ID } from './app-id.ts';
 import { passkeySupport } from './app-signin.ts';
@@ -26,14 +27,17 @@ export async function accountState(_tick: string, top = '', host = '', platform 
   if (!web && !hasCredentialSource()) return host === 'none' ? view('noSignIn', WORDS.noSignIn, '') : view('unknown', '', '');
   const k = await keyState();
   if (k.error || (k.state === 'unreadable' && k.noStore)) return view('unknown', '', '');      // a refusal for want of a store is not a locked phone
-  if (web) return k.state === 'present' ? view('signedIn', '', '') : view('noSignIn', '', '');      // signed out here has no line and no action: signing in is on the web site
+  const signedOut = (): AccountView => view('signedOut', top === 'radio:' ? WORDS.radioSignedOut : WORDS.signedOut, 'signIn');
+  if (web) return k.state === 'present' ? view('signedIn', '', '') : signedOut();      // the browser's cookie session: the passkey screen, over the web client's routes (app-signin.ts)
   // A build that cannot make a passkey says so, plainly, instead of offering a sign-in that fails: `platform` is exactPage().platform, `appId` this build's id (app-id.ts).
   const support = passkeySupport(appId, platform);
   const noPasskey = (): AccountView => view('noPasskey', support === 'android' ? WORDS.noPasskeyAndroid : WORDS.noPasskeyApp, '');
-  // Exact Web has no native module and offers no sign-in: no line and no action (a key already held still reads as signed in).
-  if (platform === 'web' && (k.state === 'absent' || k.state === 'unreadable')) return view('noSignIn', '', '');
-  if (k.state === 'absent') return support ? noPasskey() : view('signedOut', top === 'radio:' ? WORDS.radioSignedOut : WORDS.signedOut, 'signIn');
+  // A page on another origin than the API's (a preview, localhost) is sent no cookie: no sign-in, no line and no action (a key already held still reads as signed in).
+  const browser = platform === 'web';
+  if (browser && (k.state === 'absent' || k.state === 'unreadable')) return view('noSignIn', '', '');
+  if (k.state === 'absent') return support ? noPasskey() : signedOut();
   if (k.state === 'unreadable') return view('locked', WORDS.locked, '');
-  if (rejectedDigest() !== '' && rejectedDigest() === k.digest) return support ? noPasskey() : view('rejected', WORDS.rejected, 'signIn');
+  // (A key kept in a browser is from before this: signing in there ends in cookies and forgets it, where the page's origin allows.)
+  if (rejectedDigest() !== '' && rejectedDigest() === k.digest) return support ? noPasskey() : view('rejected', browser ? WORDS.webRejected : WORDS.rejected, browser && !webCookieEligible(apiOrigin()) ? '' : 'signIn');
   return view('signedIn', '', '');
 }
