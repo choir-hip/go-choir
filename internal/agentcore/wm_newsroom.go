@@ -197,7 +197,7 @@ func wmOpenedStoryBeatAndLabel(ctx context.Context, rt *Runtime, rec *types.RunR
 			computerID = rt.TextureComputerID()
 		}
 		if computerID != "" {
-			if snap, err := rt.store.WorldMachine(scope.OwnerID, computerID).Snapshot(wmKernelContext(ctx)); err == nil && snap != nil {
+			if snap, err := rt.store.WorldMachine(scope.OwnerID, computerID).SharedSnapshot(wmKernelContext(ctx)); err == nil && snap != nil {
 				entities, tags := wmStoryOpenResolveInputs(snap, meta, committed, in)
 				if beatID, slug := worldmachine.ResolveBeatForSnapshot(snap, entities, tags); beatID != "" && beatID != worldmachine.NewsroomOffbeatsEntityID && slug != "" {
 					beatSlug = slug
@@ -396,7 +396,7 @@ func (rt *Runtime) ensureNewsroomGroundForecasts(ctx context.Context, ownerID, c
 	at = at.UTC()
 	wmCtx := wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(ownerID, computerID)
-	snap, err := wm.Snapshot(wmCtx)
+	snap, err := wm.SharedSnapshot(wmCtx)
 	if err != nil {
 		log.Printf("worldmachine: newsroom ground prior snapshot owner=%s computer=%s: %v", ownerID, computerID, err)
 		return
@@ -839,7 +839,7 @@ func (rt *Runtime) WorldMachineNewsroomTree(ctx context.Context, ownerID, comput
 		return worldmachine.NewsroomTreeView{}, fmt.Errorf("%w: owner_id and computer_id are required", worldmachine.ErrInvalidInput)
 	}
 	wmCtx := wmKernelContext(ctx)
-	snap, err := rt.store.WorldMachine(ownerID, computerID).Snapshot(wmCtx)
+	snap, err := rt.store.WorldMachine(ownerID, computerID).SharedSnapshot(wmCtx)
 	if err != nil {
 		return worldmachine.NewsroomTreeView{}, err
 	}

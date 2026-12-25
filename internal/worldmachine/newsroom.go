@@ -692,7 +692,7 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 			return Entity{}, err
 		}
 		candidateID := NewsroomBeatPrefix + norm
-		snap, err := wm.Snapshot(ctx)
+		snap, err := wm.SharedSnapshot(ctx)
 		if err != nil {
 			return Entity{}, err
 		}
@@ -731,7 +731,7 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 		return ent, nil
 	}
 	if errors.Is(err, ErrAlreadyExists) || errors.Is(err, ErrConflict) {
-		snap, snapErr := wm.Snapshot(ctx)
+		snap, snapErr := wm.SharedSnapshot(ctx)
 		if snapErr != nil {
 			return Entity{}, snapErr
 		}
@@ -807,7 +807,7 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 		return Event{}, err
 	}
 
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
@@ -878,7 +878,7 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 			if existing, ok := snap.Events[fcID]; ok {
 				return existing, nil
 			}
-			freshSnap, snapErr := wm.Snapshot(ctx)
+			freshSnap, snapErr := wm.SharedSnapshot(ctx)
 			if snapErr == nil {
 				if existing, ok := freshSnap.Events[fcID]; ok {
 					return existing, nil
@@ -999,7 +999,9 @@ type newsroomIndex struct {
 	beatClusterKeys      map[string]bool                // cluster keys already promoted to a beat
 	citesByFrom          map[string][]string            // author-verified corroborating cites for Law L9
 	l9                   *lawL9Index                    // shared prebuilt Law L9 traversal index
-	outletsCache         map[string]OutletCorroboration // memoized Law L9 underlying-outlet audit per event
+	outletsCache         map[string]cachedOutletAudit   // memoized Law L9 underlying-outlet audit per event
+	publisherCache       map[string]string              // memoized sanitizeExternalPublisher per raw publisher
+	publisherOutlets     map[string][]string            // memoized single-outlet slice per sanitized publisher
 	settlementsByAuthor  map[string][]string            // authorEntityID -> settled forecast event IDs
 	lessonCheckCache     map[string]ForecastCheck       // memoized ForecastCheck per lesson ID
 	subtreeTopics        map[string]beatTopicSet        // beatID -> union of own + descendant entities/tags
@@ -1010,6 +1012,20 @@ type newsroomIndex struct {
 	beatSubtreePromotion map[string]bool                // beatID -> promotion event in subtree
 	beatFoldedStories    map[string]int                 // beatID -> stories under dormant beats in subtree
 	beatFoldedStoryIDs   map[string][]string            // nearest live ancestor (or front) -> stories folded into it
+	// Reusable scratch for underlyingOutlets' iterative Law L9 walk. A
+	// newsroomIndex is per-call state, never shared across goroutines.
+	l9WalkVisited map[string]bool
+	l9WalkOutlets map[string]struct{}
+	l9WalkQueue   []string
+	l9WalkSorted  []string
+}
+
+// cachedOutletAudit is the lean cached result of underlyingOutlets for one
+// event: only the sanitized outlets and owner-private flag detection reads,
+// without the VisitedEvents audit slice lawL9Index.underlyingOutlets builds.
+type cachedOutletAudit struct {
+	outlets             []string
+	ownerPrivateTouched bool
 }
 
 func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
@@ -1032,7 +1048,7 @@ func buildNewsroomIndex(snap *Snapshot) *newsroomIndex {
 		beatClusterKeys:      make(map[string]bool),
 		citesByFrom:          l9.citesByFrom,
 		l9:                   l9,
-		outletsCache:         make(map[string]OutletCorroboration),
+		outletsCache:         make(map[string]cachedOutletAudit),
 		settlementsByAuthor:  make(map[string][]string),
 		lessonCheckCache:     make(map[string]ForecastCheck),
 	}
@@ -1280,16 +1296,183 @@ func (idx *newsroomIndex) ownAndInheritedLessons(deskID string) ([]NewsroomLesso
 	return own, inheritedCount
 }
 
+// sanitizedPublisher memoizes sanitizeExternalPublisher per raw publisher
+// string for one index call: a scope has few publishers repeated across many
+// sources, and sanitizeExternalPublisher parses URLs and public suffixes.
+func (idx *newsroomIndex) sanitizedPublisher(raw string) string {
+	if idx == nil {
+		return sanitizeExternalPublisher(raw)
+	}
+	if idx.publisherCache == nil {
+		idx.publisherCache = make(map[string]string)
+	}
+	if pub, ok := idx.publisherCache[raw]; ok {
+		return pub
+	}
+	pub := sanitizeExternalPublisher(raw)
+	idx.publisherCache[raw] = pub
+	return pub
+}
+
+// isOwnerPrivateSourceForIndex matches IsOwnerPrivateSource without
+// strings.Split allocating a []string per source: a source is private when
+// Metadata["owner_private"] is "true" (case-insensitive after trim) or any
+// comma-separated provenance_labels entry carries the owner_private: prefix.
+func isOwnerPrivateSourceForIndex(src Source) bool {
+	if strings.EqualFold(strings.TrimSpace(src.Metadata["owner_private"]), "true") {
+		return true
+	}
+	labels := src.Metadata["provenance_labels"]
+	for labels != "" {
+		part := labels
+		if i := strings.IndexByte(labels, ','); i >= 0 {
+			part = labels[:i]
+			labels = labels[i+1:]
+		} else {
+			labels = ""
+		}
+		if IsOwnerPrivateLabel(part) {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *newsroomIndex) singletonOutlets(pub string) []string {
+	if idx == nil {
+		return []string{pub}
+	}
+	if idx.publisherOutlets == nil {
+		idx.publisherOutlets = make(map[string][]string)
+	}
+	if v, ok := idx.publisherOutlets[pub]; ok {
+		return v
+	}
+	v := []string{pub}
+	idx.publisherOutlets[pub] = v
+	return v
+}
+
 func (idx *newsroomIndex) underlyingOutlets(eventID string) OutletCorroboration {
 	if idx == nil {
 		return OutletCorroboration{EventID: eventID}
 	}
 	if cached, ok := idx.outletsCache[eventID]; ok {
-		return cached
+		return OutletCorroboration{
+			EventID:             eventID,
+			Outlets:             cached.outlets,
+			OwnerPrivateTouched: cached.ownerPrivateTouched,
+		}
 	}
-	res := idx.l9.underlyingOutlets(idx.snap, eventID)
-	if idx.outletsCache != nil {
-		idx.outletsCache[eventID] = res
+	if idx.snap == nil {
+		return OutletCorroboration{EventID: eventID}
+	}
+	res := OutletCorroboration{EventID: eventID}
+	if eventID == "" {
+		return res
+	}
+	rootEv, ok := idx.snap.Events[eventID]
+	if !ok {
+		return res
+	}
+	if IsOwnerPrivateEvent(rootEv) {
+		res.OwnerPrivateTouched = true
+		return res
+	}
+	// Fast path for the common leaf event: no corroborating citations and one
+	// direct backing source (or none). Its outlets are shared by publisher
+	// and not cached per event.
+	if len(idx.citesByFrom[eventID]) == 0 {
+		rawSrcs := idx.backingsByEvent[eventID]
+		if len(rawSrcs) == 0 {
+			return res
+		}
+		if len(rawSrcs) == 1 {
+			srcID := rawSrcs[0]
+			src, ok := idx.snap.Sources[srcID]
+			if !ok {
+				return res
+			}
+			if isOwnerPrivateSourceForIndex(src) {
+				res.OwnerPrivateTouched = true
+				return res
+			}
+			if strings.TrimSpace(src.SourceDeskID) != "" {
+				return res
+			}
+			if pub := idx.sanitizedPublisher(src.OriginPublisher); pub != "" {
+				res.Outlets = idx.singletonOutlets(pub)
+			}
+			return res
+		}
+	}
+	cacheResult := len(idx.citesByFrom[eventID]) > 0 || len(idx.backingsByEvent[eventID]) > 1
+	if idx.l9WalkVisited == nil {
+		idx.l9WalkVisited = make(map[string]bool)
+	} else {
+		clear(idx.l9WalkVisited)
+	}
+	if idx.l9WalkOutlets == nil {
+		idx.l9WalkOutlets = make(map[string]struct{})
+	} else {
+		clear(idx.l9WalkOutlets)
+	}
+	visited := idx.l9WalkVisited
+	outlets := idx.l9WalkOutlets
+	queue := idx.l9WalkQueue[:0]
+	queue = append(queue, eventID)
+	for head := 0; head < len(queue); head++ {
+		cur := queue[head]
+		if visited[cur] {
+			continue
+		}
+		visited[cur] = true
+		for _, srcID := range idx.backingsByEvent[cur] {
+			src, ok := idx.snap.Sources[srcID]
+			if !ok {
+				continue
+			}
+			if isOwnerPrivateSourceForIndex(src) {
+				res.OwnerPrivateTouched = true
+				continue
+			}
+			if strings.TrimSpace(src.SourceDeskID) != "" {
+				continue
+			}
+			if pub := idx.sanitizedPublisher(src.OriginPublisher); pub != "" {
+				outlets[pub] = struct{}{}
+			}
+		}
+		for _, nxt := range idx.citesByFrom[cur] {
+			if visited[nxt] {
+				continue
+			}
+			nxtEv, exists := idx.snap.Events[nxt]
+			if !exists {
+				continue
+			}
+			if IsOwnerPrivateEvent(nxtEv) {
+				res.OwnerPrivateTouched = true
+				continue
+			}
+			queue = append(queue, nxt)
+		}
+	}
+	idx.l9WalkQueue = queue[:0]
+	sorted := idx.l9WalkSorted[:0]
+	for pub := range outlets {
+		sorted = append(sorted, pub)
+	}
+	sort.Strings(sorted)
+	if len(sorted) > 0 {
+		res.Outlets = append([]string(nil), sorted...)
+	}
+	idx.l9WalkSorted = sorted[:0]
+	if cacheResult && idx.outletsCache != nil {
+		idx.outletsCache[eventID] = cachedOutletAudit{
+			outlets:             res.Outlets,
+			ownerPrivateTouched: res.OwnerPrivateTouched,
+		}
 	}
 	return res
 }
@@ -1430,7 +1613,7 @@ func (s *Store) HasActiveParentGroundForecast(ctx context.Context) (bool, error)
 	if s.cache.view(s.scope, func(snap *Snapshot) { active = hasActiveParentGroundForecast(snap) }) {
 		return active, nil
 	}
-	snap, err := s.Snapshot(ctx)
+	snap, err := s.SharedSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -1827,7 +2010,7 @@ func CastSurpriseDown(ctx context.Context, wm *Store, decision NewsroomCastDecis
 	if err != nil {
 		return Event{}, err
 	}
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
@@ -1872,7 +2055,7 @@ func CastSurprisesForSources(ctx context.Context, wm *Store, snap *Snapshot, sou
 	}
 	if snap == nil {
 		var err error
-		snap, err = wm.Snapshot(ctx)
+		snap, err = wm.SharedSnapshot(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -1965,11 +2148,66 @@ func DetectEmergentBeats(snap *Snapshot, minClusterEvents, minDistinctOutlets in
 	if snap == nil {
 		return nil
 	}
-	idx := buildNewsroomIndex(snap)
+	idx := buildEmergentBeatsIndex(snap)
 	return detectEmergentBeatsIndexed(idx, minClusterEvents, minDistinctOutlets)
 }
 
+// buildEmergentBeatsIndex builds only the fields detectEmergentBeatsIndexed
+// reads (owned beat topics, beat cluster keys, Law L9 backing/citation maps),
+// skipping score, lesson, story, settlement and lifecycle indexing that the
+// detector never uses.
+func buildEmergentBeatsIndex(snap *Snapshot) *newsroomIndex {
+	l9 := newLawL9Index(snap)
+	idx := &newsroomIndex{
+		snap:            snap,
+		backingsByEvent: l9.backingsByEvent,
+		citesByFrom:     l9.citesByFrom,
+		l9:              l9,
+		ownedByAnyBeat:  make(map[string]bool),
+		beatClusterKeys: make(map[string]bool),
+		outletsCache:    make(map[string]cachedOutletAudit),
+	}
+	if snap == nil {
+		return idx
+	}
+	for id, ent := range snap.Entities {
+		if !IsNewsroomBeat(id) {
+			continue
+		}
+		if raw := ent.Metadata[NewsroomTopicsKey]; raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				if e := strings.TrimSpace(part); e != "" && !IsOwnerPrivateLabel(e) {
+					idx.ownedByAnyBeat[e] = true
+				}
+			}
+		}
+		if slug := NewsroomBeatSlug(id); slug != "" {
+			idx.beatClusterKeys[slug] = true
+		}
+		if ck := strings.TrimSpace(ent.Metadata[NewsroomClusterKeyMeta]); ck != "" {
+			idx.beatClusterKeys[strings.ToLower(ck)] = true
+		}
+	}
+	for _, ev := range snap.Events {
+		if IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		author := ev.Envelope.AuthorEntityID
+		if IsNewsroomBeat(author) && ev.Envelope.Stroke == StrokeForecast {
+			for _, e := range ev.Envelope.JoinedEntities {
+				if isNewsroomTopicEntity(e) {
+					idx.ownedByAnyBeat[e] = true
+				}
+			}
+		}
+	}
+	return idx
+}
+
 func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinctOutlets int) []EmergentBeatProposal {
+	if idx == nil || idx.snap == nil {
+		return nil
+	}
 	snap := idx.snap
 	if minClusterEvents <= 0 {
 		minClusterEvents = DefaultEmergentMinEvents
@@ -1978,65 +2216,131 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		minDistinctOutlets = CorroborationMinOutlets
 	}
 
+	// Items are stored compactly: the event ID is an index into eventIDs, the
+	// parent beat is an index into parentBeatArena (0 = none), and each
+	// item's slice lengths in the flat arenas are the gaps to the next item's
+	// start offsets. Arena entry counts stay far below 2^32 on any scope that
+	// fits in memory, so uint32 offsets keep the descriptor at 24 bytes.
 	type offbeatItem struct {
-		eventID             string
-		fromSurpriseCast    bool
-		parentBeatID        string // optional parent beat when cast from a beat into offbeats
-		entities            []string
-		sourceIDs           []string
-		outlets             []string
-		ownerPrivateTouched bool
-	}
-	var items []offbeatItem
-	seenItemEvents := make(map[string]bool)
-	mergeOutlets := func(dst map[string]struct{}, oc OutletCorroboration) bool {
-		for _, pub := range oc.Outlets {
-			dst[pub] = struct{}{}
-		}
-		return oc.OwnerPrivateTouched
+		entOff, srcOff, outOff uint32
+		eventIdx               int32
+		parentBeatIdx          int32
+		fromSurpriseCast       bool
+		ownerPrivateTouched    bool
 	}
 
-	addItem := func(evID string, fromCast bool, parentBeat string, ents, srcIDs, outlets []string, outletsNormalized, ownerPrivateTouched bool) {
-		if evID == "" || seenItemEvents[evID] {
-			return
+	// Deterministic event scan order. Count the upper bound of offbeat events
+	// while collecting IDs so the items slice is sized once instead of grown
+	// through repeated large copies.
+	eventIDs := make([]string, 0, len(snap.Events))
+	potentialItems := 0
+	for id, ev := range snap.Events {
+		eventIDs = append(eventIDs, id)
+		if ev.Envelope.BackingKind == BackingSources ||
+			(ev.Payload != nil && (ev.Payload.Collision != nil ||
+				(ev.Payload.Claim != nil && ev.Payload.Claim.TargetKind == NewsroomSurpriseCastTargetKind))) {
+			potentialItems++
 		}
-		if len(ents) == 0 || (len(outlets) == 0 && !ownerPrivateTouched) {
-			return
-		}
-		// Keep only unowned topic entities.
-		var unowned []string
-		for _, e := range normalizeIDs(ents) {
-			if isNewsroomTopicEntity(e) && !idx.ownedByAnyBeat[e] {
-				unowned = append(unowned, e)
+	}
+	sort.Strings(eventIDs)
+
+	items := make([]offbeatItem, 0, potentialItems)
+	parentBeatArena := make([]string, 0, 8)
+	var entArena, srcArena []string
+	entArena = make([]string, 0, potentialItems*3)
+	srcArena = make([]string, 0, potentialItems)
+	var outArena []int32
+	outArena = make([]int32, 0, potentialItems)
+	outNameIDs := make(map[string]int32, 8)
+	var outNames []string
+
+	// Scratch reused across every event. clear keeps the map buckets.
+	scratchEnt := make([]string, 0, 16)
+	scratchSrc := make([]string, 0, 8)
+	scratchOut := make([]string, 0, 8)
+	validRawSrc := make([]string, 0, 8)
+	seenEnt := make(map[string]struct{})
+	seenSrc := make(map[string]struct{})
+	outletSet := make(map[string]struct{})
+
+	startItem := func() {
+		scratchEnt = scratchEnt[:0]
+		scratchSrc = scratchSrc[:0]
+		scratchOut = scratchOut[:0]
+		clear(seenEnt)
+		clear(seenSrc)
+	}
+	addUnowned := func(ents []string) {
+		for _, raw := range ents {
+			e := strings.TrimSpace(raw)
+			if e == "" {
+				continue
 			}
+			if !isNewsroomTopicEntity(e) || idx.ownedByAnyBeat[e] {
+				continue
+			}
+			if _, dup := seenEnt[e]; dup {
+				continue
+			}
+			seenEnt[e] = struct{}{}
+			scratchEnt = append(scratchEnt, e)
 		}
-		if len(unowned) == 0 {
+	}
+	addSourceID := func(raw string) {
+		sid := strings.TrimSpace(raw)
+		if sid == "" {
 			return
 		}
-		normOutlets := outlets
-		if !outletsNormalized {
-			normOutlets = normalizeIDs(outlets)
+		if _, dup := seenSrc[sid]; dup {
+			return
 		}
-		seenItemEvents[evID] = true
+		seenSrc[sid] = struct{}{}
+		scratchSrc = append(scratchSrc, sid)
+	}
+	collectOutletsFromSet := func() {
+		scratchOut = scratchOut[:0]
+		for o := range outletSet {
+			scratchOut = append(scratchOut, o)
+		}
+		sort.Strings(scratchOut)
+	}
+	commitItem := func(eventIdx int, fromCast bool, parentBeat string, ownerPrivateTouched bool) {
+		if eventIDs[eventIdx] == "" || len(scratchEnt) == 0 || (len(scratchOut) == 0 && !ownerPrivateTouched) {
+			return
+		}
+		sort.Strings(scratchEnt)
+		sort.Strings(scratchSrc)
+		entOff := uint32(len(entArena))
+		entArena = append(entArena, scratchEnt...)
+		srcOff := uint32(len(srcArena))
+		srcArena = append(srcArena, scratchSrc...)
+		outOff := uint32(len(outArena))
+		for _, o := range scratchOut {
+			id, ok := outNameIDs[o]
+			if !ok {
+				id = int32(len(outNames))
+				outNameIDs[o] = id
+				outNames = append(outNames, o)
+			}
+			outArena = append(outArena, id)
+		}
+		var parentBeatIdx int32
+		if parentBeat != "" {
+			parentBeatArena = append(parentBeatArena, parentBeat)
+			parentBeatIdx = int32(len(parentBeatArena))
+		}
 		items = append(items, offbeatItem{
-			eventID:             evID,
+			entOff:              entOff,
+			srcOff:              srcOff,
+			outOff:              outOff,
+			eventIdx:            int32(eventIdx),
+			parentBeatIdx:       parentBeatIdx,
 			fromSurpriseCast:    fromCast,
-			parentBeatID:        parentBeat,
-			entities:            unowned,
-			sourceIDs:           normalizeIDs(srcIDs),
-			outlets:             normOutlets,
 			ownerPrivateTouched: ownerPrivateTouched,
 		})
 	}
 
-	// Deterministic event scan order.
-	eventIDs := make([]string, 0, len(snap.Events))
-	for id := range snap.Events {
-		eventIDs = append(eventIDs, id)
-	}
-	sort.Strings(eventIDs)
-
-	for _, id := range eventIDs {
+	for eventIdx, id := range eventIDs {
 		ev := snap.Events[id]
 		if IsOwnerPrivateEvent(ev) || IsCaptureCompressionEvent(ev) {
 			continue
@@ -2058,39 +2362,46 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 				continue
 			}
 			src, ok := snap.Sources[srcID]
-			if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+			if !ok || isOwnerPrivateSourceForIndex(src) || strings.TrimSpace(src.SourceDeskID) != "" {
 				continue
 			}
-			outlets := map[string]struct{}{}
-			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
-				outlets[pub] = struct{}{}
+			clear(outletSet)
+			if pub := idx.sanitizedPublisher(src.OriginPublisher); pub != "" {
+				outletSet[pub] = struct{}{}
 			}
 			ownerPrivateTouched := false
 			if b, ok := snap.Backings[srcID]; ok {
-				if mergeOutlets(outlets, idx.underlyingOutlets(b.EventID)) {
+				oc := idx.underlyingOutlets(b.EventID)
+				for _, o := range oc.Outlets {
+					outletSet[o] = struct{}{}
+				}
+				if oc.OwnerPrivateTouched {
 					ownerPrivateTouched = true
 				}
 			}
 			// Traverse the candidate event's own citations/backings too, so
 			// detector and promoter agree 100% on transitive owner-private
 			// provenance under Law L9.
-			if mergeOutlets(outlets, idx.underlyingOutlets(id)) {
+			oc := idx.underlyingOutlets(id)
+			for _, o := range oc.Outlets {
+				outletSet[o] = struct{}{}
+			}
+			if oc.OwnerPrivateTouched {
 				ownerPrivateTouched = true
 			}
-			if len(outlets) == 0 && !ownerPrivateTouched {
+			if len(outletSet) == 0 && !ownerPrivateTouched {
 				continue
-			}
-			var outletList []string
-			for o := range outlets {
-				outletList = append(outletList, o)
 			}
 			parentBeat := ""
 			if IsNewsroomBeat(ev.Envelope.AuthorEntityID) {
 				parentBeat = ev.Envelope.AuthorEntityID
 			}
-			ents := append([]string{}, ev.Envelope.JoinedEntities...)
-			ents = append(ents, src.Mentions...)
-			addItem(id, true, parentBeat, ents, []string{srcID}, outletList, false, ownerPrivateTouched)
+			startItem()
+			collectOutletsFromSet()
+			addUnowned(ev.Envelope.JoinedEntities)
+			addUnowned(src.Mentions)
+			addSourceID(srcID)
+			commitItem(eventIdx, true, parentBeat, ownerPrivateTouched)
 			continue
 		}
 
@@ -2103,7 +2414,7 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 				continue
 			}
 			src, ok := snap.Sources[col.CaptureSourceID]
-			if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+			if !ok || isOwnerPrivateSourceForIndex(src) || strings.TrimSpace(src.SourceDeskID) != "" {
 				continue
 			}
 			targetOwner := target.Envelope.AuthorEntityID
@@ -2114,32 +2425,39 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			if !isOffbeatTarget {
 				continue
 			}
-			outlets := map[string]struct{}{}
-			if pub := sanitizeExternalPublisher(src.OriginPublisher); pub != "" {
-				outlets[pub] = struct{}{}
+			clear(outletSet)
+			if pub := idx.sanitizedPublisher(src.OriginPublisher); pub != "" {
+				outletSet[pub] = struct{}{}
 			}
 			ownerPrivateTouched := false
 			if b, ok := snap.Backings[src.ID]; ok {
-				if mergeOutlets(outlets, idx.underlyingOutlets(b.EventID)) {
+				oc := idx.underlyingOutlets(b.EventID)
+				for _, o := range oc.Outlets {
+					outletSet[o] = struct{}{}
+				}
+				if oc.OwnerPrivateTouched {
 					ownerPrivateTouched = true
 				}
 			}
 			// Traverse the collision event's own citations/backings too, so
-			// detector and promoter agree 100% on transitive owner-private
-			// provenance under Law L9.
-			if mergeOutlets(outlets, idx.underlyingOutlets(id)) {
+			// detector and promoter agree 100% on owner-private provenance
+			// under Law L9.
+			oc := idx.underlyingOutlets(id)
+			for _, o := range oc.Outlets {
+				outletSet[o] = struct{}{}
+			}
+			if oc.OwnerPrivateTouched {
 				ownerPrivateTouched = true
 			}
-			if len(outlets) == 0 && !ownerPrivateTouched {
+			if len(outletSet) == 0 && !ownerPrivateTouched {
 				continue
 			}
-			var outletList []string
-			for o := range outlets {
-				outletList = append(outletList, o)
-			}
-			ents := append([]string{}, src.Mentions...)
-			ents = append(ents, ev.Envelope.JoinedEntities...)
-			addItem(id, false, "", ents, []string{src.ID}, outletList, false, ownerPrivateTouched)
+			startItem()
+			collectOutletsFromSet()
+			addUnowned(src.Mentions)
+			addUnowned(ev.Envelope.JoinedEntities)
+			addSourceID(src.ID)
+			commitItem(eventIdx, false, "", ownerPrivateTouched)
 			continue
 		}
 
@@ -2156,138 +2474,212 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 				}
 			}
 			oc := idx.underlyingOutlets(id)
-			outlets := oc.Outlets
 			ownerPrivateTouched := oc.OwnerPrivateTouched
-			if len(outlets) == 0 && !ownerPrivateTouched {
+			if len(oc.Outlets) == 0 && !ownerPrivateTouched {
 				continue
 			}
-			ov := outcomeEventViewIndexed(snap, id, idx.backingsByEvent)
-			var cleanSrcIDs []string
-			var ents []string
-			ents = append(ents, ev.Envelope.JoinedEntities...)
-			for _, srcID := range ov.SourceIDs {
-				src, ok := snap.Sources[srcID]
-				if !ok || IsOwnerPrivateSource(src) || strings.TrimSpace(src.SourceDeskID) != "" {
+			validRawSrc = validRawSrc[:0]
+			startItem()
+			for _, rawSrcID := range idx.backingsByEvent[id] {
+				src, ok := snap.Sources[rawSrcID]
+				if !ok || isOwnerPrivateSourceForIndex(src) || strings.TrimSpace(src.SourceDeskID) != "" {
 					continue
 				}
-				cleanSrcIDs = append(cleanSrcIDs, srcID)
-				ents = append(ents, src.Mentions...)
+				validRawSrc = append(validRawSrc, rawSrcID)
+				addSourceID(rawSrcID)
 			}
-			if len(cleanSrcIDs) == 0 {
+			if len(validRawSrc) == 0 {
 				continue
 			}
 			// If ANY entity on this outcome event is already owned by an existing beat,
 			// it belongs to that beat rather than offbeats.
 			owned := false
-			for _, e := range ents {
+			for _, e := range ev.Envelope.JoinedEntities {
 				if idx.ownedByAnyBeat[e] {
 					owned = true
 					break
+				}
+			}
+			if !owned {
+				for _, rawSrcID := range validRawSrc {
+					src := snap.Sources[rawSrcID]
+					for _, e := range src.Mentions {
+						if idx.ownedByAnyBeat[e] {
+							owned = true
+							break
+						}
+					}
+					if owned {
+						break
+					}
 				}
 			}
 			if owned {
 				continue
 			}
 			// idx.underlyingOutlets already returns a deduplicated, sorted,
-			// sanitized slice cached in idx.outletsCache; share it without
-			// re-copying per item.
-			addItem(id, false, "", ents, cleanSrcIDs, outlets, true, ownerPrivateTouched)
+			// sanitized slice; copy it once into the item arena without
+			// re-normalizing.
+			if len(oc.Outlets) > 0 {
+				scratchOut = append(scratchOut, oc.Outlets...)
+			}
+			addUnowned(ev.Envelope.JoinedEntities)
+			for _, rawSrcID := range validRawSrc {
+				src := snap.Sources[rawSrcID]
+				addUnowned(src.Mentions)
+			}
+			commitItem(eventIdx, false, "", ownerPrivateTouched)
 		}
 	}
 
 	if len(items) == 0 {
 		return nil
 	}
-
-	// Pass 1: index offbeat item positions by unowned topic entity handle.
-	// Keeping only item indices here avoids retaining per-entity source,
-	// outlet and co-entity maps across every entity in memory at once
-	// (which reached 6.57 GiB on the live paper VM).
-	entityItems := make(map[string][]int)
-	for i, it := range items {
-		for _, ent := range it.entities {
-			entityItems[ent] = append(entityItems[ent], i)
+	// Pass 1: order entity occurrences by (entity, item). Parallel occurrence
+	// and item arrays avoid one growing posting slice or map bucket per anchor
+	// entity.
+	totalEnts := len(entArena)
+	occItem := make([]int32, totalEnts)
+	order := make([]int32, totalEnts)
+	for i := range items {
+		it := &items[i]
+		entEnd := totalEnts
+		if i+1 < len(items) {
+			entEnd = int(items[i+1].entOff)
+		}
+		for p := int(it.entOff); p < entEnd; p++ {
+			occItem[p] = int32(i)
+			order[p] = int32(p)
 		}
 	}
-	anchors := make([]string, 0, len(entityItems))
-	for anchor := range entityItems {
-		anchors = append(anchors, anchor)
-	}
-	sort.Strings(anchors)
+	sort.Slice(order, func(a, b int) bool {
+		ia, ib := order[a], order[b]
+		ea, eb := entArena[ia], entArena[ib]
+		if ea != eb {
+			return ea < eb
+		}
+		return occItem[ia] < occItem[ib]
+	})
 
-	// Pass 2: evaluate one anchor at a time using reusable scratch maps. A
-	// candidate holds only its item indices and counts; the ID, outlet and
-	// topic slices are built after deduplication, so clusters sharing one
-	// event set are materialized once.
+	// Size the reusable cluster source-index scratch from the largest
+	// qualifying anchor group's source count.
+	maxClusterSrcEntries := 0
+	for gStart := 0; gStart < len(order); {
+		anchor := entArena[order[gStart]]
+		gEnd := gStart + 1
+		for gEnd < len(order) && entArena[order[gEnd]] == anchor {
+			gEnd++
+		}
+		if gEnd-gStart >= minClusterEvents {
+			srcN := 0
+			for p := gStart; p < gEnd; p++ {
+				idxPos := int(occItem[order[p]])
+				srcEnd := len(srcArena)
+				if idxPos+1 < len(items) {
+					srcEnd = int(items[idxPos+1].srcOff)
+				}
+				srcN += srcEnd - int(items[idxPos].srcOff)
+			}
+			if srcN > maxClusterSrcEntries {
+				maxClusterSrcEntries = srcN
+			}
+		}
+		gStart = gEnd
+	}
+	clusterSrcIdx := make([]int32, 0, maxClusterSrcEntries)
+	outletMark := make([]uint32, len(outNames))
+	var outletGen uint32
+
+	// Pass 2: evaluate one anchor at a time using reusable scratch. A
+	// candidate holds only its occurrence range and counts; ID/outlet/topic
+	// slices are built after deduplication.
 	type rawCandidate struct {
 		anchor         string
 		seg            string
 		parentDeskID   string
 		normSlug       string
 		proposedID     string
-		itemIdxs       []int
+		postOff        int
+		postLen        int
 		eventSig       [sha256.Size]byte
 		effectiveCount int
 		outletCount    int
 	}
 	var candidates []rawCandidate
 	var sigBuf []byte
-	sourceSet := make(map[string]struct{})
-	outletSet := make(map[string]struct{})
 	parentBeats := make(map[string]int)
 
-	for _, anchor := range anchors {
-		itemIdxs := entityItems[anchor]
-		// Every item in items has a unique eventID and deduplicated entities,
-		// so len(itemIdxs) == distinct event count for this anchor.
-		if len(itemIdxs) < minClusterEvents {
+	for gStart := 0; gStart < len(order); {
+		anchor := entArena[order[gStart]]
+		gEnd := gStart + 1
+		for gEnd < len(order) && entArena[order[gEnd]] == anchor {
+			gEnd++
+		}
+		groupLen := gEnd - gStart
+		if groupLen < minClusterEvents {
+			gStart = gEnd
 			continue
 		}
 		seg := topicEntityToSlug(anchor)
 		if seg == "" {
+			gStart = gEnd
 			continue
 		}
 		if idx.beatClusterKeys[strings.ToLower(anchor)] {
+			gStart = gEnd
 			continue
 		}
 
-		clear(sourceSet)
-		clear(outletSet)
+		clusterSrcIdx = clusterSrcIdx[:0]
+		outletGen++
+		outletCount := 0
 		clear(parentBeats)
 		surpriseCastCount := 0
 		rejectedPrivate := false
-		for _, idxPos := range itemIdxs {
-			it := items[idxPos]
+		for p := gStart; p < gEnd; p++ {
+			idxPos := int(occItem[order[p]])
+			it := &items[idxPos]
 			if it.ownerPrivateTouched {
 				rejectedPrivate = true
 				break
 			}
-			for _, sid := range it.sourceIDs {
-				sourceSet[sid] = struct{}{}
+			srcEnd, outEnd := len(srcArena), len(outArena)
+			if idxPos+1 < len(items) {
+				next := &items[idxPos+1]
+				srcEnd, outEnd = int(next.srcOff), int(next.outOff)
 			}
-			for _, o := range it.outlets {
-				outletSet[o] = struct{}{}
+			for sp := int(it.srcOff); sp < srcEnd; sp++ {
+				clusterSrcIdx = append(clusterSrcIdx, int32(sp))
+			}
+			for _, oid := range outArena[int(it.outOff):outEnd] {
+				if outletMark[oid] != outletGen {
+					outletMark[oid] = outletGen
+					outletCount++
+				}
 			}
 			if it.fromSurpriseCast {
 				surpriseCastCount++
-				if it.parentBeatID != "" {
-					parentBeats[it.parentBeatID]++
+				if it.parentBeatIdx > 0 {
+					parentBeats[parentBeatArena[it.parentBeatIdx-1]]++
 				}
 			}
 		}
 		if rejectedPrivate {
+			gStart = gEnd
 			continue
 		}
 
+		srcCount := sortedUniqueSrcCount(clusterSrcIdx, srcArena)
 		// Prevent a single capture from inflating cluster counts via multiple
 		// derived records (outcome + collision + surprise cast): require both
 		// >= minClusterEvents distinct events/observations AND >= minClusterEvents
 		// distinct underlying sources when all evidence is source-backed.
-		effectiveCount := len(itemIdxs)
-		if len(sourceSet) > 0 && len(sourceSet) < effectiveCount {
-			effectiveCount = len(sourceSet)
+		effectiveCount := groupLen
+		if srcCount > 0 && srcCount < effectiveCount {
+			effectiveCount = srcCount
 		}
-		if effectiveCount < minClusterEvents || len(outletSet) < minDistinctOutlets {
+		if effectiveCount < minClusterEvents || outletCount < minDistinctOutlets {
+			gStart = gEnd
 			continue
 		}
 		// Determine parent desk: if ALL surprise casts in this cluster came from
@@ -2308,21 +2700,24 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 		}
 		normSlug, err := NormalizeBeatSlug(proposedSlug)
 		if err != nil {
+			gStart = gEnd
 			continue
 		}
 		if idx.beatClusterKeys[normSlug] || idx.beatClusterKeys[strings.ToLower(anchor)] {
+			gStart = gEnd
 			continue
 		}
 		proposedID := NewsroomBeatPrefix + normSlug
 		if _, exists := snap.Entities[proposedID]; exists {
+			gStart = gEnd
 			continue
 		}
 
-		// itemIdxs is ascending and each item is one event, so equal index
-		// lists mean equal event sets.
+		// order[gStart:gEnd] is ascending by item, so equal occurrence ranges
+		// mean equal event sets.
 		sigBuf = sigBuf[:0]
-		for _, idxPos := range itemIdxs {
-			sigBuf = binary.AppendUvarint(sigBuf, uint64(idxPos))
+		for p := gStart; p < gEnd; p++ {
+			sigBuf = binary.AppendUvarint(sigBuf, uint64(occItem[order[p]]))
 		}
 		candidates = append(candidates, rawCandidate{
 			anchor:         anchor,
@@ -2330,11 +2725,13 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			parentDeskID:   parentDeskID,
 			normSlug:       normSlug,
 			proposedID:     proposedID,
-			itemIdxs:       itemIdxs,
+			postOff:        gStart,
+			postLen:        groupLen,
 			eventSig:       sha256.Sum256(sigBuf),
 			effectiveCount: effectiveCount,
-			outletCount:    len(outletSet),
+			outletCount:    outletCount,
 		})
+		gStart = gEnd
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
@@ -2352,29 +2749,44 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 	seenSigs := make(map[[sha256.Size]byte]bool, len(candidates))
 	coEntityCnt := make(map[string]int)
 	var out []EmergentBeatProposal
+	if len(candidates) > 0 {
+		out = make([]EmergentBeatProposal, 0, len(candidates))
+	}
 	for _, c := range candidates {
 		if seenSigs[c.eventSig] {
 			continue
 		}
 		seenSigs[c.eventSig] = true
 
-		evIDs := make([]string, len(c.itemIdxs))
-		clear(sourceSet)
-		clear(outletSet)
+		group := order[c.postOff : c.postOff+c.postLen]
+		evIDs := make([]string, len(group))
 		clear(coEntityCnt)
-		for pos, idxPos := range c.itemIdxs {
-			it := items[idxPos]
-			evIDs[pos] = it.eventID
-			for _, sid := range it.sourceIDs {
-				sourceSet[sid] = struct{}{}
+		clusterSrcIdx = clusterSrcIdx[:0]
+		outletGen++
+		distinctOutlets := make([]string, 0, c.outletCount)
+		for pos, orderPos := range group {
+			idxPos := int(occItem[orderPos])
+			it := &items[idxPos]
+			evIDs[pos] = eventIDs[it.eventIdx]
+			entEnd, srcEnd, outEnd := len(entArena), len(srcArena), len(outArena)
+			if idxPos+1 < len(items) {
+				next := &items[idxPos+1]
+				entEnd, srcEnd, outEnd = int(next.entOff), int(next.srcOff), int(next.outOff)
 			}
-			for _, o := range it.outlets {
-				outletSet[o] = struct{}{}
+			for sp := int(it.srcOff); sp < srcEnd; sp++ {
+				clusterSrcIdx = append(clusterSrcIdx, int32(sp))
 			}
-			for _, co := range it.entities {
+			for _, oid := range outArena[int(it.outOff):outEnd] {
+				if outletMark[oid] != outletGen {
+					outletMark[oid] = outletGen
+					distinctOutlets = append(distinctOutlets, outNames[oid])
+				}
+			}
+			for _, co := range entArena[int(it.entOff):entEnd] {
 				coEntityCnt[co]++
 			}
 		}
+		sort.Strings(distinctOutlets)
 
 		// Include the anchor plus any co-occurring entities present in >= 2 events of the cluster.
 		topicEnts := []string{c.anchor}
@@ -2392,11 +2804,54 @@ func detectEmergentBeatsIndexed(idx *newsroomIndex, minClusterEvents, minDistinc
 			Label:            strings.ReplaceAll(c.seg, "-", " "),
 			TopicEntities:    normalizeIDs(topicEnts),
 			EventIDs:         evIDs,
-			SourceIDs:        mapKeysSorted(sourceSet),
-			DistinctOutlets:  mapKeysSorted(outletSet),
+			SourceIDs:        sortedUniqueSourceStrings(clusterSrcIdx, srcArena),
+			DistinctOutlets:  distinctOutlets,
 			EventCount:       c.effectiveCount,
 			OutletCount:      c.outletCount,
 		})
+	}
+	return out
+}
+
+func sortedUniqueSrcCount(idx []int32, src []string) int {
+	if len(idx) == 0 {
+		return 0
+	}
+	sort.Slice(idx, func(i, j int) bool { return src[idx[i]] < src[idx[j]] })
+	n := 1
+	prev := src[idx[0]]
+	for i := 1; i < len(idx); i++ {
+		cur := src[idx[i]]
+		if cur != prev {
+			n++
+			prev = cur
+		}
+	}
+	return n
+}
+
+func sortedUniqueSourceStrings(idx []int32, src []string) []string {
+	if len(idx) == 0 {
+		return make([]string, 0)
+	}
+	sort.Slice(idx, func(i, j int) bool { return src[idx[i]] < src[idx[j]] })
+	n := 1
+	prev := src[idx[0]]
+	for i := 1; i < len(idx); i++ {
+		cur := src[idx[i]]
+		if cur != prev {
+			n++
+			prev = cur
+		}
+	}
+	out := make([]string, 0, n)
+	prev = ""
+	for i, p := range idx {
+		cur := src[p]
+		if i == 0 || cur != prev {
+			out = append(out, cur)
+			prev = cur
+		}
 	}
 	return out
 }
@@ -2843,7 +3298,7 @@ func RecordFrontTeachingScore(ctx context.Context, wm *Store, in FrontTeachingSc
 		return Event{}, fmt.Errorf("%w: score weight out of range", ErrInvalidInput)
 	}
 
-	snap, err := wm.Snapshot(ctx)
+	snap, err := wm.SharedSnapshot(ctx)
 	if err != nil {
 		return Event{}, err
 	}
