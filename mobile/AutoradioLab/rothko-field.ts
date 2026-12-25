@@ -1029,7 +1029,7 @@ export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const seed = key.slice(0, at);
   const [size, room] = key.slice(at + 1).split('~').map((s) => s.split('x').map(Number));
   const w = size[0] || 8, h = size[1] || 8;
-  const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier: Math.min(w, h) < SMALL ? 1 : tier });
+  const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier: Math.min(w, h) < SMALL ? Math.min(tier, 1) : tier });
   const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
   const tiles = tier < 2 ? [] : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
   return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', tiles, coats: g.coats.slice(0, tiles.length && !room ? BODY_COATS : undefined).map((c, id) => ({ id, ...c })) };

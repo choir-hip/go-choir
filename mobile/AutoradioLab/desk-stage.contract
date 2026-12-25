@@ -7,7 +7,7 @@
 // bottom and bottom-right resize handles drag from their edge. The body is full-width opaque paper (no visual bleed) with no
 // border line, radius or shadow: the window is one Rothko field whose rim and projection reach over the stage, and Story and document windows keep a
 // comfortable width through their default frame and the host page's own content column. Only shared Exact primitives are used:
-// no raw HTML/DOM, no SVG, no native code.
+// no raw HTML/DOM, no native code; `svg` only for the dabs of paint (PaintDab).
 // While a title bar is dragged the frame does not change: the window is moved by `translate` alone, so its page is not laid out again on
 // every move (the 1px depth has no visible effect without perspective; it asks the browser for a layer of the window's own). A resize
 // shows the size it will take as a wash (DeskResizeGhost), and the window takes that size when the finger lifts.

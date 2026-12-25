@@ -7,8 +7,8 @@
 //
 //  - What the machine says: 4 GB of memory or less (a browser rounds, so a phone sold with 6 GB says 4), data saving, or a 2G line. No device names.
 //  - What the machine does: while the person scrolls, by wheel or finger, it times up to 40 frames, at most five times a visit. When a third of them took over
-//    40 ms in three of those, the machine is slow at once, and for a day. A scroll the page makes itself (a story opening at its place) is not timed: a capable
-//    machine is busy at that moment. (Low Power Mode on an iPhone draws every 33 ms and is not slow.) Nothing is timed while nothing moves.
+//    40 ms in three of those, the machine is slow at once, and for a day. A scroll with no hand in the 1.5 seconds before it (a story opening at
+//    its place after a click) is not timed: a capable machine is busy at that moment. (Low Power Mode on an iPhone draws every 33 ms and is not slow.) Nothing is timed while nothing moves.
 export function slowHost(w) {
   const nav = w.navigator || {}, net = nav.connection || {}, root = w.document.documentElement, key = 'choir.lateFrames';
   const mark = () => root.setAttribute('data-slow', '');
