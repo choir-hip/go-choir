@@ -199,6 +199,21 @@ func TestBeatSpawnDepthGrantAttenuationAndRejection(t *testing.T) {
 	}
 }
 
+func TestValidateTextureV2DocumentAcceptsV4AndRejectsV4BlocksInV2(t *testing.T) {
+	v4Raw := `{"schema":"choir.texture_doc.v4","doc":{"type":"doc","attrs":{"id":"d-v4"},"content":[{"type":"frame","id":"f1","text":"Hello.","from":"2026-12-25","to":"2026-12-25","derived_from":[]}]}}`
+	doc, _, proj, pub, err := validateTextureV2Document(v4Raw, "[]")
+	if err != nil {
+		t.Fatalf("validateTextureV2Document(v4) failed: %v", err)
+	}
+	if doc.Schema != texturedoc.SchemaV4 || !strings.Contains(proj.Text, "Hello.") || !strings.Contains(pub, "Hello.") {
+		t.Fatalf("unexpected v4 result: schema=%q proj=%q pub=%q", doc.Schema, proj.Text, pub)
+	}
+	v2WithChart := `{"schema":"choir.texture_doc.v2","doc":{"type":"doc","attrs":{"id":"d-bad"},"content":[{"type":"chart","id":"ch1","kind":"bar","x_mode":"category","caption":"Bad","series":[{"id":"s1","label":"S","tone":"primary","points":[{"x":"A","y":1}]}],"derived_from":[]}]}}`
+	if _, _, _, _, err := validateTextureV2Document(v2WithChart, "[]"); err == nil {
+		t.Fatal("validateTextureV2Document accepted chart inside v2 schema")
+	}
+}
+
 func TestTextureV2SingleValidatorCheckWriteAndReducerMatch(t *testing.T) {
 	build, _ := testBeatBuild(t)
 	doc, entities, proj, publicContent, err := validateTextureV2Document(string(build.BodyDoc), string(build.SourceEntities))

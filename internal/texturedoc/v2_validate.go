@@ -28,22 +28,7 @@ func ValidateV2(doc DocV2, entities []SourceEntity, unusedSourceEntityIDs ...str
 
 // ValidateV2With is ValidateV2 with options.
 func ValidateV2With(doc DocV2, entities []SourceEntity, opts V2Options, unusedSourceEntityIDs ...string) error {
-	v, err := newValidator(entities)
-	if err != nil {
-		return err
-	}
-	for _, id := range unusedSourceEntityIDs {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if _, exists := v.entities[id]; !exists {
-			return fmt.Errorf("unused source_entity_id %q is not present in source_entities", id)
-		}
-		v.unused[id] = true
-	}
-	d := &docV2{Validator: v, opts: opts, ids: map[string]string{}, claims: map[string]string{}}
-	return d.validate(doc)
+	return validateDocTyped(doc, entities, opts, false, unusedSourceEntityIDs...)
 }
 
 // docV2 is the validator's state for one document.
@@ -54,8 +39,12 @@ type docV2 struct {
 	claims map[string]string // normalized claim text to the row that holds it
 }
 
-func (d *docV2) validate(doc DocV2) error {
-	if doc.Schema != SchemaV2 {
+func (d *docV2) validate(doc DocV2, allowV4 bool) error {
+	if allowV4 {
+		if doc.Schema != SchemaV4 {
+			return fmt.Errorf("schema %q is not %q", doc.Schema, SchemaV4)
+		}
+	} else if doc.Schema != SchemaV2 {
 		return fmt.Errorf("schema %q is not %q", doc.Schema, SchemaV2)
 	}
 	if doc.Doc.Type != "doc" {
@@ -108,6 +97,21 @@ func (d *docV2) validate(doc DocV2) error {
 			err = d.frame(b.Frame, path)
 		case b.Transclusion != nil:
 			err = d.transclusion(b.Transclusion, path)
+		case b.Chart != nil:
+			if !allowV4 {
+				return fmt.Errorf("block type %q requires schema %q", BlockChart, SchemaV4)
+			}
+			err = d.chart(b.Chart, path)
+		case b.Graph != nil:
+			if !allowV4 {
+				return fmt.Errorf("block type %q requires schema %q", BlockGraph, SchemaV4)
+			}
+			err = d.graph(b.Graph, path)
+		case b.Scene != nil:
+			if !allowV4 {
+				return fmt.Errorf("block type %q requires schema %q", BlockScene, SchemaV4)
+			}
+			err = d.scene(b.Scene, path)
 		default:
 			err = fmt.Errorf("%s: an empty block", path)
 		}
@@ -115,10 +119,27 @@ func (d *docV2) validate(doc DocV2) error {
 			return err
 		}
 	}
-	for _, c := range []struct {
+	limits := []struct {
 		kind string
 		max  int
-	}{{BlockFrame, MaxFrames}, {BlockChanged, MaxChanged}, {BlockTimeline, MaxTimelines}, {BlockMatrix, MaxMatrices}, {BlockScenario, MaxScenarios}, {BlockClaims, MaxClaimsList}, {BlockTransclusion, MaxTransclusions}} {
+	}{{BlockFrame, MaxFrames}, {BlockChanged, MaxChanged}, {BlockTimeline, MaxTimelines}, {BlockMatrix, MaxMatrices}, {BlockScenario, MaxScenarios}, {BlockClaims, MaxClaimsList}, {BlockTransclusion, MaxTransclusions}}
+	if allowV4 {
+		limits = append(limits,
+			struct {
+				kind string
+				max  int
+			}{BlockChart, MaxCharts},
+			struct {
+				kind string
+				max  int
+			}{BlockGraph, MaxGraphs},
+			struct {
+				kind string
+				max  int
+			}{BlockScene, MaxScenes},
+		)
+	}
+	for _, c := range limits {
 		if counts[c.kind] > c.max {
 			return fmt.Errorf("a document has at most %d %s block(s), this one has %d", c.max, c.kind, counts[c.kind])
 		}
@@ -126,6 +147,11 @@ func (d *docV2) validate(doc DocV2) error {
 	for id, where := range d.ids {
 		if proseIDs[id] {
 			return fmt.Errorf("%s: id %q is also the id of a prose block", where, id)
+		}
+	}
+	if allowV4 {
+		if err := validateV4CrossRefs(doc.Doc.Content); err != nil {
+			return err
 		}
 	}
 	for sourceEntityID := range d.entities {

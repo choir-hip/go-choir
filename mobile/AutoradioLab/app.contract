@@ -196,8 +196,11 @@ component Autoradio
     raim
     rtyped
     rscn
+    rv4
     scnSet
     scnReset
+    v4Set
+    v4Reset
     bannerOn
     openCites
     sheet

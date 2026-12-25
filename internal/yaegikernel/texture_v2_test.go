@@ -151,6 +151,14 @@ func TestTextureCheckWriteV2SendsBodyDocAndStagesNothing(t *testing.T) {
 	if _, err := scope.CheckWrite(`{"body_doc":` + doc + `,"bogus":1}`); err == nil {
 		t.Fatal("CheckWrite accepted a v2 envelope with an unknown field")
 	}
+	// Bare v4 document routes to ActionTextureCheck like v2.
+	docV4 := `{"schema":"choir.texture_doc.v4"}`
+	if res4, err := scope.CheckWrite(docV4); err != nil || res4.Content != "projected text" {
+		t.Fatalf("CheckWrite(v4) = %+v, %v", res4, err)
+	}
+	if len(*seen) != 3 || (*seen)[2].BodyDoc != docV4 || (*seen)[2].SourceEntities != "[]" {
+		t.Fatalf("v4 host payload = %+v", *seen)
+	}
 }
 
 func TestTextureWriteV2StagesOneV2Turn(t *testing.T) {

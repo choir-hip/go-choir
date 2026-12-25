@@ -91,7 +91,7 @@
   import './texture-related-stories.css';
   import './texture-embeds.css';
   import './texture-v2.css';
-  import { TEXTURE_DOC_SCHEMA_V2, hydrateTextureV2, renderTextureV2HTML } from './texture-v2';
+  import { TEXTURE_DOC_SCHEMA_V2, TEXTURE_DOC_SCHEMA_V4, hydrateTextureV2, renderTextureV2HTML } from './texture-v2';
   import { fileCardTarget, handleRevertClick, hydrateApplyEntries, hydrateEmbedIdentity, markEmbedUnresolvable } from './texture-embeds';
   import { opinionLabelHTML, pieceDisclosureHTML } from './texture-ai-disclosure';
   import { publishedModelProvenance, renderModelProvenanceHTML } from './texture-model-provenance';
@@ -241,9 +241,9 @@
   function renderDocumentHTML(value = editorValue, bodyDoc = editorBodyDoc, citations = publishedCitations, audience = isPublishedReadOnly ? 'public' : 'owner') {
     const entities = revisionSourceEntities();
     if (bodyDoc) {
-      // A typed (choir.texture_doc.v2) revision: the prose subset is v1's own renderer, each typed block is texture-v2.js's escaped markup, a public reader gets the D1 view, and a
+      // A typed (choir.texture_doc.v2 or choir.texture_doc.v4) revision: the prose subset is v1's own renderer, each typed block is texture-v2.js's escaped markup, a public reader gets the D1 view, and a
       // source's marker is the same numbered pill and popover as everywhere else. Reading only: the surface is not editable while this is drawn (isTypedDocument).
-      if (bodyDoc.schema === TEXTURE_DOC_SCHEMA_V2) {
+      if (bodyDoc.schema === TEXTURE_DOC_SCHEMA_V2 || bodyDoc.schema === TEXTURE_DOC_SCHEMA_V4) {
         const typedHTML = renderTextureV2HTML(bodyDoc, entities, {
           audience,
           sourceEntityID,
@@ -761,7 +761,7 @@
 
   async function ensureCurrentRevisionSaved(statusPrefix = 'Saving user version…') {
     if (!currentDoc) return null;
-    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return currentRevision;
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2' || editorBodyDoc?.schema === 'choir.texture_doc.v4') return currentRevision;
     if (!authenticated) {
       requireAuth({ kind: 'save_texture', appId: 'texture', appName: 'Texture', title: currentDoc.title });
       return null;
@@ -778,7 +778,7 @@
   }
 
   async function saveUserVersion() {
-    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return currentRevision;
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2' || editorBodyDoc?.schema === 'choir.texture_doc.v4') return currentRevision;
     const bodyDoc = editorBodyDoc || serializeEditorStructuredDoc(editorSurface, { existingDoc: editorBodyDoc });
     const structuredContent = projectStructuredTextureDocText(bodyDoc);
     const structuredSourceEntities = sourceEntitiesForStructuredDoc(bodyDoc, topLevelRevisionSourceEntities());
@@ -803,7 +803,7 @@
   }
 
   function shouldAutosave() {
-    if (!authenticated || !currentDoc || loading || submitting || agentPending || isViewingHistorical || isPublishedReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return false;
+    if (!authenticated || !currentDoc || loading || submitting || agentPending || isViewingHistorical || isPublishedReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2' || editorBodyDoc?.schema === 'choir.texture_doc.v4') return false;
     const savedContent = currentRevision?.content || '';
     if (editorValue === savedContent || editorValue === lastAutosavedContent) return false;
     if (!currentRevision && editorValue.trim() === '') return false;
@@ -1719,7 +1719,7 @@
   }
 
   function handleEditorInput() {
-    if (isEditorReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return;
+    if (isEditorReadOnly || isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2' || editorBodyDoc?.schema === 'choir.texture_doc.v4') return;
     editorBodyDoc = serializeEditorStructuredDoc(editorSurface, { existingDoc: editorBodyDoc });
     editorValue = projectStructuredTextureDocText(editorBodyDoc);
     scheduleAutosave();
@@ -1727,7 +1727,7 @@
 
   function handleEditorBlur() {
     surfaceFocused = false;
-    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2') return;
+    if (isTypedDocument || editorBodyDoc?.schema === 'choir.texture_doc.v2' || editorBodyDoc?.schema === 'choir.texture_doc.v4') return;
     syncEditorSurface(renderDocumentHTML(editorValue));
   }
 
@@ -2018,7 +2018,7 @@
     ? bareOfPublishedRoute(publishedBundle?.route?.bare || publishedRoutePath || appContext?.publishedRoutePath || '')
     : '';
   // A typed (v2) document is read, not edited, here: nothing writes v2 from this surface, and a DOM that holds typed blocks must never be serialized back as v1 prose.
-  $: isTypedDocument = editorBodyDoc?.schema === TEXTURE_DOC_SCHEMA_V2;
+  $: isTypedDocument = editorBodyDoc?.schema === TEXTURE_DOC_SCHEMA_V2 || editorBodyDoc?.schema === TEXTURE_DOC_SCHEMA_V4;
   $: isEditorReadOnly = isViewingHistorical || loading || isPublishedReadOnly || isTypedDocument;
   $: editorSurfaceAriaLabel = isPublishedReadOnly ? 'Published Texture document' : 'Texture document';
   $: editorSurfaceAriaMultiline = isPublishedReadOnly ? undefined : 'true';

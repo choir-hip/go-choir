@@ -531,13 +531,15 @@ type BeatIndexBuild struct {
 }
 
 // validateTextureV2Document is the SINGLE validator both the in-cell
-// choir.CheckWrite / CheckWriteV2 path and the commit reducer run:
-// strict ParseV2 (unknown keys, presentation fields, duplicate keys and
-// bounds refused) -> ValidateV2 -> ProjectV2 (owner text projection) and
-// ProjectV2 with AudiencePublic (D1: non-supported claim rows hidden).
+// choir.CheckWrite / CheckWriteV2 path and the commit reducer run for both
+// choir.texture_doc.v2 and choir.texture_doc.v4: strict ParseTyped (unknown
+// keys, presentation fields, duplicate keys and bounds refused) ->
+// ValidateTyped -> ProjectTyped (owner text projection) and ProjectTyped with
+// AudiencePublic (D1: non-supported claim rows and hidden-claim scene cues
+// removed).
 func validateTextureV2Document(rawDoc, rawEntities string) (texturedoc.DocV2, []texturedoc.SourceEntity, texturedoc.Projection, string, error) {
 	var zero texturedoc.DocV2
-	doc, err := texturedoc.ParseV2([]byte(rawDoc))
+	doc, err := texturedoc.ParseTyped([]byte(rawDoc))
 	if err != nil {
 		return zero, nil, texturedoc.Projection{}, "", err
 	}
@@ -549,14 +551,14 @@ func validateTextureV2Document(rawDoc, rawEntities string) (texturedoc.DocV2, []
 			return zero, nil, texturedoc.Projection{}, "", fmt.Errorf("source_entities: %w", err)
 		}
 	}
-	if err := texturedoc.ValidateV2(doc, entities); err != nil {
+	if err := texturedoc.ValidateTyped(doc, entities); err != nil {
 		return zero, nil, texturedoc.Projection{}, "", err
 	}
-	proj, err := texturedoc.ProjectV2(doc, entities, texturedoc.ProjectOptions{})
+	proj, err := texturedoc.ProjectTyped(doc, entities, texturedoc.ProjectOptions{})
 	if err != nil {
 		return zero, nil, texturedoc.Projection{}, "", err
 	}
-	pub, err := texturedoc.ProjectV2(doc, entities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
+	pub, err := texturedoc.ProjectTyped(doc, entities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
 	if err != nil {
 		return zero, nil, texturedoc.Projection{}, "", err
 	}
@@ -1253,6 +1255,10 @@ func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, 
 	}
 	body := json.RawMessage(rawDoc)
 	provenance := json.RawMessage(`{"authored_by":"beat-rlm","beat_subject":` + mustJSONString(docSubjectFromDocID(docID)) + `}`)
+	schema := doc.Schema
+	if schema == "" {
+		schema = texturedoc.SchemaV2
+	}
 	rev := types.Revision{
 		RevisionID:       revID,
 		DocID:            docID,
@@ -1263,7 +1269,7 @@ func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, 
 		Content:          content,
 		BodyDoc:          body,
 		SourceEntities:   rawEntities,
-		Metadata:         json.RawMessage(`{"beat_subject":` + mustJSONString(docSubjectFromDocID(docID)) + `,"texture_doc_schema":` + mustJSONString(texturedoc.SchemaV2) + `,"why":` + mustJSONString(beatPlain(why, 40, 280)) + `}`),
+		Metadata:         json.RawMessage(`{"beat_subject":` + mustJSONString(docSubjectFromDocID(docID)) + `,"texture_doc_schema":` + mustJSONString(schema) + `,"why":` + mustJSONString(beatPlain(why, 40, 280)) + `}`),
 		Provenance:       provenance,
 		ParentRevisionID: parentID,
 		CreatedAt:        now,

@@ -97,10 +97,10 @@ describe('the projection fixture covers the vocabulary', () => {
     for (const kind of enumValues('BlockKinds')) expect(seen.has(kind), `no fixture holds a ${kind}`).toBe(true);
     for (const kind of enumValues('ProseKinds').filter((k) => k !== 'list_item')) expect(seen.has(kind), `no fixture holds a ${kind}`).toBe(true);
   });
-  test('every document says v2 and every block kind is of the vocabulary', () => {
+  test('every document says v2 or v4 and every block kind is of the vocabulary', () => {
     const kinds = new Set([...enumValues('BlockKinds'), ...enumValues('ProseKinds')]);
     for (const c of cases) {
-      expect(c.body_doc.schema).toBe('choir.texture_doc.v2');
+      expect(['choir.texture_doc.v2', 'choir.texture_doc.v4']).toContain(c.body_doc.schema);
       for (const b of c.body_doc.doc.content) expect(kinds.has(String(b.type)), `${c.name}: ${String(b.type)}`).toBe(true);
     }
   });

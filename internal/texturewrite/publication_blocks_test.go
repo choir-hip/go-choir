@@ -110,4 +110,45 @@ func TestPublicationBlocksV1V2AndFallback(t *testing.T) {
 	if gotTR[1].ID != "tr-2" || gotTR[1].Kind != "transclusion" || gotTR[1].Text != "Vessels cleared the channel." {
 		t.Fatalf("tr[1] = %+v", gotTR[1])
 	}
+
+	// F1f: v4 chart, graph, and scene blocks project deterministically and stay behind PublicViewV4.
+	v4Body := json.RawMessage(`{
+		"schema": "choir.texture_doc.v4",
+		"doc": {
+			"type": "doc",
+			"attrs": {"id": "doc-v4"},
+			"content": [
+				{"type": "claims", "id": "c1", "rows": [
+					{"id": "r-priv", "claim": "HIDDEN CLAIM", "refs": [{"source_entity_id": "s1"}], "verdict": "partial", "as_of": "2026-12-25"}
+				], "derived_from": [{"source_entity_id": "s1"}]},
+				{"type": "chart", "id": "ch1", "kind": "bar", "x_mode": "category", "caption": "Daily throughput",
+					"series": [{"id": "ser1", "label": "Stories", "tone": "primary", "points": [{"x": "Mon", "y": 12}]}],
+					"annotations": [{"id": "a1", "x": "Mon", "label": "Peak", "tone": "ok"}],
+					"derived_from": [{"source_entity_id": "s1"}]},
+				{"type": "graph", "id": "g1", "layout": "dag", "caption": "Pipeline",
+					"nodes": [{"id": "n1", "label": "Ingest", "status": "ok", "detail": "Reads feed."}],
+					"edges": [],
+					"derived_from": [{"source_entity_id": "s1"}]},
+				{"type": "scene", "id": "sc1", "caption": "Briefing", "fps": 10, "duration_frames": 60,
+					"cues": [
+						{"id": "q-priv", "start_frame": 0, "end_frame": 30, "target_block_id": "c1", "spoken_text": "HIDDEN CUE"},
+						{"id": "q-pub", "start_frame": 30, "end_frame": 60, "target_block_id": "g1", "focus_ids": ["n1"], "spoken_text": "Ingest runs cleanly."}
+					],
+					"derived_from": [{"source_entity_id": "s1"}]}
+			]
+		}
+	}`)
+	gotV4 := PublicationBlocks(v4Body, "HIDDEN CLAIM HIDDEN CUE")
+	if len(gotV4) != 3 {
+		t.Fatalf("v4 blocks = %+v, want 3 (hidden claims dropped)", gotV4)
+	}
+	if gotV4[0].ID != "ch1" || gotV4[0].Kind != "chart" || gotV4[0].Text != "Daily throughput Stories Peak" {
+		t.Fatalf("v4[0] = %+v", gotV4[0])
+	}
+	if gotV4[1].ID != "g1" || gotV4[1].Kind != "graph" || gotV4[1].Text != "Pipeline Ingest Reads feed." {
+		t.Fatalf("v4[1] = %+v", gotV4[1])
+	}
+	if gotV4[2].ID != "sc1" || gotV4[2].Kind != "scene" || gotV4[2].Text != "Briefing Ingest runs cleanly." {
+		t.Fatalf("v4[2] = %+v", gotV4[2])
+	}
 }

@@ -2,8 +2,8 @@ package texturedoc
 
 // choir.texture_doc.v2 (K19 T3; docs/design/textures-are-exact-and-yaegi-rlm-audit-2026-12-20.md sections 2.3 to 2.5 and 2.8).
 //
-// A v2 revision is an ordered list of blocks: the v1 prose subset (a v1 story that validates here projects to the same `content`; v2_validate.go says what it refuses), and
-// ten typed editorial blocks. A block is data. It has an id, typed fields, plain-text strings with length bounds and its sources as refs. There is no field
+// A v2/v4 revision is an ordered list of blocks: the v1 prose subset (a v1 story that validates here projects to the same `content`; v2_validate.go says what it refuses), and
+// thirteen typed editorial and visualization blocks (v2 holds ten; choir.texture_doc.v4 adds chart, graph and scene). A block is data. It has an id, typed fields, plain-text strings with length bounds and its sources as refs. There is no field
 // for colour, size, font, class, style, markup or a URL; the decoder refuses an unknown key (and a key spelled in another case), so the model cannot ask for
 // a look. Exact's themes own the look.
 //
@@ -23,9 +23,9 @@ const SchemaV2 = "choir.texture_doc.v2"
 
 // V2Version is the locked vocabulary version, MAJOR.MINOR.PATCH. It names the lock the current source must equal: lock/<V2Version>.json. It moves when the
 // extracted surface moves, by at least the bump the change classifies as (a closed enum gaining a value is major, as in internal/deskprotocol).
-const V2Version = "3.0.0"
+const V2Version = "4.0.0"
 
-// The block kinds a v2 document adds to the v1 prose subset.
+// The block kinds a v2/v4 document adds to the v1 prose subset.
 const (
 	BlockPara         = "para"
 	BlockClaims       = "claims"
@@ -37,10 +37,13 @@ const (
 	BlockChanged      = "changed"
 	BlockFrame        = "frame"
 	BlockTransclusion = "transclusion"
+	BlockChart        = "chart"
+	BlockGraph        = "graph"
+	BlockScene        = "scene"
 )
 
-// V2BlockKinds is the closed set of typed editorial blocks. The validator and the lock read this one list.
-var V2BlockKinds = []string{BlockPara, BlockClaims, BlockMatrix, BlockTimeline, BlockScenario, BlockClip, BlockFigure, BlockChanged, BlockFrame, BlockTransclusion}
+// V2BlockKinds is the closed set of typed editorial and visualization blocks. The validator and the lock read this one list.
+var V2BlockKinds = []string{BlockPara, BlockClaims, BlockMatrix, BlockTimeline, BlockScenario, BlockClip, BlockFigure, BlockChanged, BlockFrame, BlockTransclusion, BlockChart, BlockGraph, BlockScene}
 
 // V2ProseKinds is the v1 vocabulary a v2 document keeps, byte for byte: the top-level block types v1's validateBlock accepts.
 var V2ProseKinds = []string{"paragraph", "heading", "bullet_list", "ordered_list", "list_item", "blockquote", "code_block", "horizontal_rule", "embed"}
@@ -185,6 +188,9 @@ type BlockV2 struct {
 	Changed      *Changed
 	Frame        *Frame
 	Transclusion *Transclusion
+	Chart        *Chart
+	Graph        *Graph
+	Scene        *Scene
 }
 
 // Kind returns the block's type string.
@@ -212,6 +218,12 @@ func (b BlockV2) Kind() string {
 		return BlockFrame
 	case b.Transclusion != nil:
 		return BlockTransclusion
+	case b.Chart != nil:
+		return BlockChart
+	case b.Graph != nil:
+		return BlockGraph
+	case b.Scene != nil:
+		return BlockScene
 	}
 	return ""
 }
@@ -241,6 +253,12 @@ func (b BlockV2) ID() string {
 		return b.Frame.ID
 	case b.Transclusion != nil:
 		return b.Transclusion.ID
+	case b.Chart != nil:
+		return b.Chart.ID
+	case b.Graph != nil:
+		return b.Graph.ID
+	case b.Scene != nil:
+		return b.Scene.ID
 	}
 	return ""
 }
@@ -270,6 +288,12 @@ func (b BlockV2) typed() any {
 		return b.Frame
 	case b.Transclusion != nil:
 		return b.Transclusion
+	case b.Chart != nil:
+		return b.Chart
+	case b.Graph != nil:
+		return b.Graph
+	case b.Scene != nil:
+		return b.Scene
 	}
 	return nil
 }
@@ -325,6 +349,15 @@ func (b *BlockV2) UnmarshalJSON(data []byte) error {
 	case BlockTransclusion:
 		b.Transclusion = new(Transclusion)
 		return decodeStrict(data, b.Transclusion)
+	case BlockChart:
+		b.Chart = new(Chart)
+		return decodeStrict(data, b.Chart)
+	case BlockGraph:
+		b.Graph = new(Graph)
+		return decodeStrict(data, b.Graph)
+	case BlockScene:
+		b.Scene = new(Scene)
+		return decodeStrict(data, b.Scene)
 	}
 	for _, k := range V2ProseKinds {
 		if typ == k {
@@ -332,7 +365,7 @@ func (b *BlockV2) UnmarshalJSON(data []byte) error {
 			return decodeStrict(data, b.Prose)
 		}
 	}
-	return fmt.Errorf("block type %q is not part of choir.texture_doc.v2", typ)
+	return fmt.Errorf("block type %q is not part of choir.texture_doc.v2/v4", typ)
 }
 
 // Para is a paragraph of spans. A citation is a span with a ref, not a token inside a string.

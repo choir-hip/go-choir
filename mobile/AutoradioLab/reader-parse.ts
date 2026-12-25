@@ -14,7 +14,7 @@ import type { Result } from './app.contract.d.ts';
 import { shortDate } from './textures.ts';
 import { orderRefs, refsFromReferences, refsFromSources, safeUrl } from './reader-refs.ts';
 import { storyImage, storyPictures } from './artwork.ts';
-import { BLOCK_KINDS, V2_SCHEMA, genericText, refsOfBlock, spanText, toTyped, typedText, viewContent, type Audience, type Para, type TypedBlock } from './texture-v2.ts';
+import { BLOCK_KINDS, V2_SCHEMA, V4_SCHEMA, genericText, refsOfBlock, spanText, toTyped, typedText, viewContent, type Audience, type Para, type TypedBlock } from './texture-v2.ts';
 
 export type ReaderDoc = Result<'readerDocShared'>;
 export type Block = ReaderDoc['blocks'][number];
@@ -426,8 +426,8 @@ export function mdInline(s: string, idPrefix: string): Run[] {
 
 class Builder {
   blocks: Block[] = []; cites: Cite[] = []; counter = 0; currentBlock = '';
-  /** A choir.texture_doc.v2 revision (K19 T4): its typed blocks are drawn from `typed`, in the order their reader blocks (kind `v2`, id `v2-<wire id>`) stand in `blocks`. */
-  v2 = false; typed: TypedBlock[] = []; private v2Ids = new Set<string>();
+  /** A choir.texture_doc.v2/v4 revision (K19 T4 / V4-1): its typed blocks are drawn from `typed`, in the order their reader blocks (kind `v2`, id `v2-<wire id>`) stand in `blocks`. */
+  v2 = false; schema = V2_SCHEMA; typed: TypedBlock[] = []; private v2Ids = new Set<string>();
   entityNumber = new Map<string, number>(); private used = new Set<string>(); private nextSuffix = new Map<string, number>();
   constructor(readonly ctx: Ctx) {}
   nextId(p: string): string { this.counter += 1; return `${p}${this.counter}`; }
@@ -515,14 +515,14 @@ class Builder {
    *  the page draws it from `typed` (reader.ts `typedBlocksOf`). A kind that fails its own check is shown as its words. */
   private typedBlock(n: Obj, type: string): void {
     if (type === 'para') {
-      const t = toTyped(n, 'para');
+      const t = toTyped(n, 'para', this.schema);
       if (t?.para) { this.para(t.para); return; }
       this.textOnly(n); return;
     }
     const wire = str(n.id);
     const id = wire !== '' && !this.v2Ids.has(wire) ? `v2-${wire}` : this.nextId('b');
     if (wire !== '') this.v2Ids.add(wire);
-    const t = toTyped(n, id);
+    const t = toTyped(n, id, this.schema);
     if (!t) { this.textOnly(n); return; }
     const text = typedText(t);
     if (text === '') return;
@@ -665,12 +665,12 @@ function decodeBodyDoc(v: unknown): Obj | null {
   return o.type === 'doc' ? o : null;
 }
 
-/** The top-level nodes of a choir.texture_doc.v2 body_doc, or null when the document is not v2 (v1 and unknown schemas keep the reader's own path, byte for byte). */
-function v2Nodes(v: unknown): Obj[] | null {
+/** The top-level nodes and schema of a choir.texture_doc.v2/v4 body_doc, or null when the document is neither (v1 and unknown schemas keep the reader's own path, byte for byte). */
+function v2Nodes(v: unknown): { schema: string; nodes: Obj[] } | null {
   let o: unknown = v;
   if (typeof v === 'string') { try { o = JSON.parse(v); } catch { return null; } }
-  if (!obj(o) || o.schema !== V2_SCHEMA || !obj(o.doc)) return null;
-  return arr(o.doc.content);
+  if (!obj(o) || (o.schema !== V2_SCHEMA && o.schema !== V4_SCHEMA) || !obj(o.doc)) return null;
+  return { schema: str(o.schema), nodes: arr(o.doc.content) };
 }
 
 /** The typed blocks of the document last built (by identity): reader.ts hands them to the page, which draws a block of kind `v2` from them. */
@@ -725,9 +725,9 @@ function* buildSteps(address: string, title: string, bodyDoc: unknown, markdown:
   let b = new Builder(ctx); let parsed = false;
   const root = decodeBodyDoc(bodyDoc);
   const v2 = v2Nodes(bodyDoc);
-  if (v2 !== null) b.v2 = true;
+  if (v2 !== null) { b.v2 = true; b.schema = v2.schema; }
   yield 'decoded body_doc';
-  const content = v2 !== null ? viewContent(v2, audience) : root ? arr(root.content) : [];
+  const content = v2 !== null ? viewContent(v2.nodes, audience) : root ? arr(root.content) : [];
   // A yield every 8 nodes, or sooner when the work since the last one is large (WORK_PER_TURN characters): a handful of huge nodes must not run in one turn.
   if (content.length > 0) {
     let i = 0, work = 0, seen = 0;

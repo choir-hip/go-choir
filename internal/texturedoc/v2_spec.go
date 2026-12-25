@@ -19,18 +19,25 @@ type V2Spec struct {
 var v2Structs = []any{
 	DocV2{}, RootV2{}, RootAttrs{}, Para{}, Span{}, Ref{}, Claims{}, ClaimRow{}, Matrix{}, MatrixColumn{}, MatrixRow{}, MatrixCell{}, Timeline{},
 	TimelineEvent{}, Scenario{}, ScenarioParam{}, ScenarioOutput{}, ExprNode{}, Clip{}, Figure{}, Changed{}, Frame{}, Transclusion{}, QuoteSpan{}, QuoteRange{},
+	Chart{}, ChartSeries{}, ChartPoint{}, ChartAnnotation{}, Graph{}, GraphNode{}, GraphEdge{}, Scene{}, SceneParamOverride{}, SceneCue{},
 }
 
 // v2Enums are the closed vocabularies. Each is the list the validator reads.
 var v2Enums = map[string][]string{
-	"BlockKinds":    V2BlockKinds,
-	"ProseKinds":    V2ProseKinds,
-	"SpanKinds":     V2SpanKinds,
-	"Verdicts":      V2Verdicts,
-	"EventStatuses": V2EventStatuses,
-	"ExprOps":       V2ExprOps,
-	"Comparators":   V2Comparators,
-	"QuoteTiers":    V2QuoteTiers,
+	"BlockKinds":     V2BlockKinds,
+	"ProseKinds":     V2ProseKinds,
+	"SpanKinds":      V2SpanKinds,
+	"Verdicts":       V2Verdicts,
+	"EventStatuses":  V2EventStatuses,
+	"ExprOps":        V2ExprOps,
+	"Comparators":    V2Comparators,
+	"QuoteTiers":     V2QuoteTiers,
+	"ChartKinds":     V4ChartKinds,
+	"ChartXModes":    V4ChartXModes,
+	"Tones":          V4Tones,
+	"GraphLayouts":   V4GraphLayouts,
+	"GraphStatuses":  V4GraphStatuses,
+	"GraphEdgeKinds": V4GraphEdgeKinds,
 }
 
 // v2Quotas are the bounds: raising one is minor, lowering one major.
@@ -47,11 +54,19 @@ var v2Quotas = map[string]float64{
 	"MaxEventRunes": MaxEventRunes, "MaxExprMagnitude": MaxExprMagnitude,
 	"MaxQuoteSegments": MaxQuoteSegments, "MaxQuoteOffset": MaxQuoteOffset,
 	"MaxTransclusions": MaxTransclusions, "MaxTransclusionRunes": MaxTransclusionRunes,
+	"MaxCharts": MaxCharts, "MaxGraphs": MaxGraphs, "MaxScenes": MaxScenes,
+	"MaxChartSeries": MaxChartSeries, "MaxChartPoints": MaxChartPoints, "MaxChartAnnotations": MaxChartAnnotations,
+	"MaxGraphNodes": MaxGraphNodes, "MaxGraphEdges": MaxGraphEdges,
+	"MaxSceneFPS": MaxSceneFPS, "MaxSceneDurationFrames": MaxSceneDurationFrames, "MaxSceneCues": MaxSceneCues,
+	"MaxSceneFocusIDs": MaxSceneFocusIDs, "MaxSceneSpokenRunes": MaxSceneSpokenRunes, "MaxSceneParamOverrides": MaxSceneParamOverrides,
+	"MaxV4CaptionRunes": MaxV4CaptionRunes, "MaxV4LabelRunes": MaxV4LabelRunes, "MaxV4UnitRunes": MaxV4UnitRunes,
+	"MaxV4AnnotationRunes": MaxV4AnnotationRunes, "MaxV4GroupRunes": MaxV4GroupRunes, "MaxV4DetailRunes": MaxV4DetailRunes, "MaxV4EdgeLabelRunes": MaxV4EdgeLabelRunes,
 }
 
 // v2Rules are the constants a change to which changes what is accepted, without being a bound: any change is major.
 var v2Rules = map[string]string{
 	"SchemaV2":        SchemaV2,
+	"SchemaV4":        SchemaV4,
 	"IDPattern":       idPattern.String(),
 	"NamePattern":     namePattern.String(),
 	"NumberPattern":   numberPattern.String(),

@@ -192,8 +192,8 @@ type ResultV2 struct {
 // Unlike Apply it never rewrites a block no directive names: stored
 // whole-capture embeds stay.
 func ApplyV2(ctx context.Context, in InputV2) (ResultV2, error) {
-	if err := texturedoc.ValidateV2(in.Base, in.Entities, in.Unused...); err != nil {
-		return ResultV2{}, Errors{{Line: 1, Msg: "the base is not a valid v2 document: " + err.Error()}}
+	if err := texturedoc.ValidateTyped(in.Base, in.Entities, in.Unused...); err != nil {
+		return ResultV2{}, Errors{{Line: 1, Msg: "the base is not a valid typed document: " + err.Error()}}
 	}
 	base := v2Base(in.Base)
 	typed := map[string]texturedoc.BlockV2{}
@@ -224,7 +224,11 @@ func ApplyV2(ctx context.Context, in InputV2) (ResultV2, error) {
 	if len(content) == 0 {
 		return ResultV2{}, Errors{{Line: ops[0].Line, Msg: "the Write leaves the document empty; a document keeps at least one block"}}
 	}
-	doc := texturedoc.DocV2{Schema: texturedoc.SchemaV2, Doc: texturedoc.RootV2{Type: in.Base.Doc.Type, Attrs: in.Base.Doc.Attrs}}
+	schema := in.Base.Schema
+	if !texturedoc.IsTypedSchema(schema) {
+		schema = texturedoc.SchemaV2
+	}
+	doc := texturedoc.DocV2{Schema: schema, Doc: texturedoc.RootV2{Type: in.Base.Doc.Type, Attrs: in.Base.Doc.Attrs}}
 	used := map[string]bool{}
 	unchanged := map[string]bool{}
 	for _, b := range base {
@@ -250,11 +254,11 @@ func ApplyV2(ctx context.Context, in InputV2) (ResultV2, error) {
 		return ResultV2{}, errs.sorted()
 	}
 	entities := w.orderedEntities(used)
-	projection, perr := texturedoc.ProjectV2(doc, entities, texturedoc.ProjectOptions{})
+	projection, perr := texturedoc.ProjectTyped(doc, entities, texturedoc.ProjectOptions{})
 	if perr != nil {
 		return ResultV2{}, Errors{{Line: ops[0].Line, Msg: "the result is not a valid document: " + perr.Error()}}
 	}
-	if err := texturedoc.CheckV2Wire(doc); err != nil {
+	if err := texturedoc.CheckTypedWire(doc); err != nil {
 		return ResultV2{}, Errors{{Line: ops[0].Line, Msg: "the result cannot be stored: " + err.Error(), Cause: err}}
 	}
 	return ResultV2{Doc: doc, Entities: entities, Projection: projection, Dropped: w.dropped, Ops: len(ops)}, nil
