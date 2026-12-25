@@ -42,6 +42,18 @@ Part of [EXACT.md](../EXACT.md). Read against the pinned checkout `f53347503` (`
   route's `app` field remains the same client-supplied label, not a new
   authorization check [run: local route/ceremony tests; unrun: device].
 
+## Web (`@exact/passkeys` on Exact Web)
+
+Read against the pinned checkout `0aaf1c792` (`packages/passkeys/web/index.js`, `host/web-js/modules.js:254-264`).
+
+- [src] Calls `navigator.credentials.create`/`get` and `PublicKeyCredential` using WebAuthn's JSON forms (`parseCreationOptionsFromJSON`, `parseRequestOptionsFromJSON`, `toJSON()`, with base64url fallback helpers). `clientOrigin` on web is `"page"` (`exact.json`).
+- [src] Strips `clientExtensionResults.prf.results` (keeps `prf.enabled`), refuses any `exact-lock:` user handle (and discoverable `get` answers without a `userHandle`), and returns WebAuthn `DOMException` names on failure (`NotAllowedError`, `AbortError`, `InvalidStateError`, `NotSupportedError`, `SecurityError`).
+- [src] Holds active ceremonies in a map keyed by Exact's request id with an `AbortController`; starting a modal ceremony or second conditional `get` aborts a pending conditional `get` with `AbortError`, and `cancel(request)` aborts the matching ceremony when Exact lets a call go. `dispose` calls `signalUnknownCredential` for dropped registrations where supported.
+- [src] **Cancellation requires superseding the mutation that started the ceremony** (`host/web-js/modules.js:254-264`): Exact invokes `impl.cancel(request)` only when the originating mutation's `kept()` turns false after a commit. A sibling mutation (`signedCancel`) does not supersede `signedRun`, leaving `pending(signedRun)` true and `navigator.credentials.get()` hanging. Autoradio's `cancelSignIn` and `closeAuth` therefore send `signedRun = signInCancel()` (`mobile/AutoradioLab/account.contract`).
+- [src] How Autoradio signs in on Exact Web (`web-signin.ts`, `app-signin.ts`, `api.ts`): same-origin only (`webCookieEligible(apiOrigin())`), over the web client's routes (`/auth/register/mail`, `/auth/register/begin`, `/auth/register/finish`, `/auth/login/begin`, `/auth/login/finish`, `/auth/account/delete/cancel` with no `app`, `/auth/logout`, `/auth/session`) with `credentials: 'include'` and `redirect: 'manual'`. No `choir_sk_` bearer key is asked for, kept, or logged in a browser; `reviewerRun` and `nameLogin` are refused in browsers. `probeWebSession()` coalesces concurrent in-flight `GET /auth/session` probes while `signInSessionRead()` always asks fresh.
+- [run] `scripts/proofs/exact-web-passkey-signin.mjs` against real `cmd/auth` + stub maild + local HTTPS `https://choir.news:<PORT>`: Chromium CDP virtual authenticator proved account create (8-digit code + passkey, 1 credential, zero `choir_sk_`), reload cookie persistence, sign-out via Settings -> Account, cancel leaving no session and restoring the sign-in form, and re-sign-in + reload; WebKit proved the sign-in screen up to the passkey call.
+- [unrun] Staging deploy on `https://choir.news/exact/` and the real Safari passkey ceremony (Playwright WebKit has no virtual authenticator or `--host-resolver-rules`).
+
 ## A fresh assertion for account deletion
 
 Deletion uses the same `credentials.get` with options from `POST /auth/account/delete/begin` (sent with the app's key; the options name this account's credentials and require user verification, unlike sign-in's discoverable request). The answer goes unchanged to `/auth/account/delete/finish`. `account-delete.ts` owns the run; it never keeps the assertion and logs no body. A cancelled sheet leaves everything as it was; only a 200 from finish signs the phone out and wipes it. [unrun on a device]

@@ -8,4 +8,5 @@ export const WORDS = {
   locked: 'Unlock your phone to continue.',
   unknown: 'Could not check your sign-in just now. Try again in a moment.',
   rejected: "This phone's sign-in is no longer accepted. Sign in again.",
+  webRejected: "This browser's sign-in is no longer accepted. Sign in again.",
 };

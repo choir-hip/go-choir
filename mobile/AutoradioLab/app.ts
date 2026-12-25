@@ -14,6 +14,7 @@ import { bindTelemetryStorage, ensureTelemetryLoaded, flushTelemetryIfDue, telem
 import { diagnosticsStatus, sendDiagnosticReport } from './telemetry-report.ts';
 import { resetLapClock } from './lap.ts';
 import { accountNative, accountSettled, accountSignOut, adoptKey, settleAccount } from './account.ts';
+import { webSignInEnv as browserSignIn } from './web-signin.ts';
 import { dockPaintFor } from './app-dock.ts';
 import { clearDemoLeftovers, demoLeftoversSettled } from './demo-leftovers.ts';
 import * as pages from './pages.ts';
@@ -178,6 +179,7 @@ const signInEnv = (store: Store): SignInEnv => ({
   appId: APP_ID,
   // A new key may be another account's (the old one was refused): the next answer reconciles again, so another account's stored data is wiped before any source answers (account.ts decide: 'account-change').
   keep: (key, keyId) => adoptKey(store, key, keyId),
+  web: browserSignIn(),
   revoke: async (key, keyId) => { await fetch(`${apiOrigin()}/auth/api-keys/${segment(keyId)}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` }, redirect: 'manual', exactTimeout: 8000 } as RequestInit); },
   newId: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join(''),
   log: (l) => console.log(l),
@@ -185,6 +187,7 @@ const signInEnv = (store: Store): SignInEnv => ({
 // Delete account (account-delete.ts): the same passkey screen, a POST with the app's key (api.ts), and the Account page's own sign-out once the server has accepted. A request that fails answers its
 // status (0 for no answer), never a body or a key.
 const deleteEnv = (store: Store, storage: Storage | undefined, native: unknown, platform = ''): DeleteEnv => ({
+  web: platform === 'web',
   passkeys: credentials as never,
   post: async (path, body) => {
     try { const r = await authedJSON(path, { method: 'POST', ...(body === undefined ? {} : { body }) }); return { status: 200, body: r.body }; }

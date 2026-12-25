@@ -40,6 +40,8 @@ export type Reply = { status: number; body: unknown };
 export type SignOutAnswer = { done: boolean; failed: string; message: string };
 
 export type DeleteEnv = {
+  /** In a browser the words say browser, not phone. */
+  web?: boolean;
   /** The platform's passkey screen. */
   passkeys: Passkeys;
   /** A POST with the app's key. `status` 0 is "no answer"; 401 is "the key is not accepted". Never throws. */
@@ -87,9 +89,9 @@ export function keyAnswer(k: { state: string; error?: boolean; noStore?: boolean
   return k.state === 'present' ? true : k.state === 'unreadable' ? (k.error || k.noStore ? 'unknown' : 'locked') : false;
 }
 
-export function failureWords(status: number, step: 'begin' | 'finish'): string {
+export function failureWords(status: number, step: 'begin' | 'finish', web = false): string {
   if (status === 0) return 'No connection. Nothing was deleted. Check the network and try again.';
-  if (status === 401) return 'This phone is not signed in, so it cannot delete the account. Sign in first. Nothing was deleted.';
+  if (status === 401) return `This ${web ? 'browser' : 'phone'} is not signed in, so it cannot delete the account. Sign in first. Nothing was deleted.`;
   if (status === 403) return 'This account cannot be deleted from the app. Nothing was deleted.';
   if (status === 409) return 'This account has no passkey to confirm with. Nothing was deleted.';
   if (status === 429 || status === 503) return 'Choir could not do this just now. Nothing was deleted. Try again in a minute.';
@@ -106,9 +108,9 @@ export async function deleteRun(env: DeleteEnv): Promise<DeleteView> {
   try {
     const key = await env.hasKey();
     if (key === 'locked' || key === 'unknown') { set('failed', `${key === 'locked' ? WORDS.locked : WORDS.unknown} Nothing was deleted.`); return deleteView(); }      // could not read the key: not "sign in", and nothing is sent
-    if (!key) { set('failed', failureWords(401, 'begin')); return deleteView(); }          // D6
+    if (!key) { set('failed', failureWords(401, 'begin', env.web)); return deleteView(); }          // D6
     const begin = await env.post(BEGIN_PATH, undefined);
-    if (begin.status !== 200) { set('failed', failureWords(begin.status, 'begin')); env.log(`delete: begin ${begin.status}`); return deleteView(); }
+    if (begin.status !== 200) { set('failed', failureWords(begin.status, 'begin', env.web)); env.log(`delete: begin ${begin.status}`); return deleteView(); }
     const publicKey = field(begin.body, 'publicKey');
     if (!publicKey || typeof publicKey !== 'object') { set('failed', failureWords(500, 'begin')); env.log('delete: begin sent no options'); return deleteView(); }
     let assertion: unknown;
@@ -117,12 +119,12 @@ export async function deleteRun(env: DeleteEnv): Promise<DeleteView> {
       const k = platformError(e).kind;
       env.log(`delete: passkey screen ended: ${k}`);
       if (k === 'cancelled') set('cancelled', 'Nothing was deleted.');                                  // D1
-      else if (k === 'unsupported') set('failed', 'This phone cannot use a passkey here. Nothing was deleted.');
+      else if (k === 'unsupported') set('failed', `This ${env.web ? 'browser' : 'phone'} cannot use a passkey here. Nothing was deleted.`);
       else set('failed', 'The passkey could not be checked. Nothing was deleted.');
       return deleteView();
     }
     const fin = await env.post(FINISH_PATH, assertion);                                                  // D2: exactly what the screen answered
-    if (fin.status !== 200) { set('failed', failureWords(fin.status, 'finish')); env.log(`delete: finish ${fin.status}`); return deleteView(); }
+    if (fin.status !== 200) { set('failed', failureWords(fin.status, 'finish', env.web)); env.log(`delete: finish ${fin.status}`); return deleteView(); }
     // The server has accepted: the key is already revoked there. From here nothing is "not deleted" (D5).
     purgeOn = plainDate(field(fin.body, 'purge_after'));
     env.log('delete: the server accepted; signing this phone out');
@@ -130,7 +132,7 @@ export async function deleteRun(env: DeleteEnv): Promise<DeleteView> {
     try { out = await env.signOut(); } catch { out = null; }
     signedOut = !!out && out.done;
     let words = SCHEDULED(purgeOn);
-    if (!out || !out.done) words += ' This phone could not finish signing out; it will finish by itself the next time the app starts. Its data stays until then.';
+    if (!out || !out.done) words += ` This ${env.web ? 'browser' : 'phone'} could not finish signing out; it will finish by itself the next time the app starts. Its data stays until then.`;
     else if (out.failed !== '') words += ` ${out.message}`;
     set('done', words);
     return deleteView();

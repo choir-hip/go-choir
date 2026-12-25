@@ -9,7 +9,7 @@
 //  C7 the access cookie lasts five minutes: a 401 renews once through /auth/session and asks again; no session is SignedOutError `refused`; a renewal that
 //     could not be checked is `unknown`, never a sign-out.
 //  C8 403 is HTTPError as before, with no probe.
-//  C9 the account card and choirAuth follow the probe: signedIn; signed out offers no sign-in; transient is unknown, never "locked".
+//  C9 the account card and choirAuth follow the probe: signedIn; signed out offers the sign-in (web-signin.test.ts); transient is unknown, never "locked".
 //  C10 sign-out: POST /auth/logout with the cookie, then every store is wiped (no native module needed), the generation moves, the marker goes; a logout that
 //      did not happen wipes nothing.
 //  C11 another account's cookie wipes the last account's data, at launch and mid-run; a transient answer never wipes; an ended session does.
@@ -176,7 +176,7 @@ describe('the account card', () => {
     expect(await accountState('t', '', 'none', 'web')).toEqual({ state: 'signedIn', message: '', action: '' });
     expect(await choirAuthState()).toMatchObject({ signedIn: true, status: 'idle' });
     session = signedOut;
-    expect(await accountState('t', '', 'none', 'web')).toEqual({ state: 'noSignIn', message: '', action: '' });
+    expect(await accountState('t', '', 'none', 'web')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await choirAuthState()).toMatchObject({ signedIn: false, status: 'idle' });
     session = () => json({}, 503);
     expect(await accountState('t', '', 'none', 'web')).toEqual({ state: 'unknown', message: '', action: '' });
@@ -187,7 +187,26 @@ describe('the account card', () => {
   test('C9b a refused request does not leave the card "rejected"', async () => {
     route = () => json({}, 401); session = signedOut;
     await authedJSON('/api/x').catch(() => undefined);
-    expect((await accountState('t', '', 'none', 'web')).state).toBe('noSignIn');
+    expect((await accountState('t', '', 'none', 'web')).state).toBe('signedOut');
+  });
+  test('C6b concurrent probeWebSession calls coalesce to one GET /auth/session, while signInSessionRead stays fresh', async () => {
+    const gate = new Promise<void>((r) => { setTimeout(r, 25); });
+    let hits = 0;
+    session = async () => { hits += 1; await gate; return json({ authenticated: false }); };
+    const { signInSessionRead } = await import('./api.ts');
+    const results = await Promise.all([
+      probeWebSession(), probeWebSession(), probeWebSession(), probeWebSession(), probeWebSession(),
+    ]);
+    expect(hits).toBe(1);
+    for (const r of results) expect(r).toEqual({ authenticated: false, reason: 'none' });
+    // After it settles, a new probe asks again (no stale cache).
+    await probeWebSession();
+    expect(hits).toBe(2);
+    // signInSessionRead never reuses an in-flight probeWebSession.
+    const slow = probeWebSession();
+    const fresh = signInSessionRead();
+    await Promise.all([slow, fresh]);
+    expect(hits).toBe(4);
   });
 });
 
