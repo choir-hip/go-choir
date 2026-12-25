@@ -315,6 +315,36 @@ Owner feedback on the field redesign screenshots:
 - The earlier "wavy flags" appearance was the low-resource contour; the
   content-addressed painted-edge redesign and brushwork tiers replace it.
 
+## 5.2 Automatic resource detection, fast theme and accessibility (owner direction, 2026-12-24)
+
+Owner report: `choir.news` works on an old 32-bit Android phone (Samsung Galaxy
+A13, Android 14, One UI 6.1, Chrome 159.0.8154.112) but is slow and stutter-y.
+The owner asks for automatic client-side resource detection that puts weak
+devices on a fast theme, general UI performance improvements, and radically
+scaled-down resource use for accessibility (full Rothko fields/brushwork and
+SVG filters are expensive on old phones).
+
+Direction:
+- **One shared automatic tier decision** across the signed-out landing,
+  `/exact/`, Autopaper and Autoradio (and later native apps). Signals include
+  `navigator.hardwareConcurrency`, `deviceMemory` (do not rely on <=2 GB alone:
+  the A13 class reports 4 GB), `connection.saveData`/effectiveType, reduced
+  motion/transparency, WebGL2 support, and adaptive late-frame/INP sampling
+  while scrolling.
+- **Fast mode** uses the flat/near-flat T0 paint (no SVG filters, brush
+  textures, WebGL, backdrop-filter or large shadows), static/short Simplex,
+  launch and scroll motion, and general UI savings (lazy/contained images,
+  CSS containment/`content-visibility`, smaller DOM/paint work). Explicit
+  accessibility settings are respected; full-fidelity T2 stays for capable
+  devices. Fast mode does not change the audio path.
+- Measured so far only on a simulated slow phone (busy Mac, graphics not
+  slowed): Autopaper scroll 31 -> 57 fps, longest freeze 1133 -> 84 ms,
+  slowest menu tap 1208 -> 408 ms. A real Galaxy A13 test is owed.
+- This follows the radio-in-the-browser principle: the browser is the
+  universal delivery surface (old Android, Kobo, iPhone, desktop, signed-out
+  and signed-in), so lowering resource requirements is both accessibility and
+  distribution, not an afterthought.
+
 ## 6. Where the documents live
 
 - This document is the single owner-direction/system definition for the
@@ -356,7 +386,9 @@ Owner feedback on the field redesign screenshots:
 1. Re-home signed-out local turns (K21 O3): keep peak local inference only for
    logged-in mobile or remove the signed-out path.
 2. Transition/assembly contract for per-user skips/queues over the shared
-   segment pool (pre-rendered boundaries/stingers vs. re-synthesis).
+   segment pool: see §10 (shared transition bank + deterministic assembler;
+   server-computed connectives, public/private pools, graph/vector
+   permutations, music/SFX, offline) and §13 for what remains open.
 3. Author identity model: stable author ids/entities and external-author kinds
    for addressable responses and notifications.
 4. Typed Exact Texture payload schemas for notebook/algorithm and voice take,
@@ -378,3 +410,144 @@ Owner feedback on the field redesign screenshots:
 
 Docs-only change; revert the commit to remove this document and any pointer
 updates.
+
+## 10. Radio vs station: transitions, music, signposting and offline assembly (owner direction, 2026-12-24)
+
+Owner framing: the **24/7 global stream is a station** (one shared broadcast,
+shared segment pool and data feed — useful infrastructure, not the exciting
+product). **Autoradio is the radio**: personal, interactive, context-aware and
+choosing with the listener's own readable algorithm. Doing it in the browser
+is the distribution advantage, which is why resource requirements are reduced
+so aggressively (§5.2).
+
+The transitions, music, sound effects, signposting and looping that make a
+programme feel cohesive rather than disjointed are a first-class shared
+artifact, not an accident of the continuous stream:
+
+- **Three layers, one deterministic assembler:** (1) memoized content segments
+  (speech clips keyed by content digest/voice/engine with head/tail
+  metadata); (2) a shared **transition bank** of content-addressed assets —
+  stings, beds, crossfades, category/tone bridges, signposts, loops,
+  intros/outros, SFX; (3) a deterministic assembler mapping an ordered
+  segment list to an audio schedule using segment metadata and join rules.
+  It runs **no per-listener inference**; skips/reorders are pointer/rule
+  changes and work offline.
+- **The station is the reference renderer:** the global 24/7 stream produces
+  and validates the transition corpus; logged-out per-user and offline
+  playback reuse its units. Connectives may be computed **server-side**
+  (shared computation, not per-user inference) and memoized.
+- **Two pools:** a **public/shared** transition grammar and bank for the
+  station and logged-out listeners, and **private** account/Autoradio-desk
+  transitions generated for a signed-in listener. Private connectives are not
+  anonymously reused in the public stream without explicit opt-in or
+  publication as a texture; aggregate style learning only where consented.
+- **Graph walk + vector arithmetic → deterministic permutations:** derive the
+  relation class from the existing citation/entity/response/event/forecast
+  graph (same event, shared entity, response, forecast outcome, same beat,
+  contrast, unrelated); only assert relations the graph supports (causal
+  connectives only with an edge; otherwise neutral). Store embeddings give the
+  transition vector (`B - A`), nearest prototypes, shared-entity salience and
+  distance/divergence for emphasis, lead clause and tone. Hash `(A digest, B
+  digest, relation class, graph path signature, vector bucket, voice, engine)`
+  to select among template families, phrase/entity slots, clause order,
+  brevity/tone, music bed/sting/SFX, host voice/pace — a high number of stable
+  permutations per pair, cacheable and non-repeating across pairs.
+- **Music/SFX:** programmatic/generative music renders to stems/loops with
+  sample-exact loop points, loudness and speech ducking; user-created music
+  and sound effects enter the same content-addressed registry with attribution
+  and licence. Signposting uses per-segment head/tail variants rendered at
+  publication plus pre-rendered generic connectives/stings, not per-listener
+  script synthesis.
+- **Offline logged-out listeners:** cache segments plus the compact transition
+  bank and assembly metadata; the deterministic selector runs offline, with a
+  universal cached bridge/stinger fallback for anything missing (no dead air).
+  Cache budget on old Android/Kobo is a constraint.
+- **Timing:** timed TTS (phoneme/word durations, e.g. Kokoro `pred_dur`)
+  remains the gap from [autoradio-broadcast-stream-research-2026-12-21.md](autoradio-broadcast-stream-research-2026-12-21.md)
+  for sample-exact beds/ducking/karaoke/24/7 frame sync.
+
+## 11. Voice, TTS and serving inference placement (owner direction, 2026-12-24)
+
+Current state:
+- On-device iPhone Kokoro 82M Core ML (`af_heart` default, 54 voices in the
+  Core ML pack, ~350 MB); browser `mesm-tts` WASM Heart (distilled from
+  Kokoro) and Phonon voices served static at `/mesm-tts/`; Kobo/Android use
+  TinyVoca/on-device. Server `internal/speechcache` has `CommandSynthesizer`
+  (`CHOIR_TTS_CMD` and friends) and `/api/autoradio/thin/speech/{entry}`, but
+  no host has `CHOIR_TTS_CMD` configured (so server synthesis is 503) and
+  timing metadata is absent.
+- Size ladder (documented sizes): mesm-tts package (~0.7–2.3 MB) < TinyVoca
+  (8.7–25.8 MB) < Phonon 31M (55–64 MB GGUF / 173 MB Core ML pack; 31M, not
+  30B) < Kokoro 82M (~350 MB Core ML). Quality ordering is **not measured**:
+  mesm Heart is distilled from Kokoro and carries Phonon voices; no listening
+  comparison exists.
+
+Owner direction:
+- **mesm Heart is good enough** down to 32-bit Android (and worth a cheap Kobo
+  test; TinyVoca was too large there). Tiny models will improve; native app
+  users can do better locally. There is no reason to spend platform CPU on a
+  Kokoro TTS service now — **voice pronunciation is not the bottleneck**;
+  throughput, architecture, features and design come first.
+- The Kokoro-on-x86 benchmark is stopped/deprioritized; gather TTS/Kokoro
+  quant/fine-tune data only opportunistically when it does not interfere.
+  Notes stay on `lane/kokoro-tts-service`; 1.5 GB of models on
+  `node-a:/var/lib/private/kokoro-bench`.
+- The **24/7 global stream** still eventually needs deterministic timed TTS
+  computed as an important data feed shared across listeners, but it is not
+  the focus for the next few days.
+- Stop chasing TTS models above Kokoro/Phonon: the next rung for interactive
+  logged-in voice is a **full-duplex multimodal LLM voice-interface agent**
+  (listen/think/speak with barge-in), not a bigger TTS model. It cannot be the
+  shared station voice because per-listener agent speech breaks memoization.
+
+## 12. Learning from logged-out behaviour and data credits (owner direction, 2026-12-24)
+
+The owner: we can and should learn from logged-out users — **attention,
+skips and selection** — and can give credits to users who contribute their
+anonymized data.
+
+- **Signals:** server-observed thin-client playback (chunk-fetch pacing, not
+  client claims), skips, completion, queue selection and return/selection
+  events; k-anonymous aggregation (existing Autocapital rules: k>=5,
+  quantization, day buckets, per-account/device caps, no raw identity in the
+  training set). Selection tells pacing/ordering/transition taste; attention
+  and skips tell quality. Do not let raw attention be the only objective
+  (clickbait/Goodhart); pair with chat-health/completion/return proxies and
+  the readable objective/precommit discipline.
+- **Data credits:** opt-in contribution of anonymized events earns credits in
+  the Autocapital ledger (payout identity separated from data; deletion/export
+  respected). Pay for **marginal usefulness** (novelty/coverage/validation),
+  not raw event count — otherwise farming/sybil; use server attestation and
+  caps. Not money in beta; an owner-act pool.
+- **Learning transitions from a full LLM desk:** the signed-in Autoradio
+  desk's LLM is the **teacher for style/structure** (pattern, not private raw
+  outputs); private account transitions stay private. Two **students**:
+  1. a **symbolic transition policy** — graph/embedding features (relation
+     class, shared entity, vector delta, story length/tone, head/tail
+     metadata) → deterministic selector over templates, slots, stings,
+     music/voice/pace; explainable, server/offline runnable;
+  2. a **small continuous scorer** — tiny model scoring/ranking the candidate
+     permutation space from embeddings, shared and cached by context digest
+     (same context -> same transition; not per-user generation).
+- **Training flow:** teacher distillation / behaviour cloning on public pairs
+  gives the initial policy; logged-out attention/skip/selection outcomes
+  evaluate variants online (bandit/A-B, off-policy evaluation), producing
+  versioned policy artifacts with rollback and precommitted claims. This is a
+  Level 3 loop: forecast expected attention/completion per variant, outcome
+  from logged-out listening, lesson = policy update, trust = variant freedom
+  earned.
+- Public transition pool only for shared evaluation/training; private desk
+  connectives stay out unless explicitly published as textures.
+
+## 13. Open questions carried into implementation
+
+- Transition bank specifics: target number of variants per relation class,
+  music/SFX licensing and user-created music rights, cache budget for offline
+  A13/Kobo, when timed TTS is built.
+- Data-credit pool: consent copy, legal/privacy review for logged-out
+  anonymized data, exact credit formula and owner-act funding.
+- Fast mode: real Galaxy A13 measurement after landing; whether an explicit
+  accessibility override is offered beside automatic detection.
+- Voice: when/whether to revisit Kokoro service or full-duplex voice agent
+  after the next wave; Kobo mesm Heart test if cheap.
+- All earlier open decisions in §8 remain unless superseded by §10–§12.
