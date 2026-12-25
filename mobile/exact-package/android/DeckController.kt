@@ -264,6 +264,10 @@ class DeckController(
         scope.launch { holdFromEngine(generation, itemID) }
     }
 
+    override fun onSessionLost() {
+        scope.launch { mutex.withLock { cancelGraceLocked() } }
+    }
+
     override fun onSystemPause(generation: Long, itemID: String, routeLost: Boolean, transient: Boolean) {
         scope.launch {
             mutex.withLock {
@@ -339,7 +343,7 @@ class DeckController(
     /** Leaving the foreground only drops a retry that cannot succeed. It never touches playback or a live session. */
     suspend fun backgrounded() {
         mutex.withLock {
-            if (why != DeckWhy.HELD_SESSION || engine.hasLiveSession()) return@withLock
+            if (why != DeckWhy.HELD_SESSION) return@withLock
             retryCancel?.invoke(); retryCancel = null
             logLocked("session-retry-paused-bg")
         }
@@ -353,8 +357,8 @@ class DeckController(
 
     private fun scheduleRetry(item: DeckItem, mine: Long) {
         retryCancel?.invoke(); retryCancel = null
-        // With no activity and no session, a start is refused every time: wait for the foreground.
-        if (!isForeground() && !engine.hasLiveSession()) { logLocked("session-held-bg-wait"); return }
+        // With no visible activity, do not run a background retry loop (whether service or focus was refused): wait for the foreground.
+        if (!isForeground()) { logLocked("session-held-bg-wait"); return }
         val delay = retryDelays[minOf(attempts - 1, retryDelays.lastIndex)]
         retryCancel = scheduler.schedule(delay) {
             retryCancel = null
@@ -363,7 +367,7 @@ class DeckController(
                     if (mine != generation || current?.id != item.id || why != DeckWhy.HELD_SESSION) null else item
                 }
                 if (retry == null) return@launch
-                if (!isForeground() && !engine.hasLiveSession()) { log("session-retry-paused-bg item=${retry.id}"); return@launch }
+                if (!isForeground()) { log("session-retry-paused-bg item=${retry.id}"); return@launch }
                 begin(retry, mine)
             }
         }
@@ -385,11 +389,16 @@ class DeckController(
                 changed()
                 return@withLock item
             }
-            cancelGraceLocked()
             val stopped = why == DeckWhy.STOPPED
-            if (!stopped) { noteLocked("system", command = "held-dry"); logLocked("held-dry") }
-            why = DeckWhy.EMPTY; changed()
-            if (stopped) release = true else scheduleGraceLocked()
+            if (stopped) {
+                cancelGraceLocked()
+                why = DeckWhy.EMPTY; changed()
+                release = true
+            } else if (sessionGraceCancel == null) {
+                noteLocked("system", command = "held-dry"); logLocked("held-dry")
+                why = DeckWhy.EMPTY; changed()
+                scheduleGraceLocked()
+            }
             null
         }
         if (release) engine.releaseSession()
@@ -400,11 +409,11 @@ class DeckController(
     }
 
     private fun scheduleGraceLocked() {
-        if (sessionGraceMs <= 0 || !engine.hasLiveSession()) return
+        if (sessionGraceCancel != null || sessionGraceMs <= 0 || !engine.hasLiveSession()) return
         sessionGraceCancel = scheduler.schedule(sessionGraceMs) {
             sessionGraceCancel = null
             scope.launch {
-                val dry = mutex.withLock { current == null && held.isEmpty() && why == DeckWhy.EMPTY }
+                val dry = mutex.withLock { current == null && held.isEmpty() && why == DeckWhy.EMPTY && engine.hasLiveSession() }
                 if (dry) { engine.releaseSession(); log("session-grace-released") }
             }
         }

@@ -31,6 +31,8 @@ interface DeckEngineHost {
     fun onFailed(generation: Long, itemID: String, reason: String)
     /** The service or another player paused outside a deck command. The item stays open and the session is retried. */
     fun onPausedOutsideDeck(generation: Long, itemID: String)
+    /** The service dropped its claim while nothing was playing (for example during the dry grace window). */
+    fun onSessionLost() {}
     /** Audio focus or an unsuitable output paused the player. A noisy route is never resumed automatically. */
     fun onSystemPause(generation: Long, itemID: String, routeLost: Boolean, transient: Boolean) {
         onPausedOutsideDeck(generation, itemID)

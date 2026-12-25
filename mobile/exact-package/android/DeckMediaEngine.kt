@@ -235,7 +235,7 @@ class DeckMediaEngine(
         shouldPause = true; expectedPause = true; expectedPauseAt = SystemClock.elapsedRealtime(); exo.pause()
         telemetry("session-lost")
         releaseSession()
-        if (playing) host?.onPausedOutsideDeck(generation, itemID)
+        if (playing) host?.onPausedOutsideDeck(generation, itemID) else host?.onSessionLost()
     }
 
     override fun releaseSession() {

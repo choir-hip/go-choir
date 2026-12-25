@@ -41,7 +41,7 @@ object DeckAndroid {
             remote = { command, seconds -> scope.launch { if (seconds == null) deck.remoteCommand(command) else deck.remoteSeek(seconds) } },
             focusRegained = { scope.launch { deck.systemMayResume() } })
         deck = DeckController(DeckJournal(File(context.data, "deck-journal.json")), engine, scheduler, scope,
-            isForeground = { context.foreground || context.visible },
+            isForeground = { context.visible },
             log = { message -> android.util.Log.i("choir.deck", message) })
         return Controller(context).also { holder ->
             holder.deck = deck

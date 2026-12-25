@@ -104,7 +104,11 @@ describe('the Android Exact package', () => {
     expect(controller).toContain('suspend fun foregrounded()');
     expect(controller).toContain('suspend fun backgrounded()');
     expect(read('DeckState.kt')).toContain('const val SESSION_GRACE_MS = 60_000L');
+    expect(read('DeckEngine.kt')).toContain('fun onSessionLost()');
+    expect(engine).toContain('host?.onSessionLost()');
+    expect(controller).toContain('override fun onSessionLost()');
     expect(read('DeckAndroid.kt')).toContain('"choir.deck"');
+    expect(read('DeckAndroid.kt')).toContain('isForeground = { context.visible }');
     const module = read('AutoradioModule.kt');
     expect(module).toContain('DeckAndroid.foregrounded(context)');
     expect(module).toContain('DeckAndroid.backgrounded(context)');

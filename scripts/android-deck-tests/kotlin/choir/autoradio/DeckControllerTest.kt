@@ -327,13 +327,55 @@ class DeckControllerTest {
         assertTrue(r.scheduler.delays.isEmpty())
     }
 
-    @Test fun aLiveSessionStillRetriesInTheBackground() = runBlocking {
-        val r = rig(foreground = { false })
+    @Test fun repeatedDryPlayOrSkipDoesNotExtendGraceOrDuplicateHeldDry() = runBlocking {
+        val r = rig()
         assertTrue(r.deck.play(speech("a")))
-        r.engine.host?.onPausedOutsideDeck(1, "a"); settle()
-        assertEquals(listOf(1_000L), r.scheduler.pending)
+        r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+        assertEquals(listOf(60_000L), r.scheduler.pending)
+        assertEquals(1, r.deck.journal.lines.count { it.command == "held-dry" })
+        r.deck.resumed(); r.deck.skip(); r.deck.resumed(); settle()
+        assertEquals(listOf(60_000L), r.scheduler.pending)
+        assertEquals(listOf(60_000L), r.scheduler.delays)
+        assertEquals(1, r.deck.journal.lines.count { it.command == "held-dry" })
         r.scheduler.runNext(); settle()
+        assertEquals("releaseSession", r.engine.calls.last())
+        assertFalse(r.engine.hasLiveSession())
+    }
+
+    @Test fun focusRefusalWithLiveSessionDoesNotRetryInBackground() = runBlocking {
+        var fg = false
+        val r = rig(foreground = { fg })
+        r.engine.sessionLive = true
+        r.engine.prepareOk = false
+        assertFalse(r.deck.play(speech("a")))
+        assertEquals(DeckWhy.HELD_SESSION.wire, r.deck.snapshot().why)
+        assertTrue(r.scheduler.delays.isEmpty())
+        assertTrue(r.engine.hasLiveSession())
+        // A foreground retry that is cancelled by leaving the foreground drops the pending timer even while sessionLive is true.
+        fg = true; r.deck.foregrounded()
+        assertEquals(listOf(1_000L), r.scheduler.pending)
+        fg = false; r.deck.backgrounded()
+        assertTrue(r.scheduler.pending.isEmpty())
+        assertTrue(r.engine.hasLiveSession())
+        // Active PLAYING playback is untouched by backgrounded().
+        r.engine.prepareOk = true; fg = true; r.deck.foregrounded()
+        val before = r.engine.calls.toList()
+        fg = false; r.deck.backgrounded()
         assertEquals(DeckWhy.PLAYING.wire, r.deck.snapshot().why)
+        assertEquals(before, r.engine.calls)
+    }
+
+    @Test fun sessionLostDuringGraceCancelsGraceWithoutStaleReleaseLog() = runBlocking {
+        val r = rig()
+        assertTrue(r.deck.play(speech("a")))
+        r.engine.soundCurrent(); settle(); r.engine.endCurrent(); settle()
+        assertEquals(listOf(60_000L), r.scheduler.pending)
+        r.engine.sessionLive = false
+        r.engine.host?.onSessionLost(); settle()
+        assertTrue(r.scheduler.pending.isEmpty())
+        r.scheduler.runAll(); settle()
+        assertTrue(r.engine.calls.none { it == "releaseSession" })
+        assertFalse("session-grace-released" in r.logs)
     }
 
     @Test fun goingToTheBackgroundDropsDoomedRetriesAndLeavesPlayingAlone() = runBlocking {

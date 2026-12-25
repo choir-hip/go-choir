@@ -42,9 +42,12 @@ The call path was `PlaybackService$Companion.claim <- DeckMediaEngine.prepareSes
 
 ## Belief and fix
 
-Keep the media service across items; keep it for 60 s when the deck runs dry;
-never close a live claim to renew audio focus; with no session and no activity,
-hold the item and retry once when the app returns to the foreground.
+Keep the media service across items; keep it for one non-extending 60 s window
+when the deck runs dry (cancelled on `onSessionLost` if the service drops the
+claim while dry); never close a live claim to renew audio focus; read
+synchronous `context.visible` for foreground checks; and while not visible,
+hold the item without a background retry timer (whether service or focus was
+refused) and retry once when the app returns to the foreground.
 
 ## Remaining error
 
