@@ -30,7 +30,7 @@ describe('P2 quiet buttons are TextBtn', () => {
   test('no Btn(primary=false) outside choir-desk.contract', () => {
     const bad = readdirSync(new URL('.', import.meta.url))
       .filter((f) => f.endsWith('.contract') && f !== 'choir-desk.contract')
-      .filter((f) => /(?<![A-Za-z])Btn\([^\n]*primary=false/.test(code(`./${f}`)));
+      .filter((f) => /(?<![A-Za-z])Btn\([^)]*primary=false/s.test(code(`./${f}`)));
     expect(bad).toEqual([]);
   });
   test('TextBtn draws no field', () => {

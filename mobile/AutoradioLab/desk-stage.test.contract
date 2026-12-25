@@ -310,10 +310,17 @@ test "T4 Maximize then Tile clears maximize so focusing another window keeps til
   expect no failures
 
 test "a phone's page is flush: no window offset, from the drag clamp or a wider window"
-  size 393x852
+  size 1440x900
   clock data
   clock settle
-  expect layout "desk-window-" left == 0
-  expect layout "desk-window-" top == 0
-  expect layout "desk-window-" width == 393
+  expect tree has "desk-stage"
+  expect tree has "desk-window-radio:"
+  resize 393x852
+  clock settle
+  expect layout "phone-page-frame" left == 0
+  expect layout "phone-page-frame" top == 0
+  expect layout "phone-page-frame" width == 393
+  expect layout "phone-page-frame" height == 852
+  expect tree missing "desk-stage"
+  expect tree missing "desk-window-radio:"
   expect no failures

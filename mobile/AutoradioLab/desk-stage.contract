@@ -94,7 +94,7 @@ component DeskWindowChrome
   derive on = f.address != ""
   derive moving = on and deskDragAddr == f.address and deskDragMode == "move"
   view
-    column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
+    column testId=(on ? `desk-window-${f.address}` : (focused ? "phone-page-frame" : "")) position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
       translate=(moving ? `${deskMoveX}px ${deskMoveY}px 1px` : "0px 0px")
       min-width=(on ? "0px" : "100%") min-height=(on ? "0px" : "100%") box-sizing="border-box"
       opacity=(on or focused ? 1 : 0) inert=(on == false and focused == false) aria-hidden=(on == false and focused == false) pointer-events=(on or focused ? "auto" : "none")
@@ -122,7 +122,7 @@ component DeskWindowChrome
             row width=28 height=40 align-items="center" justify-content="center" gap=2 pointer-events="none"
               box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
               box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
-      column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"
+      column testId=(on ? `desk-window-body-${f.address}` : "") position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"
         column width="100%" flex=1 min-height=0 position="relative" inert=(focused == false) pointer-events=(focused ? "auto" : "none")
           children
         if on

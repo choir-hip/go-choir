@@ -489,7 +489,7 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(c).not.toContain('border-style="solid"');
     expect(c).toContain('Ground(seed=f.address, tone="paper")');
     expect(c).not.toMatch(/box-shadow=|th\.radiusCard/);
-    expect(c).toContain('testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"');
+    expect(c).toContain('testId=(on ? `desk-window-body-${f.address}` : "") position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"');
     expect(c).not.toContain('max-width=deskBodyMeasure');
     expect(c).not.toContain('max-width=deskMeasureWidth');
     const pages = read('./pages.contract');
@@ -686,7 +686,7 @@ describe('S9 contract foundation and single-stage host', () => {
     expect(c).not.toContain('deskMeasureWidth');
     expect(c).not.toContain('deskBodyMeasure');
     expect(c).toContain('testId="desk-stage"');
-    expect(c).toContain('testId=`desk-window-${f.address}`');
+    expect(c).toContain('testId=(on ? `desk-window-${f.address}` : (focused ? "phone-page-frame" : ""))');
     expect(c).toContain('testId=`desk-window-bar-${f.address}`');
     expect(c).toContain('testId=`desk-window-focus-${f.address}`');
     expect(c).toContain('testId=`desk-window-tile-${f.address}`');
