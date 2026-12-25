@@ -763,9 +763,11 @@ func (s *Store) commitInboxRecordsLocked(ctx context.Context, req types.CommitIn
 	}
 	// The library row Texture publishes must exist before management's stale
 	// check reads it (a tape from before the projection has the head only).
+	// Only that row is read and written; the opening's own story row is part
+	// of its batch (planStoryOpenBatch), and no other story is listed.
 	for _, rec := range req.Records {
 		if strings.TrimSpace(rec.Inbox) == types.StoryOpenInbox() {
-			if err := s.reconcileStoryIndex(textureCustodianCtx(ctx), ownerID, computerID, false); err != nil {
+			if err := s.reconcileStoryIndexLibrary(textureCustodianCtx(ctx), ownerID, computerID); err != nil {
 				return types.InboxCommitReceipt{}, err
 			}
 			break

@@ -65,10 +65,12 @@ type storyIndexFlight struct {
 type storyIndexCache struct {
 	mu     sync.Mutex
 	scopes map[storyIndexScopeKey]*storyIndexEntry
-	// reconcileRuns and listLoads count singleflight reconciles and cache-miss
-	// index reads; tests use them to prove cache hits do no SQLite reads.
+	// reconcileRuns, listLoads and rowScans count singleflight reconciles,
+	// cache-miss index reads and full scope row scans; tests use them to prove
+	// cache hits and story opens do no full-kind reads.
 	reconcileRuns atomic.Uint64
 	listLoads     atomic.Uint64
+	rowScans      atomic.Uint64
 }
 
 func (c *storyIndexCache) entryLocked(key storyIndexScopeKey) *storyIndexEntry {
@@ -127,35 +129,52 @@ func storyIndexObject(ownerID, computerID, key string, entry types.StoryIndexEnt
 	return obj, cond, nil
 }
 
-// storyIndexRows reads the scope's index rows by key.
+// storyIndexRows reads the scope's index rows by key. It is the full-reconcile
+// read: work is bounded by the scope's (kind, owner, computer) index range,
+// never the whole kind.
 // A withdrawn (tombstoned) row has no body and reads as absent; it is
 // returned in tombs by canonical id so a rewrite conditions on it.
 func (s *Store) storyIndexRows(ctx context.Context, ownerID, computerID string) (map[string]objectgraph.Object, map[string]objectgraph.Object, error) {
-	objs, err := s.ogListAllObjectsByKind(ctx, ogKindStoryIndex)
-	if err != nil {
-		return nil, nil, err
+	s.storyIndexCache.rowScans.Add(1)
+	store := s.ogReadStore
+	if store == nil {
+		store = s.ogStore
+	}
+	if store == nil {
+		return nil, nil, fmt.Errorf("store: object graph not initialized")
 	}
 	rows := map[string]objectgraph.Object{}
 	tombs := map[string]objectgraph.Object{}
-	for _, obj := range objs {
-		if obj.OwnerID != ownerID || strings.TrimSpace(obj.ComputerID) != computerID {
-			continue
-		}
-		if obj.Tombstone {
-			tombs[obj.CanonicalID] = obj
-			continue
-		}
-		var e types.StoryIndexEntry
-		if err := json.Unmarshal(obj.Body, &e); err != nil {
+	afterCanonicalID := ""
+	for {
+		page, err := store.ListObjectsByKindOwnerComputerPage(ctx, string(ogKindStoryIndex), ownerID, computerID, afterCanonicalID, ogMetadataPageSize)
+		if err != nil {
 			return nil, nil, err
 		}
-		key := types.StoryIndexLibraryKey
-		if e.Library == nil {
-			key = storyIndexRowKey(e.DocID)
+		if len(page) == 0 {
+			return rows, tombs, nil
 		}
-		rows[key] = obj
+		for _, obj := range page {
+			if obj.Tombstone {
+				tombs[obj.CanonicalID] = obj
+				continue
+			}
+			var e types.StoryIndexEntry
+			if err := json.Unmarshal(obj.Body, &e); err != nil {
+				return nil, nil, err
+			}
+			key := types.StoryIndexLibraryKey
+			if e.Library == nil {
+				key = storyIndexRowKey(e.DocID)
+			}
+			rows[key] = obj
+		}
+		nextCursor := page[len(page)-1].CanonicalID
+		if nextCursor == "" || nextCursor <= afterCanonicalID {
+			return nil, nil, fmt.Errorf("store: object page did not advance canonical ID cursor")
+		}
+		afterCanonicalID = nextCursor
 	}
-	return rows, tombs, nil
 }
 
 // PublishStoryIndex is the Texture custodian publishing its story index for
@@ -281,12 +300,12 @@ func (s *Store) observeStoryBatchAfterCommit(batch *computerevent.ProjectionBatc
 	}
 }
 
-// reconcileStoryIndexPublished runs the conditional reconcile pass with
+// reconcileStoryIndexPublished runs the full conditional reconcile pass with
 // bounded conflict retries.
 func (s *Store) reconcileStoryIndexPublished(ctx context.Context, ownerID, computerID string) error {
 	var err error
 	for attempt := 0; attempt < 4; attempt++ {
-		if err = s.reconcileStoryIndex(ctx, ownerID, computerID, true); !errors.Is(err, objectgraph.ErrConflict) {
+		if err = s.reconcileStoryIndex(ctx, ownerID, computerID); !errors.Is(err, objectgraph.ErrConflict) {
 			return err
 		}
 	}
@@ -298,10 +317,51 @@ func sameStoryIndexEntry(a, b types.StoryIndexEntry) bool {
 		a.Lede == b.Lede && a.MainPoint == b.MainPoint && a.Succeeds == b.Succeeds && a.Version == b.Version && a.UpdatedAt.Equal(b.UpdatedAt) && a.Archived == b.Archived
 }
 
-// reconcileStoryIndex does PublishStoryIndex's work with trajectoryMu held and
-// the custodian declared. stories false reconciles the library row only (the
-// opening path, which writes its own story row).
-func (s *Store) reconcileStoryIndex(ctx context.Context, ownerID, computerID string, stories bool) error {
+// reconcileStoryIndexLibrary reconciles only the library row against the
+// story-library head, reading the row by primary key. The story open path
+// needs this backfill on an old tape (the head exists before the projection),
+// and it writes its own story row in the same batch; listing every story row
+// to check one mirror row made each open decode the whole library.
+func (s *Store) reconcileStoryIndexLibrary(ctx context.Context, ownerID, computerID string) error {
+	head, err := loadInboxCached[types.StoryLibraryHead](ctx, s, ogKindStoryLibraryHead, ownerID, computerID, storyLibraryKey)
+	if err != nil {
+		return err
+	}
+	var prior *objectgraph.Object
+	var libCur types.StoryIndexEntry
+	obj, err := s.lifecycleGetObject(ctx, ogKindStoryIndex, ownerID, computerID, types.StoryIndexLibraryKey)
+	switch {
+	case err == nil:
+		p := obj
+		prior = &p
+		if !obj.Tombstone {
+			if err := json.Unmarshal(obj.Body, &libCur); err != nil {
+				return err
+			}
+		}
+	case errors.Is(err, ErrNotFound):
+	default:
+		return err
+	}
+	if prior != nil && !prior.Tombstone && libCur.Library != nil && libCur.Library.Head == head.value.Head {
+		return nil
+	}
+	value := head.value
+	obj, cond, err := storyIndexObject(ownerID, computerID, types.StoryIndexLibraryKey, types.StoryIndexEntry{Library: &value}, prior, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return s.ogStore.PutBatchConditional(ctx, []objectgraph.ObjectCondition{cond}, objectgraph.Batch{Objects: []objectgraph.Object{obj}})
+}
+
+// reconcileStoryIndex does PublishStoryIndex's full projection work with the
+// custodian declared. It takes no trajectoryMu: the reads are a snapshot and
+// every write is conditioned on the row (or the head) that was read, so a
+// concurrent open or revision makes the write conflict and the pass reads
+// again. Only the opening path's library-only backfill
+// (reconcileStoryIndexLibrary, called under trajectoryMu by
+// commitInboxRecordsLocked) is serialized with inbox writers.
+func (s *Store) reconcileStoryIndex(ctx context.Context, ownerID, computerID string) error {
 	rows, tombs, err := s.storyIndexRows(ctx, ownerID, computerID)
 	if err != nil {
 		return err
@@ -322,45 +382,43 @@ func (s *Store) reconcileStoryIndex(ctx context.Context, ownerID, computerID str
 	now := time.Now().UTC()
 	var objects []objectgraph.Object
 	var conditions []objectgraph.ObjectCondition
-	if stories {
-		docs, err := s.ListStoryDocuments(ctx, ownerID, computerID, time.Time{}, "", 0)
+	docs, err := s.ListStoryDocuments(ctx, ownerID, computerID, time.Time{}, "", 0)
+	if err != nil {
+		return err
+	}
+	live := map[string]bool{}
+	for _, sum := range s.StorySummariesOf(ctx, docs) {
+		key := storyIndexRowKey(sum.DocID)
+		live[key] = true
+		want := types.StoryIndexEntry{DocID: sum.DocID, TrajectoryID: sum.TrajectoryID, RevisionID: sum.RevisionID,
+			Headline: sum.Headline, Lede: sum.Lede, MainPoint: sum.MainPoint, Succeeds: sum.Succeeds, Version: sum.Version, UpdatedAt: sum.UpdatedAt.UTC()}
+		if prior, had := rows[key]; had {
+			var cur types.StoryIndexEntry
+			if json.Unmarshal(prior.Body, &cur) == nil && sameStoryIndexEntry(cur, want) {
+				continue
+			}
+		}
+		priorPtr := priorOf(key)
+		obj, cond, err := storyIndexObject(ownerID, computerID, key, want, priorPtr, now)
 		if err != nil {
 			return err
 		}
-		live := map[string]bool{}
-		for _, sum := range s.StorySummariesOf(ctx, docs) {
-			key := storyIndexRowKey(sum.DocID)
-			live[key] = true
-			want := types.StoryIndexEntry{DocID: sum.DocID, TrajectoryID: sum.TrajectoryID, RevisionID: sum.RevisionID,
-				Headline: sum.Headline, Lede: sum.Lede, MainPoint: sum.MainPoint, Succeeds: sum.Succeeds, Version: sum.Version, UpdatedAt: sum.UpdatedAt.UTC()}
-			if prior, had := rows[key]; had {
-				var cur types.StoryIndexEntry
-				if json.Unmarshal(prior.Body, &cur) == nil && sameStoryIndexEntry(cur, want) {
-					continue
-				}
-			}
-			priorPtr := priorOf(key)
-			obj, cond, err := storyIndexObject(ownerID, computerID, key, want, priorPtr, now)
-			if err != nil {
-				return err
-			}
-			objects, conditions = append(objects, obj), append(conditions, cond)
+		objects, conditions = append(objects, obj), append(conditions, cond)
+	}
+	for key, prior := range rows {
+		if live[key] || key == types.StoryIndexLibraryKey {
+			continue
 		}
-		for key, prior := range rows {
-			if live[key] || key == types.StoryIndexLibraryKey {
-				continue
-			}
-			var cur types.StoryIndexEntry
-			if json.Unmarshal(prior.Body, &cur) != nil || cur.Archived {
-				continue
-			}
-			cur.Archived = true
-			obj, cond, err := storyIndexObject(ownerID, computerID, key, cur, &prior, now)
-			if err != nil {
-				return err
-			}
-			objects, conditions = append(objects, obj), append(conditions, cond)
+		var cur types.StoryIndexEntry
+		if json.Unmarshal(prior.Body, &cur) != nil || cur.Archived {
+			continue
 		}
+		cur.Archived = true
+		obj, cond, err := storyIndexObject(ownerID, computerID, key, cur, &prior, now)
+		if err != nil {
+			return err
+		}
+		objects, conditions = append(objects, obj), append(conditions, cond)
 	}
 	// The library row mirrors the head the custodian keeps.
 	head, err := loadInboxCached[types.StoryLibraryHead](ctx, s, ogKindStoryLibraryHead, ownerID, computerID, storyLibraryKey)

@@ -315,7 +315,7 @@ func waitForEvents(t *testing.T, s *store.Store, runID string, expectedKinds []t
 	return evts
 }
 
-func testRuntime(t *testing.T) (*Runtime, *store.Store) {
+func testRuntime(t testing.TB) (*Runtime, *store.Store) {
 	t.Helper()
 	// Poll memory is process-wide; a repeat of a test (go test -count=N) must
 	// not see the previous run's handled feed items.

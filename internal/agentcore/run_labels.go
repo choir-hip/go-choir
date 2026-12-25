@@ -166,6 +166,12 @@ func (rt *Runtime) runLabelsStrict(ctx context.Context, ownerID, computerID, run
 	return mem.Union(stored), nil
 }
 
+// runLabelsPersist writes the run's label union; tests replace it to inject a
+// store failure in flushRunLabels.
+var runLabelsPersist = func(ctx context.Context, s *store.Store, ownerID, computerID, runID string, labels types.LabelSet) (types.LabelSet, error) {
+	return s.UnionRunLabels(ctx, ownerID, computerID, runID, labels)
+}
+
 // flushRunLabels persists the cache's labels on the run record and returns
 // the set the record now holds, the cache's and the record's union. A
 // reducer commit calls it before it stamps, so an act never carries a label
@@ -176,7 +182,7 @@ func (rt *Runtime) flushRunLabels(ctx context.Context, ownerID, computerID, runI
 	if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(runID) == "" {
 		return mem, nil
 	}
-	merged, err := rt.store.UnionRunLabels(ctx, ownerID, firstNonEmpty(computerID, rt.cfg.ComputerID), runID, mem)
+	merged, err := runLabelsPersist(ctx, rt.store, ownerID, firstNonEmpty(computerID, rt.cfg.ComputerID), runID, mem)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return mem, nil
@@ -189,10 +195,13 @@ func (rt *Runtime) flushRunLabels(ctx context.Context, ownerID, computerID, runI
 	return merged.Union(mem), nil
 }
 
-// dropRunLabels forgets an ended run's accumulator.
+// dropRunLabels forgets an ended run's accumulator, its per-process frame
+// label check and its capture-read state.
 func (rt *Runtime) dropRunLabels(runID string) {
 	if rt != nil {
-		rt.runLabels.Delete(strings.TrimSpace(runID))
+		runID = strings.TrimSpace(runID)
+		rt.runLabels.Delete(runID)
+		rt.frameLabelsSynced.Delete(runID)
 		rt.dropWMCaptureReadState(runID)
 	}
 }
