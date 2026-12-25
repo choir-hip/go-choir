@@ -1020,6 +1020,8 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, t
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
 export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
+/** A field with a shorter side than this takes the coats of tier 1: its own would lie closer together than the brush is ragged (design system, section 3). */
+export const SMALL = 60;
 /** The coats up to the body. The two scumbled bands above it are for a field too small for the washes (C14). */
 const BODY_COATS = PROJECTION.length + RIM.length + 1;
 export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
@@ -1027,7 +1029,7 @@ export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const seed = key.slice(0, at);
   const [size, room] = key.slice(at + 1).split('~').map((s) => s.split('x').map(Number));
   const w = size[0] || 8, h = size[1] || 8;
-  const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier });
+  const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier: Math.min(w, h) < SMALL ? 1 : tier });
   const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
   const tiles = tier < 2 ? [] : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
   return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', tiles, coats: g.coats.slice(0, tiles.length && !room ? BODY_COATS : undefined).map((c, id) => ({ id, ...c })) };

@@ -46,6 +46,15 @@ describe('the window controls as dabs of paint', () => {
       for (const c of [...d.coats, ...d.rest]) for (const v of points(c.d).flat()) expect(v >= 0 && v <= 20).toBe(true);
     }
   });
+  test('D6 the outer coats show on a dark window and on a light one, and no dab is dimmed twice', () => {
+    for (const [paper, ink] of [['#3a070b', '#c9b08f'], ['#ecd5a4', '#6b2a2a']]) for (const d of windowDabs(paper, ink)) {
+      const rim = over(d.coats[0].fill, paper, d.coats[0].opacity), next = over(d.coats[1].fill, rim, d.coats[1].opacity);
+      expect(contrastRatio(rim, paper)).toBeGreaterThan(1.12);
+      expect(contrastRatio(next, rim)).toBeGreaterThan(1.12);
+    }
+    const c = readFileSync(join(import.meta.dir, 'desk-stage.contract'), 'utf8');
+    for (const at of c.matchAll(/^.*\n.*PaintDab\(kind=/gm)) expect(at[0]).not.toContain('opacity=');
+  });
   test('D5 two coats on a slow machine', () => {
     for (const d of windowDabs('#3a070b', '#c9b08f', 1)) { expect(d.coats).toHaveLength(2); expect(d.rest).toHaveLength(2); }
   });

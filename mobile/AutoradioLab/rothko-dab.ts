@@ -7,6 +7,7 @@
 //  D3 the three are told apart by colour alone, or red, yellow and green cannot be named from their hue.
 //  D4 an unfocused window's dabs are as loud as the focused one's, or a dab reaches past its 20 by 20 drawing.
 //  D5 a slow machine draws as many coats as a fast one.
+//  D6 the coats round the full one cannot be seen on a dark window, so the dab reads as a blurred circle; or a page that cannot be closed has a dab dimmed twice.
 import { contrastRatio, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, rgb01ToHex, srgbToLinearRgb, type Rgb01 } from './rothko-field.ts';
 
 export type DabCoat = { id: number; d: string; fill: string; opacity: number };
@@ -15,7 +16,7 @@ export const DAB_KINDS = ['close', 'minimize', 'maximize'] as const;
 // cinnabar, ochre, viridian: [hue, chroma, lightness] on a dark window and on a light one
 const PIGMENT = { close: [[26, 0.155, 0.58], [26, 0.145, 0.47]], minimize: [[82, 0.135, 0.74], [74, 0.115, 0.52]], maximize: [[152, 0.125, 0.65], [152, 0.115, 0.49]] } as const;
 /** Radius, unevenness, opacity and place of each coat, from the rim in. */
-const COATS = [[8.4, 0.2, 0.12, 0, 0], [7.1, 0.17, 0.34, 0.3, 0.2], [5.7, 0.14, 0.9, 0, 0], [3.4, 0.16, 0.3, -0.6, -0.4]] as const;
+const COATS = [[8.8, 0.24, 0.22, 0, 0], [7.2, 0.2, 0.44, 0.35, 0.25], [5.3, 0.18, 0.88, 0, 0], [3.2, 0.18, 0.3, -0.6, -0.4]] as const;
 const REST = [0.08, 0.16, 0.42] as const;
 
 const random = (seed: number) => { let s = seed | 0; return (): number => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -35,7 +36,7 @@ function outline(seed: number, r: number, uneven: number, x: number, y: number):
 const over = (a: Rgb01, b: Rgb01, o: number): Rgb01 => ({ r: a.r * o + b.r * (1 - o), g: a.g * o + b.g * (1 - o), b: a.b * o + b.b * (1 - o) });
 /** The dabs of a window whose paper is `paper`; `quiet` is the ink of a window at rest. At tier 1 the two coats that carry the shape. */
 export function windowDabs(paper: string, quiet: string, tier = 2): Dab[] {
-  const p = hexToRgb01(paper), dark = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(p))).l < 0.5, clear = (h: string): boolean => contrastRatio(rgb01ToHex(over(hexToRgb01(h), p, 0.9)), paper) >= 3.05;
+  const p = hexToRgb01(paper), dark = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(p))).l < 0.5, clear = (h: string): boolean => contrastRatio(rgb01ToHex(over(hexToRgb01(h), p, COATS[2][2])), paper) >= 3.05;
   return DAB_KINDS.map((kind, n) => {
     const [h, c, l0] = PIGMENT[kind][dark ? 0 : 1], tone = (l: number): string => gamutMapOklch({ l: Math.max(0.04, Math.min(0.97, l)), c, h }).hex;
     let l: number = l0;

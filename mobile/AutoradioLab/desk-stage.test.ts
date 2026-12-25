@@ -483,7 +483,7 @@ describe('S14-S18 interactive desktop windows', () => {
     expect(c).toContain('aria-label=(tiled ? "Float the windows" : "Tile the windows")');
     expect(c).toContain('width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)');
     for (const word of ['Minimize', 'Maximize', 'Restore', 'Close', 'Tile', 'Float']) expect(c).not.toContain(`text "${word}"`);
-    expect(c).toMatch(/else\n\s+row width=22 height=40 align-items="center" justify-content="center" opacity=0\.35 aria-hidden=true/);
+    expect(c).toMatch(/else\n\s+row width=22 height=40 align-items="center" justify-content="center" aria-hidden=true/);
     // The owner's no-line rule: no 1px outline on window chrome; the window is one paper field (2026-12-24), with no shadow, and only its body clips.
     expect(c).not.toContain('border-width=1');
     expect(c).not.toContain('border-style="solid"');

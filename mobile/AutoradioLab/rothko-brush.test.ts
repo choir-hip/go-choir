@@ -97,7 +97,7 @@ describe('the brushwork inside a field', () => {
         const covered = vx >= g.bleed + t.x && vx <= g.bleed + t.x + t.w && vy >= g.bleed + t.y && vy <= g.bleed + t.y + t.h;
         expect([`${w}x${h}`, vx, vy, covered]).toEqual([`${w}x${h}`, vx, vy, true]);
       }
-      expect(g.coats).toHaveLength(9);
+      expect(g.coats).toHaveLength(Math.min(w, h) < 60 ? 4 : 9);
     }
     expect(BRUSH_LARGER).toBeGreaterThan(1.3);
     expect(new Set(['a', 'b', 'c', 'd', 'e'].map((k) => { const t = groundPaint(`${k}|600x300`).tiles[1]; return `${t.x},${t.y}`; })).size).toBe(5);
@@ -141,9 +141,38 @@ describe('the brushwork inside a field', () => {
     for (const f of ['pages.contract', 'desk-stage.contract', 'paper.contract', 'radio.contract', 'reader.contract']) { expect(uses(f)).toBe(0); expect(readFileSync(here(f), 'utf8')).not.toContain('th.fieldGround'); }
   });
 
+  test('B10 the seam stays inside the solid paint of its veil, each coat ends before the one beneath, and no edge of it is straight', () => {
+    const c = readFileSync(here('ground.contract'), 'utf8'), seam = c.slice(c.indexOf('component FieldSeam'));
+    expect([...seam.matchAll(/svg position="absolute" left=\(([^)]+)\) top=-22 width=`calc\(100% - \$\{\(([^)]+)\) \* 2\}px\)`/g)].map((m) => [m[1], m[2]])).toEqual([['inset - 10', 'inset - 10'], ['inset', 'inset']]);
+    // only thin paint may lie on the margin
+    expect([...seam.slice(0, seam.lastIndexOf('svg position')).matchAll(/opacity=([\d.]+)$/gm)].map((m) => Number(m[1]))).toEqual([0.14, 0.2, 0.3]);
+    // the sheet's veil is solid from 20 points less 1.6 amplitudes
+    expect(readFileSync(here('ui.contract'), 'utf8')).toContain('room="~20x');
+    const inset = Number(/FieldSeam\(body=th\.paper, inset=(\d+)\)/.exec(readFileSync(here('launcher.contract'), 'utf8'))![1]);
+    for (const [w, h] of [[390, 500], [2000, 680]]) expect(inset).toBeGreaterThanOrEqual(20 - 1.6 * fieldBrush(w, h).amp);
+    const coats = [...seam.matchAll(/path d="M([^"]+)z"/g)].map((m) => m[1].split('L').map((q) => q.split(' ').map(Number)));
+    expect(coats).toHaveLength(6);
+    const left = coats.map((k) => Math.min(...k.map((q) => q[0]))), right = coats.map((k) => Math.max(...k.map((q) => q[0])));
+    left.forEach((v, i) => { expect(v).toBeGreaterThan(i % 3 ? left[i - 1] : 0); expect(right[i]).toBeLessThan(i % 3 ? right[i - 1] : 1000); });
+    for (const k of coats) {
+      const top = k.slice(3, k.length / 2 - 3).map((q) => q[1]), ends = k.filter((q) => q[0] < 20).map((q) => q[1]);
+      expect(Math.max(...top) - Math.min(...top)).toBeGreaterThan(1);
+      expect(Math.max(...ends) - Math.min(...ends)).toBeLessThan(30);
+      for (const q of k) expect(q[1] >= 0 && q[1] <= 44).toBe(true);
+    }
+  });
+  test('B11 a field with a short side under 60 points has the four coats of tier 1, and one of 60 its nine', () => {
+    expect(groundPaint('a|300x56').coats).toHaveLength(4);
+    expect(groundPaint('a|300x56').tiles).toHaveLength(3);
+    expect(groundPaint('a|300x36').tiles).toHaveLength(0);
+    expect(groundPaint('a|300x60').coats).toHaveLength(9);
+    const surface = readFileSync(join(import.meta.dir, '../../frontend/src/lib/surface/field-surface.js'), 'utf8');
+    expect(surface).toContain('tier: Math.min(bucket.width, bucket.height) < SMALL ? 1 : tier');
+    expect(surface).toContain('const SMALL = 60;');
+  });
   test('B5 the landing page has the same strokes, places, cuts and pictures', () => {
     for (const { body, under, inks } of bodies.slice(0, 60)) expect(web.brushTones(body, under, inks)).toEqual(brushTones(body, under, inks));
-    for (const [w, h] of SIZES) { const g = groundPaint(`x|${w}x${h}`), d = g.coats[8].d, margin = Math.ceil(2.9 * fieldBrush(w, h).amp); expect(web.brushTiles(0x80007fff, w, h, margin)).toEqual(brushTiles(0x80007fff, w, h, margin)); expect(web.brushClip(d, g.fullWidth, g.fullHeight)).toBe(g.clip); }
+    for (const [w, h] of SIZES) { const g = groundPaint(`x|${w}x${h}`), d = g.coats.filter((c) => c.opacity === 1).at(-1)!.d, margin = Math.ceil(2.9 * fieldBrush(w, h).amp); expect(web.brushTiles(0x80007fff, w, h, margin)).toEqual(brushTiles(0x80007fff, w, h, margin)); expect(web.brushClip(d, g.fullWidth, g.fullHeight)).toBe(g.clip); }
     const planes = levels() as Record<string, Uint8Array>;
     for (const n of NAMES as string[]) {
       const a = readFileSync(here(`assets/brush/${n}.png`));
@@ -172,7 +201,7 @@ describe('the brushwork inside a field', () => {
 
   test('B8 tier 1 is the same body on fewer coats: the contour, the size and the solid part of a veil do not change, and each coat has its opacity', () => {
     const theme = resolve(decode((BUNDLED as Record<string, never>).rothko), 'dark', false);
-    for (const key of ['s|340x260', 's|108x52', 'bar|360x64', 'menu|340x560~20x20']) {
+    for (const key of ['s|340x260', 's|108x60', 'bar|360x64', 'menu|340x560~20x20']) {
       const full = groundPaint(key, 2), few = groundPaint(key, 1), body = (g: typeof few) => g.coats.filter((c) => c.opacity === 1).at(-1)!.d;
       expect(few.coats).toHaveLength(key.includes('~') ? 5 : 4); expect(few.tiles).toEqual([]);
       expect(body(few)).toBe(body(full)); expect([few.bleed, few.fullWidth, few.fullHeight, few.warm, few.veil]).toEqual([full.bleed, full.fullWidth, full.fullHeight, full.warm, full.veil]);
