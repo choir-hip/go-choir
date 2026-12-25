@@ -328,4 +328,78 @@ describe('E10 and E11 hostile EPUB bounds and linear XML scanning', () => {
     expect(bAlias.chapters.length).toBe(1);
     expect(bAlias.chapters[0].blocks.map((x) => x.text)).toEqual(['once']);
   });
+
+  test('E11 B1 cross-reference amplification caps, memoization, and NIT 1 findRawClose work cleanly', async () => {
+    const timed = async (label: string, data: Uint8Array): Promise<Awaited<ReturnType<typeof parseEpub>>> => {
+      const t0 = Date.now();
+      const res = await parseEpub(data);
+      const ms = Date.now() - t0;
+      expect(ms, `${label} took ${ms}ms`).toBeLessThan(1500);
+      return res;
+    };
+
+    // B1(1): 500 KB properties attribute + 8,000 itemrefs
+    const bigProps = 'x '.repeat(250_000);
+    const refs8k = '<itemref idref="c1"/>'.repeat(8_000);
+    const bProps = await timed('500KB properties + 8k itemrefs', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>ok</p></body>' }],
+      opf: `<package><metadata><title>t</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml" properties="${bigProps}"/></manifest><spine>${refs8k}</spine></package>`,
+    }));
+    expect(bProps.chapters.length).toBe(1);
+
+    // B1(2): 500 KB href attribute + 2,000 itemrefs (rejected cleanly, never truncated to a valid chapter)
+    const bigHref = 'a'.repeat(500_000) + '.xhtml';
+    const refs2k = '<itemref idref="bad"/>'.repeat(2_000);
+    const bHref = await timed('500KB href + 2k itemrefs', book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>ok</p></body>' }],
+      opf: `<package><metadata><title>t</title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="bad" href="${bigHref}" media-type="application/xhtml+xml"/></manifest><spine>${refs2k}<itemref idref="c1"/></spine></package>`,
+    }));
+    expect(bHref.chapters.map((c) => c.id)).toEqual(['c1']);
+    expect(bHref.warnings.length).toBe(0);
+
+    // B1(3a): 60 KB ZIP entry path rejected by safeName without hanging
+    const tLong = Date.now();
+    const longName = 'd/'.repeat(30_000) + 'ch1.xhtml';
+    const longZip = makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: `<package><metadata><title>t</title></metadata><manifest><item id="c1" href="${longName}" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>` },
+      { name: 'OEBPS/' + longName, data: '<body><p>nope</p></body>' },
+    ]);
+    await expect(parseEpub(longZip)).rejects.toThrow(/missing/i);
+    expect(Date.now() - tLong).toBeLessThan(500);
+
+    // B1(3b): 900-char valid deep chapter path + 10,000 unresolved <img> tags
+    const deepDir = 'd/'.repeat(450);
+    const deepChap = `OEBPS/${deepDir}ch1.xhtml`;
+    const tenKImgs = '<img src="missing.png" alt="x"/>'.repeat(10_000);
+    const bDeepImg = await timed('deep chapter + 10k imgs', makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: `<package><metadata><title>t</title></metadata><manifest><item id="c1" href="${deepDir}ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>` },
+      { name: deepChap, data: `<body><p>${tenKImgs}</p></body>` },
+    ]));
+    expect(bDeepImg.chapters.length).toBe(1);
+
+    // B1(4): 900-char valid deep nav/NCX paths + 10,000 anchors + 10,000 NCX <content>
+    const deepNav = `OEBPS/${deepDir}nav.xhtml`;
+    const deepNcx = `OEBPS/${deepDir}toc.ncx`;
+    const tenKAnchors = '<a href="ch1.xhtml">Title</a>'.repeat(10_000);
+    const tenKContents = '<content src="ch1.xhtml"/>'.repeat(10_000);
+    const bDeepToc = await timed('deep nav/ncx + 10k anchors/contents', makeZip([
+      { name: 'mimetype', data: 'application/epub+zip', method: 0 },
+      { name: 'META-INF/container.xml', data: '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>' },
+      { name: 'OEBPS/content.opf', data: `<package><metadata><title>t</title></metadata><manifest><item id="nav" href="${deepDir}nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="${deepDir}toc.ncx" media-type="application/x-dtbncx+xml"/><item id="c1" href="${deepDir}ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>` },
+      { name: deepNav, data: `<nav epub:type="toc">${tenKAnchors}</nav>` },
+      { name: deepNcx, data: `<ncx><navMap><navPoint><navLabel><text>N</text></navLabel>${tenKContents}</navPoint></navMap></ncx>` },
+      { name: deepChap, data: '<body><p>ok</p></body>' },
+    ]));
+    expect(bDeepToc.chapters[0].title).toBe('Title');
+
+    // NIT 1: findRawClose stops tag name scan at '<' so </x</style> still closes <style>
+    const bStyle = await parseEpub(book({
+      chapters: [{ id: 'c1', file: 'ch1.xhtml', xhtml: '<body><p>a</p><style></x</style><p>b</p></body>' }],
+    }));
+    expect(bStyle.chapters[0].blocks.map((x) => x.text)).toEqual(['a', 'b']);
+  });
 });
