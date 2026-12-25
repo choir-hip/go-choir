@@ -28,10 +28,18 @@ neighbours, and is counted as failed.
 
 ## Belief and remaining error
 
-Eligible rows are never more than the rows of the scope, and the worker's
-sweep removes ineligible ones every pass, so the plain count chooses the same
-method. The predicate's count is still needed when the index leaves a list
-short, and is then asked once, bounded.
+Eligible rows are never more than the rows of the scope, so a small plain
+count is always an exact read. The other way the choice can differ, on purpose:
+a scope past the exact bound only because of ineligible rows is answered by the
+index, and says `approximate`, where it was read exactly before. The worker's
+sweep removes ineligible rows every pass, so such a scope lasts minutes; the
+index drops the ineligible candidates it meets and never returns one. When it
+leaves a list short, the predicate's count is asked once, and the short lists
+are read again exactly.
+
+That count stops at the exact bound of eligible rows, not of rows read: a scope
+that is large and almost wholly ineligible is still read whole, after the index
+read. It is the old cost, in a case the sweep ends.
 
 Not explained by this: the 88 partial flushes also wait on a busy disk (a
 restart's first flushes name hundreds of captures), and most empty answers of
