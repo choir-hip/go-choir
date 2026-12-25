@@ -1761,35 +1761,43 @@ func evaluateSurpriseRouting(snap *Snapshot, opts SurpriseCastOptions) []Newsroo
 	pairBest := make(map[surprisePairKey]candidate)
 
 	// 2. Scan recorded non-private collision events targeting active parent forecasts.
-	for _, ev := range ground.collisions {
-		col := ev.Payload.Collision
-		fc, ok := activeForecasts[col.TargetEventID]
+	considerCollision := func(col groundCollision) {
+		fc, ok := activeForecasts[col.targetEventID]
 		if !ok {
-			continue
+			return
 		}
-		if filterSources != nil && !filterSources[col.CaptureSourceID] {
-			continue
+		if filterSources != nil && !filterSources[col.captureSourceID] {
+			return
 		}
-		src, ok := snap.Sources[col.CaptureSourceID]
+		src, ok := snap.Sources[col.captureSourceID]
 		if !ok || IsOwnerPrivateSource(src) {
-			continue
+			return
 		}
 		// Strict Law L4: only post-call captures produce surprises against fc.
 		if !src.ArrivedAt.After(fc.Envelope.CreatedAt) {
-			continue
+			return
 		}
-		k := surprisePairKey{forecastID: col.TargetEventID, sourceID: col.CaptureSourceID}
+		k := surprisePairKey{forecastID: col.targetEventID, sourceID: col.captureSourceID}
 		cand := candidate{
-			forecastID:  col.TargetEventID,
-			sourceID:    col.CaptureSourceID,
-			collisionID: ev.Envelope.ID,
-			relation:    col.Relation,
-			uncertainty: col.Uncertainty,
+			forecastID:  col.targetEventID,
+			sourceID:    col.captureSourceID,
+			collisionID: col.collisionID,
+			relation:    col.relation,
+			uncertainty: col.uncertainty,
 		}
 		if prev, exists := pairBest[k]; !exists ||
 			(cand.relation == CollisionContradicts && prev.relation != CollisionContradicts) ||
 			(cand.relation == prev.relation && cand.collisionID < prev.collisionID) {
 			pairBest[k] = cand
+		}
+	}
+	if d := snap.derivedFor(); d != nil {
+		d.collisions.forEach(snap, ground, filterSources, considerCollision)
+	} else {
+		for _, ev := range snap.Events {
+			if col, ok := toGroundCollision(ev); ok {
+				considerCollision(col)
+			}
 		}
 	}
 

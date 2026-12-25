@@ -1,0 +1,22 @@
+---
+date: 2026-12-25
+title: worldmachine separate ground forecasts from bounded layered active-collisions cache (Wave P4c)
+class: orange
+---
+What: Splits `snapshotDerived.ground` (`internal/worldmachine/snapshot_derived.go`, `snapshot_cache.go`, `store.go`, `newsroom.go`) into two independent immutable sub-caches:
+- `groundForecastIndex` now holds only `active map[string]Event` and `byEntity map[string][]string` (dropping `collisions []Event`). `hasActiveParentGroundForecast` and `hasActiveParentGroundForecastFast` read only `ground.active` and never scan or build collisions.
+- `collisionLayer` holds a lazily built `*cachedActiveCollisions` base indexed `bySource` containing only compact 72-byte `groundCollision` structs targeting **currently active** parent ground forecasts (excluding dead historical collisions targeting settled/superseded forecasts and owner-private collisions), plus bounded immutable copy-on-write deltas (`added`, `removed`, capped at `maxCollisionLayerDepth = 64` collision-modifying write batches). When `ground` is warm, incoming dead collisions targeting non-active forecasts allocate zero layer bytes and reuse the existing `ground` and `collisions` pointers.
+- `ApplyObjects` tracks collision add/replace deltas under `SnapshotCache.mu` (`invCollisions` separate from `invGround`, deduplicating multiple writes to the same `eventID` within one batch so the last write wins and owner-private/non-collision overrides leave no ghost entries), allocates `batchEvents` lazily only when the batch contains a `groundTargetID`, skips `invCollisions` for brand-new owner-private collisions (`toGroundCollision` returns false), and narrows `mapSettlements` / `mapSupersessions` invalidation via `snapshotOp.groundTargetID`: settling or superseding a non-ground forecast no longer invalidates `ground` or `collisions`, while any target missing from `Events` (and the batch) conservatively sets `invGround`.
+- `evaluateSurpriseRouting` iterates collisions through `collisionLayer.forEach` (looking up only `bySource[srcID]` when `OnlySourceIDs` is set) or directly scans `snap.Events` on uncached snapshots without allocating an intermediate `[]Event` slice.
+
+Why: Live Paper `boot+40m` pprof on `51a59d04ece6` (`2026-12-25T22:11:52Z`, Claim `20261225T1925Z` settled `true`) proved Wave P4b cut the 5 target sites `11.0x` (`48.48 GB -> 4.42 GB`), but also exposed a new `40.22 GB` (`17.44%` of total VM `alloc_space`) / `77.89 MB` (`8.00%` of live `inuse_space`) hotspot in `computeGroundForecasts`: `out.collisions` (`63.81 MB` of full `Event` values for every historical collision) was rebuilt from scratch whenever any collision event arrived or any non-ground forecast was settled/superseded, and `hasActiveParentGroundForecast` forced it cold.
+
+Proof: Local only, not proved live yet.
+- `go test -race -count=1 ./internal/worldmachine/...` passed (`47.038s` worldmachine, `1.517s` laneci, covering all existing tests plus `TestWaveP4c*` including `TestWaveP4cSameBatchCollisionOverwriteAndPrivateRemoval`, zero-byte reuse on dead collisions and brand-new owner-private collisions, `>64` layer compaction, targeted non-ground vs unknown settlement invalidation, held-snapshot immutability, shallow-copy isolation, and concurrent readers/writers).
+- `BenchmarkWaveP4cEvaluateSurpriseRoutingWithDeadCollisions` (Apple M1, 200 active + 2,000 settled forecasts, 30,000 historical collisions): `uncached` `EvaluateSurpriseRouting` `13.67 ms/op`, `418,448 B/op`, `3,180 allocs/op` vs real `cache.ApplyObjects` + `layered_cached` `EvaluateSurpriseRouting` `6.67 ms/op`, `320,382 B/op`, `2,987 allocs/op` (`2.05x` faster, `-23.4%` alloc bytes including `ApplyObjects`, `EvaluateSurpriseRouting` decision output, and periodic depth-64 compaction; dead historical collisions and owner-private collisions allocate zero layer bytes when `ground` is warm).
+- `go vet ./internal/worldmachine/...`, `check-entries`, `check-doc-standing` (`423 Standing lines ok`), and `check-guest-security-epoch` (`epoch 129`) passed.
+- Claim `20261225T2215Z-wave-p4c-cuts-ground-collision-allocs` tracks live Paper `boot+40m` verification.
+
+Replaced: Single `groundForecastIndex` bundling `collisions []Event` and invalidating all of `ground` on every collision event, settlement, or supersession.
+
+Undo: `git revert` the landing commit. No stored object schema, tape format, or guest security surface changed.

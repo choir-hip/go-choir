@@ -140,6 +140,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	ops := make([]snapshotOp, 0, len(objs))
 	var touched snapshotMaps
 	var inv derivedInv
+	hasGroundTarget := false
 	for _, obj := range objs {
 		if obj.OwnerID != scope.OwnerID || obj.ComputerID != scope.ComputerID || !isSnapshotKind(obj.ObjectKind) {
 			continue
@@ -154,15 +155,15 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		if op.newEvent != nil {
 			inv |= eventDerivedInv(*op.newEvent)
 		}
+		if op.groundTargetID != "" {
+			hasGroundTarget = true
+		}
 	}
 	if len(ops) == 0 {
 		return
 	}
 	if touched&(mapSources|mapBackings) != 0 {
 		inv |= invSources
-	}
-	if touched&(mapSettlements|mapSupersessions) != 0 {
-		inv |= invGround
 	}
 
 	c.mu.Lock()
@@ -179,18 +180,82 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			c.invalidateLocked(scope)
 			return
 		}
+		var addedCols []groundCollision
+		var addedDropped []bool
+		var batchColIdx map[string]int
+		var removedColIDs []string
+		var batchEvents map[string]Event
+		var seenPrevEvent map[string]struct{}
 		for _, op := range ops {
 			if op.newEvent != nil {
-				if prev, existed := e.snap.Events[op.eventID]; existed {
-					inv |= eventDerivedInv(prev)
+				checkPrev := true
+				if len(ops) > 1 {
+					if seenPrevEvent == nil {
+						seenPrevEvent = make(map[string]struct{}, len(ops))
+					}
+					if _, dup := seenPrevEvent[op.eventID]; dup {
+						checkPrev = false
+					} else {
+						seenPrevEvent[op.eventID] = struct{}{}
+					}
+				}
+				if checkPrev {
+					if prev, existed := e.snap.Events[op.eventID]; existed {
+						inv |= eventDerivedInv(prev)
+						if _, wasCol := toGroundCollision(prev); wasCol {
+							removedColIDs = append(removedColIDs, op.eventID)
+						}
+					}
+				}
+				if gc, isCol := toGroundCollision(*op.newEvent); isCol {
+					if batchColIdx == nil {
+						batchColIdx = make(map[string]int, 4)
+					}
+					if idx, seen := batchColIdx[op.eventID]; seen {
+						addedCols[idx] = gc
+						addedDropped[idx] = false
+					} else {
+						batchColIdx[op.eventID] = len(addedCols)
+						addedCols = append(addedCols, gc)
+						addedDropped = append(addedDropped, false)
+					}
+				} else if idx, seen := batchColIdx[op.eventID]; seen {
+					// Later non-collision or owner-private write in the same
+					// batch suppresses the earlier collision entry.
+					addedDropped[idx] = true
+				}
+				if hasGroundTarget {
+					if batchEvents == nil {
+						batchEvents = make(map[string]Event, 4)
+					}
+					batchEvents[op.eventID] = *op.newEvent
 				}
 			}
+			if op.groundTargetID != "" {
+				target, existed := e.snap.Events[op.groundTargetID]
+				if !existed && batchEvents != nil {
+					target, existed = batchEvents[op.groundTargetID]
+				}
+				if !existed || isParentGroundForecastEvent(target) {
+					inv |= invGround
+				}
+			}
+		}
+		if len(addedCols) > 0 {
+			w := 0
+			for i, gc := range addedCols {
+				if !addedDropped[i] {
+					addedCols[w] = gc
+					w++
+				}
+			}
+			addedCols = addedCols[:w]
 		}
 		e.copyHeld(touched)
 		for _, op := range ops {
 			op.apply(e.snap)
 		}
-		e.snap.derived = e.snap.derived.refreshFor(e.snap, inv)
+		e.snap.derived = e.snap.derived.refreshForCollisions(e.snap, inv, addedCols, removedColIDs)
 	default:
 		if len(e.pending)+len(ops) > maxPendingWrites {
 			c.invalidateLocked(scope)

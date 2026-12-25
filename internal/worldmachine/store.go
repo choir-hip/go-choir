@@ -287,10 +287,11 @@ func isSnapshotKind(kind objectgraph.ObjectKind) bool {
 
 // snapshotOp is one decoded live world-machine object update for SnapshotCache.
 type snapshotOp struct {
-	apply    func(*Snapshot)
-	maps     snapshotMaps
-	eventID  string
-	newEvent *Event
+	apply          func(*Snapshot)
+	maps           snapshotMaps
+	eventID        string
+	newEvent       *Event
+	groundTargetID string
 }
 
 // decodeSnapshotObject decodes one live world-machine object into the change
@@ -345,8 +346,10 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 			return snapshotOp{}, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
 		}
 		touched := mapCitations
+		groundTarget := ""
 		if c.Kind == CiteSupersedes {
 			touched = mapSupersessions
+			groundTarget = c.ToEventID
 		}
 		return snapshotOp{
 			apply: func(snap *Snapshot) {
@@ -356,14 +359,19 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 					snap.Citations[citationKey(c.FromEventID, c.ToEventID)] = c
 				}
 			},
-			maps: touched,
+			maps:           touched,
+			groundTargetID: groundTarget,
 		}, nil
 	case KindSettlement:
 		var st HorizonSettlement
 		if err := json.Unmarshal(obj.Body, &st); err != nil {
 			return snapshotOp{}, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
 		}
-		return snapshotOp{apply: func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st }, maps: mapSettlements}, nil
+		return snapshotOp{
+			apply:          func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st },
+			maps:           mapSettlements,
+			groundTargetID: st.ForecastEventID,
+		}, nil
 	}
 	return snapshotOp{}, fmt.Errorf("decode %s: unknown world-machine kind %q", obj.CanonicalID, obj.ObjectKind)
 }

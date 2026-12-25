@@ -282,7 +282,7 @@ func TestWaveP4bDerivedCacheParityInvalidationAndImmutability(t *testing.T) { //
 		t.Fatal("source update needlessly invalidated derived.scores or derived.ground")
 	}
 
-	// 3. Collision event invalidates ground only, reusing scores and sources.
+	// 3. Collision event updates collisions layer only, reusing ground, scores and sources.
 	var parentID string
 	for id, ev := range s2.Events {
 		if isActiveParentGroundForecast(s2, id, ev) {
@@ -294,6 +294,7 @@ func TestWaveP4bDerivedCacheParityInvalidationAndImmutability(t *testing.T) { //
 		t.Fatal("expected active parent ground forecast")
 	}
 	sourcesAfter2 := s2.derived.sources
+	collisionsBefore := s2.derived.collisions
 	if err := wm.RecordCollision(ctx, Event{
 		Envelope: EventEnvelope{
 			ID:               "ev:col-p4b-1",
@@ -320,13 +321,18 @@ func TestWaveP4bDerivedCacheParityInvalidationAndImmutability(t *testing.T) { //
 	}
 	defer relCol()
 	assertWaveP4bParity(t, sCol, "after-collision")
-	if sCol.derived.ground == groundAfter1 {
-		t.Fatal("collision did not refresh derived.ground")
+	if sCol.derived.ground != groundAfter1 {
+		t.Fatal("collision needlessly invalidated derived.ground")
+	}
+	if sCol.derived.collisions == collisionsBefore {
+		t.Fatal("collision did not refresh derived.collisions")
 	}
 	if sCol.derived.scores != scoresAfter1 || sCol.derived.sources != sourcesAfter2 {
 		t.Fatal("collision needlessly invalidated derived.scores or derived.sources")
 	}
-	if len(heldOld.derived.getGround(heldOld).collisions) != 0 {
+	heldCols := 0
+	heldOld.derived.collisions.forEach(heldOld, heldOld.derived.getGround(heldOld), nil, func(groundCollision) { heldCols++ })
+	if heldCols != 0 {
 		t.Fatal("heldOld snapshot saw later collision")
 	}
 
