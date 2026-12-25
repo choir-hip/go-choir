@@ -422,9 +422,9 @@ any machine.
 ## Versioning and upgrading
 
 - Exact has no releases or CLI package. The pin is the one line in `mobile/exact.pin` (a full 40-character sha; `setup-exact.sh`,
-  `check-exact-pin.sh`, `build-lab.sh` and `exact.sh` all read it). Pinned now: `0aaf1c7924f8e912208c3bc02447da2c58ce5e30`
-  (2026-12-09, moved on 2026-12-10 from `8552d20f9` by reading only, 2,494 commits; the first build at it is the lead's, see
-  [EXACT.md](../EXACT.md#pin-move-2026-12-10-8552d20f9-to-0aaf1c792) and `mobile/exact-patches/README.md`, whose last section is the one-time step
+  `check-exact-pin.sh`, `build-lab.sh` and `exact.sh` all read it). Pinned now: `69f7664971408e43c69ccf5613ce195e65bc3f61`
+  (`exact2-release`, 2026-12-24, moved on 2026-12-25 from `0aaf1c792`, 584 commits; pending Lead build + `gradle --write-locks` on `qa-mac`, see
+  [EXACT.md](../EXACT.md) and `mobile/exact-patches/README.md`, whose section on moving from `0aaf1c792` gives the one-time step
   that takes the old patches off the build tree's checkout before `setup-exact.sh`).
 - `bun exact.mjs update` rewrites the app's `exact.mjs` and would replace our launcher: do not run it. Exact's own upgrade route
   (`docs/start-here.md#upgrading-an-inherited-app`) is `update`, `contract migrate app.contract` (rewrites retired spellings in place),
@@ -470,9 +470,10 @@ git checkout -q --detach origin/lane/exact-pin-upstream
 mobile/scripts/check-exact-pin.sh && echo pin-ok
 ```
 
-Expected from `setup-exact.sh` at `0aaf1c792` (**[unrun]**): `patched: 0002-android-package-shared-libraries.patch` and
-`patched: 0003-media-player-for-background-playback.patch`; `bun install` lines; the 1.100.1 toolchain installed; likely
-`hermes: installing the pinned bundles (online, once per pin)`; last line `exact 0aaf1c7, bun 1.4.2`. Then
+Expected from `setup-exact.sh` at `69f766497` (**[unrun]**): `patched: 0002-android-package-shared-libraries.patch`,
+`patched: 0003-media-player-for-background-playback.patch`, `patched: 0005-web-pan-keeps-its-touch-on-ios.patch`, and
+`patched: 0006-web-no-timeline-search-without-a-drag-timeline.patch`; `bun install` lines; the 1.100.1 toolchain installed; likely
+`hermes: installing the pinned bundles (online, once per pin)`; last line `exact 69f7664, bun 1.4.2`. Then
 `mobile/scripts/exact.sh contract build app.contract --json --errors-only` (about a minute), `exact.sh test web`, then a queue request
 (`printf 'origin/lane/exact-pin-upstream\nbuild\n' > $Q/exact-pin.req`, then `real`) for the iOS build and `proof-real.sh`. Rollback:
 put the old sha back in `mobile/exact.pin` (revert the commit), rerun `setup-exact.sh` (it takes the patches off, checks the old pin out and

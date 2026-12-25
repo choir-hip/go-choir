@@ -14,7 +14,7 @@ armv7 spike branch (`c96b8ed9f`), never on this one, and upstream `754005f955` d
 release publishes an armv7 bundle: build one with `scripts/hermes-armv7-ibex2.patch` applied to Ibex, install it as `.exact-src`'s
 `host/android/PACKAGING.md` says (`scripts/hermes-android.mjs`), or name it in `HERMES_LEAN_SYS_DIR_armv7_linux_androideabi`, which
 `scripts/exact-env.sh` passes to Android builds. Checked on a scratch clone of the pin (deleted afterwards): the four patches pass
-`git apply --check`, apply and reverse in order; `app.contract` compiles; `drag-timeline-flag.test.mjs` and `pan-release.test.mjs` pass with
+`git apply --check`, apply in order and reverse in reverse order; `app.contract` compiles; `drag-timeline-flag.test.mjs` and `pan-release.test.mjs` pass with
 the patches applied. Nothing was built for iOS or Android.
 
 ## Moving the build tree from `0aaf1c792` (the lead, once)
