@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Installs a CI-built Exact Web site into /var/www/go-choir/exact-current on Node B.
 # Run as root by scripts/node-b-ci-gate (`exactweb` verb), read from DEPLOY_COMMIT,
-# with the plain tar of the build on stdin and only the gate's typed values in the
-# environment:
+# with the plain uncompressed tar of the build on stdin and only the gate's typed
+# values in the environment:
 #   DEPLOY_COMMIT  40-hex commit (ancestor of origin/main)
 #   FILE_COUNT     1..10000 regular files
 #   TOTAL_BYTES    1..67108864 total bytes across those files
 #   SHELL_SHA      64-hex SHA-256 of shell.html
 #   ROUTES_SHA     64-hex SHA-256 of routes.json
 #
-# Compatible with scripts/deploy-exact-web: takes the same .exact-lock, writes only
-# exact-current, exact-previous, and .exact-* staging names, and never touches
-# frontend-current or restarts any service. Rollback is `scripts/deploy-exact-web --rollback`.
+# Uses Python 3's stdlib tarfile in raw uncompressed mode ("r:") so GNU tar's
+# read-side auto-decompression and sparse-file extraction cannot bypass stream or
+# byte bounds. Compatible with scripts/deploy-exact-web: takes the same .exact-lock,
+# writes only exact-current, exact-previous, and .exact-* staging names, and never
+# touches frontend-current or restarts any service. Rollback is
+# `scripts/deploy-exact-web --rollback`.
 #
 # Test mode (never as root):
 #   .github/scripts/node-b-ci-exactweb --test-root <dir>
@@ -22,16 +25,6 @@ die() {
   echo "node-b-ci-exactweb: refused: $*" >&2
   exit 1
 }
-
-sha() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum <"$1" | cut -d' ' -f1
-  else
-    shasum -a 256 <"$1" | cut -d' ' -f1
-  fi
-}
-
-regular() { [ -f "$1" ] && [ ! -L "$1" ]; }
 
 root=/var/www/go-choir
 if [ "${1:-}" = "--test-root" ]; then
@@ -50,6 +43,8 @@ fi
 [[ "${SHELL_SHA:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid SHELL_SHA"
 [[ "${ROUTES_SHA:-}" =~ ^[0-9a-f]{64}$ ]] || die "invalid ROUTES_SHA"
 
+command -v python3 >/dev/null 2>&1 || die "python3 is required"
+
 # Refuse a tar stream larger than the manifest could honestly produce (headers + slack, capped at 100 MiB).
 max_stream=$((TOTAL_BYTES + FILE_COUNT * 1024 + 1048576))
 if ((max_stream > 104857600)); then
@@ -62,6 +57,7 @@ id="ci-$$-$(date +%s)"
 next="$root/.exact-next.$id"
 lock="$root/.exact-lock"
 tarball="$root/.exact-upload.$id.tar"
+summary="$root/.exact-summary.$id"
 
 mkdir -p "$root"
 mkdir "$lock" 2>/dev/null || die "$lock exists: another deploy is running"
@@ -70,7 +66,7 @@ cleanup() {
   if [ -n "$moved" ] && [ ! -e "$current" ] && [ -d "$moved" ]; then
     mv "$moved" "$current" || true
   fi
-  rm -rf "$next" "$tarball"
+  rm -rf "$next" "$tarball" "$summary"
   rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -82,54 +78,203 @@ stream_bytes=$(wc -c <"$tarball" | tr -d ' ')
 ((stream_bytes <= max_stream)) || die "upload stream exceeds bound (${max_stream} bytes)"
 
 mkdir "$next"
-# Reject tar entries with absolute paths, parent traversal, links, or special files before extracting.
-listing=$(tar -tvf "$tarball" 2>/dev/null) || die "upload is not a readable tar archive"
-while IFS= read -r entry; do
-  [ -n "$entry" ] || continue
-  typechar="${entry:0:1}"
-  case "$typechar" in
-    d | -) ;;
-    *) die "upload holds a link or special entry" ;;
-  esac
-done <<<"$listing"
-names=$(tar -tf "$tarball" 2>/dev/null) || die "upload listing failed"
-while IFS= read -r name; do
-  [ -n "$name" ] || continue
-  case "$name" in
-    /* | .. | ../* | */../* | */..) die "upload holds an unsafe path: $name" ;;
-  esac
-done <<<"$names"
+python3 -I - "$tarball" "$next" "$summary" "$DEPLOY_COMMIT" "$FILE_COUNT" "$TOTAL_BYTES" "$SHELL_SHA" "$ROUTES_SHA" <<'PY'
+import hashlib
+import json
+import os
+import sys
+import tarfile
 
-tar -xf "$tarball" --no-same-owner --no-same-permissions -C "$next" || die "the upload did not unpack"
+tarball_path, next_dir, summary_path, commit, want_count_s, want_bytes_s, want_shell_sha, want_routes_sha = sys.argv[1:]
+want_count = int(want_count_s)
+want_bytes = int(want_bytes_s)
+max_members = want_count + 2000
+
+def fail(msg):
+    sys.stderr.write(f"node-b-ci-exactweb: refused: {msg}\n")
+    sys.exit(1)
+
+COMPRESSED_MAGICS = (
+    (b"\x1f\x8b", "gzip"),
+    (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\x00", "xz"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"\x04\x22\x4d\x18", "lz4"),
+    (b"LZIP", "lzip"),
+    (b"\x1f\x9d", "compress"),
+    (b"\x1f\xa0", "compress"),
+)
+
+with open(tarball_path, "rb") as raw:
+    head = raw.read(512)
+if not head:
+    fail("empty upload")
+for magic, kind in COMPRESSED_MAGICS:
+    if head.startswith(magic):
+        fail(f"compressed upload ({kind}) is not accepted; send a plain uncompressed tar")
+
+def normalize_member(name):
+    if "\x00" in name or "\\" in name:
+        fail("upload holds a member with NUL or backslash")
+    if name.startswith("/"):
+        fail(f"upload holds an absolute path: {name}")
+    while name.startswith("./"):
+        name = name[2:]
+    if name in ("", "."):
+        return None
+    if name.endswith("/"):
+        name = name.rstrip("/")
+    parts = name.split("/")
+    for part in parts:
+        if part in ("", ".", ".."):
+            fail(f"upload holds an unsafe path: {name}")
+    return "/".join(parts), parts
+
+def has_sparse_header(headers):
+    if not headers:
+        return False
+    return any(str(k).startswith("GNU.sparse") for k in headers.keys())
+
+seen_files = set()
+seen_dirs = set()
+total_bytes = 0
+member_count = 0
+shell_sha = ""
+routes_sha = ""
+
+def ensure_dir(parts):
+    cur = next_dir
+    prefix = []
+    for part in parts:
+        prefix.append(part)
+        rel = "/".join(prefix)
+        if rel in seen_files:
+            fail(f"path collision between directory and file: {rel}")
+        cur = os.path.join(cur, part)
+        if rel not in seen_dirs:
+            os.makedirs(cur, mode=0o755, exist_ok=True)
+            os.chmod(cur, 0o755)
+            seen_dirs.add(rel)
+
+try:
+    with tarfile.open(tarball_path, mode="r:") as tf:
+        if has_sparse_header(tf.pax_headers):
+            fail("archive contains GNU sparse metadata")
+        while True:
+            m = tf.next()
+            if m is None:
+                break
+            member_count += 1
+            if member_count > max_members:
+                fail(f"archive has too many entries (>{max_members})")
+            if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+                fail(f"upload holds a disallowed entry type: {m.name}")
+            if has_sparse_header(m.pax_headers):
+                fail(f"upload holds a sparse member: {m.name}")
+            norm = normalize_member(m.name)
+            if norm is None:
+                continue
+            rel, parts = norm
+            if m.type == tarfile.DIRTYPE:
+                if rel in seen_files:
+                    fail(f"path collision between directory and file: {rel}")
+                ensure_dir(parts)
+                continue
+            if rel in seen_files or rel in seen_dirs:
+                fail(f"duplicate or colliding path: {rel}")
+            if len(seen_files) + 1 > want_count:
+                fail(f"file count exceeds manifest ({want_count})")
+            if m.size < 0 or total_bytes + m.size > want_bytes:
+                fail(f"total byte size exceeds manifest ({want_bytes})")
+            if len(parts) > 1:
+                ensure_dir(parts[:-1])
+            dest = os.path.join(next_dir, *parts)
+            src = tf.extractfile(m)
+            if src is None:
+                fail(f"cannot read member body: {rel}")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(dest, flags, 0o644)
+            written = 0
+            try:
+                with os.fdopen(fd, "wb") as out:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > m.size or total_bytes + written > want_bytes:
+                            fail(f"member exceeds declared or total byte bound: {rel}")
+                        out.write(chunk)
+            finally:
+                src.close()
+            if written != m.size:
+                fail(f"member size mismatch for {rel}: got {written}, declared {m.size}")
+            os.chmod(dest, 0o644)
+            total_bytes += written
+            seen_files.add(rel)
+except tarfile.TarError as exc:
+    fail(f"upload is not a valid uncompressed tar archive: {exc}")
+
+if len(seen_files) != want_count:
+    fail(f"file count mismatch: got {len(seen_files)}, want {want_count}")
+if total_bytes != want_bytes:
+    fail(f"total byte mismatch: got {total_bytes}, want {want_bytes}")
+
+for req in ("shell.html", "index.html", "routes.json"):
+    if req not in seen_files:
+        fail(f"the upload has no {req}")
+
+def read_and_hash(rel):
+    p = os.path.join(next_dir, *rel.split("/"))
+    with open(p, "rb") as f:
+        data = f.read()
+    return data, hashlib.sha256(data).hexdigest()
+
+shell_bytes, shell_sha = read_and_hash("shell.html")
+index_bytes, index_sha = read_and_hash("index.html")
+routes_bytes, routes_sha = read_and_hash("routes.json")
+
+if b'<base href="/exact/">' not in shell_bytes:
+    fail("shell.html does not have base /exact/")
+if b'<base href="/exact/">' not in index_bytes:
+    fail("index.html does not have base /exact/")
+if shell_sha != want_shell_sha:
+    fail("shell.html sha256 mismatch")
+if routes_sha != want_routes_sha:
+    fail("routes.json sha256 mismatch")
+
+try:
+    table = json.loads(routes_bytes.decode("utf-8"))
+except (UnicodeDecodeError, ValueError):
+    fail("routes.json is not valid UTF-8 JSON")
+if not isinstance(table, dict) or table.get("base") != "/exact/":
+    fail("routes.json has invalid or wrong base")
+files_map = table.get("files")
+if not isinstance(files_map, dict) or not files_map:
+    fail("routes.json names no content-named files")
+for k, v in files_map.items():
+    if not isinstance(v, str) or not v or v not in seen_files:
+        fail(f"routes.json files entry {k!r} names absent or invalid file {v!r}")
+
+sorted_files = sorted(seen_files)
+wasms = [f for f in sorted_files if f.endswith(".wasm")]
+plans = [f for f in sorted_files if f.endswith(".plan")]
+if not wasms:
+    fail("the upload has no .wasm file")
+if not plans:
+    fail("the upload has no .plan file")
+
+with open(summary_path, "w", encoding="utf-8") as sf:
+    sf.write(f"commit {commit}\n")
+    sf.write(f"sha index.html {index_sha}\n")
+    sf.write(f"sha shell.html {shell_sha}\n")
+    sf.write(f"wasm {wasms[0]}\n")
+    sf.write(f"plan {plans[0]}\n")
+PY
+
 rm -f "$tarball"
-
-for f in shell.html index.html routes.json; do
-  regular "$next/$f" || die "the upload has no $f"
-done
-[ -z "$(find "$next" ! -type f ! -type d)" ] || die "the upload holds a link or special file"
-[ -z "$(find "$next" -type f -links +1)" ] || die "the upload holds a hard link"
-
-got_count=$(find "$next" -type f | wc -l | tr -d ' ')
-[ "$got_count" = "$FILE_COUNT" ] || die "file count mismatch: got ${got_count}, want ${FILE_COUNT}"
-
-got_bytes=$(find "$next" -type f -exec cat {} + | wc -c | tr -d ' ')
-[ "$got_bytes" = "$TOTAL_BYTES" ] || die "total byte mismatch: got ${got_bytes}, want ${TOTAL_BYTES}"
-
-grep -Fq '<base href="/exact/">' "$next/shell.html" || die "shell.html does not have base /exact/"
-grep -Fq '<base href="/exact/">' "$next/index.html" || die "index.html does not have base /exact/"
-
-command -v jq >/dev/null 2>&1 || die "jq is required to validate routes.json"
-jq -e '.base == "/exact/" and (.files | type == "object" and length > 0)' "$next/routes.json" >/dev/null ||
-  die "routes.json is invalid or has wrong base"
-
-[ "$(sha "$next/shell.html")" = "$SHELL_SHA" ] || die "shell.html sha256 mismatch"
-[ "$(sha "$next/routes.json")" = "$ROUTES_SHA" ] || die "routes.json sha256 mismatch"
-
-[ -n "$(find "$next" -type f -name '*.wasm' | head -n 1)" ] || die "the upload has no .wasm file"
-[ -n "$(find "$next" -type f -name '*.plan' | head -n 1)" ] || die "the upload has no .plan file"
-
-find "$next" -type d -exec chmod 0755 {} +
-find "$next" -type f -exec chmod 0644 {} +
 
 rm -rf "$previous"
 if [ -e "$current" ]; then
@@ -139,11 +284,5 @@ fi
 mv "$next" "$current"
 moved=""
 
-echo "commit ${DEPLOY_COMMIT}"
-for f in index.html shell.html; do
-  if regular "$current/$f"; then echo "sha $f $(sha "$current/$f")"; fi
-done
-for ext in wasm plan; do
-  f=$(cd "$current" && find . -type f -name "*.$ext" | LC_ALL=C sort | head -n 1)
-  if [ -n "$f" ]; then echo "$ext ${f#./}"; fi
-done
+cat "$summary"
+rm -f "$summary"

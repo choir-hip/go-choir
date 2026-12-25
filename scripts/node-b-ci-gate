@@ -103,16 +103,16 @@ epoch_gate() {
   esac
   local copy status=0 out
   copy=$(mktemp)
-  if git -C "$repo" cat-file -e "${base}:${epoch_check_script}" 2>/dev/null; then
-    git -C "$repo" show "${base}:${epoch_check_script}" >"$copy"
-  elif git -C "$repo" show "${commit}:${epoch_check_script}" >"$copy" 2>/dev/null; then
+  if git -C "$repo" cat-file -e "${base}:${epoch_check_script}" 2>/dev/null 9>&-; then
+    git -C "$repo" show "${base}:${epoch_check_script}" >"$copy" 9>&-
+  elif git -C "$repo" show "${commit}:${epoch_check_script}" >"$copy" 2>/dev/null 9>&-; then
     echo "node-b-ci-gate: epoch: the base has no check; running the commit's own (first adoption)" >&2
   else
     rm -f "$copy"
     echo "node-b-ci-gate: epoch: no check script in the base or the commit; skipped" >&2
     return 0
   fi
-  out=$(cd "$repo" && bash "$copy" --base "$base" --head "$commit" 2>&1) || status=$?
+  out=$(cd "$repo" && bash "$copy" --base "$base" --head "$commit" 2>&1 9>&-) || status=$?
   rm -f "$copy"
   printf '%s\n' "$out" | sed 's/^/node-b-ci-gate: epoch: /' >&2
   if [ "$status" -ne 0 ]; then

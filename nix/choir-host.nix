@@ -40,7 +40,7 @@ let
   # CI deploy channel (SDC SEC-14;
   # docs/problems/ci-deploys-to-node-b-as-root-2026-10-21.md). The CI key
   # logs in as choir-deploy with one forced command, which can only run the
-  # gate as root. The gate accepts three verbs (receipt, prebuild, deploy)
+  # gate as root. The gate accepts four verbs (receipt, prebuild, deploy, exactweb)
   # with typed values and runs the deploy program read from a commit on main.
   ciDeployKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHR2N41wH+Uw3BFTbgThe4f4PGnODEcm6nVI6aPN2ugf github-actions-deploy@go-choir";
   # The replacement deploy key (2026-12-02). Its private half exists only as

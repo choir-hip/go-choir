@@ -585,10 +585,16 @@ ew_run "$ew_d1" "$fc1" "$((tb1 + 1))" "$ss1" "$rs1" >/dev/null 2>&1 && fail "exa
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
 printf '<!doctype html><title>local</title>\n' >"$ew_bad/shell.html"
 ew_run "$ew_bad" "$fc1" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$rs1" >/dev/null 2>&1 && fail "exactweb accepted missing base href"
-# Wrong routes.json base.
+# Wrong routes.json base, non-string value, and absent target file.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
 printf '{"base":"/","files":{"app":"assets/a.wasm"}}\n' >"$ew_bad/routes.json"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted wrong routes.json base"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/exact/","files":{"app":123}}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted non-string routes.json file entry"
+ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"
+printf '{"base":"/exact/","files":{"app":"assets/missing.wasm"}}\n' >"$ew_bad/routes.json"
+ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted absent routes.json file entry"
 # Missing .wasm.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; rm -f "$ew_bad/assets/a.wasm"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted missing wasm"
@@ -598,17 +604,59 @@ ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_ba
 # Hard link refused.
 ew_bad="$ew_tmp/bad"; ew_make_dist "$ew_bad"; ln "$ew_bad/shell.html" "$ew_bad/dup.html"
 ew_run "$ew_bad" "$(find "$ew_bad" -type f | wc -l | tr -d ' ')" "$(find "$ew_bad" -type f -exec cat {} + | wc -c | tr -d ' ')" "$(ew_sha256 "$ew_bad/shell.html")" "$(ew_sha256 "$ew_bad/routes.json")" >/dev/null 2>&1 && fail "exactweb accepted hard link"
-# Path traversal refused.
-python3 - "$ew_tmp/trav.tar" <<'PY'
-import io, sys, tarfile
-with tarfile.open(sys.argv[1], "w", format=tarfile.GNU_FORMAT) as t:
+# Path traversal refused even alongside a complete valid dist matching manifest counts and hashes.
+python3 - "$ew_d1" "$ew_tmp/trav.tar" <<'PY'
+import io, os, sys, tarfile
+src, out = sys.argv[1], sys.argv[2]
+with tarfile.open(out, "w", format=tarfile.GNU_FORMAT) as t:
+    for root, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src)
+            t.add(full, arcname=rel, recursive=False)
     d = b"bad"
     i = tarfile.TarInfo("../escape")
     i.size = len(d)
     t.addfile(i, io.BytesIO(d))
 PY
-env DEPLOY_COMMIT="$sha" FILE_COUNT=1 TOTAL_BYTES=3 SHELL_SHA="$ew_sha" ROUTES_SHA="$ew_routes" \
-  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/trav.tar" >/dev/null 2>&1 && fail "exactweb accepted path traversal"
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$((tb1 + 3))" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/trav.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted path traversal"
+grep -Fq "unsafe path" <<<"$ew_err" || fail "path traversal did not fail on unsafe-path guard: $ew_err"
+[ ! -e "$ew_root/escape" ] && [ ! -e "$ew_tmp/escape" ] || fail "path traversal created a file outside staging"
+# Gzip-compressed valid dist tar refused before extraction.
+(cd "$ew_d1" && COPYFILE_DISABLE=1 tar -czf "$ew_tmp/dist.tar.gz" .)
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$fc1" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/dist.tar.gz" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted gzip-compressed tar"
+grep -Fq "compressed upload" <<<"$ew_err" || fail "gzip tar did not fail on compression guard: $ew_err"
+# PAX sparse-file metadata refused.
+python3 - "$ew_d1" "$ew_tmp/sparse.tar" <<'PY'
+import io, os, sys, tarfile
+src, out = sys.argv[1], sys.argv[2]
+with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as t:
+    for root, _, files in os.walk(src):
+        for fn in sorted(files):
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src)
+            t.add(full, arcname=rel, recursive=False)
+    i = tarfile.TarInfo("sparse.bin")
+    i.size = 0
+    i.pax_headers = {
+        "GNU.sparse.major": "1",
+        "GNU.sparse.minor": "0",
+        "GNU.sparse.realsize": "1073741824",
+        "GNU.sparse.name": "sparse.bin",
+    }
+    t.addfile(i, io.BytesIO(b""))
+PY
+status=0
+ew_err=$(env DEPLOY_COMMIT="$sha" FILE_COUNT="$((fc1 + 1))" TOTAL_BYTES="$tb1" SHELL_SHA="$ss1" ROUTES_SHA="$rs1" \
+  "$ew_prog" --test-root "$ew_root" <"$ew_tmp/sparse.tar" 2>&1) || status=$?
+[ "$status" -ne 0 ] || fail "exactweb accepted PAX sparse tar"
+grep -Fq "sparse" <<<"$ew_err" || fail "sparse tar did not fail on sparse guard: $ew_err"
 # Lock refusal.
 mkdir "$ew_root/.exact-lock"
 ew_run "$ew_d1" "$fc1" "$tb1" "$ss1" "$rs1" >/dev/null 2>&1 && { rmdir "$ew_root/.exact-lock"; fail "exactweb ignored .exact-lock"; }
@@ -616,5 +664,16 @@ rmdir "$ew_root/.exact-lock"
 # Previous refusals left exact-current and frontend-current untouched.
 [ "$(ew_sha256 "$ew_root/exact-current/shell.html")" = "$ss2" ] || fail "refused exactweb changed exact-current"
 [ "$(cat "$ew_root/frontend-current/index.html")" = "keep-frontend" ] || fail "refused exactweb changed frontend-current"
+# Compatibility: scripts/deploy-exact-web --rollback restores v1 from an exactweb install.
+"$root/scripts/deploy-exact-web" --rollback --local-root "$ew_root" --no-verify >/dev/null 2>&1 || fail "deploy-exact-web --rollback failed after exactweb installs"
+[ "$(ew_sha256 "$ew_root/exact-current/shell.html")" = "$ss1" ] || fail "rollback did not restore v1"
+[ "$(ew_sha256 "$ew_root/exact-previous/shell.html")" = "$ss2" ] || fail "rollback did not move v2 to previous"
+[ "$(cat "$ew_root/frontend-current/index.html")" = "keep-frontend" ] || fail "rollback touched frontend-current"
+# Gate-level exactweb invariants: locks before git, checks floor and epoch, never advances floor, closes fd 9 in epoch_gate.
+grep -Fq '[ "$verb" = exactweb ] && lock_gate' <<<"$run_body" || fail "exactweb does not take lock_gate in run()"
+grep -Fq 'if [ "$verb" = deploy ] || [ "$verb" = exactweb ]; then' <<<"$run_body" || fail "exactweb does not run epoch_gate in run()"
+grep -Fq '[ "$verb" = deploy ] && advance_floor "$repo" "$commit" "$checked_floor"' <<<"$run_body" || fail "advance_floor must run only for deploy"
+epoch_body=$(sed -n '/^epoch_gate() {/,/^}/p' "$gate")
+grep -F 'bash "$copy"' <<<"$epoch_body" | grep -Fq '9>&-' || fail "epoch_gate child inherits lock fd 9"
 
 echo "node-b-ci-gate tests passed"
