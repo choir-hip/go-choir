@@ -795,7 +795,10 @@ func (s *Service) relatedCandidates(ctx context.Context, og *ObjectGraphStore, s
 			partial = true
 			return cands, true, nil
 		}
-		// A vector read failure is unavailable meaning, not a failed walk.
+		// A vector read failure is unavailable meaning, not a failed walk; one
+		// that ran out of time makes the walk partial, so it is not cached
+		// without what it missed.
+		partial = partial || isStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded)
 		log.Printf("related: story vectors unavailable: %v", err)
 	} else {
 		cands = mergeRelatedSemanticCandidates(cands, semantic)

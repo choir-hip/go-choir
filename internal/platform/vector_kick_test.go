@@ -24,8 +24,11 @@ package platform
 //   9. a steady stream of served captures makes full passes run back to back.
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -337,5 +340,63 @@ func TestAPassThatOnlyServedNamedCapturesIsNotFollowedAtOnce(t *testing.T) { // 
 	res, err := f.svc.RunVectorPass(context.Background())
 	if err != nil || res.Captures != 1 || res.Served != 1 || res.Worked() {
 		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// A capture written while the pass serves another is served before the captures
+// are counted: it is in no gap, no page is read for it, and nothing remains.
+func TestACaptureServedDuringAPassIsNotCountedInTheGap(t *testing.T) { // 10
+	f := newVecFixture(t)
+	for i := 0; i < 2; i++ {
+		f.story(t, fmt.Sprintf("doc-%d", i), 1, fmt.Sprintf("Story %d", i), storyText(fmt.Sprintf("tag%d", i)), time.Time{})
+	}
+	f.capture(t, "o1", "c1", "first", "First", "first capture text", time.Now().UTC(), false)
+	f.store.SetEmbedder(&writingEmbedder{inner: f.emb, write: func() {
+		f.capture(t, "o1", "c1", "second", "Second", "second capture text", time.Now().UTC(), false)
+	}})
+	pages := 0
+	captureGapBatchHook = func() { pages++ }
+	defer func() { captureGapBatchHook = nil }()
+	res, err := f.svc.RunVectorPass(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Served != 2 || res.CaptureGap != 0 || pages != 0 || f.store.VectorRemaining() != 0 {
+		t.Fatalf("%+v, %d gap pages, %d remaining; want 2 served and no gap", res, pages, f.store.VectorRemaining())
+	}
+}
+
+// What serve embedded out of a page already read counts as held, and leaves
+// the remaining count.
+func TestTheGapLineIsExactWhenPartOfThePageWasServed(t *testing.T) { // 11
+	f := newVecFixture(t)
+	f.captures(t, "o1", "c1", "old", 6, time.Now().UTC().Add(-100*time.Hour), func(i int) string { return fmt.Sprintf("old text number%d", i) }, time.Minute)
+	f.store.takePendingCaptures()
+	f.store.SetEmbedder(&writingEmbedder{inner: f.emb, write: func() {
+		for i := 0; i < 6; i++ {
+			f.store.NoteCapturesWritten(mustCaptureID(t, "o1", fmt.Sprintf("old-%d", i)))
+		}
+	}})
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	f.pass(t)
+	var last string
+	for _, l := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(l, "op=embed_gap shape=captures") {
+			last = l
+		}
+	}
+	if !strings.Contains(last, " have=6 want=6 remaining=0 ") {
+		t.Fatalf("last gap line %q, want have=6 want=6 remaining=0", last)
+	}
+}
+
+func TestANamedCaptureThatCannotBeEmbeddedIsCountedSkipped(t *testing.T) { // 12
+	f := newVecFixture(t)
+	f.capture(t, "o1", "c1", "secret", "Secret", "private text", time.Now().UTC(), true)
+	f.store.NoteCapturesWritten(mustCaptureID(t, "o1", "secret"))
+	if res, err := f.svc.RunVectorPass(context.Background()); err != nil || res.Skipped != 1 || res.Captures != 0 || res.Worked() {
+		t.Fatalf("%+v (%v), want one skipped", res, err)
 	}
 }

@@ -9,6 +9,7 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -113,6 +114,10 @@ func (s *Service) relatedVectorCandidates(ctx context.Context, og *ObjectGraphSt
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		if isStatementTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
+			// Out of time is a partial walk, which is not cached.
+			return nil, err
 		}
 		// Missing pgvector or an older schema is unavailable, not a failure.
 		log.Printf("related: story vectors unavailable: %v", err)
@@ -407,7 +412,10 @@ func (s *Store) capturesSharingKeysBatched(ctx context.Context, keys []captureSi
 // passages, each once with its best passage, nearest first: for each passage the
 // perPassage nearest eligible ones, read as the story search reads them
 // (readNearestStories), so a crowd of withdrawn neighbours hides no open one.
+// All its statements share one deadline.
 func (s *Store) storiesNearVersion(ctx context.Context, version string, perPassage int) ([]VectorStoryHit, error) {
+	ctx, cancel := withVectorDeadline(ctx)
+	defer cancel()
 	tx, err := s.beginVectorRead(ctx)
 	if err != nil {
 		return nil, err

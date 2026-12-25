@@ -261,3 +261,34 @@ func TestTheCountThatChoosesTheReadStopsAtItsThreshold(t *testing.T) { // V6
 		t.Fatalf("counted %d (%v), want 6: one past the threshold", n, err)
 	}
 }
+
+// A vector read that ran out of its own time makes the related walk partial, so
+// the answer is not cached without what it missed.
+func TestARelatedWalkWhoseVectorsRanOutOfTimeIsPartial(t *testing.T) { // V7
+	f := newVecFixture(t)
+	f.story(t, "self", 1, "Harbor", storyText("harbor"), time.Time{})
+	f.story(t, "near", 1, "Harbor", storyText("harbor"), time.Time{})
+	f.pass(t)
+	self, _ := publicationIdentityFor("paper-owner", "self")
+	vs, err := publishedVersions(context.Background(), f.og, self.CanonicalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tune := defaultRelatedTuning()
+	walk := func() (int, bool) {
+		cands, partial, err := f.svc.relatedCandidates(context.Background(), f.og, FrontStory{PublicationID: self.CanonicalID}, self.CanonicalID, vs[0].CanonicalID, nil, tune, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cands), partial
+	}
+	if n, partial := walk(); n != 1 || partial {
+		t.Fatalf("in time: %d candidates, partial %v", n, partial)
+	}
+	old := vectorSearchTimeout
+	vectorSearchTimeout = time.Nanosecond
+	defer func() { vectorSearchTimeout = old }()
+	if n, partial := walk(); n != 0 || !partial {
+		t.Fatalf("out of time: %d candidates, partial %v; want none and partial", n, partial)
+	}
+}

@@ -23,15 +23,16 @@ const (
 	// vectorEfSearch is the HNSW candidate list a search reads; it is raised
 	// from pgvector's 40 (docs/reference/EMBEDDINGGEMMA.md 0.11.2).
 	vectorEfSearch = 200
-	// vectorSearchTimeout is the statement deadline of a search whose context
-	// carries none. A caller that has a deadline (the ranked answer's, 4 s:
-	// capture_rank.go) has that one only: each statement gets what is left of
-	// it, so the two never race.
-	vectorSearchTimeout = "5s"
 	// vectorMinPgvector is the oldest pgvector the code runs on: iterative
 	// index scans (hnsw.iterative_scan, hnsw.max_scan_tuples) are 0.8.0's.
 	vectorMinPgvector = "0.8.0"
 )
+
+// vectorSearchTimeout is the statement deadline of a search whose context
+// carries none. A caller that has a deadline (the ranked answer's, 4 s:
+// capture_rank.go) has that one only: each statement gets what is left of
+// it, so the two never race. A variable so a test can move it.
+var vectorSearchTimeout = 5 * time.Second
 
 // vectorStatementTimeout is nine tenths of the time left to the context's
 // deadline, in whole milliseconds (at least 1), or vectorSearchTimeout when it
@@ -41,7 +42,7 @@ const (
 func vectorStatementTimeout(ctx context.Context) string {
 	d, ok := ctx.Deadline()
 	if !ok {
-		return vectorSearchTimeout
+		return fmt.Sprintf("%dms", vectorSearchTimeout.Milliseconds())
 	}
 	ms := time.Until(d).Milliseconds() * 9 / 10
 	if ms < 1 {
@@ -139,6 +140,22 @@ var ErrVectorsUnavailable = errors.New("vector index is not ready")
 // now because the vectors are unavailable (no embedder, the unit down, the
 // tables not ready) returns no error and a result whose Unavailable says why;
 // only a malformed request or a failed query is an error.
+// setVectorTimeout gives the next statements of a read what is left of its one
+// deadline. A read of several statements asks before each.
+func setVectorTimeout(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = '`+vectorStatementTimeout(ctx)+`'`)
+	return err
+}
+
+// withVectorDeadline gives a read of several statements one deadline when its
+// caller has none.
+func withVectorDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, vectorSearchTimeout)
+}
+
 func (s *Store) SearchVectors(ctx context.Context, req VectorSearchRequest) (res VectorSearchResult, err error) {
 	if s == nil {
 		return res, errors.New("vector search: nil store")
@@ -304,13 +321,19 @@ const vectorStoryNearSpare = 20
 
 // readNearestStories returns the limit nearest eligible passages. When the
 // nearest passages read held too few eligible ones, it reads four times as
-// many, until the limit is met or the read gave every passage it could.
+// many, until the limit is met or the read gave every passage it could. All its
+// statements share one deadline.
 func readNearestStories(ctx context.Context, tx *sql.Tx, lit string, window func([]any) (string, []any), limit int) ([]VectorStoryHit, error) {
 	type nearHit struct {
 		hit      VectorStoryHit
 		eligible bool
 	}
+	ctx, cancel := withVectorDeadline(ctx)
+	defer cancel()
 	for near := limit + vectorStoryNearSpare; ; near *= 4 {
+		if err := setVectorTimeout(ctx, tx); err != nil {
+			return nil, err
+		}
 		q, args := vectorStoryQuery(lit, window, near)
 		read, err := queryRows(ctx, tx, q, args, func(rows *sql.Rows) (nearHit, error) {
 			var h nearHit

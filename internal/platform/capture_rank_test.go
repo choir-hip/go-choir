@@ -692,7 +692,7 @@ func TestRankedAnswerSaysApproximateWhenAListIsTheIndexsAndKeepsANumber(t *testi
 }
 
 func TestVectorStatementDeadlineIsTheCallersOneDeadline(t *testing.T) {
-	if got := vectorStatementTimeout(context.Background()); got != vectorSearchTimeout {
+	if got := vectorStatementTimeout(context.Background()); got != "5000ms" {
 		t.Fatalf("no deadline: %q", got)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)

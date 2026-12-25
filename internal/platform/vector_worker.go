@@ -174,7 +174,9 @@ type VectorPassResult struct {
 	Yielded bool
 	// Removed are vectors deleted because their text is no longer public.
 	Removed int
-	// StoryGap and CaptureGap are the counts without a vector at the start.
+	// StoryGap is the versions without a vector at the start; CaptureGap is
+	// the captures without one when the pass comes to them, after the stories
+	// and after the captures named meanwhile were embedded.
 	StoryGap, CaptureGap int64
 }
 
@@ -718,12 +720,15 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// stories, and again between the steps below. What a step cannot embed now
 	// is in the gap the pass derives.
 	served := 0
+	var refusedStories, refusedCaptures int64
 	serve := func() error {
-		n, nref, err := s.serveNamedCaptures(ctx)
+		n, skipped, nref, err := s.serveNamedCaptures(ctx)
 		served += n + nref
 		res.Served = served
 		res.Captures += n
+		res.Skipped += skipped
 		res.Refused += nref
+		refusedCaptures += int64(nref)
 		return err
 	}
 	if err := serve(); err != nil {
@@ -738,8 +743,7 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// what the last complete walk saw, the walk (a publication's edge read each)
 	// is not repeated. The mark is a hint derived from the tables and held in
 	// this process only; a restart walks once.
-	refusedStories, refusedCaptures, err := s.store.vectorRefusedCounts(ctx, model)
-	if err != nil {
+	if refusedStories, refusedCaptures, err = s.store.vectorRefusedCounts(ctx, model); err != nil {
 		return res, err
 	}
 	var gap []storyVersionRef
@@ -755,14 +759,9 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 		storyWant = storyHave + int64(len(gap))
 	}
 	res.StoryGap = int64(len(gap))
-	captureGap, err := s.store.captureGapCount(ctx, model)
-	if err != nil {
-		return res, err
-	}
-	res.CaptureGap = captureGap
-	s.store.vec.remaining.Store(res.StoryGap + res.CaptureGap)
-	if res.StoryGap+res.CaptureGap > 0 {
-		log.Printf("corpusd vectors pass start stories=%d captures=%d remaining=%d", res.StoryGap, res.CaptureGap, res.StoryGap+res.CaptureGap)
+	s.store.vec.remaining.Store(res.StoryGap)
+	if res.StoryGap > 0 {
+		log.Printf("corpusd vectors pass start stories=%d", res.StoryGap)
 	}
 	var embeddedTotal atomic.Int64
 	progress := func(kind string) {
@@ -855,6 +854,17 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 
 	// Captures, newest first. The keyset cursor passes over a capture that
 	// cannot have a vector (owner-private, no title and no text) once.
+	// Counted here and not at the start: what is named while the stories are
+	// embedded is embedded by serve, so an earlier count names captures that
+	// have their vector by now. Nothing is served between the count and the
+	// first page.
+	if err := serve(); err != nil {
+		return res, err
+	}
+	if res.CaptureGap, err = s.store.captureGapCount(ctx, model); err != nil {
+		return res, err
+	}
+	s.store.vec.remaining.Store(res.CaptureGap)
 	capHave, err := s.store.capturesHeld(ctx, model)
 	if err != nil {
 		return res, err
@@ -868,9 +878,6 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 	// No gap, no walk: a capture written since the count was named to the
 	// worker by its id (runCaptureIDStep), and the next pass counts again.
 	for res.CaptureGap > 0 {
-		if err := serve(); err != nil {
-			return res, err
-		}
 		servedAtPage := served
 		page, err := s.store.captureGapBatch(ctx, model, afterEff, afterID, vectorGapPage)
 		if err != nil {
@@ -892,16 +899,19 @@ func (s *Service) runVectorPass(ctx context.Context, checkEvery, idleInterval ti
 				return res, err
 			}
 			rows := page[start:min(start+vectorBatch, len(page))]
+			// The whole slice leaves the gap here: what serve embedded, too.
+			s.store.vec.remaining.Add(-int64(len(rows)))
 			if served != servedAtPage {
+				all := len(rows)
 				// Something was served since the page was read: a row of it may
 				// have its vector already.
 				if rows, err = s.store.withoutVector(ctx, rows, model); err != nil {
 					return res, err
 				}
+				capHave += int64(all - len(rows))
 			}
 			batchAt := time.Now()
 			n, skipped, nref, err := s.embedCaptureBatch(ctx, rows)
-			s.store.vec.remaining.Add(-int64(len(rows)))
 			res.Captures += n
 			res.Skipped += skipped
 			res.Refused += nref
@@ -1462,27 +1472,27 @@ func (s *Store) sweepVectors(ctx context.Context, sweepStories bool) (n int, err
 // errEmbedderDown; the caller leaves the retry to the full pass and its
 // back-off.
 func (s *Service) runCaptureIDStep(ctx context.Context) (embedded int, err error) {
-	embedded, _, err = s.runCaptureIDs(ctx)
+	embedded, _, _, err = s.runCaptureIDs(ctx)
 	return embedded, err
 }
 
-func (s *Service) runCaptureIDs(ctx context.Context) (embedded, refused int, err error) {
+func (s *Service) runCaptureIDs(ctx context.Context) (embedded, skipped, refused int, err error) {
 	defer func() {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("corpusd vectors ids step err=%v (the full pass takes the retry)", err)
 		}
 	}()
 	if s == nil || s.store == nil || !s.store.VectorsReady() || s.store.embedder() == nil {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	ids := s.store.takePendingCaptures()
 	if len(ids) == 0 {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	started := time.Now()
 	have, err := s.store.captureIDsWithVector(ctx, ids, embedder.ModelHash)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	var rows []captureGapRow
 	for _, id := range ids {
@@ -1490,21 +1500,20 @@ func (s *Service) runCaptureIDs(ctx context.Context) (embedded, refused int, err
 			rows = append(rows, captureGapRow{ID: id})
 		}
 	}
-	skipped := 0
 	for start := 0; start < len(rows); start += vectorBatch {
 		if err := ctx.Err(); err != nil {
-			return embedded, refused, err
+			return embedded, skipped, refused, err
 		}
 		n, sk, nref, err := s.embedCaptureBatch(ctx, rows[start:min(start+vectorBatch, len(rows))])
 		embedded += n
 		skipped += sk
 		refused += nref
 		if err != nil {
-			return embedded, refused, err
+			return embedded, skipped, refused, err
 		}
 	}
 	s.store.vec.stepLog.add(len(ids), embedded, skipped, refused, time.Since(started))
-	return embedded, refused, nil
+	return embedded, skipped, refused, nil
 }
 
 // serveNamedCaptures embeds the captures written since the last look, from
@@ -1515,18 +1524,18 @@ func (s *Service) runCaptureIDs(ctx context.Context) (embedded, refused int, err
 // must end the pass: a cancelled context, or an embedder that is down.
 // One look takes the whole set, so under a burst the pass advances a story, or a
 // batch of the backlog, between looks: slower, never stopped.
-func (s *Service) serveNamedCaptures(ctx context.Context) (embedded, refused int, err error) {
+func (s *Service) serveNamedCaptures(ctx context.Context) (embedded, skipped, refused int, err error) {
 	if err := ctx.Err(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if s.store.pendingCaptureCount() == 0 {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
-	embedded, refused, err = s.runCaptureIDs(ctx)
+	embedded, skipped, refused, err = s.runCaptureIDs(ctx)
 	if ctx.Err() != nil || errors.Is(err, errEmbedderDown) {
-		return embedded, refused, err
+		return embedded, skipped, refused, err
 	}
-	return embedded, refused, nil // any other failure is logged there, and the gap still holds the capture
+	return embedded, skipped, refused, nil // any other failure is logged there, and the gap still holds the capture
 }
 
 // withoutVector drops the rows that have a vector of the model by now.
@@ -1615,7 +1624,7 @@ func (s *Service) StartVectorWorker(ctx context.Context) {
 					// A pass that worked is followed at once by another, which
 					// sweeps and counts first; what was just written goes before
 					// it. An embedder that fails here is the pass's to find.
-					_, _, _ = s.serveNamedCaptures(ctx)
+					_, _, _, _ = s.serveNamedCaptures(ctx)
 				}
 				res, err := s.runVectorPass(ctx, checkEvery, idle)
 				if ctx.Err() != nil {
