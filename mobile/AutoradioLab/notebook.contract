@@ -8,7 +8,7 @@
 use Theme from "@choir/autoradio"
 use NotebookPageInfo from "./notebook-types.contract"
 use AccountView from "./account-state-types.contract"
-use ToolScroll, Btn, SectionHeader from "./ui.contract"
+use ToolScroll, TextBtn, SectionHeader from "./ui.contract"
 
 component NotebookPage
   inject
@@ -28,9 +28,9 @@ component NotebookPage
         row gap=16 align-items="center"
           if nb.docAddress != "" and acs.state == "signedIn"
             button press=openPage(nb.docAddress, "My notebook") testId="notebook-edit" appearance="none" aria-label="Open the notebook to edit it"
-              Btn(label="Edit the notebook", primary=false, wide=false)
+              TextBtn(label="Edit the notebook", wide=false)
           button press=notebookDo("refresh", "") testId="notebook-refresh" appearance="none" aria-label="Refresh the notebook"
-            Btn(label="Refresh", primary=false, wide=false)
+            TextBtn(label="Refresh", wide=false)
         if nb.docNotice != ""
           text nb.docNotice font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="notebook-doc-notice"
         if nb.docState == "loading"

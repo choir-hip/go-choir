@@ -20,7 +20,7 @@ use SettingsAccount, AboutBuild, SettingsComputer, AboutInfo, DiagnosticStatus f
 use AccountView from "./account-state-types.contract"
 use TakesPageInfo from "./takes-types.contract"
 use DeleteView from "./account-types.contract"
-use ToolScroll, Card, Btn, SegmentedTrack, SegmentFace, PlainList, Breath, dyn from "./ui.contract"
+use ToolScroll, Card, TextBtn, SegmentedTrack, SegmentFace, PlainList, Breath, dyn from "./ui.contract"
 use SpecimenMedallion from "./ornament.contract"
 use ModelsHome, ReadingVoiceSection from "./models.contract"
 use LearnCard from "./learn.contract"
@@ -250,10 +250,10 @@ component RootScreen
           text (voicep.line != "" ? voicep.line : "The radio learns your voice from what you say to it. It stays on this phone and is never uploaded.") font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
           row gap=10
             button press=learnVoice testId="settings-voice-learn" appearance="none"
-              Btn(label=(voicep.learned ? "Learn it again" : "Learn my voice"), primary=false, wide=false)
+              TextBtn(label=(voicep.learned ? "Learn it again" : "Learn my voice"), wide=false)
             if voicep.learned or voicep.heard > 0
               button press=forgetVoice testId="settings-voice-forget" appearance="none"
-                Btn(label="Forget my voice", primary=false, wide=false)
+                TextBtn(label="Forget my voice", wide=false)
           if voicep.credit != ""
             text voicep.credit font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
       SectionLabel(label="The paper")
@@ -294,7 +294,7 @@ component AppearanceScreen
                   ::placeholder
                     color=th.muted
             button press=loadThemeDoc testId="settings-theme-load" appearance="none"
-              Btn(label="Add", primary=false, wide=false)
+              TextBtn(label="Add", wide=false)
           if tc.status != ""
             text tc.status testId="settings-theme-status" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg
       SectionLabel(label="Type")
@@ -399,7 +399,7 @@ component TakeBlocks
                 text b.handle font-family=th.fontHead font-size="-exact-body" font-weight=600 color=th.fg
                 text b.line font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted
               button press=takeUnblock(b.id) testId=`take-unblock-${b.id}` appearance="none" aria-label=`Unblock ${b.handle}`
-                Btn(label="Unblock", primary=false, wide=false)
+                TextBtn(label="Unblock", wide=false)
       if tp.moderation != ""
         text tp.moderation testId="settings-take-moderation" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.fg
 

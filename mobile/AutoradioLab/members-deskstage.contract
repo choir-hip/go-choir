@@ -130,7 +130,8 @@ members Autoradio
   // The frames as drawn. While the App Dock is up the windows are fitted above it (tiles are laid out again, others clamped); the kept frames
   // do not change, so the windows return to where they were when the dock empties.
   derive deskWorkH = vp.height - deskDockSpace(deskMinimized.length, barLensH)
-  derive deskShown = deskMinimized.length == 0 ? deskFrames : (deskTiled ? deskTileOpen(deskFrames, vp.width, deskWorkH) : deskFrames.map(f => deskClampFrame(f, vp.width, deskWorkH)))
+  // Empty off the stage, so that a phone's page stands in the frame with no address (desk-stage.contract), never in a frame left from a wider window.
+  derive deskShown = deskOn == false ? [] : (deskMinimized.length == 0 ? deskFrames : (deskTiled ? deskTileOpen(deskFrames, vp.width, deskWorkH) : deskFrames.map(f => deskClampFrame(f, vp.width, deskWorkH))))
   // The width of the pane the page in front is in (its desk window's, else the viewport's): what a swipe across that page is measured against.
   derive topPaneW = deskOn and deskHasFrame(deskShown, pg.top) ? deskFrameAt(deskShown, pg.top).w : max(vp.width, 1)
   derive deskDragFrom = deskFrameAt(deskShown, deskDragAddr)

@@ -1019,7 +1019,7 @@ export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, t
 }
 
 /** The contour of one mounted surface, asked by "<seed>|<width>x<height>", or for a veil "<seed>|<width>x<height>~<roomX>x<roomY>" (members-ground.contract). */
-export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
+export type GroundPaint = { key: string; seed: string; bleed: number; fullWidth: number; fullHeight: number; warm: boolean; veil: boolean; clip: string; hasTiles: boolean; px: number; py: number; pw: number; ph: number; wx: number; wy: number; ww: number; wh: number; tiles: BrushTile[]; coats: (GroundCoat & { id: number })[] };
 /** A field with a shorter side than this takes the coats of tier 1: its own would lie closer together than the brush is ragged (design system, section 3). Not a veil: the theme gives one opacity to each coat of its tier. */
 export const SMALL = 60;
 /** The coats up to the body. The two scumbled bands above it are for a field too small for the washes (C14). */
@@ -1032,7 +1032,7 @@ export function groundPaint(key: string, tier = fieldTier()): GroundPaint {
   const g = room ? rothkoVeil(seed, w, h, room[0], room[1], tier) : rothkoGround(seed, w, h, { tier: Math.min(w, h) < SMALL ? Math.min(tier, 1) : tier });
   const margin = Math.ceil(2.9 * fieldBrush(g.width, g.height).amp);
   const tiles = tier < 2 ? [] : brushTiles(g.seed, g.width, g.height, margin), solid = g.coats.filter((c) => c.opacity === 1).at(-1)!;
-  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', tiles, coats: g.coats.slice(0, tiles.length && !room ? BODY_COATS : undefined).map((c, id) => ({ id, ...c })) };
+  return { key, seed, bleed: g.bleed, fullWidth: g.fullWidth, fullHeight: g.fullHeight, warm: (g.seed & 1) === 1, veil: room !== undefined, clip: tiles.length ? brushClip(solid.d, g.fullWidth, g.fullHeight) : 'none', hasTiles: tiles.length > 0, px: tiles[0]?.x ?? 0, py: tiles[0]?.y ?? 0, pw: tiles[0]?.w ?? 0, ph: tiles[0]?.h ?? 0, wx: tiles[1]?.x ?? 0, wy: tiles[1]?.y ?? 0, ww: tiles[1]?.w ?? 0, wh: tiles[1]?.h ?? 0, tiles, coats: g.coats.slice(0, tiles.length && !room ? BODY_COATS : undefined).map((c, id) => ({ id, ...c })) };
 }
 
 /**

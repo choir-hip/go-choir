@@ -35,15 +35,18 @@ fn deskStageOn(isWeb: bool, width: number): bool = isWeb and width >= 840
 
 // The frame for one address in a stable frame list (the stage's keyed loop runs over addresses, never over shapes).
 fn deskFrameAt(frames: DeskFrame[], address: string): DeskFrame =
-  match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => DeskFrame(address=address, x=0, y=0, w=0, h=0, z=0) }
+  match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => DeskFrame(address="", x=0, y=0, w=0, h=0, z=0) }
 
-// The desktop canvas: the pages of the open set float or tile over it on web viewports 840 px wide and above.
+// The desktop canvas: the pages of the open set float or tile over it on web viewports 840 px wide and above. Phones and narrow web pass through it
+// (no clip, no "desk-stage"), so that the pages below it are compiled once for both.
 component DeskStage
   inject
-    th: Theme
+    deskOn: bool
   slot
   view
-    column testId="desk-stage" position="absolute" inset=0 overflow="clip" background-color="transparent"
+    column position="absolute" inset=0 overflow=(deskOn ? "clip" : "visible") background-color="transparent"
+      if deskOn
+        box testId="desk-stage" position="absolute" inset=0 pointer-events="none"
       children
 
 // A window's control: a dab of paint in four coats, thin at the rim and full at the heart (rothko-dab.ts; owner, 2026-12-24: "blended layered dots of paint rather
@@ -64,6 +67,8 @@ component PaintDab
 // maximize/restore, minimize, tile/float and (for non-fixed pages only) close. The window is one paper field from
 // the title bar down (its edge comes from its page's address): no outline, radius or shadow. Inert background content lies under a
 // focus-catcher cover. Only the body clips, so the field's rim and projection reach over the stage.
+// A frame with no address is no window: the single stage of a phone, where this is the page's plain full box, hidden and inert unless its page is in
+// front. One component serves both, so the page inside it is compiled once.
 component DeskWindowChrome
   inject
     th: Theme
@@ -86,42 +91,47 @@ component DeskWindowChrome
     tiled: bool
     maximized: bool
   slot
-  derive moving = deskDragAddr == f.address and deskDragMode == "move"
+  derive on = f.address != ""
+  derive moving = on and deskDragAddr == f.address and deskDragMode == "move"
   view
     column testId=`desk-window-${f.address}` position="absolute" left=f.x top=f.y width=f.w height=f.h z-index=f.z
       translate=(moving ? `${deskMoveX}px ${deskMoveY}px 1px` : "0px 0px")
-      min-width=0 box-sizing="border-box"
-      Ground(seed=f.address, tone="paper")
-      row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=2 padding="0px 6px" box-sizing="border-box"
-        pan=deskDrag(f.address) panrelease=deskDragEnd(f.address) touch-action="none"
-        if isFixed(f.address) == false
-          button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Close ${title}`
+      min-width=(on ? "0px" : "100%") min-height=(on ? "0px" : "100%") box-sizing="border-box"
+      opacity=(on or focused ? 1 : 0) inert=(on == false and focused == false) aria-hidden=(on == false and focused == false) pointer-events=(on or focused ? "auto" : "none")
+      if on
+        Ground(seed=f.address, tone="paper")
+        row testId=`desk-window-bar-${f.address}` width="100%" height=40 align-items="center" gap=2 padding="0px 6px" box-sizing="border-box"
+          pan=deskDrag(f.address) panrelease=deskDragEnd(f.address) touch-action="none"
+          if isFixed(f.address) == false
+            button press=deskClose(f.address) testId=`desk-window-close-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Close ${title}`
+              row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
+                PaintDab(kind="close", on=focused)
+          else
+            row width=22 height=40 align-items="center" justify-content="center" aria-hidden=true
+              PaintDab(kind="close", on=false)
+          button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Minimize ${title}`
             row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-              PaintDab(kind="close", on=focused)
-        else
-          row width=22 height=40 align-items="center" justify-content="center" aria-hidden=true
-            PaintDab(kind="close", on=false)
-        button press=deskMinimize(f.address) testId=`desk-window-minimize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=`Minimize ${title}`
-          row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-            PaintDab(kind="minimize", on=focused)
-        button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
-          row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
-            PaintDab(kind="maximize", on=focused)
-        button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
-          row width="100%" box-sizing="border-box" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
-            text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
-        button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" width=28 height=40 padding=0 aria-label=(tiled ? "Float the windows" : "Tile the windows")
-          row width=28 height=40 align-items="center" justify-content="center" gap=2 pointer-events="none"
-            box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
-            box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
+              PaintDab(kind="minimize", on=focused)
+          button press=deskMaximize(f.address) testId=`desk-window-maximize-${f.address}` appearance="none" width=22 height=40 padding=0 aria-label=(maximized ? `Restore ${title}` : `Maximize ${title}`)
+            row width=22 height=40 align-items="center" justify-content="center" pointer-events="none"
+              PaintDab(kind="maximize", on=focused)
+          button press=deskFocus(f.address) testId=`desk-window-focus-${f.address}` appearance="none" flex=1 min-width=0 height=40 aria-label=`Raise ${title}`
+            row width="100%" box-sizing="border-box" height=40 align-items="center" padding="0px 10px" gap=6 min-width=0
+              text title role="heading" aria-level=2 testId=`desk-window-title-${f.address}` font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg line-clamp=1
+          button press=deskTile testId=`desk-window-tile-${f.address}` appearance="none" width=28 height=40 padding=0 aria-label=(tiled ? "Float the windows" : "Tile the windows")
+            row width=28 height=40 align-items="center" justify-content="center" gap=2 pointer-events="none"
+              box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
+              box width=6 height=12 border-radius=2 background-color=(tiled ? th.accent : th.muted)
       column testId=`desk-window-body-${f.address}` position="relative" width="100%" flex=1 min-height=0 overflow="hidden" align-items="stretch"
         column width="100%" flex=1 min-height=0 position="relative" inert=(focused == false) pointer-events=(focused ? "auto" : "none")
           children
-        if focused == false
-          button press=deskFocus(f.address) testId=`desk-window-cover-${f.address}` position="absolute" inset=0 z-index=50 width="100%" height="100%" appearance="none" padding=0 border-width=0 background-color="transparent" aria-label=`Focus ${title}`
-      box testId=`desk-window-resize-e-${f.address}` position="absolute" top=0 right=0 bottom=0 width=6 pan=deskResize(f.address, "e") panrelease=deskDragEnd(f.address) touch-action="none" z-index=20 cursor="ew-resize" aria-label=`Resize ${title}`
-      box testId=`desk-window-resize-s-${f.address}` position="absolute" left=0 right=0 bottom=0 height=6 pan=deskResize(f.address, "s") panrelease=deskDragEnd(f.address) touch-action="none" z-index=20 cursor="ns-resize" aria-label=`Resize ${title}`
-      box testId=`desk-window-resize-se-${f.address}` position="absolute" right=0 bottom=0 width=10 height=10 pan=deskResize(f.address, "se") panrelease=deskDragEnd(f.address) touch-action="none" z-index=21 cursor="nwse-resize" aria-label=`Resize ${title}`
+        if on
+          if focused == false
+            button press=deskFocus(f.address) testId=`desk-window-cover-${f.address}` position="absolute" inset=0 z-index=50 width="100%" height="100%" appearance="none" padding=0 border-width=0 background-color="transparent" aria-label=`Focus ${title}`
+      if on
+        box testId=`desk-window-resize-e-${f.address}` position="absolute" top=0 right=0 bottom=0 width=6 pan=deskResize(f.address, "e") panrelease=deskDragEnd(f.address) touch-action="none" z-index=20 cursor="ew-resize" aria-label=`Resize ${title}`
+        box testId=`desk-window-resize-s-${f.address}` position="absolute" left=0 right=0 bottom=0 height=6 pan=deskResize(f.address, "s") panrelease=deskDragEnd(f.address) touch-action="none" z-index=20 cursor="ns-resize" aria-label=`Resize ${title}`
+        box testId=`desk-window-resize-se-${f.address}` position="absolute" right=0 bottom=0 width=10 height=10 pan=deskResize(f.address, "se") panrelease=deskDragEnd(f.address) touch-action="none" z-index=21 cursor="nwse-resize" aria-label=`Resize ${title}`
 
 // Where a resize will leave its window: a wash over the stage, above the windows. Laying out one empty box per move is cheap; laying out a story is not.
 component DeskResizeGhost

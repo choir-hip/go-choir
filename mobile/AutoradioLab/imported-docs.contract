@@ -11,7 +11,7 @@
 use Theme, PageList from "@choir/autoradio"
 use ImportedList, ImportedDocInfo, ImportedSection, ImportedBlock, DocView, docInfoAt, docSecAt, docBlockAt, docTextAt, docChapFor from "./imported-types.contract"
 use SkeletonBody, SkeletonRows from "./transitions.contract"
-use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, Btn, EmptyState, dyn from "./ui.contract"
+use PageScroll, BarClear, Emerge, PageHeader, SectionHeader, PlainList, LineRow, ChipFace, TextBtn, EmptyState, dyn from "./ui.contract"
 use Ground, FieldWell from "./ground.contract"
 
 component ImportedDocsPage
@@ -58,7 +58,7 @@ component ImportedDocsPage
         Emerge(delay=th.staggerMs)
           row align-items="center" gap=8 width="100%"
             button press=lbImport testId="reader-import" appearance="none" aria-label="Import file"
-              Btn(label="Import file", primary=false, wide=false)
+              TextBtn(label="Import file", wide=false)
         Emerge(delay=th.staggerMs)
           row align-items="center" gap=8 width="100%"
             column flex=1 min-width=0
@@ -68,11 +68,11 @@ component ImportedDocsPage
                   ::placeholder
                     color=th.muted
             button press=lbImportUrl testId="reader-url-add" appearance="none" aria-label="Import web address"
-              Btn(label="Import URL", primary=false, wide=false)
+              TextBtn(label="Import URL", wide=false)
         Emerge(delay=th.staggerMs)
           column gap=8 width="100%" box-sizing="border-box"
             button press=lbTogglePaste testId="reader-paste-toggle" appearance="none" aria-label=(lbPasteOpen ? "Close paste" : "Paste text")
-              Btn(label=(lbPasteOpen ? "Close paste" : "Paste text"), primary=false, wide=false)
+              TextBtn(label=(lbPasteOpen ? "Close paste" : "Paste text"), wide=false)
             if lbPasteOpen
               column gap=8 width="100%" box-sizing="border-box"
                 FieldWell(seed="reader-paste-title", tone="card")
@@ -86,7 +86,7 @@ component ImportedDocsPage
                     ::placeholder
                       color=th.muted
                 button press=lbImportText testId="reader-paste-add" appearance="none" aria-label="Save pasted text"
-                  Btn(label="Save pasted text", primary=false, wide=false)
+                  TextBtn(label="Save pasted text", wide=false)
       // The system file picker (Add) opens this input; its copy lands under app:/tmp/picked.
       input type="file" id="lib-pick" change=lbPicked aria-label="Choose a file to import" width=1 height=1 opacity=0
 
@@ -161,7 +161,7 @@ component DocPage
         if info.status == "error" or info.status == "notfound" or info.status == "empty"
           row width="100%" box-sizing="border-box" padding="0 20px"
             button press=ldAgain testId="doc-missing-retry" appearance="none" aria-label="Try again"
-              Btn(label="Try again", primary=false, wide=false)
+              TextBtn(label="Try again", wide=false)
     else if showPages
       // The PDF as its pages: the Files viewer's frame (PDFKit in an iframe), one page at a time, re-created on a page change. The frame
       // starts under the status bar and stops at the top of the lens (ctlClear: the lens and the content row).

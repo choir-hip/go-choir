@@ -77,7 +77,7 @@ describe('typography rules', () => {
   });
 
   // T5: a word in a button is an Action; an Action is in a control or on a control's face.
-  const faceComponents = new Set(['Btn', 'ChoiceWord', 'SegmentFace', 'ChipFace', 'ChoiceChip', 'Chip', 'LineRow', 'ListRow', 'Runs', 'ActionWord', 'SettingsBtn', 'Choice', 'BarGlyph', 'PodAction', 'ActionButton']);
+  const faceComponents = new Set(['Btn', 'TextBtn', 'ChoiceWord', 'SegmentFace', 'ChipFace', 'ChoiceChip', 'Chip', 'LineRow', 'ListRow', 'Runs', 'ActionWord', 'SettingsBtn', 'Choice', 'BarGlyph', 'PodAction', 'ActionButton']);
   const titleWords = new Set<string>([]);
   const verbs = new Set(['Play', 'Queue', 'Cancel', 'Close', 'Sign in', 'Not now', 'Try again', 'Delete', 'Share', 'Reload', 'Skip for now', 'Edit my edition', 'Open episode', 'Sections', 'Source', 'Back']);
   test('T5 actions are controls and controls are actions', () => {

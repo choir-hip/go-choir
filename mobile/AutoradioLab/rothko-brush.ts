@@ -110,17 +110,18 @@ export function groundWash(paper: string, card: string, inks: readonly string[])
 }
 
 /** The strokes of one body in a theme, asked by "<body>|<under>|<inks>"; `inks`, parted by ";" with the reading ink first, only where they are not the theme's own (a theme's sample in Settings). "<paper>|<card>|ground" asks for the page's ground. */
-export type BrushPaint = { key: string; coats: { id: number; tint: string }[] };
+export type BrushPaint = { key: string; pigment: string; light: string; dark: string; coats: { id: number; tint: string }[] };
 export function brushPaint(key: string, theme: object): BrushPaint {
   const t = theme as Record<string, string | undefined>;
   const hex = (v: string | undefined): string => { const c = rgb(v ?? ''); return c ? rgb01ToHex({ r: c[0] / 255, g: c[1] / 255, b: c[2] / 255 }) : ''; };
   const [b, u, own] = key.split('|'), body = hex(b), under = hex(u);
-  if (!body || !under) return { key, coats: [] };
+  const none = { pigment: '', light: '', dark: '' };
+  if (!body || !under) return { key, ...none, coats: [] };
   const inks = (own && own !== 'ground' ? own.split(';') : ['fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => t[k])).map(hex).filter((c) => c !== '');
   if (own === 'ground') {
     const g = groundWash(body, under, inks);
-    return { key, coats: [g.base, g.block, g.light, g.dark].map((tint, id) => ({ id, tint })) };
+    return { key, ...none, coats: [g.base, g.block, g.light, g.dark].map((tint, id) => ({ id, tint })) };
   }
   const { pigment, light, dark } = brushTones(body, under, inks);
-  return { key, coats: [pigment, light, dark].map((tint, id) => ({ id, tint })) };
+  return { key, pigment, light, dark, coats: [pigment, light, dark].map((tint, id) => ({ id, tint })) };
 }

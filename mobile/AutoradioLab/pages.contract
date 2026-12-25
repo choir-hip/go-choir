@@ -132,19 +132,16 @@ component PageStage
   derive kept = unfoldRoot.startsWith("paper:") ? unfoldRoot : ""
   derive frames = kept == "" ? [pg.top] : (pg.top == kept or pg.top == "" ? [kept] : [kept, pg.top])
   derive deskAddrs = deskFrames.map(f => f.address)
+  derive shown = deskOn ? deskAddrs : frames
   view
     column position="absolute" inset=0
-      // Wide web only (deskStageOn(inBrowser, vp.width)): every open page is a positioned window on the desk stage.
-      if deskOn
-        DeskStage()
-          column position="absolute" inset=0
-            for g in deskAddrs key=g
-              if deskMinimized.includes(g) == false
-                DeskWindowChrome(f=deskFrameAt(deskShown, g), title=dockName(pfront, pg, g), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
-                  PageFrame(address=g, onbd=onbd, paneW=deskFrameAt(deskShown, g).w, inWindow=true)
+      // Wide web (deskStageOn(inBrowser, vp.width)): every open page is a positioned window on the desk stage. Phones, native hosts and narrow web: the
+      // single-stage stack, one page in front. One loop and one PageFrame for both, since PageFrame holds every page kind and each use compiles it all again.
+      DeskStage()
+        column position="absolute" inset=0
+          for g in shown key=g
+            if deskMinimized.includes(g) == false or deskOn == false
+              DeskWindowChrome(f=deskFrameAt(deskShown, g), title=dockName(pfront, pg, g), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
+                PageFrame(address=g, onbd=onbd, paneW=(deskOn ? deskFrameAt(deskShown, g).w : vp.width), inWindow=deskOn)
+          if deskOn
             DeskResizeGhost()
-      else
-        // Phones, native hosts and narrow web: the exact single-stage stack, one page in front.
-        for g in frames key=g
-          column position="absolute" inset=0 opacity=(g == pg.top ? 1 : 0) inert=(g != pg.top) aria-hidden=(g != pg.top) pointer-events=(g == pg.top ? "auto" : "none")
-            PageFrame(address=g, onbd=onbd, paneW=vp.width, inWindow=false)

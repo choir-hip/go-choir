@@ -4,7 +4,7 @@
 // conversation-retry-<id>, conversation-empty.
 use Theme, ThemeExtras from "@choir/autoradio"
 use ConversationInfo, ConversationRow from "./conversation-types.contract"
-use ToolScroll, Card, Btn, dyn from "./ui.contract"
+use ToolScroll, Card, TextBtn, dyn from "./ui.contract"
 use ScreenTitle, SectionLabel from "./settings.contract"
 
 component ConversationPage
@@ -51,4 +51,4 @@ component ConversationEntryCard
           text r.note font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.danger
         if r.canRetry
           button press=answerRetry(r.id) testId=`conversation-retry-${r.id}` appearance="none"
-            Btn(label="Try again", primary=false, wide=false)
+            TextBtn(label="Try again", wide=false)

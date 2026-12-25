@@ -18,7 +18,7 @@ use Theme, PiPState, PageList, ChoirAuth from "@choir/autoradio"
 use QueueInfo from "./queue-types.contract"
 use RadioPageInfo, RadioPageFacts from "./radio-types.contract"
 use TakesPageInfo from "./takes-types.contract"
-use Card, Btn, SectionHeader, BarClear, Breath from "./ui.contract"
+use Card, TextBtn, SectionHeader, BarClear, Breath from "./ui.contract"
 use OnAirPulse, MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use TakeModerate from "./takes-moderate.contract"
 use GzhelAxis, AxisView, axisCountLabel from "./axis.contract"
@@ -47,7 +47,7 @@ component TakeFlow
           text tp.respondsTo font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="takes-responds"
         text "The radio is paused while you record." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         button press=takesDo("stop", "") testId="takes-stop" appearance="none" align-self="flex-start" aria-label="Stop recording"
-          Btn(label="Stop", primary=false, wide=false)
+          TextBtn(label="Stop", wide=false)
     if tp.state == "transcribing"
       text "Reading what you said…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="takes-wait"
     if tp.state == "review" or tp.state == "publishing"
@@ -60,14 +60,14 @@ component TakeFlow
         if tp.state == "review"
           row gap=16 align-items="center" width="100%"
             button press=takesDo("preview", "") testId="takes-preview" appearance="none" aria-label=(tp.previewing ? "Stop playing back" : "Play back")
-              Btn(label=(tp.previewing ? "Stop" : "Play back"), primary=false, wide=false)
+              TextBtn(label=(tp.previewing ? "Stop" : "Play back"), wide=false)
             button press=takesDo("rerecord", "") testId="takes-rerecord" appearance="none" aria-label="Record it again"
-              Btn(label="Re-record", primary=false, wide=false)
+              TextBtn(label="Re-record", wide=false)
             button press=takesDo("discard", "") testId="takes-discard" appearance="none" aria-label="Discard this take"
-              Btn(label="Discard", primary=false, wide=false)
+              TextBtn(label="Discard", wide=false)
           if tp.canPublish
             button press=takesDo("publish", "") testId="takes-publish" appearance="none" align-self="flex-start" aria-label="Publish this take"
-              Btn(label="Publish", primary=false, wide=false)
+              TextBtn(label="Publish", wide=false)
         else
           text "Publishing…" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted testId="takes-publishing"
     if tp.notice != ""
@@ -266,7 +266,7 @@ component RadioPage
                 text rp.statusLine font-family=th.fontLabel font-size="-exact-subheadline" color=(isError ? th.danger : th.muted) testId="radio-status" line-clamp=3 flex=1 min-width=0
                 if rp.action != ""
                   button press=radioPlay testId="radio-retry" appearance="none" flex-shrink=0 aria-label=rp.action
-                    Btn(label=rp.action, primary=false, wide=false)
+                    TextBtn(label=rp.action, wide=false)
               MastheadOrnament()
             // Signed out the radio still has something to read aloud: the PUBLIC paper's front page (the same list the paper shows: shared code, paper.ts). Play reads the first story and queues the
             // second; each row plays or queues its own. The programme and the voice need the owner's computer (the card above the bar says so, with the one way in). Locked, refused and no-sign-in states offer the public paper too: it is public either way..
@@ -278,7 +278,7 @@ component RadioPage
                     // play and the queue are the native player's: a host with no native package lists the stories and opens them (the reader), it has nothing to play them with
                     if noNative == false
                       button press=playPublic(pfront.routes.slice(0, 1).join(""), pfront.titles.slice(0, 1).join(""), pfront.routes.slice(1, 2).join(""), pfront.titles.slice(1, 2).join("")) testId="radio-play-public" appearance="none" aria-label="Play the public paper"
-                        Btn(label="Play the public paper", primary=false, wide=false)
+                        TextBtn(label="Play the public paper", wide=false)
                   for r, i in pfront.routes.slice(0, 6) key=r
                     row gap=10 width="100%" align-items="center" padding="6px 0" testId=`radio-public-row-${i}`
                       if noNative
@@ -438,7 +438,7 @@ component RadioPage
                       if rp.takeRecord != ""
                         text `${rp.takePublisher} · ${rp.takeRecord}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-take-record"
                       button press=takesDo("mute", rp.takePublisher) testId="radio-take-mute" appearance="none" aria-label=`Never play takes by ${rp.takePublisher}`
-                        Btn(label=`Mute ${rp.takePublisher}`, primary=false, wide=false)
+                        TextBtn(label=`Mute ${rp.takePublisher}`, wide=false)
                       // Report and Block: another person's take, and a signed-in listener (a signed-out one has no account to report from)
                       if au.signedIn and rp.takeID != "" and rp.takePublisher != tp.handle
                         TakeModerate()
@@ -513,7 +513,7 @@ component RadioPage
                                   image "symbol:forward-chevron" color=th.muted pointer-events="none"
                               if h.publisher != ""
                                 button press=takesDo("mute", h.publisher) testId=`radio-heard-mute-${h.n}` appearance="none" align-self="flex-start" aria-label=`Never play takes by ${h.publisher}`
-                                  Btn(label=`Mute ${h.publisher}`, primary=false, wide=false)
+                                  TextBtn(label=`Mute ${h.publisher}`, wide=false)
                               if h.builtOn.length > 0
                                 button press=toggleHeardBuilt(h.id) testId=`radio-heard-built-${h.n}` appearance="none" -exact-layout-transition=tLayout(th.reducedMotion) align-self="flex-start" aria-label=(heardOpen == h.id ? "Hide the stories it was built on" : "Show the stories it was built on")
                                   row min-height=44 align-items="center"
@@ -543,7 +543,7 @@ component RadioPage
                             image "symbol:forward-chevron" color=th.muted pointer-events="none"
                         if rel.queueKind != ""
                           button press=queueLater(rel.queueKind, rel.route, rel.title) testId=`radio-related-queue-${rel.id}` appearance="none" flex-shrink=0 aria-label=`Add ${rel.title} to the queue`
-                            Btn(label="+ Queue", primary=false, wide=false)
+                            TextBtn(label="+ Queue", wide=false)
             // my notebook: what Autoradio has been told and has learned about you (station L6)
             Card(level=1, testId="radio-notebook-card", minHeight=0)
               button press=openPage("notebook:", "My notebook") testId="radio-notebook" appearance="none" width="100%" aria-label="Open my notebook"
@@ -557,7 +557,7 @@ component RadioPage
               SectionHeader(label="Takes")
               if tp.state == "idle"
                 button press=takesDo("record", "") testId="takes-record" appearance="none" align-self="flex-start" aria-label="Record a take"
-                  Btn(label="Record a take", primary=false, wide=false)
+                  TextBtn(label="Record a take", wide=false)
               if tp.record != ""
                 text `Your record: ${tp.record}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="takes-record-line"
               if tp.mine.length > 0
@@ -569,7 +569,7 @@ component RadioPage
                           text t.title font-family=th.fontHead font-size="-exact-subheadline" font-weight=600 color=th.fg text-align="left" line-clamp=1
                           text `${t.state} · ${t.length}` font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
                         button press=takesDo("delete", t.id) testId=`takes-delete-${k}` appearance="none" aria-label=`Delete ${t.title}`
-                          Btn(label="Delete", primary=false, wide=false)
+                          TextBtn(label="Delete", wide=false)
               if tp.muted.length > 0
                 column gap=6 width="100%" testId="takes-muted"
                   SectionHeader(label="Muted voices")
@@ -579,5 +579,5 @@ component RadioPage
                         row align-items="center" gap=8 width="100%" min-height=44 testId=`takes-muted-${k}`
                           text m.line font-family=th.fontLabel font-size="-exact-footnote" color=th.muted flex=1 min-width=0
                           button press=takesDo("unmute", m.handle) testId=`takes-unmute-${k}` appearance="none" aria-label=`Hear ${m.handle} again`
-                            Btn(label="Undo", primary=false, wide=false)
+                            TextBtn(label="Undo", wide=false)
             BarClear()

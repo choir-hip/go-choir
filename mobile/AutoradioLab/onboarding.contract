@@ -14,7 +14,7 @@
 //   ob-topics, ob-explainer, edit-edition, edit-edition-done, edit-edition-link, edit-edition-retry, edit-edition-leave, ob-topic-<label>, ob-topic-open-<label>, ob-trow-<row key>, ob-topic-input, ob-topic-add, ob-selection, ob-survey, ob-sv-<label> (onboarding-survey.contract), ob-talk, ob-topics-done, ob-wait-slot, ob-writing-line,
 //   ob-edition-retry, ob-continue-anyway, ob-edition, ob-edition-open, ob-start-radio, firstrun-card, firstrun-open, ob-setup-device-tier, ob-setup-storage-warning, ob-mobile-storage-warning.
 use Theme, ChoirAuth, Onboarding from "@choir/autoradio"
-use Card, PaperCard, PageScroll, Btn, ListGroup, SelectMark, PageHeader, dyn from "./ui.contract"
+use Card, PaperCard, PageScroll, Btn, TextBtn, ListGroup, SelectMark, PageHeader, dyn from "./ui.contract"
 use Mark from "./mark.contract"
 use VoiceStep from "./voice.contract"
 use AccountView from "./account-state-types.contract"
@@ -84,7 +84,7 @@ component SignInScreen
           if not nameLogin
             text "Waiting for the passkey screen." testId="signin-waiting" text-align="center" font-family=th.fontLabel font-size="-exact-subheadline" color=th.muted
           button press=cancelSignIn testId="signin-cancel" appearance="none"
-            Btn(label="Cancel", primary=false, wide=false)
+            TextBtn(label="Cancel", wide=false)
       if not siv.pending and not signRunning
         column gap=16 align-items="center" width="100%" max-width="26.25rem"
           // In a browser the server signs in by address, so the field comes first; on a phone the passkey alone signs in, and the field is for a new account.
@@ -125,7 +125,7 @@ component SignInScreen
             button press=createAccount testId="signup-create" appearance="none" width="100%"
               Btn(label="Create account", primary=true, wide=true)
           button press=closeAuth testId="signin-close" appearance="none"
-            Btn(label="Not now", primary=false, wide=false)
+            TextBtn(label="Not now", wide=false)
       // A failure line belongs to the flow that made it: the name's under the name form, the sign-up's under the address form, the passkey's always.
       if siv.message != "" and not siv.pending and not signRunning and (siv.mode == "signin" or (siv.mode == "reviewer" and nameLogin) or (siv.mode == "create" and not nameLogin))
         text siv.message testId="signin-message" font-family=th.fontLabel font-size="-exact-footnote" color=th.danger text-align="center"
@@ -191,10 +191,10 @@ component SetupRowItem
           row gap=8
             if canRetry
               button press=obRetry(stage) testId=`ob-retry-${stage}` appearance="none"
-                Btn(label="Try again", primary=false, wide=false)
+                TextBtn(label="Try again", wide=false)
             if canFallback
               button press=obFallback(stage) testId=`ob-fallback-${stage}` appearance="none"
-                Btn(label="Use the fallback", primary=false, wide=false)
+                TextBtn(label="Use the fallback", wide=false)
 
 // One line of the topic tree, drawn as a grouped list (design system: ui.contract). A category is a row 52 tall with ONE left edge: the
 // disclosure chevron at the leading edge (a 48 by 52 tap target; it opens and closes, it does not select), the name as text, a quiet
@@ -283,12 +283,12 @@ component TopicPicker
               ::placeholder
                 color=th.muted
         button press=obAddTopic testId="ob-topic-add" appearance="none" aria-label="Add this topic"
-          Btn(label="Add", primary=false, wide=false)
+          TextBtn(label="Add", wide=false)
       text ep.selectionLine testId="ob-selection" font-family=th.fontLabel font-size="-exact-subheadline" line-height=1.4 color=th.muted
       // How much of each picked topic (K21 O4): the Gzhel seam under every pick; with no account it works the same.
       SurveyPicker()
       button press=obTalk testId="ob-talk" appearance="none" aria-label=talkLabel
-        Btn(label=talkLabel, primary=false, wide=true)
+        TextBtn(label=talkLabel, wide=true)
       text addLabel font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
       text ep.message font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
       text ob.message font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
@@ -323,7 +323,7 @@ component EditEditionPage
             button press=obEditionRetry testId="edit-edition-retry" appearance="none"
               Btn(label="Retry", primary=true, wide=true)
             button press=obEditLeave testId="edit-edition-leave" appearance="none"
-              Btn(label="Leave it as it was", primary=false, wide=true)
+              TextBtn(label="Leave it as it was", wide=true)
       if busy == false and failed == false
         TopicPicker()
         button press=obEditDone testId="edit-edition-done" appearance="none"
@@ -442,7 +442,7 @@ component OnboardingPage
             SetupRowItem(stage=r.stage, name=r.name, model=r.model, sizeLabel=r.sizeLabel, state=r.state, progress=r.progress, statusLine=r.statusLine, numbers=r.numbers, isFallback=r.isFallback, canRetry=r.canRetry, canFallback=r.canFallback, compact=false)
           if failedRows > 0
             button press=obRetryFailed testId="ob-retry-failed" appearance="none"
-              Btn(label="Try the failed models again", primary=false, wide=true)
+              TextBtn(label="Try the failed models again", wide=true)
           text "You can leave this page. The paper keeps playing, and setup carries on." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           button press=obSkip testId="ob-skip" appearance="none" padding=10
             text "Skip for now" font-family=th.fontAction font-size="-exact-subheadline" color=th.muted font-weight=600
@@ -492,7 +492,7 @@ component OnboardingPage
               button press=obHearingYes testId="ob-hearing-yes" appearance="none"
                 Btn(label="Yes, I hear it", primary=true, wide=false)
               button press=obHearingNo testId="ob-hearing-no" appearance="none"
-                Btn(label="No", primary=false, wide=false)
+                TextBtn(label="No", wide=false)
             text ob.message font-family=th.fontLabel font-size="-exact-footnote" color=th.danger
 
       // ---- the person's voice: three sentences read aloud, one more to check (learn.contract, voicelearn.ts)
@@ -543,14 +543,14 @@ component OnboardingPage
               button press=obEditionRetry testId="ob-edition-retry" appearance="none"
                 Btn(label="Retry", primary=true, wide=true)
               button press=obContinueAnyway testId="ob-continue-anyway" appearance="none"
-                Btn(label="Continue anyway", primary=false, wide=true)
+                TextBtn(label="Continue anyway", wide=true)
         button press=obSkip testId="ob-skip" appearance="none" padding=10
           text "Skip for now" font-family=th.fontAction font-size="-exact-subheadline" color=th.muted font-weight=600
 
       // ---- the edition, shown; then the front page and a story
       if ob.step == "done"
         button press=obOpenEdition testId="ob-edition-open" appearance="none"
-          Btn(label="Open your edition", primary=false, wide=true)
+          TextBtn(label="Open your edition", wide=true)
         button press=obFinish testId="ob-start-radio" appearance="none"
           Btn(label="Start the radio", primary=true, wide=true)
         Card(level=2, testId="ob-edition", minHeight=0)

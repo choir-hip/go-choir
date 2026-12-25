@@ -106,6 +106,18 @@ component Btn
         Ground(seed=label, tone="accent")
       text label font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=(primary ? th.onAccent : th.accent) text-align="center"
 
+// The quiet action, a non-primary Btn without the field: the same box and type, and no Ground in any of its many call sites.
+component TextBtn
+  inject
+    th: Theme
+  props
+    label: string
+    wide: bool
+  view
+    row align-items="center" justify-content="center" min-height=44 padding="10px 4px" box-sizing="border-box"
+      width=(wide ? "100%" : "auto") position="relative" z-index=0
+      text label font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent text-align="center"
+
 // ================================================================ the design system (lane autoradio-design, 2026-11-15)
 // One set of values, so a page inherits the look instead of choosing its own. Pages use these components and write no look of their own.
 // THE RULE (owner, 2026-11-15: "no pills. no pills. no outlined bubbles. pills promote bad design, bad typography"):

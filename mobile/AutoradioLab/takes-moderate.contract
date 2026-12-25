@@ -5,7 +5,7 @@
 // take-block-open, take-block-sheet, take-block-confirm, take-block-cancel.
 use Theme from "@choir/autoradio"
 use RadioPageInfo from "./radio-types.contract"
-use Btn, ChoiceWord from "./ui.contract"
+use TextBtn, ChoiceWord from "./ui.contract"
 use FieldWell from "./ground.contract"
 
 component TakeModerate
@@ -28,9 +28,9 @@ component TakeModerate
     column gap=6 width="100%" align-items="flex-start" testId="take-moderate"
       row gap=16 align-items="center" width="100%"
         button press=takeReportOpen(rp.takeID) testId="take-report-open" appearance="none" aria-label="Report this take"
-          Btn(label="Report", primary=false, wide=false)
+          TextBtn(label="Report", wide=false)
         button press=takeBlockOpen(rp.takeID) testId="take-block-open" appearance="none" aria-label=`Block ${rp.takePublisher}`
-          Btn(label=`Block ${rp.takePublisher}`, primary=false, wide=false)
+          TextBtn(label=`Block ${rp.takePublisher}`, wide=false)
       if reportFor == rp.takeID
         column gap=6 width="100%" align-items="flex-start" testId="take-report-sheet"
           text "Why are you reporting this take?" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
@@ -51,14 +51,14 @@ component TakeModerate
           row gap=16 align-items="center"
             if reportReason != ""
               button press=takeReportSubmit testId="take-report-submit" appearance="none" aria-label="Send report"
-                Btn(label="Send report", primary=false, wide=false)
+                TextBtn(label="Send report", wide=false)
             button press=takeReportClose testId="take-report-cancel" appearance="none" aria-label="Cancel the report"
-              Btn(label="Cancel", primary=false, wide=false)
+              TextBtn(label="Cancel", wide=false)
       if blockFor == rp.takeID
         column gap=6 width="100%" align-items="flex-start" testId="take-block-sheet"
           text `Block ${rp.takePublisher}? You will not hear any of their takes. You can unblock them in Settings.` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           row gap=16 align-items="center"
             button press=takeBlockConfirm testId="take-block-confirm" appearance="none" aria-label=`Block ${rp.takePublisher}`
-              Btn(label="Block", primary=false, wide=false)
+              TextBtn(label="Block", wide=false)
             button press=takeBlockCancel testId="take-block-cancel" appearance="none" aria-label="Cancel blocking"
-              Btn(label="Cancel", primary=false, wide=false)
+              TextBtn(label="Cancel", wide=false)

@@ -2,7 +2,7 @@
 // testIds: learn-card, learn-title, learn-line, learn-sentence, learn-count, learn-notice, learn-primary, learn-secondary.
 use Theme from "@choir/autoradio"
 use LearnView from "./learn-types.contract"
-use Card, Btn from "./ui.contract"
+use Card, Btn, TextBtn from "./ui.contract"
 
 component LearnCard
   inject
@@ -31,7 +31,7 @@ component LearnCard
               Btn(label=lrn.primary, primary=flow, wide=true)
           if lrn.primaryOp == "close" and flow == false
             button press=lrnLeaveSettings testId="learn-primary" appearance="none"
-              Btn(label=lrn.primary, primary=false, wide=true)
+              TextBtn(label=lrn.primary, wide=true)
           if lrn.primaryOp != "close"
             button press=lrnPress(lrn.primaryOp) testId="learn-primary" appearance="none"
               Btn(label=lrn.primary, primary=flow, wide=true)

@@ -6,8 +6,11 @@ use GroundPaint, GroundTones, BrushPaint from "./ground-types.contract"
 
 // Whether a key is one of this seed's (a seed may hold the separator, so what follows it must be a size alone), and the keys after one more ask.
 fn groundOf(key: string, seed: string): bool = key.startsWith(`${seed}|`) and key.slice(seed.length + 1).includes("|") == false
+// `keep`, the seed's newest five, is found once by the caller and not once for every key.
+fn groundRoomedWith(keys: string[], seed: string, size: string, room: number, keep: string[]): string[] =
+  keys.filter(k => groundOf(k, seed) == false or keep.includes(k)).concat([`${seed}|${size}`]).slice(0 - room)
 fn groundRoomed(keys: string[], seed: string, size: string, room: number): string[] =
-  keys.filter(k => groundOf(k, seed) == false or keys.filter(o => groundOf(o, seed)).slice(0 - 5).includes(k)).concat([`${seed}|${size}`]).slice(0 - room)
+  groundRoomedWith(keys, seed, size, room, keys.filter(o => groundOf(o, seed)).slice(0 - 5))
 
 members Autoradio
   state groundKeys: string[] = []

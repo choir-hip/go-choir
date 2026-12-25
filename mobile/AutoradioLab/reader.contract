@@ -13,7 +13,7 @@
 use Theme, ReaderDoc, ReaderBlock, ReaderRun, ReaderCite, ReaderRef, ReaderPicture, PageList from "@choir/autoradio"
 use ReaderAimInfo, ReaderFollowInfo from "./reader-types.contract"
 use PaperFront from "./paper-types.contract"
-use PageScroll, Card, Layer, Btn, BarClear, Breath from "./ui.contract"
+use PageScroll, Card, Layer, TextBtn, BarClear, Breath from "./ui.contract"
 use GzhelAxis, AxisView, axisClipTitle from "./axis.contract"
 use UnfoldBar from "./unfold.contract"
 use ClipRow from "./clips.contract"   // lane autoradio-joins
@@ -256,10 +256,10 @@ component VersionsSheet
             text "Viewing" font-family=th.fontLabel font-size="-exact-footnote" color=th.accent
           else
             button press=openPage(v.address, rdoc.title) testId=`reader-version-open-${v.number}` appearance="none"
-              Btn(label="Open", primary=false, wide=false)
+              TextBtn(label="Open", wide=false)
           if address.startsWith("texture:") and v.number != rdoc.latest
             button press=restoreVersion(address, v.address) testId=`reader-version-restore-${v.number}` appearance="none"
-              Btn(label="Restore", primary=false, wide=false)
+              TextBtn(label="Restore", wide=false)
       if rdoc.versions.length == 0
         text "This page has one version." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
 
@@ -388,7 +388,7 @@ component ReaderHead
         text doc.kicker testId="reader-kicker" font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing="0.08em" text-transform="uppercase"
           color=th.muted flex=1
         button press=listen(address, doc.title, doc.plain) testId="reader-listen" appearance="none" aria-label=`Listen to ${doc.title}`
-          Btn(label="Listen", primary=false, wide=false)
+          TextBtn(label="Listen", wide=false)
         button press=showSheet("menu") testId="reader-menu" appearance="none" aria-label="Page menu" width=44 height=44
           image "symbol:ellipsis" color=th.muted
       text doc.title role="heading" aria-level=1 testId="page-title" text-wrap="balance"
@@ -405,7 +405,7 @@ component ReaderHead
       if doc.newer
         for v in doc.versions.filter(v => v.number == doc.latest) key=v.number
           button press=openPage(v.address, doc.title) testId="reader-newer" appearance="none"
-            Btn(label="A newer version exists. Open it", primary=false, wide=false)
+            TextBtn(label="A newer version exists. Open it", wide=false)
       // the story's artwork, as the server attached it, with its credit ("Photo: <creator> · <license>" or "AI illustration"); nothing is drawn when the story has no image
       if doc.imageUrl != ""
         column gap=4 width="100%" align-items="flex-start" margin-top=remv(0.6) testId="reader-image"
@@ -581,7 +581,7 @@ component ReaderBody
             text "Revising" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
             text doc.revisingNote font-family=th.fontLabel font-size="-exact-caption1" color=th.muted line-clamp=1
           button press=stopRevision(address) testId="reader-stop" appearance="none"
-            Btn(label="Stop", primary=false, wide=false)
+            TextBtn(label="Stop", wide=false)
       // the prompt is aimed at this document or one block of it
       if raim.address == address
         row testId="reader-aim" position="absolute" left=16 right=16 bottom="calc(env(safe-area-inset-bottom) + 8px + 56px + 10px)" z-index=6
@@ -630,7 +630,7 @@ component ReaderMessage
         text message testId="reader-message" font-family=th.fontText font-size="-exact-body" line-height=1.4 color=th.muted
         // An error is never a dead end: a way back to the paper.
         button press=openPage("paper:front", "Paper") testId="reader-message-back" appearance="none" margin-top=8
-          Btn(label="Back to the paper", primary=false, wide=false)
+          TextBtn(label="Back to the paper", wide=false)
 
 // The document as text you edit: Exact's Markdown editor over the document's own Markdown (the formatting is drawn, and the controls are in
 // the content row above the bar). It fills the screen from the status bar to the top of the lens, like a Reader document.

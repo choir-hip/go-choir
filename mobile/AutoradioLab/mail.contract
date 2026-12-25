@@ -10,7 +10,7 @@
 use Theme from "@choir/autoradio"
 use AccountView from "./account-state-types.contract"
 use MailBoxView, MailMessageView, MailComposeView, MailSyncView from "./mail-types.contract"
-use PageScroll, Card, Btn, ChoiceWord, dyn from "./ui.contract"
+use PageScroll, Card, TextBtn, ChoiceWord, dyn from "./ui.contract"
 use Swap, SkeletonRows, SkeletonBody, tLayout, tOut from "./transitions.contract"
 use FieldWell from "./ground.contract"
 
@@ -67,7 +67,7 @@ component MailNotice
         text body font-family=th.fontLabel font-size="-exact-callout" color=th.muted line-height=1.4
       if retry
         button press=retryMail testId="mail-retry" appearance="none"
-          Btn(label="Try again", primary=false, wide=false)
+          TextBtn(label="Try again", wide=false)
 
 fn mailLabel(n: string): string = n == "inbox" ? "Inbox" : (n == "drafts" ? "Drafts" : (n == "sent" ? "Sent" : "Quarantine"))
 
@@ -99,7 +99,7 @@ component MailboxPage
         text "Mail" role="heading" aria-level=1 font-family=th.fontHead font-size="-exact-title1" font-weight=700 testId="page-title" flex=1
         if acs.state == "signedIn"
           button press=openPage("mail:new", "New message") testId="mail-compose" appearance="none"
-            Btn(label="New message", primary=false, wide=false)
+            TextBtn(label="New message", wide=false)
       row flex-wrap="wrap" gap=8 width="100%"
         for n in tabs key=n
           button press=mailTab(n) testId=`mail-folder-${n}` appearance="none" padding="0px 12px 0px 0px"
@@ -175,18 +175,18 @@ component MailMessage
         row gap=8 flex-wrap="wrap"
           if msg.canReply
             button press=openPage(`mail:reply/${msg.id}`, `Reply: ${msg.subject}`) testId="mail-reply" appearance="none"
-              Btn(label=msg.replyLabel, primary=false, wide=false)
+              TextBtn(label=msg.replyLabel, wide=false)
           if canAsk
             button press=askMail("Summarise this thread") testId="mail-summarise" appearance="none"
-              Btn(label="Summarise this thread", primary=false, wide=false)
+              TextBtn(label="Summarise this thread", wide=false)
           button press=readMail testId="mail-read" appearance="none"
-            Btn(label="Read it to me", primary=false, wide=false)
+            TextBtn(label="Read it to me", wide=false)
         row gap=8 flex-wrap="wrap"
           if msg.hasOriginal
             button press=toggleMailOriginal testId="mail-original-toggle" appearance="none"
-              Btn(label=(mailOriginal ? "Show text" : "Show original"), primary=false, wide=false)
+              TextBtn(label=(mailOriginal ? "Show text" : "Show original"), wide=false)
           button press=unreadMail testId="mail-unread" appearance="none"
-            Btn(label="Mark unread", primary=false, wide=false)
+            TextBtn(label="Mark unread", wide=false)
         if mailNote != ""
           text mailNote testId="mail-note" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         // The body, in the reader's type. Quoted earlier messages are folded away until asked for.
@@ -268,7 +268,7 @@ component MailCompose
         // saving and asking for an approval need the owner's computer: they close when the phone stops being signed in
         if mailDraftStatus != "approval" and acs.state == "signedIn"
           button press=saveMailDraft testId="mail-save" appearance="none"
-            Btn(label=(mailDraftStatus == "saved" ? "Save again" : "Save draft"), primary=false, wide=false)
+            TextBtn(label=(mailDraftStatus == "saved" ? "Save again" : "Save draft"), wide=false)
       if mcmp.status == "error" and mailDraftId == ""
         MailNotice(testId="mail-error", title="This draft could not be opened", body=mcmp.note, retry=false)
       if mcmp.status != "error" or mailDraftId != ""
@@ -282,14 +282,14 @@ component MailCompose
               text "Sending is your decision. Ask for an approval link by email, read the draft in your browser and send it from there." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
               if acs.state == "signedIn"
                 button press=approveMail testId="mail-approval" appearance="none"
-                  Btn(label="Email me the approval link", primary=false, wide=false)
+                  TextBtn(label="Email me the approval link", wide=false)
         if mailDraftStatus == "approval"
           Card(level=1, testId="mail-approval-card", minHeight=0)
             column gap=8 padding=12
               text mailDraftNote testId="mail-draft-status" font-family=th.fontLabel font-size="-exact-footnote" color=th.success
               if mailDraftUrl != ""
                 button press=openMailReview(mailDraftUrl) testId="mail-open-review" appearance="none"
-                  Btn(label="Open the approval page", primary=false, wide=false)
+                  TextBtn(label="Open the approval page", wide=false)
         column gap=4
           text "To" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
           FieldWell(seed="mail-field-to", tone="card")

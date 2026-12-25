@@ -20,6 +20,16 @@ shape GroundPaint
   warm: bool
   veil: bool
   clip: string
+  // The three washes' places, flat, so that a field draws them without a loop: the pigment (px..) on the box, the light and dark paint (wx..) larger. Zero without tiles.
+  hasTiles: bool
+  px: number
+  py: number
+  pw: number
+  ph: number
+  wx: number
+  wy: number
+  ww: number
+  wh: number
   tiles: BrushTile[]
   coats: GroundCoat[]
 // A window's control as a dab of paint (rothko-dab.ts): its coats in the window in front, and at rest.
@@ -47,4 +57,7 @@ shape BrushCoat
   tint: string
 shape BrushPaint
   key: string
+  pigment: string
+  light: string
+  dark: string
   coats: BrushCoat[]

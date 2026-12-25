@@ -4,7 +4,7 @@
 // as a page. testIds: activity-refresh, activity-section-<name>, activity-row-<id>, activity-status, activity-empty.
 use Theme, ThemeExtras from "@choir/autoradio"
 use ActivityInfo, ActivityItem, SettingsTime from "./settings-types.contract"
-use ToolScroll, Card, Btn, PlainList, dyn from "./ui.contract"
+use ToolScroll, Card, TextBtn, PlainList, dyn from "./ui.contract"
 use SectionLabel, ScreenTitle from "./settings.contract"
 use agoText from "./ago/ago.contract"
 
@@ -23,7 +23,7 @@ component ActivityPage
       row gap=12 align-items="center" width="100%"
         text (act.status == "loading" ? "" : (act.unseen > 0 ? `${act.unseen} new since you last looked` : "Up to date")) testId="activity-status" font-family=th.fontLabel font-size=dyn(tx.sizeMeta) color=th.muted flex=1 min-width=0
         button press=refreshActivity testId="activity-refresh" appearance="none"
-          Btn(label="Refresh", primary=false, wide=false)
+          TextBtn(label="Refresh", wide=false)
       if act.message != ""
         text act.message testId="activity-message" font-family=th.fontLabel font-size=dyn(tx.sizeLabel) color=th.danger
       ActivitySection(label="Now", items=act.live, testId="activity-section-now")

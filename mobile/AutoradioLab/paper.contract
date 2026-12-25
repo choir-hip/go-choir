@@ -9,7 +9,7 @@
 // testIds: page-title, paper-content, paper-axis, paper-axis-item-<view>, paper-axis-view, paper-section-front, paper-section-mine, paper-section-<id>, paper-magazine, paper-magazine-byline-<route>, paper-magazine-response-<route>, paper-cols-<n>, paper-rail, paper-scroll, paper-mine-from, paper-edit-edition, paper-choose-topics, paper-mine-note, paper-band-<id>, paper-story-<route>, paper-art-<route>, paper-art-credit-<route>, paper-play-<route>, paper-status.
 use Theme, ChoirAuth from "@choir/autoradio"
 use PaperFront, PaperBand, PaperItem from "./paper-types.contract"
-use ContentCard, Btn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
+use ContentCard, TextBtn, BarClear, sectionName, Emerge, Breath, dyn from "./ui.contract"
 use MastheadOrnament, CeramicOrnament from "./ornament.contract"
 use FirstRunCard from "./onboarding.contract"
 use AxisView from "./axis.contract"
@@ -336,7 +336,7 @@ component PaperPage
                             text pfront.note font-family=th.fontText font-size="-exact-callout" line-height=1.4 color=th.fg text-align="left" testId="paper-mine-note"
                           if pfront.mineState == "nopicks"
                             button press=openPage("onboarding:edit", "My edition") appearance="none" testId="paper-choose-topics"
-                              Btn(label="Choose topics", primary=false, wide=false)
+                              TextBtn(label="Choose topics", wide=false)
                       // Not set up yet: "Make it yours" (voice setup and the edition topics) until the listener has done it or skipped it. Not on My edition: that
                       // view already says it in its own paragraph with its own action (two prompts for one thing was one too many).
                       // one prompt line at most: the sign-in line first; the edition line once the reader is signed in or has put the sign-in line away
@@ -348,7 +348,7 @@ component PaperPage
                           text pfront.message font-family=th.fontText font-size="-exact-body" line-height=1.4 color=(pfront.status == "error" ? th.danger : th.fg) text-align="center" testId="paper-status"
                           if pfront.status != "empty"
                             button press=paperReload testId="paper-retry" appearance="none"
-                              Btn(label="Try again", primary=false, wide=false)
+                              TextBtn(label="Try again", wide=false)
                       if cols == 1
                         for b, bi in pfront.bands key=b.id
                           Emerge(delay=((bi > 5 ? 5 : bi) * th.staggerMs))

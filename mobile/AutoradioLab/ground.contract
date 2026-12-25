@@ -92,7 +92,7 @@ component FieldGround
     groundAgain(seed, `${w}x${h}${room}`)
   // The brushstrokes (rothko-brush.ts): three pictures of opacity in the body's own colours, cut along the solid paint. Overlay washes pass brush=false.
   // Each mounted field asks at most once per brushKey so evicting past the 200-key room cannot trigger a re-ask churn loop.
-  derive warm = mine.filter(g => g.warm).length > 0
+  derive warm = match mine.at(0) { case some(g) => g.warm, case none => false }
   derive brushKey = `${body}|${warm ? underWarm : under}|${inks}`
   derive strokes = brushed and brush ? brushes.filter(b => b.key == brushKey).slice(0, 1) : []
   action unbrushed(nw: number, nh: number)
@@ -112,10 +112,12 @@ component FieldGround
         if g.tiles.length > 0
           for b in strokes key=b.key
             box testId="field-strokes" position="absolute" left=(0 - g.bleed) top=(0 - g.bleed) width=`calc(100% + ${g.bleed * 2}px)` height=`calc(100% + ${g.bleed * 2}px)` clip-path=g.clip pointer-events="none"
-              // One picture of each, stretched over the field. Its source is chosen here: on the web a picture with its source written out and a computed tint is drawn untinted (2026-12-24).
-              for t in g.tiles key=t.id
-                for c in b.coats.filter(k => k.id == t.id) key=c.id
-                  image (c.id == 0 ? "assets/brush/pigment.png" : (c.id == 1 ? "assets/brush/light.png" : "assets/brush/dark.png")) alt="" object-fit="fill" -exact-tint-color=c.tint position="absolute" left=(g.bleed + t.x) top=(g.bleed + t.y) width=t.w height=t.h
+              // One picture of each, stretched over the field: three flat images, no loop, since this is compiled into every field. Each source is chosen
+              // by a value (hasTiles is true here): on the web a picture with its source written out and a computed tint is drawn untinted (2026-12-24).
+              if b.pigment != ""
+                image (g.hasTiles ? "assets/brush/pigment.png" : "") alt="" object-fit="fill" -exact-tint-color=b.pigment position="absolute" left=(g.bleed + g.px) top=(g.bleed + g.py) width=g.pw height=g.ph
+                image (g.hasTiles ? "assets/brush/light.png" : "") alt="" object-fit="fill" -exact-tint-color=b.light position="absolute" left=(g.bleed + g.wx) top=(g.bleed + g.wy) width=g.ww height=g.wh
+                image (g.hasTiles ? "assets/brush/dark.png" : "") alt="" object-fit="fill" -exact-tint-color=b.dark position="absolute" left=(g.bleed + g.wx) top=(g.bleed + g.wy) width=g.ww height=g.wh
 
 // The ground of a page or of the desk (C16): a canvas a little deeper than the paper, two blocks of paint hung on it, one above the other, and the same slow haze
 // over both. Put it first in a box with `z-index=0`; it takes no pointer. Only in a colour-field theme, and only where there is room (tier T2): elsewhere the box's own

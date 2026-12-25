@@ -7,7 +7,7 @@ use Theme from "@choir/autoradio"
 use ModelsView from "./models-types.contract"
 use VoiceCards, VoiceCard, ChoirAuth, VoiceSetupFacts from "@choir/autoradio"
 use VoicePicker from "./settings-types.contract"
-use Btn, ChoiceWord, SelectMark from "./ui.contract"
+use TextBtn, ChoiceWord, SelectMark from "./ui.contract"
 
 // One option of a job.
 component ModelRowFace
@@ -50,16 +50,16 @@ component ModelRowFace
                 if o.canDownload
                   if o.mobileLine == ""
                     button press=mdDownload(s.section, o.id) testId=`md-download-${s.section}-${o.id}` appearance="none"
-                      Btn(label=o.downloadLabel, primary=false, wide=false)
+                      TextBtn(label=o.downloadLabel, wide=false)
                   if o.mobileLine != ""
                     button press=mdDownloadMobile(s.section, o.id) testId=`md-download-${s.section}-${o.id}` appearance="none"
-                      Btn(label=o.downloadLabel, primary=false, wide=false)
+                      TextBtn(label=o.downloadLabel, wide=false)
                 if o.canTest
                   button press=mdTest(s.section, o.id) testId=`md-test-${s.section}-${o.id}` appearance="none"
-                    Btn(label="Test", primary=false, wide=false)
+                    TextBtn(label="Test", wide=false)
                 if o.canUse
                   button press=mdUse(s.section, o.id) testId=`md-use-${s.section}-${o.id}` appearance="none"
-                    Btn(label="Use", primary=false, wide=false)
+                    TextBtn(label="Use", wide=false)
                 if o.canRemove
                   button press=mdRemove(s.section, o.id) testId=`md-remove-${s.section}-${o.id}` appearance="none" aria-label="Remove this model from the phone"
                     text "Remove" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.danger
@@ -121,11 +121,11 @@ component ModelsVoiceOffer
           text o.storageLine testId=`md-offer-space-${o.id}` font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
         if o.canDownload and o.mobileLine == ""
           button press=mdDownload("voice", o.id) testId=`md-offer-download-${o.id}` appearance="none"
-            Btn(label=o.downloadLabel, primary=false, wide=true)
+            TextBtn(label=o.downloadLabel, wide=true)
         if o.canDownload and o.mobileLine != ""
           text o.mobileLine font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
           button press=mdDownloadMobile("voice", o.id) testId=`md-offer-download-${o.id}` appearance="none"
-            Btn(label=o.downloadLabel, primary=false, wide=true)
+            TextBtn(label=o.downloadLabel, wide=true)
 
 // ---- the phone's page.
 
@@ -175,10 +175,10 @@ component VoiceRowFace
         row gap=16 align-items="center"
           if c.state == "ready"
             button press=vcHear(c.id) testId=`mv-voice-test-${c.id}` appearance="none"
-              Btn(label="Test", primary=false, wide=false)
+              TextBtn(label="Test", wide=false)
           if c.selected == false
             button press=vcPick(c.id) testId=`mv-voice-use-${c.id}` appearance="none"
-              Btn(label="Use", primary=false, wide=false)
+              TextBtn(label="Use", wide=false)
 
 // A model's credit is shown once above its voices, as before.
 component VoiceRows
@@ -218,10 +218,10 @@ component ModelsStatus
             text dl.needBlocked testId="mv-need-space" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
           if dl.needIds != "" and dl.needMobile == ""
             button press=mdAllDownload(dl.needIds) testId="mv-download-all" appearance="none" align-self="flex-start"
-              Btn(label=dl.needLabel, primary=false, wide=false)
+              TextBtn(label=dl.needLabel, wide=false)
           if dl.needIds != "" and dl.needMobile != ""
             button press=mdAllDownloadMobile(dl.needIds) testId="mv-download-all" appearance="none" align-self="flex-start"
-              Btn(label=dl.needLabel, primary=false, wide=false)
+              TextBtn(label=dl.needLabel, wide=false)
 
 // The voices on this phone: one tap chooses and plays it; a tap on the chosen one plays it again. Voices not on the phone are under All models, with their credits.
 component ModelsVoiceChoice
@@ -258,7 +258,7 @@ component ModelsMicCheck
         column height=4 width="100%" background-color=th.rule
           box height=4 background-color=th.accent width=`${floor(ovoice.level * 100)}%`
         button press=mdMicStop testId="mv-mic-stop" appearance="none" align-self="flex-start"
-          Btn(label="Stop", primary=false, wide=false)
+          TextBtn(label="Stop", wide=false)
       if ovoice.mic != "checking"
         if ovoice.mic == "heard"
           text (ovoice.heard == "" ? "Your microphone is working." : `Heard: ${ovoice.heard}`) testId="mv-mic-result" font-family=th.fontLabel font-size="-exact-footnote" color=th.success
@@ -269,7 +269,7 @@ component ModelsMicCheck
         if ovoice.mic == "unasked"
           text "Autoradio needs your microphone to hear you." font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         button press=mdMic testId="mv-mic" appearance="none" align-self="flex-start"
-          Btn(label="Check the microphone", primary=false, wide=false)
+          TextBtn(label="Check the microphone", wide=false)
 
 // What the models take, and the one removal of those nothing needs, confirmed with their names.
 component ModelsStorage
@@ -287,7 +287,7 @@ component ModelsStorage
         text dl.storageLine testId="mv-storage" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
         if dl.unused.length > 0 and mdConfirm != dl.unusedIds
           button press=mdAskRemove(dl.unusedIds) testId="mv-remove-unused" appearance="none" align-self="flex-start"
-            Btn(label=dl.unusedLabel, primary=false, wide=false)
+            TextBtn(label=dl.unusedLabel, wide=false)
         if dl.unused.length > 0 and mdConfirm == dl.unusedIds
           text "These will be removed from this phone:" font-family=th.fontLabel font-size="-exact-footnote" color=th.fg
           for l in dl.unused key=l.id
@@ -296,7 +296,7 @@ component ModelsStorage
             button press=mdRemoveUnused(dl.unusedIds) testId="mv-remove-confirm" appearance="none"
               text "Remove these" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.danger
             button press=mdKeep testId="mv-remove-keep" appearance="none"
-              Btn(label="Keep them", primary=false, wide=false)
+              TextBtn(label="Keep them", wide=false)
 
 component ModelsHome
   inject

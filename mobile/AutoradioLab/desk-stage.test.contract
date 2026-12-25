@@ -308,3 +308,12 @@ test "T4 Maximize then Tile clears maximize so focusing another window keeps til
   expect state deskFrames.1.x == 724
   expect state deskFrames.1.w == 704
   expect no failures
+
+test "a phone's page is flush: no window offset, from the drag clamp or a wider window"
+  size 393x852
+  clock data
+  clock settle
+  expect layout "desk-window-" left == 0
+  expect layout "desk-window-" top == 0
+  expect layout "desk-window-" width == 393
+  expect no failures
