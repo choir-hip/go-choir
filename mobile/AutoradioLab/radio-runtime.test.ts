@@ -100,7 +100,8 @@ let resolvers: Partial<Resolvers>;
 const NOW = new Date('2023-11-14T22:00:00Z');
 const storage = (): Storage => ({ read: async () => files.get('sheet'), write: async (t) => { files.set('sheet', t); }, remove: async () => { files.delete('sheet'); } });
 const make = (): RadioRuntime => new RadioRuntime({ deck, storage: storage(), now: () => NOW, resolvers, native: { facts: async () => facts } });
-const idle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
+const flushMicrotasks = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+const idle = async () => { await flushMicrotasks(); await new Promise((r) => setTimeout(r, 0)); await flushMicrotasks(); };
 const playedIds = () => deck.played.map((p) => p.id);
 
 beforeEach(() => {
@@ -671,7 +672,11 @@ describe('sign-out when the route does not answer', () => {
     const silent: Poster = { post: () => { posts++; return new Promise(() => undefined); }, fetchSheet: async () => undefined };
     const prt = new RadioRuntime({ deck, storage: storage(), poster: silent, now: () => NOW, resolvers });
     prt.play(story('a', { placed_by: 'listener' })); await idle();
+    let askedTimeout = 0;
+    const origSettle = prt.store.settlePending.bind(prt.store);
+    prt.store.settlePending = (ms) => { askedTimeout = ms; return origSettle(Math.min(ms, 60)); };
     const t0 = Date.now(); await prt.signOut();
+    expect(askedTimeout).toBe(3000);
     expect(Date.now() - t0).toBeLessThan(5000);
     expect(prt.store.pending).toEqual([]); expect(prt.store.poster).toBeUndefined(); expect(files.has('sheet')).toBe(false);
     const n = posts; prt.store.flush(); expect(posts).toBe(n);

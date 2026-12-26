@@ -10,11 +10,14 @@
 //
 // The model of Exact (pinned prelude.js), as settle-once.test.ts has it: AsyncLocalStorage stands for the answer each step runs as; an answer let go has its native calls rejected and its storage
 // refused ("called outside an answer: it was never run", js/src/storage.js:127-137); a timer armed by a let-go answer throws.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { adoptNative, resetSeam } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { getRadio, queueAdd, radioHold, radioPulse, resetRadio, wipeRadio, SHEET_FILE, SHEET_BAD_FILE, RESTORE_TRIES } from './radio-bridge.ts';
+import { getRadio, queueAdd, radioHold, radioPulse, resetRadio, setRadioTimeoutsForTest, wipeRadio, SHEET_FILE, SHEET_BAD_FILE, RESTORE_TRIES } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 import { paperStory } from './runsheet-entries.ts';
 import { RunSheetStore, routePoster, type Poster, type PostOutcome, type Storage as RunStorage } from './runsheet-store.ts';
 

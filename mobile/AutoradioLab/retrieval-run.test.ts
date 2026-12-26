@@ -15,7 +15,7 @@
 //     (RetrievalTimingTests, EmbedDeviceTrial's scan).
 //  R8 the launcher's paper-wide search: one ask after a pause in typing, an older answer never shown under a newer query, local rows first
 //     and kept when the server fails (CorpusSearchTests: slow answer, late answer, typing fast, clearing, server error).
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import {
   Retrieval, onAirTitle, isContent, runSheetDocs, toWire, nativeEmbedder, launcherSearch, registerSearchProvider, unregisterSearchProvider, parseAsk, serveAsk, type Facts, type Ask, type NativeEmbed, type DeviceState,
 } from './retrieval-run.ts';
@@ -329,27 +329,35 @@ describe('R7 speed at the real size', () => {
     for (let s = 0; s < 400; s++) docs.push({ id: `pub:${s}`, kind: 'story', title: words(8) + (s % 20 === 0 ? ' senate' : ''), text: paras(6, 100) + (s % 20 === 0 ? '\nThe senate met.' : ''), date: s * 1_000_000, source: 'Autopaper', address: `pub:${s}` });
     for (let b = 0; b < 5; b++) docs.push({ id: `book:${b}`, kind: 'book', title: `Book ${b}`, text: '', date: null, source: 'Reader', address: `doc:${b}`, parts: Array.from({ length: 20 }, (_, c) => ({ label: `Chapter ${c + 1}`, text: paras(30, 100), block: c * 30 })) });
     const r = new Retrieval({ native: null, now: () => NOW });
-    const t0 = performance.now();
-    r.setDocSource('t', () => docs);
-    await r.refresh();
-    const build = performance.now() - t0;
-    const asks: number[] = [];
-    for (const w of ['tell me about the senate', 'w12x w99x', 'w5x w7x w11x w3000x']) for (let k = 0; k < 5; k++) { const t = performance.now(); await r.serve(ask(w)); asks.push(performance.now() - t); }
-    asks.sort((a, b) => a - b);
-    const worst = asks[asks.length - 1], median = asks[Math.floor(asks.length / 2)];
-    // the vector scan: 768-dimension unit vectors, the whole corpus embedded as windows (what the phone holds at most is the store's own budget)
-    const items = r.corpus.index.count;
-    const store = new VectorStore('scan', 768);
-    for (let i = 0; i < Math.max(items, 20000); i++) { const v = new Float32Array(768); for (let j = 0; j < 768; j++) v[j] = rnd() - 0.5; store.upsert(`r${i}`, '', v); }
-    const q = new Float32Array(768); for (let j = 0; j < 768; j++) q[j] = rnd() - 0.5;
-    const ts: number[] = []; for (let k = 0; k < 10; k++) { const t = performance.now(); store.search(q, 50); ts.push(performance.now() - t); }
-    ts.sort((a, b) => a - b);
-    console.log(`RETRIEVAL cold build ${Math.round(build)} ms for ${items} items; ask (read every source, rank, build the context) median ${median.toFixed(2)} ms, worst ${worst.toFixed(2)} ms; vector scan of ${store.count} x 768: median ${ts[5].toFixed(1)} ms, worst ${ts[9].toFixed(1)} ms`);
-    expect(items).toBeGreaterThanOrEqual(1000);   // the 400 stories fit; a book that no longer fits is left out whole (C-1: a document is never half indexed and marked indexed)
-    expect(median).toBeLessThan(100);       // the Swift bound was 100 ms for the query alone; a loaded machine moves the worst, not the median
-    // No wall-clock bound here (review 2026-11-21): the build took 4 to 9 s and the scan 240 to 257 ms on a loaded Mac; the numbers are logged above, and the index's size is bounded by MAX_INDEX_ITEMS (search.ts).
+    let store: VectorStore | undefined;
+    try {
+      const t0 = performance.now();
+      r.setDocSource('t', () => docs);
+      await r.refresh();
+      const build = performance.now() - t0;
+      const asks: number[] = [];
+      for (const w of ['tell me about the senate', 'w12x w99x', 'w5x w7x w11x w3000x']) for (let k = 0; k < 5; k++) { const t = performance.now(); await r.serve(ask(w)); asks.push(performance.now() - t); }
+      asks.sort((a, b) => a - b);
+      const worst = asks[asks.length - 1], median = asks[Math.floor(asks.length / 2)];
+      // the vector scan: 768-dimension unit vectors, the whole corpus embedded as windows (what the phone holds at most is the store's own budget)
+      const items = r.corpus.index.count;
+      store = new VectorStore('scan', 768);
+      for (let i = 0; i < Math.max(items, 20000); i++) { const v = new Float32Array(768); for (let j = 0; j < 768; j++) v[j] = rnd() - 0.5; store.upsert(`r${i}`, '', v); }
+      const q = new Float32Array(768); for (let j = 0; j < 768; j++) q[j] = rnd() - 0.5;
+      const ts: number[] = []; for (let k = 0; k < 10; k++) { const t = performance.now(); store.search(q, 50); ts.push(performance.now() - t); }
+      ts.sort((a, b) => a - b);
+      console.log(`RETRIEVAL cold build ${Math.round(build)} ms for ${items} items; ask (read every source, rank, build the context) median ${median.toFixed(2)} ms, worst ${worst.toFixed(2)} ms; vector scan of ${store.count} x 768: median ${ts[5].toFixed(1)} ms, worst ${ts[9].toFixed(1)} ms`);
+      expect(items).toBeGreaterThanOrEqual(1000);   // the 400 stories fit; a book that no longer fits is left out whole (C-1: a document is never half indexed and marked indexed)
+      expect(median).toBeLessThan(100);       // the Swift bound was 100 ms for the query alone; a loaded machine moves the worst, not the median
+      // No wall-clock bound here (review 2026-11-21): the build took 4 to 9 s and the scan 240 to 257 ms on a loaded Mac; the numbers are logged above, and the index's size is bounded by MAX_INDEX_ITEMS (search.ts).
+    } finally {
+      r.dispose();
+      r.reset();
+      store?.wipe();
+    }
   }, 60000);
 });
+afterAll(async () => { await wipeLiveVectors(undefined); });
 
 describe('R9 other pages\' searches join the launcher\'s rows (SearchProviders)', () => {
   test('a provider adds rows after the local ones, once per address; registering a name again replaces it; a throwing one adds nothing', async () => {

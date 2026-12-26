@@ -1,10 +1,13 @@
 // "What the player is playing" (podcast-now.ts) is read by the root every second while something sounds: it must NOT read the native facts a second time (the pulse's read is the one), and it answers from the
 // run sheet's entry on air and the deck's state.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { adoptNative } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { getRadio, radioPlayAudio, wipeRadio } from './radio-bridge.ts';
+import { getRadio, radioPlayAudio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { podcastNow } from './podcast-now.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 let calls: string[] = [];
 let playing = '';

@@ -9,13 +9,16 @@
 //   C2 while the programme plays in front, for a simulated minute: the pulse and the three screens (brun, qv, rpfacts) are asked about once a second (and the beat advances: a dead pulse is not green), the page and the bar's
 //      readers of the bar's facts (rp, bi) follow native's 2.5 a second, and the native calls counted are the pulse's, the screens' AND native's own sources (barFacts, radioView).
 //   C3 paused, and locked (not in front): the pulse is asked at the slow clock's rate or less.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { adoptNative } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { radioAir, radioHold, radioWrite, barRun, getRadio, queueAct, queueView, radioPageFacts, radioPlayAudio, radioPulse, wipeRadio } from './radio-bridge.ts';
+import { radioAir, radioHold, radioWrite, barRun, getRadio, queueAct, queueView, radioPageFacts, radioPlayAudio, radioPulse, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { radioPage } from './radio-page.ts';
 import { barInfo } from './bar.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
 const contracts = ['spine.contract', 'members-radio.contract', 'members-queue.contract', 'members-bar.contract', 'members-cards.contract'].map(src).join('\n');

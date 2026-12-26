@@ -27,7 +27,7 @@
 //  F8 the connected strip is one line (Connected: <channel> · Refresh · Disconnect); every other state keeps its full prompt.
 //  F9 a video row plays in Autoradio on a tap and queues from its own + button (aria-label "Queue <title>"); Queue all queues up to 15 playable videos; the video page offers Play in Autoradio and Queue and keeps its one official iframe.
 //  F10 sign-out and a new account empty every new cache and state (latest, search, filter, list page).
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as Y from './shows-youtube-model.ts';
 import * as S from './shows-youtube.ts';
@@ -38,7 +38,10 @@ import * as C from './cards.ts';
 import { WIPES, wipeAll, wipedPaths } from './account.ts';
 import { adoptNative, bindNative, nextGeneration, rejectedDigest, resetSeam, resetSession } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { queueAct, radioPlayAudio, wipeRadio } from './radio-bridge.ts';
+import { queueAct, radioPlayAudio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
 const ID = 'dQw4w9WgXcQ';

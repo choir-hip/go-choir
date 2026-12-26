@@ -1,12 +1,15 @@
 // The rule these tests hold (docs/reference/exact/answers-let-go.md): a fetch or a native call made after an `await` belongs to the answer that began it, and an answer is LET GO when the next ask of the
 // same resource comes (Exact js/src/fetch.js: "the answer was let go before this fetch"; host/web-js/ts-fetch.js `letGo`). The radio pulse is asked every second, so it only READS and says what work is due;
 // the work (pump, starts, the desk's ask, posts) is in mutations that stay until done (`radioHold`, `radioWrite`). A pulse that fetched after an await lost the desk's ask, the deck's held list and the radio's start.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { adoptNative, resetSeam } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { audio as audioEntry } from './runsheet-entries.ts';
-import { getRadio, wipeRadio, queueAdd, queueAct, radioPlayAudio, radioPlayEntry, radioHandWords, radioPlayStory, radioListen, radioMove, radioPageAct, radioPlayPause, radioStart } from './radio-bridge.ts';
+import { getRadio, setRadioTimeoutsForTest, wipeRadio, queueAdd, queueAct, radioPlayAudio, radioPlayEntry, radioHandWords, radioPlayStory, radioListen, radioMove, radioPageAct, radioPlayPause, radioStart } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, frontWaitMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
 const bodyOf = (text: string, head: string): string => {
@@ -115,6 +118,12 @@ describe('the desk is not asked again without a reason (review B1-2)', () => {
       ['radioPlayPause', () => radioPlayPause(st, nat)],
       ['radioStart', () => radioStart(st, nat)],
     ];
-    for (const [name, call] of verbs) { const before = acted; await call(); expect(acted, `${name} does not say the listener acted`).toBeGreaterThan(before); }
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new Error('offline'); }) as never;
+    try {
+      for (const [name, call] of verbs) { const before = acted; await call(); expect(acted, `${name} does not say the listener acted`).toBeGreaterThan(before); }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

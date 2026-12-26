@@ -6,7 +6,7 @@
 //  R5  a podcast play's artwork is its own episode's, else its show's, from the cached feed: no request is made to find it; nothing held is "".
 //  R6  the runtime hands the deck the artwork: a story with an image, a held entry with an image, podcast audio (episode, then show); a plain story is "".
 //  R7  both native players write the artwork into Now Playing, and stop clears it; native files stay inside the voice list.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, statSync } from 'node:fs';
 import { RadioRuntime, type Resolvers } from './radio-runtime.ts';
 import { DECK_HELD_MAX, EMPTY_ITEM, item, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
@@ -16,12 +16,15 @@ import { storyWords } from './story-text.ts';
 import { parseStory } from './paper-model.ts';
 import { adoptedNative, bindNative } from './api.ts';
 import { clock } from './clock.ts';
-import { getRadio, radioPlayStory, resetRadio, wipeRadio } from './radio-bridge.ts';
+import { getRadio, radioPlayStory, resetRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { audio } from './runsheet-entries.ts';
 import type { Entry } from './runsheet-model.ts';
 import type { Storage } from './runsheet-store.ts';
 import * as M from './podcast-model.ts';
 import * as P from './podcast.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const here = (p: string): string => new URL(p, import.meta.url).pathname;
 const png = (name: string): Buffer => readFileSync(here(`assets/appicon/${name}.png`));

@@ -3,11 +3,13 @@
 //  C2 an approval link that passes is handed to the web layer's opener; one that is refused is not.
 //  C3 the page-follow chain behind the dead native `importedFollow` is gone: no `importedLocate` in shared code, no `ldFollow` in a contract (nothing native ever set the block, so the chain never ran).
 //  C4 the names `mailOpenReview` and `importedFollow` are gone from the contracts, the interface and the Swift handlers, and the two module files with them.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { reviewLink, reviewLinkOn, mailReviewOpen, REVIEW_REFUSED, REVIEW_FAILED } from './mail.ts';
-import { queueAct } from './radio-bridge.ts';
+import { queueAct, resetRadio } from './radio-bridge.ts';
 import * as imported from './imported.ts';
+
+afterAll(() => { resetRadio(); });
 
 const OK = 'https://choir.news/mail/review/x';
 describe('the mail approval page', () => {

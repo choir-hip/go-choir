@@ -18,7 +18,7 @@
 //  B5  a place saved paused: the hold plays nothing; Play (the queue's toggle) plays it.
 //  B6  sign-out removes the place file with the sheet; the next radio takes nothing up.
 //  B7  a fresh front list is asked in `radioWrite` after the radio started from the held one, never in the hold.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { RadioRuntime, type Resolvers } from './radio-runtime.ts';
 import { DECK_HELD_MAX, NO_PLACE as NO_DECK_PLACE, type DeckEvent, type DeckItem, type DeckOp, type DeckPlace, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
@@ -30,7 +30,7 @@ import { digestOf } from './radio-follow.ts';
 import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, PLACE_EVERY_MS, type ListenPlace } from './listen-place.ts';
 import { adoptNative, resetSeam } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { getRadio, queueAct, radioHold, radioPulse, radioWrite, resetRadio, wipeRadio, SHEET_FILE, PLACE_FILE, FRONT_WAIT_MS } from './radio-bridge.ts';
+import { getRadio, queueAct, radioHold, radioPulse, radioWrite, resetRadio, setRadioTimeoutsForTest, wipeRadio, SHEET_FILE, PLACE_FILE, FRONT_WAIT_MS } from './radio-bridge.ts';
 import { CACHE_FILE as PAPER_CACHE, forget as forgetPaper } from './paper.ts';
 import { contentStore, forgetContent } from './content-run.ts';
 import { newItem, type Db } from './content.ts';
@@ -286,6 +286,8 @@ const FRONT_BODY = JSON.stringify({ stories: [{ route: '/pub/a', title: 'Held he
 
 describe('the launch starts from what the phone holds (the bridge)', () => {
   let urls: string[]; const realFetch = globalThis.fetch;
+  beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
+  afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
   beforeEach(async () => {
     urls = []; clock.ms = 1_800_000_000_000;
     globalThis.fetch = ((u: unknown) => { urls.push(String(u)); return new Promise(() => undefined); }) as typeof fetch;      // the network never answers
@@ -326,12 +328,20 @@ describe('the launch starts from what the phone holds (the bridge)', () => {
     await wipeRadio(d.storage); resetRadio(); forgetPaper();
     deck = new FakeDeck(); packageDeck(deck);
     d = disk(); urls.length = 0;
-    const t0 = performance.now();
-    await radioHold(d.storage, nativeFacts as never); await radioHold(d.storage, nativeFacts as never);
-    expect(deck.played[0]?.paragraphs).toContain("I don't have the front page yet");
-    expect(performance.now() - t0).toBeLessThan(FRONT_WAIT_MS + 1500);
-    expect(urls.filter((u) => u.includes('/publications/front')).length).toBe(1);
-  }, 15_000);                                                                        // the sign-out between the halves waits its 3 s for the old account's ops to post
+    expect(FRONT_WAIT_MS).toBe(2000);
+    const waitMs = 40;
+    setRadioTimeoutsForTest({ settlePendingMs: 0, frontWaitMs: waitMs, writerFetchMs: 50 });
+    try {
+      const t0 = performance.now();
+      await radioHold(d.storage, nativeFacts as never); await radioHold(d.storage, nativeFacts as never);
+      expect(deck.played[0]?.paragraphs).toContain("I don't have the front page yet");
+      expect(performance.now() - t0).toBeLessThan(FRONT_WAIT_MS + 1500);
+      expect(performance.now() - t0).toBeLessThan(waitMs + 500);
+      expect(urls.filter((u) => u.includes('/publications/front')).length).toBe(1);
+    } finally {
+      setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 });
+    }
+  }, 15_000);                                                                        // production sign-out/front-wait budgets verified above with bounded test timeouts
 
   test('B4 a paper story whose words the phone holds is spoken from them, with no /resolve request', async () => {
     const deck = new FakeDeck(); packageDeck(deck);

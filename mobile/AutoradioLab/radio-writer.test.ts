@@ -219,7 +219,11 @@ describe('the writer never hangs the radio dry', () => {
   });
   /** One pulse a second for `seconds`: the pulse says write, the mutation asks, and the ask settles. Returns the desk's calls. */
   const run = async (seconds: number): Promise<number> => {
-    for (let t = 0; t <= seconds; t++) { skewMs = t * 1000; if (w.wouldAsk()) w.checkAhead(); await new Promise((r) => setTimeout(r, 0)); }
+    for (let t = 0; t <= seconds; t++) {
+      skewMs = t * 1000;
+      const asked = w.wouldAsk() && w.checkAhead();
+      if (asked || w.inFlight) await new Promise((r) => setTimeout(r, 0));
+    }
     return bodies.length;
   };
   test('W12 ten minutes with the desk down: a handful of asks, backing off (review B1-2)', async () => {

@@ -3,10 +3,13 @@
 //  P2 no mark carries content: a title, an entry's id or a wipe's content never appears in a lap line.
 //  P3 a hold lays a mark at each phase (`hold: restored`, `hold: pumped`, `hold: inbox drained`, `hold: peeked`), in order.
 //  P4 a sign-out's wipe lays a mark before and after each wipe, named by the wipe, and around the generation announcement.
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { RunSheetStore, type Storage } from './runsheet-store.ts';
 import { wipeAll } from './account.ts';
-import { radioHold, wipeRadio } from './radio-bridge.ts';
+import { radioHold, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 import { resetSeam, resetBootForTest } from './api.ts';
 import type { Entry } from './runsheet-model.ts';
 

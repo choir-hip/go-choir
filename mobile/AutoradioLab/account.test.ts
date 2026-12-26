@@ -16,10 +16,13 @@
 //  S15 a kill at each step boundary of a sign-out, then a relaunch: (a) a signed-in account's data is never wiped while its key is present, (b) once the key is gone no
 //      store of the old account is left, shared or Swift, and a new account is adopted clean. Findings 1 to 4 of the round are rows here.
 //  S10 a different account's key at launch (the stamp) wipes the old data first; the same account, or a phone with no key, keeps it.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { setAim, aimView, forgetAim } from './reader-aim.ts';
 import { barInfo, forgetBar, ERROR_WINDOW } from './bar.ts';
-import { barRun, radioAir } from './radio-bridge.ts';
+import { barRun, radioAir, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 import { readdirSync, readFileSync } from 'node:fs';
 import { accountSignOut, accountNative, adoptKey, retryPendingRevoke, PENDING_REVOKE_FILE, REVOKE_PENDING_NOTE, REVOKE_NOID_NOTE, WIPES, DATA_WIPES, wipeAll, wipedPaths, settleAccount, resetSettled, reconcile, decide, nativeOf, PENDING_FILE, STAMP_FILE, type Facts } from './account.ts';
 import { createHash } from 'node:crypto';
