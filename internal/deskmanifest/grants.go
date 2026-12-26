@@ -172,7 +172,7 @@ var catalogue = map[string]grantSpec{
 	// Editorial images (2026-12-23): rights-permitted photo discovery from
 	// the image corpus and Wikimedia Commons (Research and Texture), and
 	// Texture's explicit choice or refusal of a story version's hero image.
-	"image.search":   {Verbs: []string{"SearchImages", "ViewImage"}, Privileged: true},
+	"image.search":   {Verbs: []string{"SearchImages", "ViewImage", "ForecastImage", "ImagePriors"}, Privileged: true},
 	"story.image":    {Verbs: []string{"SelectStoryImage", "RefuseStoryImage"}, Privileged: true},
 	"source.poll":    {Verbs: []string{"PollSource"}, Privileged: true},
 	"evidence.read":  {Verbs: []string{"ReadEvidence", "ListEvidence"}},

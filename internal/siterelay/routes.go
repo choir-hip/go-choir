@@ -121,6 +121,9 @@ var relayedRoutes = map[int][]route{
 		// the platform read routes (a guest bound by (site, address))
 		exact("/internal/platform/images/search", "POST"),
 		exact("/internal/platform/images/view", "POST"),
+		exact("/internal/platform/images/forecast", "POST"),
+		exact("/internal/platform/images/forecast-settle", "POST"),
+		exact("/internal/platform/images/priors", "GET"),
 		exact("/internal/platform/publications/image", "POST"),
 		exact("/internal/platform/captures", "POST"),
 		prefix("/internal/platform/captures", "GET POST"),

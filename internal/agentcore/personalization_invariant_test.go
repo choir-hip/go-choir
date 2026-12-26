@@ -468,6 +468,7 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		// not anyone's person or preferences.
 		"choir.distribution_draft":    true,
 		"choir.distribution_approval": true,
+		"choir.image_forecast":        true,
 		"choir.distribution_metric":   true,
 		"choir.distribution_lesson":   true,
 	}

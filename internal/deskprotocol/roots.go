@@ -271,6 +271,8 @@ var Roots = []Root{
 	{Name: "yaegikernel.EntityVisualProvenance", Direction: Received},
 	{Name: "yaegikernel.ImageSearchPayload", Direction: Emitted},
 	{Name: "yaegikernel.ViewImagePayload", Direction: Emitted},
+	{Name: "yaegikernel.ForecastImagePayload", Direction: Emitted},
+	{Name: "yaegikernel.ImagePriorsPayload", Direction: Emitted},
 	{Name: "yaegikernel.SelectStoryImagePayload", Direction: Emitted},
 	{Name: "yaegikernel.RefuseStoryImagePayload", Direction: Emitted},
 	{Name: "yaegikernel.TextureSearchPayload", Direction: Emitted},

@@ -281,6 +281,11 @@ func DefaultRegistry() *Registry {
 		// take and one block of a publisher per listener, keyed by hashed keys.
 		{Kind: "choir.take_report", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeReportRow"},
 		{Kind: "choir.take_block", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.takeBlockRow"},
+		// Editorial image forecasts (VIS-2, docs/design/podcast-discourse-object-graph-2026-12-25.md):
+		// precommitment forecasts recorded before/after choir.ViewImage and settled
+		// by non-author outcomes (Texture's decision for Research forecasts, or
+		// verifier/management/engagement/owner oracles). corpusd is the sole writer.
+		{Kind: "choir.image_forecast", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerCorpusd, Schema: "platform.ImageForecastRecord"},
 		// K16 Track 4b Automated Media Team distribution records (Seam 3):
 		// draft, owner-act approval, external metric snapshot and lesson.
 		// corpusd is the sole writer; the first-party distribution package

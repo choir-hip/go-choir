@@ -30,6 +30,11 @@ type editorialImageViewer interface {
 	ViewEditorialImages(ctx context.Context, req researchtools.ImageViewRequest) (json.RawMessage, error)
 }
 
+type imageForecastClient interface {
+	ForecastImage(ctx context.Context, req researchtools.ImageForecastRequest) (json.RawMessage, error)
+	ImagePriors(ctx context.Context, req researchtools.ImagePriorsRequest) (json.RawMessage, error)
+}
+
 type viewedEditorialImage struct {
 	CandidateID   string `json:"candidate_id"`
 	CorpusImageID string `json:"corpus_image_id"`
@@ -225,6 +230,89 @@ func storyImageDocID(exec toolregistry.ExecutionContext) string {
 		}
 	}
 	return strings.TrimSpace(exec.ChannelID)
+}
+
+func editorialCellScope(cellExec toolregistry.ExecutionContext) (owner, computer string) {
+	owner = strings.TrimSpace(cellExec.OwnerID)
+	computer = strings.TrimSpace(cellExec.ComputerID)
+	if owner == "" && cellExec.RunRecord != nil {
+		owner = strings.TrimSpace(cellExec.RunRecord.OwnerID)
+	}
+	if computer == "" && cellExec.RunRecord != nil {
+		computer = strings.TrimSpace(cellExec.RunRecord.ComputerID)
+	}
+	return owner, computer
+}
+
+func (rt *Runtime) forecastImageEgress(ctx context.Context, deskRole string, cellExec toolregistry.ExecutionContext, payload json.RawMessage) (json.RawMessage, error) {
+	desk := canonicalDeskName(deskRole)
+	if !deskmanifest.Holds(desk, grantImageSearch) {
+		return nil, fmt.Errorf("refused: desk %q may not record image forecasts", deskRole)
+	}
+	var req yaegikernel.ForecastImagePayload
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, fmt.Errorf("forecast image: decode payload: %w", err)
+	}
+	owner, computer := editorialCellScope(cellExec)
+	docID := storyImageDocID(cellExec)
+	if owner == "" || computer == "" || docID == "" {
+		return nil, fmt.Errorf("forecast image: the cell names no owner, computer or document")
+	}
+	if rt.researchDeps == nil {
+		return nil, fmt.Errorf("forecast image: the shared corpus store is not configured")
+	}
+	client, ok := rt.researchDeps.Captures.(imageForecastClient)
+	if !ok {
+		return nil, fmt.Errorf("forecast image: the shared corpus store is not configured")
+	}
+	// Host-bind owner_id, computer_id, doc_id, and desk from the execution
+	// context and authenticated desk role; never trust model-supplied values.
+	return client.ForecastImage(ctx, researchtools.ImageForecastRequest{
+		OwnerID:            owner,
+		ComputerID:         computer,
+		DocID:              docID,
+		Desk:               desk,
+		Stage:              req.Stage,
+		Section:            req.Section,
+		Entities:           req.Entities,
+		CandidateIDs:       req.CandidateIDs,
+		ExpectedFit:        req.ExpectedFit,
+		ExpectedMultiPhoto: req.ExpectedMultiPhoto,
+		PredictedAction:    req.PredictedAction,
+		Rationale:          req.Rationale,
+		IdempotencyKey:     req.IdempotencyKey,
+	})
+}
+
+func (rt *Runtime) imagePriorsEgress(ctx context.Context, deskRole string, cellExec toolregistry.ExecutionContext, payload json.RawMessage) (json.RawMessage, error) {
+	desk := canonicalDeskName(deskRole)
+	if !deskmanifest.Holds(desk, grantImageSearch) {
+		return nil, fmt.Errorf("refused: desk %q may not read image priors", deskRole)
+	}
+	var req yaegikernel.ImagePriorsPayload
+	if len(payload) > 0 {
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, fmt.Errorf("image priors: decode payload: %w", err)
+		}
+	}
+	owner, computer := editorialCellScope(cellExec)
+	if owner == "" || computer == "" {
+		return nil, fmt.Errorf("image priors: the cell names no owner or computer")
+	}
+	if rt.researchDeps == nil {
+		return nil, fmt.Errorf("image priors: the shared corpus store is not configured")
+	}
+	client, ok := rt.researchDeps.Captures.(imageForecastClient)
+	if !ok {
+		return nil, fmt.Errorf("image priors: the shared corpus store is not configured")
+	}
+	return client.ImagePriors(ctx, researchtools.ImagePriorsRequest{
+		OwnerID:    owner,
+		ComputerID: computer,
+		Desk:       req.Desk,
+		Section:    req.Section,
+		Limit:      req.Limit,
+	})
 }
 
 func (rt *Runtime) storyImageEgress(ctx context.Context, deskRole string, cellExec toolregistry.ExecutionContext, action yaegikernel.BrokerAction, payload json.RawMessage) (json.RawMessage, error) {

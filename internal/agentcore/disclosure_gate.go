@@ -226,6 +226,20 @@ func egressDisclosure(action yaegikernel.BrokerAction, payload json.RawMessage) 
 			return "", "", false
 		}
 		return "corpusd and wikimedia commons", "view editorial images " + strings.Join(p.CandidateIDs, ", "), true
+	case yaegikernel.ActionForecastImage:
+		var p yaegikernel.ForecastImagePayload
+		if json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		summary := fmt.Sprintf("record image forecast %s %s section=%s entities=%s candidates=%s rationale=%s",
+			p.Stage, p.PredictedAction, p.Section, strings.Join(p.Entities, ", "), strings.Join(p.CandidateIDs, ", "), p.Rationale)
+		return "corpusd", summary, true
+	case yaegikernel.ActionImagePriors:
+		var p yaegikernel.ImagePriorsPayload
+		if len(payload) > 0 && json.Unmarshal(payload, &p) != nil {
+			return "", "", false
+		}
+		return "corpusd", "read image priors " + p.Desk + " " + p.Section, true
 	case yaegikernel.ActionSelectStoryImage:
 		var p yaegikernel.SelectStoryImagePayload
 		if json.Unmarshal(payload, &p) != nil {

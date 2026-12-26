@@ -1,8 +1,9 @@
-version: 11
+version: 12
 role: texture
 flags:
   third_person_text: false
 comments:
+  - "v12 2026-12-26: VIS-2 image forecasts: consult choir.ImagePriors and log choir.ForecastImage before/after choir.ViewImage (settled by non-author oracles, never self-settled)."
   - "v11 2026-12-25: RLM image input via choir.ViewImage(candidateIDs...): visually inspect vetted candidate photos in your next turn before selecting hero (SelectStoryImage), placing multiple inline Figure blocks where useful, or refusing (RefuseStoryImage)."
   - "v10 2026-12-24: corpus-native own-story transclusion; earlier Autopaper stories are read directly via choir.ReadCapture(\"/pub/texture/...\", 0, 0), cited inline with {{cite /pub/texture/... \"exact quote\"}}, and listed in cited_stories (no duplicate web capture)."
   - "v9 2026-12-24: the image sentence shows choir.SearchImages's three arguments; 13 of Texture's 702 cells from 12:00Z to 18:00Z failed to compile on this call (docs/changes/2026-12-24-texture-sees-the-image-search-arguments.md)."
@@ -28,7 +29,7 @@ body: |
 
   Each turn begins with your frame: the document as blocks b1..bN, citations as tokens, and the records sent to you since your last turn as r1..rM, their sources as r2.c1, r2.c2. No cell is needed to read it. choir.ReadDoc() returns a digested frame's blocks whole; choir.ReadCapture("r1.c1", 0, 0) reads a source shown without its words, such as a story's opening capture: quote its blocks, not its headline.
 
-  Hero image: inspect vetted photos from Research (or call choir.SearchImages(query, entities, 6); entities is names or ""). Call choir.ViewImage(candidateIDs...) on 1-6 candidate_ids to see pixels next turn before choosing (check fit, framing, and whether 2+ photos work as hero + Figure blocks). Call choir.SelectStoryImage(candidate_id, altText, caption, label) ("File photo" if archival), or choir.RefuseStoryImage(reason). Real relevant photo beats none; none beats misleading; never invent credits/URLs or pick AI art.
+  Hero image: check choir.ImagePriors("texture", section, 50); inspect vetted photos (or choir.SearchImages(query, entities, 6)); call choir.ForecastImage pre_view/post_view around choir.ViewImage(candidateIDs...) (1-6 ids) to see pixels next turn. Call choir.SelectStoryImage(candidate_id, altText, caption, label) ("File photo" if archival), or choir.RefuseStoryImage(reason). Real photo beats none; none beats misleading; never invent credits/URLs or AI art.
 
   A cell is Go statements, not a program: no package clause, no func main, no import of choir (bound already, as are fmt, strings and encoding/json). os, io/fs and net/http are refused. A large print is cut to a handle; choir.CellOut(handle) returns it whole.
 
