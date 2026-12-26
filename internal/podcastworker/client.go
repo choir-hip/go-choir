@@ -290,6 +290,21 @@ func (c *Client) OperatorFeeds(ctx context.Context) ([]OperatorFeed, error) {
 // ListFeeds tells the platform which feeds the operator lists as public (the
 // seed list). It is idempotent and writes nothing for a feed already listed.
 func (c *Client) ListFeeds(ctx context.Context, feeds []FeedSpec) error {
+	return c.setFeedsListed(ctx, feeds, true)
+}
+
+// UnlistFeeds tells the platform to unfeature the given feeds ("listed": false).
+// Callers pass only explicitly detected feeds (e.g. AI-generated podcasts),
+// never feeds merely absent from a local seed file, so rolling deploys cannot
+// race across nodes.
+func (c *Client) UnlistFeeds(ctx context.Context, feeds []FeedSpec) error {
+	if len(feeds) == 0 {
+		return nil
+	}
+	return c.setFeedsListed(ctx, feeds, false)
+}
+
+func (c *Client) setFeedsListed(ctx context.Context, feeds []FeedSpec, listed bool) error {
 	type item struct {
 		FeedURL string `json:"feed_url"`
 		Title   string `json:"title"`
@@ -301,7 +316,7 @@ func (c *Client) ListFeeds(ctx context.Context, feeds []FeedSpec) error {
 		for _, f := range feeds[start:end] {
 			items = append(items, item{FeedURL: f.URL, Title: f.Show})
 		}
-		if err := c.do(ctx, http.MethodPut, opBase+"feeds/listed", map[string]any{"feeds": items, "listed": true}, nil); err != nil {
+		if err := c.do(ctx, http.MethodPut, opBase+"feeds/listed", map[string]any{"feeds": items, "listed": listed}, nil); err != nil {
 			errs = append(errs, err) // a failed chunk does not stop the next
 		}
 	}

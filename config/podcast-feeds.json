@@ -1,5 +1,5 @@
 {
-  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Curated 2026-12-26 (Slice 4b): stripped _ga= tracking params from 1 post-952 entry and removed 52 spam/duplicate/off-beat post-952 entries (1760 -> 1708; first 952 entries unchanged). Expanded 2026-12-26 from 1708 to 2051 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=343 after removing 7 AI-voiced shows, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
+  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Curated 2026-12-26 (Slice 4b): stripped _ga= tracking params from 1 post-952 entry and removed 52 spam/duplicate/off-beat post-952 entries (1760 -> 1708; first 952 entries unchanged). Expanded 2026-12-26 from 1708 to 2051 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=343 after removing 7 AI-voiced shows, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Audited 2026-12-26 (Slice 6, owner directive to skip AI-generated podcasts): fetched live RSS channel metadata across all 2051 entries (2029 reachable, 22 DNS/timeout errors), removed 83 positively-evidenced AI-generated, AI-hosted, or synthetic-voice feeds (75 pre-1708, 8 post-1708; 2051 -> 1968, preserving exact relative order of all 1968 surviving entries with zero duplicate normalized URLs and zero removals of human-hosted shows about AI).",
   "feeds": [
     {
       "show": "Up First",
@@ -914,10 +914,6 @@
       "url": "https://rss.buzzsprout.com/2558612.rss"
     },
     {
-      "show": "AI Economics Research Podcast",
-      "url": "https://storage.googleapis.com/econ_papers_podcast/rss/podcast.xml"
-    },
-    {
       "show": "AI Proving Ground Podcast: Exploring Artificial Intelligence & Enterprise AI with World Wide Technology",
       "url": "https://rss.buzzsprout.com/2417704.rss"
     },
@@ -1002,10 +998,6 @@
       "url": "https://feeds.simplecast.com/g1OJ8gJk"
     },
     {
-      "show": "CATO — Geopolitics & Macro | AGORA Intelligence",
-      "url": "https://audio.agora-intelligence.com/podcast/authors/en/CATO.xml"
-    },
-    {
       "show": "Cautionary Tales with Tim Harford",
       "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/c0ae8c6e-22f0-4e9b-ac1c-ae390037ac53/7f5a4714-6b10-4ccf-a424-ae390037ac70/podcast.rss"
     },
@@ -1020,10 +1012,6 @@
     {
       "show": "China Africa Talk",
       "url": "https://cgtn-radio-data.cgtn.com/rss/programother/539"
-    },
-    {
-      "show": "China AI, Robotics & Semiconductor Briefing",
-      "url": "https://kimkj.com/podcast/china-ai-en/feed.xml"
     },
     {
       "show": "China Biz Talk - Baiguan Radio",
@@ -1412,10 +1400,6 @@
     {
       "show": "Perino on Politics",
       "url": "https://feeds.megaphone.fm/FOXM2251224043"
-    },
-    {
-      "show": "Pharma and BioTech Daily",
-      "url": "https://rss.buzzsprout.com/2189790.rss"
     },
     {
       "show": "Pivotal States",
@@ -1858,10 +1842,6 @@
       "url": "https://rss.libsyn.com/shows/65366/destinations/260446.xml"
     },
     {
-      "show": "TheDailyTake | India and world news in 5 minutes, twice a day",
-      "url": "https://thedailytake.fyi/rss.xml"
-    },
-    {
       "show": "This Day in AI Podcast",
       "url": "https://feeds.transistor.fm/this-day-in-ai"
     },
@@ -2050,14 +2030,6 @@
       "url": "https://feeds.acast.com/public/shows/6a9cb15fd024784c990bf3c1"
     },
     {
-      "show": "Breaking News Crew",
-      "url": "https://feeds.morningcrew.net/breaking-news-crew.xml"
-    },
-    {
-      "show": "Global Minute Wire: World News",
-      "url": "https://www.spreaker.com/show/7738067/episodes/feed"
-    },
-    {
       "show": "Vedeni Energy’s Deep Dive",
       "url": "https://feed.podbean.com/vedenienergy/feed.xml"
     },
@@ -2066,16 +2038,8 @@
       "url": "https://www.spreaker.com/show/6632619/episodes/feed"
     },
     {
-      "show": "Today in the Supreme Court",
-      "url": "https://chimade-iot.github.io/today-in-the-supreme-court/feed.xml"
-    },
-    {
       "show": "Artificial Intelligence Masterclass",
       "url": "https://feeds.megaphone.fm/ai-masterclass"
-    },
-    {
-      "show": "Space Stakes: The Business of the New Space Race",
-      "url": "https://feeds.transistor.fm/space-stakes-the-business-of-the-new-space-race"
     },
     {
       "show": "RNZ News",
@@ -2118,16 +2082,8 @@
       "url": "https://www.aspenpublicradio.org/podcast/aspen-public-radio-n/rss.xml"
     },
     {
-      "show": "The Full Stack: Daily Signal for AI, Markets & Geopolitics",
-      "url": "https://the-full-stack-4ah.pages.dev/feed.xml"
-    },
-    {
       "show": "Colorado Matters",
       "url": "https://pod.cpr.org/cm/"
-    },
-    {
-      "show": "The Geopolitics Brief",
-      "url": "https://geopolitics.pibrief.com/podcast.xml"
     },
     {
       "show": "Emergency Preparedness A Citizens Guide",
@@ -2142,20 +2098,8 @@
       "url": "https://feeds.megaphone.fm/josh-madakor"
     },
     {
-      "show": "Commodities Plainly with Jake P. Noch",
-      "url": "https://media.rss.com/commodities-plainly-with-jake-p-noch/feed.xml"
-    },
-    {
-      "show": "Breaking News with Beatrice",
-      "url": "https://www.spreaker.com/show/7171820/episodes/feed"
-    },
-    {
       "show": "Vatican & World News",
       "url": "https://www.vaticannews.va/en/podcast/english-podcast.podcast.xml"
-    },
-    {
-      "show": "AI Software Engineering, For Real",
-      "url": "https://muse.ai/podcasts/feed/1392403037282824/372a8519-c49b-4f71-97bd-f4ab1c3c2c05"
     },
     {
       "show": "Here's the Scoop",
@@ -2210,10 +2154,6 @@
       "url": "https://aezfm.meldingcloud.com/rss/program/46"
     },
     {
-      "show": "AI Engineering Briefing: Daily AI News for Software Engineers",
-      "url": "https://feeds.redcircle.com/892c18da-c496-4c52-bdfb-45a19fb07f8f"
-    },
-    {
       "show": "The Daily Business & Finance Show",
       "url": "https://feeds.megaphone.fm/marketnews"
     },
@@ -2226,16 +2166,8 @@
       "url": "https://feeds.simplecast.com/Y8lFbOT4"
     },
     {
-      "show": "Markets, Meditations, and Mental Models",
-      "url": "https://www.cosmictrex.com/api/podcast/feed"
-    },
-    {
       "show": "The Claire Byrne Show",
       "url": "https://rss.podplaystudio.com/2706.xml"
-    },
-    {
-      "show": "The Longevity Podcast: Alzheimer's and Brain Health Research",
-      "url": "https://rss.buzzsprout.com/1856796.rss"
     },
     {
       "show": "Science and Discovery",
@@ -2282,28 +2214,12 @@
       "url": "https://anchor.fm/s/10f9d50e8/podcast/rss"
     },
     {
-      "show": "Psychedelic Breaking News: Therapy, Research and Policy",
-      "url": "https://anchor.fm/s/119afc0fc/podcast/rss"
-    },
-    {
-      "show": "Omni View Top World News",
-      "url": "https://nerranetwork.com/omni_view_world_podcast.rss"
-    },
-    {
       "show": "About Space Today",
       "url": "https://aboutspacetoday.libsyn.com/feed"
     },
     {
-      "show": "Metacasts: Macro, Geopolitics, AI & Blockchain",
-      "url": "https://www.pers-int.com/content/Macro%2C%20Geopolitics%2C%20Ai%2C%20Blockchain/Podcasts/feed.xml"
-    },
-    {
       "show": "GoYou Cybersecurity (EN)",
       "url": "https://www.goyou.it/podcast_cybersecurity_en.xml"
-    },
-    {
-      "show": "SpaceNexus Daily",
-      "url": "https://spacenexus.us/briefing/podcast.xml"
     },
     {
       "show": "Haaretz Podcast",
@@ -2320,10 +2236,6 @@
     {
       "show": "Trending Middle East",
       "url": "https://feed.podbean.com/thenationalnewstrendingmiddleeast/feed.xml"
-    },
-    {
-      "show": "Orque Daily: Energy & Commodity Intelligence",
-      "url": "https://orque.us/podcast/rss.xml"
     },
     {
       "show": "The audio long read",
@@ -2390,14 +2302,6 @@
       "url": "https://feeds.captivate.fm/full-disclosure/"
     },
     {
-      "show": "fiveminutebrief - Software Engineering",
-      "url": "https://fiveminutebrief.ai/api/podcast-feed/5m/5295ec94-1d47-4a49-a269-1ea6bd23698d"
-    },
-    {
-      "show": "fiveminutebrief - World News",
-      "url": "https://fiveminutebrief.ai/api/podcast-feed/5m/13a20dcb-83ad-4b8f-abf9-0eaab369c37d"
-    },
-    {
       "show": "The ResearchWorks Podcast",
       "url": "https://rss.buzzsprout.com/1682698.rss"
     },
@@ -2416,10 +2320,6 @@
     {
       "show": "PBS News Hour - Science",
       "url": "https://www.pbs.org/newshour/feeds/rss/podcasts/science"
-    },
-    {
-      "show": "Today in India - Morning News Brief",
-      "url": "https://anchor.fm/s/ff80e29c/podcast/rss"
     },
     {
       "show": "Cybersecurity Today",
@@ -2642,10 +2542,6 @@
       "url": "https://feeds.simplecast.com/Sl5CSM3S"
     },
     {
-      "show": "Energy Markets Daily",
-      "url": "https://feeds.transistor.fm/energy-markets-daily"
-    },
-    {
       "show": "The Wall Street Skinny",
       "url": "https://feeds.megaphone.fm/TTNSE2412391117"
     },
@@ -2656,10 +2552,6 @@
     {
       "show": "Israel in 10",
       "url": "https://misgavdaily.pody.co.il/feed/podcast/israel-in-ten/"
-    },
-    {
-      "show": "Night Horizons - A Science News Podcast with a Late Night Feel",
-      "url": "https://anchor.fm/s/115c438b0/podcast/rss"
     },
     {
       "show": "The Daily T",
@@ -2902,10 +2794,6 @@
       "url": "https://anchor.fm/s/6fe13d08/podcast/rss"
     },
     {
-      "show": "Real Estate Intelligence Daily — PropTech, Finance & Commercial Market Insights- AI News B2B Podcast",
-      "url": "https://media.rss.com/realestatedailynewsspokenbyai/feed.xml"
-    },
-    {
       "show": "The Home Defense Show Podcast",
       "url": "https://feed.podbean.com/jeromecoryell/feed.xml"
     },
@@ -2948,10 +2836,6 @@
     {
       "show": "AI Space",
       "url": "https://media.rss.com/ai-space/feed.xml"
-    },
-    {
-      "show": "The Daily Brief",
-      "url": "https://audio.beyondwords.io/f/11873/36690/read_31866ab3bec137a8aab47eeaaf82c112"
     },
     {
       "show": "Machine Learning: News on AI, OpenAI, ChatGPT, Artificial Intelligence, AI Models",
@@ -3338,16 +3222,8 @@
       "url": "https://api.substack.com/feed/podcast/10845.rss"
     },
     {
-      "show": "Metacasts: Commodities & Energy",
-      "url": "https://www.pers-int.com/content/Commodities%20and%20Energy/Podcasts/feed.xml"
-    },
-    {
       "show": "Shield of the Republic",
       "url": "https://api.substack.com/feed/podcast/10170614.rss"
-    },
-    {
-      "show": "Climate Solutions News | Insights on Sustainability & Climate Solutions",
-      "url": "https://rss.beehiiv.com/podcasts/019f6c91-3ae3-7566-89a0-3923793eb105.xml"
     },
     {
       "show": "Good Energy: A Solar and Storage Podcast",
@@ -3462,10 +3338,6 @@
       "url": "https://anchor.fm/s/106f6e06c/podcast/rss"
     },
     {
-      "show": "Eye Research Deep Dive: Doctopus the Octometrist",
-      "url": "https://anchor.fm/s/101408c90/podcast/rss"
-    },
-    {
       "show": "The Market Runup: Investing, Markets, Crypto & Wealth",
       "url": "https://anchor.fm/s/10eea9bb0/podcast/rss"
     },
@@ -3476,10 +3348,6 @@
     {
       "show": "AI True Crime",
       "url": "https://pinecast.com/feed/ai-true-crime"
-    },
-    {
-      "show": "Beta Finch - Semiconductors - EN",
-      "url": "https://www.spreaker.com/show/6919522/episodes/feed"
     },
     {
       "show": "Ozarks at Large",
@@ -3766,10 +3634,6 @@
       "url": "https://feed.theskepticsguide.org/feed/rss.aspx?feed=sgu"
     },
     {
-      "show": "The Geopolitics & Fragile States Podcast",
-      "url": "https://feed.ausha.co/8dO4dsZd1l7W"
-    },
-    {
       "show": "Path to Power",
       "url": "https://feeds.acast.com/public/shows/64e71f8052944300110032b0"
     },
@@ -3814,10 +3678,6 @@
       "url": "https://feeds.megaphone.fm/pbs-eons"
     },
     {
-      "show": "SOLAS Intel · 24-Hour Briefing",
-      "url": "https://podcast.solasintel.com/feed.xml"
-    },
-    {
       "show": "Arvin Ash",
       "url": "https://feeds.megaphone.fm/arvin-ash"
     },
@@ -3836,10 +3696,6 @@
     {
       "show": "Headline News",
       "url": "https://cgtn-radio-data.cgtn.com/rss/programother/159"
-    },
-    {
-      "show": "AAA NEWS (English)",
-      "url": "https://blog.okado.online/feed/podcast/en/"
     },
     {
       "show": "ByteByteGo: System Design Explained",
@@ -3950,10 +3806,6 @@
       "url": "https://feeds.redcircle.com/f28a4c34-5b86-4dba-9a36-d710831ef68a"
     },
     {
-      "show": "Parliaments, Courts and AI",
-      "url": "https://kimkj.com/podcast/law-ai-en/feed.xml"
-    },
-    {
       "show": "Inside China Business: China Business and Supply Chains",
       "url": "https://feeds.megaphone.fm/inside-china-business-8ab994b6"
     },
@@ -4010,20 +3862,12 @@
       "url": "https://feeds.megaphone.fm/FOXM9748295414"
     },
     {
-      "show": "Korea JoongAng Daily - Daily News from Korea",
-      "url": "https://audio.beyondwords.io/f/43989/133687"
-    },
-    {
       "show": "Security Weekly News (Audio)",
       "url": "https://rss.libsyn.com/shows/81240/destinations/376644.xml"
     },
     {
       "show": "The Mary Trump Podcast",
       "url": "https://anchor.fm/s/11652af00/podcast/rss"
-    },
-    {
-      "show": "Lights Out Physics",
-      "url": "https://anchor.fm/s/1166c6f94/podcast/rss"
     },
     {
       "show": "WBEZ News",
@@ -4036,10 +3880,6 @@
     {
       "show": "The Keith Edwards Show",
       "url": "https://anchor.fm/s/1028cd6f8/podcast/rss"
-    },
-    {
-      "show": "Tech Deep Dive - AI News Today",
-      "url": "https://s3.us-east-1.amazonaws.com/technewsyt-podcast-media/feed/podcast.xml"
     },
     {
       "show": "The Soul of Enterprise: Business in the Transformation Economy by THRESHOLD",
@@ -4072,10 +3912,6 @@
     {
       "show": "Rear Vision — How History Shaped Today",
       "url": "https://www.abc.net.au/feeds/2890034/podcast.xml"
-    },
-    {
-      "show": "U51 Cyber and AI Security Botcast",
-      "url": "https://u51.org/feed.xml"
     },
     {
       "show": "The People Profiles",
@@ -4346,10 +4182,6 @@
       "url": "https://feeds.megaphone.fm/EKMEE6661096938"
     },
     {
-      "show": "India News Today",
-      "url": "https://tiwarishashank.github.io/india-news-now/feed.xml"
-    },
-    {
       "show": "Robot Comparisons — Deep Research on Robotics, Humanoids & Automation",
       "url": "https://rss.buzzsprout.com/2613039.rss"
     },
@@ -4360,10 +4192,6 @@
     {
       "show": "Seattle Daily Cast",
       "url": "https://cppshane.com/dailycast/rss/seattle.xml"
-    },
-    {
-      "show": "Hawaii Travel Daily: News for Hawaii Travelers",
-      "url": "https://anchor.fm/s/117e6a128/podcast/rss"
     },
     {
       "show": "Native America Calling",
@@ -4404,10 +4232,6 @@
     {
       "show": "How Royalties Work: Oil, Gas & Mineral Rights Explained",
       "url": "https://anchor.fm/s/11bb3d370/podcast/rss"
-    },
-    {
-      "show": "Don't Worry About the Vase Podcast",
-      "url": "https://api.substack.com/feed/podcast/2809465.rss"
     },
     {
       "show": "Highlands Bunker",
@@ -4474,26 +4298,6 @@
       "url": "https://media.rss.com/no4u/feed.xml"
     },
     {
-      "show": "The Automated Daily - Hacker News Edition",
-      "url": "https://theautomateddaily.com/hackernews/feed.xml"
-    },
-    {
-      "show": "The Automated Daily - Space News Edition",
-      "url": "https://theautomateddaily.com/space/feed.xml"
-    },
-    {
-      "show": "Evan Finds a Friend",
-      "url": "https://www.spreaker.com/show/7399686/episodes/feed"
-    },
-    {
-      "show": "The Last Mughals: Gossip from the Red Fort",
-      "url": "https://podcasts.ai999x.com/feeds/TW-I-12.xml"
-    },
-    {
-      "show": "Giants Library — Non-Fiction Book Reviews & Synthesis",
-      "url": "https://giants.best/rss.xml"
-    },
-    {
       "show": "Morning Somewhere",
       "url": "https://anchor.fm/s/fd4a2e70/podcast/rss"
     },
@@ -4526,20 +4330,12 @@
       "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/e295836d-63bf-430b-9f83-b2ac016796d6/43e71ca3-fae4-42e2-acc7-b2ac016796e0/podcast.rss"
     },
     {
-      "show": "California Today in 8 Minutes",
-      "url": "https://anchor.fm/s/11b1131d8/podcast/rss"
-    },
-    {
       "show": "Cleared Hot - Powered By BRCC",
       "url": "https://rss.pdrl.fm/9cf902/feeds.captivate.fm/clearedhot/"
     },
     {
       "show": "FitnessFAQs Podcast",
       "url": "https://anchor.fm/s/102dac3cc/podcast/rss"
-    },
-    {
-      "show": "Hawaii Today in 8 Minutes",
-      "url": "https://anchor.fm/s/11b536af8/podcast/rss"
     },
     {
       "show": "History of Japan",
@@ -4558,10 +4354,6 @@
       "url": "https://feeds.megaphone.fm/techcrunch-daily-crunch"
     },
     {
-      "show": "Rabbit Hole Brief: AI News",
-      "url": "https://app.rabbitholebrief.com/feed/365d851e2bc63bd6fdf09cc6568b823d911b9e26f9f833bb.xml"
-    },
-    {
       "show": "Quiet Riot",
       "url": "https://feeds.megaphone.fm/quietriot"
     },
@@ -4576,10 +4368,6 @@
     {
       "show": "GovLove - A Podcast About Local Government",
       "url": "https://rss.libsyn.com/shows/105324/destinations/565967.xml"
-    },
-    {
-      "show": "Animals on Trial: Medieval Court Cases",
-      "url": "https://podcasts.ai999x.com/feeds/TW-P-10.xml"
     },
     {
       "show": "Peak Prosperity",
@@ -4608,10 +4396,6 @@
     {
       "show": "New York City Daily Cast",
       "url": "https://cppshane.com/dailycast/rss/new-york-city.xml"
-    },
-    {
-      "show": "AI Brief",
-      "url": "https://anchor.fm/s/ff46c8c8/podcast/rss"
     },
     {
       "show": "Breach Please",
@@ -4682,14 +4466,6 @@
       "url": "https://www.spreaker.com/show/5782248/episodes/feed"
     },
     {
-      "show": "Chat GPT Podcast",
-      "url": "https://www.spreaker.com/show/5771043/episodes/feed"
-    },
-    {
-      "show": "Latin America Crew",
-      "url": "https://feeds.morningcrew.net/latin-america-crew.xml"
-    },
-    {
       "show": "Chasing Clarity: Health & Fitness Podcast",
       "url": "https://anchor.fm/s/90f841e4/podcast/rss"
     },
@@ -4758,10 +4534,6 @@
       "url": "https://media.rss.com/thesundayroast/feed.xml"
     },
     {
-      "show": "Learn AI with Digital Madhav",
-      "url": "https://anchor.fm/s/118f155b8/podcast/rss"
-    },
-    {
       "show": "Good Morning Cape Town with Lester Kiewit",
       "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/96657c11-6f9c-4072-b934-aca600f4a5df/98da1b04-350b-4b47-bbb9-aca600f5f0a2/podcast.rss"
     },
@@ -4778,28 +4550,12 @@
       "url": "https://www.cbc.ca/podcasting/includes/qpodcast.xml"
     },
     {
-      "show": "Jensen Huang Investigation Watch",
-      "url": "https://www.lanternpodcasts.com/topfive/podcast/jensen-huang-investigation-watch/feed.xml"
-    },
-    {
       "show": "Yale Leads",
       "url": "https://yalepodcasts.blubrry.net/category/yale-leads/feed/podcast/"
     },
     {
-      "show": "AI News for Builders, by Lantern",
-      "url": "https://www.lanternpodcasts.com/topfive/podcast/ai-daily-briefing/feed.xml"
-    },
-    {
       "show": "History Is Sexy",
       "url": "https://feeds.soundcloud.com/users/soundcloud:users:383459492/sounds.rss"
-    },
-    {
-      "show": "Bedtime Astronomy",
-      "url": "https://www.spreaker.com/show/6097902/episodes/feed"
-    },
-    {
-      "show": "The Quark Side - Quantum Physics Podcast",
-      "url": "https://www.spreaker.com/show/6866878/episodes/feed"
     },
     {
       "show": "Barely Famous",
@@ -4894,10 +4650,6 @@
       "url": "https://rss.pdrl.fm/5b4797/feeds.blubrry.com/feeds/3956294.xml"
     },
     {
-      "show": "Tesla Shorts Time",
-      "url": "https://nerranetwork.com/podcast.rss"
-    },
-    {
       "show": "The BrainFood Show",
       "url": "https://feeds.megaphone.fm/brainfood"
     },
@@ -4936,10 +4688,6 @@
     {
       "show": "Finance Simplified by CA Rachana Ranade",
       "url": "https://feeds.megaphone.fm/ISP4592549549"
-    },
-    {
-      "show": "UK Headline News",
-      "url": "https://ukheadlinenews.co.uk/feed.xml"
     },
     {
       "show": "Dividend Talk",
@@ -5042,24 +4790,12 @@
       "url": "https://rss.buzzsprout.com/2400178.rss"
     },
     {
-      "show": "The Spread: Daily Oil & Gas Briefing",
-      "url": "https://jaimeam.github.io/the-spread/feed.xml"
-    },
-    {
       "show": "Manufacturing today a futurism and modern b2b manufacturing industry news daily digest",
       "url": "https://media.rss.com/manufacturing-today-a-futurism-and-modern-b2b-manufacturing-industry-news-daily-digest/feed.xml"
     },
     {
       "show": "Searched",
       "url": "https://feeds.megaphone.fm/ESP9797828521"
-    },
-    {
-      "show": "Sunny Mornings Boston",
-      "url": "https://media.rss.com/sunny-mornings-boston/feed.xml"
-    },
-    {
-      "show": "The Planning Desk: Supply Chain Planning & Design News",
-      "url": "https://theplanningdesk.github.io/podcast/feed.xml"
     },
     {
       "show": "The Bowery Boys: New York City History",
@@ -5116,18 +4852,6 @@
     {
       "show": "CTV National News",
       "url": "https://www.omnycontent.com/d/playlist/4809bc8a-e41a-405c-93da-a8cf011df2f4/252e708a-67da-4e4a-b25a-ab9700e6b024/1c2cd0cf-021c-4e91-b3f3-ab9700e96f8a/podcast.rss"
-    },
-    {
-      "show": "AI News Daily - Your Daily AI Briefing in 5 Minutes",
-      "url": "https://ai-news-daily.podigee.io/feed/mp3"
-    },
-    {
-      "show": "Pacific Beach Surf Report",
-      "url": "https://media.rss.com/pacific-beach-surf-report/feed.xml"
-    },
-    {
-      "show": "The Southern Africa Brief",
-      "url": "https://nameladevelopmentinstitute.github.io/southern-africa-brief/feed.xml"
     },
     {
       "show": "Afternoons with Michael McLaren",
@@ -5240,10 +4964,6 @@
     {
       "show": "Instant Genius",
       "url": "https://feeds.megaphone.fm/GLT7732401960"
-    },
-    {
-      "show": "Robotics News Minute",
-      "url": "https://automatedpodcasts.com/podcast_rss/01a11f34-596d-74d2-b03f-fb599f78ea31"
     },
     {
       "show": "The Andrew Neil Report",
@@ -5360,14 +5080,6 @@
     {
       "show": "The Hard Or Soft Show",
       "url": "https://www.spreaker.com/show/5053856/episodes/feed"
-    },
-    {
-      "show": "London Real News with Brian Rose",
-      "url": "https://anchor.fm/s/ea39b288/podcast/rss"
-    },
-    {
-      "show": "AI Article Readings",
-      "url": "https://api.substack.com/feed/podcast/2280890/s/104910.rss"
     },
     {
       "show": "Australia Overnight",
@@ -6030,10 +5742,6 @@
       "url": "https://feeds.megaphone.fm/bendybodies"
     },
     {
-      "show": "BJD Talks",
-      "url": "https://rss.buzzsprout.com/2615997.rss"
-    },
-    {
       "show": "CitiesSpeak With Clarence Anthony",
       "url": "https://rss.buzzsprout.com/1962410.rss"
     },
@@ -6120,10 +5828,6 @@
     {
       "show": "Talking Headways: A Streetsblog Podcast",
       "url": "https://rss.libsyn.com/shows/49347/destinations/170891.xml"
-    },
-    {
-      "show": "The Sentient Code: AI and Robotics",
-      "url": "https://www.spreaker.com/show/6883480/episodes/feed"
     },
     {
       "show": "APTN News Brief",
@@ -6678,10 +6382,6 @@
       "url": "https://feeds.simplecast.com/jbGBfsyi"
     },
     {
-      "show": "The Pharma Closeout | Daily Pharmaceutical and Biotech News in 15 Minutes",
-      "url": "https://anchor.fm/s/10fa4a190/podcast/rss"
-    },
-    {
       "show": "The Royals",
       "url": "https://feeds.acast.com/public/shows/662f8689e9f4880011c29f68"
     },
@@ -6870,10 +6570,6 @@
       "url": "https://feeds.megaphone.fm/CMM6669445085"
     },
     {
-      "show": "The Angus Briefing",
-      "url": "https://feeds.transistor.fm/the-angus-briefing"
-    },
-    {
       "show": "HN Digest",
       "url": "https://podcast.xzis.me/hn-digest/feed.xml"
     },
@@ -6910,10 +6606,6 @@
       "url": "https://www.omnycontent.com/d/playlist/2fb3740d-3436-44af-8cc0-a91900716aa5/cfb18248-9dff-4d09-bd49-ac2a005249de/fe2a1ad4-69d9-4072-8355-ac2a005249de/podcast.rss"
     },
     {
-      "show": "Neural intel Pod",
-      "url": "https://anchor.fm/s/feb5beb4/podcast/rss"
-    },
-    {
       "show": "The Stone Zone with Roger Stone",
       "url": "https://www.spreaker.com/show/7164828/episodes/feed"
     },
@@ -6932,10 +6624,6 @@
     {
       "show": "The State of Tech — The European Edition",
       "url": "https://feeds.megaphone.fm/DBV5939892935"
-    },
-    {
-      "show": "Daily AI News from Seoul",
-      "url": "https://kimkj.com/podcast/daily-ai-en/feed.xml"
     },
     {
       "show": "How Money Works",
@@ -7206,10 +6894,6 @@
       "url": "https://media.rss.com/androidunleashed/feed.xml"
     },
     {
-      "show": "Brownstone Journal",
-      "url": "https://audio.beyondwords.io/f/49654/150638"
-    },
-    {
       "show": "Buzzcast",
       "url": "https://rss.buzzsprout.com/231452.rss"
     },
@@ -7292,14 +6976,6 @@
     {
       "show": "The Summary",
       "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/ab90924f-6418-4da6-a662-b4d00096785d/c8ec0417-96d5-45a9-97bd-b4d000967c69/podcast.rss"
-    },
-    {
-      "show": "Ukraine War Daily",
-      "url": "https://www.lanternpodcasts.com/topfive/podcast/ukraine-war-daily/feed.xml"
-    },
-    {
-      "show": "Iran War Daily",
-      "url": "https://www.lanternpodcasts.com/topfive/podcast/iran-war-daily/feed.xml"
     },
     {
       "show": "That Trippi Show",
@@ -7570,10 +7246,6 @@
       "url": "https://api.substack.com/feed/podcast/436513.rss"
     },
     {
-      "show": "Physical AI Daily",
-      "url": "https://anchor.fm/s/11472ed08/podcast/rss"
-    },
-    {
       "show": "Fresh Tracks Weekly",
       "url": "https://feeds.megaphone.fm/freshtracksweekly"
     },
@@ -7600,10 +7272,6 @@
     {
       "show": "Think Twice with Jonathan Tobin",
       "url": "https://feeds.megaphone.fm/ENEHI8848381584"
-    },
-    {
-      "show": "DeepMarket: US Stocks Daily",
-      "url": "https://deepmarket.report/api/podcast/us-en"
     },
     {
       "show": "The Trey Gowdy Podcast",

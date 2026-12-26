@@ -37,6 +37,9 @@ type FeedFetchCond struct {
 // FeedFetchResult is the answer of FetchFeedConditional.
 type FeedFetchResult struct {
 	Episodes     []Episode
+	Meta         FeedChannelMeta
+	SyntheticAI  bool
+	AIReason     string
 	NotModified  bool
 	ETag         string
 	LastModified string
@@ -54,6 +57,9 @@ func FetchFeedConditional(ctx context.Context, client *http.Client, feedURL, sho
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return FeedFetchResult{}, fmt.Errorf("feed %q is not an http(s) URL", feedURL)
 	}
+	if hit, reason := isBlockedAIFeedURL(feedURL); hit {
+		return FeedFetchResult{SyntheticAI: true, AIReason: reason}, nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feedURL, nil)
 	if err != nil {
 		return FeedFetchResult{}, err
@@ -65,8 +71,12 @@ func FetchFeedConditional(ctx context.Context, client *http.Client, feedURL, sho
 	if v := strings.TrimSpace(cond.LastModified); v != "" {
 		req.Header.Set("If-Modified-Since", v)
 	}
-	resp, err := client.Do(req)
+	resp, err := refusingBlockedRedirects(client).Do(req)
 	if err != nil {
+		var aiErr *SyntheticAIPodcastError
+		if errors.As(err, &aiErr) {
+			return FeedFetchResult{SyntheticAI: true, AIReason: aiErr.Reason}, nil
+		}
 		return FeedFetchResult{}, fmt.Errorf("fetch feed %s: %w", feedURL, err)
 	}
 	defer resp.Body.Close()
@@ -84,11 +94,33 @@ func FetchFeedConditional(ctx context.Context, client *http.Client, feedURL, sho
 	if resp.StatusCode != http.StatusOK {
 		return FeedFetchResult{}, fmt.Errorf("fetch feed %s: status %d", feedURL, resp.StatusCode)
 	}
-	eps, err := ParseFeed(feedURL, resp.Body, show)
+	eps, meta, err := ParseFeedWithMeta(feedURL, resp.Body, show)
 	if err != nil {
 		return FeedFetchResult{}, err
 	}
-	return FeedFetchResult{Episodes: eps, ETag: etag, LastModified: lastMod}, nil
+	if hit, reason := DetectSyntheticAIPodcast(feedURL, meta); hit {
+		return FeedFetchResult{Meta: meta, SyntheticAI: true, AIReason: reason, ETag: etag, LastModified: lastMod}, nil
+	}
+	return FeedFetchResult{Episodes: eps, Meta: meta, ETag: etag, LastModified: lastMod}, nil
+}
+
+// refusingBlockedRedirects is a copy of client that stops, before dialing, a
+// redirect into a blocked AI network, and otherwise keeps client's own policy.
+func refusingBlockedRedirects(client *http.Client) *http.Client {
+	out, prev := *client, client.CheckRedirect
+	out.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if hit, reason := isBlockedAIFeedURL(req.URL.String()); hit {
+			return &SyntheticAIPodcastError{FeedURL: req.URL.String(), Reason: "redirect_" + reason}
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &out
 }
 
 // FetchFeed downloads and parses one feed.
@@ -96,6 +128,9 @@ func FetchFeed(ctx context.Context, client *http.Client, feedURL, show string) (
 	res, err := FetchFeedConditional(ctx, client, feedURL, show, FeedFetchCond{})
 	if err != nil {
 		return nil, err
+	}
+	if res.SyntheticAI {
+		return nil, &SyntheticAIPodcastError{FeedURL: feedURL, Reason: res.AIReason}
 	}
 	return res.Episodes, nil
 }

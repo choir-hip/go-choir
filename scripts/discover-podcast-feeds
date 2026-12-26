@@ -245,6 +245,127 @@ SPAM_HOSTS = (
     "limitless-ai-podcasts.s3.us-east-2.amazonaws.com",
     "ai-briefing-feed.timjohnsonod.workers.dev",
     "locl.co.za",
+    # Slice 5 removed AI-voiced feed hosts.
+    "jumpdaily.news",
+    "liuwa.co.zm",
+    "metacurate.io",
+    # Slice 6 verified AI-generated / synthetic-voice podcast networks.
+    "feeds.morningcrew.net",
+    "morningcrew.net",
+    "lanternpodcasts.com",
+    "ai999x.com",
+    "timewisehistory.com",
+    "fiveminutebrief.ai",
+    "theautomateddaily.com",
+    "automatedpodcasts.com",
+    "rabbitholebrief.com",
+    "beyondwords.io",
+    "pers-int.com",
+    "kimkj.com",
+    "nerranetwork.com",
+    "ukheadlinenews.co.uk",
+    "podmorphic.com",
+    "castmorphic.com",
+    "pibrief.com",
+    "cosmictrex.com",
+    "spacenexus.us",
+    "orque.us",
+    "solasintel.com",
+    "thedailytake.fyi",
+    "deepmarket.report",
+    "giants.best",
+    "u51.org",
+    "blog.okado.online",
+    "the-full-stack-4ah.pages.dev",
+)
+# Verified AI-generated feed URL substrings on shared podcast hosts (Slices 5-6).
+AI_FEED_URL_SUBSTRINGS = (
+    "feeds.transistor.fm/quickly-quantum-with-brian-lampert",
+    "feeds.transistor.fm/the-ai-situation-report",
+    "anchor.fm/s/1134915c4/podcast/rss",
+    "gist.kudinov.com/ai/feed.xml",
+    "realestatedailynewsspokenbyai",
+    "ai-news-daily.podigee.io/feed/mp3",
+    "rss.buzzsprout.com/2615997.rss",
+    "rss.buzzsprout.com/2189790.rss",
+    "rss.buzzsprout.com/1856796.rss",
+    "feeds.transistor.fm/space-stakes-the-business-of-the-new-space-race",
+    "feeds.transistor.fm/energy-markets-daily",
+    "feeds.transistor.fm/the-angus-briefing",
+    "media.rss.com/commodities-plainly-with-jake-p-noch/feed.xml",
+    "media.rss.com/sunny-mornings-boston/feed.xml",
+    "media.rss.com/pacific-beach-surf-report/feed.xml",
+    "feeds.redcircle.com/892c18da-c496-4c52-bdfb-45a19fb07f8f",
+    "muse.ai/podcasts/feed/1392403037282824/372a8519-c49b-4f71-97bd-f4ab1c3c2c05",
+    "feed.ausha.co/8do4dszd1l7w",
+    "rss.beehiiv.com/podcasts/019f6c91-3ae3-7566-89a0-3923793eb105.xml",
+    "s3.us-east-1.amazonaws.com/technewsyt-podcast-media/feed/podcast.xml",
+    "storage.googleapis.com/econ_papers_podcast/rss/podcast.xml",
+    "api.substack.com/feed/podcast/2809465.rss",
+    "api.substack.com/feed/podcast/2280890/s/104910.rss",
+    "anchor.fm/s/119afc0fc/podcast/rss",
+    "anchor.fm/s/ff80e29c/podcast/rss",
+    "anchor.fm/s/115c438b0/podcast/rss",
+    "anchor.fm/s/101408c90/podcast/rss",
+    "anchor.fm/s/1166c6f94/podcast/rss",
+    "anchor.fm/s/117e6a128/podcast/rss",
+    "anchor.fm/s/11b1131d8/podcast/rss",
+    "anchor.fm/s/11b536af8/podcast/rss",
+    "anchor.fm/s/ff46c8c8/podcast/rss",
+    "anchor.fm/s/118f155b8/podcast/rss",
+    "anchor.fm/s/ea39b288/podcast/rss",
+    "anchor.fm/s/10fa4a190/podcast/rss",
+    "anchor.fm/s/feb5beb4/podcast/rss",
+    "anchor.fm/s/11472ed08/podcast/rss",
+    "www.spreaker.com/show/7738067/episodes/feed",
+    "www.spreaker.com/show/7171820/episodes/feed",
+    "www.spreaker.com/show/6919522/episodes/feed",
+    "www.spreaker.com/show/7399686/episodes/feed",
+    "www.spreaker.com/show/5771043/episodes/feed",
+    "www.spreaker.com/show/6097902/episodes/feed",
+    "www.spreaker.com/show/6866878/episodes/feed",
+    "www.spreaker.com/show/6883480/episodes/feed",
+)
+AI_GENERATOR_SUBSTRINGS = (
+    "morning crew",
+    "wondercraft",
+    "jellypod",
+    "notebooklm",
+    "elevenlabs",
+    "lantern topfive",
+    "personalised intelligence podcast generator",
+    "beyondwords.io",
+    "castmorphic",
+    "podmorphic",
+    "pod2gen",
+    "ai-news-pipeline",
+)
+AI_NEGATION = re.compile(r"\b(?:no|not|never|without|isn.t|aren.t)\b", re.I)
+AI_SELF_DECLARATION_RE = re.compile(
+    # The field opens by naming itself, not "AI-generated podcast networks ...".
+    r"^(?:an?\s+)?ai[- ](?:hosted|generated|voiced|narrated)\s+(?:daily\s+)?"
+    r"(?:briefing|podcast|show)"
+    r"(?:\s+(?:covering|about|on|for|that|from|delivering|bringing)\b|[.,!:]|$)"
+    r"|\bthis (?:podcast|show|briefing) is (?:fully )?ai[- ]"
+    r"(?:generated|hosted|narrated|voiced)\b"
+    # A sentence about this audio, not "audiobooks narrated by AI are ...".
+    r"|(?:^|[.!?]\s+)"
+    r"(?:(?:this (?:podcast|show|briefing) is|every episode is|episodes are|it is)\s+)?"
+    r"(?:narrated|voiced|spoken|read) (?:by|with|using) (?:an? )?"
+    r"(?:synthetic voices?|ai(?:[- ]generated)? voices?\b|ai(?:[.,!;]|$))"
+    r"|\bdiscussions (?:may be )?created by (?:notebook\s*lm|jellypod|wondercraft)\b"
+    r"|\bhosted by two ai hosts\b|\b[a-z]+ and [a-z]+, two ai hosts,"
+    r"|\bpresented by ai [a-z]+, [^.]{0,40}\bai avatar\b"
+    r"|\b(?:host voices are ai[- ]created|the narration is a synthetic voice"
+    r"|every word of it was written by ai|made for humans,? by ai)\b"
+    r"|\bour hosts are ai(?:[.!]|$)",
+    re.I,
+)
+AI_AUTHOR_OWNER_RE = re.compile(
+    r"(?:@morningcrew\.net|askwho\s+casts\s+ai|\(ai\s+host\)|podmorphic"
+    r"|lantern\s+podcasts|personalised\s+intelligence|fiveminutebrief"
+    r"|rabbitholebrief|sunny\s+mornings\s+media)",
+    re.I,
 )
 SPAM_TITLE_SUBSTRINGS = ("the daily news now", "with fexingo:")
 TRACKING_QUERY_PARAMS = frozenset({"_ga"})
@@ -488,6 +609,62 @@ def classify_tier(pub_times: list[dt.datetime], now: dt.datetime) -> str:
     return "regular"
 
 
+def _elem_plain_text(elem: ET.Element | None) -> str:
+    if elem is None:
+        return ""
+    raw = "".join(elem.itertext())
+    return " ".join(_tag_re.sub(" ", raw).split())
+
+
+def detect_synthetic_ai_podcast(
+    feed_url: str,
+    title: str = "",
+    generator: str = "",
+    description: str = "",
+    itunes_summary: str = "",
+    itunes_author: str = "",
+    owner_name: str = "",
+    owner_email: str = "",
+    link: str = "",
+) -> tuple[bool, str]:
+    feed_url = (feed_url or "").strip()
+    low_url = feed_url.lower()
+    for candidate_url in (feed_url, link):
+        if not candidate_url:
+            continue
+        host = (urllib.parse.urlsplit(candidate_url.strip()).hostname or "").lower().rstrip(".")
+        if host and any(host == h or host.endswith("." + h) for h in SPAM_HOSTS):
+            return True, f"blocked_host:{host}"
+    for sub in AI_FEED_URL_SUBSTRINGS:
+        if sub in low_url:
+            return True, f"blocked_url:{sub}"
+    gen_low = (generator or "").strip().lower()
+    if gen_low:
+        for g in AI_GENERATOR_SUBSTRINGS:
+            if g in gen_low:
+                return True, f"generator:{g}"
+    author_blob = " ".join((itunes_author or "", owner_name or "", owner_email or "")).strip()
+    if author_blob:
+        m = AI_AUTHOR_OWNER_RE.search(author_blob)
+        if m:
+            return True, f"author:{m.group(0).lower()}"
+    for fname, val in (
+        ("title", title),
+        ("description", description),
+        ("itunes_summary", itunes_summary),
+        ("itunes_author", itunes_author),
+    ):
+        v = (val or "").strip()
+        if not v:
+            continue
+        if AI_NEGATION.search(v):
+            continue
+        m = AI_SELF_DECLARATION_RE.search(v)
+        if m:
+            return True, f"{fname}:{' '.join(m.group(0).lower().split())}"
+    return False, ""
+
+
 def parse_rss_candidates(xml_bytes: bytes, now: dt.datetime) -> tuple[bool, str, dict]:
     try:
         root = ET.fromstring(xml_bytes)
@@ -502,6 +679,13 @@ def parse_rss_candidates(xml_bytes: bytes, now: dt.datetime) -> tuple[bool, str,
         return False, "no RSS channel element", {}
     title = ""
     lang = ""
+    generator = ""
+    description = ""
+    itunes_summary = ""
+    itunes_author = ""
+    owner_name = ""
+    owner_email = ""
+    link = ""
     pub_times: list[dt.datetime] = []
     newest_enc = ""
     newest_time: dt.datetime | None = None
@@ -511,6 +695,23 @@ def parse_rss_candidates(xml_bytes: bytes, now: dt.datetime) -> tuple[bool, str,
             title = child.text.strip()
         elif name == "language" and not lang and child.text:
             lang = child.text.strip()
+        elif name == "generator" and not generator:
+            generator = _elem_plain_text(child)
+        elif name == "description" and not description:
+            description = _elem_plain_text(child)
+        elif name == "summary" and not itunes_summary:
+            itunes_summary = _elem_plain_text(child)
+        elif name == "author" and not itunes_author:
+            itunes_author = _elem_plain_text(child)
+        elif name == "link" and not link and child.text:
+            link = child.text.strip()
+        elif name == "owner":
+            for oc in child:
+                oname = local_name(oc.tag)
+                if oname == "name" and not owner_name:
+                    owner_name = _elem_plain_text(oc)
+                elif oname == "email" and not owner_email and oc.text:
+                    owner_email = oc.text.strip()
         elif name == "item":
             enc_url = ""
             enc_type = ""
@@ -547,6 +748,13 @@ def parse_rss_candidates(xml_bytes: bytes, now: dt.datetime) -> tuple[bool, str,
     return True, "", {
         "channel_title": bound_show(title),
         "language": lang or "unspecified",
+        "generator": generator,
+        "description": description,
+        "itunes_summary": itunes_summary,
+        "itunes_author": itunes_author,
+        "owner_name": owner_name,
+        "owner_email": owner_email,
+        "link": link,
         "newest_enclosure": newest_enc,
         "newest_published": newest_time.isoformat(),
         "recent_60d": len(recent_60),
@@ -578,6 +786,19 @@ def verify_feed(candidate: dict, now: dt.datetime) -> dict:
     ok, reason, meta = parse_rss_candidates(body, now)
     if not ok:
         return {"ok": False, "url": feed_url, "reason": reason}
+    is_ai, ai_reason = detect_synthetic_ai_podcast(
+        feed_url,
+        title=meta.get("channel_title", ""),
+        generator=meta.get("generator", ""),
+        description=meta.get("description", ""),
+        itunes_summary=meta.get("itunes_summary", ""),
+        itunes_author=meta.get("itunes_author", ""),
+        owner_name=meta.get("owner_name", ""),
+        owner_email=meta.get("owner_email", ""),
+        link=meta.get("link", ""),
+    )
+    if is_ai:
+        return {"ok": False, "url": feed_url, "reason": f"ai-generated podcast: {ai_reason}"}
     enc_url = meta["newest_enclosure"]
     ok, reason = check_url_and_dns(enc_url)
     if not ok:
@@ -654,6 +875,9 @@ def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set
     host = (urllib.parse.urlsplit(feed_url).hostname or "").lower().rstrip(".")
     if any(host == h or host.endswith("." + h) for h in SPAM_HOSTS):
         return False, "spam template host"
+    low_url = feed_url.lower()
+    if any(sub in low_url for sub in AI_FEED_URL_SUBSTRINGS):
+        return False, "ai-generated podcast url"
     low = (show or "").lower()
     if any(sub in low for sub in SPAM_TITLE_SUBSTRINGS):
         return False, "spam template title"
@@ -1069,6 +1293,82 @@ class _SelfTests(unittest.TestCase):
         merged = merge_feeds_preserve_order(existing, selected, "2026-12-25")
         self.assertEqual([f["show"] for f in merged["feeds"]], ["One", "Two", "Three"])
         self.assertIn("from 2 to 3", merged["_note"])
+
+    def test_slice6_ai_podcast_detector_and_human_shows_about_ai(self):
+        about_ai = (
+            "100% human. No AI voices, ever.",
+            "This podcast is not AI-generated. No synthetic voices.",
+            "We cover deepfakes, synthetic voices and fraud.",
+            "Interviews with the founders of ElevenLabs, NotebookLM and more.",
+            "How to run AI-hosted models on your own servers.",
+            "Why AI-generated news is a threat to journalism.",
+            "Can a novel written with AI win a prize?",
+            "The hosts are AI researchers at Stanford.",
+            "A comedy audio drama. The hosts are fictional.",
+            "Evan Ratliff makes an AI voice clone of himself.",
+            "This show is never narrated by AI.",
+            "AI-generated podcast networks are flooding feeds. We investigate.",
+            "Audiobooks narrated by AI are everywhere. Should you care?",
+            "Scam calls are often voiced by AI.",
+            "Narrated by AI researchers from Stanford.",
+            "Presented by AI Singapore and hosted by Jane Tan.",
+            "We let two AI hosts debate, then our human panel judges them.",
+        )
+        for desc in about_ai:
+            hit, reason = detect_synthetic_ai_podcast("https://example.org/feed", description=desc)
+            self.assertFalse(hit, f"{desc}: {reason}")
+        for author in ("The KISS Morning Crew", "Morning Crew"):
+            hit, reason = detect_synthetic_ai_podcast("https://example.org/feed", itunes_author=author)
+            self.assertFalse(hit, f"{author}: {reason}")
+
+        # Positives: hosts, Slice 5 removed URLs, generators, and self-declarations.
+        positives = (
+            ("https://feeds.morningcrew.net/latin-america-crew.xml", "Latin America Crew", "Morning Crew", "", ""),
+            ("https://feeds.morningcrew.net/breaking-news-crew.xml", "Breaking News Crew", "Morning Crew", "", ""),
+            ("https://www.lanternpodcasts.com/topfive/podcast/ai-daily-briefing/feed.xml", "AI News for Builders", "Lantern TopFive", "", ""),
+            ("https://media.rss.com/realestatedailynewsspokenbyai/feed.xml", "Real Estate Daily", "", "", ""),
+            ("https://jumpdaily.news/podcast/feed.xml", "The DAIly", "", "", ""),
+            ("https://liuwa.co.zm/pod/feed.xml", "Liuwa Pod", "", "", ""),
+            ("https://feeds.transistor.fm/quickly-quantum-with-brian-lampert", "Quickly Quantum", "", "", ""),
+            ("https://feeds.transistor.fm/the-ai-situation-report", "The AI Situation Report", "", "", ""),
+            ("https://www.metacurate.io/podcasts/daily/rss", "metacurate.io", "", "", ""),
+            ("https://anchor.fm/s/1134915c4/podcast/rss", "India Markets Brief", "", "", ""),
+            ("https://gist.kudinov.com/ai/feed.xml", "The AI Gist", "", "", ""),
+            ("https://example.org/wc.xml", "Daily", "Wondercraft AI", "", ""),
+            ("https://example.org/jp.xml", "Daily", "Jellypod", "", ""),
+            ("https://example.org/nb.xml", "Daily", "", "Discussions created by NotebookLM.", ""),
+            ("https://example.org/ai.xml", "Daily", "", "An AI-hosted daily briefing.", ""),
+            ("https://example.org/sv.xml", "Daily", "", "Read by synthetic voices; neither is a real person.", ""),
+            ("https://example.org/sp.xml", "Daily", "", "This podcast is AI-narrated.", ""),
+            ("https://example.org/aw.xml", "Daily", "", "", "Zvi Mowshowitz, produced by Askwho Casts AI"),
+        )
+        for url, title, gen, desc, author in positives:
+            hit, reason = detect_synthetic_ai_podcast(url, title=title, generator=gen, description=desc, itunes_author=author)
+            self.assertTrue(hit and reason, f"expected AI hit for {(url, title, gen, desc, author)}")
+
+        # Negatives: real human-hosted shows *about* AI MUST NOT match.
+        negatives = (
+            ("https://feeds.megaphone.fm/MLN2155636147", "The TWIML AI Podcast", "", "Sam Charrington interviews ML and AI researchers.", ""),
+            ("https://feeds.megaphone.fm/nvidiaaipodcast", "NVIDIA AI Podcast", "", "Noah Kravitz talks with innovators using AI.", ""),
+            ("https://feeds.megaphone.fm/SUPERDATASCIENCEPTYLTD9836501887", "Super Data Science: ML & AI Podcast", "", "Jon Krohn covers AI agents and LLMs.", ""),
+            ("https://api.substack.com/feed/podcast/1801228.rss", "ThursdAI", "Substack", "Alex Volkov hosts a panel of AI engineers.", ""),
+            ("https://feeds.simplecast.com/l2i9YnTd", "Hard Fork", "https://simplecast.com", "Kevin Roose and Casey Newton cover AI and tech.", ""),
+            ("https://api.substack.com/feed/podcast/1084089.rss", "Latent Space: The AI Engineer Podcast", "Substack", "Interviews with founders building AI agents.", ""),
+            ("https://changelog.com/practicalai/feed", "Practical AI", "", "Making artificial intelligence practical and productive.", ""),
+            ("https://feeds.megaphone.fm/RINTP3108857801", "The Cognitive Revolution", "", "How AI agents are reshaping society.", ""),
+            ("https://feeds.megaphone.fm/nopriors", "No Priors", "", "Sarah Guo and Elad Gil interview leading AI founders.", ""),
+            ("https://aneyeonai.libsyn.com/rss", "Eye on AI", "", "Craig Smith reports on artificial intelligence worldwide.", ""),
+            ("https://lexfridman.com/feed/podcast/", "Lex Fridman Podcast", "", "Conversations about science, AI agents, and humanity.", ""),
+            ("https://apple.dwarkesh-podcast.workers.dev/feed.rss", "Dwarkesh Podcast", "Substack", "Deeply researched interviews.", ""),
+            ("https://www.omnycontent.com/d/playlist/e73c998e/podcast.rss", "Shell Game", "", "Evan Ratliff investigates AI-generated content. This show includes AI-generated content.", ""),
+        )
+        for url, title, gen, desc, author in negatives:
+            hit, reason = detect_synthetic_ai_podcast(url, title=title, generator=gen, description=desc, itunes_author=author)
+            self.assertFalse(hit, f"FALSE POSITIVE on human show {title}: {reason}")
+
+        # Discovery pre-filter blocks Slice 5 & 6 URLs before fetch.
+        for bad_url in ("https://feeds.morningcrew.net/latin-america-crew.xml", "https://jumpdaily.news/podcast/feed.xml", "https://gist.kudinov.com/ai/feed.xml"):
+            self.assertFalse(is_allowed_discovered_feed("Some Show", bad_url, "News")[0], bad_url)
 
     def test_discovery_filters_and_www_alias_dedup(self):
         self.assertTrue(is_allowed_discovered_feed("World Brief", "https://example.com/feed.xml", "News")[0])
