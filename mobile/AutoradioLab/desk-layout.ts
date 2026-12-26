@@ -240,9 +240,8 @@ export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
     if (seen.has(c.frame.address)) continue;
     seen.add(c.frame.address);
     out.push(c.frame);
-    if (out.length >= MAX_WINDOWS) break;
   }
-  return reindex(out);
+  return reindex(out.slice(-MAX_WINDOWS));
 }
 
 function encodeFrames(
@@ -341,22 +340,24 @@ export async function saveDesktopCache(
   ownerDigest = '',
 ): Promise<boolean> {
   if (!storage || gen !== accountGeneration()) return false;
-  const cleanFrames: DeskFrame[] = [];
-  const seen = new Set<string>();
+  const deduped: DeskFrame[] = [];
+  const seenAll = new Set<string>();
   for (const f of frames) {
-    if (!f || typeof f.address !== 'string' || f.address === '' || f.address.length > DESK_FRAMES_MAX_ADDRESS || seen.has(f.address)) continue;
+    if (!f || typeof f.address !== 'string' || f.address === '' || f.address.length > DESK_FRAMES_MAX_ADDRESS || seenAll.has(f.address)) continue;
     if (!finite(f.x) || !finite(f.y) || !finite(f.w) || !finite(f.h)) continue;
-    seen.add(f.address);
-    cleanFrames.push({
+    seenAll.add(f.address);
+    deduped.push({
       address: f.address,
       x: Math.round(f.x),
       y: Math.round(f.y),
       w: Math.max(1, Math.round(f.w)),
       h: Math.max(1, Math.round(f.h)),
-      z: cleanFrames.length,
+      z: finite(f.z) ? Math.max(0, Math.trunc(f.z)) : deduped.length,
     });
-    if (cleanFrames.length >= MAX_WINDOWS) break;
   }
+  deduped.sort((a, b) => a.z - b.z);
+  const cleanFrames = reindex(deduped.slice(-MAX_WINDOWS));
+  const seen = new Set(cleanFrames.map((f) => f.address));
   const cleanExtra = {
     minimized: minimized.filter((a) => typeof a === 'string' && seen.has(a)),
     maximized: typeof maximized === 'string' && seen.has(maximized) ? maximized : '',

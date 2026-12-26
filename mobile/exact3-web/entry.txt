@@ -5,6 +5,7 @@ import { browserFiles } from './browser.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage } from './desk-stage.ts';
 import { accountGeneration, sealingBlocked } from './api.ts';
+import { desktopSyncDeltaSeq } from './desktop-sync.ts';
 import { readSheet } from './radio-page.ts';
 import { webDeckSnapshot } from './deck-web.ts';
 import { unavailable } from './platform.ts';
@@ -102,7 +103,7 @@ export async function desktopSave(
 ) {
   if (sealingBlocked() || !session || at < 0 || at !== sessionToken || generation !== accountGeneration()) return {ok:false,message:"Account changed"};
   const ok = await session.commit({...emptyDeskStage(),frames,floatFrames:frames,focus,minimized,maximized,maxSaved},{width,height});
-  return {ok,message:ok ? "" : "Desktop could not be saved"};
+  return {ok,message:ok ? String(desktopSyncDeltaSeq()) : "Desktop could not be saved"};
 }
 export function playbackVisual(sheet:string,airRoute:string,playing:boolean,width:number,segmentId:string,sentence:number,seconds:number) {
   if (!playing || !sheet) return '';

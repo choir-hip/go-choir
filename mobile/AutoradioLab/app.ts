@@ -126,6 +126,8 @@ fs.read app:/data/open-pages-shared.json
 fs.write app:/data/open-pages-shared.json
 fs.read app:/data/desk-frames.json
 fs.write app:/data/desk-frames.json
+fs.read app:/data/desk-sync-delta.json
+fs.write app:/data/desk-sync-delta.json
 fs.read app:/data/demo-leftovers-cleared
 fs.write app:/data/demo-leftovers-cleared
 fs.read app:/data/notebook-cache.md

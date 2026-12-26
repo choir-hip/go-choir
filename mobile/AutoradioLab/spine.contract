@@ -124,7 +124,8 @@ members Autoradio
     send dsyncPull = desktopSyncPull(acs.state)
   task desktopSyncPullTask when acs.state == "signedIn" and hpg.visibilityState == "visible" and dsyncPulledKey != dsyncPullTarget key=dsyncPullTarget
     after(50, desktopSyncPullNow)
-  derive dsyncPushTarget = `${acs.state}|${signedOutTick}|${pg.count}|${pg.top}|${pg.rows.slice(0, 64).map(r => `${r.address}:${r.pinned}`).join(",")}`
+  derive dsyncPullOkRev = match dsyncPull { case some(r) => r.ok ? r.message : "", case none => "" }
+  derive dsyncPushTarget = `${acs.state}|${signedOutTick}|${dsyncPullOkRev}|${pg.count}|${pg.top}|${pg.rows.slice(0, 64).map(r => `${r.address}:${r.pinned}`).join(",")}`
   state dsyncPushedKey = ""
   action desktopSyncPushNow
     dsyncPushedKey = dsyncPushTarget

@@ -149,6 +149,9 @@ test('a generation change discards gestures and reseeds focus without resize',()
     expect(src).toContain('desktopGeneration(radioTick, signedOutTick, acs.state, dsyncRev)');
     expect(src).toContain('desktopRemotePush');
     expect(src).toContain('desktopSyncPush(acs.state)');
+    expect(src).toContain('deskWriteSeq');
+    expect(readFileSync(join(target,'pages.ts'),'utf8')).toContain('savedDesk.ownerDigest === localOwnerDigest');
+    expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('desktopSyncDeltaSeq');
     const reset=src.split('action deskReconcileNow')[1].split('let base =')[0];
     for(const field of ['deskTiled = false','deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
       expect(reset).toContain(field);

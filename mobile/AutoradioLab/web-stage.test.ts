@@ -1,9 +1,20 @@
 // Failures: lost open set/focus or geometry on reload, stale writes after sign-out,
 // unsafe cue reuse across segments, compact/paused playback retaining a visual.
-import { expect, test } from 'bun:test';
-import { nextGeneration } from './api.ts';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { nextGeneration, resetSeam } from './api.ts';
+import { resetDesktopSyncForTest } from './desktop-sync.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage, openWindow, focusWindow, moveWindow, resizeWindow, closeWindow } from './desk-stage.ts';
+
+beforeEach(() => {
+  resetSeam();
+  resetDesktopSyncForTest();
+});
+
+afterEach(() => {
+  resetSeam();
+  resetDesktopSyncForTest();
+});
 
 const view = {width:1440,height:900};
 test('restore the last committed desktop, clamp, then fence old writers', async () => {

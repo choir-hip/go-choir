@@ -299,7 +299,7 @@ describe('L8-L10 desk frame persistence', () => {
     files.set(DESK_FRAMES_FILE, enc(JSON.stringify({ frames: twenty })));
     const capped = await loadDeskFrames(storage, DESK);
     expect(capped).toHaveLength(MAX_WINDOWS);
-    expect(capped.map((f) => f.address)).toEqual(twenty.slice(0, MAX_WINDOWS).map((f) => f.address));
+    expect(capped.map((f) => f.address)).toEqual(twenty.slice(-MAX_WINDOWS).map((f) => f.address));
 
     const long = Array.from({ length: MAX_WINDOWS }, (_, i) => `paper:${'a'.repeat(1990)}${String(i).padStart(2, '0')}`);
     const big = long.map((address, i) => ({ address, ...defaultFrame(i, DESK), z: i }));

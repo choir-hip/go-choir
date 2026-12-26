@@ -26,10 +26,12 @@ export const RADIO =`],
     ['        if (!launchDeepLinkRead) {',`        if (!cachedRemoteDesktop() && onWeb() && globalThis.innerWidth >= DESK_BREAKPOINT) {
           const savedDesk = await loadDesktop(storage,{width:globalThis.innerWidth,height:globalThis.innerHeight});
           if (mine !== epoch) return;
-          for (const frame of savedDesk.frames) {
-            if (!pages.some(p=>p.address===frame.address)) openRoute(frame.address);
+          if (savedDesk.ownerDigest === localOwnerDigest) {
+            for (const frame of savedDesk.frames) {
+              if (!pages.some(p=>p.address===frame.address)) openRoute(frame.address);
+            }
+            if (savedDesk.focus && pages.some(p=>p.address===savedDesk.focus)) focusLocked(savedDesk.focus);
           }
-          if (savedDesk.focus && pages.some(p=>p.address===savedDesk.focus)) focusLocked(savedDesk.focus);
         }
         if (!launchDeepLinkRead) {`],
   ]);
