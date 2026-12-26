@@ -243,3 +243,40 @@ func TestH5_OneRefusedClipCostsOnlyItself(t *testing.T) {
 		t.Fatalf("H5: the server saw %d clips", len(fp2.puts))
 	}
 }
+
+// Failure: the hand path keeps a shorter after-window than the matcher, or none.
+func TestCandidatesSpanTheStoryWindow(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	updated := now.Add(-170 * time.Hour)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ans any
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/publications/front"):
+			ans = map[string]any{"stories": []any{map[string]any{"title": "Harbor reopens after storm", "dek": "Ferry service resumes Monday after the harbor reopened at dawn.",
+				"updated_at": updated, "latest_revision": 1, "kind": "story", "route": map[string]string{"bare": "/s/harbor"}}}}
+		case strings.HasSuffix(r.URL.Path, "/publications/export"):
+			ans = map[string]string{"content": "The harbor reopened at dawn after a week of storms. Ferries resume on Monday."}
+		case strings.HasSuffix(r.URL.Path, "/episodes"):
+			var eps []EpisodeInfo
+			for id, after := range map[string]time.Duration{"inside": 160 * time.Hour, "outside": 169 * time.Hour} {
+				eps = append(eps, EpisodeInfo{EpisodeID: id, FeedURL: "f", GUID: id, Published: updated.Add(after), HasTranscript: true})
+			}
+			ans = map[string]any{"episodes": eps}
+		case strings.HasSuffix(r.URL.Path, "/podcast-transcript"):
+			ans = map[string]any{"blocks": harborBlocks()}
+		}
+		_ = json.NewEncoder(w).Encode(ans)
+	}))
+	defer srv.Close()
+	f, err := BuildCandidates(context.Background(), mustNewFrontClient(t, srv.URL), 1, 4, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, c := range f.Candidates {
+		got[c.EpisodeID] = true
+	}
+	if !got["inside"] || got["outside"] {
+		t.Fatalf("candidates from %v, want the 160h episode only", got)
+	}
+}

@@ -52,9 +52,14 @@ type Engine interface {
 	Engine() string
 }
 
+// DefaultSince is how far back the transcription queue looks by episode
+// publish time. It is not how much of a feed is read (--per-feed). Both
+// commands' --since-hours flags default to it: the flag overrides ServeConfig.
+const DefaultSince = 336 * time.Hour
+
 // ServeConfig is the loop's tuning. Zero values take the defaults.
 type ServeConfig struct {
-	Since       time.Duration // how far back episodes are transcribed (default 72 h)
+	Since       time.Duration // how far back episodes are transcribed (default DefaultSince)
 	ListLimit   int           // episodes asked for each poll (default 100)
 	MinIdle     time.Duration // first idle sleep (default 30 s)
 	MaxIdle     time.Duration // longest idle sleep (default 10 min)
@@ -110,7 +115,7 @@ func (c *ServeConfig) defaults() {
 		c.Concurrency = 1
 	}
 	if c.Since == 0 {
-		c.Since = 72 * time.Hour
+		c.Since = DefaultSince
 	}
 	if c.ListLimit == 0 {
 		c.ListLimit = 100

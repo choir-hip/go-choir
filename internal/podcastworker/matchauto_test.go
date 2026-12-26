@@ -3,7 +3,7 @@ package podcastworker
 // The automatic matcher in the worker (no model call). Failure list, written
 // first:
 //   A1. a story older than the story window, an opinion piece or a story with
-//       no route is matched (the served window is 72 h);
+//       no route is matched (the served window is 168 h);
 //   A2. a second run writes the clips again, or matches stories nothing changed
 //       for (idempotence);
 //   A3. a new transcript or a new story version is not matched, or rewrites the
@@ -157,7 +157,7 @@ func newMatcher(b MatchBackend, logs *[]string) *Matcher {
 
 func TestA1_StoriesOutsideTheWindowAreNotMatched(t *testing.T) {
 	b := newFakeMatch()
-	old := frontStory("/pub/texture/old", "Old story about Tessaly Bay ferry Marlin pier", "Harborview", 1, matchNow.Add(-100*time.Hour))
+	old := frontStory("/pub/texture/old", "Old story about Tessaly Bay ferry Marlin pier", "Harborview", 1, matchNow.Add(-169*time.Hour))
 	op := frontStory("/pub/texture/op", "Opinion on the Marlin ferry in Tessaly Bay", "Harborview", 1, matchNow.Add(-1*time.Hour))
 	op.Kind = "opinion"
 	b.front = append(b.front, old, op, frontStory("", "No route", "x", 1, matchNow))
