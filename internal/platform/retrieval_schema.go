@@ -293,6 +293,8 @@ type retrievalSchemaState struct {
 	captureResolutionReady atomic.Bool
 	// edgesIndexBuilding: a build of idx_og_edges_to_kind_created is running.
 	edgesIndexBuilding atomic.Bool
+	// podcastTranscriptIndexBuilding: a build of idx_og_objects_podcast_transcript_updated_live is running.
+	podcastTranscriptIndexBuilding atomic.Bool
 	// captureIndexComplete: every capture in og_objects is projected (the
 	// search and URL routes answer).
 	captureIndexComplete atomic.Bool
@@ -351,10 +353,11 @@ func (s *Store) StartRetrievalMigrations(ctx context.Context, interval time.Dura
 		interval = 10 * time.Minute
 	}
 	s.retrievalState.migrateOnce.Do(func() {
-		// The entity read's index builds on its own, whether or not the steps
-		// below finish; a failed or timed out build is retried by every tick of
-		// the periodic step.
+		// The entity read's and podcast transcript's indexes build on their
+		// own, whether or not the steps below finish; a failed or timed out
+		// build is retried by every tick of the periodic step.
 		s.kickEdgesToKindCreatedIndex(ctx)
+		s.kickPodcastTranscriptUpdatedIndex(ctx)
 		go func() {
 			backoff := 30 * time.Second
 			for {
@@ -413,6 +416,7 @@ func (s *Store) retrievalStep(ctx context.Context) {
 		log.Printf("corpusd retrieval cover index err=%v", err)
 	}
 	s.kickEdgesToKindCreatedIndex(ctx)
+	s.kickPodcastTranscriptUpdatedIndex(ctx)
 }
 
 // RetrievalLive reports which retrieval shapes are live (for /health and

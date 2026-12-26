@@ -326,6 +326,11 @@ func (s *Service) ListPodcastClips(ctx context.Context, routes, feeds []string, 
 			if err != nil {
 				return nil, err
 			}
+		} else {
+			routesToLoad, err = s.filterPublicRoutes(loadCtx, og, routesToLoad)
+			if err != nil {
+				return nil, err
+			}
 		}
 		return s.loadClipsForRoutes(loadCtx, og, routesToLoad, featured)
 	})
