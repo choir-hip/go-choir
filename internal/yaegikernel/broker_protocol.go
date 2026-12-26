@@ -45,6 +45,8 @@ const (
 	// refusal for its story version (image_editorial.go).
 	ActionImageSearch      BrokerAction = "image_search"
 	ActionViewImage        BrokerAction = "view_image"
+	ActionForecastImage    BrokerAction = "forecast_image"
+	ActionImagePriors      BrokerAction = "image_priors"
 	ActionSelectStoryImage BrokerAction = "select_story_image"
 	ActionRefuseStoryImage BrokerAction = "refuse_story_image"
 	// ActionTextureSearch is the Texture custodian's guarded corpus search,
@@ -542,7 +544,7 @@ func (r *BrokerRequest) Validate() error {
 		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
 		ActionEntityVisual, ActionWikiQuery,
-		ActionImageSearch, ActionViewImage, ActionSelectStoryImage, ActionRefuseStoryImage:
+		ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage:
 		return nil
 	default:
 		return fmt.Errorf("broker protocol: unsupported action %q", r.Action)

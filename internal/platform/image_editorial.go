@@ -1067,6 +1067,7 @@ func (s *Service) SelectPublicationImage(ctx context.Context, req PublicationIma
 			return PublicationImageResult{}, err
 		}
 	}
+	s.recordEditorialOutcomeForForecasts(ctx, req.OwnerID, req.ComputerID, target.docID, "select", choice.row.imageID)
 	res := PublicationImageResult{
 		Action: "select", PublicationVersionID: target.versionID, ImageID: choice.row.imageID, CandidateID: candidateID,
 		ImageURL: s.publicBase() + PublicImageCorpusPrefix + choice.row.imageID + "/web", AltText: choice.alt,
@@ -1105,6 +1106,7 @@ func (s *Service) RefuseStoryImage(ctx context.Context, req PublicationImageRequ
 			return PublicationImageResult{}, err
 		}
 	}
+	s.recordEditorialOutcomeForForecasts(ctx, req.OwnerID, req.ComputerID, target.docID, "refuse", "")
 	reason := clipLogText(req.Reason, 160)
 	log.Printf("corpusd: publication image refused owner=%s computer=%s doc=%s version=%s pending=%t reason=%q",
 		req.OwnerID, req.ComputerID, target.docID, target.versionID, target.versionID == "", reason)

@@ -108,14 +108,14 @@ func TestTextureStoryImageEgressBindsOwnerComputerAndDoc(t *testing.T) { // 2
 
 func TestEditorialImageEgressIsGatedAndLabelled(t *testing.T) { // 3
 	for _, action := range []yaegikernel.BrokerAction{
-		yaegikernel.ActionImageSearch, yaegikernel.ActionViewImage, yaegikernel.ActionSelectStoryImage, yaegikernel.ActionRefuseStoryImage,
+		yaegikernel.ActionImageSearch, yaegikernel.ActionViewImage, yaegikernel.ActionForecastImage, yaegikernel.ActionImagePriors, yaegikernel.ActionSelectStoryImage, yaegikernel.ActionRefuseStoryImage,
 	} {
 		_, _, gated := egressDisclosure(action, json.RawMessage(`{}`))
 		if gated != yaegikernel.DisclosureSinkActions[action] || !gated {
 			t.Errorf("%s: gate sink %v, frame loop %v", action, gated, yaegikernel.DisclosureSinkActions[action])
 		}
 	}
-	for _, action := range []yaegikernel.BrokerAction{yaegikernel.ActionImageSearch, yaegikernel.ActionViewImage, yaegikernel.ActionSelectStoryImage} {
+	for _, action := range []yaegikernel.BrokerAction{yaegikernel.ActionImageSearch, yaegikernel.ActionViewImage, yaegikernel.ActionForecastImage, yaegikernel.ActionImagePriors, yaegikernel.ActionSelectStoryImage} {
 		labels, reads := egressReadLabels(action, nil, nil)
 		if !reads || !labels.Has(types.LabelWorldUntrusted) {
 			t.Errorf("%s: labels %v reads %v, want world untrusted", action, labels, reads)
@@ -342,4 +342,82 @@ func TestViewImageEgressStoresBlobsQueuesTurnsEnforcesGrantCapIdempotenceAndPoli
 	// Nil modelPolicy with unstamped RunRecord refuses gracefully (0 calls).
 	rtNilPolicy := &Runtime{cfg: rt.cfg, store: rt.store, researchDeps: rt.researchDeps}
 	assertNoQueue("nil modelPolicy", rtNilPolicy, exec("run-img-nil-policy"))
+}
+
+func TestForecastImageAndImagePriorsEgressHostBindingAndGrant(t *testing.T) {
+	var seenMethod, seenPath, seenQuery string
+	var seenBody map[string]any
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		seenMethod = r.Method
+		seenPath = r.URL.Path
+		seenQuery = r.URL.RawQuery
+		seenBody = nil
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&seenBody)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	t.Cleanup(srv.Close)
+
+	rt := &Runtime{researchDeps: &researchtools.Dependencies{
+		Captures: researchtools.NewCorpusdCaptureSink(srv.URL),
+	}}
+	exec := toolregistry.ExecutionContext{RunID: "run-fc", OwnerID: "owner-paper", ComputerID: "computer-paper", ChannelID: "doc-fc"}
+	ctx := toolregistry.WithExecutionContext(context.Background(), exec)
+
+	// Disallowed desks and research children are refused without reaching corpusd.
+	fcPayload, _ := json.Marshal(yaegikernel.ForecastImagePayload{
+		Stage: "pre_view", Section: "energy", Entities: []string{"Harbor Authority"},
+		CandidateIDs: []string{"img-1"}, ExpectedFit: 0.75, ExpectedMultiPhoto: 0.25,
+		PredictedAction: "select", Rationale: "good fit", IdempotencyKey: "k1",
+	})
+	prPayload, _ := json.Marshal(yaegikernel.ImagePriorsPayload{Desk: "research", Section: "energy", Limit: 50})
+	for _, role := range []string{"engineering", "mail", "research-web", "research-texture"} {
+		if _, err := rt.deskEgressRead(ctx, role, exec, yaegikernel.ActionForecastImage, fcPayload); err == nil {
+			t.Fatalf("desk %q was allowed to invoke ActionForecastImage", role)
+		}
+		if _, err := rt.deskEgressRead(ctx, role, exec, yaegikernel.ActionImagePriors, prPayload); err == nil {
+			t.Fatalf("desk %q was allowed to invoke ActionImagePriors", role)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("denied desks reached corpusd: %d", calls.Load())
+	}
+
+	// Host strictly binds owner_id, computer_id, doc_id, and desk for both Research and Texture.
+	for _, role := range []string{"research", "texture"} {
+		if _, err := rt.deskEgressRead(ctx, role, exec, yaegikernel.ActionForecastImage, fcPayload); err != nil {
+			t.Fatalf("%s ForecastImage: %v", role, err)
+		}
+		if seenMethod != http.MethodPost || seenPath != "/internal/platform/images/forecast" ||
+			seenBody["owner_id"] != "owner-paper" || seenBody["computer_id"] != "computer-paper" ||
+			seenBody["doc_id"] != "doc-fc" || seenBody["desk"] != role || seenBody["stage"] != "pre_view" {
+			t.Fatalf("%s unexpected forwarded forecast: %s %s %v", role, seenMethod, seenPath, seenBody)
+		}
+		if _, err := rt.deskEgressRead(ctx, role, exec, yaegikernel.ActionImagePriors, prPayload); err != nil {
+			t.Fatalf("%s ImagePriors: %v", role, err)
+		}
+		if seenMethod != http.MethodGet || seenPath != "/internal/platform/images/priors" ||
+			seenQuery != "computer_id=computer-paper&desk=research&limit=50&owner_id=owner-paper&section=energy" {
+			t.Fatalf("%s unexpected forwarded priors: %s %s?%s", role, seenMethod, seenPath, seenQuery)
+		}
+	}
+
+	// Even if a forged payload attempts to spoof owner/computer/doc/desk, host ignores it.
+	spoofed := json.RawMessage(`{"owner_id":"evil","computer_id":"evil-c","doc_id":"evil-doc","desk":"texture","stage":"post_view","expected_fit":0.9,"expected_multi_photo":0.1,"predicted_action":"select"}`)
+	if _, err := rt.deskEgressRead(ctx, "research", exec, yaegikernel.ActionForecastImage, spoofed); err != nil {
+		t.Fatalf("spoofed forecast failed: %v", err)
+	}
+	if seenBody["owner_id"] != "owner-paper" || seenBody["computer_id"] != "computer-paper" ||
+		seenBody["doc_id"] != "doc-fc" || seenBody["desk"] != "research" {
+		t.Fatalf("spoofed fields leaked into forwarded forecast: %v", seenBody)
+	}
+
+	// Missing doc_id is refused for ForecastImage.
+	noDoc := toolregistry.ExecutionContext{RunID: "run-fc2", OwnerID: "owner-paper", ComputerID: "computer-paper"}
+	if _, err := rt.deskEgressRead(toolregistry.WithExecutionContext(context.Background(), noDoc), "research", noDoc, yaegikernel.ActionForecastImage, fcPayload); err == nil {
+		t.Fatal("ForecastImage succeeded without doc_id")
+	}
 }

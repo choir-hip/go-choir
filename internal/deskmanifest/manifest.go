@@ -318,6 +318,8 @@ var verbDispatch = map[string]dispatch{
 	"WikiQuery":        {"wiki_query", false},
 	"SearchImages":     {"image_search", false},
 	"ViewImage":        {"view_image", false},
+	"ForecastImage":    {"forecast_image", false},
+	"ImagePriors":      {"image_priors", false},
 	"SelectStoryImage": {"select_story_image", false},
 	"RefuseStoryImage": {"refuse_story_image", false},
 	"ReadEvidence":     {"read_evidence", false},

@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
@@ -18,11 +20,14 @@ import (
 // connection (rt.cfg.CorpusdURL): no model call, no AI image.
 
 const (
-	imageSearchPath      = "/internal/platform/images/search"
-	imageViewPath        = "/internal/platform/images/view"
-	publicationImagePath = "/internal/platform/publications/image"
-	imageSearchMaxBytes  = 512 << 10
-	imageViewMaxBytes    = 12 << 20
+	imageSearchPath         = "/internal/platform/images/search"
+	imageViewPath           = "/internal/platform/images/view"
+	imageForecastPath       = "/internal/platform/images/forecast"
+	imageForecastSettlePath = "/internal/platform/images/forecast-settle"
+	imagePriorsPath         = "/internal/platform/images/priors"
+	publicationImagePath    = "/internal/platform/publications/image"
+	imageSearchMaxBytes     = 512 << 10
+	imageViewMaxBytes       = 12 << 20
 )
 
 type ImageSearchRequest struct {
@@ -66,6 +71,41 @@ type ImageViewError struct {
 type ImageViewResult struct {
 	Items  []ImageViewItem  `json:"items"`
 	Errors []ImageViewError `json:"errors,omitempty"`
+}
+
+type ImageForecastRequest struct {
+	OwnerID            string   `json:"owner_id"`
+	ComputerID         string   `json:"computer_id"`
+	DocID              string   `json:"doc_id"`
+	Desk               string   `json:"desk"`
+	Stage              string   `json:"stage"`
+	Section            string   `json:"section,omitempty"`
+	Entities           []string `json:"entities,omitempty"`
+	CandidateIDs       []string `json:"candidate_ids,omitempty"`
+	ExpectedFit        float64  `json:"expected_fit"`
+	ExpectedMultiPhoto float64  `json:"expected_multi_photo"`
+	PredictedAction    string   `json:"predicted_action"`
+	Rationale          string   `json:"rationale,omitempty"`
+	IdempotencyKey     string   `json:"idempotency_key,omitempty"`
+}
+
+type ImageForecastSettleRequest struct {
+	OwnerID          string `json:"owner_id"`
+	ComputerID       string `json:"computer_id"`
+	ForecastID       string `json:"forecast_id"`
+	FitActual        bool   `json:"fit_actual"`
+	MultiPhotoActual *bool  `json:"multi_photo_actual,omitempty"`
+	OracleKind       string `json:"oracle_kind"`
+	ActorDesk        string `json:"actor_desk"`
+	EvidenceRef      string `json:"evidence_ref,omitempty"`
+}
+
+type ImagePriorsRequest struct {
+	OwnerID    string `json:"owner_id"`
+	ComputerID string `json:"computer_id"`
+	Desk       string `json:"desk,omitempty"`
+	Section    string `json:"section,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
 }
 
 type editorialImageSearcher interface {
@@ -121,6 +161,84 @@ func (c *CorpusdCaptureSink) StoryImage(ctx context.Context, req map[string]any)
 	out, err := c.postEditorialImage(ctx, c.BaseURL+publicationImagePath, raw, imageSearchMaxBytes)
 	if err != nil {
 		return nil, fmt.Errorf("story image: %w", err)
+	}
+	return json.RawMessage(out), nil
+}
+
+// ForecastImage records a precommitment editorial image forecast in corpusd
+// Store B (choir.image_forecast).
+func (c *CorpusdCaptureSink) ForecastImage(ctx context.Context, req ImageForecastRequest) (json.RawMessage, error) {
+	if c == nil || c.BaseURL == "" {
+		return nil, fmt.Errorf("image forecast: corpusd URL is not configured")
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.postEditorialImage(ctx, c.BaseURL+imageForecastPath, raw, imageSearchMaxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("image forecast: %w", err)
+	}
+	return json.RawMessage(out), nil
+}
+
+// SettleImageForecast records non-author settlement for a choir.image_forecast.
+func (c *CorpusdCaptureSink) SettleImageForecast(ctx context.Context, req ImageForecastSettleRequest) (json.RawMessage, error) {
+	if c == nil || c.BaseURL == "" {
+		return nil, fmt.Errorf("image forecast settle: corpusd URL is not configured")
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.postEditorialImage(ctx, c.BaseURL+imageForecastSettlePath, raw, imageSearchMaxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("image forecast settle: %w", err)
+	}
+	return json.RawMessage(out), nil
+}
+
+// ImagePriors reads aggregate desk/section editorial image calibration priors
+// from corpusd (GET /internal/platform/images/priors).
+func (c *CorpusdCaptureSink) ImagePriors(ctx context.Context, req ImagePriorsRequest) (json.RawMessage, error) {
+	if c == nil || c.BaseURL == "" {
+		return nil, fmt.Errorf("image priors: corpusd URL is not configured")
+	}
+	q := url.Values{}
+	q.Set("owner_id", strings.TrimSpace(req.OwnerID))
+	q.Set("computer_id", strings.TrimSpace(req.ComputerID))
+	if d := strings.TrimSpace(req.Desk); d != "" {
+		q.Set("desk", d)
+	}
+	if s := strings.TrimSpace(req.Section); s != "" {
+		q.Set("section", s)
+	}
+	if req.Limit > 0 {
+		q.Set("limit", strconv.Itoa(req.Limit))
+	}
+	target := c.BaseURL + imagePriorsPath + "?" + q.Encode()
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, fmt.Errorf("image priors: %w", err)
+	}
+	client := c.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("image priors: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, imageSearchMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("image priors: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("image priors: corpusd returned %d: %s", resp.StatusCode, strings.TrimSpace(string(out)))
+	}
+	if len(out) > imageSearchMaxBytes {
+		return nil, fmt.Errorf("image priors: the answer is over %d bytes", imageSearchMaxBytes)
 	}
 	return json.RawMessage(out), nil
 }

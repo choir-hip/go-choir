@@ -1624,6 +1624,12 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	if action == yaegikernel.ActionViewImage {
 		return rt.viewImagesEgress(egrCtx, deskRole, cellExec, payload)
 	}
+	if action == yaegikernel.ActionForecastImage {
+		return rt.forecastImageEgress(egrCtx, deskRole, cellExec, payload)
+	}
+	if action == yaegikernel.ActionImagePriors {
+		return rt.imagePriorsEgress(egrCtx, deskRole, cellExec, payload)
+	}
 	if action == yaegikernel.ActionSelectStoryImage || action == yaegikernel.ActionRefuseStoryImage {
 		return rt.storyImageEgress(egrCtx, deskRole, cellExec, action, payload)
 	}

@@ -689,6 +689,7 @@ var serialFrameActions = map[BrokerAction]bool{ActionResearch: true}
 // result still in flight.
 var DisclosureSinkActions = map[BrokerAction]bool{ActionRead: true, ActionSourceAPI: true, ActionSearchStart: true,
 	ActionEntityVisual: true, ActionWikiQuery: true, ActionImageSearch: true, ActionViewImage: true,
+	ActionForecastImage: true, ActionImagePriors: true,
 	ActionSelectStoryImage: true, ActionRefuseStoryImage: true}
 
 // maxTracedRefusalsPerCell bounds the refusal events one cell leaves: the

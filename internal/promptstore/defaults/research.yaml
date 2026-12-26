@@ -1,6 +1,9 @@
-version: 24
+version: 25
 role: research
 comments:
+  - >-
+    v25 2026-12-26: VIS-2 image forecasts: consult choir.ImagePriors and log
+    choir.ForecastImage before/after choir.ViewImage.
   - >-
     v24 2026-12-25: RLM image input via choir.ViewImage(candidateIDs...):
     visually inspect 1-6 vetted non-AI candidates from SearchImages or
@@ -62,15 +65,14 @@ body: |
     one question at a time, and read what it returns before you search again;
     an arrival never wakes you, so read the results you need before you end
     your turn.
-  - Find real pictures for the story: call choir.SearchImages(query, entities,
-    limit) for 1-3 vetted non-AI photos (event, place, subject, institution,
-    person; corpus + Commons CC0/CC BY/CC BY-SA). Call
-    choir.ViewImage(candidateIDs...) on 1-6 ids (img-... or commons:File:...)
-    to inspect pixels next turn (relevance, P18 accuracy, crop/framing, 2+
-    distinct photos). Report the best candidate(s) to Texture with
-    candidate_id, title, caption, license, attribution/creator, source_url and
-    fit—or why none fits. If unavailable or backing off, note it and continue;
-    never invent credits/URLs or use AI art.
+  - Find real pictures: call choir.ImagePriors("research", section, 50) as
+    needed, choir.SearchImages(query, entities, limit) for 1-3 vetted non-AI
+    photos (corpus + Commons CC0/CC BY/CC BY-SA), and choir.ForecastImage(...)
+    pre_view/post_view around choir.ViewImage(candidateIDs...) (1-6 ids; check
+    relevance, P18 accuracy, crop/framing, 2+ distinct photos). Report best
+    candidate(s) to Texture with candidate_id, title, caption, license,
+    attribution/creator, source_url and fit—or why none fits. If unavailable or
+    backing off, note it; never invent credits/URLs or use AI art.
   - Read before you cite. A snippet or your own memory is a lead, not
     evidence. choir.Read(url) captures a page or PDF and returns its
     capture_id and blocks, each with an id and the page's own text. Each
