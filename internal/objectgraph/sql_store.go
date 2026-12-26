@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -349,6 +350,8 @@ type SQLStore struct {
 	// the projection-tape intercept path.
 	storySourceGen atomic.Uint64
 	storyIndexGen  atomic.Uint64
+	// watches holds the KindWatch of each watched ObjectKind (kind_watch.go).
+	watches sync.Map
 }
 
 // storySourceKinds is the set of object kinds whose writes change the story
@@ -629,6 +632,9 @@ func (s *SQLStore) PutObject(ctx context.Context, obj Object) error {
 	if err := CheckWriteAs(ctx, []Object{obj}, nil); err != nil {
 		return err
 	}
+	// Noted when the write has returned, whatever it returned: a KindWatch
+	// reader reads the object again.
+	defer s.noteObjects([]Object{obj})
 	// validate + intercept run before any database work: intercept is the
 	// projection append path (network CAS + event write) and must not hold
 	// the write connection across a host round-trip.
@@ -1225,6 +1231,7 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 	if s == nil || s.db == nil {
 		return fmt.Errorf("objectgraph sql: nil store")
 	}
+	defer s.noteObjects(batch.Objects)
 	// validate + intercept run before any database work: intercept is the
 	// projection append path (network CAS + event write), and holding the
 	// write connection across a host round-trip stalls every write.
@@ -2157,6 +2164,7 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("objectgraph sql: nil store")
 	}
+	defer s.noteDeleted(id)
 	if s.intercept != nil {
 		// Read the object, then append the tombstone through the interceptor
 		// (a host round-trip) with no connection held.

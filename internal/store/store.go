@@ -178,7 +178,10 @@ type Store struct {
 	runMemoryAgentList runMemoryAgentListObserver
 	// inboxCursors is the write-through per-(owner, agent) channel watermark
 	// cache for rlm_inbox_cursor entries (run_memory_inbox_cursor.go).
-	inboxCursors      inboxCursorCache
+	inboxCursors inboxCursorCache
+	// conversationHeads caches the open conversation heads
+	// (conversation_head_index.go).
+	conversationHeads conversationHeadIndex
 	textureMutationMu sync.Mutex
 	channelMsgMu      sync.Mutex
 	eventMu           sync.Mutex
@@ -1283,38 +1286,61 @@ func (s *Store) latestLifecycleRunByAgent(ctx context.Context, ownerID, computer
 	if graph == nil {
 		return types.RunRecord{}, fmt.Errorf("lifecycle runs: object graph not initialized")
 	}
-	objs, err := graph.ListObjectsByKindOwnerWhere(ctx, string(ogKindRun), ownerID, latestRunByAgentScanCap, func(ref objectgraph.HeaderRow) (bool, error) {
+	// The walk is newest first and stops at the first run of this agent: the
+	// older headers, and every other body, are never read.
+	var found types.RunRecord
+	_, ok, err := graph.FindObjectByKindOwnerWhere(ctx, string(ogKindRun), ownerID, latestRunByAgentScanCap, func(ref objectgraph.HeaderRow) (bool, error) {
 		if ref.Tombstone {
 			return false, nil
 		}
 		if computerID != "" && strings.TrimSpace(ref.ComputerID) != "" && strings.TrimSpace(ref.ComputerID) != computerID {
 			return false, nil
 		}
-		meta := map[string]any{}
-		if len(ref.Metadata) > 0 {
-			if err := json.Unmarshal(ref.Metadata, &meta); err != nil {
-				return false, fmt.Errorf("latest lifecycle run: decode metadata %s: %w", ref.CanonicalID, err)
-			}
+		metaAgentID, err := ogMetadataAgentID(ref.Metadata)
+		if err != nil {
+			return false, fmt.Errorf("latest lifecycle run: decode metadata %s: %w", ref.CanonicalID, err)
 		}
-		return ogMetadataText(meta, "agent_id") == agentID, nil
+		return metaAgentID == agentID, nil
+	}, func(obj objectgraph.Object) (bool, error) {
+		rec, err := decodeLifecycleObject[types.RunRecord](obj)
+		if err != nil {
+			return false, err
+		}
+		found = rec
+		return rec.OwnerID == ownerID && rec.ComputerID == computerID && rec.AgentID == agentID, nil
 	})
 	if err != nil {
 		return types.RunRecord{}, err
 	}
-	for _, obj := range objs {
-		rec, decodeErr := decodeLifecycleObject[types.RunRecord](obj)
-		if decodeErr != nil {
-			return types.RunRecord{}, decodeErr
-		}
-		if rec.OwnerID != ownerID || rec.ComputerID != computerID || rec.AgentID != agentID {
-			continue
-		}
-		if match != nil && !match(rec.State) {
-			return types.RunRecord{}, ErrNotFound
-		}
-		return rec, nil
+	// The newest run of the agent decides: one that fails match is not
+	// skipped for an older one.
+	if !ok || (match != nil && !match(found.State)) {
+		return types.RunRecord{}, ErrNotFound
 	}
-	return types.RunRecord{}, ErrNotFound
+	return found, nil
+}
+
+// ogMetadataAgentID is ogMetadataText(metadata, "agent_id") without decoding
+// the other fields: the key is matched exactly, a string value is trimmed,
+// any other value is its printed form, and a document that is not an object
+// (or null) is an error.
+func ogMetadataAgentID(metadata json.RawMessage) (string, error) {
+	if len(metadata) == 0 {
+		return "", nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(metadata, &fields); err != nil {
+		return "", err
+	}
+	raw, ok := fields["agent_id"]
+	if !ok {
+		return "", nil
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", err
+	}
+	return ogMetadataText(map[string]any{"agent_id": value}, "agent_id"), nil
 }
 
 func (s *Store) GetLatestActiveLifecycleRunByAgent(ctx context.Context, ownerID, computerID, agentID string) (types.RunRecord, error) {
