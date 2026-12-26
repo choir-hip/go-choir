@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,33 +64,42 @@ type listedPackage struct {
 	Dir        string
 	Export     string
 	GoFiles    []string
+	Imports    []string
 	Deps       []string
 	Standard   bool
 }
 
 var (
-	exportDataOnce sync.Once
-	exportDataPkgs []listedPackage
-	exportDataErr  error
+	exportDataOnce  sync.Once
+	exportDataPkgs  []listedPackage
+	exportDataPaths map[string]string
+	exportDataErr   error
 )
 
-// listExportData lists every package under internal/ and cmd/ with its
-// dependencies and their export data (go list -export; the build cache
-// serves it).
+// listExportData lists every package under internal/, cmd/ and scripts/ and
+// fetches export data only for the imports needed to type-check packages that
+// depend on computerevent (plus computerevent and encoding/json for the guard's
+// synthetic test). Splitting metadata discovery from -export avoids compiling
+// leaf binaries and unrelated packages.
 func listExportData(t *testing.T) []listedPackage {
 	t.Helper()
 	root := repoRoot(t)
 	exportDataOnce.Do(func() {
-		cmd := exec.Command("go", "list", "-e", "-export", "-deps",
-			"-json=ImportPath,Dir,Export,GoFiles,Deps,Standard", "./internal/...", "./cmd/...", "./scripts/...")
+		cmd := exec.Command("go", "list", "-e", "-deps",
+			"-json=ImportPath,Dir,GoFiles,Imports,Deps,Standard", "./internal/...", "./cmd/...", "./scripts/...")
 		cmd.Dir = root
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err != nil {
-			exportDataErr = errors.New("go list -export: " + err.Error() + ": " + stderr.String())
+			exportDataErr = errors.New("go list -deps: " + err.Error() + ": " + stderr.String())
 			return
 		}
+		needSet := map[string]bool{
+			computereventPath: true,
+			"encoding/json":   true,
+		}
+		rootPrefix := root + string(filepath.Separator)
 		dec := json.NewDecoder(bytes.NewReader(out))
 		for {
 			var p listedPackage
@@ -100,6 +110,51 @@ func listExportData(t *testing.T) []listedPackage {
 				return
 			}
 			exportDataPkgs = append(exportDataPkgs, p)
+			if !p.Standard && strings.HasPrefix(p.Dir, rootPrefix) && dependsOn(p, computereventPath) {
+				for _, imp := range p.Imports {
+					if imp != "C" && imp != "unsafe" {
+						needSet[imp] = true
+					}
+				}
+			}
+		}
+		need := make([]string, 0, len(needSet))
+		for imp := range needSet {
+			need = append(need, imp)
+		}
+		sort.Strings(need)
+
+		args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export"}, need...)
+		expCmd := exec.Command("go", args...)
+		expCmd.Dir = root
+		stderr.Reset()
+		expCmd.Stderr = &stderr
+		expOut, err := expCmd.Output()
+		if err != nil {
+			exportDataErr = errors.New("go list -export: " + err.Error() + ": " + stderr.String())
+			return
+		}
+		exportDataPaths = map[string]string{}
+		expDec := json.NewDecoder(bytes.NewReader(expOut))
+		for {
+			var p struct {
+				ImportPath string
+				Export     string
+			}
+			if err := expDec.Decode(&p); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				exportDataErr = err
+				return
+			}
+			if p.Export != "" {
+				exportDataPaths[p.ImportPath] = p.Export
+			}
+		}
+		for i := range exportDataPkgs {
+			if exp, ok := exportDataPaths[exportDataPkgs[i].ImportPath]; ok {
+				exportDataPkgs[i].Export = exp
+			}
 		}
 	})
 	if exportDataErr != nil {
@@ -117,12 +172,8 @@ type stampChecker struct {
 
 func newStampChecker(t *testing.T) *stampChecker {
 	t.Helper()
-	exports := map[string]string{}
-	for _, p := range listExportData(t) {
-		if p.Export != "" {
-			exports[p.ImportPath] = p.Export
-		}
-	}
+	listExportData(t)
+	exports := exportDataPaths
 	fset := token.NewFileSet()
 	lookup := func(path string) (io.ReadCloser, error) {
 		file, ok := exports[path]
@@ -264,34 +315,93 @@ func dependsOn(p listedPackage, path string) bool {
 
 func TestEventTableNothingStampsInDeploy1(t *testing.T) {
 	root := repoRoot(t)
-	c := newStampChecker(t)
-	checked := map[string]bool{}
-	var unexpected, typeErrors []string
-	for _, p := range listExportData(t) {
-		if p.Standard || !strings.HasPrefix(p.Dir, root+string(filepath.Separator)) || !dependsOn(p, computereventPath) {
+	pkgs := listExportData(t)
+	rootPrefix := root + string(filepath.Separator)
+	var targets []listedPackage
+	for _, p := range pkgs {
+		if p.Standard || !strings.HasPrefix(p.Dir, rootPrefix) || !dependsOn(p, computereventPath) {
 			continue
 		}
-		var files []*ast.File
-		for _, name := range p.GoFiles {
-			file, err := parser.ParseFile(c.fset, filepath.Join(p.Dir, name), nil, 0)
-			if err != nil {
-				t.Fatalf("parse %s: %v", name, err)
-			}
-			files = append(files, file)
-		}
-		info, errs := c.check(p.ImportPath, files)
-		for _, err := range errs {
-			typeErrors = append(typeErrors, p.ImportPath+": "+err.Error())
-		}
-		checked[p.ImportPath] = true
-		for _, pos := range c.tableStamps(files, info) {
-			rel, _ := filepath.Rel(root, pos.Filename)
-			rel = filepath.ToSlash(rel)
-			if !projectionTableStampers[rel] {
-				unexpected = append(unexpected, rel+":"+strconv.Itoa(pos.Line))
-			}
-		}
+		targets = append(targets, p)
 	}
+	// Schedule largest packages first so agentcore/store/platform overlap.
+	sort.Slice(targets, func(i, j int) bool {
+		if len(targets[i].GoFiles) != len(targets[j].GoFiles) {
+			return len(targets[i].GoFiles) > len(targets[j].GoFiles)
+		}
+		return targets[i].ImportPath < targets[j].ImportPath
+	})
+
+	type pkgResult struct {
+		importPath string
+		parseErr   string
+		typeErrors []string
+		unexpected []string
+	}
+	jobs := make(chan listedPackage, len(targets))
+	for _, p := range targets {
+		jobs <- p
+	}
+	close(jobs)
+
+	results := make(chan pkgResult, len(targets))
+	workers := runtime.GOMAXPROCS(0)
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		c := newStampChecker(t)
+		wg.Add(1)
+		go func(c *stampChecker) {
+			defer wg.Done()
+			for p := range jobs {
+				res := pkgResult{importPath: p.ImportPath}
+				var files []*ast.File
+				for _, name := range p.GoFiles {
+					file, err := parser.ParseFile(c.fset, filepath.Join(p.Dir, name), nil, 0)
+					if err != nil {
+						res.parseErr = "parse " + name + ": " + err.Error()
+						break
+					}
+					files = append(files, file)
+				}
+				if res.parseErr != "" {
+					results <- res
+					continue
+				}
+				info, errs := c.check(p.ImportPath, files)
+				for _, err := range errs {
+					res.typeErrors = append(res.typeErrors, p.ImportPath+": "+err.Error())
+				}
+				for _, pos := range c.tableStamps(files, info) {
+					rel, _ := filepath.Rel(root, pos.Filename)
+					rel = filepath.ToSlash(rel)
+					if !projectionTableStampers[rel] {
+						res.unexpected = append(res.unexpected, rel+":"+strconv.Itoa(pos.Line))
+					}
+				}
+				results <- res
+			}
+		}(c)
+	}
+	wg.Wait()
+	close(results)
+
+	checked := map[string]bool{}
+	var unexpected, typeErrors []string
+	for res := range results {
+		if res.parseErr != "" {
+			t.Fatal(res.parseErr)
+		}
+		checked[res.importPath] = true
+		typeErrors = append(typeErrors, res.typeErrors...)
+		unexpected = append(unexpected, res.unexpected...)
+	}
+	sort.Strings(typeErrors)
 	if len(typeErrors) > 0 {
 		t.Fatalf("the guard cannot judge packages with type errors:\n%s", strings.Join(typeErrors, "\n"))
 	}

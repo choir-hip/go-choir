@@ -2,8 +2,8 @@ package store
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"testing"
 )
 
@@ -21,16 +21,27 @@ func sqliteTableDigest(t *testing.T, s *Store, table string) string {
 		t.Fatal(err)
 	}
 	h := sha256.New()
-	vals := make([]any, len(cols))
+	vals := make([]sql.RawBytes, len(cols))
 	ptrs := make([]any, len(cols))
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
+	nilMarker := []byte("<nil>")
+	sepCol := []byte{'\x1f'}
+	sepRow := []byte{'\x1e'}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(h, "%v\x1e", vals)
+		for _, v := range vals {
+			if v == nil {
+				_, _ = h.Write(nilMarker)
+			} else {
+				_, _ = h.Write(v)
+			}
+			_, _ = h.Write(sepCol)
+		}
+		_, _ = h.Write(sepRow)
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)

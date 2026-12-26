@@ -617,6 +617,9 @@ func TestCarryAfterThePassIsTheSameSourceOrNone(t *testing.T) {
 		runs  []string // newest first
 	}
 	var cases []kase
+	var runObjs []objectgraph.Object
+	var runIDs []string
+	var entryProjs []computerevent.RunMemoryEntryProjection
 	n := 0
 	for size := 1; size <= 4; size++ {
 		for mask := 0; mask < 1<<size; mask++ {
@@ -636,12 +639,55 @@ func TestCarryAfterThePassIsTheSameSourceOrNone(t *testing.T) {
 					} else {
 						ago = cap + 5*day + time.Duration(i)*10*day
 					}
-					memSeedLifecycle(t, h, "owner-1", id, agent, state, ago, ago, now)
+					fin := now.Add(-ago)
+					rec := types.RunRecord{RunID: id, AgentID: agent, OwnerID: "owner-1", ComputerID: "computer-1", TrajectoryID: "trajectory-1", State: state, CreatedAt: fin.Add(-time.Hour), UpdatedAt: fin}
+					if state.Terminal() {
+						rec.FinishedAt = &fin
+					}
+					obj, err := lifecycleObject(ogKindRun, "owner-1", "computer-1", id, rec, lifecycleMetadataAgent(id, agent), rec.CreatedAt, rec.UpdatedAt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runObjs = append(runObjs, obj)
+					runIDs = append(runIDs, id)
+					parentID := ""
+					for j, kind := range []types.RunMemoryEntryKind{"message", "message", "rlm_inbox_cursor"} {
+						eid := newRunMemoryEntryID()
+						entryProjs = append(entryProjs, computerevent.RunMemoryEntryProjection{
+							EntryID: eid, RunID: id, OwnerID: "owner-1", AgentID: agent,
+							ParentEntryID: parentID, Seq: int64(j + 1), Kind: string(kind), Role: "user",
+							MessageJSON: `{"text":"hello"}`, DetailsJSON: `{}`,
+							CreatedAt: now.Add(-ago + time.Duration(j)*time.Second).UTC().Format(time.RFC3339Nano),
+						})
+						parentID = eid
+					}
 					c.runs = append(c.runs, id)
 				}
 				cases = append(cases, c)
 			}
 		}
+	}
+	if err := h.store.ogStore.PutBatch(ctx, objectgraph.Batch{Objects: runObjs}); err != nil {
+		t.Fatalf("batch seed lifecycle runs: %v", err)
+	}
+	for _, id := range runIDs {
+		if _, err := h.store.GetRunByOwnerOG(ctx, "owner-1", id); err == nil {
+			t.Fatalf("fixture %s is readable by the owner-scoped id; it must be lifecycle-only", id)
+		}
+	}
+	events, err := runMemoryEvents(entryProjs)
+	if err != nil {
+		t.Fatalf("build run memory seed events: %v", err)
+	}
+	for _, ev := range events {
+		if err := h.store.AppendProjectionOps(ctx, ev.ops); err != nil {
+			t.Fatalf("batch seed run memory entries: %v", err)
+		}
+	}
+	// Validate the derived-key index once (as production does after boot) so
+	// the 500+ carry lookups use og_key_index instead of full-table JSON scans.
+	if err := h.store.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: 500}); err != nil {
+		t.Fatalf("validate derived keys: %v", err)
 	}
 	source := func(c kase, exclude string) string {
 		id, _, err := h.store.LatestActorRunMemoryEntries(ctx, "owner-1", "computer-1", c.agent, exclude)

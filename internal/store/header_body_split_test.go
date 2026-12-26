@@ -32,7 +32,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,6 +121,17 @@ func newSplitFixture(t *testing.T, objects, events int) splitFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	objStmt, err := tx.Prepare(`INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, metadata, created_at, updated_at, tombstone, superseded_by)
+			VALUES (?, ?, 'owner', 'computer-split', 'v1', ?, ?, ?, ?, ?, ?, '')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer objStmt.Close()
+	keyStmt, err := tx.Prepare(`INSERT INTO og_key_index (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES (?, 'addressee', ?, 'owner', ?, ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyStmt.Close()
 	for i := 0; i < objects; i++ {
 		body := bodies[i%len(bodies)]
 		if i%len(bodies) == len(bodies)-1 && i%(len(bodies)*7) != len(bodies)-1 {
@@ -134,12 +144,11 @@ func newSplitFixture(t *testing.T, objects, events int) splitFixture {
 			f.bodyBytes += int64(len(b))
 		}
 		id := fmt.Sprintf("obj-%06d", (i*7919)%1000003) // canonical order differs from rowid order
-		if _, err := tx.Exec(`INSERT INTO og_objects (canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, metadata, created_at, updated_at, tombstone, superseded_by)
-			VALUES (?, ?, 'owner', 'computer-split', 'v1', ?, ?, ?, ?, ?, ?, '')`,
+		if _, err := objStmt.Exec(
 			id, kinds[i%len(kinds)], fmt.Sprintf("h%d", i), body, metas[i%len(metas)], at, at.Add(time.Duration(i)*time.Second), i%11 == 0); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tx.Exec(`INSERT INTO og_key_index (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok) VALUES (?, 'addressee', ?, 'owner', ?, ?, ?)`,
+		if _, err := keyStmt.Exec(
 			id, fmt.Sprintf("a%d", i%5), at, fmt.Sprintf("h%d", i), i%13 != 0); err != nil {
 			t.Fatal(err)
 		}
@@ -148,13 +157,22 @@ func newSplitFixture(t *testing.T, objects, events int) splitFixture {
 	if _, err := tx.Exec(`DELETE FROM og_objects WHERE rowid % 17 = 0`); err != nil {
 		t.Fatal(err)
 	}
+	evStmt, err := tx.Prepare(`INSERT INTO choir_events (tape_seq, op_index, canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, metadata, created_at, updated_at, tombstone, superseded_by, run_id, seq, stream_seq, trajectory_id, event_kind)
+			VALUES (?, ?, ?, 'choir.event', 'owner', 'computer-split', 'v1', ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evStmt.Close()
 	for i := 0; i < events; i++ {
-		body := bodies[(i%(len(bodies)-1))+1] // NOT NULL in choir_events
+		idx := (i % (len(bodies) - 1)) + 1 // NOT NULL in choir_events
+		body := bodies[idx]
+		if idx == len(bodies)-1 && i%((len(bodies)-1)*7) != len(bodies)-2 {
+			body = bodies[i%3+3] // keep the large bodies to about one in sixty-three, matching og_objects
+		}
 		if b, ok := body.([]byte); ok {
 			f.bodyBytes += int64(len(b))
 		}
-		if _, err := tx.Exec(`INSERT INTO choir_events (tape_seq, op_index, canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, metadata, created_at, updated_at, tombstone, superseded_by, run_id, seq, stream_seq, trajectory_id, event_kind)
-			VALUES (?, ?, ?, 'choir.event', 'owner', 'computer-split', 'v1', ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?)`,
+		if _, err := evStmt.Exec(
 			100+i/3, i%3, fmt.Sprintf("ev-%06d", i), fmt.Sprintf("eh%d", i), body, metas[i%len(metas)], at, at.Add(time.Duration(i)*time.Second),
 			fmt.Sprintf("run-%d", i%9), i, i, fmt.Sprintf("traj-%d", i%4), []string{"tool.result", "llm.call", ""}[i%3]); err != nil {
 			t.Fatal(err)
@@ -200,14 +218,17 @@ func splitDigest(t *testing.T, path, query string) (string, int) {
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
+	sepCol := []byte{'\x1f'}
+	sepRow := []byte{'\x1e'}
 	for rows.Next() {
 		if err := rows.Scan(ptrs...); err != nil {
 			t.Fatal(err)
 		}
 		for _, v := range vals {
-			_, _ = io.WriteString(h, string(v)+"\x1f")
+			_, _ = h.Write(v)
+			_, _ = h.Write(sepCol)
 		}
-		_, _ = io.WriteString(h, "\x1e")
+		_, _ = h.Write(sepRow)
 		n++
 	}
 	if err := rows.Err(); err != nil {
@@ -330,7 +351,15 @@ func requireSplitLayout(t *testing.T, f splitFixture) {
 
 func TestSplitMigratesFixtureStore(t *testing.T) {
 	splitTestDisk(t, 1<<40)
-	f := newSplitFixture(t, 6000, 4000)
+	// Lower the internal per-table random-verify sample from 1000 to 100 so
+	// both tables still exercise the random-sampling branch (oldN > sample)
+	// while oldSplitDigests/newSplitDigests below still verify 100% of rows.
+	prevSample := headerBodySplitSample
+	headerBodySplitSample = 100
+	t.Cleanup(func() { headerBodySplitSample = prevSample })
+	// Both tables stay above headerBodySplitBatch (256, 5-6 batches each) and
+	// headerBodySplitSample (100, exercising random sample verification on both).
+	f := newSplitFixture(t, 1500, 1200)
 	before := oldSplitDigests(t, f.statePath)
 	oldObjects := scalar[int64](t, f.statePath, `SELECT COUNT(*) FROM og_objects`)
 	oldEvents := scalar[int64](t, f.statePath, `SELECT COUNT(*) FROM choir_events`)

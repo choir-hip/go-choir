@@ -109,10 +109,20 @@ func TestReopenWithManyRowsDoesNotTouchOgObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	headerStmt, err := tx.Prepare(objectgraph.ObjectHeaderUpsertSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodyStmt, err := tx.Prepare(objectgraph.ObjectBodyUpsertSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	kinds := [4]string{"choir.run", "choir.commitment_record", "choir.source_ref", "choir.agent"}
 	for i := 0; i < rows; i++ {
-		kind := []string{"choir.run", "choir.commitment_record", "choir.source_ref", "choir.agent"}[i%4]
+		kind := kinds[i%4]
 		now := time.Now().UTC()
-		if _, err := objectgraph.WriteObjectTx(context.Background(), tx, objectgraph.Object{
+		if _, err := objectgraph.WriteObjectStmts(ctx, headerStmt, bodyStmt, objectgraph.Object{
 			CanonicalID: fmt.Sprintf("obj:%s:o1:key-%06d", kind, i), ObjectKind: objectgraph.ObjectKind(kind),
 			OwnerID: "o1", ComputerID: "c1", VersionID: "v", ContentHash: fmt.Sprintf("h-%d", i),
 			Body:      []byte(fmt.Sprintf(`{"addressee":"a%d"}`, i%50)),
@@ -122,6 +132,8 @@ func TestReopenWithManyRowsDoesNotTouchOgObjects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	_ = headerStmt.Close()
+	_ = bodyStmt.Close()
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}

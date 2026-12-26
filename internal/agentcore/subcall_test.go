@@ -174,7 +174,6 @@ type subCallFixture struct {
 
 func newSubCallFixture(t *testing.T, findings map[string]string) *subCallFixture {
 	t.Helper()
-	deskTestWorkerBin(t)
 	oldRetry := subCallRuleRetryWait
 	subCallRuleRetryWait = time.Millisecond
 	t.Cleanup(func() { subCallRuleRetryWait = oldRetry })
@@ -190,6 +189,7 @@ func newSubCallFixture(t *testing.T, findings map[string]string) *subCallFixture
 
 func (f *subCallFixture) research(t *testing.T, children []yaegikernel.ResearchChild) []yaegikernel.ResearchChildResult {
 	t.Helper()
+	deskTestWorkerBin(t)
 	payload, _ := json.Marshal(yaegikernel.ResearchPayload{Children: children})
 	ctx := toolregistry.WithExecutionContext(context.Background(), f.parent)
 	ctx = context.WithValue(ctx, researchLineageKey{}, researchLineage{ownerID: f.owner, selection: provideriface.LLMSelection{Model: "child-model"}})

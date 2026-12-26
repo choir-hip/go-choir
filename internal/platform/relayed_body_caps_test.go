@@ -1,9 +1,11 @@
 package platform
 
 import (
+	"bytes"
 	"io"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
@@ -72,6 +74,8 @@ var answersBeforeReading = map[string]string{
 	"/internal/computers/self-development/package-publish": "needs a publisher; reads through MaxBytesReader (maxPackagePublishBody)",
 }
 
+var endlessSpaces = bytes.Repeat([]byte{' '}, 64<<10)
+
 type endlessBody struct {
 	n     *int64
 	limit int64
@@ -84,8 +88,8 @@ func (e endlessBody) Read(p []byte) (int, error) {
 	if rest := e.limit - *e.n; int64(len(p)) > rest {
 		p = p[:rest]
 	}
-	for i := range p {
-		p[i] = ' '
+	for off := 0; off < len(p); {
+		off += copy(p[off:], endlessSpaces)
 	}
 	*e.n += int64(len(p))
 	return len(p), nil
@@ -101,11 +105,15 @@ func TestEveryRelayedHandlerReadsABoundedBodyBeforeItAuthorizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := r.front.Config.Handler
-	const total = 192 << 20
 	if int64(computerevent.EventPayloadMaxResponseBytes) > 64<<20 {
 		t.Fatal("the payload bound grew; maxPinBody and this table follow it")
 	}
-	checked := 0
+	type routeProbe struct {
+		method, path, target string
+		limit, bodyLimit     int64
+		residual             bool
+	}
+	var probes []routeProbe
 	for _, line := range siterelay.RelayedRoutes()[8086] {
 		fields := strings.Fields(line)
 		path := fields[len(fields)-1]
@@ -129,24 +137,45 @@ func TestEveryRelayedHandlerReadsABoundedBodyBeforeItAuthorizes(t *testing.T) {
 					t.Errorf("%s: a larger cap needs its reason", path)
 				}
 			}
+			// Offer strictly more than limit + 256 KiB so any uncapped or
+			// over-capped handler fails the bound check; for door-only
+			// residuals (which assert only read > 0), 4 KiB suffices instead
+			// of scanning 192 MiB of whitespace per route under -race.
+			bodyLimit := limit + (1 << 20)
+			if residual {
+				bodyLimit = 4 << 10
+			}
+			probes = append(probes, routeProbe{
+				method: method, path: path, target: target,
+				limit: limit, bodyLimit: bodyLimit, residual: residual,
+			})
+		}
+	}
+	if len(probes) < 20 {
+		t.Fatalf("only %d relayed handlers were driven", len(probes))
+	}
+	// Run probes concurrently against the thread-safe HTTP handler so the
+	// 64 MiB /internal/platform/captures check overlaps with all other routes.
+	var wg sync.WaitGroup
+	for _, p := range probes {
+		wg.Add(1)
+		go func(p routeProbe) {
+			defer wg.Done()
 			var read int64
-			req := httptest.NewRequest(method, target+"?computer_id=c", endlessBody{&read, total})
+			req := httptest.NewRequest(p.method, p.target+"?computer_id=c", endlessBody{&read, p.bodyLimit})
 			req.RemoteAddr = "192.0.2.7:1"
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			// A reader's buffer reads ahead a little; the cap is the bound.
-			if !residual && read > limit+(256<<10) {
-				t.Errorf("%s %s read %d bytes of an endless body, cap %d: read it through a capped reader", method, path, read, limit)
+			if !p.residual && read > p.limit+(256<<10) {
+				t.Errorf("%s %s read %d bytes of an endless body, cap %d: read it through a capped reader", p.method, p.path, read, p.limit)
 			}
 			if read == 0 {
-				if _, ok := answersBeforeReading[path]; !ok {
-					t.Errorf("%s %s read nothing (%d %.60s): drive it past its first refusal, or list it in answersBeforeReading with its bound", method, path, rec.Code, rec.Body.String())
+				if _, ok := answersBeforeReading[p.path]; !ok {
+					t.Errorf("%s %s read nothing (%d %.60s): drive it past its first refusal, or list it in answersBeforeReading with its bound", p.method, p.path, rec.Code, rec.Body.String())
 				}
 			}
-			checked++
-		}
+		}(p)
 	}
-	if checked < 20 {
-		t.Fatalf("only %d relayed handlers were driven", checked)
-	}
+	wg.Wait()
 }

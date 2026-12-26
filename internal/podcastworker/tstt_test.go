@@ -30,6 +30,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -70,7 +71,53 @@ func TestMain2FakeTSTT(t *testing.T) {
 		fmt.Fprintf(os.Stderr, "%s: transcription failed (invalid samples or out of memory)\n", wav)
 		os.Exit(1)
 	}
-	en, _ := w.frameEnergies()
+	// Compute the same 20 ms frame energies in large chunks to avoid per-frame
+	// io.ReadFull overhead under -race in the helper subprocess.
+	f, err := os.Open(w.path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cannot open", wav, err)
+		os.Exit(1)
+	}
+	if _, err := f.Seek(w.off, io.SeekStart); err != nil {
+		fmt.Fprintln(os.Stderr, "cannot seek", wav, err)
+		os.Exit(1)
+	}
+	const frameBytes = frameSamples * 2
+	const chunkFrames = 2048
+	buf := make([]byte, chunkFrames*frameBytes)
+	en := make([]float32, 0, w.samples/frameSamples+1)
+	remBytes := w.samples * 2
+	for remBytes > 0 {
+		want := int64(len(buf))
+		if want > remBytes {
+			want = remBytes
+		}
+		n, rerr := io.ReadFull(f, buf[:want])
+		if n > 0 {
+			for off := 0; off < n; off += frameBytes {
+				end := off + frameBytes
+				if end > n {
+					end = n
+				}
+				cnt := (end - off) / 2
+				if cnt == 0 {
+					break
+				}
+				var sum float64
+				for k := 0; k < cnt; k++ {
+					p := off + 2*k
+					v := float64(int16(uint16(buf[p]) | uint16(buf[p+1])<<8))
+					sum += v * v
+				}
+				en = append(en, float32(sum/float64(cnt)))
+			}
+			remBytes -= int64(n)
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	f.Close()
 	var words []string
 	for i := 0; i < len(en); i++ {
 		if en[i] < 1e6 {
@@ -128,8 +175,7 @@ func synthWAV(t *testing.T, path string, seconds, every float64) []float64 {
 	for s := 1.0; s+0.4 <= seconds; s += every {
 		starts = append(starts, s)
 	}
-	buf := make([]byte, wavSampleRate*2) // one second
-	for sec := int64(0); sec*wavSampleRate < n; sec++ {
+	fillSecond := func(dst []byte, sec int64) {
 		for i := 0; i < wavSampleRate; i++ {
 			v := int16((i*7919)%61 - 30) // noise, mean square about 300
 			ts := float64(sec) + float64(i)/wavSampleRate
@@ -140,8 +186,56 @@ func synthWAV(t *testing.T, path string, seconds, every float64) []float64 {
 					v = int16(8000 * math.Sin(2*math.Pi*1000*ts))
 				}
 			}
-			binary.LittleEndian.PutUint16(buf[2*i:], uint16(v))
+			binary.LittleEndian.PutUint16(dst[2*i:], uint16(v))
 		}
+	}
+	// When `every` divides a small integer number of seconds, the noise (period
+	// 1 s) and 1 kHz tone (16 samples/cycle) repeat identically after sec 0, so
+	// we synthesize one period once and tile it in bulk writes.
+	periodSec := int64(0)
+	for p := int64(1); p <= 10; p++ {
+		q := float64(p) / every
+		if math.Abs(q-math.Round(q)) < 1e-9 {
+			periodSec = p
+			break
+		}
+	}
+	if periodSec > 0 && n > wavSampleRate {
+		sec0 := make([]byte, wavSampleRate*2)
+		fillSecond(sec0, 0)
+		if _, err := f.Write(sec0); err != nil {
+			t.Fatal(err)
+		}
+		periodBytes := int(periodSec) * wavSampleRate * 2
+		cycle := make([]byte, periodBytes)
+		for s := int64(0); s < periodSec; s++ {
+			fillSecond(cycle[int(s)*wavSampleRate*2:], 1+s)
+		}
+		// Tile into ~1 MiB chunks to minimize write syscalls.
+		reps := (1 << 20) / periodBytes
+		if reps < 1 {
+			reps = 1
+		}
+		chunk := make([]byte, reps*periodBytes)
+		for r := 0; r < reps; r++ {
+			copy(chunk[r*periodBytes:], cycle)
+		}
+		remBytes := (n - wavSampleRate) * 2
+		for remBytes > 0 {
+			out := chunk
+			if int64(len(out)) > remBytes {
+				out = chunk[:remBytes]
+			}
+			if _, err := f.Write(out); err != nil {
+				t.Fatal(err)
+			}
+			remBytes -= int64(len(out))
+		}
+		return starts
+	}
+	buf := make([]byte, wavSampleRate*2) // one second
+	for sec := int64(0); sec*wavSampleRate < n; sec++ {
+		fillSecond(buf, sec)
 		out := buf
 		if rest := n - sec*wavSampleRate; rest < wavSampleRate {
 			out = buf[:rest*2]
@@ -173,7 +267,7 @@ func decodeSynthetic(t *testing.T, seconds, every float64) (res Result, starts [
 	log := filepath.Join(dir, "tstt.log")
 	bin := t.TempDir()
 	ffmpeg := filepath.Join(bin, "ffmpeg")
-	script := fmt.Sprintf("#!/bin/sh\nfor last; do :; done\ncase \"$last\" in *.wav) cp %q \"$last\" ;; *) echo '  Duration: 02:10:00.00, start: 0.0' >&2; exit 1 ;; esac\n", wav)
+	script := fmt.Sprintf("#!/bin/sh\nfor last; do :; done\ncase \"$last\" in *.wav) ln -f %q \"$last\" 2>/dev/null || cp %q \"$last\" ;; *) echo '  Duration: 02:10:00.00, start: 0.0' >&2; exit 1 ;; esac\n", wav, wav)
 	if err := os.WriteFile(ffmpeg, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -216,15 +310,33 @@ func TestT1T2T3_AnEpisodeOverTwoHoursIsCutAtQuietAndStitchedOnItsOwnClock(t *tes
 
 func TestT3_ACutInsideSpeechKeepsEveryWordOnce(t *testing.T) {
 	// a tone of 0.4 s every 0.5 s: no silence longer than 0.1 s, so the quietest
-	// 300 ms still holds a tone and a cut falls in or beside one
-	res, starts, calls := decodeSynthetic(t, 4000, 0.5)
+	// 300 ms still holds a tone and a cut falls in or beside one. Calls
+	// transcribeWAV directly (skipping DecodeFile's unused 40,000-frame FFT
+	// fingerprint track; DecodeFile itself is covered by T1T2T3, T4, T6, T9).
+	if testing.Short() {
+		t.Skip("writes a long WAV")
+	}
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "long.wav")
+	starts := synthWAV(t, wav, 4000, 0.5)
+	log := filepath.Join(dir, "tstt.log")
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tr := &Transcriber{TSTT: fakeTSTT(t, log), Model: "m/accurate.q8.tstt", MinFreeBytes: -1}
+	words, err := tr.transcribeWAV(context.Background(), wav, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := logLines(t, log)
 	if len(calls) < 3 {
 		t.Fatalf("%d calls", len(calls))
 	}
-	if len(res.Words) != len(starts) {
-		t.Fatalf("T3: %d words, want %d", len(res.Words), len(starts))
+	if len(words) != len(starts) {
+		t.Fatalf("T3: %d words, want %d", len(words), len(starts))
 	}
-	for i, w := range res.Words {
+	for i, w := range words {
 		if math.Abs(w.Start-starts[i]) > 0.021 {
 			t.Fatalf("T3: word %d at %.3f, want %.3f", i, w.Start, starts[i])
 		}
