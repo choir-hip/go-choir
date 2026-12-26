@@ -532,7 +532,7 @@ export async function runContract(context, { base, pkg, mode, installed = [], mo
       }
     }
     for (const r of pkg.contract.expect_requests || []) {
-      const matched = () => apiHits.some((h) => h.request === r.request && (r.body === undefined || h.body.includes(r.body)));
+      const matched = async () => apiHits.some((h) => h.request === r.request && (r.body === undefined || h.body.includes(r.body)));
       try {
         // A click handler may start its fetch asynchronously after the click
         // returns; wait bounded like steps do before declaring the request missing.

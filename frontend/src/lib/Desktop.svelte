@@ -38,17 +38,19 @@
   import { handoffToComputerSurfaceIfStale } from './computer-surface-handoff.js';
   import { createPromptSubmitter } from './prompt-submit';
   import { adoptDesktopState, desktopStateSnapshot, fetchDesktopState, forgetDesktopState, saveDesktopState } from './desktop.js';
-  import { mergedWindowsToUi, saveStatesEqual, toServerState } from './desktop-merge.js';
+  import { fromServerState, mergeDesktopConflict, mergedWindowsToUi, saveStatesEqual, toServerState } from './desktop-merge.js';
   import {
+    acceptedDriverSaveRevision,
     acceptedSaveAdoption,
     canRecoverPendingDesktopSave,
+    canSendOutgoingDriverSave,
     clearConsumedPendingDesktopSaves,
-    clearPendingDesktopSavesForScope,
     listPendingDesktopSaves,
     makePendingDesktopSave,
     mergePendingDesktopSavesOntoRemote,
     pendingEntryKey,
     pendingRecoveryDiffersFromRemote,
+    remoteOwnerMatches,
     shouldRetryPendingOnVisible,
     shouldWritePendingDesktopSave,
     writePendingDesktopSave,
@@ -283,10 +285,12 @@
   }
 
   function clearBoundPendingAndPairedState() {
-    const storage = pendingLocalStorage();
-    if (storage && boundOwnerId !== '') clearPendingDesktopSavesForScope(storage, boundOwnerId, 'primary');
+    // Pending records are owner+desktop+tab scoped; account changes do not clear
+    // unaccepted records (they isolate by owner key and clear only exact consumed
+    // records after an accepted driver save). Only the paired base/owner reset.
     forgetDesktopState();
     boundOwnerId = '';
+    desktopLocalDirty = false;
   }
 
   function enterPublicDesktop() {
@@ -466,12 +470,20 @@
   }
 
   let boundOwnerId = '';
+  let desktopLocalDirty = false;
   const desktopId = 'primary';
   function currentUserIdValue() {
     return typeof currentUser?.id === 'string' ? currentUser.id : '';
   }
   function currentUserMatchesBound() {
     return boundOwnerId !== '' && currentUserIdValue() === boundOwnerId;
+  }
+  function fetchedRemoteOwnerMatches(remoteState) {
+    return remoteOwnerMatches({
+      remoteOwnerId: typeof remoteState?.owner_id === 'string' ? remoteState.owner_id : '',
+      boundOwnerId,
+      currentUserId: currentUserIdValue(),
+    });
   }
 
   function applyPersistedDesktopState(fn) {
@@ -542,6 +554,8 @@
       currentUserId: currentUserIdValue(),
       base,
       local,
+      dirty: desktopLocalDirty,
+      driving: isDrivingSession(),
       restoreRecovery,
       restoreRecoverySaving,
     })) return false;
@@ -595,25 +609,41 @@
     setWindows(ui.windows, ui.activeWindowId);
   }
 
-  function mergeRemoteStateIntoUi(baseState, remoteState, localState = readDesktopStateForSave(), baseRevision = '') {
-    const pending = {
-      ownerId: boundOwnerId || 'local',
-      desktopId,
-      pageId: desktopPageIdValue(),
-      base: { revision: typeof baseRevision === 'string' && baseRevision !== '' ? baseRevision : (typeof remoteState?.revision === 'string' && remoteState.revision !== '' ? remoteState.revision : 'unknown'), state: baseState },
-      local: localState,
-      at: Date.now(),
+  function applyMergedLive(merged, remoteState) {
+    applyPersistedDesktopState(() => {
+      applyMergedDesktopState(merged);
+      adoptDesktopState(remoteState, remoteState.revision);
+    });
+  }
+
+  // Live-event / 409 conflict merge path: UI-preserving three-way merge, never
+  // the boot restore path (no crash report/restoreRecovery/setWindows([])).
+  function mergeRemoteStateIntoUi(baseState, remoteState, localState = readDesktopStateForSave(), { allowDuringRecoveryAction = false } = {}) {
+    if ((restoreRecovery || restoreRecoverySaving) && !allowDuringRecoveryAction) {
+      return { skipped: true, recoveryTriggered: false, merged: null, mergedSaveState: null };
+    }
+    const merged = mergeDesktopConflict(
+      fromServerState(baseState),
+      fromServerState(localState),
+      fromServerState(remoteState),
+    );
+    applyMergedLive(merged, remoteState);
+    return {
+      skipped: false,
+      recoveryTriggered: false,
+      merged,
+      mergedSaveState: toServerState(merged, { icon_positions: remoteState.icon_positions }),
     };
-    return applyDesktopServerState(remoteState, [{ key: '', raw: '', pending }], { allowMergeDuringRecovery: true });
   }
 
   async function mergeRemoteDesktopSharedState() {
+    if (restoreRecovery || restoreRecoverySaving) return false;
     try {
       const state = await fetchDesktopState();
-      if (!state?.windows) return false;
+      if (!state?.windows || !fetchedRemoteOwnerMatches(state)) return false;
       const base = desktopStateSnapshot();
-      mergeRemoteStateIntoUi(base ? base.state : state, state, readDesktopStateForSave(), base ? base.revision : '');
-      return true;
+      const applied = mergeRemoteStateIntoUi(base ? base.state : state, state, readDesktopStateForSave());
+      return !applied.skipped;
     } catch (err) {
       if (err instanceof AuthRequiredError) {
         dispatch('authexpired');
@@ -694,6 +724,7 @@
   }
 
   async function recoverPendingFromStorage() {
+    if (restoreRecovery || restoreRecoverySaving) return false;
     const entries = listBoundPendingSaves();
     if (!shouldRetryPendingOnVisible({
       authenticated,
@@ -706,11 +737,12 @@
     })) return false;
     try {
       const remote = await fetchDesktopState();
-      if (!remote?.windows) return false;
-      const applied = applyDesktopServerState(remote, entries);
-      if (applied.recoveryTriggered) return false;
+      if (!remote?.windows || !fetchedRemoteOwnerMatches(remote)) return false;
+      const merged = mergePendingDesktopSavesOntoRemote(entries, remote);
+      applyMergedLive(merged, remote);
       if (pendingRecoveryDiffersFromRemote(entries, remote)) {
-        writePendingRecordForRecovery(remote, applied.mergedSaveState);
+        desktopLocalDirty = true;
+        writePendingRecordForRecovery(remote, toServerState(merged, { icon_positions: remote.icon_positions }));
         await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({ driver: true, pendingEntries: entries }));
       } else {
         clearConsumedPendingEntries(entries);
@@ -722,16 +754,32 @@
   }
 
   function flushOutgoingDesktopForSignOut() {
-    const storage = pendingLocalStorage();
     const owner = boundOwnerId;
     const base = desktopStateSnapshot();
     const local = readDesktopStateForSave();
-    if (storage && owner !== '') clearPendingDesktopSavesForScope(storage, owner, desktopId);
+    const ownRaw = ownPendingRaw(owner);
+    const canSend = owner !== '' && canSendOutgoingDriverSave({
+      stateLoaded,
+      restoreRecovery,
+      restoreRecoverySaving,
+      driving: isDrivingSession(),
+      dirty: desktopLocalDirty,
+      base,
+      local,
+    });
     forgetDesktopState();
     boundOwnerId = '';
-    if (!base || typeof base.revision !== 'string' || base.revision.trim() === '' || !local) return Promise.resolve();
+    desktopLocalDirty = false;
+    if (!canSend) return Promise.resolve();
     // Captured outgoing state is sent directly (not read from preview windows later).
-    return saveDesktopState(local, { keepalive: true, driver: true, expectedRevision: base.revision }).catch(() => undefined);
+    // Pending entries are NOT cleared by scope before send; only exact consumed own
+    // record clears after the server accepts this driver write.
+    return saveDesktopState(local, { keepalive: true, driver: true, expectedRevision: base.revision })
+      .then((reply) => {
+        const accepted = acceptedDriverSaveRevision({ driver: true, expectedRevision: base.revision, reply });
+        if (accepted) clearOwnPendingIfUnchanged(ownRaw);
+      })
+      .catch(() => undefined);
   }
 
   function handleRemoteDesktopStateUpdate(message = {}) {
@@ -758,12 +806,13 @@
       return;
     }
     boundOwnerId = currentUserIdValue();
+    desktopLocalDirty = false;
     // Armed before anything is fetched or mounted, and independent of the fetch.
     await armCrashGuard();
     let pendingRecoverySave = null;
     try {
       const state = await fetchDesktopState();
-      if (state) {
+      if (state && fetchedRemoteOwnerMatches(state)) {
         const pendingEntries = boundOwnerId !== '' ? listBoundPendingSaves() : [];
         const recoverable = canRecoverPendingDesktopSave({
           authenticated,
@@ -775,8 +824,10 @@
           entries: pendingEntries,
         }) ? pendingEntries : [];
         const applied = applyDesktopServerState(state, recoverable);
+        desktopLocalDirty = false;
         if (recoverable.length > 0 && !applied.recoveryTriggered) {
           if (pendingRecoveryDiffersFromRemote(recoverable, state)) {
+            desktopLocalDirty = true;
             writePendingRecordForRecovery(state, applied.mergedSaveState);
             pendingRecoverySave = recoverable;
           } else {
@@ -1285,13 +1336,17 @@
     };
   }
 
-  async function persistWindowSet(nextWindows, nextActiveId) {
+  async function persistWindowSet(nextWindows, nextActiveId, saveOptions = {}) {
     const keptIds = new Set((nextWindows || []).map((w) => w.windowId));
     settleCrashWindows(windowsSnapshot().map((w) => w.windowId).filter((id) => !keptIds.has(id)));
     setWindows(nextWindows, nextActiveId || '');
     await tick();
-    writePendingDesktopSaveLocal();
-    await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({ driver: true }));
+    desktopLocalDirty = true;
+    if (!saveOptions.allowRecoverySaving) writePendingDesktopSaveLocal();
+    await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({
+      driver: true,
+      allowRecoverySaving: saveOptions.allowRecoverySaving === true,
+    }));
   }
 
   async function persistRecoveredWindows(nextWindows, nextActiveId) {
@@ -1300,7 +1355,7 @@
     try {
       const keptIds = new Set((nextWindows || []).map((w) => w.windowId));
       settleCrashWindows((restoreRecoveryWindows || []).map((w) => w.windowId).filter((id) => !keptIds.has(id)));
-      await persistWindowSet(nextWindows, nextActiveId || '');
+      await persistWindowSet(nextWindows, nextActiveId || '', { allowRecoverySaving: true });
       restoreRecovery = null;
       restoreRecoveryWindows = [];
       restoreRecoveryActiveId = '';
@@ -1363,6 +1418,14 @@
   function scheduleSave() {
     if (!authenticated || !stateLoaded) return;
     if (!isDrivingSession()) return;
+    if (restoreRecovery || restoreRecoverySaving) {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      return;
+    }
+    desktopLocalDirty = true;
     writePendingDesktopSaveLocal();
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(persistDesktopState, SAVE_DEBOUNCE_MS);
@@ -1392,8 +1455,12 @@
     const keepalive = options.keepalive === true;
     const driver = options.driver === true || (options.driver === undefined && isDrivingSession());
     const pendingEntries = Array.isArray(options.pendingEntries) ? options.pendingEntries : [];
+    const allowRecoverySaving = options.allowRecoverySaving === true;
     const maxRetries = 3;
     for (let attempt = 0; ; attempt += 1) {
+      if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving) {
+        throw new Error('desktop save refused during restore recovery');
+      }
       const base = desktopStateSnapshot();
       if (!base || typeof base.revision !== 'string' || base.revision.trim() === '') {
         throw new Error('desktop state base is not ready');
@@ -1409,6 +1476,9 @@
           expectedRevision: base.revision,
           ...(controller ? { signal: controller.signal } : {}),
         });
+        if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving) {
+          throw new Error('desktop save refused during restore recovery');
+        }
         const currentBase = desktopStateSnapshot();
         const sameBase = !!currentBase
           && currentBase.revision === base.revision
@@ -1417,8 +1487,16 @@
           // A newer remote base was adopted while this save was in flight: do not clobber it.
           const remoteState = await fetchDesktopState().catch(() => null);
           if (remoteState?.windows) {
-            mergeRemoteStateIntoUi(currentBase ? currentBase.state : base.state, remoteState, readDesktopStateForSave(), currentBase?.revision || '');
-            writePendingDesktopSaveLocal();
+            if (!fetchedRemoteOwnerMatches(remoteState)) {
+              throw new Error('remote desktop owner does not match the bound account');
+            }
+            const applied = mergeRemoteStateIntoUi(
+              currentBase ? currentBase.state : base.state,
+              remoteState,
+              readDesktopStateForSave(),
+              { allowDuringRecoveryAction: allowRecoverySaving },
+            );
+            if (!applied.skipped) writePendingDesktopSaveLocal();
           }
           if (attempt < maxRetries) continue;
           throw new Error('desktop state base changed while save was in flight');
@@ -1433,17 +1511,30 @@
         if (!acceptedRevision) throw new Error('desktop state save was not accepted by the server');
         applyPersistedDesktopState(() => { adoptDesktopState(localState, acceptedRevision); });
         clearConsumedPendingEntries(pendingEntries);
-        if (saveStatesEqual(readDesktopStateForSave(), localState)) clearOwnPendingIfUnchanged(ownRaw);
+        if (saveStatesEqual(readDesktopStateForSave(), localState)) {
+          clearOwnPendingIfUnchanged(ownRaw);
+          desktopLocalDirty = false;
+        }
         return reply;
       } catch (err) {
         if (err instanceof AuthRequiredError) throw err;
         if (!isDesktopConflict(err)) throw err;
+        if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving) throw err;
         const remoteState = await fetchDesktopState().catch(() => null);
         if (remoteState?.windows) {
-          const applied = mergeRemoteStateIntoUi(base.state, remoteState, readDesktopStateForSave(), base.revision);
-          if (applied.recoveryTriggered) throw err;
+          if (!fetchedRemoteOwnerMatches(remoteState)) {
+            throw new Error('remote desktop owner does not match the bound account');
+          }
+          const applied = mergeRemoteStateIntoUi(
+            base.state,
+            remoteState,
+            readDesktopStateForSave(),
+            { allowDuringRecoveryAction: allowRecoverySaving },
+          );
+          if (applied.skipped || applied.recoveryTriggered) throw err;
           writePendingRecordForRecovery(remoteState, applied.mergedSaveState);
         }
+        if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving) throw err;
         if (attempt < maxRetries) continue;
         throw err;
       } finally {
@@ -1454,7 +1545,14 @@
 
   async function persistDesktopState(options = {}) {
     if ((!authenticated && !options.allowSignedOutTransition) || !stateLoaded) return;
-    if (!isDrivingSession()) return;
+    if (restoreRecovery || restoreRecoverySaving) {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      return;
+    }
+    if (!isDrivingSession() || !desktopLocalDirty) return;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
@@ -1462,6 +1560,7 @@
     writePendingDesktopSaveLocal();
     return enqueueDesktopSave(async () => {
       if ((!authenticated && !options.allowSignedOutTransition) || !stateLoaded || !isDrivingSession()) return;
+      if (restoreRecovery || restoreRecoverySaving) return;
       try {
         await saveDesktopStateWithConflictRetry({ keepalive: options.keepalive === true, driver: true });
       } catch (err) {
@@ -1489,20 +1588,21 @@
       currentUserId: currentUserIdValue(),
       base,
       local,
+      dirty: desktopLocalDirty,
+      driving: isDrivingSession(),
       restoreRecovery,
       restoreRecoverySaving,
     });
-    const hadTimer = saveTimer !== null;
-    if (!shouldWrite && !hadTimer) return;
-    if (shouldWrite) writePendingDesktopSaveLocal();
+    if (!shouldWrite) return;
     if (saveTimer !== null) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    if (!writePendingDesktopSaveLocal()) return;
     if (abortActive) {
       try { activeDesktopSaveAbort?.abort(); } catch (_err) { /* ignore */ }
     }
-    if (!base || typeof base.revision !== 'string' || base.revision.trim() === '' || !shouldWrite) return;
+    if (!base || typeof base.revision !== 'string' || base.revision.trim() === '') return;
     const ownRaw = ownPendingRaw(boundOwnerId);
     // Immediate keepalive save with the paired base revision; NOT queued behind an in-flight save.
     // Pending snapshot stays as recovery if unload or 409 wins.
@@ -1518,7 +1618,10 @@
         });
         if (!revision) return;
         applyPersistedDesktopState(() => { adoptDesktopState(local, revision); });
-        if (saveStatesEqual(readDesktopStateForSave(), local)) clearOwnPendingIfUnchanged(ownRaw);
+        if (saveStatesEqual(readDesktopStateForSave(), local)) {
+          clearOwnPendingIfUnchanged(ownRaw);
+          desktopLocalDirty = false;
+        }
       })
       .catch(() => { /* pending survives unload/409 for next-load recovery */ });
   }

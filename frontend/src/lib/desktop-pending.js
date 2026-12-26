@@ -162,14 +162,43 @@ export function shouldWritePendingDesktopSave({
   currentUserId,
   base,
   local,
+  dirty,
+  driving,
   restoreRecovery,
   restoreRecoverySaving,
 }) {
   if (authenticated !== true || stateLoaded !== true) return false;
   if (restoreRecovery || restoreRecoverySaving) return false;
+  if (dirty !== true || driving !== true) return false;
   if (typeof boundOwnerId !== 'string' || boundOwnerId === '') return false;
   if (typeof currentUserId !== 'string' || currentUserId !== boundOwnerId) return false;
   if (!validBase(base) || !validState(local)) return false;
+  return !saveStatesEqual(base.state, local);
+}
+
+/** Verify a fetched remote owner_id against the bound owner and/or current user when both are present. */
+export function remoteOwnerMatches({ remoteOwnerId, boundOwnerId, currentUserId }) {
+  const remote = typeof remoteOwnerId === 'string' ? remoteOwnerId.trim() : '';
+  if (remote === '') return true;
+  if (typeof boundOwnerId === 'string' && boundOwnerId !== '' && remote !== boundOwnerId) return false;
+  if (typeof currentUserId === 'string' && currentUserId !== '' && remote !== currentUserId) return false;
+  return true;
+}
+
+/** Sign-out/account-switch direct captured save is allowed only for a real dirty driving edit outside recovery. */
+export function canSendOutgoingDriverSave({
+  stateLoaded,
+  restoreRecovery,
+  restoreRecoverySaving,
+  driving,
+  dirty,
+  base,
+  local,
+}) {
+  if (stateLoaded !== true || restoreRecovery || restoreRecoverySaving) return false;
+  if (driving !== true || dirty !== true) return false;
+  if (!validBase(base) || !validState(local)) return false;
+  if (typeof base.revision !== 'string' || base.revision.trim() === '') return false;
   return !saveStatesEqual(base.state, local);
 }
 

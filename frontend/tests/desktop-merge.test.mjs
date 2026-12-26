@@ -13,6 +13,7 @@ import {
   acceptedDriverSaveRevision,
   acceptedSaveAdoption,
   canRecoverPendingDesktopSave,
+  canSendOutgoingDriverSave,
   clearConsumedPendingDesktopSaves,
   clearPendingDesktopSavesForScope,
   isValidPendingDesktopSave,
@@ -23,6 +24,7 @@ import {
   pendingRecoveryDiffersFromRemote,
   pendingScopePrefix,
   readPendingDesktopSave,
+  remoteOwnerMatches,
   shouldRetryPendingOnVisible,
   shouldWritePendingDesktopSave,
   writePendingDesktopSave,
@@ -128,12 +130,10 @@ test('focus intent survives conflict and falls back to visible top when the focu
   const closing = state([win('b', { z_index: 2 })], '');
   const closedBase = state([win('a', { z_index: 1 }), win('b', { z_index: 2 })], 'a');
   const closedRemote = state([win('a', { z_index: 1 }), win('b', { z_index: 2 }), win('r', { z_index: 9 })], 'a');
-  const afterClose = mergeDesktopConflict(fromServerState(closedBase), fromServerState(closedLocal(closing)), fromServerState(closedRemote));
+  const afterClose = mergeDesktopConflict(fromServerState(closedBase), fromServerState(closing), fromServerState(closedRemote));
   assert.deepEqual(afterClose.windows.map((w) => w.windowId).sort(), ['b', 'r']);
   assert.ok(afterClose.activeWindowId === 'b' || afterClose.activeWindowId === 'r');
 });
-
-function closedLocal(input) { return input; }
 
 test('server-state conversion round-trips and merged UI conversion keeps UI fields', () => {
   const merged = mergeDesktopConflict(
@@ -162,10 +162,14 @@ test('pending write guards reject signed-out, preview, no-op, recovery, unbound 
     currentUserId: 'user-a',
     base,
     local,
+    dirty: true,
+    driving: true,
     restoreRecovery: null,
     restoreRecoverySaving: false,
   };
   assert.equal(shouldWritePendingDesktopSave(ok), true);
+  assert.equal(shouldWritePendingDesktopSave({ ...ok, dirty: false }), false);
+  assert.equal(shouldWritePendingDesktopSave({ ...ok, driving: false }), false);
   assert.equal(shouldWritePendingDesktopSave({ ...ok, authenticated: false }), false);
   assert.equal(shouldWritePendingDesktopSave({ ...ok, stateLoaded: false }), false);
   assert.equal(shouldWritePendingDesktopSave({ ...ok, boundOwnerId: '' }), false);
@@ -200,7 +204,7 @@ test('pending entries are owner+desktop scoped, mismatches removed, and old-tab 
   // Old tab bound to A after account switch sets lastUserId(B): guard rejects writing under B and key remains A-scoped.
   assert.equal(shouldWritePendingDesktopSave({
     authenticated: true, stateLoaded: true, boundOwnerId: 'user-a', currentUserId: 'user-b', base, local,
-    restoreRecovery: null, restoreRecoverySaving: false,
+    dirty: true, driving: true, restoreRecovery: null, restoreRecoverySaving: false,
   }), false);
   assert.equal(pendingEntryKey('user-a', 'primary', 'tab-1').includes(encodeURIComponent('user-b')), false);
   // Account change clears all matching owner/desktop entries and leaves another owner's entry untouched.
@@ -285,9 +289,97 @@ test('source-checks: desktop pairing, pending guards, shared window application,
   assert.ok(shell.includes('applyDesktopServerState(state, recoverable)'), 'loadDesktopState must use shared pending/remote application');
   assert.ok(shell.includes('shouldWritePendingDesktopSave({'), 'pending writes must use guard');
   assert.ok(shell.includes('pendingEntryKey('), 'pending keys must be owner/desktop/page scoped');
-  assert.ok(shell.includes('clearPendingDesktopSavesForScope('), 'account change must clear pending scope');
+  assert.equal(shell.includes('clearPendingDesktopSavesForScope('), false, 'account change must not clear pending scope before send');
+  assert.ok(shell.includes('clearConsumedPendingEntries('), 'accepted driver saves clear exact consumed pending records');
   assert.ok(shell.includes('forgetDesktopState()'), 'sign-out clears paired state');
   assert.ok(shell.includes('flushOutgoingDesktopForSignOut()'), 'sign-out capture before preview');
   assert.ok(shell.includes('abortActive: false') && shell.includes('recoverPendingFromStorage()'), 'hidden keepalive does not abort and visible retries pending');
   assert.ok(shell.includes('acceptedSaveAdoption('), 'late replies use paired-base adoption guard');
+
+  // C1: live merge/conflict path is UI-preserving and never boot restore path.
+  const liveMerge = shell.slice(shell.indexOf('function mergeRemoteStateIntoUi'), shell.indexOf('async function mergeRemoteDesktopSharedState'));
+  assert.ok(liveMerge.includes('mergeDesktopConflict('), 'live merge uses three-way merge');
+  assert.ok(liveMerge.includes('applyMergedLive('), 'live merge preserves UI via applyMergedLive');
+  for (const forbidden of ['applyDesktopServerState', 'shouldEnterRestoreRecovery', 'takeCrashReport', 'setWindows([], \'\')']) {
+    assert.equal(liveMerge.includes(forbidden), false, `live merge must not include ${forbidden}`);
+  }
+  assert.ok(shell.includes('restoreRecovery || restoreRecoverySaving'), 'recovery guards exist');
+  assert.ok(shell.includes('desktop save refused during restore recovery'), 'save helper refuses during restore recovery');
+  assert.ok(shell.includes('desktopLocalDirty'), 'explicit local dirty flag exists');
+  assert.ok(shell.includes('dirty: desktopLocalDirty') && shell.includes('driving: isDrivingSession()'), 'pending/keepalive guards require dirty and driving');
+  assert.ok(shell.includes('canSendOutgoingDriverSave('), 'sign-out capture uses explicit driving/dirty/recovery guard');
+  assert.ok(shell.includes('acceptedDriverSaveRevision('), 'sign-out direct send clears only after accepted driver reply');
+  assert.ok(shell.includes('remoteOwnerMatches('), 'remote owner verification helper used');
+  assert.ok(shell.includes('allowDuringRecoveryAction: allowRecoverySaving'), 'explicit recovery action conflict merge only');
+  const outgoing = shell.slice(shell.indexOf('function flushOutgoingDesktopForSignOut'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.equal(outgoing.includes('clearPendingDesktopSavesForScope'), false, 'sign-out must not clear pending scope before send');
+  assert.ok(outgoing.includes('clearOwnPendingIfUnchanged(ownRaw)'), 'sign-out clears only exact consumed own record after accepted reply');
+
+  // C2: expect_requests matcher must be async for until(fn.catch).
+  const contracts = readFileSync(new URL('../scripts/package-contracts.mjs', import.meta.url), 'utf8');
+  assert.ok(contracts.includes('const matched = async () => apiHits.some('));
+  assert.ok(contracts.includes('await until(matched, STEP_MS)'));
+});
+
+test('M2 owner matching and H1 outgoing sign-out save guards', () => {
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'alice', boundOwnerId: 'alice', currentUserId: 'alice' }), true);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: '', boundOwnerId: 'alice', currentUserId: 'alice' }), true);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: 'alice', currentUserId: 'bob' }), false);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: 'alice', currentUserId: '' }), false);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: '', currentUserId: 'bob' }), true);
+  const base = { revision: 'sha256:' + '1'.repeat(64), state: state([win('a')], 'a') };
+  const local = state([win('a'), win('new')], 'new');
+  const ok = {
+    stateLoaded: true,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+    driving: true,
+    dirty: true,
+    base,
+    local,
+  };
+  assert.equal(canSendOutgoingDriverSave(ok), true);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, stateLoaded: false }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, restoreRecovery: { reason: 'many' } }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, restoreRecoverySaving: true }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, driving: false }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, dirty: false }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, local: base.state }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...ok, base: { revision: '', state: base.state } }), false);
+});
+
+test('C1/H2 large or recovery-looking remote states merge live without blanking or arming recovery', () => {
+  const many = [win('a'), ...Array.from({ length: 16 }, (_, i) => win(`heavy-${i}`, { app_id: 'pdf' }))];
+  const base = state([win('a')], 'a');
+  const local = state([win('a'), win('local-new')], 'local-new');
+  const remote = state(many, 'a');
+  const merged = mergeDesktopConflict(fromServerState(base), fromServerState(local), fromServerState(remote));
+  assert.ok(merged.windows.length > 12);
+  assert.ok(merged.windows.some((w) => w.windowId === 'local-new'));
+  assert.ok(merged.windows.some((w) => w.windowId === 'heavy-0'));
+  // Normalized/clamped-looking passive load without dirty flag: guard rejects pending/keepalive.
+  assert.equal(shouldWritePendingDesktopSave({
+    authenticated: true,
+    stateLoaded: true,
+    boundOwnerId: 'alice',
+    currentUserId: 'alice',
+    base,
+    local: state([win('a', { geometry: { x: 0, y: 0, width: 100, height: 100 } })], 'a'),
+    dirty: false,
+    driving: true,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+  }), false);
+  assert.equal(shouldWritePendingDesktopSave({
+    authenticated: true,
+    stateLoaded: true,
+    boundOwnerId: 'alice',
+    currentUserId: 'alice',
+    base,
+    local,
+    dirty: true,
+    driving: false,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+  }), false);
 });
