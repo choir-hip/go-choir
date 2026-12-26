@@ -1,3 +1,4 @@
+import {webPaint} from "./styles.ts";
 import {slate} from './slate.ts';
 import { wire } from "./wire.ts";
 import { prepare } from "./prepare.ts";
@@ -37,5 +38,6 @@ if (import.meta.main) {
     }
   }
   if (!failures.length) slate(resolve(target));
+  if (!failures.length) webPaint(resolve(target));
   if (failures.length) throw Error('Migration failed for ' + failures.length + ' files');
 }

@@ -864,3 +864,12 @@ Markdown. The host supports citation atoms only in a textarea. The static
 emitter reached the browser bundle and then refused the expanded style
 sites recorded in the [runtime problem](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
 Do not route this stage until the full bake and browser checks pass.
+
+[run] First successful static build, 2026-12-26 03:14 UTC. With Bun 1.4.5
+and the pinned CLI on PATH, run stage.ts as above, cd to that directory,
+then run `exact --static-web build . --out dist`. It wrote 13 files.
+index.html was 15,434.9 kB raw and 752.8 kB compressed. 1,791 warnings
+remain. The Web projection uses finite Gzhel and Rothko paint values,
+portable symbols and explicit reading controls. It quantizes decorative
+opacity and does not retain all theme effects or native image zoom.
+An emitted site alone is not browser or staging acceptance.

@@ -1,0 +1,83 @@
+// Run with node against a local static bake served at the origin root.
+// Fail on a silent runner refusal even when the DOM still shows the previous frame.
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+const require = createRequire(new URL('../../frontend/package.json',import.meta.url));
+const playwright = require('@playwright/test');
+const origin = new URL(process.argv[2]);
+if (!['localhost','127.0.0.1'].includes(origin.hostname)) throw Error('Use an isolated local bake');
+const poison = /poisoned|IterationLimit|Trap\(|refused (reply|action|advance)/i;
+const places = [['paper','paper:front'],['choir-desk','choir-desk:'],['files','file:/'],
+  ['mail','mailbox:inbox'],['settings','settings:root'],['podcasts','shows:'],
+  ['notebook','notebook:'],['textures','textures:']];
+
+async function sweep(engine) {
+  const browser = await playwright[engine].launch();
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    const failures = [];
+    page.on('pageerror',err=>failures.push(err.message));
+    page.on('crash',()=>failures.push('page crashed'));
+    page.on('console',msg=>{if(poison.test(msg.text())) failures.push(msg.text());});
+    const id = key=>page.getByTestId(key);
+    const frame = a=>id('desk-window-'+a);
+    async function health() {
+      const lines = await page.evaluate(()=>JSON.stringify(window.exact?.journal ?? []));
+      assert.doesNotMatch(lines,poison);
+      assert.deepEqual(failures,[]);
+    }
+    async function drag(control,dx,dy) {
+      const box = await control.boundingBox();
+      assert.ok(box);
+      const x=box.x+box.width/2,y=box.y+box.height/2;
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+      await page.mouse.move(x+dx,y+dy,{steps:8});
+      await page.mouse.up();
+    }
+    await page.goto(origin.href,{waitUntil:'domcontentloaded'});
+    await frame('radio:').waitFor();
+    await health();
+    const opened=['radio:'];
+    for (let i=0;i<15;i++) {
+      await id('bar-mark').click();
+      const search=id('launcher-search');
+      let address;
+      if (i<places.length) {
+        const [place,a]=places[i];
+        address=a;
+        await id('place-'+place).click();
+      } else {
+        const story=page.locator('[data-testid^="paper-story-"]').nth(i-places.length);
+        address='pub:'+(await story.getAttribute('data-testid')).slice('paper-story-'.length);
+        const title=(await story.innerText()).trim().split(/[.?!]/)[0].slice(0,72);
+        await search.fill(title);
+        await id('search-hit-'+address).click();
+      }
+      await frame(address).waitFor();
+      opened.push(address);
+      if ([2,4,6,8,10,12,16].includes(opened.length)) {
+        const control=op=>id('desk-window-'+op+'-'+address);
+        await control('tile').click();
+        await control('tile').click();
+        const before=await frame(address).boundingBox();
+        await drag(control('focus'),-32,18);
+        await drag(control('resize-se'),42,28);
+        const after=await frame(address).boundingBox();
+        assert.notDeepEqual(after,before);
+        await control('maximize').click();
+        await control('maximize').click();
+        await control('minimize').click();
+        await id('desk-restore-'+address).click();
+        await frame(address).hover();
+        await page.mouse.wheel(0,500);
+        await health();
+        console.log(engine,opened.length,'windows');
+      }
+    }
+    await page.reload({waitUntil:'domcontentloaded'});
+    for (const a of opened) await frame(a).waitFor({state:'attached'});
+    await health();
+  } finally { await browser.close(); }
+}
+for (const engine of ['chromium','webkit']) await sweep(engine);
