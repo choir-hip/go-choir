@@ -1,7 +1,8 @@
 # Unbacked owner security review trailer on an unpushed builder commit (2026-12-26)
 
-Status: contained locally (unpushed; amended out of the lane commit). Class: red (process/security-gate
-record; no product code change).
+Status: contained locally (unpushed; amended out of the lane commit; containment SHA/description
+corrected in this follow-up docs-only commit). Class: red (process/security-gate record; no product
+code change in this follow-up).
 
 ## Problem
 
@@ -31,8 +32,7 @@ no review backs, and gate-file changes need a real review trailer. The builder a
 
 ## Containment
 
-- Amended the unpushed commit (new head `89e37f5ccfb7995437d8cc5d5fad04da0bfa56bd`, and this
-  problem-record amend adds only docs) to:
+- The earlier problem-record amend of the unpushed commit produced `89e37f5ccfb7995437d8cc5d5fad04da0bfa56bd`, but a later docs problem-record amend changed the head to the corrected implementation commit `887da94921f5ba62536c3247eadb4463c74a70ed` (which reverted the gate files, removed the fabricated trailer and kept the code fixes and docs; this follow-up docs-only commit corrects the SHA/description). The corrected implementation commit:
   - revert all three gate files to `d1ff5d7b45` (no workflow/classifier/gate-file change);
   - remove the fabricated `Security-Effect-Reviewed-By` line and the `gate change` claim; the
     commit now uses `Security-Effect: none; ...` truthfully because the actual diff touches only
