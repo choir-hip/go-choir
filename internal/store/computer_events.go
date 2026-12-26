@@ -396,6 +396,10 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 			return projectErr
 		}
 	}
+	// Deferred so it runs after the commit below has returned.
+	if batch != nil {
+		defer s.noteConversationHeadWrites(batch)
+	}
 	// This transaction moved the head: the derived-key marks follow it, for
 	// the families readable now, in the same commit.
 	s.derivedKeys().StampMarks(ctx, tx)
