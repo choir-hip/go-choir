@@ -403,3 +403,37 @@ export function createTrailingSingleFlight({ run, apply, fail } = {}) {
     trailing() { return trailing; },
   };
 }
+
+
+/** Captured outgoing layout save failure during account-switch preparation: mark
+ * unconfirmed only when epoch/auth/bound/dirty/base still match (fence
+ * allowUnload must not suppress the notice). */
+export function shouldMarkCapturedOutgoingFailure({
+  epochMatches,
+  authenticated,
+  boundOwnerId,
+  currentUserId,
+  dirty,
+  baseUnchanged,
+} = {}) {
+  if (epochMatches !== true || authenticated !== true) return false;
+  if (typeof boundOwnerId !== 'string' || boundOwnerId === '') return false;
+  if (typeof currentUserId !== 'string' || currentUserId !== boundOwnerId) return false;
+  if (dirty !== true || baseUnchanged !== true) return false;
+  return true;
+}
+
+/** Reconcile action when a reversible account-switch prepare is cancelled. */
+export function decideSwitchCancelReconcile({
+  dirty,
+  conflict,
+  unavailable,
+  unconfirmed,
+  inFlight,
+  remoteEvent,
+} = {}) {
+  if (remoteEvent === true && dirty === true) return 'conflict';
+  if (remoteEvent === true && conflict !== true && unavailable !== true) return 'refetch';
+  if (dirty === true && conflict !== true && unavailable !== true && unconfirmed !== true && inFlight !== true) return 'schedule';
+  return 'none';
+}

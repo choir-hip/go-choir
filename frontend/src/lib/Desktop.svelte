@@ -49,11 +49,13 @@
     createLayoutChoiceState,
     createLayoutSaveSlot,
     createTrailingSingleFlight,
+    decideSwitchCancelReconcile,
     remoteOwnerMatches,
     retryBootAction,
     samePairedBase,
     shouldClearDirtyAfterAck,
     shouldIgnoreBootLayoutSave,
+    shouldMarkCapturedOutgoingFailure,
     shouldMarkKeepaliveUnconfirmed,
     shouldWarnBeforeUnload,
     shouldWarnOnDeliberateExit,
@@ -313,7 +315,10 @@
     layoutExitChoice = layoutChoiceState.active();
     layoutSwitchPreparing = false;
     layoutSwitchPrepareId += 1;
+    layoutSwitchActivePrepareId = 0;
     remoteLayoutEventDuringSave = false;
+    remoteLayoutEventDuringFence = false;
+    logoutRunPromise = null;
     layoutSaveSlot.clear();
   }
 
@@ -469,7 +474,10 @@
     layoutExitChoice = layoutChoiceState.active();
     layoutSwitchPreparing = false;
     layoutSwitchPrepareId += 1;
+    layoutSwitchActivePrepareId = 0;
     remoteLayoutEventDuringSave = false;
+    remoteLayoutEventDuringFence = false;
+    logoutRunPromise = null;
     bootLines = [];
     bootStartedAt = Date.now();
     bootPromptPlaceholder = 'Booting user computer...';
@@ -533,7 +541,10 @@
   let layoutExitChoice = null;
   let layoutSwitchPreparing = false;
   let layoutSwitchPrepareId = 0;
+  let layoutSwitchActivePrepareId = 0;
   let remoteLayoutEventDuringSave = false;
+  let remoteLayoutEventDuringFence = false;
+  let logoutRunPromise = null;
   let bootLoadReady = false;
   let bootFailureBaselineState = null;
   function currentUserIdValue() {
@@ -773,15 +784,50 @@
 
   function beginLayoutSwitchPrepare() {
     layoutSwitchPrepareId += 1;
+    layoutSwitchActivePrepareId = layoutSwitchPrepareId;
     layoutSwitchPreparing = true;
     allowUnload = true;
+    remoteLayoutEventDuringFence = false;
     return layoutSwitchPrepareId;
   }
 
   function cancelLayoutSwitchPrepare(id) {
-    if (id !== layoutSwitchPrepareId) return;
+    if (id === 0 || layoutSwitchActivePrepareId !== id) return;
+    layoutSwitchActivePrepareId = 0;
     layoutSwitchPreparing = false;
     allowUnload = false;
+    const hadRemoteEvent = remoteLayoutEventDuringFence;
+    remoteLayoutEventDuringFence = false;
+    const action = decideSwitchCancelReconcile({
+      dirty: desktopLocalDirty,
+      conflict: layoutConflict,
+      unavailable: layoutUnavailable,
+      unconfirmed: layoutUnconfirmed,
+      inFlight: layoutSaveSlot.inFlight(),
+      remoteEvent: hadRemoteEvent,
+    });
+    if (action === 'conflict') {
+      layoutConflict = true;
+      setLayoutNotice('conflict', 'Newer desktop changes arrived while this tab had unsaved layout changes. Reload saved layout to discard local changes.');
+    } else if (action === 'refetch') {
+      void mergeRemoteDesktopSharedState();
+    } else if (action === 'schedule') {
+      scheduleSave();
+    }
+  }
+
+  function markCapturedOutgoingFailure(epoch, base) {
+    if (!shouldMarkCapturedOutgoingFailure({
+      epochMatches: epoch === layoutSaveEpoch,
+      authenticated,
+      boundOwnerId,
+      currentUserId: currentUserIdValue(),
+      dirty: desktopLocalDirty,
+      baseUnchanged: samePairedBase(base, desktopStateSnapshot()),
+    })) return;
+    layoutUnconfirmed = true;
+    setLayoutNotice('unconfirmed', 'Could not confirm whether the saved desktop layout was updated. Your layout stays in this tab; retry or reload saved layout.');
+    if (!layoutSwitchPreparing && !layoutConflict && !layoutUnavailable) scheduleSave();
   }
 
   function sendCapturedOutgoingLayoutBestEffort() {
@@ -814,22 +860,33 @@
         expectedRevision: revision,
         reply,
       });
-      if (!accepted) return false;
+      if (!accepted) {
+        markCapturedOutgoingFailure(epoch, base);
+        return false;
+      }
       applyPersistedDesktopState(() => { adoptDesktopState(local, accepted); });
       layoutUnconfirmed = false;
       if (shouldClearDirtyAfterAck({ sentState: local, currentState: readDesktopStateForSave() })) {
         desktopLocalDirty = false;
         if (!layoutConflict && !layoutUnavailable) clearLayoutNotice();
+      } else if (!layoutSwitchPreparing && !layoutConflict && !layoutUnavailable) {
+        scheduleSave();
       }
       return true;
-    }).catch(() => false);
+    }).catch(() => {
+      markCapturedOutgoingFailure(epoch, base);
+      return false;
+    });
   }
 
   function handleRemoteDesktopStateUpdate(message = {}) {
     const payload = liveEventPayload(message);
     observeRemoteDriverSession(payload.source_session_id || '');
     // Account-switch preparation fence: observe only, never apply/replace/conflict.
-    if (layoutFenceBlocked()) return;
+    if (layoutFenceBlocked()) {
+      if (desktopLiveEventAffectsLayout(message)) remoteLayoutEventDuringFence = true;
+      return;
+    }
     // Driver-lease events only observe the remote driver session; they are not
     // layout changes and must not mark a dirty tab as conflicted or fetch.
     if (!desktopLiveEventAffectsLayout(message)) return;
@@ -2268,7 +2325,12 @@
   }
 
   function handleLogout() {
-    void runLogout();
+    if (logoutRunPromise) return;
+    const run = runLogout().finally(() => {
+      if (logoutRunPromise === run) logoutRunPromise = null;
+    });
+    logoutRunPromise = run;
+    void run;
   }
 
   async function runLogout() {
@@ -2556,7 +2618,10 @@
           openChoice: () => openLayoutExitChoice('account-switch-confirm', 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or switch accounts and discard them.'),
         });
         if (decision === 'stay') throw new Error('Account switch cancelled: unsaved desktop layout changes');
-        if (decision === 'discard') discard = true;
+        if (decision === 'discard') {
+          discard = true;
+          suppressActiveLayoutSaveForDiscard();
+        }
       }
       const prepareId = beginLayoutSwitchPrepare();
       if (!discard) sendCapturedOutgoingLayoutBestEffort();

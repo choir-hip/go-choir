@@ -162,6 +162,25 @@ function reload() {
   window.location.reload();
 }
 
+/** Testable prepared account action: prepares reversibly, cancels the prepare
+ * handle exactly once on any POST/after failure, and rethrows the original error. */
+export async function performAccountSwitchAction({ prepare, post, after } = {}) {
+  const prepared = await prepare();
+  let cancelCalled = false;
+  const cancel = () => {
+    if (cancelCalled) return;
+    cancelCalled = true;
+    try { prepared?.cancel?.(); } catch (_err) { /* preserve original error */ }
+  };
+  try {
+    const data = await post();
+    return typeof after === 'function' ? await after(data) : data;
+  } catch (err) {
+    cancel();
+    throw err;
+  }
+}
+
 /**
  * Switch to a signed-in account: flush desktop state, close the live channel,
  * POST switch, tell the other tabs, then reload (the simplest reset of every
@@ -169,61 +188,49 @@ function reload() {
  * 'member_signed_out' when that account's session is dead).
  */
 export async function switchAccount(userId) {
-  const prepared = await prepareAccountSwitch({ deliberate: true });
-  let data;
-  try {
-    data = await postJSON('/auth/accounts/switch', { user_id: userId });
-  } catch (err) {
-    prepared?.cancel?.();
-    throw err;
-  }
-  setLastUserId(data?.user?.id || userId);
-  announceSwitch(userId);
-  reload();
+  return performAccountSwitchAction({
+    prepare: () => prepareAccountSwitch({ deliberate: true }),
+    post: () => postJSON('/auth/accounts/switch', { user_id: userId }),
+    after: (data) => {
+      setLastUserId(data?.user?.id || userId);
+      announceSwitch(userId);
+      reload();
+    },
+  });
 }
 
 /** Sign out one account of the set. The active one hands over to the next signed-in account, if any. */
 export async function signoutAccount(userId) {
   const accounts = await listAccounts().catch(() => []);
   const wasActive = accounts.find((a) => a.user_id === userId)?.active === true;
-  const prepared = wasActive ? await prepareAccountSwitch({ deliberate: true }) : null;
-  let data;
-  try {
-    data = await postJSON('/auth/accounts/signout', { user_id: userId });
-  } catch (err) {
-    prepared?.cancel?.();
-    throw err;
-  }
-  if (wasActive) {
-    if (data.next_user_id) {
-      let next;
-      try {
-        next = await postJSON('/auth/accounts/switch', { user_id: data.next_user_id });
-      } catch (err) {
-        prepared?.cancel?.();
-        throw err;
+  if (!wasActive) return postJSON('/auth/accounts/signout', { user_id: userId });
+  return performAccountSwitchAction({
+    prepare: () => prepareAccountSwitch({ deliberate: true }),
+    post: () => postJSON('/auth/accounts/signout', { user_id: userId }),
+    after: async (data) => {
+      if (data.next_user_id) {
+        const next = await postJSON('/auth/accounts/switch', { user_id: data.next_user_id });
+        setLastUserId(next?.user?.id || data.next_user_id);
+        announceSwitch(data.next_user_id);
+      } else {
+        announceSwitch('');
       }
-      setLastUserId(next?.user?.id || data.next_user_id);
-      announceSwitch(data.next_user_id);
-    } else {
-      announceSwitch('');
-    }
-    reload();
-  }
-  return data;
+      reload();
+      return data;
+    },
+  });
 }
 
 /** Sign out of every account on this browser (other devices stay signed in). */
 export async function logoutAllAccounts() {
-  const prepared = await prepareAccountSwitch({ deliberate: true });
-  try {
-    await postJSON('/auth/accounts/logout-all', {});
-  } catch (err) {
-    prepared?.cancel?.();
-    throw err;
-  }
-  announceSwitch('');
-  reload();
+  await performAccountSwitchAction({
+    prepare: () => prepareAccountSwitch({ deliberate: true }),
+    post: () => postJSON('/auth/accounts/logout-all', {}),
+    after: () => {
+      announceSwitch('');
+      reload();
+    },
+  });
 }
 
 /**

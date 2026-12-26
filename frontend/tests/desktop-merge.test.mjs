@@ -19,12 +19,14 @@ import {
   createLayoutChoiceState,
   createLayoutSaveSlot,
   createTrailingSingleFlight,
+  decideSwitchCancelReconcile,
   remoteOwnerMatches,
   retryBootAction,
   samePairedBase,
   shouldClearDirtyAfterAck,
   shouldIgnoreBootLayoutSave,
   shouldMarkKeepaliveUnconfirmed,
+  shouldMarkCapturedOutgoingFailure,
   shouldWarnBeforeUnload,
   shouldWarnOnDeliberateExit,
   validRevisionToken,
@@ -32,6 +34,7 @@ import {
   waitForLayoutSaveToSettle,
 } from '../src/lib/desktop-layout-sync.js';
 import { saveDesktopState } from '../src/lib/desktop.js';
+import { performAccountSwitchAction } from '../src/lib/accounts.js';
 import { renewDriverLease } from '../src/lib/live-events.js';
 
 function win(id, extra = {}) {
@@ -1156,18 +1159,20 @@ test('B1 bounded wait and deliberate exit decision with deferred replies: clean 
 test('B2 reversible prepare-switch fence and cancel handle restore saving/live on failed switch without destroying state', () => {
   const accounts = source('../src/lib/accounts.js');
   const switchSlice = accounts.slice(accounts.indexOf('export async function switchAccount'), accounts.indexOf('export async function signoutAccount'));
-  assert.ok(switchSlice.includes('const prepared = await prepareAccountSwitch({ deliberate: true });'));
+  assert.ok(switchSlice.includes('performAccountSwitchAction({'));
+  assert.ok(switchSlice.includes('prepare: () => prepareAccountSwitch({ deliberate: true })'));
   assert.ok(switchSlice.indexOf('prepareAccountSwitch({ deliberate: true })') < switchSlice.indexOf("postJSON('/auth/accounts/switch'"));
-  assert.ok(/catch \(err\)[\s\S]{0,160}prepared\?\.cancel\?\.\(\)[\s\S]{0,80}throw err;/.test(switchSlice), 'switch failure cancels fence before rethrow');
   const signoutSlice = accounts.slice(accounts.indexOf('export async function signoutAccount'), accounts.indexOf('export async function logoutAllAccounts'));
-  assert.ok(signoutSlice.includes('prepareAccountSwitch({ deliberate: true })'), 'active signout prep returns cancel handle');
-  assert.ok(signoutSlice.includes('prepared?.cancel?.()'));
-  assert.ok((signoutSlice.match(/prepared\?\.cancel\?\.\(\)/g) || []).length >= 2, 'active signout and next-account switch failures cancel fence');
-  assert.ok((signoutSlice.match(/throw err;/g) || []).length >= 2, 'original AccountError rethrown');
+  assert.ok(signoutSlice.includes('performAccountSwitchAction({'));
+  assert.ok(signoutSlice.includes('prepare: () => prepareAccountSwitch({ deliberate: true })'));
+  assert.ok(signoutSlice.includes("postJSON('/auth/accounts/switch'"), 'next-account switch failure stays inside helper');
   const logoutAllSlice = accounts.slice(accounts.indexOf('export async function logoutAllAccounts'), accounts.indexOf('export async function logoutOne') > 0 ? accounts.indexOf('export async function logoutOne') : accounts.length);
-  assert.ok(logoutAllSlice.includes('const prepared = await prepareAccountSwitch({ deliberate: true });'));
-  assert.ok(logoutAllSlice.includes('prepared?.cancel?.()'));
-  assert.ok(logoutAllSlice.includes('throw err;'));
+  assert.ok(logoutAllSlice.includes('performAccountSwitchAction({'));
+  assert.ok(logoutAllSlice.includes('prepare: () => prepareAccountSwitch({ deliberate: true })'));
+  const helper = accounts.slice(accounts.indexOf('export async function performAccountSwitchAction'), accounts.indexOf('export async function switchAccount'));
+  assert.ok(helper.includes('if (cancelCalled) return;'), 'cancel guarded once');
+  assert.ok(helper.includes('prepared?.cancel?.()'));
+  assert.ok(helper.includes('throw err;'), 'original AccountError rethrown');
   assert.equal(accounts.includes('accountSwitchFailed'), false, 'no new failure hook added');
   const shellServices = source('../src/lib/shell-services.ts');
   assert.ok(shellServices.includes('prepareAccountSwitch?(options?: { deliberate?: boolean }): Promise<{ cancel?: () => void } | void> | { cancel?: () => void } | void;'));
@@ -1193,7 +1198,7 @@ test('B2 reversible prepare-switch fence and cancel handle restore saving/live o
   const guard = shell.slice(shell.indexOf('function layoutFenceBlocked'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
   assert.ok(guard.includes('layoutSwitchPreparing'));
   const liveFn = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
-  assert.ok(liveFn.includes('if (layoutFenceBlocked()) return;'), 'live events observed/ignored while switch fence');
+  assert.ok(liveFn.includes('if (layoutFenceBlocked()) {'), 'live events observed/ignored while switch fence');
   // Fence blocks save scheduling/persist/save/live guard.
   const schedule = shell.slice(shell.indexOf('function scheduleSave()'), shell.indexOf('let activeDesktopSaveAbort'));
   assert.ok(schedule.includes('if (layoutFenceBlocked()) return;'));
@@ -1273,4 +1278,86 @@ test('low fixes: unconfirmed keepalive guard, persistWindowSet refuses in-flight
   const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
   assert.ok(saveFn.includes('remoteLayoutEventDuringSave'), 'accepted reply reconciles remote event after own save');
   assert.ok(saveFn.includes('mergeRemoteDesktopSharedState()'), 'clean accepted save triggers trailing clean refetch');
+});
+
+
+test('pre-push fixes: discard switch aborts before fence, captured failure/cancel restore, logout idempotent, account action cancel once', async () => {
+  // Captured failure predicate ignores allowUnload fence and requires same epoch/auth/bound/dirty/base.
+  const failureArgs = { epochMatches: true, authenticated: true, boundOwnerId: 'u', currentUserId: 'u', dirty: true, baseUnchanged: true };
+  assert.equal(shouldMarkCapturedOutgoingFailure(failureArgs), true);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, epochMatches: false }), false);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, authenticated: false }), false);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, boundOwnerId: '' }), false);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, currentUserId: 'other' }), false);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, dirty: false }), false);
+  assert.equal(shouldMarkCapturedOutgoingFailure({ ...failureArgs, baseUnchanged: false }), false);
+  // Cancel reconciliation after fence: remote event + dirty -> conflict; clean event -> refetch; dirty idle -> schedule.
+  assert.equal(decideSwitchCancelReconcile({ dirty: true, remoteEvent: true }), 'conflict');
+  assert.equal(decideSwitchCancelReconcile({ dirty: false, remoteEvent: true }), 'refetch');
+  assert.equal(decideSwitchCancelReconcile({ dirty: true, inFlight: false }), 'schedule');
+  assert.equal(decideSwitchCancelReconcile({ dirty: true, inFlight: true }), 'none');
+  assert.equal(decideSwitchCancelReconcile({ dirty: true, unconfirmed: true }), 'none');
+  assert.equal(decideSwitchCancelReconcile({ dirty: true, conflict: true }), 'none');
+  assert.equal(decideSwitchCancelReconcile({ dirty: false }), 'none');
+  const shell = source('../src/lib/Desktop.svelte');
+  // 1) confirmed discard suppresses active save before fence/prepare return.
+  const prepare = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
+  assert.ok(/if \(decision === 'discard'\) \{[\s\S]{0,120}suppressActiveLayoutSaveForDiscard\(\);/.test(prepare), 'discard aborts/epoch/clears slot');
+  assert.ok(prepare.indexOf("if (decision === 'discard')") < prepare.indexOf('beginLayoutSwitchPrepare()'), 'discard suppression before prepare fence');
+  // 2) captured failure marks unconfirmed (even with fence allowUnload) and cancel reconciles.
+  const captured = shell.slice(shell.indexOf('function sendCapturedOutgoingLayoutBestEffort'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.ok(captured.includes('markCapturedOutgoingFailure(epoch, base)'), 'captured reply failure/catch marks unconfirmed');
+  assert.ok(captured.includes('else if (!layoutSwitchPreparing && !layoutConflict && !layoutUnavailable)'), 'accepted captured send with S2 dirty schedules after fence clears');
+  assert.ok(captured.includes('scheduleSave();'));
+  const markCaptured = shell.slice(shell.indexOf('function markCapturedOutgoingFailure'), shell.indexOf('function sendCapturedOutgoingLayoutBestEffort'));
+  assert.ok(markCaptured.includes('shouldMarkCapturedOutgoingFailure('));
+  assert.ok(markCaptured.includes('layoutUnconfirmed = true'));
+  assert.ok(markCaptured.includes("setLayoutNotice('unconfirmed'"));
+  const cancel = shell.slice(shell.indexOf('function cancelLayoutSwitchPrepare'), shell.indexOf('function sendCapturedOutgoingLayoutBestEffort'));
+  assert.ok(cancel.includes('layoutSwitchActivePrepareId !== id) return;'), 'cancel idempotent once per prepare id');
+  assert.ok(cancel.includes('layoutSwitchActivePrepareId = 0;'));
+  assert.ok(cancel.includes('decideSwitchCancelReconcile('));
+  assert.ok(cancel.includes("action === 'conflict'"));
+  assert.ok(cancel.includes("action === 'refetch'"));
+  assert.ok(cancel.includes("action === 'schedule'"));
+  const live = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
+  assert.ok(live.includes('remoteLayoutEventDuringFence = true'), 'remote layout event during fence tracked');
+  // 3) duplicate deliberate logout guarded by in-flight promise.
+  const logout = shell.slice(shell.indexOf('function handleLogout()'), shell.indexOf('// The prompt bar'));
+  assert.ok(logout.includes('if (logoutRunPromise) return;'), 'duplicate logout ignored while pending');
+  assert.ok(logout.includes('runLogout().finally('));
+  assert.ok(logout.includes('logoutRunPromise = run;'));
+  assert.ok(logout.includes('if (logoutRunPromise === run) logoutRunPromise = null;'));
+  // 4) actual account action helper behavior with deferred post rejection: cancel called exactly once before rethrow.
+  const postDeferred = deferred();
+  const original = new Error('member_signed_out');
+  let cancelCount = 0;
+  const run = performAccountSwitchAction({
+    prepare: async () => ({ cancel: () => { cancelCount += 1; } }),
+    post: () => postDeferred.promise,
+  });
+  await Promise.resolve();
+  assert.equal(cancelCount, 0);
+  postDeferred.reject(original);
+  await assert.rejects(() => run, (err) => err === original);
+  assert.equal(cancelCount, 1, 'prepared cancel called once on POST failure');
+  let successCancel = 0;
+  const value = await performAccountSwitchAction({
+    prepare: async () => ({ cancel: () => { successCancel += 1; } }),
+    post: async () => 'data',
+    after: (data) => `${data}!`,
+  });
+  assert.equal(value, 'data!');
+  assert.equal(successCancel, 0);
+  let afterCancel = 0;
+  const afterError = new Error('next switch failed');
+  await assert.rejects(() => performAccountSwitchAction({
+    prepare: async () => ({ cancel: () => { afterCancel += 1; } }),
+    post: async () => ({ next_user_id: 'b' }),
+    after: async () => { throw afterError; },
+  }), (err) => err === afterError);
+  assert.equal(afterCancel, 1, 'after-step failure also cancels once');
+  const accounts = source('../src/lib/accounts.js');
+  assert.ok(accounts.includes('export async function performAccountSwitchAction'));
+  assert.ok(accounts.includes('if (cancelCalled) return;'));
 });
