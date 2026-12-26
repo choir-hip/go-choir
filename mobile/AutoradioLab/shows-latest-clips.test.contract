@@ -1,0 +1,58 @@
+// Shows → Latest Clips on the shared Exact web runtime at 393 × 852: the shelf, its All/Podcasts/YouTube filters,
+// and both navigation buttons, against the public clips fixture whose first clip links to the valid published story
+// route /pub/texture/news. Proof for the Latest Clips shelf (docs/changes/2026-12-26-shows-latest-clips-shelf.md).
+// Failure list, written first:
+//  N1 Shows → Latest shows the Latest Clips shelf from the fixture, hides the empty prompt, and offers Play and Read story.
+//  N2 All shows the shelf, YouTube hides it, and Podcasts shows it again.
+//  N3 Read story opens the published story page pub:/pub/texture/news.
+//  N4 Open episode opens the clip's episode page.
+answer fetch "https://choir.news/api/platform/podcast-clips" with 200 {"clips":[{"clip_id":"clip-000000000001","story":{"route":"/pub/texture/news","title":"The news"},"show":"Synthetic Hour","episode_title":"Episode One","episode_guid":"guid-1","feed_url":"https://feeds.example.com/show.xml","published":"2026-11-16T09:00:00Z","audio_url":"https://cdn.example.com/one.mp3","duration_seconds":900,"start":10,"end":70,"quote":"A quote 1.","support":0.9,"fingerprint":{"version":1,"head":"AQgAeAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==","tail":"AQgAeAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==","head_at":10,"tail_at":58,"start":10,"end":70,"file_bytes":14400000,"file_seconds":900,"first_frame_offset":0,"bitrate_kbps":128,"seekable_by_bitrate":true}}]}
+answer fetch "https://choir.news" with 200 {}
+
+test "Latest filters and story"
+  size 393x852
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-podcasts"
+  clock data
+  clock settle
+  expect state pg.top == "shows:"
+  expect state showsTab == "latest"
+  expect state latestPodClips.rows.length == 1
+  expect tree has "shows-latest-clips-section"
+  expect tree missing "shows-latest-empty"
+  expect tree has "clip-play-clip-000000000001"
+  expect tree has "clip-story-clip-000000000001"
+  tap "shows-latest-filter-youtube"
+  clock settle
+  expect tree missing "shows-latest-clips-section"
+  tap "shows-latest-filter-podcasts"
+  clock settle
+  expect tree has "shows-latest-clips-section"
+  tap "clip-story-clip-000000000001"
+  clock data
+  clock settle
+  expect state pg.top == "pub:/pub/texture/news"
+  expect no failures
+
+test "Latest episode"
+  size 393x852
+  clock data
+  tap "bar-mark"
+  clock settle
+  tap "place-podcasts"
+  clock data
+  clock settle
+  expect state pg.top == "shows:"
+  expect state showsTab == "latest"
+  expect state latestPodClips.rows.length == 1
+  expect tree has "shows-latest-clips-section"
+  expect tree missing "shows-latest-empty"
+  expect tree has "clip-play-clip-000000000001"
+  expect tree has "clip-story-clip-000000000001"
+  tap "clip-open-clip-000000000001"
+  clock data
+  clock settle
+  expect state pg.top == "podcast:episode/https%3A%2F%2Ffeeds.example.com%2Fshow.xml/guid-1?audio=https%3A%2F%2Fcdn.example.com%2Fone.mp3&at=10&title=Episode%20One&show=Synthetic%20Hour"
+  expect no failures

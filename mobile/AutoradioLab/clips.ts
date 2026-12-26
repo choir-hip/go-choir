@@ -18,6 +18,7 @@
 
 import type { Result } from './app.contract.d.ts';
 import { accountGeneration, getJSON } from './api.ts';
+import { refusedHere } from './refused.ts';
 import { episodeAddress, feedKey, HOME, LEGACY_HOME, parseShow } from './podcast-model.ts';
 
 export const CLIPS_PATH = '/api/platform/podcast-clips';
@@ -62,7 +63,7 @@ export function parseClip(o: unknown): Clip | null {
   const fingerprint: Fingerprint | null = f && typeof f.head === 'string' && typeof f.tail === 'string'
     ? { version: num(f.version), head: f.head, tail: f.tail, start: num(f.start), end: num(f.end), bitrateKbps: num(f.bitrate_kbps), seekable: f.seekable_by_bitrate === true } : null;
   return {
-    clipID: id, route: str(story.route).replace(/^\//, ''), storyTitle: str(story.title), show: str(o.show), episodeTitle: str(o.episode_title), episodeGUID: str(o.episode_guid),
+    clipID: id, route: str(story.route).replace(/^\//, ''), storyTitle: str(story.title).trim(), show: str(o.show), episodeTitle: str(o.episode_title), episodeGUID: str(o.episode_guid),
     feedURL: str(o.feed_url), audioURL: audio, start, end, quote: str(o.quote), fingerprint, raw: o, rank: 0,
   };
 }
@@ -92,7 +93,8 @@ const missedRouteIDs = new Set<string>();
 const routeFlights = new Map<string, { gen: number; p: Promise<boolean> }>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
-let asked = false, asking: Promise<void> | null = null;
+type WholeOutcome = 'ok' | 'failed' | 'refused';
+let asked = false, asking: { gen: number; p: Promise<WholeOutcome> } | null = null;
 let clipMiss: { gen: number; p: Promise<boolean> } | null = null;
 let lastTick = 0;
 let seq = 0;
@@ -100,24 +102,28 @@ let seq = 0;
 let latest: string[] = [];
 /** Whole requests in the order they were sent and the highest order kept: a late answer older than that one is ignored whole, cache rows included. `forget` moves the kept order past every pending request. */
 let wholeSent = 0, wholeKept = 0;
+/** Whether Shows → Latest was the page last asked, so coming back to it on the same tick asks the whole set again. */
+let latestOn = false;
 /** The story page last asked for ('' when the last page asked was not a story): a story reached from another page asks the whole set again. */
 let lastStory = '';
 
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; latest = []; wholeKept = ++wholeSent; }
+export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; latestOn = false; lastStory = ''; latest = []; wholeKept = ++wholeSent; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
 function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); clearMiss(c.clipID); } }
 
-/** A successful answer to a whole-set request (`order`: when it was sent): cached, and its ids become Latest Clips. A body with no clip list is not one, and an answer older than the kept one (or sent before a forget) is ignored whole. */
-function mergeWhole(body: unknown, order: number): void {
-  if (order <= wholeKept || !obj(body) || !Array.isArray(body.clips)) return;
+/** A successful answer to a whole-set request (`order`: when it was sent): cached, and its ids become Latest Clips. A body with no clip list is not one, and an answer older than the kept one (or sent before a forget) is ignored whole. Returns false for a malformed body. */
+function mergeWhole(body: unknown, order: number): boolean {
+  if (order <= wholeKept) return true;
+  if (!obj(body) || !Array.isArray(body.clips)) return false;
   const clips = parseClips(body);
   merge(clips, true);
   wholeKept = order;
   latest = [...new Set(clips.map((c) => c.clipID))];
+  return true;
 }
 
 /** A clip we now hold is no longer a miss, for the whole set or for any story route. */
@@ -210,17 +216,46 @@ export async function ensureClipRecord(clipID: string, route?: string): Promise<
 /** A retry resets what was asked, so the next draw asks again. */
 function tickOver(tick: number): void { if (tick !== lastTick) { lastTick = tick; askedFeeds.clear(); feedFlights.clear(); asked = false; } }
 
-/** The whole set (`GET /api/platform/podcast-clips?limit=200`): one request for every page, never one per story. (A data source has no clock: a pull to refresh is what asks again.) */
-function ensureAll(): Promise<void> {
-  if (asking) { asked = true; return asking; }                          // an ask already in flight is shared, not duplicated by a page change
-  if (asked) return Promise.resolve();
-  asked = true;                                                       // once a retry: a failure is asked again by the next one, never on every draw
-  const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
-  let mine!: Promise<void>;
+/** Start one whole-set request. A refusal is not an answer: clearing `asked` lets the next answer ask again; a server or network failure stays once per tick/page until a retry tick or a return to the page. */
+function startWhole(gen: number): { gen: number; p: Promise<WholeOutcome> } {
   const order = ++wholeSent;
-  mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) mergeWhole(body, order); } catch { /* the route is missing or down: nothing, silently */ } finally { if (asking === mine) asking = null; } })();
-  asking = mine;
-  return mine;
+  let flight!: { gen: number; p: Promise<WholeOutcome> };
+  const p = (async (): Promise<WholeOutcome> => {
+    let result: WholeOutcome = 'failed';
+    try {
+      const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
+      if (gen !== accountGeneration()) result = 'ok';
+      else result = mergeWhole(body, order) ? 'ok' : 'failed';
+    } catch (e) {
+      if (gen === accountGeneration()) result = refusedHere(e) ? 'refused' : 'failed';
+    } finally {
+      if (asking === flight) {
+        asking = null;
+        if (result === 'refused') asked = false;
+      }
+    }
+    return result;
+  })();
+  flight = { gen, p };
+  asking = flight;
+  return flight;
+}
+
+/** The whole set (`GET /api/platform/podcast-clips?limit=200`): one request for every page, never one per story. (A data source has no clock: a pull to refresh is what asks again.) */
+async function ensureAll(): Promise<void> {
+  if (asking) {
+    const shared = asking;
+    const outcome = await shared.p;
+    const live = shared.gen === accountGeneration() && !asking;
+    if (!live) return;
+    if (outcome === 'ok') { asked = true; return; }
+    if (outcome === 'failed' && asked) return;
+    // The starter answer was let go, or it failed after this caller's return/tick cleared asked: ask once in this answer.
+  }
+  if (asked) return;
+  const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
+  asked = true;                                                       // once a page or retry: a failure is asked again on the next return or tick, never on every draw
+  await startWhole(gen).p;
 }
 
 /** The whole set as held, the server's best-first order: what the desk's writer copies a story's clips from (programme route `candidates[].clips`). One request for everything, shared with the story page. */
@@ -233,7 +268,10 @@ export function row(c: Clip): Rows['rows'][number] {
 /** Shows → Latest shares the public set with story pages, including when no shows are followed. */
 export async function latestClips(address: string, tab: number, tick: number): Promise<Rows> {
   tickOver(tick);
-  if ((address !== HOME && address !== LEGACY_HOME) || tab !== 0) return { rows: [] };
+  const onLatest = (address === HOME || address === LEGACY_HOME) && tab === 0;
+  if (onLatest && !latestOn) asked = false;                           // back on Shows → Latest on the same tick: ask the whole set once more
+  latestOn = onLatest;
+  if (!onLatest) return { rows: [] };
   await ensureAll();
   return { rows: latest.slice(0, LATEST_MAX).map((id) => row(byID.get(id)!)) };
 }
