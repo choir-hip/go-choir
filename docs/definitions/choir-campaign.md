@@ -500,6 +500,42 @@ can wait. The existing mission numbers below identify the work on hold.
 
 ## Next
 
+### Management closes the learning loop across desks
+
+**Next consequential work once the current workstreams yield** (owner,
+2026-12-26). Keep current delivery and the P0 gate first. This is queued
+under K9, with no new parallel workstream.
+
+Management turns the learning engine’s accumulated evidence into intentional
+changes to the computer. The test is whether it notices a standing owner
+intention going unmet across desks and initiates a useful correction without
+the owner having to spot the problem or prescribe the fix.
+
+Start by tracing one real miss from the owner’s intent through commitments,
+outcomes and subsequent actions. Find where the loop stops. Distinguish
+system writes under Management’s authority from decisions Management actually
+made. Routine capture routing stays with the Capture Router.
+
+Use the owner’s target of 50% of Autoradio play time in podcast clips as a
+worked example. Establish actual listening seconds over a stated window.
+Story coverage and scheduled minutes alone cannot answer that question.
+If playback evidence is missing, record that gap first. Compare what the
+desks knew about supply, matching, selection and playback before choosing
+an intervention.
+
+Management should commission investigation, precommit the predicted effect
+and admit Engineering through the existing capsule boundary when a change
+is warranted. Independent evidence must settle whether the owner’s outcome
+improved. A green build alone cannot settle it. Since the owner already
+identified this example, prove autonomous discovery on a fresh miss.
+
+This is an onramp to Choir-in-Choir. A development computer could take one
+real assignment through its native desks and return evidence for independent
+verification. Leave the deployment, thread and Texture design open until
+the trace shows what is missing.
+
+### Existing delivery sequence
+
 - **Immediate (2026-12-25):**
   1. P0: land `lane/texture-retire-streaming` (`90b9c5e94`) when CI is green,
      prove `scripts/check-live-paper-health` exit 0 and capture post-recovery
