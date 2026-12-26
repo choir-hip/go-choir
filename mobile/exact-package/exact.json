@@ -142,7 +142,8 @@
       "length": "string",
       "quote": "string",
       "story": "string",
-      "episodeOnly": "bool"
+      "episodeOnly": "bool",
+      "readStory": "bool"
     },
     "SetupRowView": {
       "stage": "string",
