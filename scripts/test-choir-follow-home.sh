@@ -49,6 +49,10 @@
 #      a first run verifies the running system before recording it
 #  22  the journal reader takes an argument, or does not read by the unit's
 #      InvocationID
+#  26  (CI run 51933020984) closure membership under pipefail: a large closure
+#      matching early (or late) fails, a near match (prefix, suffix, binary
+#      path, spaces, slash, empty) is accepted, or a failed nix-store query
+#      that still printed a matching line is accepted
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -112,6 +116,7 @@ cat >"$tmp/bin/nix-store" <<E
 #!/usr/bin/env bash
 # nix-store --query --requisites SYSTEM
 cat "$tmp/closure-\$(basename "\$3")"
+[ ! -e "$tmp/nix-store-fails" ] || exit 1
 E
 cat >"$tmp/bin/timeout" <<E
 #!/usr/bin/env bash
@@ -145,7 +150,7 @@ chmod +x "$tmp/bin/"* "$tmp/build" "$tmp/journal-reader"
 reset() {
   rm -rf "$tmp/log" "$tmp/role/freeze" "$tmp/no-answer" "$tmp/no-header" "$tmp/build-fails" "$tmp/profile-fails" \
     "$tmp/restart-fails" "$tmp/ctl-down" "$tmp/ctl-down-after-new" "$tmp/timeout-fires" "$tmp/state" "$tmp/state.intent" "$tmp/state.intent.next" "$tmp/state.next" "$tmp/ctl-down-on-back" "$tmp/outlink" "$tmp"/fail-switch-* "$tmp"/switch-lands-on-* \
-    "$tmp/start-rc" "$tmp/unit-status" "$tmp/journal" "$tmp/health-down" "$tmp/health-down-after-new" "$tmp/stale-binary" "$tmp/crash-on-sleep-new" "$tmp/freeze-during-build" "$tmp/mainpid" "$tmp/invocation"
+    "$tmp/start-rc" "$tmp/unit-status" "$tmp/journal" "$tmp/health-down" "$tmp/health-down-after-new" "$tmp/stale-binary" "$tmp/crash-on-sleep-new" "$tmp/freeze-during-build" "$tmp/mainpid" "$tmp/invocation" "$tmp/nix-store-fails"
   rm -rf "$tmp/proc" "$tmp"/freeze-on-switch-*; mkdir -p "$tmp/proc"
   printf "%s\n%s\n" "${store}ctl-old" "${store}old" >"$tmp/closure-old"; printf "%s\n%s\n" "${store}ctl-new" "${store}new" >"$tmp/closure-new"
   : >"$tmp/log"
@@ -384,6 +389,51 @@ want 1 "23 first run, controller down"; grep -q "no verified system" <<<"$out" |
 reset; echo "$sha ${store}old" >"$tmp/state"; : >"$tmp/health-down"; run 1200
 want 1 "25 a dead controller behind a matching record"; grep -q "converging" <<<"$out" || fail "25 text: $out"; inlog "restart unit-a.service" "25 did not restart the controller"
 grep -q "(already)" <<<"$out" && fail "25 said already over a controller that does not answer"
+
+# 26: closure membership under pipefail, exact whole-line only, fail closed
+large_closure() {   # file first|last|none root
+  local file=$1 where=$2 root=$3 i
+  {
+    [ "$where" != first ] || printf '%s\n' "$root"
+    for i in $(seq 1 20000); do printf '%sclosure-filler-%05d\n' "$store" "$i"; done
+    [ "$where" != last ] || printf '%s\n' "$root"
+  } >"$file"
+}
+# the CI run 51933020984 failure: verified recovery with a large closure matching early
+reset; echo "0000000000000000000000000000000000000000 ${store}old" >"$tmp/state"
+ln -sfn "${store}new" "$tmp/profile"; ln -sfn "${store}new" "$tmp/current"; echo "${store}new" >"$tmp/state.intent"
+large_closure "$tmp/closure-old" first "${store}ctl-old"
+run 1200
+want 0 "26 a large closure matching early on verified recovery"
+grep -qx "follow-home: result on $sha (switched)" <<<"$out" || fail "26 verified recovery result: $out"
+# the new system's own check with a large closure matching early and late
+reset; large_closure "$tmp/closure-new" first "${store}ctl-new"; run 1200
+want 0 "26 a large closure matching early on the new system"
+grep -qx "follow-home: result on $sha (switched)" <<<"$out" || fail "26 early new result: $out"
+reset; large_closure "$tmp/closure-new" last "${store}ctl-new"; run 1200
+want 0 "26 a large closure matching late on the new system"
+grep -qx "follow-home: result on $sha (switched)" <<<"$out" || fail "26 late new result: $out"
+reset; large_closure "$tmp/closure-new" first "${store}ctl-new-extra"; run 1200
+want 1 "26 a large closure with only a near match"
+same "$tmp/profile" "${store}old" || fail "26 large near match did not go back to the verified system"
+# near matches are not membership of the store root
+for near in "${store}ctl" "${store}ctl-new-extra" "${store}ctl-new/bin/vmctl" "${store}ctl-new " " ${store}ctl-new" "${store}ctl-new/"; do
+  reset; printf '%s\n%s\n' "$near" "${store}new" >"$tmp/closure-new"
+  run 1200
+  want 1 "26 near match in the new closure ($near)"
+  same "$tmp/profile" "${store}old" || fail "26 near match did not go back to the verified system ($near)"
+  { [ ! -e "$tmp/state" ] || ! grep -q "$sha" "$tmp/state"; } || fail "26 recorded a near match ($near)"
+  grep -q "back on the verified system, controller up" <<<"$out" || fail "26 near match text ($near): $out"
+done
+reset; : >"$tmp/closure-new"; run 1200
+want 1 "26 an empty closure"
+same "$tmp/profile" "${store}old" || fail "26 an empty closure did not go back to the verified system"
+# a failed nix-store query is a refusal even when it printed a matching line
+reset; : >"$tmp/nix-store-fails"; run 1200
+want 1 "26 a failed nix-store query fails closed"
+grep -q "no verified system" <<<"$out" || fail "26 failed query text: $out"
+[ ! -e "$tmp/state" ] || fail "26 recorded despite a failed nix-store query"
+nolog "build\|switch\|profile" "26 proceeded despite a failed nix-store query"
 
 # 12
 reset; URL= run 1200; want 2 "12 no url"; grep -q "choirHost.follow.homeUrl" <<<"$out" || fail "12 text: $out"

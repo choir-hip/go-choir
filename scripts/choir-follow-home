@@ -141,7 +141,12 @@ binaries_in() {
     exe=$(readlink -f "$proc_root/$pid/exe") || return 1
     [[ "$exe" == "$store_prefix"* ]] || return 1
     root="$store_prefix$(printf '%s' "${exe#"$store_prefix"}" | cut -d/ -f1)"
-    printf '%s\n' "$closure" | grep -Fxq -- "$root" || return 1
+    # Exact whole-line membership in the shell: a pipe to `grep -q` can
+    # SIGPIPE printf on early match, which pipefail turns into a refusal.
+    case $'\n'"$closure"$'\n' in
+      *$'\n'"$root"$'\n'*) ;;
+      *) return 1 ;;
+    esac
   done
 }
 # The controller is up on system $1: within the wait every unit is active and
