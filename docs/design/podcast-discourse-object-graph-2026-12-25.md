@@ -53,6 +53,14 @@ Extraction discipline:
 
 ---
 
+### Living Show Texture (PD-1)
+
+The default destination for each featured show is one living Show Texture keyed by normalized feed identity. Read the current corpus on each visit so new episodes update the same address. Lead with recent clips and newest episodes, then let readers search and page through the entire stored catalog, including episodes without a standalone publication. Each page transcludes bounded transcript excerpts with source handles. Keep metadata-only entries visible when no transcript exists. A show review targets `podcast:show:<feed-id>` and an episode review targets `podcast:ep:<episode-id>`. These are review identities. Evidence still requires a clip or a bounded time range. Preserve the selected target even when a newer episode arrives.
+
+The PD-1 read model resolves `GET /internal/platform/published/podcast?show_id=<feed-id>` under the existing guest admission check. Popular feeds supply `show_id`. The response carries `body_doc`, `source_entities`, show and episode review routes, and a continuation cursor. Use `q` for case-insensitive episode title search and pass `next` as `after` with the same query. The first page draws highlights from the show’s active clips, even if the associated story has left the front page. Catalog pages carry up to 50 episode titles. The v2 document can hold six transclusions, so search narrows the selection for a reader looking for a specific excerpt. Quotations that fail v2 validation are omitted without changing their text and the episode remains in the catalog. The projection follows the current feed without creating a publication version on each read. A separate publication must pin its evidence before citing this view.
+
+Failure cases include private or delisted feeds, an old episode falling outside the intake index, catalog truncation, stale updates, fabricated targets and a review silently switching to a related story.
+
 ## 3. Selected Episode & Public Take Discourse Texture Generation + Multi-Picture Plan (`PD-2`, red)
 
 Select newsworthy shows with large audiences using Apple chart or popularity evidence, news/editorial tier and the episode’s precommitted `choir.discourse_forecast`. Keep unselected episodes available to research. Link and transclude the several stories discussed across recent days. A public review uses `responds_to` and a pinned `BlockTransclusion` of the original episode Texture when published. Otherwise cite the bounded transcript directly and retain the episode link.

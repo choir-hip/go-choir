@@ -86,6 +86,7 @@ type Service struct {
 	writeMu       sync.Mutex
 	// podcastCache is the public clips read's short-lived join (podcast.go).
 	podcastCache podcastReadCache
+	showCatalog  podcastShowIndex
 	// podcastPriority caches front-story terms and recent clip yield for
 	// value-prioritized transcription scheduling (podcast_priority.go).
 	podcastPriority podcastPriorityCache

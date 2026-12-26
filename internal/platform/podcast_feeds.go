@@ -472,6 +472,7 @@ func (s *Service) notePodcastEpisodes(ctx context.Context, og *ObjectGraphStore,
 // phone's decoder's; subscribers stays 0: popular is featured-only and never
 // exposes who follows what (docs/design/podcast-feeds-intake-2026-12-17.md).
 type PodcastPopularFeed struct {
+	ShowID             string    `json:"show_id"`
 	FeedURL            string    `json:"feed_url"`
 	Title              string    `json:"title"`
 	Subscribers        int       `json:"subscribers"`
@@ -536,7 +537,7 @@ func (s *Service) ListPodcastPopular(ctx context.Context, limit int) ([]PodcastP
 		if row.LatestTitle == "" {
 			continue // not fetched and parsed yet
 		}
-		item := PodcastPopularFeed{FeedURL: row.FeedURL, Title: row.Show, LatestEpisodeTitle: row.LatestTitle, LatestPublished: row.LatestPublished}
+		item := PodcastPopularFeed{ShowID: podcastFeedID(norm), FeedURL: row.FeedURL, Title: row.Show, LatestEpisodeTitle: row.LatestTitle, LatestPublished: row.LatestPublished}
 		if item.Title == "" {
 			item.Title = row.Title
 		}
