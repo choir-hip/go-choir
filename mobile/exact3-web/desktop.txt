@@ -1,0 +1,13 @@
+  resource deskSaved = desktopLoad(vp.width, vp.height, acs.state) when deskOn and pg.count > 0 as shape SavedDesktop else empty(generation=-1)
+  state deskRestored = -1
+  mutation deskWrite as shape SettingsAck
+  task desktopCommit when deskOn and deskRestored >= 0 and deskRestored == deskSaved.generation and deskFrames.length > 0 and deskDragAddr == "" key=`${deskRestored}|${deskFocusAddr}|${deskFrames.map(f => `${f.address}:${f.x},${f.y},${f.w},${f.h},${f.z}`).join("\n")}`
+    change(desktopCommitNow)
+  action desktopCommitNow
+    send deskWrite = desktopSave(deskFrames, deskFocusAddr, vp.width, vp.height, deskRestored)
+  resource visualAddress = playbackVisual(rpfacts.sheet, rpfacts.airRoute, rpfacts.playing, vp.width, rair.id, ds.block, ds.seconds) when deskOn as shape string
+  resource visualDoc = readerWindowDoc(visualAddress, acs.state) when deskOn and visualAddress != "" as shape ReaderDoc else empty()
+  resource visualTyped = readerTypedShared(visualDoc.address, visualDoc.revision, visualDoc.blocks.map(b => b.id).join("\n")) when visualDoc.address != "" and visualDoc.address == visualAddress as shape TextureBlocks else empty()
+  resource visualClock = sceneClock(visualTyped.blocks, ds.seconds) when visualTyped.id == visualAddress and visualAddress != "" as shape string
+  resource visualV4 = v4ViewShared(visualTyped.id, visualDoc.revision, visualAddress, visualClock) when visualTyped.id == visualAddress and visualAddress != "" as shape V4View else empty()
+  resource visualScn = scenarioViewShared(visualTyped.id, visualDoc.revision, visualAddress, "", visualClock) when visualTyped.id == visualAddress and visualAddress != "" as shape ScnView else empty()

@@ -64,3 +64,22 @@ The remaining uncertainty is which supported state and capability boundaries
 carry those invariants without duplicating app logic in Swift. The pin stays
 at Exact 2 while those are designed. Native device and Web publication proof
 remain pending.
+
+## Web emitter boundary, 2026-12-25
+
+At f120c7b3 the trusted browser module passed the bundler after the isolated
+Slate rewrite. The static emitter then refused 9,970 expanded sites in one
+build. Of these, 8,740 require finite style alternatives (including 1,150
+uses of the muted text colour), 1,154 tint ordinary images, 49 use Apple-only
+symbols, 17 lack alternative text, and 10 concern host events, links, status
+bar or transform targets. Reproduce with the separate Web stage described
+in the Exact reference and run exact --static-web build . --out dist there.
+
+The shared cause is the boundary between a runtime theme, whose validated
+values are still arbitrary strings to the compiler, and the finite CSS
+alternatives accepted by web/src/expr_finite.rs. Fix the projection once at
+staging, preserving geometry and typed data. Editing thousands of expanded
+sites or pretending an empty shell is the application cannot prove the
+cutover. Residual risks include loss of theme fidelity, browser-only frame
+navigation restrictions, and a large retained scene. A successful bake
+still needs real browser and runner recovery proof.

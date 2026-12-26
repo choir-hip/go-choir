@@ -1,0 +1,85 @@
+import type { Args } from './app.contract';
+import type { Sources } from './domain-types.ts';
+import { answer } from './domain.ts';
+import { browserFiles } from './browser.ts';
+import { desktopSession, directVisual } from './web-stage.ts';
+import { emptyDeskStage } from './desk-stage.ts';
+import { accountGeneration } from './api.ts';
+import { decodeSheet } from './runsheet-model.ts';
+import { webDeckSnapshot } from './deck-web.ts';
+import { unavailable } from './platform.ts';
+
+// Exact Web exposes only files. contentStore reports unavailable on a refused SQLite open.
+const fs = browserFiles(import.meta.storage.fs);
+const picked = new Map<string,File>();
+export function pickFiles(files:File[]) {
+  picked.clear();
+  return files.map(file=>{
+    const path = 'app:/tmp/picked/'+accountGeneration()+'/'+crypto.randomUUID();
+    picked.set(path,file);
+    return {path,name:file.name,type:file.type,size:file.size,lastModified:file.lastModified};
+  });
+}
+const storage = {fs:{...fs,
+  async readFile(path:string) {
+    if (!path.startsWith('app:/tmp/picked/')) return fs.readFile(path);
+    const file=picked.get(path);
+    picked.delete(path);
+    if (!file || !path.startsWith('app:/tmp/picked/'+accountGeneration()+'/')) throw new DOMException('Selection expired','NotFoundError');
+    return file.arrayBuffer();
+  },
+  async rm(path:string) {
+    if (path==='app:/tmp/picked') {picked.clear();return;}
+    return fs.rm(path);
+  },
+},sqlite:{open:unavailable}};
+export async function shareFiles(paths:string[]) {
+  const generation=accountGeneration();
+  const files=await Promise.all(paths.map(async path=>new File([await storage.fs.readFile(path)],path.split('/').pop() || 'download')));
+  if (generation!==accountGeneration()) throw new DOMException('Account changed','AbortError');
+  return files;
+}
+// Web sign-in uses the same-origin cookie. Never write bearer material to browser files.
+const memory = new Map<string,string>();
+const store = {
+  get: (key:string) => memory.get(key) ?? null,
+  set: (key:string,value:string) => { memory.set(key,value); },
+  forget: (key:string) => { memory.delete(key); },
+};
+function call<S extends keyof Sources>(name:S, args:Args<S>) {
+  return answer(name,args,store,storage,{available:false,later:unavailable});
+}
+let session: ReturnType<typeof desktopSession> | undefined;
+let generation = -1;
+export async function desktopLoad(width:number,height:number,account:string) {
+  if (generation !== accountGeneration() || !session) {
+    generation = accountGeneration();
+    session = desktopSession(storage);
+  }
+  const at = generation;
+  const {frames,focus} = await session.restore({width,height});
+  return {frames,focus,generation:at};
+}
+export async function desktopSave(frames: ReturnType<typeof emptyDeskStage>['frames'], focus:string,width:number,height:number,at:number) {
+  if (!session || at !== generation || at !== accountGeneration()) return {ok:false,message:"Account changed"};
+  const ok = await session.commit({...emptyDeskStage(),frames,focus},{width,height});
+  return {ok,message:ok ? "" : "Desktop could not be saved"};
+}
+export function playbackVisual(sheet:string,airRoute:string,playing:boolean,width:number,segmentId:string,sentence:number,seconds:number) {
+  if (!playing || !sheet) return '';
+  try {
+    const entry = decodeSheet(JSON.parse(sheet)).entries.find(e=>e.state==='on_air' && e.id===segmentId);
+    if (!entry) return '';
+    const visual = directVisual({segmentId,kind:entry.kind,airRoute,playing,sentence,timeMs:seconds*1000},width);
+    return visual ? 'pub:'+visual.route : '';
+  } catch { return ''; }
+}
+export {sceneClock} from './web-stage.ts';
+export async function saveFile(path:string,name:string) {
+  const bytes = await storage.fs.readFile(path);
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes]));
+  link.download = name;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+}

@@ -1,0 +1,10 @@
+// Keep the dispatcher typed against the staged Contract's actual argument and answer shapes.
+import type {Args, Result, Source} from './app.contract';
+import type {SecretStore, NativeReader} from './api.ts';
+import type {browserFiles} from './browser.ts';
+export type {Result};
+export type Store = SecretStore;
+export type Storage = {fs:ReturnType<typeof browserFiles>;sqlite:{open(path:string):Promise<never>}};
+type Dispatch<S extends Source> = (args:Args<S>,store:Store,storage:Storage,native:NativeReader)=>Result<S>|Promise<Result<S>>;
+export type Sources = { [S in Extract<Source,DomainName>]: Dispatch<S> };
+export type Answer = <S extends keyof Sources>(source:S,args:Args<S>,store:Store,storage:Storage,native:NativeReader)=>Result<S>|Promise<Result<S>>;

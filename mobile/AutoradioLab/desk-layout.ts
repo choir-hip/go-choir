@@ -245,33 +245,41 @@ export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
   return reindex(out);
 }
 
-function encodeFrames(list: DeskFrame[]): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ frames: list }));
+function encodeFrames(list: DeskFrame[], focus?: string): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({ frames: list, focus }));
 }
 
 /** Read the saved desk frames; missing, corrupt, oversized or malformed files answer [] (never a throw). */
 export async function loadDeskFrames(storage: Storage | undefined, viewport: Viewport): Promise<DeskFrame[]> {
-  if (!storage) return [];
+  return (await loadDesktop(storage, viewport)).frames;
+}
+
+export async function loadDesktop(storage: Storage | undefined, viewport: Viewport): Promise<{frames: DeskFrame[]; focus: string}> {
+  const empty = { frames: [], focus: '' };
+  if (!storage) return empty;
   const gen = accountGeneration();
   let buf: ArrayBuffer;
-  try { buf = await storage.fs.readFile(DESK_FRAMES_FILE); } catch { return []; }
-  if (gen !== accountGeneration()) return [];                                      // a sign-out moved the generation during the read
-  if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return [];
+  try { buf = await storage.fs.readFile(DESK_FRAMES_FILE); } catch { return empty; }
+  if (gen !== accountGeneration()) return empty;                                      // a sign-out moved the generation during the read
+  if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return empty;
   const bytes = new Uint8Array(buf);
-  if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return [];
+  if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return empty;
   let raw: unknown;
-  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return []; }
-  return validatedFrames(raw, viewport);
+  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return empty; }
+  const frames = validatedFrames(raw, viewport);
+  const focus = (raw as {focus?: unknown} | null)?.focus;
+  return { frames, focus: typeof focus === 'string' && (focus === '' || frames.some(f => f.address === focus))
+    ? focus : frames.at(-1)?.address ?? '' };
 }
 
 /** Write the desk frames (bounded to 16 KB, keeping the top windows when trimming). Returns false when absent, oversized or stale. */
-export async function saveDeskFrames(storage: Storage | undefined, frames: readonly DeskFrame[], viewport: Viewport): Promise<boolean> {
+export async function saveDeskFrames(storage: Storage | undefined, frames: readonly DeskFrame[], viewport: Viewport, focus?: string): Promise<boolean> {
   if (!storage) return false;
   const gen = accountGeneration();
   const list = validatedFrames({ frames }, viewport);
   let n = list.length;
-  let bytes = encodeFrames(list);
-  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n))); }
+  let bytes = encodeFrames(list, focus);
+  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
   return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
 }

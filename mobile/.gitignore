@@ -3,6 +3,7 @@
 DerivedData/
 .swiftpm/
 .exact-src
+.exact3-src
 .exact-build/
 exact-package/apple/Kit/
 exact-package/apple/exact.json

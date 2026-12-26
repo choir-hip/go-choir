@@ -807,3 +807,60 @@ failure. `scripts/check-exact-pin.sh` is called first by `build-lab.sh` (every t
 refuses to go on unless `.exact-src` HEAD equals the pin and every patch is applied, printing both shas. Reason: a checkout left at the old
 pin once printed `fatal: unable to read tree` from setup and then built an iOS app against the OLD Exact, exit 0. Moving the pin is a change to
 `exact.pin` (and this page), never to a script.
+
+## Exact 3 Web audit, 2026-12-25 — f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8
+
+[src] Upstream README and package.json require Bun >=1.4.5, frozen install,
+Cargo's locked cli build, then `exact dev web` or
+`exact --static-web build . --out dist`. [run] Mac PATH had Bun 1.3.14
+and neither exact nor contract. This is a source audit, not a successful bake.
+
+[src] contract/reference/APP-JSON.md, web/src/modules.rs and web/DATA.md
+distinguish trusted app-sources (no modules/web directory) from restricted
+published functions (web/src/app_data_esm.rs). Named typed app.ts exports
+in the trusted bundle share module state and the page's origin privileges.
+Use navigator.credentials for Choir's existing browser ceremony. The host
+does not retire app-owned fetches, timers or globals on login change.
+import.meta.storage.fs now supplies IndexedDB files under directories.data
+and directories.cache. Translate Choir paths at the boundary. Do not treat
+this as a secret store. The manifest has no documented host.web.base.
+Build at root and verify deep links and asset URLs before routing traffic.
+
+Cutover order: stage a separate manifest and named source entry, port Contract
+members and package imports, then prove browser storage and sign-in. Keep
+Exact 2 native release inputs untouched. Commit completed desktop gestures,
+focus and window membership as one serialized snapshot under the existing
+account wipe key. Restore only after account settlement and clamp on read.
+Render playback directives in a transient surface outside the durable window
+set. Match timed cues to the current segment and resolve documents through
+the reader including transclusions and StateAt. Before routing, run the
+Chromium and WebKit 2–16 window sweep, list budget and overrun recovery gates
+in the [runner incident](../problems/exact-web-many-windows-runner-poison-2026-12-25.md).
+
+[run] Bun 1.4.5 in ~/.bun-1.4.5/bin passed the stage tests. The tested
+browser bundle ran under Bun with injected files. This does not prove a
+browser bake. Upstream docs/site/pages/start.md also requires the platform
+esbuild 0.28.2 and TypeScript 7.0.2 packages for trusted sources. Installed
+their bin and lib under ~/.cache/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2.
+[src] js/ts-build/src/web-storage.mjs admits one filename immediately below
+app:/data or app:/cache. The staging adapter encodes the full relative path
+and stores modification time with the payload for mail eviction. SQLite is
+unavailable. The optional content store takes its existing unavailable path.
+WebAuthn uses the browser JSON parsers and credential.toJSON(). Only the
+existing host.web.head entries are retained from the host settings.
+
+Run `bun mobile/exact3-web/stage.ts "$fresh_directory"` with the pinned
+exact on PATH. Use a new directory outside the lane. The generator copies
+the production inputs, projects the package interface shapes, binds the Web
+sources and runs upstream migrate on each staged Contract file. Never run
+migrate --write in AutoradioLab itself.
+
+[run] The lead-built f120c7b3 CLI reports exact 0.1.0. Stage includes the
+nested ago and signrule imports. The CLI's migrate pass needs additional
+members-file record-copy lowering and a separate focus action that avoids
+reading the old minimized list after assignment. Web requires exactPage
+and exactTime without placeholder values and web_live_markdown for dynamic
+Markdown. The host supports citation atoms only in a textarea. The static
+emitter reached the browser bundle and then refused the expanded style
+sites recorded in the [runtime problem](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
+Do not route this stage until the full bake and browser checks pass.
