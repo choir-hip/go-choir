@@ -530,6 +530,86 @@ func prominenceCheckIndexed(snap *Snapshot, forecastEventID string, now time.Tim
 	return res, nil
 }
 
+// prominenceCheckFromSourceIndex is ProminenceCheck reusing the snapshot's
+// cached sourceIndex instead of allocating a prominenceSourceIndex. seen is an
+// optional caller-owned scratch set (cleared before use) to avoid per-forecast
+// map allocations.
+func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now time.Time, idx sourceIndex, seen map[string]struct{}) (ProminenceCheckResult, map[string]struct{}, error) {
+	res, fc, topical, err := prominenceCheckStart(snap, forecastEventID)
+	if err != nil {
+		return ProminenceCheckResult{}, seen, err
+	}
+	if !now.IsZero() {
+		now = now.UTC()
+	}
+	horizon := fc.EffectiveHorizon()
+	created := fc.Envelope.CreatedAt
+	spanStart := fc.Envelope.Span.Start
+	spanEnd := fc.Envelope.Span.End
+
+	if seen != nil {
+		clear(seen)
+	}
+	observed := 0
+	var witness attachedSource
+	hasWitness := false
+	for _, ent := range topical {
+		list := idx[ent]
+		if list == nil || len(list.items) == 0 {
+			continue
+		}
+		if !list.ordered {
+			slices.SortFunc(list.items, compareAttachedSources)
+			list.ordered = true
+		}
+		lo := sort.Search(len(list.items), func(i int) bool {
+			at := list.items[i].arrivedAt
+			return at.After(created) && (spanStart.IsZero() || !at.Before(spanStart))
+		})
+		rest := list.items[lo:]
+		hi := sort.Search(len(rest), func(i int) bool {
+			at := rest[i].arrivedAt
+			return (!horizon.IsZero() && at.After(horizon)) ||
+				(!spanEnd.IsZero() && at.After(spanEnd)) ||
+				(!now.IsZero() && at.After(now))
+		})
+		window := rest[:hi]
+		for i := range window {
+			item := window[i]
+			src, ok := snap.Sources[item.id]
+			if !ok || strings.TrimSpace(src.SourceDeskID) != "" || IsOwnerPrivateSource(src) {
+				continue
+			}
+			if !hasWitness {
+				witness, hasWitness = item, true
+			} else if compareAttachedSources(item, witness) < 0 {
+				witness = item
+			}
+			if seen == nil {
+				if observed == 0 && len(window) == 1 && len(topical) == 1 {
+					observed = 1
+					continue
+				}
+				seen = make(map[string]struct{}, len(window))
+				if observed == 1 {
+					seen[witness.id] = struct{}{}
+				}
+			}
+			if _, dup := seen[item.id]; dup {
+				continue
+			}
+			seen[item.id] = struct{}{}
+			observed++
+		}
+	}
+	if hasWitness {
+		res.WitnessSourceID = witness.id
+		res.WitnessEventID = witness.eventID
+	}
+	prominenceCheckFinish(snap, &res, observed)
+	return res, seen, nil
+}
+
 // prominenceSource is one source that may count toward a prominence forecast.
 type prominenceSource struct {
 	arrivedAt time.Time
@@ -1111,33 +1191,68 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 		maxPredictions = 10
 	}
 
+	d := snap.derivedFor()
+	var frame *storyFrameIndex
+	var backingsByEvent map[string][]string
+	if d != nil {
+		frame = d.getStoryFrame(snap)
+		backingsByEvent = d.getBackingsByEvent(snap)
+	}
+
 	// Collect this story's own Texture rev events and union their topical entities.
 	ownRevIDs := make([]string, 0)
 	ownEventSet := make(map[string]bool)
 	entPool := append([]string(nil), extraTopical...)
-	for id, ev := range snap.Events {
-		if IsOwnerPrivateEvent(ev) {
-			continue
-		}
-		belongs := false
+	if frame != nil {
 		if storyDocID != "" {
-			if ev.Envelope.AuthorEntityID == storyDeskID || eventHasTag(ev, docTag) {
-				belongs = true
-			} else {
-				for _, je := range ev.Envelope.JoinedEntities {
-					if je == docTag || je == storyDeskID {
-						belongs = true
-						break
-					}
+			visitOwn := func(id string) {
+				if ownEventSet[id] {
+					return
+				}
+				ev, ok := snap.Events[id]
+				if !ok || IsOwnerPrivateEvent(ev) {
+					return
+				}
+				ownEventSet[id] = true
+				if isTextureRevisionEvent(ev) {
+					ownRevIDs = append(ownRevIDs, id)
+				}
+				entPool = append(entPool, ev.Envelope.JoinedEntities...)
+			}
+			for _, id := range frame.byStoryDoc[storyDeskID] {
+				visitOwn(id)
+			}
+			if docTag != storyDeskID {
+				for _, id := range frame.byStoryDoc[docTag] {
+					visitOwn(id)
 				}
 			}
 		}
-		if belongs {
-			ownEventSet[id] = true
-			if isTextureRevisionEvent(ev) {
-				ownRevIDs = append(ownRevIDs, id)
+	} else {
+		for id, ev := range snap.Events {
+			if IsOwnerPrivateEvent(ev) {
+				continue
 			}
-			entPool = append(entPool, ev.Envelope.JoinedEntities...)
+			belongs := false
+			if storyDocID != "" {
+				if ev.Envelope.AuthorEntityID == storyDeskID || eventHasTag(ev, docTag) {
+					belongs = true
+				} else {
+					for _, je := range ev.Envelope.JoinedEntities {
+						if je == docTag || je == storyDeskID {
+							belongs = true
+							break
+						}
+					}
+				}
+			}
+			if belongs {
+				ownEventSet[id] = true
+				if isTextureRevisionEvent(ev) {
+					ownRevIDs = append(ownRevIDs, id)
+				}
+				entPool = append(entPool, ev.Envelope.JoinedEntities...)
+			}
 		}
 	}
 	sort.Strings(ownRevIDs)
@@ -1160,7 +1275,13 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 	// 1. Lazy late citations pointing to this story's rev events (CitedBy, R84).
 	lateKinds := []string{CiteTranscludes, CiteDefault, CitePrediction}
 	for _, revID := range ownRevIDs {
-		for _, c := range CitedBy(snap, revID, lateKinds) {
+		var cites []Citation
+		if frame != nil {
+			cites = frame.lateCitedBy[revID]
+		} else {
+			cites = CitedBy(snap, revID, lateKinds)
+		}
+		for _, c := range cites {
 			if ownEventSet[c.FromEventID] {
 				continue
 			}
@@ -1192,12 +1313,122 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 		}
 	}
 
-	// 2. Overlapping stories and retrievable predictions via unified Neighborhood.
+	// 2. Overlapping stories and retrievable predictions via unified Neighborhood
+	// (or cached topical-entity postings when snap carries a derived cache).
 	var predictions []RetrievablePrediction
-	// Built for the first unsettled prominence forecast and shared by the rest.
-	var sourceIdx *prominenceSourceIndex
-	if len(topical) > 0 {
-		backingsByEvent := buildBackingsByEvent(snap)
+	if len(topical) > 0 && frame != nil {
+		var cachedSrc sourceIndex
+		var seenSrc map[string]struct{}
+		ensureSrc := func() sourceIndex {
+			if cachedSrc == nil {
+				cachedSrc = d.getSources(snap)
+			}
+			return cachedSrc
+		}
+		var seenCand map[string]struct{}
+		if len(topical) > 1 {
+			seenCand = make(map[string]struct{}, 32)
+		}
+		for _, ent := range topical {
+			for _, key := range frame.byTopicalEntity[ent] {
+				if seenCand != nil {
+					if _, dup := seenCand[key]; dup {
+						continue
+					}
+					seenCand[key] = struct{}{}
+				}
+				ev, ok := snap.Events[key]
+				if !ok || ownEventSet[ev.Envelope.ID] {
+					continue
+				}
+				isRev := isTextureRevisionEvent(ev)
+				isFC := ev.Envelope.Stroke == StrokeForecast && ev.Payload != nil && ev.Payload.Claim != nil
+				if !isRev && !isFC {
+					continue
+				}
+				ents, _, _ := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
+				sharedTopical := intersection(topical, ents)
+				if len(sharedTopical) == 0 {
+					continue
+				}
+				otherDoc := storyDocIDOfEvent(ev)
+				if isRev && (storyDocID == "" || otherDoc != storyDocID) {
+					summary := ""
+					if ev.Payload != nil && ev.Payload.Claim != nil {
+						summary = ev.Payload.Claim.Summary
+					}
+					upsertRelated(RelatedStorySummary{
+						DocID:            otherDoc,
+						EventID:          ev.Envelope.ID,
+						AuthorDeskID:     ev.Envelope.AuthorEntityID,
+						Relation:         "overlap",
+						SharedEntities:   sharedTopical,
+						Summary:          summary,
+						ProvenanceLabels: eventProvenanceLabels(ev),
+						RankScore:        float64(len(sharedTopical)) * 2.0,
+						CreatedAt:        ev.Envelope.CreatedAt,
+					})
+				}
+
+				if ev.Envelope.Stroke == StrokeForecast &&
+					ev.Payload != nil && ev.Payload.Claim != nil &&
+					supersederOf(snap, ev.Envelope.ID) == "" {
+					settled := false
+					effectiveMet := false
+					if IsProminenceEvent(ev) {
+						if st, ok := snap.Settlements[ev.Envelope.ID]; ok {
+							settled = true
+							effectiveMet = st.Verdict == VerdictMet
+						} else {
+							var pchk ProminenceCheckResult
+							var err error
+							pchk, seenSrc, err = prominenceCheckFromSourceIndex(snap, ev.Envelope.ID, time.Time{}, ensureSrc(), seenSrc)
+							if err == nil {
+								settled = pchk.Settled
+								effectiveMet = pchk.EffectiveMet
+							}
+						}
+					} else {
+						chk := checkForecastIndexed(snap, ev, ensureSrc())
+						settled = chk.Settled
+						effectiveMet = chk.EffectiveMet
+					}
+					score := float64(len(sharedTopical)) * 2.0
+					if !settled {
+						score += 1.0
+					}
+					var rMin, rMax *float64
+					if ev.Payload.Claim.RangeMin != nil {
+						v := *ev.Payload.Claim.RangeMin
+						rMin = &v
+					}
+					if ev.Payload.Claim.RangeMax != nil {
+						v := *ev.Payload.Claim.RangeMax
+						rMax = &v
+					}
+					predictions = append(predictions, RetrievablePrediction{
+						EventID:          ev.Envelope.ID,
+						AuthorDeskID:     ev.Envelope.AuthorEntityID,
+						TargetKind:       ev.Payload.Claim.TargetKind,
+						Tense:            ev.Envelope.Tense,
+						Probability:      ev.Payload.Claim.Probability,
+						Horizon:          ev.EffectiveHorizon(),
+						RangeMin:         rMin,
+						RangeMax:         rMax,
+						SharedEntities:   sharedTopical,
+						Summary:          ev.Payload.Claim.Summary,
+						Settled:          settled,
+						EffectiveMet:     effectiveMet,
+						RankScore:        score,
+						ProvenanceLabels: eventProvenanceLabels(ev),
+					})
+				}
+			}
+		}
+	} else if len(topical) > 0 {
+		// Built for the first unsettled prominence forecast and shared by the rest.
+		var sourceIdx *prominenceSourceIndex
+		backingsByEvent = buildBackingsByEvent(snap)
 		items := neighborhoodFiltered(snap, NeighborhoodQuery{
 			Entities: topical,
 		}, func(ev Event) bool {
