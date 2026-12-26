@@ -184,30 +184,39 @@ out["passages"] = {"eligible": eligible_n, "embedded": embedded_n, "coverage_pct
 
 LIVE_72H = """
 WITH clips AS MATERIALIZED (
-  SELECT canonical_id, metadata::jsonb AS m FROM og_objects
+  SELECT canonical_id, metadata::jsonb->>'episode_id' AS episode_id,
+         '/' || trim(both '/' from metadata::jsonb->>'story_route') AS route
+  FROM og_objects
   WHERE object_kind = 'choir.podcast_clip' AND owner_id = 'platform' AND NOT tombstone AND created_at > now() - interval '72 hours'
     AND pg_input_is_valid(metadata, 'jsonb')
+), needed_eps AS MATERIALIZED (
+  SELECT DISTINCT episode_id FROM clips WHERE episode_id IS NOT NULL
 ), transcripts AS MATERIALIZED (
   SELECT metadata::jsonb->>'episode_id' AS episode_id,
          replace(canonical_id, 'obj:choir.podcast_transcript:', 'obj:choir.podcast_episode:') AS episode_canonical
-  FROM og_objects WHERE object_kind = 'choir.podcast_transcript' AND owner_id = 'platform' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
-), joined AS (
-  SELECT c.canonical_id, c.m->>'episode_id' AS episode_id, c.m->>'story_route' AS route,
+  FROM og_objects WHERE object_kind = 'choir.podcast_transcript' AND owner_id = 'platform' AND NOT tombstone
+    AND pg_input_is_valid(metadata, 'jsonb')
+    AND metadata::jsonb->>'episode_id' IN (SELECT episode_id FROM needed_eps)
+), joined AS MATERIALIZED (
+  SELECT c.canonical_id, c.episode_id, c.route,
          ep.metadata::jsonb->>'feed_norm' AS feed,
          CASE WHEN pg_input_is_valid(ep.metadata::jsonb->>'published', 'timestamptz') THEN (ep.metadata::jsonb->>'published')::timestamptz END AS published
   FROM clips c
-  JOIN transcripts t ON t.episode_id = c.m->>'episode_id'
+  JOIN transcripts t ON t.episode_id = c.episode_id
   JOIN og_objects ep ON ep.canonical_id = t.episode_canonical
    AND ep.object_kind = 'choir.podcast_episode' AND ep.owner_id = 'platform' AND NOT ep.tombstone
    AND pg_input_is_valid(ep.metadata, 'jsonb')
+), needed_routes AS MATERIALIZED (
+  SELECT DISTINCT route FROM joined WHERE route IS NOT NULL
 ), stories AS MATERIALIZED (
   SELECT '/' || trim(both '/' from metadata::jsonb->>'route_path') AS route, min(created_at) AS first_at
   FROM og_objects WHERE object_kind = 'choir.publication' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
+    AND '/' || trim(both '/' from metadata::jsonb->>'route_path') IN (SELECT route FROM needed_routes)
   GROUP BY 1
 )
 SELECT count(*), count(DISTINCT j.feed),
        count(DISTINCT j.episode_id) FILTER (WHERE j.published > s.first_at + interval '6 hours')
-FROM joined j LEFT JOIN stories s ON s.route = '/' || trim(both '/' from j.route);
+FROM joined j LEFT JOIN stories s ON s.route = j.route;
 """
 live = psql_rows(LIVE_72H)
 row = live[0] if live else ["0", "0", "0"]
@@ -309,7 +318,7 @@ def programme_candidates(stories):
     return out[:40]
 
 
-def run_programme(base_url, stories=None):
+def run_programme(base_url, stories=None, computer_id=""):
     """One programme stretch with no clips on the candidates, so the desk
     attaches the paper's own. Never prints or returns the key."""
     key = os.environ.get("CHOIR_API_KEY", "").strip()
@@ -318,6 +327,7 @@ def run_programme(base_url, stories=None):
     parsed = urllib.parse.urlsplit(base_url)
     if parsed.scheme != "https" and parsed.hostname not in ("localhost", "127.0.0.1"):
         return unavailable("the key is only sent over https")
+    computer_id = (computer_id or os.environ.get("CHOIR_COMPUTER_ID", "")).strip()
     base = base_url.rstrip("/")
     try:
         if stories is None:
@@ -330,8 +340,10 @@ def run_programme(base_url, stories=None):
             return unavailable("no front story to offer")
         body = json.dumps({"request_id": "density-" + uuid.uuid4().hex[:24], "cause": "extend",
                            "candidates": candidates}).encode()
-        req = urllib.request.Request(base + "/api/autoradio/programme", data=body, method="POST", headers={
-            "User-Agent": USER_AGENT, "Content-Type": "application/json", "Authorization": "Bearer " + key})
+        headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json", "Authorization": "Bearer " + key}
+        if computer_id:
+            headers["X-Choir-Computer"] = computer_id
+        req = urllib.request.Request(base + "/api/autoradio/programme", data=body, method="POST", headers=headers)
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=180) as resp:
             return airtime(resp.read(4 << 20).decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
@@ -497,6 +509,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--programme", action="store_true",
                     help="one real programme call with $CHOIR_API_KEY (costs a model call)")
+    ap.add_argument("--computer-id", default=os.environ.get("CHOIR_COMPUTER_ID", "").strip(),
+                    help="target computer_id for owner-wide $CHOIR_API_KEY (sent as X-Choir-Computer)")
     args = ap.parse_args(argv)
 
     fixture_probes = None
@@ -530,7 +544,7 @@ def main(argv=None):
         data["db"] = db
 
     if args.programme:
-        data["programme"] = fixture_programme(fixture_prog) if args.fixture else run_programme(args.base_url)
+        data["programme"] = fixture_programme(fixture_prog) if args.fixture else run_programme(args.base_url, computer_id=args.computer_id)
 
     if args.json:
         print(json.dumps(data, indent=2, sort_keys=True))

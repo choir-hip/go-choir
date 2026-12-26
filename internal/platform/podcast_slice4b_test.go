@@ -252,8 +252,15 @@ func TestRB3_RB4_ExplicitRouteClipsAccessParityAndCacheReset(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// RB4: Reset drops cached entry so newly-private story is no longer served.
+	// RB4: Reset drops cached entry so re-reading the exact warmed key no longer serves clips.
 	f.svc.podcastCache.reset()
+	afterReset, err := f.svc.ListPodcastClips(ctx, []string{privResp.RoutePath}, nil, 0)
+	if err != nil {
+		t.Fatalf("RB4 after reset read: %v", err)
+	}
+	if len(afterReset.Clips) != 0 {
+		t.Fatalf("RB4 after reset got %+v, want 0 clips for newly-private route", afterReset.Clips)
+	}
 	got, err := f.svc.ListPodcastClips(ctx, []string{pubResp.RoutePath, privResp.RoutePath, tombResp.RoutePath, noManResp.RoutePath, "/pub/no-such-route"}, nil, 0)
 	if err != nil {
 		t.Fatalf("RB3 explicit routes read: %v", err)

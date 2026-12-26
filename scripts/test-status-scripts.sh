@@ -1296,6 +1296,40 @@ assert "c.owner_id = 'platform'" in cv, cv
 print("ok")
 PY
 check "PD11 programme_candidates drops empty dek, trims UTF-8 bytes, and LIVE_72H/clip_vectors guard cast and owner" 'grep -q "^ok$" "$root/out"'
+env -u BASH_ENV -u CHOIR_COMPUTER_ID CHOIR_API_KEY=choir_sk_sentinel python3 - "$podcastdensity" >"$root/out" 2>&1 <<'PY'
+import io, os, runpy, sys, urllib.request
+m = runpy.run_path(sys.argv[1])
+db = m["DB_REMOTE_SCRIPT"]
+live = db.split('LIVE_72H = """', 1)[1].split('"""', 1)[0]
+assert "needed_eps AS MATERIALIZED" in live, live
+assert "needed_routes AS MATERIALIZED" in live, live
+assert "pg_input_is_valid(ep.metadata::jsonb->>'published', 'timestamptz')" in live, live
+assert live.count("owner_id = 'platform'") >= 3, live
+
+seen = []
+class FakeResp(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *args): return False
+class FakeOpener:
+    def open(self, req, timeout=0):
+        seen.append({k.lower(): v for k, v in req.header_items()})
+        return FakeResp(b'event: segment\ndata: {"est_seconds": 10, "clip": {"seconds": 10}}\n\n')
+orig = urllib.request.build_opener
+urllib.request.build_opener = lambda *a, **k: FakeOpener()
+try:
+    story = [{"route": {"bare": "/s/a"}, "title": "T", "dek": "D", "latest_revision": 1}]
+    r1 = m["run_programme"]("https://choir.example.test", story)
+    assert r1["status"] == "ok" and "x-choir-computer" not in seen[-1], (r1, seen[-1])
+    r2 = m["run_programme"]("https://choir.example.test", story, computer_id="computer-abc")
+    assert r2["status"] == "ok" and seen[-1].get("x-choir-computer") == "computer-abc", (r2, seen[-1])
+    os.environ["CHOIR_COMPUTER_ID"] = "computer-env"
+    r3 = m["run_programme"]("https://choir.example.test", story)
+    assert r3["status"] == "ok" and seen[-1].get("x-choir-computer") == "computer-env", (r3, seen[-1])
+finally:
+    urllib.request.build_opener = orig
+print("ok")
+PY
+check "PD12 LIVE_72H pre-filters episodes/routes and run_programme sends X-Choir-Computer only when set" 'grep -q "^ok$" "$root/out" && ! grep -q sentinel "$root/out"'
 
 echo "status-scripts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
