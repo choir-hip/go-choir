@@ -81,7 +81,7 @@ var ogKindEventFunctions = map[string]string{
 	"ListEventsByTrajectory":  "union",
 	"list":                    "the channel read's index (event_channel_index.go): og_objects only, as the query it caches (F10)",
 	"load":                    "the channel index's load: ListAcknowledgedEventsByChannel's query of og_objects only (F10)",
-	"eventChannelRowIDs":      "the channel index's load: the rowids of the same og_objects window",
+	"refreshRows":             "the channel index's refresh: coherent scoped row reads of noted og_objects rows only (F10)",
 	"noteEventChannelWrites":  "the channel index's note of projected og_objects rows; stamped ops are skipped",
 	"invalidateEventChannels": "the channel index's invalidation after a writer's own SQL",
 	"ListRunEventsOfKind":     "og_objects only: refuses any kind whose storage is not the object graph",

@@ -468,6 +468,7 @@ func (s *Store) Reopen(path string) error {
 	s.ogStore = live.ogStore
 	s.ogReadStore = live.ogReadStore
 	s.storyIndexCache.reset()
+	s.searchIdx.reset()
 	s.conversationHeads.reset()
 	s.eventChannels.reset()
 	s.resetWorldMachineSnapshotCache()

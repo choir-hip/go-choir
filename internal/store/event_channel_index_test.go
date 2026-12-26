@@ -57,20 +57,21 @@ import (
 //	C18 EventRecord gains a reference field that the copy would alias.
 
 // listChannelScan is ListAcknowledgedEventsByChannel as it was before the
-// index: the oracle.
+// index, over the explicit recency order (updated_at DESC, obj_id DESC): the
+// oracle. The scoped read itself is tested in internal/objectgraph.
 func (s *Store) listChannelScan(ctx context.Context, ownerID, channelID string, limit int) ([]types.EventRecord, error) {
 	s.beforeEventRead(ctx)
 	if limit <= 0 {
 		limit = 200
 	}
-	objs, err := s.ogListByMetadata(ctx, ogKindEvent, "channel_id", channelID, s.eventChannels.windowSize())
+	rows, err := s.ogReader().ListObjectsByMetadataNewestWithRowID(ctx, string(ogKindEvent), "$.channel_id", channelID, s.eventChannels.windowSize())
 	if err != nil {
 		return nil, fmt.Errorf("query events by channel: %w", err)
 	}
 	var events []types.EventRecord
-	for _, obj := range objs {
+	for _, row := range rows {
 		var rec types.EventRecord
-		if err := ogDecode(obj, &rec); err != nil {
+		if err := ogDecode(row.Object, &rec); err != nil {
 			return nil, err
 		}
 		if rec.OwnerID != ownerID {
