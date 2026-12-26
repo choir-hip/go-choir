@@ -14,6 +14,7 @@ import {
   TASTE_FILE,
   canonicalSectionId,
   freshTaste,
+  hasTasteSignals,
   learnedInterestsForCarry,
   markSeenOnly,
   parseTaste,
@@ -330,5 +331,36 @@ describe('persistence and carry (T7)', () => {
     expect(mixed.sections.science.score).toBeGreaterThan(1.5);
     expect(mixed.sections.science.settledScore).toBeLessThan(0);
     expect(learnedInterestsForCarry(mixed)).toEqual([]);
+  });
+
+  test('T11 Object.prototype keys (constructor, toString, __proto__) never poison predictions, updates, or parseTaste', () => {
+    let t = freshTaste();
+    for (let i = 0; i < 3; i++) {
+      t = recordSignal(t, { kind: 'skipped', meta: { key: `p/w-${i}`, section: 'world' }, now: NOW, seconds: 5, block: 0 });
+    }
+    const skipSurvey = [{ label: 'World', level: 0 }];
+    expect(predictMetaEngagement({ key: 'p/b', section: 'world', show: 'Constructor' }, t, skipSurvey, NOW)).toBeCloseTo(0.05, 6);
+    expect(predictMetaEngagement({ key: 'p/c', section: 'constructor' }, t, [], NOW)).toBeCloseTo(0.5, 6);
+    expect(predictMetaEngagement({ key: 'p/d', section: 'world', entities: [{ id: 'constructor', label: 'Constructor' }] }, t, skipSurvey, NOW)).toBeCloseTo(0.05, 6);
+
+    const rec = recordSignal(freshTaste(), {
+      kind: 'heard',
+      meta: { key: 'p/x', section: 'world', show: 'Constructor', entities: [{ id: 'constructor', label: 'Constructor' }] },
+      now: NOW,
+    });
+    expect(rec.entities.constructor.score).toBeGreaterThan(0);
+    expect(Number.isFinite(rec.entities.constructor.score)).toBe(true);
+    expect(rec.shows.constructor.score).toBeGreaterThan(0);
+    expect(Number.isFinite(rec.shows.constructor.score)).toBe(true);
+    expect(predictMetaEngagement({ key: 'p/x2', show: 'Constructor' }, rec, [], NOW)).toBeGreaterThan(0.5);
+
+    const parsed = parseTaste('{"v":1,"seen":[],"sections":{"constructor":{"score":2,"pos":3,"neg":0,"settled":3,"settledScore":2,"updatedAt":1700000000000},"toString":{"score":1,"pos":1,"neg":0,"updatedAt":1700000000000},"__proto__":{"score":5,"pos":9,"neg":0,"updatedAt":1700000000000}},"entities":{},"kinds":{},"shows":{},"calibration":{"total":0,"heard":0,"brierSum":0}}');
+    expect(Object.prototype.hasOwnProperty.call(parsed.sections, 'constructor')).toBe(true);
+    expect(parsed.sections.constructor).toMatchObject({ score: 2, pos: 3, neg: 0, settled: 3, settledScore: 2, updatedAt: 1_700_000_000_000 });
+    expect(Object.prototype.hasOwnProperty.call(parsed.sections, 'tostring')).toBe(true);
+    expect(parsed.sections.tostring).toMatchObject({ score: 1, pos: 1, neg: 0 });
+    expect(Object.prototype.hasOwnProperty.call(parsed.sections, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'score')).toBe(false);
+    expect(hasTasteSignals(parsed)).toBe(true);
   });
 });

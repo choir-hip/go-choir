@@ -1034,6 +1034,176 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioHold(storage, native as never);
     expect(r.forecasts.has(s1.id)).toBe(false);
   });
+
+  test('holdInner awaits pump when tasteLoaded flips false -> true and calls nothing after resolving', async () => {
+    const { TASTE_FILE } = await import('./radio-taste.ts');
+    const { paperStory } = await import('./runsheet-entries.ts');
+    const { resetRadio } = await import('./radio-bridge.ts');
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
+      v: 1, seen: [], sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
+    }))]]);
+    let failTaste = true;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => {
+          if (p === TASTE_FILE && failTaste) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+          const b = files.get(p);
+          if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+          return b;
+        },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+
+    let trackAfter = false;
+    const afterCalls: string[] = [];
+    const trackedNative = {
+      available: true,
+      later: async (req: Call) => {
+        if (trackAfter && req.op === 'deck') afterCalls.push(`deck:${String(req.name)}`);
+        return native.later(req);
+      },
+    };
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (trackAfter) afterCalls.push(`fetch:${new URL(String(input)).pathname}`);
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    adoptNative(trackedNative as never, 'test');
+    resetRadio();
+    await radioHold(storage, trackedNative as never);
+    const r = await getRadio(storage, trackedNative as never, false);
+    expect(r.tasteLoaded).toBe(false);
+    // Simulate finished opening with one queued story waiting and director wanting playback.
+    r.started = true;
+    r.rt.store.sheet.entries = [];
+    r.rt.store.place(paperStory('/p/s1', 'Story 1'), 'end', { by: 'phone', reason: 'test' });
+    r.rt.director.wants = true;
+
+    failTaste = false;
+    clock.ms += 60_000;
+    at = clock.ms;
+    trackAfter = false;
+    await radioHold(storage, trackedNative as never);
+    trackAfter = true;
+    await new Promise((res) => setTimeout(res, 25));
+
+    expect(r.tasteLoaded).toBe(true);
+    expect(r.rt.store.onAir()).toBeDefined();
+    expect(afterCalls).toEqual([]);
+  });
+
+  test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#10', async () => {
+    const { Database } = await import('bun:sqlite');
+    const { contentStore, forgetContent } = await import('./content-run.ts');
+    const { TASTE_FILE } = await import('./radio-taste.ts');
+    const { radioWrite, resetRadio } = await import('./radio-bridge.ts');
+    const { clearFrontCache } = await import('./paper.ts');
+    clearFrontCache();
+    await forgetContent();
+
+    const rawDb = new Database(':memory:');
+    const db = {
+      execute: async (sql: string, p: unknown[] = []) => { rawDb.run(sql, p as never); return {}; },
+      query: async (sql: string, p: unknown[] = []) => ({ rows: rawDb.query(sql).values(...(p as never[])) as unknown[][] }),
+      close: async () => rawDb.close(),
+    };
+    const seen = Array.from({ length: 5 }, (_, i) => ({ key: `p/c${i}`, at: 1_700_000_000_000 - i, outcome: 'heard' }));
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
+      v: 1, seen, sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
+    }))]]);
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return b; },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+      sqlite: { open: async () => db },
+    } as never;
+
+    const cs = (await contentStore(storage))!;
+    for (let i = 0; i < 10; i++) {
+      await cs.put({
+        id: `c${i}`,
+        kind: 'story',
+        title: `Cached ${i}`,
+        text: `Body text for cached story ${i}.`,
+        date: 1_700_000_010_000 - i * 1000,
+        address: `/p/c${i}`,
+        source: 'paper',
+        version: '1',
+        pinned: false,
+        syncedAt: 1_700_000_010_000,
+        meta: {},
+      });
+    }
+
+    globalThis.fetch = (async () => new Response('offline', { status: 503 })) as typeof fetch;
+    resetRadio();
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    r.rt.store.sheet.entries = [];
+    r.writer.open();
+    await radioWrite(storage, native as never);
+    await r.writer.settle();
+    const titles = r.rt.store.sheet.entries.map((e) => e.title);
+    expect(titles).toEqual(['Cached 5', 'Cached 6', 'Cached 7', 'Cached 8', 'Cached 9']);
+    await forgetContent();
+  });
+
+  test('moreFront ignores invalid routes when counting unseen stories so pagination does not stop early', async () => {
+    const { TASTE_FILE } = await import('./radio-taste.ts');
+    const { radioWrite, resetRadio } = await import('./radio-bridge.ts');
+    const { clearFrontCache } = await import('./paper.ts');
+    clearFrontCache();
+
+    const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
+      v: 1, seen: [], sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
+    }))]]);
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return b; },
+        atomicWriteFile: async (p: string, b: Uint8Array) => { files.set(p, b); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { if (!files.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return { size: files.get(p)!.length }; },
+      },
+    } as never;
+
+    const cursors: string[] = [];
+    const badPage = Array.from({ length: 10 }, (_, i) => ({
+      title: `Bad ${i}`, dek: `Dek ${i}.`, route: { bare: `/p/bad ${i}#frag` },
+      section: 'world', importance: 5, updated_at: '2026-11-23T12:00:00Z', version_count: 1,
+    }));
+    const goodPage = [
+      { title: 'Good 1', dek: 'Dek 1.', route: { bare: '/p/good-1' }, section: 'world', importance: 5, updated_at: '2026-11-23T11:00:00Z', version_count: 1 },
+      { title: 'Good 2', dek: 'Dek 2.', route: { bare: '/p/good-2' }, section: 'world', importance: 5, updated_at: '2026-11-23T11:00:00Z', version_count: 1 },
+    ];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const u = new URL(String(input));
+      if (u.pathname.includes('/publications/front')) {
+        const cur = u.searchParams.get('cursor') ?? '';
+        cursors.push(cur);
+        if (cur === '') return new Response(JSON.stringify({ stories: badPage, next_cursor: 'c2' }), { status: 200 });
+        if (cur === 'c2') return new Response(JSON.stringify({ stories: goodPage, next_cursor: '' }), { status: 200 });
+        return new Response(JSON.stringify({ stories: [], next_cursor: '' }), { status: 200 });
+      }
+      return new Response('no desk', { status: 503 });
+    }) as typeof fetch;
+
+    resetRadio();
+    await radioHold(storage, native as never);
+    const r = await getRadio(storage, native as never, false);
+    r.rt.store.sheet.entries = [];
+    r.writer.open();
+    await radioWrite(storage, native as never);
+    await r.writer.settle();
+    expect(cursors).toContain('c2');
+    expect(r.archive.stories.some((s) => s.route === '/p/good-1')).toBe(true);
+  });
 });
 
 function parseStoredTasteCount(buf: Uint8Array): number {

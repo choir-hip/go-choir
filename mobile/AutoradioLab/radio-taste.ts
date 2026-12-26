@@ -114,12 +114,26 @@ export const freshTaste = (): TasteState => ({
   calibration: { total: 0, heard: 0, brierSum: 0 },
 });
 
+const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'prototype']);
+const hasOwn = <T>(m: Record<string, T>, k: string): boolean => Object.prototype.hasOwnProperty.call(m, k);
+const ownStat = (m: Record<string, FeatureStat>, k: string): FeatureStat | undefined =>
+  k !== '' && !FORBIDDEN_MAP_KEYS.has(k) && hasOwn(m, k) ? m[k] : undefined;
+const setOwnStat = (m: Record<string, FeatureStat>, k: string, v: FeatureStat): void => {
+  if (k === '' || FORBIDDEN_MAP_KEYS.has(k)) return;
+  Object.defineProperty(m, k, { value: v, writable: true, enumerable: true, configurable: true });
+};
+const cloneStatMap = (m: Record<string, FeatureStat>): Record<string, FeatureStat> => {
+  const out: Record<string, FeatureStat> = {};
+  for (const [k, v] of Object.entries(m)) setOwnStat(out, k, v);
+  return out;
+};
+
 function parseStatMap(raw: unknown, max: number): Record<string, FeatureStat> {
   if (!isObj(raw)) return {};
   const entries: [string, FeatureStat][] = [];
   for (const [k, v] of Object.entries(raw)) {
     const clean = safeKey(k);
-    if (clean === '' || !isObj(v)) continue;
+    if (clean === '' || FORBIDDEN_MAP_KEYS.has(clean) || !isObj(v)) continue;
     const score = clamp(typeof v.score === 'number' ? v.score : 0, SCORE_MIN, SCORE_MAX);
     const pos = nonNegInt(v.pos);
     const neg = nonNegInt(v.neg);
@@ -132,7 +146,9 @@ function parseStatMap(raw: unknown, max: number): Record<string, FeatureStat> {
     entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     entries.length = max;
   }
-  return Object.fromEntries(entries);
+  const out: Record<string, FeatureStat> = {};
+  for (const [k, v] of entries) setOwnStat(out, k, v);
+  return out;
 }
 
 /** T1: Read TasteState strictly by shape; corrupt, wrong-typed or oversized files fall back safely without throwing. */
@@ -161,20 +177,21 @@ export function parseTaste(text: string | undefined): TasteState {
     const mergedSections: Record<string, FeatureStat> = {};
     for (const [k, st] of Object.entries(rawSections)) {
       const ck = canonicalSectionId(k) || k;
-      const prev = mergedSections[ck];
-      if (!prev) mergedSections[ck] = st;
+      if (FORBIDDEN_MAP_KEYS.has(ck)) continue;
+      const prev = ownStat(mergedSections, ck);
+      if (!prev) setOwnStat(mergedSections, ck, st);
       else {
         const settled = (prev.settled ?? 0) + (st.settled ?? 0);
         const newest = st.updatedAt >= prev.updatedAt ? st : prev;
         const settledScore = newest.settledScore !== undefined ? newest.settledScore : (prev.settledScore ?? st.settledScore);
-        mergedSections[ck] = {
+        setOwnStat(mergedSections, ck, {
           score: clamp(newest.score, SCORE_MIN, SCORE_MAX),
           pos: prev.pos + st.pos,
           neg: prev.neg + st.neg,
           ...(settled > 0 ? { settled } : {}),
           ...(settledScore !== undefined ? { settledScore: clamp(settledScore, SCORE_MIN, SCORE_MAX) } : {}),
           updatedAt: Math.max(prev.updatedAt, st.updatedAt),
-        };
+        });
       }
     }
     out.sections = pruneMap(mergedSections, MAX_SECTIONS);
@@ -285,13 +302,13 @@ function predictMetaProb(meta: StoryMeta, taste: TasteState, survey: readonly Su
   let logit = 0;
   const { primary, extras } = metaSectionKeys(meta);
   if (primary !== '') {
-    const st = taste.sections[primary];
+    const st = ownStat(taste.sections, primary);
     if (st) logit += st.score * decayFactor(st.updatedAt, now);
   }
   if (extras.length > 0) {
     let extraSum = 0;
     for (const k of extras) {
-      const st = taste.sections[k];
+      const st = ownStat(taste.sections, k);
       if (st) extraSum += st.score * decayFactor(st.updatedAt, now) * 0.4;
     }
     logit += clamp(extraSum, -1.5, 1.5);
@@ -300,19 +317,19 @@ function predictMetaProb(meta: StoryMeta, taste: TasteState, survey: readonly Su
   if (entKeys.length > 0) {
     let entSum = 0;
     for (const k of entKeys) {
-      const st = taste.entities[k];
+      const st = ownStat(taste.entities, k);
       if (st) entSum += st.score * decayFactor(st.updatedAt, now) * 0.35;
     }
     logit += clamp(entSum, -1.5, 1.5);
   }
   if (meta.kind) {
     const k = topicKey(meta.kind);
-    const st = taste.kinds[k];
+    const st = ownStat(taste.kinds, k);
     if (st) logit += st.score * decayFactor(st.updatedAt, now) * 0.5;
   }
   if (meta.show) {
     const k = topicKey(meta.show);
-    const st = taste.shows[k];
+    const st = ownStat(taste.shows, k);
     if (st) logit += st.score * decayFactor(st.updatedAt, now) * 0.6;
   }
   const sv = surveyMatchForMeta(meta, survey);
@@ -331,30 +348,32 @@ export function predictEngageProb(story: Story, taste: TasteState, survey: reado
 }
 
 function pruneMap(m: Record<string, FeatureStat>, max: number): Record<string, FeatureStat> {
-  const keys = Object.keys(m);
-  if (keys.length <= max) return m;
-  const sorted = keys.sort((a, b) => m[b].updatedAt - m[a].updatedAt || (a < b ? -1 : a > b ? 1 : 0));
+  const keys = Object.keys(m).filter((k) => k !== '' && !FORBIDDEN_MAP_KEYS.has(k) && hasOwn(m, k));
+  if (keys.length > max) {
+    keys.sort((a, b) => m[b].updatedAt - m[a].updatedAt || (a < b ? -1 : a > b ? 1 : 0));
+    keys.length = max;
+  }
   const out: Record<string, FeatureStat> = {};
-  for (let i = 0; i < max; i++) out[sorted[i]] = m[sorted[i]];
+  for (const k of keys) setOwnStat(out, k, m[k]);
   return out;
 }
 
 function bumpFeature(m: Record<string, FeatureStat>, k: string, delta: number, positive: boolean, settled: boolean, now: number): void {
-  if (k === '' || delta === 0) return;
-  const prev = m[k];
+  if (k === '' || FORBIDDEN_MAP_KEYS.has(k) || delta === 0) return;
+  const prev = ownStat(m, k);
   const factor = prev ? decayFactor(prev.updatedAt, now) : 1;
   const base = prev ? prev.score * factor : 0;
   const prevSettled = prev?.settledScore !== undefined ? prev.settledScore * factor : undefined;
   const settledCount = (prev?.settled ?? 0) + (settled ? 1 : 0);
   const nextSettledScore = settled ? clamp((prevSettled ?? 0) + delta, SCORE_MIN, SCORE_MAX) : prevSettled;
-  m[k] = {
+  setOwnStat(m, k, {
     score: clamp(base + delta, SCORE_MIN, SCORE_MAX),
     pos: (prev?.pos ?? 0) + (positive ? 1 : 0),
     neg: (prev?.neg ?? 0) + (positive ? 0 : 1),
     ...(settledCount > 0 ? { settled: settledCount } : {}),
     ...(nextSettledScore !== undefined ? { settledScore: nextSettledScore } : {}),
     updatedAt: Math.max(prev?.updatedAt ?? 0, timeVal(now)),
-  };
+  });
 }
 
 function signalDelta(ev: SignalEvent): { base: number; positive: boolean; seenOutcome: SeenOutcome | null; settled: boolean } {
@@ -384,10 +403,10 @@ export function recordSignal(taste: TasteState, ev: SignalEvent): TasteState {
       ? clamp(ev.predictedProb, 0.05, 0.95)
       : predictMetaProb(ev.meta, taste, ev.survey ?? [], ev.now).prob)
     : 0.5;
-  const sections = { ...taste.sections };
-  const entities = { ...taste.entities };
-  const kinds = { ...taste.kinds };
-  const shows = { ...taste.shows };
+  const sections = cloneStatMap(taste.sections);
+  const entities = cloneStatMap(taste.entities);
+  const kinds = cloneStatMap(taste.kinds);
+  const shows = cloneStatMap(taste.shows);
   let seen = taste.seen.slice();
   const calibration = { ...taste.calibration };
 
