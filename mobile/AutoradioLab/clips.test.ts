@@ -556,6 +556,56 @@ describe('Latest Clips', () => {
     for (const title of ['', '   ', undefined]) expect(can({ route: '/pub/texture/news', title })).toBe(false);
     for (const route of ['', 'https://example.org', 'radio:', '/other', '/pub/', undefined]) expect(can({ route, title: 'The news' })).toBe(false);
   });
+
+  test('F9 returning to Shows Latest on the same tick reloads after a failed first ask', async () => {
+    handler = () => new Response('', { status: 500 });
+    expect(await shelfIDs(0)).toEqual([]);
+    expect(await shelfIDs(0)).toEqual([]);                              // the same page drawn again: no retry loop
+    expect(calls).toHaveLength(1);
+    await C.latestClips('radio:', 0, 0);                               // another page on top
+    answer([mk(100), mk(101)]);
+    expect(await shelfIDs(0)).toEqual(['clip-100', 'clip-101']);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F10 an Exact let-go refusal is not an answer: the next ask on the same tick fetches again', async () => {
+    answer([mk(100)]);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (calls.length === 1) throw new Error('the answer was let go before this fetch');
+      return handler(new URL(String(input)));
+    }) as typeof fetch;
+    expect(await shelfIDs(0)).toEqual([]);
+    expect(await shelfIDs(0)).toEqual(['clip-100']);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F11 a shared ask whose starter answer was let go is retried in the waiting answer', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      return Response.json({ clips: [mk(100)] });
+    }) as typeof fetch;
+    const starter = C.latestClips('shows:', 0, 0);
+    const follower = C.latestClips('shows:', 0, 0);
+    rejectFirst(new Error('the answer was let go before this reply; the request may already have been sent'));
+    expect((await starter).rows).toEqual([]);
+    expect((await follower).rows.map((r) => r.clipID)).toEqual(['clip-100']);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F12 whitespace-only story titles normalize to empty and surrounding whitespace is trimmed', async () => {
+    const clip = (title: unknown) => C.parseClip({ ...body.clips[0], story: { route: '/pub/texture/news', title } })!;
+    const blank = clip('   \t ');
+    expect(blank.storyTitle).toBe('');
+    expect(C.row(blank)).toMatchObject({ story: '', readStory: false });
+    const padded = clip('  The news  ');
+    expect(C.row(padded)).toMatchObject({ story: 'The news', readStory: true });
+    C.rememberClip(blank);
+    expect(await C.clipAct('story', blank.clipID)).toMatchObject({ open: 'pub:/pub/texture/news', openTitle: 'Story' });
+  });
 });
 
 describe('Latest Clips contracts', () => {

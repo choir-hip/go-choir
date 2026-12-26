@@ -40,7 +40,43 @@ fresher cache rows; show, route and remembered clips still fill the `byID`
 cache without joining or reordering the shelf. A row carries `readStory`, and
 the contract gates the button on it.
 
+## Second review: the ask flag held across a failure or let-go
+
+Found in review of `dec39933e`, before landing. `ensureAll` set `asked = true`
+before the request and never cleared it when the request failed or when Exact
+let the answer go (`refusedHere`). `latestClips` had no return-to-page reset
+like `storyClips`' `lastStory`, so coming back to Shows → Latest on the same
+tick returned an empty shelf with no request. A waiting answer that shared an
+in-flight request also received the let-go outcome as if it were an answer.
+Separately, a whitespace-only story title stayed non-empty in the row and in
+`clipAct('story')` even though Read story was hidden.
+
+Evidence: reading `ensureAll`, `latestClips` and `parseClip` at `dec39933e`;
+F9–F12 fail against that code and pass after the fix.
+
+### Failure list
+
+- F9 Returning to Shows Latest on the same tick reloads after a failed first ask;
+  a repeated draw on the same page still makes no duplicate request.
+- F10 An Exact let-go refusal is not an answer: the next ask on the same tick fetches again.
+- F11 A shared ask whose starter answer was let go is retried once in the waiting answer.
+- F12 A whitespace-only story title normalizes to empty, surrounding whitespace is trimmed, and the row falls back to episode metadata.
+
+### Fix
+
+`startWhole` returns `ok`, `failed` or `refused`; a refusal clears `asked` and
+leaves the next answer to ask again, while a server failure still stays once per
+page or tick (so H4's same-page redraw makes no duplicate call). A waiting answer
+shares `asking`, and retries once in its own answer when the shared outcome was
+refused or when its return/tick cleared `asked` and the shared ask failed. No
+timer or loop is armed. `latestClips` tracks whether Shows → Latest was the page
+last asked and clears `asked` on return, like a story page; `parseClip` trims
+story titles.
+
 ## Remaining error
 
 Story "Hear it" rows and the programme writer's held set still sort the retained
 cache by rank, so retained clips can precede fresh ones there. Not changed here.
+A same-page redraw after a server failure still waits for a retry tick or a
+return to the page, by design (H4); the dedicated shared Exact Web contract
+proof is `mobile/AutoradioLab/shows-latest-clips.test.contract`.
