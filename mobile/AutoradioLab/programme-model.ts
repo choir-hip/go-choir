@@ -4,8 +4,9 @@
 //
 // What the phone does with a stretch: read its lines (StretchDecoder), make each segment an entry placed at the end by the desk (`entryFrom`,
 // `placeOp`), and keep the sheet fed (`aheadRule`). The server validates; the phone drops only what it cannot speak.
-import { cutBytes } from './runsheet-entries.ts';
+import { bytes, cutBytes } from './runsheet-entries.ts';
 import { estimateSeconds } from './runsheet-entries.ts';
+import { episodeKey } from './podcast-model.ts';
 import { stripCitations } from './citation-text.ts';
 import { Bounds, type Entry, type Forecast, type Op } from './runsheet-model.ts';
 
@@ -21,6 +22,7 @@ export type Cite = { ref: string; role: string; label: string };
 export type ClipRef = {
   clip_id: string; story_ref: string; seconds: number;
   audio_url?: string; start?: number; end?: number; show?: string; episode_title?: string; story_title?: string; route?: string; version?: number; relocatable?: boolean;
+  feed_url?: string; episode_guid?: string;
 };
 export type Incoming = {
   stretch_id: string; segment_id: string; kind: string; title: string; text: string; cites: Cite[];
@@ -197,6 +199,9 @@ export class StretchDecoder {
             const version = StretchDecoder.wholeNumber(c.version);
             if (version !== undefined) parsed.version = version;
             if (typeof c.relocatable === 'boolean') parsed.relocatable = c.relocatable;
+            const feed = str(c.feed_url) ?? '', guid = str(c.episode_guid) ?? '';
+            if (/^https?:\/\/[^\s/]+/i.test(feed)) parsed.feed_url = feed;
+            if (guid !== '') parsed.episode_guid = guid;
           }
           clip = parsed;
         }
@@ -254,7 +259,7 @@ export class StretchDecoder {
 // ---- a segment becomes an entry ----
 
 /** What the phone holds about a podcast clip, by id (the clip store). */
-export type ClipInfo = { clip_id: string; show: string; audio_url: string; start: number; end: number; seconds: number; route: string; version: number; story_title: string; episode_title: string; relocatable: boolean };
+export type ClipInfo = { clip_id: string; show: string; audio_url: string; start: number; end: number; seconds: number; route: string; version: number; story_title: string; episode_title: string; relocatable: boolean; feed_url?: string; episode_guid?: string };
 /** What the phone holds about a take, by id (the list it read for this request). */
 export type TakeInfo = { take_id: string; publisher: string; duration: number; title: string; responds_to?: { route: string; title: string } };
 export type Lookups = { clip(id: string): ClipInfo | undefined; take(id: string): TakeInfo | undefined };
@@ -265,7 +270,7 @@ function clipFromRef(r: ClipRef): ClipInfo | undefined {
   if (!/^https?:\/\/[^\s/]+/i.test(r.audio_url) || !Number.isFinite(r.start) || !Number.isFinite(r.end) || r.start < 0 || r.end <= r.start) return undefined;
   return {
     clip_id: r.clip_id, show: r.show ?? '', audio_url: r.audio_url, start: r.start, end: r.end, seconds: r.seconds > 0 ? r.seconds : r.end - r.start,
-    route: r.route ?? '', version: r.version ?? 1, story_title: r.story_title ?? '', episode_title: r.episode_title ?? '', relocatable: true,
+    route: r.route ?? '', version: r.version ?? 1, story_title: r.story_title ?? '', episode_title: r.episode_title ?? '', relocatable: true, feed_url: r.feed_url, episode_guid: r.episode_guid,
   };
 }
 
@@ -320,7 +325,12 @@ export function entryFrom(s: Incoming, look: Lookups): Entry | undefined {
     const remote = s.clip ? clipFromRef(s.clip) : undefined;
     const c = local?.relocatable ? local : remote ?? local;             // a clip the phone holds; else the details the server attached it with
     if (!s.clip || !c || !c.relocatable) return undefined;              // a clip the phone does not have, or cannot find in a served file (no fingerprint)
-    e.source = { ref: 'clip:' + c.clip_id, label: c.show, url: c.audio_url, start: c.start, end: c.end, clip_id: c.clip_id };
+    // The episode the clip was cut from rides after a '#' (as `audio()` writes it), so the page can open it. With no guid the audio address is the
+    // episode's id (the feed's own rule). A ref over the sheet's bound would have the whole clip refused: that clip goes without its episode.
+    const epKey = c.feed_url ? episodeKey(c.feed_url, c.episode_guid || c.audio_url) : '';
+    const baseRef = 'clip:' + c.clip_id;
+    const ref = epKey !== '' && bytes(baseRef + '#' + epKey) <= Bounds.maxURLBytes ? baseRef + '#' + epKey : baseRef;
+    e.source = { ref, label: c.show, url: c.audio_url, start: c.start, end: c.end, clip_id: c.clip_id };
     e.est_seconds += c.seconds;
     // The story the clip was cut for is one of the stories this entry was built on (the page's "Built on").
     const stories: [string, string][] = [];

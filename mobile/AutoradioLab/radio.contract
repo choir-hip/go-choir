@@ -313,21 +313,21 @@ component RadioPage
                             text rp.stageBadge font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=(rp.playing ? th.accent : th.muted) testId="radio-onair-kind" line-clamp=1 flex=1 min-width=0
                             if qv.audio and qv.clip
                               StageAction(label="Keep listening", press=queueDo("keep", ""), testId="player-keep", ariaLabel=`Keep listening to ${qv.keepTitle}`)
-                            else if qv.audio and qv.clip == false and qv.canOpenEpisode
-                              StageAction(label="Open episode", press=queueDo("openEpisode", ""), testId="queue-open-episode", ariaLabel=`Open the episode ${qv.keepTitle}`)
+                            else if qv.audio and qv.clip == false and qv.episodeAddress != ""
+                              StageAction(label="Open episode", press=openPage(qv.episodeAddress, qv.keepTitle != "" ? qv.keepTitle : "Episode"), testId="queue-open-episode", ariaLabel=`Open the episode ${qv.keepTitle}`)
                             else if rp.openAddress != "" and rp.openLabel != ""
                               if openIsWeb
                                 StageAction(label=rp.openLabel, press=queueDo("openWeb", rp.openAddress), testId="radio-onair-cta", ariaLabel=`${rp.openLabel}: ${rp.title}`)
                               else
                                 StageAction(label=rp.openLabel, press=openPage(rp.openAddress, rp.title), testId="radio-onair-cta", ariaLabel=`${rp.openLabel}: ${rp.title}`)
-                          // 2. locked two-line title; tapping opens the single underlying page or the episode
-                          if rp.openAddress != ""
+                          // 2. locked two-line title; tapping opens the episode, else the single underlying page
+                          if qv.audio and qv.episodeAddress != ""
+                            StageTitleLink(title=rp.title, press=openPage(qv.episodeAddress, qv.keepTitle != "" ? qv.keepTitle : rp.title), testId="radio-onair-open", ariaLabel=`Open the episode ${qv.keepTitle}`)
+                          else if rp.openAddress != ""
                             if openIsWeb
                               StageTitleLink(title=rp.title, press=queueDo("openWeb", rp.openAddress), testId="radio-onair-open", ariaLabel=`Open ${rp.title}`)
                             else
                               StageTitleLink(title=rp.title, press=openPage(rp.openAddress, rp.title), testId="radio-onair-open", ariaLabel=`Open ${rp.title}`)
-                          else if qv.audio and qv.canOpenEpisode
-                            StageTitleLink(title=rp.title, press=queueDo("openEpisode", ""), testId="radio-onair-open", ariaLabel=`Open the episode ${qv.keepTitle}`)
                           else
                             StageTitleText(title=rp.title)
                           if byline != ""
@@ -378,8 +378,8 @@ component RadioPage
                                   text "Take" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
                             else
                               box width=1 height=1
-                            if qv.audio and qv.clip and qv.canOpenEpisode
-                              StageAction(label="Open episode", press=queueDo("openEpisode", ""), testId="queue-open-episode", ariaLabel=`Open the episode ${qv.keepTitle}`)
+                            if qv.audio and qv.clip and qv.episodeAddress != ""
+                              StageAction(label="Open episode", press=openPage(qv.episodeAddress, qv.keepTitle != "" ? qv.keepTitle : "Episode"), testId="queue-open-episode", ariaLabel=`Open the episode ${qv.keepTitle}`)
                           if rp.thenBack != ""
                             text rp.thenBack font-family=th.fontLabel font-size="-exact-footnote" color=th.muted testId="radio-then-back"
                     else
@@ -444,8 +444,9 @@ component RadioPage
                       // Report and Block: another person's take, and a signed-in listener (a signed-out one has no account to report from)
                       if au.signedIn and rp.takeID != "" and rp.takePublisher != tp.handle
                         TakeModerate()
-              // multiple pieces it was built on: a single underlying piece is already the title's page, so only several warrant the list.
-              if rp.builtOn.length > 1
+              // multiple pieces it was built on: a single underlying piece is already the title's page, so only several warrant the list. When the title
+              // opens the episode instead, the one story the clip was cut for is listed here.
+              if rp.builtOn.length > 1 or (rp.builtOn.length == 1 and qv.audio and qv.episodeAddress != "")
                 column gap=6 width="100%" testId="radio-builton"
                   SectionHeader(label="Built on")
                   Card(level=1, testId="radio-builton-card", minHeight=0)

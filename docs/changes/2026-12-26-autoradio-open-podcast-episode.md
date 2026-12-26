@@ -1,0 +1,10 @@
+---
+date: 2026-12-26
+title: Autoradio podcast segments open their podcast episode (iOS and Exact Web)
+class: orange
+---
+What: A desk podcast clip now carries its episode to the screen. The server reads `feed_url` and `episode_guid` from the public clips answer (`internal/agentcore/api_autoradio_programme_serverclips.go`), sends them on the segment's `clip`, and keeps them in the segment record for replays. The phone puts them on the entry's ref as `clip:<id>#pod:<feed>/<guid>` (server-attached and phone-supplied clips alike), and `radio.contract` opens the episode page with the shared `openPage(qv.episodeAddress, ...)`: the header button, the title and the footer. A clip cut from one story still lists that story under "Built on".
+Why: Owner report 2026-12-26T09:10Z (`IMG_0997.png`): a `PODCAST` segment had no way to open its episode. Causes in [the problem record](../problems/autoradio-podcast-segment-cannot-open-episode-2026-12-26.md): the server dropped the feed and guid, the phone never named the episode on the entry, and the opener was native-only (null on Exact Web).
+Proof: Not proved on a device or on the deployed web radio. Local only: Go tests for the event, the stored record, the replay and unusable feed addresses; `bun test` for the decoder, entry, runtime view, queue answer on a host with no native module, and the contract wiring; `contract build app.contract`. The one full local `bun test` ran at load average 300 or more and ended 3611 pass, 16 fail: one test that pinned the old ref (since updated) and 15 timeouts or speed budgets. The 39 test files that include all 16 then passed (974 pass, 0 fail). After rebasing onto `14450e637` the same 39 files passed again (974 pass, 0 fail) and the contract built. No clean full run yet; lane CI gives it.
+Replaced: The native-only `openEpisode` verb on the radio page (`queueDo("openEpisode", "")`); the verb stays in `radio-bridge.ts`. An "Open episode" control that was never drawn for a desk clip.
+Undo: Revert the commit. Entries already placed with a `#pod:` ref stay valid for the old code, which reads the clip id before the `#`.

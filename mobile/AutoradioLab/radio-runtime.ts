@@ -19,7 +19,7 @@ import { clock, now as clockNow } from './clock.ts';
 import { item as deckItem, deckRunning, DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
 import { syncHeld } from './deck-ops.ts';
 import { stripCitations } from './citation-text.ts';
-import { parseEpisodeKey } from './podcast-model.ts';
+import { episodeAddress, parseEpisodeKey } from './podcast-model.ts';
 import { firstArtwork, firstImageOf } from './artwork.ts';
 import { refusedHere } from './refused.ts';
 import type { Entry } from './runsheet-model.ts';
@@ -91,7 +91,7 @@ export type DeskState = { notice: string; writing: boolean; dry: boolean };
 /** What the screens read of the queue (queue.contract's `QueueInfo`), and what the bar's overlay and the Autoradio page read besides. */
 export type QueueView = {
   onAir: boolean; current: string; currentKind: string; audio: boolean; playing: boolean; starting: boolean; paused: boolean; waiting: boolean; clip: boolean;
-  keepTitle: string; canOpenEpisode: boolean; elapsed: number; spokenElapsed: number; duration: number; elapsedLabel: string; remainingLabel: string; fraction: number;
+  keepTitle: string; canOpenEpisode: boolean; episodeAddress: string; elapsed: number; spokenElapsed: number; duration: number; elapsedLabel: string; remainingLabel: string; fraction: number;
   message: string; notice: string; writing: boolean; dry: boolean;
 };
 
@@ -352,10 +352,13 @@ export class RadioRuntime {
     const why = st?.why ?? 'empty';
     const onLead = this.leadOn(st), duration = onLead ? 0 : st?.duration ?? 0, raw = air && spec ? (onLead ? this.lead?.item.seconds ?? 0 : st?.seconds ?? 0) : 0;      // while the welcome-back line speaks, the entry shows the place it will take up at
     const elapsed = duration > 0 ? Math.min(raw, duration) : raw;       // the audio's place can run a moment past its length before the deck ends it: never shown past the end
+    // The page of the episode on air, at the clip's time: the screen opens it with the shared `openPage`, on every host.
+    const epKey = spec?.episode_id ? parseEpisodeKey(spec.episode_id) : null;
+    const epAddr = spec && epKey ? episodeAddress(epKey.feed, epKey.id, { enclosure: spec.url, start: spec.start ?? null, title: spec.title, show: spec.show }) : '';
     return {
       onAir: air !== undefined, current: air ? displayTitle(air) : '', currentKind: air ? kindWord(air) : '', audio: spec !== undefined,
       playing: air !== undefined && why === 'playing', starting: air !== undefined && why === 'starting', paused: air !== undefined && (why === 'paused_listener' || why === 'paused_system' || this.parked === air.id), waiting: why === 'held_session',
-      clip: (spec?.is_clip ?? false) && !(air && this.kept.has(air.id)), keepTitle: air && spec ? (spec.show === '' ? spec.title : `${spec.title} (${spec.show})`) : '', canOpenEpisode: spec?.episode_id !== undefined && parseEpisodeKey(spec.episode_id) !== null,
+      clip: (spec?.is_clip ?? false) && !(air && this.kept.has(air.id)), keepTitle: air && spec ? (spec.show === '' ? spec.title : `${spec.title} (${spec.show})`) : '', canOpenEpisode: epAddr !== '', episodeAddress: epAddr,
       elapsed, spokenElapsed: air && !spec && this.spoken.id === air.id ? Math.floor(this.spoken.ms / 1000) : 0, duration, elapsedLabel: air && spec ? clockLabel(elapsed) : '',
       remainingLabel: air && spec && duration > 0 ? '-' + clockLabel(Math.max(0, duration - elapsed)) : '', fraction: spec && duration > 0 ? Math.min(1, Math.max(0, elapsed / duration)) : 0,
       message: this.pageMessage(air !== undefined && (why === 'paused_listener' || why === 'paused_system')), notice: this.desk.notice, writing: this.desk.writing, dry: this.desk.dry && !this.desk.writing,

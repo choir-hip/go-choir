@@ -822,14 +822,14 @@ export function listenWords(title: string, text: string): StoryWords | undefined
 export type Ack = { ok: boolean; message: string };
 const ACK: Ack = { ok: true, message: '' };
 /** Exactly queue-types.contract's QueueInfo: a field the shape does not name empties the page. */
-export type QueueAnswer = { current: string; currentKind: string; audio: boolean; playing: boolean; clip: boolean; keepTitle: string; canOpenEpisode: boolean; elapsed: number; duration: number; elapsedLabel: string; remainingLabel: string; fraction: number; message: string; notice: string; writing: boolean; dry: boolean; webUrl: string; webHost: string };
+export type QueueAnswer = { current: string; currentKind: string; audio: boolean; playing: boolean; clip: boolean; keepTitle: string; canOpenEpisode: boolean; episodeAddress: string; elapsed: number; duration: number; elapsedLabel: string; remainingLabel: string; fraction: number; message: string; notice: string; writing: boolean; dry: boolean; webUrl: string; webHost: string };
 const host = (u: string): string => { try { return new URL(u).host; } catch { return u; } };
 
 /** What the screens read (queue.contract's QueueInfo): the runtime's view and the page the bar opened. */
 export async function queueView(storage: Store | undefined, native: NativeReader | undefined): Promise<QueueAnswer> {
   const r = await getRadio(storage, native, false);
   const v = r.rt.view();
-  return { current: v.current, currentKind: v.currentKind, audio: v.audio, playing: v.audio && v.playing, clip: v.clip, keepTitle: v.keepTitle, canOpenEpisode: v.canOpenEpisode, elapsed: v.elapsed, duration: v.duration, elapsedLabel: v.elapsedLabel, remainingLabel: v.remainingLabel, fraction: v.fraction,
+  return { current: v.current, currentKind: v.currentKind, audio: v.audio, playing: v.audio && v.playing, clip: v.clip, keepTitle: v.keepTitle, canOpenEpisode: v.canOpenEpisode, episodeAddress: v.episodeAddress, elapsed: v.elapsed, duration: v.duration, elapsedLabel: v.elapsedLabel, remainingLabel: v.remainingLabel, fraction: v.fraction,
     message: v.message, notice: v.notice, writing: v.writing, dry: v.dry, webUrl: r.web.url, webHost: r.web.url === '' ? '' : host(r.web.url) };
 }
 

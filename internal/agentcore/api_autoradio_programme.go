@@ -191,6 +191,9 @@ type programmeClip struct {
 	Route       string  `json:"-"`
 	Version     int     `json:"-"`
 	Relocatable bool    `json:"-"`
+	// The episode's feed and guid: what the phone opens its page by.
+	FeedURL     string `json:"-"`
+	EpisodeGUID string `json:"-"`
 }
 
 const (
@@ -623,6 +626,12 @@ func (c *programmeCall) segmentEvent(s programmeSegment) map[string]any {
 			cl["audio_url"], cl["start"], cl["end"] = s.ClipAudioURL, s.ClipStart, s.ClipEnd
 			cl["show"], cl["episode_title"], cl["story_title"] = s.ClipShow, s.ClipEpisodeTitle, s.ClipStoryTitle
 			cl["route"], cl["version"], cl["relocatable"] = s.ClipRoute, s.ClipVersion, s.ClipRelocatable
+			if s.ClipFeedURL != "" {
+				cl["feed_url"] = s.ClipFeedURL
+			}
+			if s.ClipEpisodeGUID != "" {
+				cl["episode_guid"] = s.ClipEpisodeGUID
+			}
 		}
 		ev["clip"] = cl
 		if s.Content {

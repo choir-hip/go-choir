@@ -87,6 +87,8 @@ type programmeSegment struct {
 	ClipEnd          float64
 	ClipVersion      int
 	ClipRelocatable  bool
+	ClipFeedURL      string
+	ClipEpisodeGUID  string
 	// TakeID and TakeSeconds name the take a take segment leads in.
 	TakeID        string
 	TakeSeconds   float64
@@ -348,6 +350,7 @@ func (in *programmeInput) checkClipLine(seg *programmeSegment, raw map[string]js
 		seg.ClipRoute = clipRouteKey(ref.cand.Route)
 	}
 	seg.ClipAudioURL, seg.ClipStart, seg.ClipEnd, seg.ClipRelocatable = ref.clip.AudioURL, ref.clip.Start, ref.clip.End, ref.clip.Relocatable
+	seg.ClipFeedURL, seg.ClipEpisodeGUID = ref.clip.FeedURL, ref.clip.EpisodeGUID
 	seg.Cites = []programmeCite{{Ref: ref.cand.ref, Role: "quoted", Label: truncate(oneLine(ref.cand.Title), programmeMaxLabel)}}
 	return seg, lineOK, ""
 }

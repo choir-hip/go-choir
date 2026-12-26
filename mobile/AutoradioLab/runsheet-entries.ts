@@ -15,7 +15,7 @@ import { Bounds, entryJSONSize, validId, type By, type Ended, type Entry, type O
 import { MAX_START, embedUrl, isVideoId, watchUrl } from './shows-youtube-model.ts';
 import type { AudioTwin } from './shows-normalize.ts';
 
-const bytes = (s: string): number => utf8Length(s);
+export const bytes = (s: string): number => utf8Length(s);
 
 /** At most `n` bytes of `s`, cut at a character boundary. */
 export function cutBytes(s: string, n: number): string {

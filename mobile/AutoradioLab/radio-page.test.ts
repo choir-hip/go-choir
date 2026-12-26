@@ -253,7 +253,7 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
   test('18b: polymorphic header action, locked title/caption geometry, non-overflowing transport, stage footer, collapsible speed drawer and single-source Built on', () => {
     expect(contract).toContain('text rp.stageBadge');
     expect(contract).toContain('StageAction(label="Keep listening", press=queueDo("keep", ""), testId="player-keep"');
-    expect(contract).toContain('StageAction(label="Open episode", press=queueDo("openEpisode", ""), testId="queue-open-episode"');
+    expect(contract).toContain('StageAction(label="Open episode", press=openPage(qv.episodeAddress, qv.keepTitle != "" ? qv.keepTitle : "Episode"), testId="queue-open-episode"');
     expect(contract).toContain('testId="radio-onair-cta"');
     expect(contract).toContain('height="3.4rem"');
     expect(contract).toContain('height="4.9rem" overflow="hidden"');

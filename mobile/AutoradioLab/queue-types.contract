@@ -8,6 +8,7 @@ shape QueueInfo
   clip: bool
   keepTitle: string
   canOpenEpisode: bool
+  episodeAddress: string
   elapsed: number
   duration: number
   elapsedLabel: string

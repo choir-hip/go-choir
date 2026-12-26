@@ -125,7 +125,7 @@ export function clipLookup(items: Candidate[], found: Map<string, Clip[]>): (id:
   for (const c of items) for (const k of found.get(c.route) ?? []) {
     const bound = usable(k.fingerprint) ? k.fingerprint! : null;
     const start = bound ? bound.start : k.start, end = bound ? bound.end : k.end;
-    by.set(k.clipID, { clip_id: k.clipID, show: k.show, audio_url: k.audioURL, start, end, seconds: end - start, route: k.route, version: c.version, story_title: k.storyTitle, episode_title: k.episodeTitle, relocatable: bound !== null });
+    by.set(k.clipID, { clip_id: k.clipID, show: k.show, audio_url: k.audioURL, start, end, seconds: end - start, route: k.route, version: c.version, story_title: k.storyTitle, episode_title: k.episodeTitle, relocatable: bound !== null, feed_url: k.feedURL, episode_guid: k.episodeGUID });
   }
   return (id) => by.get(id);
 }

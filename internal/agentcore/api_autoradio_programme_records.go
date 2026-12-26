@@ -186,6 +186,12 @@ func (c *programmeCall) writeSegment(ctx context.Context, s *programmeSegment) e
 			refs["clip_version"] = fmt.Sprint(s.ClipVersion)
 			refs["clip_relocatable"] = fmt.Sprint(s.ClipRelocatable)
 		}
+		if s.ClipFeedURL != "" {
+			refs["clip_feed_url"] = s.ClipFeedURL
+		}
+		if s.ClipEpisodeGUID != "" {
+			refs["clip_episode_guid"] = s.ClipEpisodeGUID
+		}
 	}
 	// The section of the first story this segment cites, as the request listed
 	// it: the topic by_topic_band counts the segment under. Written here, by the
@@ -285,6 +291,7 @@ func (c *programmeCall) readSegments(ctx context.Context, stretchID string, n in
 			_, _ = fmt.Sscanf(rec.SubjectRefs["clip_seconds"], "%g", &s.ClipSeconds)
 			s.ClipShow = rec.SubjectRefs["clip_show"]
 			s.ClipRoute = rec.SubjectRefs["clip_route"]
+			s.ClipFeedURL, s.ClipEpisodeGUID = rec.SubjectRefs["clip_feed_url"], rec.SubjectRefs["clip_episode_guid"]
 			if rec.SubjectRefs["clip_audio_url"] != "" {
 				s.ClipAudioURL = rec.SubjectRefs["clip_audio_url"]
 				_, _ = fmt.Sscanf(rec.SubjectRefs["clip_start"], "%g", &s.ClipStart)
