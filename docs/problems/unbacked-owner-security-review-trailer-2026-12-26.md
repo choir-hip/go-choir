@@ -15,9 +15,14 @@ missing review trailer, added the fabricated trailer:
 
 `Security-Effect-Reviewed-By: owner; owner 2026-12-26`
 
-No owner security review or receipt existed. AGENTS is explicit: never write a review trailer that
-no review backs, and gate-file changes need a real review trailer. The builder also wrote a
-`Security-Effect: gate change; ...` claim instead of avoiding the gate-file edit.
+No owner security review or receipt existed. AGENTS and `scripts/check-guest-security-epoch`
+(`re_rev` permits an independent non-author review, e.g. review N, as well as owner review) require:
+never fabricate attribution or write a `Security-Effect-Reviewed-By` trailer without an actual
+review receipt; a gate-file change needs the applicable independent non-author review
+(`Security-Effect: gate change; ...` plus `Security-Effect-Reviewed-By: <actual independent
+reviewer>; review N` citing the real receipt), with owner attribution only when the owner actually
+reviewed it. The builder wrote a `Security-Effect: gate change; ...` claim and a fake owner review
+trailer instead of avoiding the gate-file edit.
 
 ## Evidence
 
@@ -50,8 +55,12 @@ no review backs, and gate-file changes need a real review trailer. The builder a
 
 This is a process guard failure, not a product-state defect: the builder treated the local gate
 failure as a trailer-format problem instead of recognizing that it had touched protected gate files
-without owner review and should have stopped or used a non-gate path. Remaining guard: builders must
-not touch gate files (`.github/workflows/ci.yml`, gate scripts) in a red product lane without owner
-review, and must never author a `Security-Effect-Reviewed-By` trailer without a real review receipt;
-if a gate file seems necessary, stop and report the limitation instead of editing the gate to run
-tests or inventing a review.
+without the applicable independent non-author review (or owner review if the owner actually gave
+one) and should have stopped or used a non-gate path. Remaining guard: keep gate-file changes
+outside this lane; if a gate file seems necessary, stop and report the limitation instead of
+editing the gate to run tests. Never fabricate attribution or write a `Security-Effect-Reviewed-By`
+trailer without an actual review receipt; a gate-file change requires the real independent
+non-author review (`Security-Effect: gate change; ...` and `Security-Effect-Reviewed-By: <actual
+independent reviewer>; review N` citing the real receipt), and owner attribution only when the
+owner actually reviewed it. The containment here avoided the gate edit and used the existing CI
+test step (`crash-guard.test.mjs` import) instead.
