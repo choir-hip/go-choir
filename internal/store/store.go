@@ -1712,8 +1712,9 @@ func (s *Store) ListEventsByOwnerAfter(ctx context.Context, ownerID string, afte
 // audit).
 //
 // The answer is the owner's oldest limit events, by timestamp and then
-// StreamSeq, of the channel's newest eventChannelWindow rows by updated_at,
-// served from eventChannelIndex (event_channel_index.go).
+// StreamSeq, of the channel's newest eventChannelWindow rows by updated_at
+// (equal updated_at by obj_id descending), served from eventChannelIndex
+// (event_channel_index.go).
 func (s *Store) ListAcknowledgedEventsByChannel(ctx context.Context, ownerID, channelID string, limit int) ([]types.EventRecord, error) {
 	s.beforeEventRead(ctx)
 	if limit <= 0 {
@@ -1723,11 +1724,7 @@ func (s *Store) ListAcknowledgedEventsByChannel(ctx context.Context, ownerID, ch
 	if graph == nil || s.ogStore == nil {
 		return nil, fmt.Errorf("query events by channel: %w", errors.New("store: object graph not initialized"))
 	}
-	db := s.db
-	if s.readDB != nil {
-		db = s.readDB
-	}
-	events, err := s.eventChannels.list(ctx, s.ogStore, graph, db, ownerID, channelID, limit)
+	events, err := s.eventChannels.list(ctx, s.ogStore, graph, ownerID, channelID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query events by channel: %w", err)
 	}

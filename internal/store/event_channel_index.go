@@ -4,9 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -26,14 +25,24 @@ import (
 // cache of og_objects, never state:
 //
 //   - a channel is loaded once, on its first read, with the query the read
-//     ran before (the newest eventChannelWindow rows by updated_at);
+//     ran before (the newest eventChannelWindow rows by updated_at, ties by
+//     obj_id descending);
 //   - every write of an event notes its id in the object graph's KindWatch
 //     (SQLStore's write methods; finalizeBatch for the tape's projector);
 //     a retire op or the vocabulary migration's own SQL notes all;
-//   - a read first reads every noted row again by id, so the database, not
-//     the note, says what the row is and which channel it is on; the reads use
-//     the read pool, and each starts its own read transaction, so it sees
-//     every write that was noted after its commit;
+//   - the load reads the channel's window and a refresh reads each noted row
+//     through objectgraph's scoped row reads: one query returns the object,
+//     its body, its row id and (on refresh) its channel metadata from the same
+//     row, so a move, replacement or deletion cannot pair one snapshot's
+//     header with another's body or produce a silent zero row id; the reads
+//     use the read pool and apply the object graph's read gate;
+//   - the window order is explicit: updated_at DESC, then obj_id DESC, the
+//     order the recency index is walked backwards and the rule the eviction
+//     and backfill use for equal updated_at rows;
+//   - a channel is kept from its first read until a whole-index drop (Close,
+//     Reopen, a retire op, the vocabulary migration). The window bounds rows
+//     per channel, not the number of channels: cardinality is a documented
+//     residual, not capped (docs/changes/2026-12-26-store-search-index-and-channel-window.md);
 //   - a new object-graph store (Reopen: a restore, a base install, a compact
 //     copy) has a new watch, which drops the index, as Close does.
 //
@@ -57,7 +66,7 @@ const (
 	// eventChannelWindow bounds one channel read to its newest rows by
 	// updated_at, over all owners.
 	eventChannelWindow = 10000
-	// eventChannelHeaderChunk bounds the ids of one header query.
+	// eventChannelHeaderChunk bounds the ids of one refresh row read.
 	eventChannelHeaderChunk = 500
 )
 
@@ -82,9 +91,8 @@ type channelWindow struct {
 }
 
 // compareChannelEvents is the read order: the record's timestamp, then
-// StreamSeq (records written in one instant never swap), then the order the
-// query returns rows in (updated_at descending, rowid descending), which the
-// stable sort over it kept.
+// StreamSeq (records written in one instant never swap), then the window's
+// explicit query order (updated_at descending, obj_id descending).
 func compareChannelEvents(a, b *channelEvent) int {
 	if c := a.rec.Timestamp.Compare(b.rec.Timestamp); c != 0 {
 		return c
@@ -200,9 +208,9 @@ func (x *eventChannelIndex) reset() {
 }
 
 // list returns the owner's oldest limit events of channelID's window, current
-// as of the call. write is the store whose watch the writes note; graph and db
-// read the same database.
-func (x *eventChannelIndex) list(ctx context.Context, write, graph *objectgraph.SQLStore, db *sql.DB, ownerID, channelID string, limit int) ([]types.EventRecord, error) {
+// as of the call. write is the store whose watch the writes note; graph reads
+// the same database.
+func (x *eventChannelIndex) list(ctx context.Context, write, graph *objectgraph.SQLStore, ownerID, channelID string, limit int) ([]types.EventRecord, error) {
 	// The index answers from memory, so the read gate and a dead context,
 	// which the query checked, are checked here.
 	if err := objectgraph.CheckReadKind(ctx, ogKindEvent); err != nil {
@@ -216,12 +224,12 @@ func (x *eventChannelIndex) list(ctx context.Context, write, graph *objectgraph.
 	if watch := write.Watch(ogKindEvent); watch != x.watch {
 		x.watch, x.channels = watch, nil
 	}
-	if err := x.refresh(ctx, graph, db); err != nil {
+	if err := x.refreshRows(ctx, graph); err != nil {
 		return nil, err
 	}
 	w := x.channels[channelID]
 	if w == nil {
-		loaded, err := x.load(ctx, graph, db, channelID)
+		loaded, err := x.load(ctx, graph, channelID)
 		if err != nil {
 			return nil, err
 		}
@@ -233,30 +241,27 @@ func (x *eventChannelIndex) list(ctx context.Context, write, graph *objectgraph.
 	return w.oldest(ownerID, limit), nil
 }
 
-// load reads a channel's window with the query the read ran before the index,
-// one row past the window so a full one is known to be truncated.
-func (x *eventChannelIndex) load(ctx context.Context, graph *objectgraph.SQLStore, db *sql.DB, channelID string) (*channelWindow, error) {
+// load reads a channel's window with the explicit recency order (updated_at
+// DESC, obj_id DESC), one row past the window so a full one is known to be
+// truncated. Each row's object, body and row id come from one scoped read.
+func (x *eventChannelIndex) load(ctx context.Context, graph *objectgraph.SQLStore, channelID string) (*channelWindow, error) {
 	window := x.windowSize()
-	objs, err := graph.ListObjectsByMetadata(ctx, string(ogKindEvent), "$.channel_id", channelID, window+1)
+	rows, err := graph.ListObjectsByMetadataNewestWithRowID(ctx, string(ogKindEvent), "$.channel_id", channelID, window+1)
 	if err != nil {
 		return nil, err
 	}
 	w := &channelWindow{}
-	if len(objs) > window {
-		objs, w.truncated = objs[:window], true
+	if len(rows) > window {
+		rows, w.truncated = rows[:window], true
 	}
-	objIDs, err := eventChannelRowIDs(ctx, db, channelID, window)
-	if err != nil {
-		return nil, err
-	}
-	w.events = make([]*channelEvent, 0, len(objs))
-	w.byID = make(map[string]*channelEvent, len(objs))
-	for i := range objs {
-		e, err := newChannelEvent(objs[i], objIDs[objs[i].CanonicalID])
+	w.events = make([]*channelEvent, 0, len(rows))
+	w.byID = make(map[string]*channelEvent, len(rows))
+	for i := range rows {
+		e, err := newChannelEvent(rows[i].Object, rows[i].ObjID)
 		if err != nil {
 			return nil, err
 		}
-		objs[i].Body, objs[i].Metadata = nil, nil // not needed once decoded
+		rows[i].Object.Body, rows[i].Object.Metadata = nil, nil // not needed once decoded
 		w.events = append(w.events, e)
 		w.byID[e.canonicalID] = e
 	}
@@ -266,6 +271,9 @@ func (x *eventChannelIndex) load(ctx context.Context, graph *objectgraph.SQLStor
 }
 
 func newChannelEvent(obj objectgraph.Object, objID int64) (*channelEvent, error) {
+	if objID <= 0 {
+		return nil, fmt.Errorf("channel event %s: invalid row id %d", obj.CanonicalID, objID)
+	}
 	e := &channelEvent{canonicalID: obj.CanonicalID, objID: objID, updatedAt: obj.UpdatedAt.UTC()}
 	if err := ogDecode(obj, &e.rec); err != nil {
 		return nil, err
@@ -273,62 +281,10 @@ func newChannelEvent(obj objectgraph.Object, objID int64) (*channelEvent, error)
 	return e, nil
 }
 
-// eventChannelRowIDs reads the rowids of a channel's window: the tie-break the
-// loaded objects do not carry. A row written since they were listed is noted
-// and read again, so one missing here is corrected by the next read.
-func eventChannelRowIDs(ctx context.Context, db *sql.DB, channelID string, window int) (map[string]int64, error) {
-	rows, err := db.QueryContext(ctx, `SELECT canonical_id, obj_id FROM og_objects WHERE object_kind = ? AND og_meta_channel_id = ? ORDER BY updated_at DESC LIMIT ?`,
-		string(ogKindEvent), channelID, window)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int64{}
-	for rows.Next() {
-		var id string
-		var objID int64
-		if err := rows.Scan(&id, &objID); err != nil {
-			return nil, err
-		}
-		out[id] = objID
-	}
-	return out, rows.Err()
-}
-
-type eventChannelHeader struct {
-	objID int64
-	// channel is the generated column the channel query matches.
-	channel sql.NullString
-}
-
-// eventChannelHeaders reads the rowid and channel of each id that exists, with
-// no body.
-func eventChannelHeaders(ctx context.Context, db *sql.DB, ids []string) (map[string]eventChannelHeader, error) {
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	rows, err := db.QueryContext(ctx, `SELECT canonical_id, obj_id, og_meta_channel_id FROM og_objects WHERE canonical_id IN (`+
-		strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[string]eventChannelHeader, len(ids))
-	for rows.Next() {
-		var id string
-		var head eventChannelHeader
-		if err := rows.Scan(&id, &head.objID, &head.channel); err != nil {
-			return nil, err
-		}
-		out[id] = head
-	}
-	return out, rows.Err()
-}
-
-// refresh reads again every row noted since the last read. A row on a channel
-// not loaded is read by that channel's load.
-func (x *eventChannelIndex) refresh(ctx context.Context, graph *objectgraph.SQLStore, db *sql.DB) error {
+// refreshRows reads again every row noted since the last read. A row on a
+// channel not loaded is read by that channel's load. Each chunk's object, body,
+// row id and channel metadata come from one scoped row read.
+func (x *eventChannelIndex) refreshRows(ctx context.Context, graph *objectgraph.SQLStore) error {
 	ids, all := x.watch.Take()
 	if all {
 		x.channels = nil
@@ -345,34 +301,32 @@ func (x *eventChannelIndex) refresh(ctx context.Context, graph *objectgraph.SQLS
 	}
 	done := 0
 	for chunk := range slices.Chunk(ids, eventChannelHeaderChunk) {
-		heads, err := eventChannelHeaders(ctx, db, chunk)
+		rows, err := graph.GetObjectsByIDsWithMetadataField(ctx, string(ogKindEvent), "$.channel_id", chunk)
 		if err != nil {
 			renote(ids[done:])
 			return err
 		}
+		byID := make(map[string]objectgraph.MetadataFieldRow, len(rows))
+		for _, row := range rows {
+			byID[row.CanonicalID] = row
+		}
 		for _, id := range chunk {
-			head, ok := heads[id]
-			channel := head.channel.String
+			row, ok := byID[id]
+			channel := row.Field
 			var e *channelEvent
-			if ok && head.channel.Valid && x.channels[channel] != nil {
+			if ok && row.HasField && x.channels[channel] != nil {
 				x.rereads.Add(1)
-				obj, err := graph.GetObject(ctx, id)
-				switch {
-				case errors.Is(err, objectgraph.ErrNotFound):
-				case err != nil:
-					renote(ids[done:])
-					return err
-				default:
-					// A body that does not decode drops the channel: its next
-					// load fails as the query did, until the row is mended.
-					if e, err = newChannelEvent(obj, head.objID); err != nil {
-						delete(x.channels, channel)
-					}
+				// A body that does not decode drops the channel: its next
+				// load fails as the query did, until the row is mended.
+				if e, err = newChannelEvent(row.Object, row.ObjID); err != nil {
+					delete(x.channels, channel)
 				}
 			}
 			for name, w := range x.channels {
 				on := e
-				if name != channel {
+				// A row that is missing, has no channel field, or names
+				// another channel is not on this one.
+				if !ok || !row.HasField || name != channel {
 					on = nil
 				}
 				if !w.apply(id, on, x.windowSize()) {

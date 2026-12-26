@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -35,7 +36,10 @@ import (
 //	S8 a head unreadable at snippet time drops the hit instead of leaving the
 //	   snippet empty;
 //	S9 concurrent searches over a shared cache race or disagree;
-//	S10 ranking (scores, order, match source) differs from the map-based BM25.
+//	S10 ranking (scores, order, match source) differs from the map-based BM25;
+//	S11 Reopen onto another database reuses a doc id and revision id with
+//	   different text: cached terms or lede from the old database must not
+//	   rank or label the new database's head while snippets come from it.
 
 // compactCorpusWords is a vocabulary with shared prefixes, plurals, non-ASCII
 // letters and long words.
@@ -384,6 +388,56 @@ func TestSearchDocumentsConcurrentContentHits(t *testing.T) {
 		if o != outs[0] {
 			t.Fatalf("concurrent searches disagree:\n%s\n%s", outs[0], o)
 		}
+	}
+}
+
+// S11: a restore or base install swaps the state file under the Store and can
+// reuse a doc id and revision id with different text.
+func TestSearchIndexResetsOnReopenOntoAnotherFile(t *testing.T) {
+	s := textureTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	searchFixtureDoc(t, s, "owner", "shared", "Same Title", "# Same Title\n\nHarbor lede from the first database.", at)
+	if got, err := s.SearchDocuments(ctx, "harbor", "owner", 5); err != nil || len(got) != 1 || got[0].DocID != "shared" || !strings.Contains(got[0].Snippet, "Harbor") {
+		t.Fatalf("first database search = %+v, %v", got, err)
+	}
+	beforeHead := s.searchIdx.headReads.Load()
+
+	// The adopted database has the same doc id ("shared") and revision id
+	// ("rev-shared-1") with different text.
+	otherPath := filepath.Join(t.TempDir(), "runtime.db")
+	other, err := Open(otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	searchFixtureDoc(t, other, "owner", "shared", "Same Title", "# Same Title\n\nCurfew lede in the adopted database.", at)
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reopen(otherPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := s.SearchDocuments(ctx, "harbor", "owner", 5); err != nil || len(got) != 0 {
+		t.Fatalf("after reopen, stale old-database term matched: %+v, %v", got, err)
+	}
+	got, err := s.SearchDocuments(ctx, "curfew", "owner", 5)
+	if err != nil || len(got) != 1 || got[0].DocID != "shared" || got[0].MatchSource != "content" ||
+		!strings.Contains(got[0].Snippet, "Curfew") || strings.Contains(got[0].Snippet, "Harbor") {
+		t.Fatalf("after reopen, adopted-database search = %+v, %v", got, err)
+	}
+	if reads := s.searchIdx.headReads.Load() - beforeHead; reads == 0 {
+		t.Fatal("the adopted database's head was not read again after Reopen")
+	}
+	docs, err := s.searchableTextureDocuments(ctx, "owner")
+	if err != nil || len(docs) != 1 || docs[0].DocID != "shared" {
+		t.Fatalf("adopted documents = %+v, %v", docs, err)
+	}
+	if sum := s.StorySummariesOf(ctx, docs)[0]; !strings.Contains(sum.Lede, "Curfew") || strings.Contains(sum.Lede, "Harbor") {
+		t.Fatalf("after reopen, story summary lede = %q", sum.Lede)
 	}
 }
 

@@ -18,9 +18,12 @@ import (
 // E1). Each document's head text is tokenized once per head revision and
 // kept here; a search walks the current document list, reads only heads it
 // has not seen, and ranks by BM25 with title terms weighted up. Revision
-// ids name immutable content, so an entry keyed by its revision id is never
-// stale: a new head is a cache miss. The cache is derived, rebuilt from the
-// store after a restart, and holds no authority.
+// ids name immutable content within one store, so a head change is a cache
+// miss. The cache is derived, rebuilt from the store after a restart, and
+// holds no authority; Reopen resets it because an adopted database can reuse a
+// document and revision id with different text, which would otherwise rank and
+// label the new head with the old terms while snippets came from the new
+// database.
 //
 // An entry keeps the head's lede and its term counts, never its text: a
 // search reads a head's text again only for the winning content matches'
@@ -140,6 +143,14 @@ func newSearchEntry(revisionID string, version int, content string) *searchEntry
 	// StoryLede can return a substring of content, which would keep all of
 	// it alive.
 	return &searchEntry{revisionID: revisionID, version: version, terms: terms, length: length, lede: strings.Clone(StoryLede(content))}
+}
+
+// reset drops every entry (Reopen adopts another database). Entries are read
+// and written under mu, so the map is cleared under it too.
+func (x *searchIndex) reset() {
+	x.mu.Lock()
+	x.entries = nil
+	x.mu.Unlock()
 }
 
 func (x *searchIndex) get(docID string) *searchEntry {
