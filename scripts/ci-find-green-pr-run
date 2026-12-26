@@ -17,10 +17,10 @@ nothing is provable) and a `reuse_note=...` line, appended to the file named by
 argv[1] when given, otherwise to stdout. Every failure, ambiguity or doubt
 prints an empty id: the caller then runs the tests.
 
-Two jobs a reusable run does not always run get a line of their own,
-`reuse_mobile` and `reuse_sbom`: true only when the named run ran that job and
-it succeeded, and the change from the tested commit to the pushed one selects
-nothing for it. Anything else is false and the job runs on main. Exits non-zero only on a
+Three jobs a reusable run does not always run get a line of their own,
+`reuse_mobile`, `reuse_sbom` and `reuse_guest_unit`: true only when the named
+run ran that job and it succeeded, and the change from the tested commit to the
+pushed one selects nothing for it. Anything else is false and the job runs on main. Exits non-zero only on a
 usage error.
 
 Env: GH_REPO (owner/name), AFTER (the pushed commit), GH_BIN (default gh; a
@@ -40,6 +40,7 @@ REUSE_LANES = {"always", "go"}
 OPTIONAL_JOBS = {
     "reuse_mobile": ("mobile", "Autoradio Shared-Code Tests"),
     "reuse_sbom": ("sbom", "Guest Floor Digest Is Commit-Free"),
+    "reuse_guest_unit": ("guest_unit", "Boot Prune Unit Ordering"),
 }
 
 

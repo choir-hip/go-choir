@@ -116,8 +116,28 @@ if ! grep -qxF "    if: needs.plan.outputs.go == 'true'" <<<"$desk_segment"; the
   echo "desk-protocol must run whenever the Go lane is selected, with no other condition" >&2
   exit 1
 fi
-if grep -v '^ *#' <<<"$desk_segment" | grep -Fq 'needs.plan.outputs.reuse'; then
-  echo "desk-protocol must not read plan's reuse outputs" >&2
+# Exactly two steps may skip on a reuse, both pure functions of HEAD: the contract
+# tests and the fuzz. They skip on the very condition that skips the five Go jobs, so
+# a run that skipped them lacks those jobs and can never itself prove a reuse. Every
+# other step (the lock-history base, the base's checker, the head's checker) judges
+# S..HEAD against live staging and carries no condition at all.
+pure_head_if="        if: needs.plan.outputs.reuse_pr_run == ''"
+for step in 'Contract tests, golden corpus and extractor' 'Broker protocol fuzz (fixed time)'; do
+  if [[ "$(grep -A1 -xF "      - name: $step" <<<"$desk_segment" | sed -n '2p')" != "$pure_head_if" ]]; then
+    echo "desk-protocol step '$step' must skip exactly on a reused run" >&2
+    exit 1
+  fi
+done
+if [[ "$(grep -Ec '^ +(- )?if:' <<<"$desk_segment")" != 3 ]]; then
+  echo "desk-protocol may carry only the job condition and the two pure-HEAD step conditions" >&2
+  exit 1
+fi
+if [[ "$(grep -v '^ *#' <<<"$desk_segment" | grep -Fc 'needs.plan.outputs.reuse')" != 2 ]]; then
+  echo "only the two pure-HEAD steps of desk-protocol may read plan's reuse outputs" >&2
+  exit 1
+fi
+if ! grep -qxF '        run: scripts/fuzz-broker-protocol.sh 15s' <<<"$desk_segment"; then
+  echo "desk-protocol must fuzz the broker protocol" >&2
   exit 1
 fi
 if grep -Eq '(require_go_lane|require_reusable_lane .*) desk-protocol ' <<<"$desk_check_segment"; then
@@ -187,9 +207,10 @@ require "$ci" 'sbom-semantic-fingerprint-test'
 
 # Prove once (docs/design/ci-prove-once-2026-10-24.md, red): no switch (the
 # CI_REUSE_GREEN_PR_RUN env was retired 2026-11-05), the Go lanes and the
-# Linux root proofs honor a reuse, the phone tests and the guest floor job only
-# when the reused run ran them, the desk lock never does, and check lets a job be
-# skipped only with plan's reuse outputs.
+# Linux root proofs honor a reuse, the phone tests, the guest floor job and the boot
+# prune test only when the reused run ran them, the desk lock checks never do (only
+# that job's pure-HEAD tests and fuzz), and check lets a job be skipped only with
+# plan's reuse outputs.
 reject "$ci" "CI_REUSE_GREEN_PR_RUN"
 require "$ci" "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.classify.outputs.go == 'true'"
 require "$ci" 'reuse_pr_run: ${{ steps.reuse.outputs.reuse_pr_run }}'
@@ -206,9 +227,14 @@ if [[ "$reuse_ifs" != 5 ]]; then
 fi
 require "$ci" 'REUSE_PR_RUN: ${{ needs.plan.outputs.reuse_pr_run }}'
 require "$ci" 'require_go_lane linux-root-proofs "'
-# the two jobs a reused run may not have run skip only on that run's own proof
+# the three jobs a reused run may not have run skip only on that run's own proof
 require "$ci" "if: needs.plan.outputs.mobile == 'true' && needs.plan.outputs.reuse_mobile != 'true'"
 require "$ci" "if: needs.plan.outputs.sbom == 'true' && needs.plan.outputs.reuse_sbom != 'true'"
+require "$ci" "if: needs.plan.outputs.guest_unit == 'true' && needs.plan.outputs.reuse_guest_unit != 'true'"
+require "$ci" 'reuse_guest_unit: ${{ steps.reuse.outputs.reuse_guest_unit }}'
+require "$ci" 'REUSE_GUEST_UNIT: ${{ needs.plan.outputs.reuse_guest_unit }}'
+require "$ci" 'require_reusable_lane "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit "${{ needs.boot-prune-unit.result }}" "$REUSE_GUEST_UNIT"'
+reject "$ci" 'require_success "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit'
 require "$ci" 'reuse_mobile: ${{ steps.reuse.outputs.reuse_mobile }}'
 require "$ci" 'reuse_sbom: ${{ steps.reuse.outputs.reuse_sbom }}'
 require "$ci" 'REUSE_MOBILE: ${{ needs.plan.outputs.reuse_mobile }}'
@@ -216,8 +242,8 @@ require "$ci" 'REUSE_SBOM: ${{ needs.plan.outputs.reuse_sbom }}'
 require "$ci" 'require_reusable_lane "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}" "$REUSE_MOBILE"'
 require "$ci" 'require_reusable_lane "${{ needs.plan.outputs.sbom }}" guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}" "$REUSE_SBOM"'
 require "$ci" 'if [[ "$result" == "skipped" && "$proved" == "true" && -n "$REUSE_PR_RUN" && "$REUSE_PR_RUN" =~ ^[0-9]+$ ]]; then'
-if [[ "$(grep -c 'require_reusable_lane "' "$ci")" != 2 ]]; then
-  echo "exactly two jobs may be judged by require_reusable_lane" >&2
+if [[ "$(grep -c 'require_reusable_lane "' "$ci")" != 3 ]]; then
+  echo "exactly three jobs may be judged by require_reusable_lane" >&2
   exit 1
 fi
 # Node A follows in its own job, after a deploy that happened; the home deploy job holds none of its secrets

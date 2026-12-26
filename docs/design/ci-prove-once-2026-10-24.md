@@ -59,6 +59,13 @@ lanes on main because the classifier says no Go-relevant path changed. Reuse
 extends that to "the Go-relevant tree is the one a green run tested", with the
 run named and checkable.
 
+**Update 2026-12-26.** Since then `linux-root-proofs` also skips on a reuse, and
+`autoradio-shared-tests`, `guest-floor-commit-free` and `boot-prune-unit` skip
+when the named run ran them, they succeeded and nothing changed since selects
+them. `desk-protocol` still runs, with its lock checks against live staging; only
+its contract-test and fuzz steps skip, on the condition that skips the Go jobs
+(see [the change entry](../changes/2026-12-26-ci-desk-protocol-pure-head-reuse.md)).
+
 ## How it fails closed
 
 The new step lives in `plan` (after classify) and runs only when the switch is

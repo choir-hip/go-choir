@@ -95,7 +95,7 @@ print(json.dumps(out))
         lines = dict(l.split("=", 1) for l in out.read_text().splitlines())
         assert r.stdout == out.read_text(), "stdout and the output file differ"
         optional.clear()
-        optional.update((k, lines[k]) for k in ("reuse_mobile", "reuse_sbom"))
+        optional.update((k, lines[k]) for k in ("reuse_mobile", "reuse_sbom", "reuse_guest_unit"))
         if lines["reuse_pr_run"] == "":
             assert set(optional.values()) == {"false"}, ("nothing reused, yet an optional job is skipped", optional)
         return lines["reuse_pr_run"], lines["reuse_note"]
@@ -409,52 +409,66 @@ print(json.dumps(out))
             rid, note = run(proven([lane_a3]), script=copy + "/scripts/ci-find-green-pr-run")
             assert rid == "", (key, value, rid, note)
 
-    # The two jobs a reusable run does not always run are skipped on main only when the named run ran them and they
+    # The three jobs a reusable run does not always run are skipped on main only when the named run ran them and they
     # succeeded, and the change since the tested commit selects nothing for them.
     MOBILE, FLOOR = "Autoradio Shared-Code Tests", "Guest Floor Digest Is Commit-Free"
+    PRUNE = "Boot Prune Unit Ordering"
     def both(*extra):
         j = jobs() + [{"name": n, "conclusion": c} for n, c in extra]
         return {"total_count": len(j), "jobs": j}
     def flags(s, **kw):
         rid, note = run(s, **kw)
         assert rid != "", note
-        return optional["reuse_mobile"], optional["reuse_sbom"]
-    assert flags(scenario()) == ("false", "false"), "a run without the jobs proves neither"
-    assert flags(scenario(jobs=both((MOBILE, "success"), (FLOOR, "success")))) == ("true", "true")
-    assert flags(scenario(jobs=both((MOBILE, "success")))) == ("true", "false")
-    assert flags(scenario(jobs=both((FLOOR, "success")))) == ("false", "true")
+        return optional["reuse_mobile"], optional["reuse_sbom"], optional["reuse_guest_unit"]
+    T, F = "true", "false"
+    ran = ((MOBILE, "success"), (FLOOR, "success"), (PRUNE, "success"))
+    assert flags(scenario()) == (F, F, F), "a run without the jobs proves none"
+    assert flags(scenario(jobs=both(*ran))) == (T, T, T)
+    assert flags(scenario(jobs=both((MOBILE, "success")))) == (T, F, F)
+    assert flags(scenario(jobs=both((FLOOR, "success")))) == (F, T, F)
+    assert flags(scenario(jobs=both((PRUNE, "success")))) == (F, F, T)
     for bad_conclusion in ("skipped", "cancelled", "neutral", None):
-        assert flags(scenario(jobs=both((MOBILE, bad_conclusion), (FLOOR, bad_conclusion)))) == ("false", "false"), bad_conclusion
-    assert flags(scenario(jobs=both((MOBILE, "success"), (MOBILE, "skipped")))) == ("false", "false"), "two jobs of one name"
-    ran_both = both((MOBILE, "success"), (FLOOR, "success"))
-    assert flags(from_ancestor(docs, jobs=ran_both)) == ("true", "true")
-    # a change since the tested commit that selects the job voids its proof, and not the other's
-    for changed, want in (("frontend/src/a.js", ("true", "false")), ("mobile/AutoradioLab/x.ts", ("false", "true"))):
+        assert flags(scenario(jobs=both(*[(n, bad_conclusion) for n, _ in ran]))) == (F, F, F), bad_conclusion
+    assert flags(scenario(jobs=both((MOBILE, "success"), (MOBILE, "skipped")))) == (F, F, F), "two jobs of one name"
+    assert flags(scenario(jobs=both((PRUNE, "success"), (PRUNE, "skipped")))) == (F, F, F), "two jobs of one name"
+    ran_all = both(*ran)
+    assert flags(from_ancestor(docs, jobs=ran_all)) == (T, T, T)
+    # a change since the tested commit that selects a job voids its proof, and not the others'
+    for changed, want in (("frontend/src/a.js", (T, F, T)), ("mobile/AutoradioLab/x.ts", (F, T, T)),
+                          ("nix/autoputer-vm.nix", (T, T, F)), ("flake.lock", (T, F, F)),
+                          ("scripts/updater-prune-unit-nix-test.sh", (T, T, F))):
         since = dict(docs, files=[{"filename": changed}])
-        assert flags(from_ancestor(since, jobs=ran_both)) == want, changed
+        assert flags(from_ancestor(since, jobs=ran_all)) == want, changed
+        renamed = dict(docs, files=[{"filename": "docs/x.md", "previous_filename": changed}])
+        assert flags(from_ancestor(renamed, jobs=ran_all)) == want, ("renamed away", changed)
 
     # A job of another commit proves nothing for the optional jobs.
     def shad(sha, *extra):
         out = both(*extra)
-        out["jobs"] = [dict(j, head_sha=sha) if j["name"] in (MOBILE, FLOOR) else j for j in out["jobs"]]
+        out["jobs"] = [dict(j, head_sha=sha) if j["name"] in (MOBILE, FLOOR, PRUNE) else j for j in out["jobs"]]
         return out
-    ran = ((MOBILE, "success"), (FLOOR, "success"))
-    assert flags(scenario(jobs=shad(AFTER, *ran))) == ("true", "true")
-    assert flags(scenario(jobs=shad("c" * 40, *ran))) == ("false", "false"), "a job of another sha"
-    assert flags(from_ancestor(docs, jobs=shad(ANC, *ran))) == ("true", "true")
-    assert flags(from_ancestor(docs, jobs=shad(AFTER, *ran))) == ("false", "false"), "a job of a sha the run did not test"
+    assert flags(scenario(jobs=shad(AFTER, *ran))) == (T, T, T)
+    assert flags(scenario(jobs=shad("c" * 40, *ran))) == (F, F, F), "a job of another sha"
+    assert flags(from_ancestor(docs, jobs=shad(ANC, *ran))) == (T, T, T)
+    assert flags(from_ancestor(docs, jobs=shad(AFTER, *ran))) == (F, F, F), "a job of a sha the run did not test"
     other = both(*ran)
     other["jobs"][0] = dict(other["jobs"][0], head_sha="c" * 40)
-    assert flags(scenario(jobs=other)) == ("false", "false"), "any job of another sha"
+    assert flags(scenario(jobs=other)) == (F, F, F), "any job of another sha"
+
+    # A main run that itself reused one skipped the five Go jobs (and with them the desk job's contract tests and fuzz,
+    # though that job reports success), so it never proves the next reuse.
+    GO_JOBS = ("Go Vet + Build", "Go Test", "Linux Root Proofs")
+    reused_main = [dict(j, conclusion="skipped") if j["name"].startswith(GO_JOBS) else j for j in jobs()]
+    none("a run that itself reused", scenario(jobs={"total_count": len(reused_main), "jobs": reused_main}))
 
     # The run's job list and each compare are read once: a second read could answer differently.
     def asked_twice():
         seen = [l for l in (d / "s.json.log").read_text().splitlines() if "/jobs" in l or "/compare/" in l]
         assert any("/jobs" in l for l in seen), seen
         return sorted({l for l in seen if seen.count(l) > 1})
-    for label, s in (("same commit", scenario(jobs=ran_both)), ("ancestor", from_ancestor(docs, jobs=ran_both)),
-                     ("docs-like", proven([lane_a3], jobs=ran_both))):
-        assert flags(s) == ("true", "true"), label
+    for label, s in (("same commit", scenario(jobs=ran_all)), ("ancestor", from_ancestor(docs, jobs=ran_all)),
+                     ("docs-like", proven([lane_a3], jobs=ran_all))):
+        assert flags(s) == ("true", "true", "true"), label
         assert not asked_twice(), (label, asked_twice())
 
     # API failures at each call, garbage, a bad sha and a bad repo.

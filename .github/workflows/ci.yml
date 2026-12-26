@@ -74,6 +74,7 @@ jobs:
       reuse_pr_run: ${{ steps.reuse.outputs.reuse_pr_run }}
       reuse_mobile: ${{ steps.reuse.outputs.reuse_mobile }}
       reuse_sbom: ${{ steps.reuse.outputs.reuse_sbom }}
+      reuse_guest_unit: ${{ steps.reuse.outputs.reuse_guest_unit }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
       non_docs: ${{ steps.classify.outputs.non_docs }}
       go: ${{ steps.classify.outputs.go }}
@@ -930,11 +931,13 @@ jobs:
   # rounds-structural-assessment-2026-11-14.md). Selected whenever a nix module,
   # the test or this workflow changes, or the home relay's source or the Go module
   # files do (ci-impact-classify guest_unit); it also builds the home relay package.
+  # Skipped on main only when the reused run ran it, it succeeded, and nothing
+  # changed since selects it (reuse_guest_unit).
   boot-prune-unit:
     name: Boot Prune Unit Ordering
     runs-on: ubuntu-latest
     needs: plan
-    if: needs.plan.outputs.guest_unit == 'true'
+    if: needs.plan.outputs.guest_unit == 'true' && needs.plan.outputs.reuse_guest_unit != 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -1042,6 +1045,7 @@ jobs:
           REUSE_PR_RUN: ${{ needs.plan.outputs.reuse_pr_run }}
           REUSE_MOBILE: ${{ needs.plan.outputs.reuse_mobile }}
           REUSE_SBOM: ${{ needs.plan.outputs.reuse_sbom }}
+          REUSE_GUEST_UNIT: ${{ needs.plan.outputs.reuse_guest_unit }}
         run: |
           set -euo pipefail
           require_success() {
@@ -1114,7 +1118,7 @@ jobs:
           require_success "${{ needs.plan.outputs.non_docs }}" v1-inventory "${{ needs.v1-inventory.result }}"
           require_reusable_lane "${{ needs.plan.outputs.sbom }}" guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}" "$REUSE_SBOM"
           require_success "${{ needs.plan.outputs.receipts_swap }}" receipts-index-swap "${{ needs.receipts-index-swap.result }}"
-          require_success "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit "${{ needs.boot-prune-unit.result }}"
+          require_reusable_lane "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit "${{ needs.boot-prune-unit.result }}" "$REUSE_GUEST_UNIT"
           require_reusable_lane "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}" "$REUSE_MOBILE"
           require_if_run build-frontend "${{ needs.build-frontend.result }}"
           require_if_run base-packages-listed "${{ needs.base-packages-listed.result }}"
@@ -1455,8 +1459,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: plan
-    # Never skipped for a reused run: the lock history is judged against live
-    # staging (plan's base), which the reused run did not read.
+    # The job is never skipped for a reused run: the lock history is judged against
+    # live staging (plan's base), which the reused run did not read. Only its last
+    # two steps skip then: they read nothing but HEAD's Go sources, locks and
+    # corpus, which the reused run tested (any change to those is a go change,
+    # which forbids the reuse).
     if: needs.plan.outputs.go == 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1550,11 +1557,13 @@ jobs:
         run: go run ./cmd/deskprotocol-lock --base "$LOCK_BASE"
 
       - name: Contract tests, golden corpus and extractor
+        if: needs.plan.outputs.reuse_pr_run == ''
         run: go test ./internal/deskprotocol/... ./cmd/deskprotocol-lock/...
 
       # MA6.3: the broker protocol as hostile input, fuzzed for a fixed time
       # per target (the checked-in seeds also run in the Go test shards).
       - name: Broker protocol fuzz (fixed time)
+        if: needs.plan.outputs.reuse_pr_run == ''
         run: scripts/fuzz-broker-protocol.sh 15s
 
   # Report-only (docs/archive/reports/patch-lanes-plan-2026-10-15.md, slice 4):
