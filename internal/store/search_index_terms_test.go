@@ -1,7 +1,6 @@
 package store
 
 import (
-	"reflect"
 	"testing"
 )
 
@@ -15,7 +14,7 @@ func TestSearchTermIndexMatchesTermCounts(t *testing.T) {
 	for _, tok := range searchTokens(text) {
 		want[tok]++
 	}
-	if got := len(tokens.terms); got != len(want) {
+	if got := tokens.distinct(); got != len(want) {
 		t.Fatalf("distinct terms = %d, want %d", got, len(want))
 	}
 	for term, count := range want {
@@ -39,12 +38,12 @@ func TestSearchTermIndexMatchesTermCounts(t *testing.T) {
 		t.Errorf("weightedLength(3) = %d, want %d", got, sum*3)
 	}
 	empty, length := searchTermCounts("")
-	if length != 0 || len(empty.terms) != 0 || empty.count("anything") != 0 {
+	if length != 0 || empty.distinct() != 0 || empty.count("anything") != 0 {
 		t.Fatalf("empty text index = %+v, length %d", empty, length)
 	}
 	// A term repeated with different case folds into one entry.
 	one, _ := searchTermCounts("Harbor harbor HARBOR")
-	if !reflect.DeepEqual([]searchTerm{{end: uint32(len("harbor")), count: 3}}, one.terms) {
-		t.Fatalf("folded terms = %+v", one.terms)
+	if one.distinct() != 1 || one.count("harbor") != 3 {
+		t.Fatalf("folded terms: %d distinct, harbor=%d", one.distinct(), one.count("harbor"))
 	}
 }

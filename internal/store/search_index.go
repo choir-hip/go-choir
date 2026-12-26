@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/binary"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"math"
 	"sort"
@@ -20,6 +21,10 @@ import (
 // ids name immutable content, so an entry keyed by its revision id is never
 // stale: a new head is a cache miss. The cache is derived, rebuilt from the
 // store after a restart, and holds no authority.
+//
+// An entry keeps the head's lede and its term counts, never its text: a
+// search reads a head's text again only for the winning content matches'
+// snippets (the boot+49m Paper held every story body here, 2026-12-26).
 
 const (
 	searchBM25K1        = 1.2
@@ -34,43 +39,86 @@ type searchIndex struct {
 	entries map[string]*searchEntry // by doc id
 	// headReads counts head revisions read to fill the cache.
 	headReads atomic.Uint64
+	// snippetReads counts head revisions read again for a snippet.
+	snippetReads atomic.Uint64
 }
 
-// searchTerm is one distinct term in a searchTermIndex: the end offset of the
-// term in the packed term string and how often it occurred.
-type searchTerm struct {
-	end   uint32
-	count uint32
-}
+// searchTermBlock is how many terms share one restart offset in a
+// searchTermIndex: a lookup binary-searches the restarts and then reads at
+// most this many terms.
+const searchTermBlock = 16
 
-// searchTermIndex stores a head's distinct terms packed into one string with
-// end offsets and counts, sorted by term for binary-search lookup. It holds no
-// map buckets and keeps no second copy of the lowercased head text alive.
+// searchTermIndex stores a head's distinct terms, sorted, as one byte stream:
+// for each term its length (uvarint), its bytes and its count (uvarint), with
+// the offset of every searchTermBlock'th term kept for binary search. It holds
+// no map buckets, no per-term struct and no part of the head text: about 2.25
+// bytes a term past the term's own bytes (the {end, count} table it replaces
+// took 8).
 type searchTermIndex struct {
-	data  string
-	terms []searchTerm
+	data     string
+	restarts []uint32
 }
 
-func (x searchTermIndex) termAt(i int) string {
-	start := 0
-	if i > 0 {
-		start = int(x.terms[i-1].end)
+// uvarintString decodes the uvarint at s[off:] and returns the offset past it.
+func uvarintString(s string, off int) (uint64, int) {
+	var v uint64
+	for shift := 0; ; shift += 7 {
+		b := s[off]
+		off++
+		if b < 0x80 {
+			return v | uint64(b)<<shift, off
+		}
+		v |= uint64(b&0x7f) << shift
 	}
-	return x.data[start:int(x.terms[i].end)]
+}
+
+// entry decodes the term at byte offset off and returns the next offset.
+func (x searchTermIndex) entry(off int) (term string, count int, next int) {
+	n, off := uvarintString(x.data, off)
+	term = x.data[off : off+int(n)]
+	c, off := uvarintString(x.data, off+int(n))
+	return term, int(c), off
 }
 
 func (x searchTermIndex) count(term string) int {
-	i := sort.Search(len(x.terms), func(i int) bool { return x.termAt(i) >= term })
-	if i < len(x.terms) && x.termAt(i) == term {
-		return int(x.terms[i].count)
+	// The first block whose first term sorts after term; term is in the one
+	// before it, or nowhere.
+	i := sort.Search(len(x.restarts), func(i int) bool {
+		first, _, _ := x.entry(int(x.restarts[i]))
+		return first > term
+	})
+	if i == 0 {
+		return 0
+	}
+	off := int(x.restarts[i-1])
+	for n := 0; n < searchTermBlock && off < len(x.data); n++ {
+		t, c, next := x.entry(off)
+		if t >= term {
+			if t == term {
+				return c
+			}
+			return 0
+		}
+		off = next
 	}
 	return 0
 }
 
+// distinct is the number of distinct terms.
+func (x searchTermIndex) distinct() int {
+	n := 0
+	for off := 0; off < len(x.data); n++ {
+		_, _, off = x.entry(off)
+	}
+	return n
+}
+
 func (x searchTermIndex) weightedLength(weight int) int {
 	n := 0
-	for _, t := range x.terms {
-		n += int(t.count) * weight
+	for off := 0; off < len(x.data); {
+		var c int
+		_, c, off = x.entry(off)
+		n += c * weight
 	}
 	return n
 }
@@ -82,7 +130,16 @@ type searchEntry struct {
 	version int
 	terms   searchTermIndex
 	length  int
-	content string
+	// lede is StoryLede of the head, for the story library's summaries.
+	lede string
+}
+
+// newSearchEntry indexes one head. It keeps no reference to content.
+func newSearchEntry(revisionID string, version int, content string) *searchEntry {
+	terms, length := searchTermCounts(content)
+	// StoryLede can return a substring of content, which would keep all of
+	// it alive.
+	return &searchEntry{revisionID: revisionID, version: version, terms: terms, length: length, lede: strings.Clone(StoryLede(content))}
 }
 
 func (x *searchIndex) get(docID string) *searchEntry {
@@ -130,28 +187,46 @@ func searchTokens(text string) []string {
 func searchTermCounts(text string) (searchTermIndex, int) {
 	tokens := searchTokens(text)
 	sort.Strings(tokens)
-	// Packed sorted terms, not a map: the map's buckets were 230 MB in use on
-	// the live Paper (2026-12-25 heap profile), and only query terms are ever
-	// looked up, by binary search over the packed term string.
-	distinct, dataBytes := 0, 0
-	for i, t := range tokens {
-		if i == 0 || t != tokens[i-1] {
-			distinct++
-			dataBytes += len(t)
+	// A packed stream, not a map: the map's buckets were 230 MB in use on the
+	// live Paper (2026-12-25 heap profile), and only query terms are ever
+	// looked up. A first pass sizes the stream exactly.
+	distinct, size := 0, 0
+	for i := 0; i < len(tokens); {
+		j := i + 1
+		for j < len(tokens) && tokens[j] == tokens[i] {
+			j++
 		}
+		distinct++
+		size += uvarintLen(len(tokens[i])) + len(tokens[i]) + uvarintLen(j-i)
+		i = j
 	}
 	var packed strings.Builder
-	packed.Grow(dataBytes)
-	terms := make([]searchTerm, 0, distinct)
-	for i, t := range tokens {
-		if i > 0 && t == tokens[i-1] {
-			terms[len(terms)-1].count++
-			continue
+	packed.Grow(size)
+	restarts := make([]uint32, 0, (distinct+searchTermBlock-1)/searchTermBlock)
+	var scratch [binary.MaxVarintLen64]byte
+	for i, k := 0, 0; i < len(tokens); k++ {
+		j := i + 1
+		for j < len(tokens) && tokens[j] == tokens[i] {
+			j++
 		}
-		packed.WriteString(t)
-		terms = append(terms, searchTerm{end: uint32(packed.Len()), count: 1})
+		if k%searchTermBlock == 0 {
+			restarts = append(restarts, uint32(packed.Len()))
+		}
+		packed.Write(scratch[:binary.PutUvarint(scratch[:], uint64(len(tokens[i])))])
+		packed.WriteString(tokens[i])
+		packed.Write(scratch[:binary.PutUvarint(scratch[:], uint64(j-i))])
+		i = j
 	}
-	return searchTermIndex{data: packed.String(), terms: terms}, len(tokens)
+	return searchTermIndex{data: packed.String(), restarts: restarts}, len(tokens)
+}
+
+// uvarintLen is the encoded length of v as a uvarint.
+func uvarintLen(v int) int {
+	n := 1
+	for u := uint64(v); u >= 0x80; u >>= 7 {
+		n++
+	}
+	return n
 }
 
 func searchTermCount(terms searchTermIndex, term string) int {
@@ -205,8 +280,7 @@ func (s *Store) headEntries(ctx context.Context, docs []types.Document) []*searc
 					if err != nil {
 						continue
 					}
-					terms, length := searchTermCounts(rev.Content)
-					e := &searchEntry{revisionID: doc.CurrentRevisionID, version: rev.VersionNumber, terms: terms, length: length, content: rev.Content}
+					e := newSearchEntry(doc.CurrentRevisionID, rev.VersionNumber, rev.Content)
 					s.searchIdx.put(doc.DocID, e)
 					entries[i] = e
 				}
@@ -227,7 +301,9 @@ func (s *Store) headEntries(ctx context.Context, docs []types.Document) []*searc
 // rankDocuments scores docs against the query with BM25 over title and head
 // text (title terms count searchTitleWeight times) and returns the best limit,
 // ties newest first. A document sharing no query term is never returned.
-func rankDocuments(query string, docs []types.Document, entries []*searchEntry, limit int) []SearchResult {
+// headContent reads an entry's head text for a snippet; it is called only for
+// the returned content matches.
+func rankDocuments(query string, docs []types.Document, entries []*searchEntry, limit int, headContent func(types.Document) (string, bool)) []SearchResult {
 	seen := map[string]bool{}
 	var terms []string
 	for _, t := range searchTokens(query) {
@@ -310,12 +386,26 @@ func rankDocuments(query string, docs []types.Document, entries []*searchEntry, 
 		r := SearchResult{DocID: doc.DocID, Title: doc.Title, OwnerID: doc.OwnerID, UpdatedAt: doc.UpdatedAt, MatchSource: "content"}
 		if h.inTitle {
 			r.MatchSource = "title"
-		} else if e := entries[h.i]; e != nil {
-			r.Snippet = searchSnippet(e.content, terms)
+		} else if entries[h.i] != nil {
+			if content, ok := headContent(doc); ok {
+				// Cloned so a result does not keep the whole head alive.
+				r.Snippet = strings.Clone(searchSnippet(content, terms))
+			}
 		}
 		results = append(results, r)
 	}
 	return results
+}
+
+// searchSnippetContent reads a document's head text for a snippet, as the
+// index's own fill reads it. An unreadable head gives no snippet.
+func (s *Store) searchSnippetContent(ctx context.Context, doc types.Document) (string, bool) {
+	s.searchIdx.snippetReads.Add(1)
+	rev, err := s.searchHeadRevision(objectgraph.WithReaderIfAbsent(ctx, objectgraph.WriterStore), doc)
+	if err != nil {
+		return "", false
+	}
+	return rev.Content, true
 }
 
 // searchSnippet is about 200 bytes of content around the first query term.

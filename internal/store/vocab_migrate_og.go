@@ -756,8 +756,10 @@ func (s *Store) ogResolveLiveCollision(ctx context.Context, rep *MigrationReport
 // applyOGMigration writes the planned object/edge state in one transaction.
 // The report is already durable at this point (crash-atomicity ordering).
 func (s *Store) applyOGMigration(ctx context.Context, objs []*ogObjectRow, edges []*ogEdgeRow) error {
-	// This writes og_objects with its own SQL (conversation_head_index.go).
+	// This writes og_objects with its own SQL (conversation_head_index.go,
+	// event_channel_index.go).
 	defer s.invalidateConversationHeads()
+	defer s.invalidateEventChannels()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("og migrate tx: %w", err)
@@ -1029,8 +1031,10 @@ func ogSetPath(node any, path, value string) {
 // the recomputed canonical_id must equal OldCanonicalID (the drill asserts
 // byte-identity, so a mismatch fails loudly rather than silently corrupting).
 func (s *Store) revertOGMigration(ctx context.Context, rep *MigrationReport) error {
-	// This writes og_objects with its own SQL (conversation_head_index.go).
+	// This writes og_objects with its own SQL (conversation_head_index.go,
+	// event_channel_index.go).
 	defer s.invalidateConversationHeads()
+	defer s.invalidateEventChannels()
 	if rep == nil {
 		return nil
 	}

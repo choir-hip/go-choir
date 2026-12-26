@@ -69,20 +69,24 @@ func stringLiterals(node ast.Node) []string {
 // union-aware, a writer, or the acknowledged-only channel read. A new reader
 // of ogKindEvent fails here until someone decides which.
 var ogKindEventFunctions = map[string]string{
-	"allocateEventSeqLocked":          "writer; the one allocator of seq and stream_seq: both seeds read both tables",
-	"leaseCrossCheckTimed":            "writer; the lease's staleness check: bounded newest-objects window of og_objects, then choir_events (exactTableStreamSeqMax is its exact table half)",
-	"exactOGStreamSeqMax":             "writer; the exact seed's og half: a keyset scan of the whole event kind, metadata only; the table half is exactTableStreamSeqMax",
-	"AppendEventOG":                   "writer",
-	"buildEventObject":                "writer",
-	"recheckTelemetryOp":              "writer (the sealer's second look)",
-	"ListEventsAfter":                 "union",
-	"ListEventsByOwner":               "union",
-	"ListEventsByOwnerAfter":          "union",
-	"ListEventsByTrajectory":          "union",
-	"ListAcknowledgedEventsByChannel": "og_objects only: acknowledged kinds never leave it (F10)",
-	"ListRunEventsOfKind":             "og_objects only: refuses any kind whose storage is not the object graph",
-	"projectChoirEvent":               "the projector",
-	"decodeChoirEventRow":             "the projector (choir_events and the telemetry partitions)",
+	"allocateEventSeqLocked":  "writer; the one allocator of seq and stream_seq: both seeds read both tables",
+	"leaseCrossCheckTimed":    "writer; the lease's staleness check: bounded newest-objects window of og_objects, then choir_events (exactTableStreamSeqMax is its exact table half)",
+	"exactOGStreamSeqMax":     "writer; the exact seed's og half: a keyset scan of the whole event kind, metadata only; the table half is exactTableStreamSeqMax",
+	"AppendEventOG":           "writer",
+	"buildEventObject":        "writer",
+	"recheckTelemetryOp":      "writer (the sealer's second look)",
+	"ListEventsAfter":         "union",
+	"ListEventsByOwner":       "union",
+	"ListEventsByOwnerAfter":  "union",
+	"ListEventsByTrajectory":  "union",
+	"list":                    "the channel read's index (event_channel_index.go): og_objects only, as the query it caches (F10)",
+	"load":                    "the channel index's load: ListAcknowledgedEventsByChannel's query of og_objects only (F10)",
+	"eventChannelRowIDs":      "the channel index's load: the rowids of the same og_objects window",
+	"noteEventChannelWrites":  "the channel index's note of projected og_objects rows; stamped ops are skipped",
+	"invalidateEventChannels": "the channel index's invalidation after a writer's own SQL",
+	"ListRunEventsOfKind":     "og_objects only: refuses any kind whose storage is not the object graph",
+	"projectChoirEvent":       "the projector",
+	"decodeChoirEventRow":     "the projector (choir_events and the telemetry partitions)",
 }
 
 func TestEventTableReadersAreUnionAware(t *testing.T) {

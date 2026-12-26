@@ -469,6 +469,7 @@ func (s *Store) Reopen(path string) error {
 	s.ogReadStore = live.ogReadStore
 	s.storyIndexCache.reset()
 	s.conversationHeads.reset()
+	s.eventChannels.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.
 	s.partitions = live.partitions
@@ -559,6 +560,7 @@ func (s *Store) Close() error {
 	// After the pools are closed: a read from here on loads nothing and fails,
 	// as a read of a closed store did.
 	s.conversationHeads.reset()
+	s.eventChannels.reset()
 	return err
 }
 

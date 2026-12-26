@@ -182,6 +182,9 @@ type Store struct {
 	// conversationHeads caches the open conversation heads
 	// (conversation_head_index.go).
 	conversationHeads conversationHeadIndex
+	// eventChannels caches each coordination channel's event window
+	// (event_channel_index.go).
+	eventChannels     eventChannelIndex
 	textureMutationMu sync.Mutex
 	channelMsgMu      sync.Mutex
 	eventMu           sync.Mutex
@@ -1707,37 +1710,26 @@ func (s *Store) ListEventsByOwnerAfter(ctx context.Context, ownerID string, afte
 // acknowledged kinds; a caller of a
 // batched kind must add a channel index or a union (pinned by the call-site
 // audit).
+//
+// The answer is the owner's oldest limit events, by timestamp and then
+// StreamSeq, of the channel's newest eventChannelWindow rows by updated_at,
+// served from eventChannelIndex (event_channel_index.go).
 func (s *Store) ListAcknowledgedEventsByChannel(ctx context.Context, ownerID, channelID string, limit int) ([]types.EventRecord, error) {
 	s.beforeEventRead(ctx)
 	if limit <= 0 {
 		limit = 200
 	}
-	// Fetch a large window since ogListByMetadata orders by updated_at DESC.
-	objs, err := s.ogListByMetadata(ctx, ogKindEvent, "channel_id", channelID, 10000)
+	graph := s.ogReader()
+	if graph == nil || s.ogStore == nil {
+		return nil, fmt.Errorf("query events by channel: %w", errors.New("store: object graph not initialized"))
+	}
+	db := s.db
+	if s.readDB != nil {
+		db = s.readDB
+	}
+	events, err := s.eventChannels.list(ctx, s.ogStore, graph, db, ownerID, channelID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query events by channel: %w", err)
-	}
-	var events []types.EventRecord
-	for _, obj := range objs {
-		var rec types.EventRecord
-		if err := ogDecode(obj, &rec); err != nil {
-			return nil, err
-		}
-		if rec.OwnerID != ownerID {
-			continue
-		}
-		events = append(events, rec)
-	}
-	// Equal timestamps read in write order (StreamSeq), so records written in
-	// one instant, such as a replay and the record it follows, never swap.
-	sort.SliceStable(events, func(i, j int) bool {
-		if !events[i].Timestamp.Equal(events[j].Timestamp) {
-			return events[i].Timestamp.Before(events[j].Timestamp)
-		}
-		return events[i].StreamSeq < events[j].StreamSeq
-	})
-	if len(events) > limit {
-		events = events[:limit]
 	}
 	return events, nil
 }
