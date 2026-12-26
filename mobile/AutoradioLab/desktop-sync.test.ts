@@ -32,12 +32,16 @@ import {
 } from './api.ts';
 import * as P from './pages.ts';
 import { DESK_FRAMES_FILE, loadDesktop, saveDeskFrames, saveDesktopCache, validatedFrames, type Viewport, syncFrames } from './desk-layout.ts';
-import { emptyDeskStage, openWindow, moveWindow, resizeWindow, maximizeWindow, minimizeWindow, focusWindow } from './desk-stage.ts';
+import { emptyDeskStage, openWindow, closeWindow, moveWindow, resizeWindow, maximizeWindow, minimizeWindow, focusWindow } from './desk-stage.ts';
 import { desktopSession } from './web-stage.ts';
 import { WIPES, wipedPaths } from './account.ts';
 import { resetWebRoute } from './web-route.ts';
 import {
   DESKTOP_STATE_PATH,
+  DESK_SYNC_RECOVERY_FILE,
+  DESK_SYNC_HELD_FILE,
+  DESKTOP_SYNC_AMBIGUOUS_MESSAGE,
+  DESKTOP_SYNC_AMBIGUOUS_SCOPE,
   PLACEHOLDER_GEOMETRY,
   buildDesktopPayload,
   cachedRemoteDesktop,
@@ -46,6 +50,8 @@ import {
   desktopSyncEpoch,
   desktopSnapshotRevision,
   desktopHasAmbiguousDelta,
+  desktopAmbiguousNotice,
+  desktopSyncRecoveryView,
   discardAmbiguousDesktopDelta,
   reapplyAmbiguousDesktopDelta,
   flushDesktopDeltaWrites,
@@ -156,6 +162,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetWebRoute();
+  resetDesktopSyncForTest();
   globalThis.fetch = origFetch;
 });
 
@@ -916,6 +923,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     const deskTxt = readFileSync(new URL('../exact3-web/desktop.txt', import.meta.url), 'utf8');
     expect(deskTxt).toContain('desktopRemotePush');
     expect(deskTxt).toContain('desktopSyncPush(acs.state)');
+    expect(deskTxt).toContain('match dssReapply { case some(r) => r.message, case none => "" }');
   });
 
   test('B8 pages.ts load() is strictly local-first and never blocks on a hung network GET', async () => {
@@ -3936,9 +3944,11 @@ describe('Round 9: conditional desktop save boundary and durable offline owner e
     expect(cachedRemoteDesktop()?.remote.revision).toBe(T3);
     expect(cachedRemoteDesktop()?.remote.byAddress.has('pub:/pub/texture/external')).toBe(false);
     expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
-    const restored = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    // The retried attempt stages its taken delta in recovery before the fresh GET returns.
+    const restored = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(restored.staged).toBe(true);
     expect(restored.ownerDigest).toBe(sha256('choir_sk_test-r9-1b'));
-    expect(restored.opened.map((p: { address: string }) => p.address)).toEqual(
+    expect(restored.delta.opened.map((p: { address: string }) => p.address)).toEqual(
       expect.arrayContaining(['mailbox:inbox', 'pub:/pub/texture/fresh-local']),
     );
 
@@ -4428,10 +4438,15 @@ describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambi
     expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
     expect(hasPendingDesktopDelta()).toBe(true);
     await flushDesktopDeltaWrites();
-    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
-    expect(delta.ownerDigest).toBe(sha256('choir_sk_test-r9-skew-ack-bounded'));
-    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    // Sent delta is retained in the separate durable recovery file; live delta is empty (no newer edits).
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    const recovery = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(recovery.ownerDigest).toBe(sha256('choir_sk_test-r9-skew-ack-bounded'));
+    expect(recovery.baseRevision).toBe(tok(1));
+    expect(recovery.delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
     expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(desktopAmbiguousNotice().active).toBe(false);
   });
 
   test('ambiguous ACK: A opens W, ACK invalid, B closes W before reconcile GET -> fresh no-W committed, held durable, no replay/resurrection, explicit reapply/discard', async () => {
@@ -4486,12 +4501,14 @@ describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambi
     expect(hasPendingDesktopDelta()).toBe(false);
     expect(desktopHasAmbiguousDelta()).toBe(true);
     await flushDesktopDeltaWrites();
-    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
-    expect(delta.ownerDigest).toBe(owner);
-    expect(delta.held).toBe(true);
-    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.ownerDigest).toBe(owner);
+    expect(held.held).toBe(true);
+    expect(held.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
 
-    // Reload/old-server/fresh pull does not resurrect W; held stays owner-tagged.
+    // Reload/old-server/fresh pull does not resurrect W; held stays owner-tagged and notice is active.
     P.forget();
     resetDesktopSyncForTest();
     await P.syncPagesFromServer(storage);
@@ -4499,6 +4516,9 @@ describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambi
     expect(cachedRemoteDesktop()?.remote.byAddress.has('mailbox:inbox')).toBe(false);
     expect(desktopHasAmbiguousDelta()).toBe(true);
     expect(puts).toBe(1);
+    const notice = await desktopSyncRecoveryView(storage);
+    expect(notice).toEqual({ active: true, message: DESKTOP_SYNC_AMBIGUOUS_MESSAGE, scope: DESKTOP_SYNC_AMBIGUOUS_SCOPE });
+    expect(desktopAmbiguousNotice().active).toBe(true);
 
     // Explicit reapply clears held and conditionally sends W with the current fresh revision.
     const reapplied = await reapplyAmbiguousDesktopDelta(storage);
@@ -4513,6 +4533,8 @@ describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambi
     expect(desktopHasAmbiguousDelta()).toBe(false);
     expect(hasPendingDesktopDelta()).toBe(false);
     expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
   });
 
   test('ambiguous held delta: explicit discard clears held/file without PUT; foreign bytes untouched and wipe removes held', async () => {
@@ -4548,28 +4570,4263 @@ describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambi
     expect(puts).toBe(1);
     expect(desktopHasAmbiguousDelta()).toBe(true);
     await flushDesktopDeltaWrites();
-    const heldBytes = new TextDecoder().decode(files.get(DELTA_FILE)!);
+    expect(files.has(DELTA_FILE)).toBe(false);
+    const heldBytes = new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!);
     expect(JSON.parse(heldBytes).held).toBe(true);
 
     const discarded = await discardAmbiguousDesktopDelta(storage);
     expect(discarded).toBe(true);
     expect(desktopHasAmbiguousDelta()).toBe(false);
     expect(puts).toBe(1);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
     expect(files.has(DELTA_FILE)).toBe(false);
     await flushDesktopDeltaWrites();
 
-    // Foreign delta bytes are never touched by discard on another owner.
+    // Foreign held/recovery bytes are never touched by discard on another owner.
     const foreign = new TextEncoder().encode(JSON.stringify({
       ownerDigest: 'web-cookie:foreign-owner',
       opened: [{ address: 'pub:/pub/texture/foreign', kind: 'reader', title: 'Foreign', opener: 'radio:', pinned: false }],
       closed: [], pinned: [], focused: 'pub:/pub/texture/foreign', frameOps: [], stageFocus: null, seq: 3, held: true,
     }));
-    files.set(DELTA_FILE, foreign);
+    files.set(DESK_SYNC_HELD_FILE, foreign);
+    files.set(DESK_SYNC_RECOVERY_FILE, foreign);
     files.delete(P.PAGES_FILE);
     files.delete(DESK_FRAMES_FILE);
     expect(await discardAmbiguousDesktopDelta(storage)).toBe(false);
-    expect(new TextDecoder().decode(files.get(DELTA_FILE)!)).toBe(new TextDecoder().decode(foreign));
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!)).toBe(new TextDecoder().decode(foreign));
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!)).toBe(new TextDecoder().decode(foreign));
     await wipeDesktopSync(storage);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+  });
+});
+
+describe('Shared Exact desktop sync: separate inflight recovery, held slot, and live pending', () => {
+  const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+  const tok = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+  const desktop = (extra: Record<string, unknown> = {}) => ({
+    owner_id: 'u-sep',
+    desktop_id: 'primary',
+    active_window_id: 'radio:',
+    windows: [
+      exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+      exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+    ],
+    ...extra,
+  });
+
+  test('uncertain PUT failures retain durable inflight; edit X during PUT stays live pending and both push after reconciliation', async () => {
+    const modes = ['network', 'abort', '503', 'non-json'] as const;
+    for (let i = 0; i < modes.length; i += 1) {
+      const mode = modes[i];
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-sep-uncertain-${mode}`;
+      bindSignedIn(key, `comp-sep-uncertain-${mode}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-sep-${i}` });
+      let puts = 0;
+      let failFirstPut = true;
+      let releasePut!: () => void;
+      let putStarted!: () => void;
+      const putGate = new Promise<void>((r) => { releasePut = r; });
+      const started = new Promise<void>((r) => { putStarted = r; });
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          puts += 1;
+          const body = JSON.parse(String(init.body));
+          if (failFirstPut) {
+            failFirstPut = false;
+            putStarted();
+            await putGate;
+            if (mode === 'network') throw new Error('network: down');
+            if (mode === 'abort') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+            if (mode === '503') return new Response('{"error":"down"}', { status: 503 });
+            return new Response('not json', { status: 200 });
+          }
+          expect(body.expected_revision).toBe(serverRevision);
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+
+      await P.syncPagesFromServer(storage);
+      await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+      const epochBefore = desktopSyncEpoch();
+      const snapBefore = desktopSnapshotRevision();
+      const cacheBefore = new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!);
+      const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+      await started;
+      // Newer edit X arrives while W's PUT is in flight.
+      await P.pagesOpen(storage, 'pub:/pub/texture/x-during-put', 'X');
+      await flushDesktopDeltaWrites();
+      releasePut();
+      const out = await pushP;
+      expect(out.ok).toBe(false);
+      expect(puts).toBe(1);
+      expect(desktopSyncEpoch()).toBe(epochBefore);
+      expect(desktopSnapshotRevision()).toBe(snapBefore);
+      expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
+      expect(hasPendingDesktopDelta()).toBe(true);
+      expect(desktopHasAmbiguousDelta()).toBe(false);
+      await flushDesktopDeltaWrites();
+      const recovery = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+      expect(recovery.ownerDigest).toBe(sha256(key));
+      expect(recovery.baseRevision).toBe(tok(1));
+      expect(recovery.delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+      expect(recovery.delta.opened.map((p: { address: string }) => p.address)).not.toContain('pub:/pub/texture/x-during-put');
+      const live = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+      expect(live.ownerDigest).toBe(sha256(key));
+      expect(live.opened.map((p: { address: string }) => p.address)).toContain('pub:/pub/texture/x-during-put');
+      expect(live.opened.map((p: { address: string }) => p.address)).not.toContain('mailbox:inbox');
+
+      // Next push reconciles unchanged base: W retries alone with a conditional PUT, X stays live pending and pushes after.
+      const retry = await P.syncPagesToServer(storage, { allowWebProbe: false });
+      expect(retry.ok).toBe(true);
+      expect(puts).toBe(3);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-during-put')).toBe(true);
+      await flushDesktopDeltaWrites();
+      expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+      expect(files.has(DELTA_FILE)).toBe(false);
+      expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(false);
+    }
+  });
+
+  test('reload after uncertain PUT with failed GET retains inflight; later absorbed GET clears it with no replay PUT', async () => {
+    const key = 'choir_sk_test-sep-reload-get-fail';
+    bindSignedIn(key, 'comp-sep-reload-get-fail');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sep-reload' });
+    let puts = 0;
+    let getFails = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        // The ACK is invalid and the immediate reconcile GET fails too.
+        getFails = true;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (getFails) return new Response('{"error":"down"}', { status: 503 });
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+
+    // Reload; GET fails before reconciliation.
+    P.forget();
+    resetDesktopSyncForTest();
+    getFails = true;
+    const failed = await P.syncPagesFromServer(storage);
+    expect(failed.ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(puts).toBe(1);
+
+    // GET recovers: server already has W (absorbed) -> clear inflight, commit fresh remote, no replay PUT.
+    getFails = false;
+    const recovered = await P.syncPagesFromServer(storage);
+    expect(recovered.ok).toBe(true);
+    expect(puts).toBe(1);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(2));
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
     expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('old-server/missing revision after uncertain inflight quarantines sent as held, commits read authority without delta, sends no PUT', async () => {
+    const key = 'choir_sk_test-sep-old-server-inflight';
+    bindSignedIn(key, 'comp-sep-old-server-inflight');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sep-old' });
+    let puts = 0;
+    let oldServer = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        // Uncertain network failure: inflight record must be retained durably.
+        throw new Error('network: down');
+      }
+      if (oldServer) {
+        // Old binary: no revision field, and W is absent.
+        return new Response(JSON.stringify({ ...serverDesktop }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+
+    // Next push sees old server/missing revision: sent becomes held, fresh remote committed without delta, no PUT.
+    oldServer = true;
+    const next = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(next.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(cachedRemoteDesktop()?.remote.revision).toBe('');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.ownerDigest).toBe(sha256(key));
+    expect(held.held).toBe(true);
+    expect(held.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+  });
+
+  test('absorption checks sent operations only: unrelated B focus/move does not false-quarantine', async () => {
+    const key = 'choir_sk_test-sep-absorbed-unrelated';
+    bindSignedIn(key, 'comp-sep-absorbed-unrelated');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sep-absorbed' });
+    let puts = 0;
+    let bChanged = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (!bChanged && puts === 1) {
+        bChanged = true;
+        // B moves paper:front and focuses it, while A's opened W remains present.
+        serverDesktop = {
+          ...serverDesktop,
+          active_window_id: 'paper:front',
+          windows: (serverDesktop.windows as any[]).map((w) => w.window_id === 'paper:front'
+            ? { ...w, geometry: { ...w.geometry, x: 333, y: 222 } }
+            : w),
+        };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(true);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('mailbox:inbox')).toBe(true);
+    expect(cachedRemoteDesktop()?.remote.byAddress.get('paper:front')?.geometry).toEqual({ x: 333, y: 222, width: 600, height: 460 });
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+
+  test('newer X during ambiguous W PUT stays live pending and pushes conditionally; discard clears only held W', async () => {
+    const key = 'choir_sk_test-sep-ambiguous-x';
+    bindSignedIn(key, 'comp-sep-ambiguous-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sep-ambiguous-x' });
+    let puts = 0;
+    let releasePut!: () => void;
+    let putStarted!: () => void;
+    const putGate = new Promise<void>((r) => { releasePut = r; });
+    const started = new Promise<void>((r) => { putStarted = r; });
+    let bClosed = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          putStarted();
+          await putGate;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(tok(3));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: tok(4) }), { status: 200 });
+      }
+      if (!bClosed && puts === 1) {
+        bClosed = true;
+        // B closes W before reconciliation GET.
+        serverDesktop = {
+          ...serverDesktop,
+          windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox'),
+        };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    // Newer X opened while W's PUT is in flight.
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-newer', 'X Newer');
+    await flushDesktopDeltaWrites();
+    releasePut();
+    const out = await pushP;
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(2); // W PUT, then X conditional PUT; no W replay
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-newer')).toBe(true);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(4));
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/x-newer');
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.held).toBe(true);
+    expect(held.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(held.opened.map((p: { address: string }) => p.address)).not.toContain('pub:/pub/texture/x-newer');
+
+    // Discard clears only held W; newer X remains on server and pages.
+    expect(await discardAmbiguousDesktopDelta(storage)).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-newer')).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/x-newer');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('reapply merges held W into live newer X and pushes both conditionally; newer edits never lost', async () => {
+    const key = 'choir_sk_test-sep-reapply-x';
+    bindSignedIn(key, 'comp-sep-reapply-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sep-reapply-x' });
+    let puts = 0;
+    let closeW = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(tok(3));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: tok(4) }), { status: 200 });
+      }
+      if (closeW && puts === 1) {
+        closeW = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    closeW = true;
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    // Newer X opened after held W; do not push it yet, reapply explicitly merges W (older) + X (newer).
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-after-held', 'X After Held');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DELTA_FILE)).toBe(true);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    const reapplied = await reapplyAmbiguousDesktopDelta(storage);
+    expect(reapplied).toBe(true);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-after-held')).toBe(true);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(4));
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+  });
+
+  test('foreign recovery/held bytes are never exposed: non-strict view/actions leave them untouched, verified sync clears mismatch, wipe removes all', async () => {
+    const key = 'choir_sk_test-sep-foreign';
+    bindSignedIn(key, 'comp-sep-foreign');
+    const { storage, files } = memStorage();
+    const foreign = new TextEncoder().encode(JSON.stringify({
+      ownerDigest: 'web-cookie:foreign-owner',
+      baseRevision: tok(9),
+      delta: {
+        ownerDigest: 'web-cookie:foreign-owner', opened: [], closed: ['pub:/pub/texture/foreign'],
+        pinned: [], focused: '', frameOps: [], stageFocus: null, seq: 2, held: false,
+      },
+      opened: [{ address: 'pub:/pub/texture/foreign', kind: 'reader', title: 'Foreign', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'pub:/pub/texture/foreign', frameOps: [], stageFocus: null, seq: 2, held: true,
+    }));
+    files.set(DESK_SYNC_RECOVERY_FILE, foreign);
+    files.set(DESK_SYNC_HELD_FILE, foreign);
+    // Non-strict view/actions do not expose or delete another owner's bytes, and do not latch hydration.
+    expect(await desktopSyncRecoveryView(storage)).toEqual({ active: false, message: '', scope: '' });
+    expect(desktopAmbiguousNotice().active).toBe(false);
+    expect(await discardAmbiguousDesktopDelta(storage)).toBe(false);
+    expect(await reapplyAmbiguousDesktopDelta(storage)).toBe(false);
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!)).toBe(new TextDecoder().decode(foreign));
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!)).toBe(new TextDecoder().decode(foreign));
+    // Verified pull applies the normal owner rule: mismatched recovery/held are removed, never loaded or shown.
+    await P.syncPagesFromServer(storage);
+    expect(await desktopSyncRecoveryView(storage)).toEqual({ active: false, message: '', scope: '' });
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('pub:/pub/texture/foreign');
+    // Wipe removes all three (including bytes written by any owner).
+    files.set(DESK_SYNC_RECOVERY_FILE, foreign);
+    files.set(DESK_SYNC_HELD_FILE, foreign);
+    await wipeDesktopSync(storage);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+});
+
+describe('Shared Exact desktop sync app.ts source wiring', () => {
+  const tok = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+  test('app.ts grants and sources expose recovery view plus explicit discard/reapply for verified owner', async () => {
+    const key = 'choir_sk_test-app-recovery';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-app-recovery');
+    const { storage, files } = memStorage();
+    const { answer } = await import('./app.ts');
+    const { resetSettled } = await import('./account.ts');
+    resetSettled();
+    const store = {
+      get: (name: string) => name === 'choir.key' ? key : name === 'choir.key-id' ? 'key-id-app' : name === 'choir.computer-id' ? 'comp-app-recovery' : null,
+      set: () => {},
+      forget: () => {},
+    };
+    const native = {
+      available: true,
+      later: async (r: { op: string }) => {
+        if (r.op === 'keystate') return { state: 'present' };
+        if (r.op === 'session') return { found: true, value: key, computerId: 'comp-app-recovery' };
+        return { ok: true };
+      },
+    };
+    const held = {
+      ownerDigest: owner,
+      opened: [{ address: 'mailbox:inbox', kind: 'mailbox', title: 'Mail', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'mailbox:inbox', frameOps: [], stageFocus: null, seq: 1, held: true,
+    };
+    files.set(DESK_SYNC_HELD_FILE, new TextEncoder().encode(JSON.stringify(held)));
+    confirmVerifiedLocalOwner(owner);
+    const view = await answer('desktopSyncRecoveryView', [0], store as never, storage, native as never);
+    expect(view).toEqual({ active: true, message: DESKTOP_SYNC_AMBIGUOUS_MESSAGE, scope: DESKTOP_SYNC_AMBIGUOUS_SCOPE });
+    const discarded = await answer('desktopSyncDiscardRun', ['signedIn'], store as never, storage, native as never);
+    expect((discarded as { ok: boolean }).ok).toBe(true);
+    expect(typeof (discarded as { message: unknown }).message).toBe('string');
+    expect(await answer('desktopSyncRecoveryView', [0], store as never, storage, native as never)).toEqual({ active: false, message: '', scope: '' });
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+
+    // Reapply source merges held into live pending and pushes conditionally.
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-app-recovery', desktop_id: 'primary', revision: serverRevision, active_window_id: 'radio:',
+      windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+    };
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_revision).toBe(tok(1));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    // Simulate reload: hydration state resets, then the held file is hydrated for the verified owner.
+    resetDesktopSyncForTest();
+    files.set(DESK_SYNC_HELD_FILE, new TextEncoder().encode(JSON.stringify(held)));
+    confirmVerifiedLocalOwner(owner);
+    const reapplied = await answer('desktopSyncReapplyRun', ['signedIn'], store as never, storage, native as never);
+    expect((reapplied as { ok: boolean }).ok).toBe(true);
+    expect(typeof (reapplied as { message: unknown }).message).toBe('string');
+    expect(puts).toBe(1);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+  });
+});
+
+describe('Shared Exact desktop sync contract UI wiring pins', () => {
+  test('signedout recovery card, bannerOn, keyed resource, actions and app.ts grants are wired', () => {
+    const read = (file: string) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
+    expect(DESKTOP_SYNC_AMBIGUOUS_MESSAGE).toContain('unconfirmed desktop layout change');
+    expect(DESKTOP_SYNC_AMBIGUOUS_SCOPE).toContain('THIS account only');
+    expect(DESKTOP_SYNC_AMBIGUOUS_SCOPE).toContain('Other accounts and devices are untouched until you choose');
+    const signedout = read('signedout.contract');
+    for (const id of [
+      'desktop-sync-recovery',
+      'desktop-sync-recovery-message',
+      'desktop-sync-recovery-scope',
+      'desktop-sync-recovery-discard',
+      'desktop-sync-recovery-reapply',
+    ]) expect(signedout).toContain(`testId="${id}"`);
+    expect(signedout).toContain('text dss.message');
+    expect(signedout).toContain('text dss.scope');
+    expect(signedout).toContain('TextBtn(label="Discard", wide=false)');
+    expect(signedout).toContain('TextBtn(label="Reapply", wide=false)');
+    expect(signedout).toContain('if dss.active');
+    expect(read('account.contract')).toContain('bannerOn = (acs.message != "" or dss.active)');
+    const members = read('members-exactsync.contract');
+    expect(members).toContain('resource dss = desktopSyncRecoveryView(`${signedOutTick}|${dsyncPullOkRev}|${pg.top}|${pg.count}|${dssTick}`)');
+    expect(members).toContain('mutation dssDiscard as shape SettingsAck refreshes dss, pgs then bumpDss');
+    expect(members).toContain('mutation dssReapply as shape SettingsAck refreshes dss, pgs then bumpDss');
+    expect(members).toContain('send dssDiscard = desktopSyncDiscardRun(acs.state)');
+    expect(members).toContain('send dssReapply = desktopSyncReapplyRun(acs.state)');
+    expect(read('spine.contract')).toContain('mutation dsyncPull as shape SettingsAck refreshes pgs, dss');
+    expect(read('spine.contract')).toContain('mutation dsyncPush as shape SettingsAck refreshes pgs, dss');
+    const appContract = read('app.contract');
+    expect(appContract).toContain('members "./members-exactsync.contract"');
+    expect(appContract).toContain('\n    dss\n');
+    expect(appContract).toContain('\n    desktopSyncDiscard\n');
+    expect(appContract).toContain('\n    desktopSyncReapply\n');
+    const types = read('desktop-sync-types.contract');
+    expect(types).toContain('shape DesktopSyncNotice');
+    expect(types).toContain('active: bool');
+    expect(types).toContain('message: string');
+    expect(types).toContain('scope: string');
+    const appSrc = read('app.ts');
+    expect(appSrc).toContain('fs.read app:/data/desk-sync-recovery.json');
+    expect(appSrc).toContain('fs.write app:/data/desk-sync-recovery.json');
+    expect(appSrc).toContain('fs.read app:/data/desk-sync-held.json');
+    expect(appSrc).toContain('fs.write app:/data/desk-sync-held.json');
+    expect(appSrc).toContain('desktopSyncRecoveryView:');
+    expect(appSrc).toContain('desktopSyncDiscardRun:');
+    expect(appSrc).toContain('desktopSyncReapplyRun:');
+  });
+});
+
+describe('Shared Exact desktop sync: absorbed X, discard-only-held, and frameOps absorption', () => {
+  const tok = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+  const desktop = (extra: Record<string, unknown> = {}) => ({
+    owner_id: 'u-extra',
+    desktop_id: 'primary',
+    active_window_id: 'radio:',
+    windows: [
+      exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+      exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+    ],
+    ...extra,
+  });
+
+  test('absorbed W clears sent and pushes newer X conditionally with no replay of W', async () => {
+    const key = 'choir_sk_test-extra-absorbed-x';
+    bindSignedIn(key, 'comp-extra-absorbed-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-extra-absorbed-x' });
+    let puts = 0;
+    let releasePut!: () => void;
+    let putStarted!: () => void;
+    const putGate = new Promise<void>((r) => { releasePut = r; });
+    const started = new Promise<void>((r) => { putStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          putStarted();
+          await putGate;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(tok(2));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(3);
+        return new Response(JSON.stringify({ ok: true, revision: tok(3) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-absorbed', 'X Absorbed');
+    await flushDesktopDeltaWrites();
+    releasePut();
+    const out = await pushP;
+    expect(out.ok).toBe(true);
+    expect(puts).toBe(2); // W PUT, then X conditional PUT; sent W not replayed
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-absorbed')).toBe(true);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+  });
+
+  test('discard clears only held W while newer live X stays pending and pushes on the next sync', async () => {
+    const key = 'choir_sk_test-extra-discard-x';
+    bindSignedIn(key, 'comp-extra-discard-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-extra-discard-x' });
+    let puts = 0;
+    let closeW = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(tok(3));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: tok(4) }), { status: 200 });
+      }
+      if (closeW && puts === 1) {
+        closeW = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    closeW = true;
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-pending-after-discard', 'X Pending');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(true);
+    expect(await discardAmbiguousDesktopDelta(storage)).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(true);
+    expect(hasPendingDesktopDelta()).toBe(true);
+    // Newer live X still syncs independently after held W is discarded.
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-pending-after-discard')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+  });
+
+  test('frameOps absorption requires geometry/mode match and ignores unrelated moves; same-window conflict quarantines', async () => {
+    for (const conflict of [false, true]) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-extra-frameops-${conflict ? 'conflict' : 'absorbed'}`;
+      bindSignedIn(key, `comp-extra-frameops-${conflict ? 'conflict' : 'absorbed'}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-extra-frameops-${conflict}` });
+      let puts = 0;
+      let bMoved = false;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          puts += 1;
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (!bMoved && puts === 1) {
+          bMoved = true;
+          if (conflict) {
+            // B moves the same window differently before reconciliation.
+            serverDesktop = {
+              ...serverDesktop,
+              windows: (serverDesktop.windows as any[]).map((w) => w.window_id === 'paper:front'
+                ? { ...w, geometry: { ...w.geometry, x: 444, y: 333 } }
+                : w),
+            };
+            serverRevision = tok(3);
+          } else {
+            // B moves/focuses an unrelated window; A's frameOp on paper:front still matches.
+            serverDesktop = {
+              ...serverDesktop,
+              active_window_id: 'radio:',
+              windows: (serverDesktop.windows as any[]).map((w) => w.window_id === 'radio:'
+                ? { ...w, geometry: { ...w.geometry, x: 222, y: 111 } }
+                : w),
+            };
+            serverRevision = tok(3);
+          }
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage);
+      // A moves paper:front to 300,90 (frameOp).
+      await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+      // Trigger a desk frameOp on paper:front through web-stage commit.
+      const session = desktopSession(storage);
+      const stage = await session.restore(DESK, true);
+      await session.commit(stage, DESK, { appliedToken: 1 });
+      await session.commit({
+        ...stage,
+        frames: stage.frames.map((f) => f.address === 'paper:front' ? { ...f, x: 300, y: 90 } : f),
+        focus: 'paper:front',
+      }, DESK, { appliedToken: 1 });
+      const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+      if (conflict) {
+        expect(out.ok).toBe(false);
+        expect(desktopHasAmbiguousDelta()).toBe(true);
+        expect(puts).toBe(1);
+      } else {
+        expect(out.ok).toBe(true);
+        expect(desktopHasAmbiguousDelta()).toBe(false);
+        expect(puts).toBe(1);
+        expect(cachedRemoteDesktop()?.remote.byAddress.get('paper:front')?.geometry).toEqual({ x: 300, y: 90, width: 600, height: 460 });
+      }
+      await flushDesktopDeltaWrites();
+      expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    }
+  });
+
+  test('a concurrent pull during an in-flight PUT does not clear inflight; invalid ACK + B closing W holds W with no second PUT', async () => {
+    bindSignedIn('choir_sk_test-put-pull-race', 'comp-put-pull-race');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-put-pull-race' });
+    let puts = 0;
+    let releasePut!: () => void;
+    let putStarted!: () => void;
+    const putGate = new Promise<void>((r) => { releasePut = r; });
+    const started = new Promise<void>((r) => { putStarted = r; });
+    let closeBeforeGet = false;
+    let bClosed = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          putStarted();
+          await putGate;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          // Accepted but no valid revision in the ACK.
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (closeBeforeGet && puts === 1 && !bClosed) {
+        bClosed = true;
+        serverDesktop = {
+          ...serverDesktop,
+          windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox'),
+        };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    // A concurrent pull while PUT is actually in flight must not treat the pre-PUT GET as proof W failed.
+    const during = await pullDesktopState(storage, { force: true, allowWebProbe: false });
+    expect(during).not.toBeNull();
+    closeBeforeGet = true;
+    releasePut();
+    const out = await pushP;
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+  });
+
+  test('reload with uncertain inflight W + live X under old/missing-revision server: W held, X stays visible and syncs after upgrade without replaying W', async () => {
+    bindSignedIn('choir_sk_test-inflight-x-old', 'comp-inflight-x-old');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-inflight-x-old' });
+    let puts = 0;
+    let failGet = false;
+    let oldServer = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        if (puts === 1) {
+          serverRevision = tok(2);
+          failGet = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        serverRevision = tok(6);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (failGet) return new Response('{"error":"down"}', { status: 503 });
+      if (oldServer) {
+        const { revision: _drop, ...noRevision } = serverDesktop;
+        return new Response(JSON.stringify(noRevision), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const first = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(first.ok).toBe(false);
+    expect(puts).toBe(1);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+    // Newer independent X arrives while W is still inflight/unreconciled.
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-visible', 'X Visible');
+    await flushDesktopDeltaWrites();
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(true);
+
+    // Reload against an old server without revision: W becomes held (rollback ambiguity), and live X must stay visible and durable.
+    P.forget();
+    resetDesktopSyncForTest();
+    failGet = false;
+    oldServer = true;
+    // Simulate rollback/uncertain old state without W or X.
+    serverDesktop = {
+      ...serverDesktop,
+      windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox' && w.window_id !== 'pub:/pub/texture/x-visible'),
+      revision: '',
+    };
+    const pulled = await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(pulled.ok).toBe(true);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/x-visible');
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(hasPendingDesktopDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(true);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+
+    // Server upgrades to a valid revision: only live X is pushed (expected fresh revision), held W stays held, no replay of W.
+    oldServer = false;
+    serverRevision = tok(5);
+    const upgraded = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(upgraded.ok).toBe(true);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-visible')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/x-visible');
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+  });
+
+  test('recovery view before pull with foreign recovery/held bytes neither latches nor blocks own held persistence; strict pull clears mismatch', async () => {
+    const key = 'choir_sk_test-foreign-then-own';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-foreign-then-own');
+    const { storage, files } = memStorage();
+    const foreign = new TextEncoder().encode(JSON.stringify({
+      ownerDigest: 'web-cookie:foreign-owner',
+      baseRevision: tok(9),
+      delta: {
+        ownerDigest: 'web-cookie:foreign-owner', opened: [], closed: ['pub:/pub/texture/foreign'],
+        pinned: [], focused: '', frameOps: [], stageFocus: null, seq: 2, held: false,
+      },
+      opened: [{ address: 'pub:/pub/texture/foreign', kind: 'reader', title: 'Foreign', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'pub:/pub/texture/foreign', frameOps: [], stageFocus: null, seq: 2, held: true,
+    }));
+    files.set(DESK_SYNC_RECOVERY_FILE, foreign);
+    files.set(DESK_SYNC_HELD_FILE, foreign);
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-foreign-then-own' });
+    let puts = 0;
+    let closeW = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        closeW = true;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (closeW && puts === 1) {
+        closeW = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    expect(await desktopSyncRecoveryView(storage)).toEqual({ active: false, message: '', scope: '' });
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.ownerDigest).toBe(owner);
+    expect(held.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(held.opened.map((p: { address: string }) => p.address)).not.toContain('pub:/pub/texture/foreign');
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+
+    P.forget();
+    resetDesktopSyncForTest();
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(await desktopSyncRecoveryView(storage)).toEqual({
+      active: true, message: DESKTOP_SYNC_AMBIGUOUS_MESSAGE, scope: DESKTOP_SYNC_AMBIGUOUS_SCOPE,
+    });
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('pub:/pub/texture/foreign');
+  });
+
+  test('pre-PUT recovery write failure aborts before any PUT and restores durable live W', async () => {
+    bindSignedIn('choir_sk_test-preput-write-fail', 'comp-preput-write-fail');
+    const files = new Map<string, Uint8Array>();
+    let failRecoveryWrite = false;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b.slice().buffer; },
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (failRecoveryWrite && p === DESK_SYNC_RECOVERY_FILE) throw new Error('disk full');
+          files.set(p, d.slice());
+        },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return { size: b.byteLength, modifiedMs: 0 }; },
+      },
+    } as never;
+    const serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-preput-write-fail' });
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') { puts += 1; return new Response(JSON.stringify({ ok: true, revision: tok(2) }), { status: 200 }); }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await flushDesktopDeltaWrites();
+    const epochBefore = desktopSyncEpoch();
+    const snapBefore = desktopSnapshotRevision();
+    const cacheBefore = new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!);
+    failRecoveryWrite = true;
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(0);
+    expect(desktopSyncEpoch()).toBe(epochBefore);
+    expect(desktopSnapshotRevision()).toBe(snapBefore);
+    expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    const live = JSON.parse(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!));
+    expect(live.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    failRecoveryWrite = false;
+    const retry = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(retry.ok).toBe(true);
+    expect(puts).toBe(1);
+  });
+
+  test('pinning a window that B closes before reconciliation is ambiguous held, not silently absorbed', async () => {
+    bindSignedIn('choir_sk_test-pin-absent', 'comp-pin-absent');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-pin-absent' });
+    let puts = 0;
+    let closePaper = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        closePaper = true;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (closePaper && puts === 1) {
+        closePaper = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'paper:front') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front');
+    await flushDesktopDeltaWrites();
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('paper:front');
+    await flushDesktopDeltaWrites();
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.pinned).toEqual(expect.arrayContaining([['paper:front', true]]));
+  });
+
+  test('discardDesktopRecovery clears held W, keeps and conditionally syncs live X, and leaves pages showing X only', async () => {
+    bindSignedIn('choir_sk_test-discard-wrapper-x', 'comp-discard-wrapper-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-discard-wrapper-x' });
+    let puts = 0;
+    let closeW = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          closeW = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(tok(3));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (closeW && puts === 1) {
+        closeW = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-discard-wrapper', 'X Discard');
+    await flushDesktopDeltaWrites();
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(true);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-discard-wrapper')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/x-discard-wrapper');
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+  });
+
+  test('non-strict view with foreign live bytes cannot make discard/reapply resurrect the held file', async () => {
+    const key = 'choir_sk_test-nonstrict-discard-reapply';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-nonstrict-discard-reapply');
+    const { storage, files } = memStorage();
+    const enc = new TextEncoder();
+    const heldOwn = {
+      ownerDigest: owner,
+      opened: [{ address: 'mailbox:inbox', kind: 'mailbox', title: 'Mail', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'mailbox:inbox', frameOps: [], stageFocus: null, seq: 1, held: true,
+    };
+    const foreignLive = {
+      ownerDigest: 'web-cookie:foreign-owner',
+      opened: [{ address: 'pub:/pub/texture/foreign', kind: 'reader', title: 'Foreign', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'pub:/pub/texture/foreign', frameOps: [], stageFocus: null, seq: 2, held: false,
+    };
+    files.set(DESK_SYNC_HELD_FILE, enc.encode(JSON.stringify(heldOwn)));
+    files.set('app:/data/desk-sync-delta.json', enc.encode(JSON.stringify(foreignLive)));
+    confirmVerifiedLocalOwner(owner);
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+    expect(await discardAmbiguousDesktopDelta(storage)).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(false);
+
+    // Same deferred-hydration path through explicit reapply: held clears and is not rehydrated while pushing.
+    resetDesktopSyncForTest();
+    confirmVerifiedLocalOwner(owner);
+    files.set(DESK_SYNC_HELD_FILE, enc.encode(JSON.stringify(heldOwn)));
+    files.set('app:/data/desk-sync-delta.json', enc.encode(JSON.stringify(foreignLive)));
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-nonstrict-discard-reapply' });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+    expect(await reapplyAmbiguousDesktopDelta(storage, { allowWebProbe: false })).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/foreign')).toBe(false);
+  });
+
+  test('a pre-PUT pull GET answered after an uncertain PUT settles is stale and cannot replay W after B closes it', async () => {
+    bindSignedIn('choir_sk_test-preput-pull-stale', 'comp-preput-pull-stale');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-preput-pull-stale' });
+    let puts = 0;
+    let holdNextGet = false;
+    let releaseGet!: () => void;
+    let getHeld!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const getStarted = new Promise<void>((r) => { getHeld = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_revision).toBe(tok(1));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        // PUT accepted by the server, ACK lost to 503.
+        return new Response('boom', { status: 503 });
+      }
+      const snapshot = JSON.stringify({ ...serverDesktop, revision: serverRevision });
+      if (holdNextGet) {
+        holdNextGet = false;
+        getHeld();
+        await getGate;
+      }
+      return new Response(snapshot, { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    holdNextGet = true;
+    const pull = P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await getStarted;
+    const push = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(push.ok).toBe(false);
+    expect(puts).toBe(1);
+    // B closes W after the uncertain PUT, before the old pre-PUT GET response arrives.
+    serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+    serverRevision = tok(3);
+    releaseGet();
+    await pull;
+    expect(puts).toBe(1); // old GET must not classify the record or retry W
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+    // A fresh push reconciles the retained record: changed incompatible remote becomes held, no second PUT.
+    const reconciled = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(reconciled.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+  });
+
+  test('three overlapping push callers never have two PUTs outstanding over the single recovery record', async () => {
+    bindSignedIn('choir_sk_test-single-flight-recovery', 'comp-single-flight-recovery');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-single-flight-recovery' });
+    let puts = 0;
+    let outstanding = 0;
+    let maxOutstanding = 0;
+    let firstStarted!: () => void;
+    let releaseFirst!: () => void;
+    const started = new Promise<void>((r) => { firstStarted = r; });
+    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const n = ++puts;
+        outstanding += 1;
+        maxOutstanding = Math.max(maxOutstanding, outstanding);
+        try {
+          const body = JSON.parse(String(init.body));
+          if (n === 1) {
+            firstStarted();
+            await firstGate;
+            return new Response('x', { status: 503 });
+          }
+          await new Promise((r) => setTimeout(r, 10));
+          if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision.endsWith('1') ? 2 : 3);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        } finally {
+          outstanding -= 1;
+        }
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const p1 = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    const p2 = P.syncPagesToServer(storage, { allowWebProbe: false });
+    const p3 = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await new Promise((r) => setTimeout(r, 10));
+    releaseFirst();
+    await Promise.all([p1, p2, p3]);
+    await flushDesktopDeltaWrites();
+    expect(maxOutstanding).toBe(1);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(hasPendingDesktopDelta()).toBe(false);
+  });
+
+  test('later same-page open/close synced after held W supersedes held W; reapply does not reopen it', async () => {
+    bindSignedIn('choir_sk_test-held-superseded-open', 'comp-held-superseded-open');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-superseded-open' });
+    let puts = 0;
+    let closeWOnGet = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          closeWOnGet = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(3) ? 4 : 5);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (closeWOnGet && puts === 1) {
+        closeWOnGet = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(puts).toBe(1);
+    // Newer intent: open W again then close it; both sync. A newer open supersedes the held open.
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    await P.pagesClose(storage, 'mailbox:inbox');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    const putsBefore = puts;
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(false);
+    expect(puts).toBe(putsBefore);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('quarantine holds only unabsorbed sent ops; newer synced unpin is not overwritten by reapply', async () => {
+    bindSignedIn('choir_sk_test-held-filter-pin', 'comp-held-filter-pin');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-filter-pin' });
+    let puts = 0;
+    let closeWOnGet = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          closeWOnGet = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox') ? 4 : 5);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (closeWOnGet && puts === 1) {
+        closeWOnGet = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.pagesPin(storage, 'paper:front'); // sent in same PUT as W's open
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.pinned).toEqual([]); // paper pin was absorbed and is not part of held
+    expect(held.opened.map((p: { address: string }) => p.address)).toEqual(['mailbox:inbox']);
+    // Newer unpin syncs while W stays held.
+    await P.pagesPin(storage, 'paper:front');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned;
+    expect(pinOf()).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(pinOf()).toBe(false); // reapply of held W does not re-pin paper
+  });
+
+  test('newer live edit on W during W PUT supersedes quarantining W (no held resurrection)', async () => {
+    bindSignedIn('choir_sk_test-live-same-address', 'comp-live-same-address');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-live-same-address' });
+    let puts = 0;
+    let releasePut!: () => void;
+    let putStarted!: () => void;
+    const gate = new Promise<void>((r) => { releasePut = r; });
+    const started = new Promise<void>((r) => { putStarted = r; });
+    let closeOnGet = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          putStarted();
+          await gate;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          closeOnGet = true;
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (closeOnGet && puts === 1) {
+        closeOnGet = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    // User closes W locally while W's PUT is in flight.
+    await P.pagesClose(storage, 'mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    releasePut();
+    const out = await pushP;
+    expect(out.ok).toBe(true); // newer close supersedes W intent; final server state matches
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('failed held write leaves recovery intact; reload re-quarantines and shows the notice', async () => {
+    bindSignedIn('choir_sk_test-held-write-fail', 'comp-held-write-fail');
+    const files = new Map<string, Uint8Array>();
+    const fail = new Set<string>([DESK_SYNC_HELD_FILE]);
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b.slice().buffer; },
+        atomicWriteFile: async (p: string, d: Uint8Array) => { if (fail.has(p)) throw new Error('EIO'); files.set(p, d.slice()); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return { size: b.byteLength, modifiedMs: 0 }; },
+      },
+    } as never;
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-write-fail' });
+    let puts = 0;
+    let closeWOnGet = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        closeWOnGet = true;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (closeWOnGet && puts === 1) {
+        closeWOnGet = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true); // recovery kept because held write failed
+
+    P.forget();
+    resetDesktopSyncForTest();
+    fail.clear();
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(puts).toBe(1);
+  });
+
+  test('a held delta larger than 32 KiB is written durably rather than silently skipped', async () => {
+    bindSignedIn('choir_sk_test-held-oversize', 'comp-held-oversize');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-oversize' });
+    let puts = 0;
+    let closeLongOnGet = false;
+    const longAddrs = Array.from({ length: 25 }, (_, i) => `pub:/pub/texture/${'x'.repeat(1500)}${i}`);
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        closeLongOnGet = true;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (closeLongOnGet && puts === 1) {
+        closeLongOnGet = false;
+        serverDesktop = {
+          ...serverDesktop,
+          windows: (serverDesktop.windows as any[]).filter((w) => w.window_id === 'radio:' || w.window_id === 'paper:front'),
+        };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    for (const addr of longAddrs) await P.pagesOpen(storage, addr, 'Long');
+    await flushDesktopDeltaWrites();
+    expect(files.get('app:/data/desk-sync-delta.json')!.byteLength).toBeGreaterThan(32 * 1024);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    const heldBytes = files.get(DESK_SYNC_HELD_FILE)!;
+    expect(heldBytes.byteLength).toBeGreaterThan(32 * 1024);
+    const held = JSON.parse(new TextDecoder().decode(heldBytes));
+    expect(held.opened.length).toBe(25);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    P.forget();
+    resetDesktopSyncForTest();
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+    expect(puts).toBe(1);
+  });
+
+  test('timeout then unchanged GET retry does not treat 409 as definite rejection; late commit + B close becomes held with no resurrection', async () => {
+    bindSignedIn('choir_sk_test-timeout-retry-409', 'comp-timeout-retry-409');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-timeout-retry-409' });
+    let puts = 0;
+    let parked: any = null;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          parked = body;
+          throw new Error('timeout');
+        }
+        // Delayed PUT1 lands on the server, then B closes W before this retry is evaluated.
+        if (parked) {
+          serverDesktop = { ...serverDesktop, windows: parked.windows, active_window_id: parked.active_window_id };
+          parked = null;
+          serverRevision = tok(2);
+          serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+          serverRevision = tok(3);
+        }
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(puts).toBe(2);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+  });
+
+  test('newer X merged into an uncertain retry returns to live pending on definite 409; only W is held and X syncs', async () => {
+    bindSignedIn('choir_sk_test-retry409-live-x', 'comp-retry409-live-x');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-retry409-live-x', desktop_id: 'primary', revision: serverRevision,
+      active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+    };
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) throw new Error('timeout');
+        if (puts === 2) {
+          // Unrelated concurrent write: the retry (which carries W+X) is definitely rejected.
+          serverRevision = tok(2);
+          return new Response('{}', { status: 409 });
+        }
+        expect(body.expected_revision).toBe(tok(2));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesOpen(storage, 'paper:front', 'X Newer');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(3);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'paper:front')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('paper:front');
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    await flushDesktopDeltaWrites();
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.opened.map((p: { address: string }) => p.address)).toEqual(['mailbox:inbox']);
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+  });
+
+  test('closing uncertain W with an unchanged remote sends a conditional fence PUT; late old PUT is rejected and W stays closed', async () => {
+    bindSignedIn('choir_sk_test-uncertain-close-fence', 'comp-uncertain-close-fence');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-uncertain-close-fence' });
+    let puts = 0;
+    let parked: any = null;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          parked = body;
+          throw new Error('timeout');
+        }
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesClose(storage, 'mailbox:inbox');
+    const second = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(second.ok).toBe(true);
+    expect(puts).toBe(2); // PUT1 timeout followed by conditional fence PUT2 even though its payload equals remote
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    // The delayed PUT1 carries the old base revision and is rejected by the server.
+    expect(parked.expected_revision).toBe(tok(1));
+    if (parked.expected_revision === serverRevision) {
+      serverDesktop = { ...serverDesktop, windows: parked.windows };
+      serverRevision = tok(3);
+    }
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(serverRevision).toBe(tok(2));
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+  });
+
+  test('newer focus/pin on uncertain W keeps the unconfirmed open in held instead of dropping it', async () => {
+    for (const op of ['focus', 'pin'] as const) {
+      resetSeam();
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-newer-${op}-open`;
+      bindSignedIn(key, `comp-newer-${op}-open`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: `u-newer-${op}-open`, desktop_id: 'primary', revision: serverRevision,
+        active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+      };
+      let puts = 0;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          puts += 1;
+          if (puts === 1) throw new Error('timeout');
+          const body = JSON.parse(String(init.body));
+          if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox') ? 3 : 4);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      if (op === 'focus') await P.pagesFocus(storage, 'mailbox:inbox');
+      else await P.pagesPin(storage, 'mailbox:inbox');
+      serverRevision = tok(2); // unrelated remote write before retry
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      await flushDesktopDeltaWrites();
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+      expect(held.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+      expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+      expect(puts).toBe(1); // retry was classified changed; no blind second PUT
+    }
+  });
+
+  test('empty remote with focus-only no-op delta finishes one GET without loop', async () => {
+    bindSignedIn('choir_sk_test-empty-noop', 'comp-empty-noop');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    const serverDesktop: Record<string, any> = { owner_id: 'u-empty-noop', desktop_id: 'primary', revision: serverRevision, windows: [], active_window_id: '' };
+    globalThis.fetch = (async () => new Response('{}', { status: 503 })) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.pagesClose(storage, 'mailbox:inbox');
+    let gets = 0;
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') { puts += 1; return new Response('{}', { status: 405 }); }
+      gets += 1;
+      if (gets > 20) throw new Error('GET storm');
+      return new Response(JSON.stringify(serverDesktop), { status: 200 });
+    }) as never;
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(true);
+    expect(puts).toBe(0);
+    expect(gets).toBeLessThanOrEqual(2);
+  });
+
+  test('hydration prunes held pin when a newer unpin was made offline before the first pull; reapply stays unpinned', async () => {
+    const key = 'choir_sk_test-hydrate-unpin';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-hydrate-unpin');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-hydrate-unpin' });
+    serverDesktop.windows = serverDesktop.windows.map((w: any) => w.window_id === 'paper:front'
+      ? { ...w, app_context: { ...w.app_context, pinned: true } }
+      : w);
+    const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned;
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverRevision = tok(2); // rev moves but pin is not applied
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(pinOf()).toBe(true);
+    await P.pagesPin(storage, 'paper:front'); // true -> false (held pin false, baseline true)
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(pinOf()).toBe(true);
+
+    // Reload offline: baseline restores local pinned=true; a newer local unpin writes pending before sync.
+    P.forget();
+    resetDesktopSyncForTest();
+    await P.pagesView(storage);
+    expect((await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front')?.pinned).toBe(true);
+    await P.pagesPin(storage, 'paper:front'); // newer unpin true -> false
+    await flushDesktopDeltaWrites();
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(false);
+    expect(pinOf()).toBe(false);
+  });
+
+  test('a plain focus does not discard held pin intent', async () => {
+    bindSignedIn('choir_sk_test-focus-keeps-held-pin', 'comp-focus-keeps-held-pin');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-focus-keeps-held-pin' });
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        if (puts === 1) {
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await P.pagesFocus(storage, 'paper:front');
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    const held = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!));
+    expect(held.pinned).toEqual(expect.arrayContaining([['paper:front', true]]));
+  });
+
+  test('when held file writes keep failing, later PUT recovery preserves held fallback across reload', async () => {
+    bindSignedIn('choir_sk_test-held-fallback-recovery', 'comp-held-fallback-recovery');
+    const files = new Map<string, Uint8Array>();
+    let failHeld = true;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b.slice().buffer; },
+        atomicWriteFile: async (p: string, d: Uint8Array) => { if (p === DESK_SYNC_HELD_FILE && failHeld) throw new Error('quota'); files.set(p, d.slice()); },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return { size: b.byteLength, modifiedMs: 0 }; },
+      },
+    } as never;
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-fallback-recovery' });
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (puts === 1) {
+          serverRevision = tok(2); // W not applied
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+    // Newer X syncs via a PUT; the recovery record must not erase the only durable held copy.
+    await P.pagesOpen(storage, 'paper:front', 'X');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(true);
+    const rec = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(rec.preservedHeld.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    // Reload with held write still failing: the fallback restores W held and the notice survives.
+    P.forget();
+    resetDesktopSyncForTest();
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+  });
+
+  test('empty-delta fence recovery survives reload and rejects a late timed-out open after W was closed', async () => {
+    bindSignedIn('choir_sk_test-empty-fence-reload', 'comp-empty-fence-reload');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-empty-fence-reload' });
+    let mode: 'ok' | 'park' | 'down' = 'ok';
+    let puts = 0;
+    let parked: any = null;
+    const applyBody = (body: any): boolean => {
+      if (body.expected_revision !== serverRevision) return false;
+      serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+      serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+      return true;
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        if (mode === 'park') { parked = body; throw new Error('timeout'); }
+        if (mode === 'down') throw new Error('offline');
+        if (!applyBody(body)) return new Response('{}', { status: 409 });
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    mode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesClose(storage, 'mailbox:inbox');
+    mode = 'down';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    const saved = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(saved.delta.opened).toEqual([]);
+    expect(saved.delta.closed).toEqual([]);
+
+    // Reload: the empty-delta recovery must decode and still owe the conditional fence PUT.
+    P.forget();
+    resetDesktopSyncForTest();
+    mode = 'ok';
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(serverRevision).toBe(tok(2)); // fence moved revision
+    // The late original open W carries the old base revision and is rejected.
+    expect(parked.expected_revision).toBe(tok(1));
+    expect(applyBody(parked)).toBe(false);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+  });
+
+  test('pin then unpin uncertain with offline fence: empty-delta recovery reload still fences the late pin', async () => {
+    bindSignedIn('choir_sk_test-pin-fence-reload', 'comp-pin-fence-reload');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-pin-fence-reload' });
+    let mode: 'ok' | 'park' | 'down' = 'ok';
+    let parked: any = null;
+    const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned;
+    const applyBody = (body: any): boolean => {
+      if (body.expected_revision !== serverRevision) return false;
+      serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+      serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+      return true;
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (mode === 'park') { parked = body; throw new Error('timeout'); }
+        if (mode === 'down') throw new Error('offline');
+        if (!applyBody(body)) return new Response('{}', { status: 409 });
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front'); // true
+    mode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesPin(storage, 'paper:front'); // false (newer)
+    mode = 'down';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    const saved = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(saved.delta.pinned).toEqual([]);
+
+    P.forget();
+    resetDesktopSyncForTest();
+    mode = 'ok';
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(serverRevision).toBe(tok(2));
+    expect(applyBody(parked)).toBe(false); // late pin with old base rejected
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(pinOf()).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+  });
+
+  test('empty-remote fence after closing W does not seed the closed W back into the PUT', async () => {
+    bindSignedIn('choir_sk_test-empty-seed-close', 'comp-empty-seed-close');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = { owner_id: 'u-empty-seed-close', desktop_id: 'primary', revision: serverRevision, windows: [], active_window_id: '' };
+    let mode: 'ok' | 'park' = 'ok';
+    const putBodies: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        putBodies.push(body);
+        if (mode === 'park') throw new Error('timeout');
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    mode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await P.pagesClose(storage, 'mailbox:inbox');
+    mode = 'ok';
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(putBodies.length).toBeGreaterThanOrEqual(2);
+    const fence = putBodies[1];
+    expect(fence.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+  });
+
+  test('held open W then newer synced reopen+pin: Reapply does not unpin', async () => {
+    bindSignedIn('choir_sk_test-reapply-reopen-pin', 'comp-reapply-reopen-pin');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-reapply-reopen-pin' });
+    let mode: 'ok' | 'park' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (mode === 'park') throw new Error('timeout');
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    mode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverRevision = tok(2);
+    mode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    // Newer synced reopen + pin replace the held open; Reapply must not revert the pin.
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    await P.pagesPin(storage, 'mailbox:inbox');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'mailbox:inbox')?.app_context?.pinned;
+    expect(pinOf()).toBe(true);
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(false);
+    expect(pinOf()).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('held W on a Svelte-only remote is kept out of local pages and later pushes; Discard and reload remove it', async () => {
+    for (const mode of ['none', 'discard', 'reload-discard'] as const) {
+      resetSeam();
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-held-seed-${mode}`;
+      bindSignedIn(key, `comp-held-seed-${mode}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: `u-held-seed-${mode}`, desktop_id: 'primary', revision: serverRevision,
+        active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+      };
+      let putMode: 'ok' | 'park' = 'ok';
+      let puts = 0;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          puts += 1;
+          const body = JSON.parse(String(init.body));
+          if (putMode === 'park') throw new Error('timeout');
+          expect(body.expected_revision).toBe(serverRevision);
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+      putMode = 'park';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      serverRevision = tok(2); // legacy Svelte tab saves, revision moves, still no Exact windows
+      putMode = 'ok';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+      if (mode !== 'none' && mode === 'reload-discard') {
+        P.forget();
+        resetDesktopSyncForTest();
+        await P.syncPagesFromServer(storage, { allowWebProbe: false });
+        expect(desktopHasAmbiguousDelta()).toBe(true);
+        expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+      }
+      if (mode !== 'none') {
+        expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+        expect(desktopHasAmbiguousDelta()).toBe(false);
+        expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+      }
+      await P.pagesOpen(storage, 'settings:', 'S');
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      await flushDesktopDeltaWrites();
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'settings:')).toBe(true);
+      expect(puts).toBeLessThanOrEqual(4);
+      expect(files.has(DESK_SYNC_HELD_FILE)).toBe(mode === 'none');
+    }
+  });
+
+  test('held pin on a Svelte-only remote is not seeded and reverts local pin; preexisting local pages stay', async () => {
+    const key = 'choir_sk_test-held-pin-seed';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-held-pin-seed');
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: owner,
+      pages: [
+        { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['paper:front', 'radio:'],
+    })));
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-held-pin-seed', desktop_id: 'primary', revision: serverRevision,
+      active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+    };
+    let putMode: 'ok' | 'park' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (putMode === 'park') throw new Error('timeout');
+        expect(body.expected_revision).toBe(serverRevision);
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('paper:front');
+    await P.pagesPin(storage, 'paper:front'); // true
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverRevision = tok(2);
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    const paperRow = (await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front');
+    expect(paperRow?.pinned).toBe(false); // page kept, held pin removed from local view
+    await P.pagesOpen(storage, 'settings:', 'S');
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    const paperWin = serverDesktop.windows.find((w: any) => w.window_id === 'paper:front');
+    expect(paperWin?.app_context?.pinned).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+  });
+
+  test('pin then unpin baseline restores unpinned and reopen keeps a preexisting Svelte-only page', async () => {
+    for (const variant of ['pin-unpin', 'reopen'] as const) {
+      resetSeam();
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-baseline-${variant}`;
+      const owner = sha256(key);
+      bindSignedIn(key, `comp-baseline-${variant}`);
+      const { storage, files } = memStorage();
+      files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: owner,
+        pages: [
+          { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: `u-baseline-${variant}`, desktop_id: 'primary', revision: serverRevision,
+        active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+      };
+      let putMode: 'ok' | 'park' = 'ok';
+      let puts = 0;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          puts += 1;
+          const body = JSON.parse(String(init.body));
+          if (putMode === 'park') throw new Error('timeout');
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      if (variant === 'pin-unpin') {
+        await P.pagesPin(storage, 'paper:front'); // true
+        await P.pagesPin(storage, 'paper:front'); // false: net unpinned
+      } else {
+        await P.pagesOpen(storage, 'paper:front', 'Paper'); // preexisting page reopened
+      }
+      putMode = 'park';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      serverRevision = tok(2);
+      putMode = 'ok';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      const during = (await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front');
+      expect(during).toBeTruthy(); // preexisting page not deleted
+      expect(during?.pinned).toBe(false); // baseline pin restored, not inverted by held pin
+      expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+      const after = (await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front');
+      expect(after).toBeTruthy();
+      expect(after?.pinned).toBe(false);
+      const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+      expect(disk.pages.map((p: { address: string }) => p.address)).toContain('paper:front');
+      await P.pagesOpen(storage, 'settings:', 'S');
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      const paperWin = serverDesktop.windows.find((w: any) => w.window_id === 'paper:front');
+      expect(paperWin?.app_context?.pinned).toBe(false);
+      expect(puts).toBeLessThanOrEqual(4);
+    }
+  });
+
+  test('desk commit dropping held W leaves held intent and notice intact; Reapply restores W', async () => {
+    for (const kind of ['exact', 'svelte-only'] as const) {
+      resetSeam();
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-desk-held-${kind}`;
+      const owner = sha256(key);
+      bindSignedIn(key, `comp-desk-held-${kind}`);
+      const { storage, files } = memStorage();
+      const exact = (a: string, z: number) => exactWin(a, { x: 1, y: 1, width: 600, height: 400 }, z, { app_context: { exact_v: 1, address: a, opener: '', pinned: false, has_geometry: false } });
+      const initialWindows = kind === 'exact' ? [exact('radio:', 1), exact('paper:front', 2)] : [SVELTE_WINDOW];
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: `u-desk-held-${kind}`, desktop_id: 'primary', revision: serverRevision,
+        active_window_id: kind === 'exact' ? 'radio:' : SVELTE_WINDOW.window_id, windows: initialWindows,
+      };
+      let putMode: 'ok' | 'park' = 'ok';
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          if (putMode === 'park') throw new Error('timeout');
+          expect(body.expected_revision).toBe(serverRevision);
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      if (kind === 'svelte-only') {
+        files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+          ownerDigest: owner,
+          pages: [
+            { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+            { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+          ],
+          recency: ['paper:front', 'radio:'],
+        })));
+      }
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      const session = desktopSession(storage);
+      let stage = await session.restore(DESK, false);
+      stage = openWindow(stage, 'paper:front', DESK);
+      await session.commit(stage, DESK, { appliedToken: 10 });
+      const W = 'pub:/pub/texture/desk-held-w';
+      await P.pagesOpen(storage, W, 'W');
+      stage = openWindow(stage, W, DESK);
+      await session.commit(stage, DESK, { appliedToken: 10 });
+      putMode = 'park';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      serverRevision = tok(2);
+      putMode = 'ok';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      // Desk reconcile drops W because it is no longer in pages; commit must not turn that into a user close.
+      stage = closeWindow(stage, W);
+      await session.commit(stage, DESK, { appliedToken: 10 });
+      await flushDesktopDeltaWrites();
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      expect(desktopAmbiguousNotice().active).toBe(true);
+      expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+      expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === W)).toBe(true);
+    }
+  });
+
+  test('remote Exact page opened by another device is not stripped by a failed local push', async () => {
+    const key = 'choir_sk_test-m1-exact-other';
+    bindSignedIn(key, 'comp-m1-exact-other');
+    const { storage } = memStorage();
+    const exact = (a: string, z: number) => exactWin(a, { x: 1, y: 1, width: 600, height: 400 }, z, { app_context: { exact_v: 1, address: a, opener: '', pinned: false, has_geometry: false } });
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-m1-exact-other', desktop_id: 'primary', revision: serverRevision,
+      active_window_id: 'radio:', windows: [exact('radio:', 1)],
+    };
+    let putMode: 'ok' | 'park' | 'down' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (putMode === 'down') throw new Error('offline');
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (putMode === 'park') throw new Error('timeout');
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverRevision = tok(2);
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    // Another device really opens the same page; pull shows it as read authority.
+    serverDesktop = { ...serverDesktop, windows: [exact('radio:', 1), exact('mailbox:inbox', 2)], active_window_id: 'mailbox:inbox' };
+    serverRevision = tok(3);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    await P.pagesOpen(storage, 'settings:', 'S');
+    putMode = 'down';
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    const rows = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(rows).toContain('mailbox:inbox');
+    expect(rows).toContain('settings:');
+    // Offline reload after the remote Exact page was pulled must keep that page (persisted Exact marker).
+    P.forget();
+    resetDesktopSyncForTest();
+    putMode = 'down';
+    const reloaded = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(reloaded).toContain('mailbox:inbox');
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+  });
+
+  test('reload on the held page URL does not supersede held open or push W', async () => {
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    try {
+      for (const kind of ['exact', 'svelte-only'] as const) {
+        resetSeam();
+        resetWebRoute();
+        P.forget();
+        resetDesktopSyncForTest();
+        const key = `choir_sk_test-url-held-${kind}`;
+        const owner = sha256(key);
+        bindSignedIn(key, `comp-url-held-${kind}`);
+        const { storage, files } = memStorage();
+        files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+          ownerDigest: owner,
+          pages: [
+            { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+            { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+          ],
+          recency: ['paper:front', 'radio:'],
+        })));
+        const exact = (a: string, z: number) => exactWin(a, { x: 1, y: 1, width: 600, height: 400 }, z, { app_context: { exact_v: 1, address: a, opener: '', pinned: false, has_geometry: false } });
+        let serverRevision = tok(1);
+        let serverDesktop: Record<string, any> = {
+          owner_id: `u-url-held-${kind}`, desktop_id: 'primary', revision: serverRevision,
+          active_window_id: kind === 'exact' ? 'radio:' : SVELTE_WINDOW.window_id,
+          windows: kind === 'exact' ? [exact('radio:', 1), exact('paper:front', 2)] : [SVELTE_WINDOW],
+        };
+        let href = 'https://preview.example/';
+        host.choirWeb = { href: () => href, replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+        let putMode: 'ok' | 'park' = 'ok';
+        globalThis.fetch = (async (u: string, init?: RequestInit) => {
+          if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+          if (init?.method === 'PUT') {
+            const body = JSON.parse(String(init.body));
+            if (putMode === 'park') throw new Error('timeout');
+            serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+            serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+            return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+        }) as never;
+        await P.syncPagesFromServer(storage, { allowWebProbe: false });
+        await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+        putMode = 'park';
+        expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+        serverRevision = tok(2);
+        putMode = 'ok';
+        expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+        expect(desktopHasAmbiguousDelta()).toBe(true);
+        resetWebRoute();
+        P.forget();
+        resetDesktopSyncForTest();
+        href = 'https://preview.example/?page=mailbox';
+        await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+        await flushDesktopDeltaWrites();
+        expect(desktopHasAmbiguousDelta()).toBe(true);
+        expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+        expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+        expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+        expect(serverDesktop.windows.some((w: any) => w.window_id === 'paper:front')).toBe(kind === 'exact');
+      }
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('launch URL baseline preserves preexisting page and does not seed a held newly-launched page', async () => {
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    try {
+      // Preexisting paper: URL launch records no open that could be held/deleted.
+      resetSeam();
+      resetWebRoute();
+      P.forget();
+      resetDesktopSyncForTest();
+      const keyA = 'choir_sk_test-url-paper';
+      bindSignedIn(keyA, 'comp-url-paper');
+      const { storage, files } = memStorage();
+      files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: sha256(keyA),
+        pages: [
+          { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: 'u-url-paper', desktop_id: 'primary', revision: serverRevision,
+        active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+      };
+      let href = 'https://preview.example/?page=paper';
+      host.choirWeb = { href: () => href, replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      expect(desktopHasAmbiguousDelta()).toBe(false);
+      expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('paper:front');
+      expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('radio:');
+
+      // Newly launched page then pinned: held baseline present=false removes it and never seeds it.
+      resetSeam();
+      resetWebRoute();
+      P.forget();
+      resetDesktopSyncForTest();
+      const keyB = 'choir_sk_test-url-new-pin';
+      const ownerB = sha256(keyB);
+      bindSignedIn(keyB, 'comp-url-new-pin');
+      const memB = memStorage();
+      memB.files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: ownerB,
+        pages: [
+          { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      serverRevision = tok(1);
+      serverDesktop = {
+        owner_id: 'u-url-new-pin', desktop_id: 'primary', revision: serverRevision,
+        active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+      };
+      href = 'https://preview.example/?page=mailbox';
+      let park = true;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (park) throw new Error('timeout');
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(memB.storage, { allowWebProbe: false });
+      await P.pagesPin(memB.storage, 'mailbox:inbox');
+      await P.syncPagesToServer(memB.storage, { allowWebProbe: false });
+      serverRevision = tok(2);
+      park = false;
+      expect((await P.syncPagesToServer(memB.storage, { allowWebProbe: false })).ok).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      expect((await P.pagesView(memB.storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+      await P.pagesOpen(memB.storage, 'settings:', 'S');
+      await P.syncPagesToServer(memB.storage, { allowWebProbe: false });
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+      expect(serverDesktop.windows.some((w: any) => w.window_id === 'settings:')).toBe(true);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('first offline pagesView after reload hydrates held state and strips held W', async () => {
+    const key = 'choir_sk_test-reload-first-view';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-reload-first-view');
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: owner,
+      pages: [
+        { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['paper:front', 'radio:'],
+    })));
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-reload-first-view', desktop_id: 'primary', revision: serverRevision,
+      active_window_id: SVELTE_WINDOW.window_id, windows: [SVELTE_WINDOW],
+    };
+    let putMode: 'ok' | 'park' | 'down' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (putMode === 'down') throw new Error('offline');
+      if (init?.method === 'PUT') {
+        if (putMode === 'park') throw new Error('timeout');
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    const preStripPages = files.get(P.PAGES_FILE)!.slice();
+    serverRevision = tok(2);
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    // Simulate a crash before the stripped pages file was saved.
+    files.set(P.PAGES_FILE, preStripPages);
+    P.forget();
+    resetDesktopSyncForTest();
+    putMode = 'down';
+    const first = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(first).not.toContain('mailbox:inbox');
+    expect(first).toContain('paper:front');
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+  });
+
+  test('offline reload with stale Exact pages file strips held W and offline Discard really removes it', async () => {
+    bindSignedIn('choir_sk_test-exact-stale-discard', 'comp-exact-stale-discard');
+    const { storage, files } = memStorage();
+    const exact = (a: string, z: number) => exactWin(a, { x: 1, y: 1, width: 600, height: 400 }, z, { app_context: { exact_v: 1, address: a, opener: '', pinned: false, has_geometry: false } });
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-exact-stale-discard', desktop_id: 'primary', revision: serverRevision,
+      active_window_id: 'radio:', windows: [exact('radio:', 1), exact('paper:front', 2)],
+    };
+    let putMode: 'ok' | 'park' | 'down' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (putMode === 'down') throw new Error('offline');
+      if (init?.method === 'PUT') {
+        if (putMode === 'park') throw new Error('timeout');
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    const stalePages = files.get(P.PAGES_FILE)!.slice(); // includes W and the previous remote Exact marker
+    serverRevision = tok(2);
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    files.set(P.PAGES_FILE, stalePages); // simulate crash before stripped pages saved
+    P.forget();
+    resetDesktopSyncForTest();
+    putMode = 'down';
+    const first = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(first).not.toContain('mailbox:inbox');
+    expect(first).toContain('paper:front');
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+    expect(disk.pages.map((p: { address: string }) => p.address)).not.toContain('mailbox:inbox');
+    expect(disk.remoteExactAddresses).toEqual(expect.arrayContaining(['radio:', 'paper:front']));
+    expect(disk.remoteExactAddresses).not.toContain('mailbox:inbox');
+  });
+
+  test('exact remote crash-gap stale pages restore committed pin, and offline Discard or tapping cannot resurrect a held pin', async () => {
+    for (const variant of ['discard', 'tap-while-held'] as const) {
+      resetSeam();
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-exact-pin-stale-${variant}`;
+      bindSignedIn(key, `comp-exact-pin-stale-${variant}`);
+      const { storage, files } = memStorage();
+      const exact = (a: string, z: number) => exactWin(a, { x: 1, y: 1, width: 600, height: 400 }, z, { app_context: { exact_v: 1, address: a, opener: '', pinned: false, has_geometry: false } });
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = {
+        owner_id: `u-exact-pin-stale-${variant}`, desktop_id: 'primary', revision: serverRevision,
+        active_window_id: 'radio:', windows: [exact('radio:', 1), exact('paper:front', 2)],
+      };
+      let putMode: 'ok' | 'park' | 'down' = 'ok';
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (putMode === 'down') throw new Error('offline');
+        if (init?.method === 'PUT') {
+          if (putMode === 'park') throw new Error('timeout');
+          const body = JSON.parse(String(init.body));
+          if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesPin(storage, 'paper:front'); // true
+      const stalePages = files.get(P.PAGES_FILE)!.slice(); // has paper pinned true and committed pins false
+      putMode = 'park';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      serverRevision = tok(2);
+      putMode = 'ok';
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      expect((await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front')?.pinned).toBe(false);
+      files.set(P.PAGES_FILE, stalePages);
+      P.forget();
+      resetDesktopSyncForTest();
+      putMode = 'down';
+      expect((await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front')?.pinned).toBe(false);
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      if (variant === 'discard') {
+        expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+        expect(desktopHasAmbiguousDelta()).toBe(false);
+        expect((await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front')?.pinned).toBe(false);
+      } else {
+        // Tapping the remote-backed page while held does not push stale pinned state.
+        await P.pagesOpen(storage, 'paper:front', 'Paper');
+        putMode = 'ok';
+        await P.syncPagesToServer(storage, { allowWebProbe: false });
+        expect(pinOf()).toBe(false);
+        expect(desktopHasAmbiguousDelta()).toBe(true);
+        expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+      }
+      const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+      expect(disk.pages.find((p: { address: string }) => p.address === 'paper:front')?.pinned).toBe(false);
+      expect(disk.remoteExactPins).toEqual(expect.arrayContaining([['paper:front', false]]));
+      expect(pinOf()).toBe(false);
+    }
+  });
+
+  test('tapping a page before its unconfirmed pin is classified held cannot push the stale pin', async () => {
+    bindSignedIn('choir_sk_test-tap-before-held-pin', 'comp-tap-before-held-pin');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-tap-before-held-pin' });
+    const pinOf = () => serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned;
+    let putMode: 'ok' | 'park' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (putMode === 'park') throw new Error('timeout');
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front'); // true
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverRevision = tok(2); // unrelated server revision move, pin not applied
+    await P.pagesOpen(storage, 'paper:front', 'Paper'); // tap before held classification
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(pinOf()).toBe(false); // tap/open did not carry the unconfirmed pin
+    expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(pinOf()).toBe(false);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(false);
+  });
+
+  test('pin, close, then reopen before push preserves the pin via explicit delta.pinned', async () => {
+    bindSignedIn('choir_sk_test-pin-close-reopen', 'comp-pin-close-reopen');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-pin-close-reopen' });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front'); // true
+    await P.pagesClose(storage, 'paper:front');
+    await P.pagesReopen(storage);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    const paper = serverDesktop.windows.find((w: any) => w.window_id === 'paper:front');
+    expect(paper).toBeTruthy();
+    expect(paper?.app_context?.pinned).toBe(true);
+  });
+
+  test('tapping a newly opened pinned page before held classification cannot push the pin', async () => {
+    bindSignedIn('choir_sk_test-tap-new-page-pin', 'comp-tap-new-page-pin');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-tap-new-page-pin' });
+    let putMode: 'ok' | 'park' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (putMode === 'park') throw new Error('timeout');
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.pagesPin(storage, 'mailbox:inbox'); // true, server lacks mailbox
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverRevision = tok(2); // unrelated revision move
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W'); // tap before held classification
+    putMode = 'ok';
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    const win = serverDesktop.windows.find((w: any) => w.window_id === 'mailbox:inbox');
+    expect(win).toBeTruthy();
+    expect(win?.app_context?.pinned).toBe(false); // tap/open did not carry unconfirmed pin
+    expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(serverDesktop.windows.find((w: any) => w.window_id === 'mailbox:inbox')?.app_context?.pinned).toBe(false);
+  });
+
+  test('tapping a page another device closed before held classification cannot push the unconfirmed pin', async () => {
+    bindSignedIn('choir_sk_test-tap-closed-remote-pin', 'comp-tap-closed-remote-pin');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-tap-closed-remote-pin' });
+    let putMode: 'ok' | 'park' = 'ok';
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (putMode === 'park') throw new Error('timeout');
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front'); // true
+    putMode = 'park';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    // Another device closes paper:front while pin is unconfirmed.
+    serverDesktop = { ...serverDesktop, windows: serverDesktop.windows.filter((w: any) => w.window_id !== 'paper:front') };
+    serverRevision = tok(2);
+    await P.pageRequested(storage, 1, 'paper:front', 'Paper'); // tap/request before next sync
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    const paper = serverDesktop.windows.find((w: any) => w.window_id === 'paper:front');
+    expect(paper).toBeTruthy();
+    expect(paper?.app_context?.pinned).toBe(false);
+    expect(await P.discardDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned).toBe(false);
+  });
+
+  test('reopen after a synced close keeps a confirmed pin via explicit delta.pinned', async () => {
+    bindSignedIn('choir_sk_test-reopen-synced-close-pin', 'comp-reopen-synced-close-pin');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-reopen-synced-close-pin' });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesPin(storage, 'paper:front'); // confirmed pinned
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.find((w: any) => w.window_id === 'paper:front')?.app_context?.pinned).toBe(true);
+    await P.pagesClose(storage, 'paper:front');
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'paper:front')).toBe(false);
+    await P.pagesReopen(storage);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    const paper = serverDesktop.windows.find((w: any) => w.window_id === 'paper:front');
+    expect(paper).toBeTruthy();
+    expect(paper?.app_context?.pinned).toBe(true);
+    expect((await P.pagesView(storage)).rows.find((r) => r.address === 'paper:front')?.pinned).toBe(true);
+  });
+
+  test('a taken delta is visible and durably staged during pre-PUT GET, survives reload, and concurrent pull cannot hide it', async () => {
+    const key = 'choir_sk_test-preput-get-durable';
+    bindSignedIn(key, 'comp-preput-get-durable');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-preput-get-durable' });
+    let holdGet = false;
+    let releaseGet!: () => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const started = new Promise<void>((r) => { getStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : serverRevision === tok(2) ? 3 : 4);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (holdGet) {
+        holdGet = false;
+        getStarted();
+        await getGate;
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    holdGet = true;
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+    // The taken delta is visible and staged durably before the GET can return.
+    expect(hasPendingDesktopDelta()).toBe(true);
+    const staged = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(staged.staged).toBe(true);
+    expect(staged.baseRevision).toBe('');
+    expect(staged.delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(files.has('app:/data/desk-sync-delta.json')).toBe(false);
+    // A pull racing the pre-PUT GET must keep the live staged page visible.
+    const pull = P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    // Newer edit X during GET stays in the live file while W remains staged.
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-preput-get', 'X');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    const live = JSON.parse(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!));
+    expect(live.opened.map((p: { address: string }) => p.address)).toContain('pub:/pub/texture/x-preput-get');
+    expect(live.opened.map((p: { address: string }) => p.address)).not.toContain('mailbox:inbox');
+    const staged2 = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(staged2.staged).toBe(true);
+    expect(staged2.delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+
+    // Process dies while the GET is still outstanding, then relaunches and syncs.
+    P.forget();
+    resetDesktopSyncForTest();
+    bindSignedIn(key, 'comp-preput-get-durable');
+    releaseGet();
+    await push;
+    await pull;
+    await P.pagesView(storage);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-preput-get')).toBe(true);
+    const rows = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(rows).toContain('mailbox:inbox');
+    expect(rows).toContain('pub:/pub/texture/x-preput-get');
+  });
+
+  test('a stale pre-PUT GET failure after account switch cannot overwrite the new account pending edit', async () => {
+    bindSignedIn('choir_sk_test-stale-get-a', 'comp-stale-get-a');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-stale-get' });
+    let down = false;
+    let holdGet = false;
+    let failGet!: (e: Error) => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((_r, j) => { failGet = j; });
+    const started = new Promise<void>((r) => { getStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (down) throw new Error('offline');
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (holdGet) {
+        holdGet = false;
+        getStarted();
+        await getGate;
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'paper:a-private', 'A private');
+    await P.flushPages();
+    holdGet = true;
+    const pushA = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started;
+
+    // Switch to account B and make an offline B edit while A's old GET is still outstanding.
+    nextGeneration();
+    markAccountTransition();
+    await wipeDesktopSync(storage);
+    await P.wipePages(storage);
+    bindSignedIn('choir_sk_test-stale-get-b', 'comp-stale-get-b');
+    serverDesktop = desktop({ owner_id: 'u-stale-get', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)] });
+    serverRevision = tok(1);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    down = true;
+    await P.pagesOpen(storage, 'pub:/pub/texture/b-edit', 'B edit');
+    const seqBefore = desktopSyncDeltaSeq();
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect(seqBefore).toBeGreaterThan(0);
+    failGet(new Error('network'));
+    await pushA;
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect(desktopSyncDeltaSeq()).toBe(seqBefore);
+    const live = JSON.parse(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!));
+    expect(live.opened.map((p: { address: string }) => p.address)).toContain('pub:/pub/texture/b-edit');
+    expect(live.opened.map((p: { address: string }) => p.address)).not.toContain('paper:a-private');
+
+    down = false;
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/b-edit')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'paper:a-private')).toBe(false);
+    const rows = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(rows).toContain('pub:/pub/texture/b-edit');
+    expect(rows).not.toContain('paper:a-private');
+  });
+
+  test('a newer pin on a remote-backed held page stays visible on the next pagesView', async () => {
+    bindSignedIn('choir_sk_test-held-remote-live-pin', 'comp-held-remote-live-pin');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-remote-live-pin' });
+    let putMode: 'ok' | 'fail' = 'ok';
+    let noRevision = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (noRevision) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        if (putMode === 'fail') throw new Error('lost ack');
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, ...(noRevision ? {} : { revision: serverRevision }) }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putMode = 'fail';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    // Roll back to a server without a revision: the landed-but-unconfirmed open becomes held.
+    noRevision = true;
+    putMode = 'ok';
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+
+    await P.pagesPin(storage, 'mailbox:inbox'); // newer live pin true
+    const pinnedView = await P.pagesView(storage);
+    expect(pinnedView.rows.find((r) => r.address === 'mailbox:inbox')?.pinned).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    // Tapping again unpins rather than appearing to pin again.
+    await P.pagesPin(storage, 'mailbox:inbox');
+    const unpinnedView = await P.pagesView(storage);
+    expect(unpinnedView.rows.find((r) => r.address === 'mailbox:inbox')?.pinned).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+  });
+
+  test('a slow reconcile recovery write cannot regress a newer pull snapshot or committed order', async () => {
+    const key = 'choir_sk_test-reconcile-order-fence';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-reconcile-order-fence');
+    const { storage, files } = memStorage();
+    const seedSent = {
+      ownerDigest: owner,
+      opened: [{ address: 'mailbox:inbox', kind: 'mailbox', title: 'Mail', opener: '', pinned: false }],
+      closed: [],
+      pinned: [],
+      focused: 'mailbox:inbox',
+      frameOps: [],
+      stageFocus: null,
+      seq: 1,
+      held: false,
+    };
+    files.set(DESK_SYNC_RECOVERY_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: owner,
+      baseRevision: tok(1),
+      delta: seedSent,
+    })));
+    let serverRevision = tok(2);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-reconcile-order-fence' });
+    let gateHit!: () => void;
+    let releaseGate!: () => void;
+    const hit = new Promise<void>((r) => { gateHit = r; });
+    const gate = new Promise<void>((r) => { releaseGate = r; });
+    let armed = true;
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (armed && p === DESK_SYNC_HELD_FILE) {
+        armed = false;
+        gateHit();
+        await gate;
+      }
+      return origWrite(p, d);
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') return new Response('{}', { status: 500 });
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await hit; // push resolved inflight, committed rev2, and is paused in durable write
+    serverRevision = tok(3);
+    serverDesktop = {
+      ...serverDesktop,
+      windows: [
+        ...serverDesktop.windows,
+        exactWin('pub:/pub/texture/z-reconcile', { x: 220, y: 120, width: 520, height: 420 }, 3),
+      ],
+    };
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    releaseGate();
+    expect((await push).ok).toBe(false);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('pub:/pub/texture/z-reconcile')).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('pub:/pub/texture/z-reconcile');
+  });
+
+  test('a slow pull inflight recovery write cannot commit an older snapshot over a newer pull', async () => {
+    const key = 'choir_sk_test-pull-order-fence';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-pull-order-fence');
+    const { storage, files } = memStorage();
+    files.set(DESK_SYNC_RECOVERY_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: owner,
+      baseRevision: tok(1),
+      delta: {
+        ownerDigest: owner,
+        opened: [{ address: 'mailbox:inbox', kind: 'mailbox', title: 'Mail', opener: '', pinned: false }],
+        closed: [],
+        pinned: [],
+        focused: 'mailbox:inbox',
+        frameOps: [],
+        stageFocus: null,
+        seq: 1,
+        held: false,
+      },
+    })));
+    let serverRevision = tok(2);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-pull-order-fence' });
+    let gateHit!: () => void;
+    let releaseGate!: () => void;
+    const hit = new Promise<void>((r) => { gateHit = r; });
+    const gate = new Promise<void>((r) => { releaseGate = r; });
+    let armed = true;
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (armed && p === DESK_SYNC_HELD_FILE) {
+        armed = false;
+        gateHit();
+        await gate;
+      }
+      return origWrite(p, d);
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') return new Response('{}', { status: 500 });
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+
+    const first = pullDesktopState(storage, { allowWebProbe: false, force: true });
+    await hit; // first pull resolved inflight and is paused in durable write after claiming order
+    serverRevision = tok(3);
+    serverDesktop = {
+      ...serverDesktop,
+      windows: [
+        ...serverDesktop.windows,
+        exactWin('pub:/pub/texture/z-pull-fence', { x: 240, y: 140, width: 500, height: 420 }, 3),
+      ],
+    };
+    const second = await pullDesktopState(storage, { allowWebProbe: false, force: true });
+    expect(second?.remote.revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    releaseGate();
+    const older = await first;
+    expect(older?.remote.revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('pub:/pub/texture/z-pull-fence')).toBe(true);
+  });
+
+  test('a slow held write cannot delete the only durable copy of a change taken by a concurrent push', async () => {
+    const key = 'choir_sk_test-held-write-durable';
+    bindSignedIn(key, 'comp-held-write-durable');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-write-durable' });
+    let putFail = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(nextRevision++);
+        if (putFail) throw new Error('lost ack');
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'textures:', 'H');
+    putFail = true;
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    putFail = false;
+    serverDesktop = desktop({ owner_id: 'u-held-write-durable' });
+    serverRevision = tok(3);
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!)).toContain('mailbox:inbox');
+
+    let releaseHeld!: () => void;
+    let heldStarted!: () => void;
+    const heldGate = new Promise<void>((r) => { releaseHeld = r; });
+    const heldSeen = new Promise<void>((r) => { heldStarted = r; });
+    let gated = false;
+    let durable = true;
+    const bad: string[] = [];
+    const hasW = (): boolean => {
+      for (const p of ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]) {
+        const b = files.get(p);
+        if (b && new TextDecoder().decode(b).includes('mailbox:inbox')) return true;
+      }
+      return serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox');
+    };
+    const observe = (op: string): void => {
+      const now = hasW();
+      if (durable && !now) bad.push(op);
+      if (now) durable = true;
+    };
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    const origRm = fsAny.rm;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (!gated && p === DESK_SYNC_HELD_FILE) {
+        gated = true;
+        heldStarted();
+        await heldGate;
+      }
+      await origWrite(p, d);
+      observe(`write ${p}`);
+    };
+    fsAny.rm = async (p: string) => {
+      await origRm(p);
+      observe(`rm ${p}`);
+    };
+
+    const focus = P.pagesFocus(storage, 'mailbox:inbox');
+    await heldSeen; // older write is waiting in its held-file write
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await new Promise((r) => setTimeout(r, 20)); // push took W into staged recovery and queued behind the slow write
+    releaseHeld();
+    await focus;
+    expect((await push).ok).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect(bad).toEqual([]);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+  });
+
+  test('a failed recovery write keeps staged and newer live edits durable in the live fallback', async () => {
+    const key = 'choir_sk_test-recovery-failure-fallback';
+    bindSignedIn(key, 'comp-recovery-failure-fallback');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-recovery-failure-fallback' });
+    let holdGet = false;
+    let releaseGet!: () => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const started = new Promise<void>((r) => { getStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(serverRevision === tok(1) ? 2 : 3);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (holdGet) {
+        holdGet = false;
+        getStarted();
+        await getGate;
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+
+    let failRecovery = true;
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (failRecovery && p === DESK_SYNC_RECOVERY_FILE) throw new Error('disk full');
+      return origWrite(p, d);
+    };
+    holdGet = true;
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await started; // staging recovery failed; live fallback must still hold W
+    expect(files.has(DESK_SYNC_RECOVERY_FILE)).toBe(false);
+    expect(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!)).toContain('mailbox:inbox');
+    await P.pagesOpen(storage, 'pub:/pub/texture/x-recovery-failure', 'X');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    const fallback = new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!);
+    expect(fallback).toContain('mailbox:inbox');
+    expect(fallback).toContain('pub:/pub/texture/x-recovery-failure');
+
+    P.forget();
+    resetDesktopSyncForTest();
+    bindSignedIn(key, 'comp-recovery-failure-fallback');
+    failRecovery = false;
+    releaseGet();
+    await push;
+    await P.pagesView(storage);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'pub:/pub/texture/x-recovery-failure')).toBe(true);
+  });
+
+  test('a concurrent quarantine during a slow held write never deletes the only durable copy of W', async () => {
+    for (const trigger of ['pull', 'push-reconcile'] as const) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-quarantine-held-write-${trigger}`;
+      bindSignedIn(key, `comp-quarantine-held-write-${trigger}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let nextRevision = 2;
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-quarantine-${trigger}` });
+      let putFail = false;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (putFail) throw new Error('lost');
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(nextRevision++);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesOpen(storage, 'textures:', 'H');
+      putFail = true;
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      putFail = false;
+      serverDesktop = desktop({ owner_id: `u-quarantine-${trigger}` });
+      serverRevision = tok(20);
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      expect(desktopHasAmbiguousDelta()).toBe(true);
+      await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+      putFail = true;
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      putFail = false;
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+      expect(dec(DESK_SYNC_RECOVERY_FILE)).toContain('mailbox:inbox');
+      serverDesktop = desktop({ owner_id: `u-quarantine-${trigger}` });
+      serverRevision = tok(30);
+
+      let releaseHeld!: () => void;
+      let heldStarted!: () => void;
+      const heldGate = new Promise<void>((r) => { releaseHeld = r; });
+      const heldSeen = new Promise<void>((r) => { heldStarted = r; });
+      let gated = false;
+      const bad: string[] = [];
+      const hasW = (): boolean => ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]
+        .some((p) => dec(p).includes('mailbox:inbox'));
+      const fsAny = (storage as any).fs;
+      const origWrite = fsAny.atomicWriteFile;
+      const origRm = fsAny.rm;
+      const observe = (op: string): void => { if (!hasW()) bad.push(op); };
+      fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+        if (!gated && p === DESK_SYNC_HELD_FILE) {
+          gated = true;
+          heldStarted();
+          await heldGate;
+        }
+        await origWrite(p, d);
+        observe(`write ${p}`);
+      };
+      fsAny.rm = async (p: string) => {
+        await origRm(p);
+        observe(`rm ${p}`);
+      };
+
+      const edit = P.pagesFocus(storage, 'radio:');
+      await heldSeen;
+      const sync = trigger === 'pull'
+        ? P.syncPagesFromServer(storage, { allowWebProbe: false, force: true })
+        : P.syncPagesToServer(storage, { allowWebProbe: false });
+      await new Promise((r) => setTimeout(r, 20));
+      releaseHeld();
+      await edit;
+      await sync;
+      await flushDesktopDeltaWrites();
+      expect(bad).toEqual([]);
+      expect(hasW()).toBe(true);
+    }
+  });
+
+  test('a failed recovery rewrite of an already-sent delta never copies it into live pending', async () => {
+    const key = 'choir_sk_test-sent-recovery-failure';
+    bindSignedIn(key, 'comp-sent-recovery-failure');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-sent-recovery-failure' });
+    let putFail = false;
+    const puts: string[][] = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        puts.push(body.windows.map((w: any) => w.window_id));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(nextRevision++);
+        if (putFail) throw new Error('lost ack');
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putFail = true;
+    await P.syncPagesToServer(storage, { allowWebProbe: false }); // server applied W, ACK lost
+    putFail = false;
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (p === DESK_SYNC_RECOVERY_FILE) throw new Error('disk full');
+      return origWrite(p, d);
+    };
+    await P.pagesOpen(storage, 'textures:', 'Y');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    fsAny.atomicWriteFile = origWrite;
+    const liveAfterFailure = JSON.parse(dec('app:/data/desk-sync-delta.json'));
+    expect(liveAfterFailure.opened.map((p: { address: string }) => p.address)).not.toContain('mailbox:inbox');
+
+    serverDesktop = desktop({ owner_id: 'u-sent-recovery-failure' }); // another device closed W
+    serverRevision = tok(50);
+    P.forget();
+    resetDesktopSyncForTest();
+    bindSignedIn(key, 'comp-sent-recovery-failure');
+    puts.length = 0;
+    await P.pagesView(storage);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(puts.flat()).not.toContain('mailbox:inbox');
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+  });
+
+  test('failed staged and pre-PUT recovery writes keep unsent W in live and send no PUT', async () => {
+    const key = 'choir_sk_test-double-recovery-failure';
+    bindSignedIn(key, 'comp-double-recovery-failure');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-double-recovery-failure' });
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (p === DESK_SYNC_RECOVERY_FILE) throw new Error('disk full');
+      return origWrite(p, d);
+    };
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(puts).toBe(0);
+    expect(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!)).toContain('mailbox:inbox');
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    fsAny.atomicWriteFile = origWrite;
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+  });
+
+  test('a quarantine during empty held-slot removal keeps recovery until held is written', async () => {
+    for (const trigger of ['pull', 'push-reconcile'] as const) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-empty-held-quarantine-${trigger}`;
+      bindSignedIn(key, `comp-empty-held-quarantine-${trigger}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-empty-held-${trigger}` });
+      let loseNextPut = false;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (loseNextPut) {
+            loseNextPut = false;
+            throw new Error('lost before apply');
+          }
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(serverRevision === tok(1) ? 3 : 4);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+      loseNextPut = true;
+      expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+      await flushDesktopDeltaWrites();
+      expect(dec(DESK_SYNC_RECOVERY_FILE)).toContain('mailbox:inbox');
+      expect(desktopHasAmbiguousDelta()).toBe(false);
+      serverDesktop = desktop({ owner_id: `u-empty-held-${trigger}` });
+      serverRevision = tok(30);
+
+      let releaseHeldRead!: () => void;
+      let heldReadStarted!: () => void;
+      const heldReadGate = new Promise<void>((r) => { releaseHeldRead = r; });
+      const heldReadSeen = new Promise<void>((r) => { heldReadStarted = r; });
+      let gated = false;
+      const bad: string[] = [];
+      const hasW = (): boolean => ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]
+        .some((p) => dec(p).includes('mailbox:inbox'));
+      const fsAny = (storage as any).fs;
+      const origStat = fsAny.stat;
+      const origRead = fsAny.readFile;
+      const origWrite = fsAny.atomicWriteFile;
+      const origRm = fsAny.rm;
+      const hold = async (p: string): Promise<void> => {
+        if (!gated && p === DESK_SYNC_HELD_FILE) {
+          gated = true;
+          heldReadStarted();
+          await heldReadGate;
+        }
+      };
+      fsAny.stat = async (p: string) => { await hold(p); return origStat(p); };
+      fsAny.readFile = async (p: string) => { await hold(p); return origRead(p); };
+      fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+        await origWrite(p, d);
+        if (!hasW()) bad.push(`write ${p}`);
+      };
+      fsAny.rm = async (p: string) => {
+        await origRm(p);
+        if (!hasW()) bad.push(`rm ${p}`);
+      };
+
+      const edit = P.pagesFocus(storage, 'radio:');
+      await heldReadSeen;
+      const sync = trigger === 'pull'
+        ? P.syncPagesFromServer(storage, { allowWebProbe: false, force: true })
+        : P.syncPagesToServer(storage, { allowWebProbe: false });
+      await new Promise((r) => setTimeout(r, 20));
+      releaseHeldRead();
+      await edit;
+      await sync;
+      await flushDesktopDeltaWrites();
+      expect(bad).toEqual([]);
+      expect(hasW()).toBe(true);
+    }
+  });
+
+  test('a staged GET failure or 4xx restore while a write is past live retains recovery until live is written', async () => {
+    for (const mode of ['get-failure', '400-rejection'] as const) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-restore-mid-write-${mode}`;
+      bindSignedIn(key, `comp-restore-mid-write-${mode}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-restore-mid-${mode}` });
+      let getGate: Promise<void> | null = null;
+      let failGet = false;
+      let getStarted!: () => void;
+      const getSeen = new Promise<void>((r) => { getStarted = r; });
+      let putGate: Promise<void> | null = null;
+      let putStarted!: () => void;
+      let releasePut!: () => void;
+      const putSeen = new Promise<void>((r) => { putStarted = r; });
+      let firstPut = true;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (mode === '400-rejection' && firstPut) {
+            firstPut = false;
+            putStarted();
+            await putGate;
+            return new Response('{}', { status: 400 });
+          }
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        if (getGate) {
+          getStarted();
+          await getGate;
+        }
+        if (failGet) throw new Error('get failed');
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+
+      let releaseGet!: () => void;
+      if (mode === 'get-failure') {
+        getGate = new Promise<void>((r) => { releaseGet = r; });
+        failGet = true;
+      } else {
+        putGate = new Promise<void>((r) => { releasePut = r; });
+      }
+      const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+      if (mode === 'get-failure') {
+        await getSeen;
+      } else {
+        await putSeen;
+      }
+
+      let releaseHeldRead!: () => void;
+      let heldReadStarted!: () => void;
+      const heldReadGate = new Promise<void>((r) => { releaseHeldRead = r; });
+      const heldReadSeen = new Promise<void>((r) => { heldReadStarted = r; });
+      let gated = false;
+      const bad: string[] = [];
+      const hasW = (): boolean => ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]
+        .some((p) => dec(p).includes('mailbox:inbox'));
+      const fsAny = (storage as any).fs;
+      const origStat = fsAny.stat;
+      const origRead = fsAny.readFile;
+      const origWrite = fsAny.atomicWriteFile;
+      const origRm = fsAny.rm;
+      const hold = async (p: string): Promise<void> => {
+        if (!gated && p === DESK_SYNC_HELD_FILE) {
+          gated = true;
+          heldReadStarted();
+          await heldReadGate;
+        }
+      };
+      fsAny.stat = async (p: string) => { await hold(p); return origStat(p); };
+      fsAny.readFile = async (p: string) => { await hold(p); return origRead(p); };
+      fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+        await origWrite(p, d);
+        if (!hasW()) bad.push(`write ${p}`);
+      };
+      fsAny.rm = async (p: string) => {
+        await origRm(p);
+        if (!hasW()) bad.push(`rm ${p}`);
+      };
+
+      const edit = P.pagesFocus(storage, 'radio:');
+      await heldReadSeen;
+      if (mode === 'get-failure') {
+        releaseGet();
+      } else {
+        releasePut();
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      releaseHeldRead();
+      await edit;
+      await push;
+      await flushDesktopDeltaWrites();
+      expect(bad).toEqual([]);
+    }
+  });
+
+  test('a failed live cleanup before PUT prevents the PUT with no resurrection copy left in live', async () => {
+    const key = 'choir_sk_test-cleanup-live-failure';
+    bindSignedIn(key, 'comp-cleanup-live-failure');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-cleanup-live-failure' });
+    let puts = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    const origRm = fsAny.rm;
+    let recoveryWrites = 0;
+    let failCleanupRm = true;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (p === DESK_SYNC_RECOVERY_FILE) {
+        recoveryWrites += 1;
+        if (recoveryWrites === 2) throw new Error('transient recovery write failure');
+      }
+      return origWrite(p, d);
+    };
+    fsAny.rm = async (p: string) => {
+      if (failCleanupRm && p === 'app:/data/desk-sync-delta.json' && recoveryWrites >= 3) {
+        throw new Error('transient live rm failure');
+      }
+      return origRm(p);
+    };
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    expect(puts).toBe(0);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(false);
+    expect(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!)).toContain('mailbox:inbox');
+    fsAny.atomicWriteFile = origWrite;
+    fsAny.rm = origRm;
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+  });
+
+  test('a failed live write after GET failure or 400 rejection keeps recovery so open/close intent is not lost', async () => {
+    for (const variant of [
+      { op: 'open', mode: 'get-one' },
+      { op: 'open', mode: 'get-all' },
+      { op: 'close', mode: 'get-one' },
+      { op: 'close', mode: 'get-all' },
+      { op: 'open', mode: '400-one' },
+    ] as const) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-live-write-loss-${variant.op}-${variant.mode}`;
+      bindSignedIn(key, `comp-live-write-loss-${variant.op}-${variant.mode}`);
+      const { storage, files } = memStorage();
+      let serverRevision = tok(1);
+      let nextRevision = 2;
+      let serverDesktop: Record<string, any> = desktop({ owner_id: `u-live-write-${variant.op}-${variant.mode}` });
+      if (variant.op === 'close') {
+        serverDesktop = {
+          ...serverDesktop,
+          windows: [...serverDesktop.windows, exactWin('mailbox:inbox', { x: 1, y: 1, width: 600, height: 400 }, 3)],
+        };
+      }
+      let getGate: Promise<void> | null = null;
+      let getStarted!: () => void;
+      const getSeen = new Promise<void>((r) => { getStarted = r; });
+      let failGet = false;
+      const fsAny = (storage as any).fs;
+      const origWrite = fsAny.atomicWriteFile;
+      let failedLiveWrites = 0;
+      let failAllWrites = false;
+      let firstPut = true;
+      const installLiveFailure = (): void => {
+        fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+          if (failAllWrites) throw new Error('ENOSPC');
+          if (p === 'app:/data/desk-sync-delta.json' && failedLiveWrites++ === 0) throw new Error('ENOSPC');
+          return origWrite(p, d);
+        };
+      };
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (variant.mode === '400-one' && firstPut) {
+            firstPut = false;
+            installLiveFailure();
+            return new Response('{}', { status: 400 });
+          }
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(nextRevision++);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        if (getGate) {
+          getStarted();
+          await getGate;
+        }
+        if (failGet) throw new Error('get failed');
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+      const durableW = (): boolean => ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]
+        .some((p) => dec(p).includes('mailbox:inbox'));
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      if (variant.op === 'open') await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+      else await P.pagesClose(storage, 'mailbox:inbox');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+
+      let releaseGet!: () => void;
+      if (variant.mode.startsWith('get')) {
+        getGate = new Promise<void>((r) => { releaseGet = r; });
+        failGet = true;
+      }
+      const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+      if (variant.mode.startsWith('get')) {
+        await getSeen;
+        if (variant.mode === 'get-all') failAllWrites = true;
+        installLiveFailure();
+        releaseGet();
+      }
+      await push;
+      await flushDesktopDeltaWrites();
+      fsAny.atomicWriteFile = origWrite;
+      expect(durableW()).toBe(true);
+
+      P.forget();
+      resetDesktopSyncForTest();
+      bindSignedIn(key, `comp-live-write-loss-${variant.op}-${variant.mode}`);
+      failGet = false;
+      getGate = null;
+      await P.pagesView(storage);
+      await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+      await P.syncPagesToServer(storage, { allowWebProbe: false });
+      const onServer = serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox');
+      expect(onServer).toBe(variant.op === 'open');
+    }
+  });
+
+  test('a newer pin during GET with failing live writes sends no PUT and keeps W durable', async () => {
+    const key = 'choir_sk_test-put-cleanup-write-failure';
+    bindSignedIn(key, 'comp-put-cleanup-write-failure');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-put-cleanup-write-failure' });
+    let puts = 0;
+    let holdGet = false;
+    let releaseGet!: () => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const getSeen = new Promise<void>((r) => { getStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      if (holdGet) {
+        holdGet = false;
+        getStarted();
+        await getGate;
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    holdGet = true;
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await getSeen;
+    await P.pagesPin(storage, 'paper:front');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (p === 'app:/data/desk-sync-delta.json') throw new Error('ENOSPC');
+      return origWrite(p, d);
+    };
+    releaseGet();
+    expect((await push).ok).toBe(false);
+    await flushDesktopDeltaWrites();
+    expect(puts).toBe(0);
+    const durable = [DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE, 'app:/data/desk-sync-delta.json']
+      .some((p) => (files.get(p) ? new TextDecoder().decode(files.get(p)!) : '').includes('mailbox:inbox'));
+    expect(durable).toBe(true);
+  });
+
+  test('a staged write replacing recovery preserves held W when held changed during the slow held write', async () => {
+    const key = 'choir_sk_test-held-preserved-staged';
+    bindSignedIn(key, 'comp-held-preserved-staged');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-preserved-staged' });
+    let putFail = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (putFail) throw new Error('lost');
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(nextRevision++);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    const dec = (p: string): string => files.get(p) ? new TextDecoder().decode(files.get(p)!) : '';
+    const durableW = (): boolean => ['app:/data/desk-sync-delta.json', DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE]
+      .some((p) => dec(p).includes('mailbox:inbox'));
+    await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    await P.pagesOpen(storage, 'textures:', 'H');
+    putFail = true;
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    putFail = false;
+    serverDesktop = desktop({ owner_id: 'u-held-preserved-staged' });
+    serverRevision = tok(20);
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    putFail = true;
+    await P.syncPagesToServer(storage, { allowWebProbe: false });
+    putFail = false;
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect(dec(DESK_SYNC_RECOVERY_FILE)).toContain('mailbox:inbox');
+    serverDesktop = desktop({ owner_id: 'u-held-preserved-staged' });
+    serverRevision = tok(30);
+
+    let releaseHeld!: () => void;
+    let heldStarted!: () => void;
+    const heldGate = new Promise<void>((r) => { releaseHeld = r; });
+    const heldSeen = new Promise<void>((r) => { heldStarted = r; });
+    let gated = false;
+    const bad: string[] = [];
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    const origRm = fsAny.rm;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (!gated && p === DESK_SYNC_HELD_FILE) {
+        gated = true;
+        heldStarted();
+        await heldGate;
+      }
+      await origWrite(p, d);
+      if (!durableW()) bad.push(`write ${p}`);
+    };
+    fsAny.rm = async (p: string) => {
+      await origRm(p);
+      if (!durableW()) bad.push(`rm ${p}`);
+    };
+    const edit = P.pagesFocus(storage, 'radio:');
+    await heldSeen;
+    const pull = P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await new Promise((r) => setTimeout(r, 30));
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await new Promise((r) => setTimeout(r, 30));
+    releaseHeld();
+    await edit;
+    await pull;
+    await push;
+    await flushDesktopDeltaWrites();
+    expect(bad).toEqual([]);
+    expect(durableW()).toBe(true);
+  });
+
+  test('reopening a pinned page whose close is in an inflight push keeps the pin removed across failures and reload', async () => {
+    for (const mode of ['get-fail', '400', 'lost-put', 'crash-get', 'push-success', 'close-open-before-push'] as const) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-inflight-close-reopen-${mode}`;
+      bindSignedIn(key, `comp-inflight-close-reopen-${mode}`);
+      const { storage } = memStorage();
+      let serverRevision = tok(1);
+      let nextRevision = 2;
+      const textures = exactWin('textures:', { x: 30, y: 30, width: 500, height: 400 }, 3);
+      const pinnedTextures = { ...textures, app_context: { ...textures.app_context, pinned: true } };
+      let serverDesktop: Record<string, any> = desktop({
+        owner_id: `u-inflight-close-reopen-${mode}`,
+        windows: [...desktop({ owner_id: 'x' }).windows, pinnedTextures],
+      });
+      let holdGet = false;
+      let getGate: Promise<void> | null = null;
+      let releaseGet!: () => void;
+      let getStarted!: () => void;
+      const getSeen = new Promise<void>((r) => { getStarted = r; });
+      let failGet = false;
+      let firstPut = true;
+      let return400 = false;
+      let losePut = false;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') {
+          if (firstPut && return400) {
+            firstPut = false;
+            return new Response('{}', { status: 400 });
+          }
+          if (firstPut && losePut) {
+            firstPut = false;
+            throw new Error('lost before apply');
+          }
+          firstPut = false;
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          serverRevision = tok(nextRevision++);
+          return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+        }
+        if (holdGet) {
+          holdGet = false;
+          getStarted();
+          await getGate;
+        }
+        if (failGet) throw new Error('get failed');
+        return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+      }) as never;
+      const serverPinned = (): boolean | undefined =>
+        serverDesktop.windows.find((w: any) => w.window_id === 'textures:')?.app_context?.pinned;
+      await P.syncPagesFromServer(storage, { allowWebProbe: false });
+      expect((await P.pagesView(storage)).rows.find((r) => r.address === 'textures:')?.pinned).toBe(true);
+      await P.pagesClose(storage, 'textures:');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+
+      if (mode === 'close-open-before-push') {
+        await P.pagesOpen(storage, 'textures:', 'Textures');
+        expect((await P.pagesView(storage)).rows.find((r) => r.address === 'textures:')?.pinned).toBe(false);
+        expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+      } else {
+        holdGet = true;
+        getGate = new Promise<void>((r) => { releaseGet = r; });
+        if (mode === 'get-fail') failGet = true;
+        if (mode === '400') return400 = true;
+        if (mode === 'lost-put') losePut = true;
+        const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+        await getSeen;
+        await P.pagesOpen(storage, 'textures:', 'Textures');
+        await P.flushPages();
+        await flushDesktopDeltaWrites();
+        if (mode === 'crash-get') {
+          P.forget();
+          resetDesktopSyncForTest();
+          bindSignedIn(key, `comp-inflight-close-reopen-${mode}`);
+          releaseGet();
+          await push;
+        } else {
+          releaseGet();
+          await push;
+        }
+        await flushDesktopDeltaWrites();
+        if (mode !== 'crash-get') {
+          P.forget();
+          resetDesktopSyncForTest();
+          bindSignedIn(key, `comp-inflight-close-reopen-${mode}`);
+        }
+        failGet = false;
+        return400 = false;
+        losePut = false;
+        getGate = null;
+        await P.pagesView(storage);
+        await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+        await P.syncPagesToServer(storage, { allowWebProbe: false });
+      }
+      expect(serverPinned()).toBe(false);
+      const rows = (await P.pagesView(storage)).rows;
+      expect(rows.find((r) => r.address === 'textures:')?.pinned).toBe(false);
+    }
+  });
+
+  test('non-forced cached pull keeps live and staged pending pages visible and in PAGES_FILE', async () => {
+    const key = 'choir_sk_test-nonforced-cached-pull';
+    bindSignedIn(key, 'comp-nonforced-cached-pull');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-nonforced-cached-pull' });
+    let offline = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (offline) throw new Error('offline');
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.pagesOpen(storage, 'textures:', 'Textures');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    offline = true;
+    const res = await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(res.ok).toBe(true);
+    const rows = (await P.pagesView(storage)).rows.map((r) => r.address);
+    expect(rows).toContain('mailbox:inbox');
+    expect(rows).toContain('textures:');
+    const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+    expect(disk.pages.map((p: { address: string }) => p.address)).toEqual(expect.arrayContaining(['mailbox:inbox', 'textures:']));
+    expect(hasPendingDesktopDelta()).toBe(true);
+
+    // Staged pre-PUT delta (inflightRecord still null) is also overlaid by a non-forced cached pull.
+    offline = false;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.pagesOpen(storage, 'pub:/pub/texture/staged-cached', 'Staged Cached');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    let holdGet = true;
+    let releaseGet!: () => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const getSeen = new Promise<void>((r) => { getStarted = r; });
+    const baseFetch = globalThis.fetch as unknown as (u: string, init?: RequestInit) => Promise<Response>;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (holdGet && String(u).endsWith(DESKTOP_STATE_PATH) && init?.method !== 'PUT') {
+        holdGet = false;
+        getStarted();
+        await getGate;
+      }
+      return baseFetch(u, init);
+    }) as never;
+    const push = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await getSeen;
+    const cached = await pullDesktopState(storage, { allowWebProbe: false });
+    expect(cached?.remote.byAddress.has('pub:/pub/texture/staged-cached')).toBe(true);
+    releaseGet();
+    await push;
+    await flushDesktopDeltaWrites();
+  });
+
+  test('Reapply that commits bumps the desktop sync epoch for web desk reload', async () => {
+    const key = 'choir_sk_test-reapply-epoch';
+    bindSignedIn(key, 'comp-reapply-epoch');
+    const { storage } = memStorage();
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-reapply-epoch' });
+    let losePut = true;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (losePut) {
+          losePut = false;
+          throw new Error('lost before apply');
+        }
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(nextRevision++);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverDesktop = desktop({ owner_id: 'u-reapply-epoch' });
+    serverRevision = tok(20);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    const epochBefore = desktopSyncEpoch();
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    expect(desktopSyncEpoch()).toBeGreaterThan(epochBefore);
+    expect(serverDesktop.windows.some((w: any) => w.window_id === 'mailbox:inbox')).toBe(true);
+  });
+
+  test('failed Reapply writes keep the held file so the change and notice survive reload', async () => {
+    const key = 'choir_sk_test-reapply-storage-failure';
+    bindSignedIn(key, 'comp-reapply-storage-failure');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-reapply-storage-failure' });
+    let losePut = true;
+    let offline = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (offline) throw new Error('offline');
+      if (init?.method === 'PUT') {
+        if (losePut) {
+          losePut = false;
+          throw new Error('lost before apply');
+        }
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(nextRevision++);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false);
+    serverDesktop = desktop({ owner_id: 'u-reapply-storage-failure' });
+    serverRevision = tok(20);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!)).toContain('mailbox:inbox');
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async () => { throw new Error('ENOSPC'); };
+    offline = true;
+    const epochBeforeFailedReapply = desktopSyncEpoch();
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(false);
+    expect(desktopSyncEpoch()).toBeGreaterThan(epochBeforeFailedReapply);
+    expect(files.has(DESK_SYNC_HELD_FILE)).toBe(true);
+    expect(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!)).toContain('mailbox:inbox');
+    fsAny.atomicWriteFile = origWrite;
+    offline = false;
+    P.forget();
+    resetDesktopSyncForTest();
+    bindSignedIn(key, 'comp-reapply-storage-failure');
+    await P.pagesView(storage);
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
+  });
+
+  test('opening a page while a forced pull saves the desk cache leaves the page visible and saved', async () => {
+    const key = 'choir_sk_test-pull-cache-open-race';
+    bindSignedIn(key, 'comp-pull-cache-open-race');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = desktop({ owner_id: 'u-pull-cache-open-race' });
+    let offline = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (offline) throw new Error('offline');
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    let releaseDeskWrite!: () => void;
+    let deskWriteStarted!: () => void;
+    const deskGate = new Promise<void>((r) => { releaseDeskWrite = r; });
+    const deskSeen = new Promise<void>((r) => { deskWriteStarted = r; });
+    let gated = false;
+    const fsAny = (storage as any).fs;
+    const origWrite = fsAny.atomicWriteFile;
+    fsAny.atomicWriteFile = async (p: string, d: Uint8Array) => {
+      if (!gated && p === DESK_FRAMES_FILE) {
+        gated = true;
+        deskWriteStarted();
+        await deskGate;
+      }
+      return origWrite(p, d);
+    };
+    const pull = P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await deskSeen;
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    offline = true;
+    releaseDeskWrite();
+    await pull;
+    fsAny.atomicWriteFile = origWrite;
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+    expect(disk.pages.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    offline = false;
+  });
+
+  test('cached non-forced pull over a Svelte-only desktop keeps preexisting local pages plus pending opens', async () => {
+    const key = 'choir_sk_test-svelte-cached-preserve';
+    bindSignedIn(key, 'comp-svelte-cached-preserve');
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: sha256(key),
+      pages: [
+        { address: 'radio:', kind: 'radio', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', kind: 'paper', title: 'Paper', opener: 'radio:', pinned: true },
+        { address: 'textures:', kind: 'textures', title: 'Textures', opener: 'radio:', pinned: false },
+      ],
+      recency: ['textures:', 'paper:front', 'radio:'],
+    })));
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = {
+      owner_id: 'u-svelte-cached-preserve', desktop_id: 'primary', active_window_id: '', windows: [SVELTE_WINDOW],
+    };
+    let offline = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (offline) throw new Error('offline');
+      if (init?.method === 'PUT') return new Response('{}', { status: 500 });
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    const before = (await P.pagesView(storage)).rows;
+    expect(before.map((r) => r.address)).toEqual(expect.arrayContaining(['radio:', 'paper:front', 'textures:']));
+    expect(before.find((r) => r.address === 'paper:front')?.pinned).toBe(true);
+    offline = true;
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    const res = await P.syncPagesFromServer(storage, { allowWebProbe: false });
+    expect(res.ok).toBe(true);
+    const rows = (await P.pagesView(storage)).rows;
+    expect(rows.map((r) => r.address)).toEqual(expect.arrayContaining(['radio:', 'paper:front', 'textures:', 'mailbox:inbox']));
+    expect(rows.find((r) => r.address === 'paper:front')?.pinned).toBe(true);
+    const disk = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
+    expect(disk.pages.map((p: { address: string }) => p.address)).toEqual(expect.arrayContaining(['radio:', 'paper:front', 'textures:', 'mailbox:inbox']));
+    expect(disk.exactRemote).not.toBe(true);
   });
 });

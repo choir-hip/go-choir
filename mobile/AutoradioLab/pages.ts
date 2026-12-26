@@ -10,16 +10,24 @@ import { forgetShownRoute, launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppe
 import {
   applyPendingPageDelta,
   cachedRemoteDesktop,
+  committedRemotePageState,
   desktopSnapshotRevision,
   desktopSyncEpoch,
+  desktopHeldPageEffects,
+  desktopSyncRecoveryView,
+  desktopLivePagePin,
+  discardAmbiguousDesktopDelta,
   flushDesktopDeltaWrites,
   hasPendingDesktopDelta,
+  hydratePersistedDelta,
   notePageOp,
   notePagesOpenSet,
   pullDesktopState,
+  reapplyAmbiguousDesktopDelta,
   setLocalCacheOwnerDigest,
   syncDesktopPush,
   verifiedOwnerDigest,
+  type PageBaseline,
   type ParsedRemoteDesktop,
 } from './desktop-sync.ts';
 import { sealingBlocked } from './api.ts';
@@ -94,7 +102,11 @@ let localOwnerDigest = '';           // account digest persisted in PAGES_FILE (
 let pagesOwner = '';                 // provenance of the in-memory open-page snapshot (persisted/applied owner, '' untagged fresh)
 let launchDeepLink: string | null = null;
 let launchDeepLinkTrimmed: string[] = [];
+let launchDeepLinkBaseline: PageBaseline | null = null;
 let launchDeepLinkRead = false;
+let remoteExactPages = false;
+let remoteExactAddresses = new Set<string>();
+let remoteExactPinned = new Map<string, boolean>();
 
 const radioPage = (): Page => ({ address: RADIO, kind: 'radio', title: 'Autoradio', opener: '', pinned: false });
 function focusLocked(address: string): void { recency = [address, ...recency.filter((a) => a !== address)]; }
@@ -146,6 +158,16 @@ function openRoute(rawAddress: string): { page: Page; trimmed: string[] } {
 
 function applyRemotePages(remote: ParsedRemoteDesktop, ownerDigest: string): void {
   if (remote.hasExact) {
+    remoteExactPages = true;
+    const committed = committedRemotePageState(ownerDigest);
+    const pins = new Map<string, boolean>();
+    if (committed) {
+      for (const [addr, pin] of committed) pins.set(canonical(addr), pin);
+    } else {
+      for (const p of remote.pages) pins.set(canonical(p.address), p.pinned === true);
+    }
+    remoteExactAddresses = new Set([...pins.keys()].filter((a) => a !== ''));
+    remoteExactPinned = pins;
     pages = remote.pages.map((p) => ({ ...p }));
     recency = remote.recency.slice();
     if (!pages.some((p) => p.address === RADIO)) {
@@ -153,11 +175,79 @@ function applyRemotePages(remote: ParsedRemoteDesktop, ownerDigest: string): voi
       recency.push(RADIO);
     }
   } else {
+    remoteExactPages = false;
+    remoteExactAddresses = new Set();
+    remoteExactPinned = new Map();
     pages = [radioPage()];
     recency = [RADIO];
   }
   pagesOwner = ownerDigest;
   notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
+}
+
+/** Keep newer same-owner live pending edits visible on top of a committed remote snapshot. Held never overlays. */
+function overlayPendingPages(): void {
+  if (!hasPendingDesktopDelta()) return;
+  const applied = applyPendingPageDelta(pages, recency);
+  pages = applied.pages;
+  recency = applied.recency;
+  notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
+}
+
+/** Restore pre-held page state: remove newly held opens, keep preexisting/reopened pages, restore baseline pins. */
+function stripHeldFromLocalPages(): boolean {
+  const owner = pagesOwner || localOwnerDigest || verifiedOwnerDigest();
+  const effects = desktopHeldPageEffects(owner);
+  if (!effects || (effects.opened.size === 0 && effects.pinned.size === 0)) return false;
+  let changed = false;
+  const kept: Page[] = [];
+  for (const p of pages) {
+    const addr = canonical(p.address);
+    const heldOpen = addr !== RADIO && effects.opened.has(addr);
+    const heldPin = effects.pinned.has(addr);
+    if (!heldOpen && !heldPin) {
+      kept.push(p);
+      continue;
+    }
+    // A newer live/inflight pin is user intent on top of any held state and must stay visible.
+    const livePin = desktopLivePagePin(addr, owner);
+    // A page that came from the last committed remote snapshot is read authority for presence, but a held pin
+    // must still restore the committed pinned value (not the stale local pin) here.
+    if (remoteExactPages && remoteExactAddresses.has(addr)) {
+      const targetPin = livePin !== undefined ? livePin : remoteExactPinned.get(addr);
+      if (targetPin !== undefined && p.pinned !== targetPin) {
+        kept.push({ ...p, pinned: targetPin });
+        changed = true;
+      } else {
+        kept.push(p);
+      }
+      continue;
+    }
+    const base = effects.baseline.get(addr);
+    if (heldOpen) {
+      if (!base) { changed = true; continue; }
+      if (!base.present) { changed = true; continue; }
+    }
+    let pinned = p.pinned;
+    if (livePin !== undefined) pinned = livePin;
+    else if (base) pinned = base.pinned;
+    else if (heldPin) {
+      const target = effects.pinned.get(addr)!;
+      if (pinned === target) pinned = !target;
+    }
+    if (pinned !== p.pinned) {
+      kept.push({ ...p, pinned });
+      changed = true;
+    } else {
+      kept.push(p);
+    }
+  }
+  if (!changed) return false;
+  pages = kept;
+  const present = new Set(pages.map((p) => canonical(p.address)));
+  recency = recency.filter((a) => present.has(canonical(a)));
+  notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
+  return true;
 }
 
 /** Strictly local-first read (never blocks on network GET). One read at a time (single flight). */
@@ -171,17 +261,54 @@ async function load(storage: Storage | undefined): Promise<void> {
         if (mine !== epoch) return;                                        // wiped while reading: this is the old account's file
         const v = validated(stored);
         pages = v.pages; recency = v.recency;
+        const storedObj = stored && typeof stored === 'object' ? stored as { exactRemote?: unknown; remoteExactAddresses?: unknown; remoteExactPins?: unknown } : {};
+        remoteExactPages = storedObj.exactRemote === true;
+        const rawAddresses = Array.isArray(storedObj.remoteExactAddresses)
+          ? storedObj.remoteExactAddresses.filter((a): a is string => typeof a === 'string').map(canonical)
+          : (remoteExactPages ? v.pages.map((p) => canonical(p.address)) : []);
+        remoteExactAddresses = new Set(rawAddresses.filter((a) => a !== ''));
+        const pins = new Map<string, boolean>();
+        if (Array.isArray(storedObj.remoteExactPins)) {
+          for (const pair of storedObj.remoteExactPins) {
+            if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') continue;
+            const a = canonical(pair[0]);
+            if (a !== '') pins.set(a, pair[1] === true);
+          }
+        } else if (remoteExactPages) {
+          // Legacy marker without pinned state: preserve current page pins rather than guessing.
+          for (const p of v.pages) pins.set(canonical(p.address), p.pinned === true);
+        }
+        remoteExactPinned = pins;
+        for (const a of remoteExactAddresses) if (!pins.has(a)) {
+          const p = v.pages.find((x) => canonical(x.address) === a);
+          pins.set(a, p?.pinned === true);
+        }
         localOwnerDigest = v.ownerDigest;
         pagesOwner = v.ownerDigest;
         setLocalCacheOwnerDigest(v.ownerDigest);
         openLocked(radioPage());                                           // every launch lands on the radio
+        if (storage && localOwnerDigest !== '' && !sealingBlocked()) {
+          await hydratePersistedDelta(storage, localOwnerDigest, accountGeneration(), { removeMismatch: false });
+          if (mine !== epoch) return;
+        }
         if (!launchDeepLinkRead) {
           launchDeepLinkRead = true;
           launchDeepLink = launchRoute();                                  // on the web, unless the address names a page (web-route.ts)
         }
         if (launchDeepLink !== null) {
-          const { trimmed } = openRoute(launchDeepLink);
-          launchDeepLinkTrimmed = trimmed;
+          const addr = canonical(launchDeepLink);
+          const heldOpen = addr !== RADIO && desktopHeldPageEffects(localOwnerDigest)?.opened.has(addr) === true;
+          if (heldOpen) {
+            // Reload/launch navigation must not supersede a held open or push it; keep the notice choice.
+            launchDeepLink = null;
+            launchDeepLinkBaseline = null;
+            launchDeepLinkTrimmed = [];
+          } else {
+            const existing = pages.find((x) => canonical(x.address) === addr);
+            launchDeepLinkBaseline = { present: !!existing, pinned: existing?.pinned === true };
+            const { trimmed } = openRoute(launchDeepLink);
+            launchDeepLinkTrimmed = trimmed;
+          }
         }
         notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
         loaded = true;
@@ -199,6 +326,11 @@ let bgStorage: Promise<void> = Promise.resolve();
 function encodePagesFile(): Uint8Array {
   const body: Record<string, unknown> = { pages, recency };
   if (localOwnerDigest !== '') body.ownerDigest = localOwnerDigest;
+  if (remoteExactPages) {
+    body.exactRemote = true;
+    body.remoteExactAddresses = [...remoteExactAddresses];
+    body.remoteExactPins = [...remoteExactPinned.entries()];
+  }
   return new TextEncoder().encode(JSON.stringify(body));
 }
 /** Saves run one after another, starting synchronously inside the active answer when idle and coalescing rapid taps so the last state always wins the file.
@@ -236,6 +368,34 @@ function view(): PageList {
   return { rows, top: top?.address ?? '', topKind: top?.kind ?? '', topTitle: top?.title ?? '', count: pages.length };
 }
 
+/** Navigation (popstate/deep-link) opens a new page with its pre-navigation baseline, focuses an existing
+ *  page, or does nothing to a held-open address so navigation never supersedes held intent or pushes it. */
+function openNavigationPage(
+  rawAddress: string,
+  baselineOverride: PageBaseline | null,
+  forceBaselineOpen: boolean,
+  storage: Storage | undefined,
+  gen: number,
+): void {
+  const addr = canonical(rawAddress);
+  const owner = pagesOwner || localOwnerDigest || verifiedOwnerDigest();
+  const effects = desktopHeldPageEffects(owner);
+  if (addr !== RADIO && effects?.opened.has(addr)) {
+    if (pages.some((p) => canonical(p.address) === addr)) focusLocked(addr);
+    return;
+  }
+  const existing = pages.find((p) => canonical(p.address) === addr);
+  if (existing && !(forceBaselineOpen && baselineOverride?.present === false)) {
+    openLocked(existing);
+    notePageOp('focus', { address: existing.address }, pages, recency, gen, storage, pagesOwner);
+    return;
+  }
+  const baseline = baselineOverride ?? { present: false, pinned: false };
+  const { page, trimmed } = openRoute(addr);
+  for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+  notePageOp('open', { page, baseline }, pages, recency, gen, storage, pagesOwner);
+}
+
 /** The voice's copy: native keeps no set, only the pages as FACTS (OpenPageFacts, LocalAck.swift): which page is in front (the acknowledgement names it, the local model warms on it, a page left
  * posts what was typed on it) and the list the retrieval ask carries. Pushed through the one narrow app-module op `pagesMirror` after every change, with the account generation the change began under:
  * native refuses a push older than one it has seen. Best effort: no module (Android, the web) or a failed call loses nothing, the set is this file's. */
@@ -254,13 +414,12 @@ export async function pagesView(storage: Storage | undefined): Promise<PageList>
   // On the web the file is read on every ask, so the runtime watches it and a `popstate` can ask again (web-route.ts ROUTE_TOPIC).
   if (onWeb() && storage) { try { await storage.fs.readFile(ROUTE_TOPIC); } catch { /* none kept yet */ } }
   await load(storage);
+  if (gen === accountGeneration() && !sealingBlocked() && stripHeldFromLocalPages()) await save(storage, gen);
   const named = loaded ? takePoppedRoute() : null;
   if (named !== null && gen === accountGeneration()) {
     const addr = canonical(named);
-    if (launchDeepLink !== null && canonical(launchDeepLink) !== addr) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
-    const { page, trimmed } = openRoute(addr);
-    for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-    notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
+    if (launchDeepLink !== null && canonical(launchDeepLink) !== addr) { launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkBaseline = null; }
+    openNavigationPage(addr, null, false, storage, gen);
     await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
   }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
@@ -278,17 +437,23 @@ export async function syncPagesFromServer(
   const preOwner = localOwnerDigest;
   const res = await pullDesktopState(storage, opts);
   if (!res || mine !== epoch || gen !== accountGeneration() || sealingBlocked() || res.rev !== desktopSnapshotRevision()) {
+    if (mine === epoch && gen === accountGeneration() && !sealingBlocked() && stripHeldFromLocalPages()) {
+      await Promise.all([save(storage, gen), mirror(gen)]);
+    }
     return { ok: false, epoch: desktopSyncEpoch(), pages: view() };
   }
   if (res.remote.hasExact) {
     applyRemotePages(res.remote, res.digest);
+    // Cached/fresh snapshots can predate newer live or staged pending edits; never hide them from
+    // pages or persist a PAGES_FILE without them.
+    overlayPendingPages();
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
+      const baseline = launchDeepLinkBaseline;
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
-      const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
+      launchDeepLinkBaseline = null;
+      openNavigationPage(deep, baseline, false, storage, gen);
     }
     notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     localOwnerDigest = res.digest;
@@ -296,6 +461,9 @@ export async function syncPagesFromServer(
     await Promise.all([save(storage, gen), mirror(gen)]);
   } else if (preOwner !== '' && preOwner === res.digest) {
     // Same-account tagged local desktop preserved when remote has no Exact windows yet (B3).
+    remoteExactPages = false;
+    remoteExactAddresses = new Set();
+    remoteExactPinned = new Map();
     const applied = applyPendingPageDelta(pages, recency);
     pages = applied.pages;
     recency = applied.recency;
@@ -304,14 +472,15 @@ export async function syncPagesFromServer(
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       const loadTrimmed = launchDeepLinkTrimmed;
+      const baseline = launchDeepLinkBaseline;
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
+      launchDeepLinkBaseline = null;
       for (const gone of loadTrimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-      const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
+      openNavigationPage(deep, baseline, true, storage, gen);
       changed = true;
     }
+    if (stripHeldFromLocalPages()) changed = true;
     notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     setLocalCacheOwnerDigest(res.digest);
     if (changed) await Promise.all([save(storage, gen), mirror(gen)]);
@@ -321,6 +490,9 @@ export async function syncPagesFromServer(
     if (mine !== epoch || gen !== accountGeneration() || sealingBlocked()) {
       return { ok: false, epoch: desktopSyncEpoch(), pages: view() };
     }
+    remoteExactPages = false;
+    remoteExactAddresses = new Set();
+    remoteExactPinned = new Map();
     const clean = applyPendingPageDelta([radioPage()], [RADIO]);
     pages = clean.pages;
     recency = clean.recency;
@@ -331,11 +503,11 @@ export async function syncPagesFromServer(
     }
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
+      const baseline = launchDeepLinkBaseline;
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
-      const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
+      launchDeepLinkBaseline = null;
+      openNavigationPage(deep, baseline, false, storage, gen);
     }
     notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     localOwnerDigest = res.digest;
@@ -370,16 +542,79 @@ export async function syncPagesToServer(
   if (mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
     const updated = cachedRemoteDesktop();
     const committed = desktopSnapshotRevision() !== snapshotBefore;
+    let pagesChanged = false;
     // Ambiguous unconfirmed ACK commits fresh remote authority with held delta and returns ok=false;
     // still reflect the committed fresh remote pages (e.g. W closed elsewhere) and keep held durable.
     if (updated && updated.remote.hasExact && (ok || committed)) {
       applyRemotePages(updated.remote, updated.digest);
+      overlayPendingPages();
       localOwnerDigest = updated.digest;
       setLocalCacheOwnerDigest(updated.digest);
-      await save(storage, gen);
+      pagesChanged = true;
     }
+    // Strip held effects not backed by the committed remote snapshot (works for Exact and Svelte-only pages).
+    if (stripHeldFromLocalPages()) pagesChanged = true;
+    if (pagesChanged) await Promise.all([save(storage, gen), mirror(gen)]);
   }
   return { ok, message: ok ? String(desktopSyncEpoch()) : '' };
+}
+
+/** Reflect the latest committed remote snapshot (plus any still-pending live edits) into the page set. */
+async function adoptCachedRemotePages(storage: Storage | undefined): Promise<void> {
+  const gen = accountGeneration();
+  if (sealingBlocked()) return;
+  const updated = cachedRemoteDesktop();
+  if (updated && updated.remote.hasExact) {
+    applyRemotePages(updated.remote, updated.digest);
+    overlayPendingPages();
+    localOwnerDigest = updated.digest;
+    setLocalCacheOwnerDigest(updated.digest);
+  } else {
+    // Preserve local pages when remote has no Exact windows, strip held state, then overlay pending live edits (e.g. Reapply).
+    stripHeldFromLocalPages();
+    const applied = applyPendingPageDelta(pages, recency);
+    pages = applied.pages;
+    recency = applied.recency;
+    notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
+  }
+  await save(storage, gen);
+  await mirror(gen);
+}
+
+/** UI Discard: clear held W only; then let unaffected live pending X sync normally and refresh pages. */
+export async function discardDesktopRecovery(storage?: Storage, opts: { allowWebProbe?: boolean } = {}): Promise<boolean> {
+  await load(storage);
+  const mine = epoch;
+  const gen = accountGeneration();
+  // Hydrate held if needed, then remove held opens/pins not backed by committed remote pages before clearing held.
+  await desktopSyncRecoveryView(storage);
+  if (mine === epoch && gen === accountGeneration() && !sealingBlocked() && stripHeldFromLocalPages()) {
+    await Promise.all([save(storage, gen), mirror(gen)]);
+  }
+  const ok = await discardAmbiguousDesktopDelta(storage);
+  if (ok && mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
+    if (hasPendingDesktopDelta()) await syncPagesToServer(storage, { allowWebProbe: opts.allowWebProbe !== false });
+    await adoptCachedRemotePages(storage);
+  }
+  return ok;
+}
+
+/** UI Reapply: merge held W under newer live X, push both conditionally with local pages fallback, and refresh pages. */
+export async function reapplyDesktopRecovery(storage?: Storage, opts: { allowWebProbe?: boolean } = {}): Promise<boolean> {
+  await load(storage);
+  const mine = epoch;
+  const gen = accountGeneration();
+  const ok = await reapplyAmbiguousDesktopDelta(storage, {
+    allowWebProbe: opts.allowWebProbe !== false,
+    localPages: {
+      pages: pages.slice(),
+      recency: recency.slice(),
+      ownerDigest: localOwnerDigest,
+      verified: localOwnerDigest !== '' && localOwnerDigest === verifiedOwnerDigest(),
+    },
+  });
+  if (mine === epoch && gen === accountGeneration() && !sealingBlocked()) await adoptCachedRemotePages(storage);
+  return ok;
 }
 
 /** A page a native module asked to open (`pageRequest`: an episode opened from the playing bar): opened once per request id, then the new view. An id of 0 asks nothing. */
@@ -395,9 +630,11 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
   if (launchDeepLink !== null && canonical(launchDeepLink) !== address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
+  const existing = pages.find((x) => canonical(x.address) === address);
+  const baseline = { present: !!existing, pinned: existing?.pinned === true };
   const { page: opened, trimmed } = openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
   for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-  notePageOp('open', { page: opened }, pages, recency, gen, storage, pagesOwner);
+  notePageOp('open', { page: opened, baseline }, pages, recency, gen, storage, pagesOwner);
   // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
   // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
   const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address), flushDesktopDeltaWrites()]).then(() => undefined, () => undefined);
@@ -425,10 +662,11 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
   const p = pages.find((x) => x.address === address);
   if (address !== RADIO && p) {
     const wasFront = recency[0] === address;
+    const baseline = { present: true, pinned: p.pinned === true };
     pages = pages.filter((x) => x.address !== address); recency = recency.filter((a) => a !== address);
     lastClosed = p;
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
-    notePageOp('close', { address, openerFocus: recency[0] ?? '' }, pages, recency, gen, storage, pagesOwner);
+    notePageOp('close', { address, openerFocus: recency[0] ?? '', baseline }, pages, recency, gen, storage, pagesOwner);
     await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
     return view();
   }
@@ -441,9 +679,11 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   const p = lastClosed; lastClosed = null;
   if (!p) return view();
   if (launchDeepLink !== null && canonical(launchDeepLink) !== canonical(p.address)) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
+  const existing = pages.find((x) => canonical(x.address) === canonical(p.address));
+  const baseline = { present: !!existing, pinned: existing?.pinned === true };
   const { page: reopened, trimmed } = openLocked({ ...p });                // the opener it had is kept (the Swift reopen does the same)
   for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
-  notePageOp('reopen', { page: reopened }, pages, recency, gen, storage, pagesOwner);
+  notePageOp('reopen', { page: reopened, baseline }, pages, recency, gen, storage, pagesOwner);
   await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
   return view();
 }
@@ -453,12 +693,13 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
   const address = canonical(rawAddress);
   const p = pages.find((x) => x.address === address);
   if (p) {
+    const baseline = { present: true, pinned: p.pinned === true };
     p.pinned = !p.pinned;
-    notePageOp('pin', { address, pinned: p.pinned }, pages, recency, gen, storage, pagesOwner);
+    notePageOp('pin', { address, pinned: p.pinned, baseline }, pages, recency, gen, storage, pagesOwner);
   }
   await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; pagesOwner = ''; setLocalCacheOwnerDigest(''); launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; pagesOwner = ''; setLocalCacheOwnerDigest(''); launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkBaseline = null; launchDeepLinkRead = false; remoteExactPages = false; remoteExactAddresses = new Set(); remoteExactPinned = new Map(); epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }

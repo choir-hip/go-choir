@@ -18,6 +18,7 @@ import { webSignInEnv as browserSignIn } from './web-signin.ts';
 import { dockPaintFor } from './app-dock.ts';
 import { clearDemoLeftovers, demoLeftoversSettled } from './demo-leftovers.ts';
 import * as pages from './pages.ts';
+import { desktopSyncEpoch, desktopSyncRecoveryView } from './desktop-sync.ts';
 import { hostMode } from './host.ts';
 import { nativeOps } from './native-answers.ts';
 import { accountState, choirAuthState } from './account-state.ts';
@@ -128,6 +129,10 @@ fs.read app:/data/desk-frames.json
 fs.write app:/data/desk-frames.json
 fs.read app:/data/desk-sync-delta.json
 fs.write app:/data/desk-sync-delta.json
+fs.read app:/data/desk-sync-recovery.json
+fs.write app:/data/desk-sync-recovery.json
+fs.read app:/data/desk-sync-held.json
+fs.write app:/data/desk-sync-held.json
 fs.read app:/data/demo-leftovers-cleared
 fs.write app:/data/demo-leftovers-cleared
 fs.read app:/data/notebook-cache.md
@@ -371,6 +376,15 @@ const sources: Sources = {
     return { ok: r.ok, message: String(r.epoch) };
   },
   desktopSyncPush: async ([acct], _s, storage) => pages.syncPagesToServer(storage, { allowWebProbe: String(acct ?? '') === 'signedIn' }),
+  desktopSyncRecoveryView: async ([_tick], _s, storage) => desktopSyncRecoveryView(storage),
+  desktopSyncDiscardRun: async ([acct], _s, storage) => {
+    const ok = await pages.discardDesktopRecovery(storage, { allowWebProbe: String(acct ?? '') === 'signedIn' });
+    return { ok, message: String(desktopSyncEpoch()) };
+  },
+  desktopSyncReapplyRun: async ([acct], _s, storage) => {
+    const ok = await pages.reapplyDesktopRecovery(storage, { allowWebProbe: String(acct ?? '') === 'signedIn' });
+    return { ok, message: String(desktopSyncEpoch()) };
+  },
   pageRequested: ([id, address, title], _store, storage) => pages.pageRequested(storage, id, address, title),
   pagesOpen: ([address, title], _store, storage) => pages.pagesOpen(storage, address, title),
   pagesClose: ([address], _store, storage) => pages.pagesClose(storage, address),

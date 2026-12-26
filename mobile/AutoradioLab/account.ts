@@ -39,7 +39,7 @@ import { forgetNotebook } from './notebook-run.ts';
 import { resetReaderForTest as forgetReader } from './reader.ts';
 import { wipePages, PAGES_FILE } from './pages.ts';
 import { wipeDeskFrames, DESK_FRAMES_FILE } from './desk-layout.ts';
-import { DESK_SYNC_DELTA_FILE, markAccountTransition, wipeDesktopSync } from './desktop-sync.ts';
+import { DESK_SYNC_DELTA_FILE, DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE, markAccountTransition, wipeDesktopSync } from './desktop-sync.ts';
 import { wipeTold, TOLD_FILE } from './cards.ts';
 import { wipeRecent, RECENT_FILE } from './recent-pages.ts';
 import { wipeSteer, STEER_FILE } from './steer.ts';
@@ -134,7 +134,7 @@ export const WIPES: Wipe[] = [
  * The paths the wipes above cover (account.test.ts S4 compares them with every `app:/` literal in the shared modules). `app:/tmp/picked` is files'. */
 export const wipedPaths = (): string[] => [
   podcast.LIBRARY_FILE, podcast.FEED_DIR, showsYouTube.RECENTS_FILE, 'app:/data/mail', 'app:/data/recent-files.json', 'app:/cache/files', 'app:/tmp/picked', IMPORTED_PLACES, PAPER_FRONT, KEPT_FILE, NOTEBOOK_CACHE, PICKS_FILE, SHEET_FILE, SHEET_BAD_FILE, PLACE_FILE, ONBOARDING_FILE, CONSENT_FILE,
-  VECTORS_DIR, CONTENT_DB, PAGES_FILE, DESK_FRAMES_FILE, DESK_SYNC_DELTA_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE, SURVEY_FILE, CARRY_FILE,
+  VECTORS_DIR, CONTENT_DB, PAGES_FILE, DESK_FRAMES_FILE, DESK_SYNC_DELTA_FILE, DESK_SYNC_RECOVERY_FILE, DESK_SYNC_HELD_FILE, TOLD_FILE, RECENT_FILE, STEER_FILE, DEMO_MARKER, PENDING_FILE, STAMP_FILE, PENDING_REVOKE_FILE, TEXTURE_PENDING, TOPICS_MARKER, TELEMETRY_FILE, SURVEY_FILE, CARRY_FILE,
   DRAFTS_FILE, SKILLS_CACHE_FILE, REPROMPT_CACHE_FILE, VOICE_CHOICE_FILE, WEB_SPEED_FILE, TASTE_FILE,
 ];
 

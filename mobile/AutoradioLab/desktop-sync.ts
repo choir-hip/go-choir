@@ -58,8 +58,12 @@ import { LIMIT, PAGES_FILE, canonical, defaultTitle, kindOf, type Page } from '.
 
 export const DESKTOP_STATE_PATH = '/api/desktop/state';
 export const DESK_SYNC_DELTA_FILE = 'app:/data/desk-sync-delta.json';
-const DESK_SYNC_DELTA_MAX_BYTES = 32 * 1024;
-const PAGES_OWNER_MAX_BYTES = 256 * 1024;
+export const DESK_SYNC_RECOVERY_FILE = 'app:/data/desk-sync-recovery.json';
+export const DESK_SYNC_HELD_FILE = 'app:/data/desk-sync-held.json';
+const DESK_SYNC_DELTA_MAX_BYTES = 512 * 1024;
+const DESK_SYNC_RECOVERY_MAX_BYTES = 512 * 1024;
+const DESK_SYNC_HELD_MAX_BYTES = 512 * 1024;
+const PAGES_OWNER_MAX_BYTES = 512 * 1024;
 const MAX_PRE_BIND_OPS = 64;
 export const EXACT_WINDOW_VERSION = 1;
 export const PLACEHOLDER_GEOMETRY: ServerWindowGeometry = { x: 100, y: 100, width: 600, height: 400 };
@@ -134,6 +138,11 @@ export type WindowFrameOp = {
   restored?: ServerWindowGeometry;
 };
 
+export type PageBaseline = {
+  present: boolean;
+  pinned: boolean;
+};
+
 export type PendingDelta = {
   ownerDigest: string;
   opened: Map<string, Page>;
@@ -144,9 +153,41 @@ export type PendingDelta = {
   stageFocus: string | null;
   dirty: boolean;
   seq: number;
-  /** Quarantined ambiguous ACK intent: persisted durably but ignored by overlay/merge/push until explicit reapply/discard. */
+  /** Only true in the separate held slot; live pending and inflight sent deltas are always false. */
   held: boolean;
+  /** State of each page before the first local page/pin operation in this delta (for held page-effect restoration). */
+  baseline: Map<string, PageBaseline>;
 };
+
+export type LocalPagesSnapshot = {
+  pages: Page[];
+  recency: string[];
+  ownerDigest: string;
+  verified?: boolean;
+};
+
+export type InflightRecord = {
+  ownerDigest: string;
+  baseRevision: string;
+  delta: PendingDelta;
+  localPages?: LocalPagesSnapshot;
+  /** True only while the pre-PUT GET is running: the taken delta is durable but no PUT has been sent yet. */
+  staged?: boolean;
+  /** In-memory only: this real recovery record has not yet been allowed to send a PUT, so its delta is still unsent. */
+  unsent?: boolean;
+  /** Fallback copy of held intent when its own file could not be written; restored on hydration. */
+  preservedHeld?: PendingDelta;
+};
+
+export type DesktopSyncNotice = {
+  active: boolean;
+  message: string;
+  scope: string;
+};
+
+export const DESKTOP_SYNC_AMBIGUOUS_MESSAGE = 'An unconfirmed desktop layout change is waiting for your choice.';
+export const DESKTOP_SYNC_AMBIGUOUS_SCOPE = 'THIS account only. Other accounts and devices are untouched until you choose.';
+const EMPTY_DESKTOP_SYNC_NOTICE: DesktopSyncNotice = { active: false, message: '', scope: '' };
 
 type WindowStageSnapshot = {
   x: number;
@@ -168,7 +209,7 @@ type BufferedPageOp = {
   gen: number;
   tag: string;
   op: 'open' | 'close' | 'focus' | 'pin' | 'reopen';
-  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string };
+  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string; baseline?: PageBaseline };
 };
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -269,6 +310,7 @@ function emptyDelta(ownerDigest = ''): PendingDelta {
     dirty: false,
     seq: 0,
     held: false,
+    baseline: new Map(),
   };
 }
 
@@ -295,11 +337,57 @@ function cloneDelta(d: PendingDelta): PendingDelta {
     dirty: d.dirty,
     seq: d.seq,
     held: d.held === true,
+    baseline: new Map([...d.baseline.entries()].map(([k, v]) => [k, { ...v }])),
   };
 }
 
-function encodeDelta(d: PendingDelta): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({
+function recomputeDeltaDirty(d: PendingDelta): void {
+  d.dirty = d.opened.size > 0
+    || d.closed.size > 0
+    || d.pinned.size > 0
+    || d.focused !== ''
+    || d.frameOps.size > 0
+    || d.stageFocus !== null;
+}
+
+/** Supersede older delta operations with newer ones per operation, not by deleting every op on the address:
+ *  close cancels open/pin/frame/close; open cancels close; pin supersedes pin; frame supersedes frame;
+ *  any newer focus supersedes held focus only. A focus/pin never deletes an unconfirmed open. */
+function supersedeHeldByNewerDelta(held: PendingDelta, newer: PendingDelta): boolean {
+  let changed = false;
+  for (const addr of newer.closed) {
+    if (held.opened.delete(addr)) changed = true;
+    if (held.pinned.delete(addr)) changed = true;
+    if (held.frameOps.delete(addr)) changed = true;
+    if (held.closed.delete(addr)) changed = true;
+    if (held.focused === addr) { held.focused = ''; changed = true; }
+    if (held.stageFocus === addr) { held.stageFocus = null; changed = true; }
+  }
+  for (const addr of newer.opened.keys()) {
+    if (held.closed.delete(addr)) changed = true;
+    if (held.opened.delete(addr)) changed = true;
+  }
+  for (const [addr, pin] of newer.pinned) {
+    if (held.pinned.delete(addr)) changed = true;
+    const opened = held.opened.get(addr);
+    if (opened && opened.pinned !== pin) {
+      held.opened.set(addr, { ...opened, pinned: pin });
+      changed = true;
+    }
+  }
+  for (const addr of newer.frameOps.keys()) {
+    if (held.frameOps.delete(addr)) changed = true;
+  }
+  if (newer.focused !== '' || newer.stageFocus !== null) {
+    if (held.focused !== '') { held.focused = ''; changed = true; }
+    if (held.stageFocus !== null) { held.stageFocus = null; changed = true; }
+  }
+  if (changed) recomputeDeltaDirty(held);
+  return changed;
+}
+
+function deltaJson(d: PendingDelta): Record<string, unknown> {
+  return {
     ownerDigest: d.ownerDigest,
     opened: [...d.opened.values()],
     closed: [...d.closed.values()],
@@ -309,10 +397,112 @@ function encodeDelta(d: PendingDelta): Uint8Array {
     stageFocus: d.stageFocus,
     seq: d.seq,
     held: d.held === true,
+    ...(d.baseline.size > 0 ? { baseline: [...d.baseline.entries()] } : {}),
+  };
+}
+
+function encodeDelta(d: PendingDelta): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify(deltaJson(d)));
+}
+
+function encodeInflight(rec: InflightRecord, includeLocalPages = true): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({
+    ownerDigest: rec.ownerDigest,
+    baseRevision: rec.baseRevision,
+    ...(rec.staged === true ? { staged: true } : {}),
+    delta: deltaJson(rec.delta),
+    ...(includeLocalPages && rec.localPages ? {
+      localPages: {
+        pages: rec.localPages.pages,
+        recency: rec.localPages.recency,
+        ownerDigest: rec.localPages.ownerDigest,
+        verified: rec.localPages.verified === true,
+      },
+    } : {}),
+    ...(rec.preservedHeld && rec.preservedHeld.dirty ? {
+      preservedHeld: deltaJson(rec.preservedHeld),
+    } : {}),
   }));
 }
 
-function decodeDelta(raw: unknown): PendingDelta | null {
+function decodeLocalPages(raw: unknown): LocalPagesSnapshot | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const ownerDigest = typeof o.ownerDigest === 'string' ? o.ownerDigest : '';
+  if (ownerDigest === '' || !Array.isArray(o.pages) || !Array.isArray(o.recency)) return undefined;
+  const pages: Page[] = [];
+  for (const item of o.pages) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    if (typeof p.address !== 'string' || p.address.trim() === '') continue;
+    const address = canonical(p.address);
+    if (address === '' || address.length > 2048) continue;
+    pages.push({
+      address,
+      kind: kindOf(address),
+      title: typeof p.title === 'string' && p.title !== '' ? p.title : defaultTitle(address),
+      opener: typeof p.opener === 'string' && p.opener.trim() !== '' ? canonical(p.opener) : '',
+      pinned: p.pinned === true,
+    });
+  }
+  const recency: string[] = [];
+  for (const item of o.recency) {
+    if (typeof item !== 'string' || item.trim() === '') continue;
+    const address = canonical(item);
+    if (address !== '' && address.length <= 2048 && !recency.includes(address)) recency.push(address);
+  }
+  return { pages, recency, ownerDigest, ...(o.verified === true ? { verified: true } : {}) };
+}
+
+/** Retry seed pages must not resurrect a page newer live pending already closed or reverted a pin on. */
+function pruneRetryLocalPages(lp: LocalPagesSnapshot | undefined, newer: PendingDelta): LocalPagesSnapshot | undefined {
+  if (!lp) return undefined;
+  if (newer.ownerDigest !== lp.ownerDigest || !newer.dirty) return lp;
+  const pages = lp.pages
+    .filter((p) => !newer.closed.has(canonical(p.address)))
+    .map((p) => {
+      const addr = canonical(p.address);
+      const pin = newer.pinned.get(addr);
+      return { ...p, address: addr, ...(pin !== undefined ? { pinned: pin } : {}) };
+    });
+  const present = new Set(pages.map((p) => p.address));
+  const recency = lp.recency.map(canonical).filter((a) => present.has(a));
+  return { pages, recency, ownerDigest: lp.ownerDigest, ...(lp.verified === true ? { verified: true } : {}) };
+}
+
+function decodeInflight(raw: unknown): InflightRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const ownerDigest = typeof o.ownerDigest === 'string' ? o.ownerDigest : '';
+  const baseRevision = typeof o.baseRevision === 'string' ? o.baseRevision : '';
+  const staged = o.staged === true;
+  if (ownerDigest === '' || (staged ? baseRevision !== '' : baseRevision === '')) return null;
+  const decoded = decodeDelta(o.delta, true);
+  const delta = decoded && decoded.ownerDigest === ownerDigest ? decoded : null;
+  if (delta) delta.held = false;
+  const localPages = decodeLocalPages(o.localPages);
+  let preservedHeld: PendingDelta | undefined;
+  if (o.preservedHeld && typeof o.preservedHeld === 'object') {
+    const held = decodeDelta(o.preservedHeld);
+    if (held && held.ownerDigest === ownerDigest && held.dirty) {
+      held.held = true;
+      preservedHeld = held;
+    }
+  }
+  // An empty delta is valid for a sent record: it records an owed conditional fence PUT after newer live ops superseded sent ops.
+  if (!delta && !preservedHeld) return null;
+  if (staged && (!delta || !delta.dirty)) return null;
+  return {
+    ownerDigest,
+    baseRevision,
+    ...(staged ? { staged: true } : {}),
+    delta: delta ?? emptyDelta(ownerDigest),
+    ...(localPages ? { localPages } : {}),
+    ...(preservedHeld ? { preservedHeld } : {}),
+  };
+}
+
+function decodeDelta(raw: unknown, allowEmpty = false): PendingDelta | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const ownerDigest = typeof o.ownerDigest === 'string' ? o.ownerDigest : '';
@@ -370,10 +560,19 @@ function decodeDelta(raw: unknown): PendingDelta | null {
     }
   }
   d.stageFocus = typeof o.stageFocus === 'string' ? (o.stageFocus === '' ? '' : canonical(o.stageFocus)) : null;
+  if (Array.isArray(o.baseline)) {
+    for (const pair of o.baseline) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || !pair[1] || typeof pair[1] !== 'object') continue;
+      const address = canonical(pair[0]);
+      if (address === '' || address.length > 2048) continue;
+      const v = pair[1] as Record<string, unknown>;
+      d.baseline.set(address, { present: v.present === true, pinned: v.pinned === true });
+    }
+  }
   d.seq = finite(o.seq) ? Math.max(1, Math.trunc(o.seq)) : 1;
   d.held = o.held === true;
   d.dirty = d.opened.size > 0 || d.closed.size > 0 || d.pinned.size > 0 || d.focused !== '' || d.frameOps.size > 0 || d.stageFocus !== null;
-  return d.dirty ? d : null;
+  return d.dirty || allowEmpty ? d : null;
 }
 
 export function isExactWindow(raw: unknown): raw is ServerWindowState {
@@ -698,7 +897,12 @@ export function mergeDeltaOntoRemote(
   }
   for (const [addr, p] of delta.opened) {
     if (addr === '' || addr.length > 2048 || (addr !== RADIO_ADDRESS && delta.closed.has(addr))) continue;
-    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr), opener: p.opener ? canonical(p.opener) : '' });
+    // An open/focus op on a page the base already has must not overwrite the base pinned state;
+    // only delta.pinned may change it (except for a newly-created page).
+    const existing = pageMap.get(addr);
+    const pinOverride = delta.pinned.get(addr);
+    const pinned = pinOverride !== undefined ? pinOverride : (existing ? existing.pinned : false);
+    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr), opener: p.opener ? canonical(p.opener) : '', pinned });
   }
   for (const [addr, pinned] of delta.pinned) {
     const existing = pageMap.get(addr);
@@ -862,6 +1066,7 @@ type RemoteSnapshot = { gen: number; digest: string; remote: ParsedRemoteDesktop
 let passthrough: ServerWindowState[] = [];
 let byAddress = new Map<string, ServerWindowState>();
 let lastSyncedSig = '';
+let committedPageSnapshot: { owner: string; pages: Map<string, boolean> | null } | null = null;
 let lastAppliedSig = '';
 let pulled: RemoteSnapshot | null = null;
 let pullFlight: { gen: number; digest: string; runId: number; p: Promise<PullOutcome> } | null = null;
@@ -890,6 +1095,14 @@ let sawOwnerMismatch = false;
 let nextDeltaSeq = 0;
 let pendingDelta: PendingDelta = emptyDelta('');
 let inFlightDelta: PendingDelta | null = null;
+let inflightRecord: InflightRecord | null = null;
+let heldDelta: PendingDelta | null = null;
+let liveFileForeign = false;
+let recoveryFileForeign = false;
+let heldFileForeign = false;
+let heldWriteFailed = false;
+let heldPersistedOwner = '';
+let heldPersistedBytes: Uint8Array | null = null;
 let preBindOps: BufferedPageOp[] = [];
 let activePullCount = 0;
 let activePullGen = -1;
@@ -925,10 +1138,13 @@ function mergeDeltas(base: PendingDelta, top: PendingDelta): PendingDelta {
   for (const [addr, op] of top.frameOps) merged.frameOps.set(addr, cloneFrameOp(op));
   if (top.focused !== '') merged.focused = top.focused;
   if (top.stageFocus !== null) merged.stageFocus = top.stageFocus;
+  for (const [addr, b] of top.baseline) {
+    if (!merged.baseline.has(addr)) merged.baseline.set(addr, { ...b });
+  }
   const maxSeq = Math.max(base.seq, top.seq);
   if (maxSeq > nextDeltaSeq) nextDeltaSeq = maxSeq;
   merged.seq = maxSeq;
-  merged.held = base.held === true || top.held === true;
+  merged.held = false;
   merged.dirty = merged.opened.size > 0
     || merged.closed.size > 0
     || merged.pinned.size > 0
@@ -938,22 +1154,123 @@ function mergeDeltas(base: PendingDelta, top: PendingDelta): PendingDelta {
   return merged;
 }
 
-/** Non-held delta effective for overlay/merge/push (held ambiguous delta is invisible here). */
+/** Effective delta for overlay/merge/push: inflight sent + live pending, never held. */
 function effectiveDeltaFor(owner: string): PendingDelta | null {
-  if (owner === '') return null;
-  const fly = inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held ? inFlightDelta : null;
-  const cur = pendingDelta.ownerDigest === owner && pendingDelta.dirty && !pendingDelta.held ? pendingDelta : null;
-  if (fly && cur) return mergeDeltas(fly, cur);
-  return cur ?? fly;
-}
-
-/** Durable delta for storage writer: includes held ambiguous intent. */
-function durableDeltaFor(owner: string): PendingDelta | null {
   if (owner === '') return null;
   const fly = inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty ? inFlightDelta : null;
   const cur = pendingDelta.ownerDigest === owner && pendingDelta.dirty ? pendingDelta : null;
   if (fly && cur) return mergeDeltas(fly, cur);
   return cur ?? fly;
+}
+
+/** Live pending delta only (persisted to DESK_SYNC_DELTA_FILE; inflight and held are separate files). */
+function liveDeltaFor(owner: string): PendingDelta | null {
+  if (owner === '') return null;
+  return pendingDelta.ownerDigest === owner && pendingDelta.dirty ? pendingDelta : null;
+}
+
+function setInflight(rec: InflightRecord | null): void {
+  inflightRecord = rec;
+  inFlightDelta = rec ? cloneDelta(rec.delta) : null;
+}
+
+/** Keep a taken delta visible/durable during the pre-PUT GET, before a base revision exists for a real recovery record. */
+function setStagedApplying(delta: PendingDelta): void {
+  inflightRecord = null;
+  inFlightDelta = cloneDelta(delta);
+  inFlightDelta.held = false;
+}
+
+function clearInflight(): void {
+  inflightRecord = null;
+  inFlightDelta = null;
+}
+
+/** A later local delta supersedes matching older held operations per operation. */
+function pruneHeldByDelta(owner: string, newer: PendingDelta): boolean {
+  if (owner === '' || !heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
+  const changed = supersedeHeldByNewerDelta(heldDelta, newer);
+  if (changed && !heldDelta.dirty) heldDelta = null;
+  return changed;
+}
+
+/** A newer live (or actively inflight) pin override for a page; held-state stripping must never revert it. */
+function livePagePinFor(addr: string, owner: string): boolean | undefined {
+  if (owner === '') return undefined;
+  const eff = effectiveDeltaFor(owner);
+  return eff ? eff.pinned.get(canonical(addr)) : undefined;
+}
+
+export function desktopLivePagePin(addr: string, ownerDigest = verifiedOwner || currentSessionDigest): boolean | undefined {
+  return livePagePinFor(addr, ownerDigest);
+}
+
+/** Held opens/pins for the page layer, with each page's pre-edit baseline (present/pinned) to restore. */
+export function desktopHeldPageEffects(ownerDigest = verifiedOwner || currentSessionDigest): {
+  opened: Set<string>;
+  pinned: Map<string, boolean>;
+  baseline: Map<string, PageBaseline>;
+} | null {
+  if (!heldDelta || !heldDelta.dirty) return null;
+  if (ownerDigest !== '' && heldDelta.ownerDigest !== ownerDigest) return null;
+  return {
+    opened: new Set(heldDelta.opened.keys()),
+    pinned: new Map(heldDelta.pinned),
+    baseline: new Map([...heldDelta.baseline.entries()].map(([k, v]) => [k, { ...v }])),
+  };
+}
+
+function stripHeldFromLocalPagesSnapshot(
+  lp: { pages: readonly Page[]; recency: readonly string[]; ownerDigest: string; verified?: boolean },
+  owner: string,
+): { pages: Page[]; recency: string[]; ownerDigest: string; verified?: boolean } {
+  const effects = desktopHeldPageEffects(owner);
+  if (!effects || (effects.opened.size === 0 && effects.pinned.size === 0)) return { ...lp, pages: lp.pages.map((p) => ({ ...p })), recency: lp.recency.slice() };
+  const pages: Page[] = [];
+  for (const p of lp.pages) {
+    const addr = canonical(p.address);
+    const heldOpen = addr !== RADIO_ADDRESS && effects.opened.has(addr);
+    const heldPin = effects.pinned.has(addr);
+    if (!heldOpen && !heldPin) {
+      pages.push({ ...p });
+      continue;
+    }
+    const base = effects.baseline.get(addr);
+    if (heldOpen) {
+      if (!base) continue; // legacy held files: a held open not known to preexist stays out
+      if (!base.present) continue;
+    }
+    let pinned = p.pinned;
+    const livePin = livePagePinFor(addr, owner);
+    if (livePin !== undefined) pinned = livePin;
+    else if (base) pinned = base.pinned;
+    else if (heldPin) {
+      const target = effects.pinned.get(addr)!;
+      if (pinned === target) pinned = !target;
+    }
+    pages.push(pinned === p.pinned ? { ...p } : { ...p, pinned });
+  }
+  const present = new Set(pages.map((p) => canonical(p.address)));
+  const recency = lp.recency.map(canonical).filter((a) => present.has(a));
+  return { pages, recency, ownerDigest: lp.ownerDigest, ...(lp.verified === true ? { verified: true } : {}) };
+}
+
+function pageOpDelta(owner: string, op: 'open' | 'close' | 'focus' | 'pin' | 'reopen', data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string; baseline?: PageBaseline }): PendingDelta {
+  const d = emptyDelta(owner);
+  applyPageOpToDelta(d, op, data);
+  if (op === 'close' && data.openerFocus) d.focused = canonical(data.openerFocus);
+  recomputeDeltaDirty(d);
+  return d;
+}
+
+function cloneLocalPages(lp?: { pages: readonly Page[]; recency: readonly string[]; ownerDigest: string; verified?: boolean }): LocalPagesSnapshot | undefined {
+  if (!lp) return undefined;
+  return {
+    pages: lp.pages.map((p) => ({ ...p })),
+    recency: lp.recency.slice(),
+    ownerDigest: lp.ownerDigest,
+    ...(lp.verified === true ? { verified: true } : {}),
+  };
 }
 
 let signOutHooked = false;
@@ -968,6 +1285,14 @@ function ensureSignOutHook(): void {
     pullFlight = null;
     pendingDelta = emptyDelta('');
     inFlightDelta = null;
+    inflightRecord = null;
+    heldDelta = null;
+    liveFileForeign = false;
+    recoveryFileForeign = false;
+    heldFileForeign = false;
+    heldWriteFailed = false;
+    heldPersistedOwner = '';
+    heldPersistedBytes = null;
     preBindOps = [];
     activePullCount = 0;
     activePullGen = -1;
@@ -982,6 +1307,7 @@ function ensureSignOutHook(): void {
     nextRemoteOrder = 0;
     committedOrder = 0;
     snapshotRevision = 0;
+    committedPageSnapshot = null;
   });
 }
 
@@ -998,6 +1324,14 @@ function resetAccountMemory(): void {
   pullFlight = null;
   pendingDelta = emptyDelta('');
   inFlightDelta = null;
+  inflightRecord = null;
+  heldDelta = null;
+  liveFileForeign = false;
+  recoveryFileForeign = false;
+  heldFileForeign = false;
+  heldWriteFailed = false;
+  heldPersistedOwner = '';
+  heldPersistedBytes = null;
   preBindOps = [];
   activePullCount = 0;
   activePullGen = -1;
@@ -1013,10 +1347,22 @@ function resetAccountMemory(): void {
   nextRemoteOrder = 0;
   committedOrder = 0;
   snapshotRevision = 0;
+  committedPageSnapshot = null;
+}
+
+/** Page addresses and committed pinned state from the last committed remote Exact snapshot (not a local overlay). */
+export function committedRemotePageState(ownerDigest = verifiedOwner || currentSessionDigest): Map<string, boolean> | null {
+  if (!committedPageSnapshot || committedPageSnapshot.owner !== ownerDigest || !committedPageSnapshot.pages) return null;
+  return new Map(committedPageSnapshot.pages);
+}
+
+export function committedRemotePageAddresses(ownerDigest = verifiedOwner || currentSessionDigest): string[] | null {
+  const pages = committedRemotePageState(ownerDigest);
+  return pages ? [...pages.keys()] : null;
 }
 
 export function desktopSyncEpoch(): number { return syncEpoch; }
-export function desktopSyncDeltaSeq(): number { return pendingDelta.dirty && pendingDelta.ownerDigest !== '' ? pendingDelta.seq : 0; }
+export function desktopSyncDeltaSeq(): number { if (pendingDelta.dirty && pendingDelta.ownerDigest !== '') return pendingDelta.seq; return inFlightDelta && inFlightDelta.dirty && inFlightDelta.ownerDigest !== '' ? inFlightDelta.seq : 0; }
 export function desktopSnapshotRevision(): number { return snapshotRevision; }
 /** Record the authoritative open-page set for an owner (from persisted pages or a committed remote snapshot). */
 export function notePagesOpenSet(ownerDigest: string, addresses: readonly string[]): void {
@@ -1059,17 +1405,32 @@ export function setLocalCacheOwnerDigest(digest: string): void {
 export function hasPendingDesktopDelta(): boolean {
   const owner = verifiedOwner || currentSessionDigest;
   if (owner !== '') return effectiveDeltaFor(owner) !== null;
-  return pendingDelta.dirty && pendingDelta.ownerDigest !== '' && !pendingDelta.held;
+  return (pendingDelta.dirty && pendingDelta.ownerDigest !== '') || (!!inFlightDelta && inFlightDelta.dirty && inFlightDelta.ownerDigest !== '');
 }
 
-/** True when the current owner has a persisted held (ambiguous ACK) delta awaiting explicit reapply/discard. */
+/** True when the current verified/current owner has a held ambiguous delta awaiting explicit reapply/discard. */
 export function desktopHasAmbiguousDelta(): boolean {
   const owner = verifiedOwner || currentSessionDigest;
-  const heldFor = (d: PendingDelta | null, o: string): boolean =>
-    !!d && d.dirty && d.held === true && (o === '' || d.ownerDigest === o);
-  if (heldFor(inFlightDelta, owner)) return true;
-  if (heldFor(pendingDelta, owner)) return true;
-  return false;
+  if (owner === '') return false;
+  return !!heldDelta && heldDelta.dirty && heldDelta.ownerDigest === owner;
+}
+
+/** The current owner's recovery notice (inactive for unsigned/foreign owners). */
+export function desktopAmbiguousNotice(): DesktopSyncNotice {
+  return desktopHasAmbiguousDelta()
+    ? { active: true, message: DESKTOP_SYNC_AMBIGUOUS_MESSAGE, scope: DESKTOP_SYNC_AMBIGUOUS_SCOPE }
+    : { ...EMPTY_DESKTOP_SYNC_NOTICE };
+}
+
+/** Async recovery view for the UI: hydrates held/recovery for the verified/current owner only. */
+export async function desktopSyncRecoveryView(storage?: Storage): Promise<DesktopSyncNotice> {
+  const owner = verifiedOwner || currentSessionDigest;
+  if (owner === '') return { ...EMPTY_DESKTOP_SYNC_NOTICE };
+  if (storage && deltaHydratedFor !== owner) {
+    const hyd = await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: false });
+    if (!hyd.ok) return { ...EMPTY_DESKTOP_SYNC_NOTICE };
+  }
+  return desktopAmbiguousNotice();
 }
 
 async function readPagesOwnerStrict(
@@ -1087,75 +1448,389 @@ async function readPagesOwnerStrict(
 
 /** Hydrate persisted owner-tagged `pendingDelta` inside the caller's serialized `deltaSaveChain` turn.
  *  NEVER latches `deltaHydratedFor` on refused or I/O read errors so later calls retry cleanly. */
+async function removeOwnerFile(
+  storage: Storage,
+  path: string,
+  owner: string,
+  maxBytes: number,
+  removeMismatch: boolean,
+): Promise<void> {
+  const res = await readJsonStrict(storage, path, maxBytes);
+  if (res.kind === 'missing' || res.kind === 'error') return;
+  if (res.kind === 'oversize') {
+    if (removeMismatch) { try { await storage.fs.rm(path); } catch { /* absent */ } }
+    return;
+  }
+  let raw: unknown;
+  try { raw = JSON.parse(res.text); } catch {
+    if (removeMismatch) { try { await storage.fs.rm(path); } catch { /* absent */ } }
+    return;
+  }
+  const fileOwner = raw && typeof raw === 'object' && typeof (raw as Record<string, unknown>).ownerDigest === 'string'
+    ? (raw as Record<string, unknown>).ownerDigest as string
+    : '';
+  if (fileOwner === owner || removeMismatch) {
+    try { await storage.fs.rm(path); } catch { /* absent */ }
+  }
+}
+
+/** Hydrate persisted owner-tagged live delta, inflight recovery record and held slot inside the caller's serialized `deltaSaveChain` turn.
+ *  NEVER latches `deltaHydratedFor` on refused or I/O read errors so later calls retry cleanly. */
 async function hydratePersistedDeltaLocked(
   storage: Storage | undefined,
   ownerDigest: string,
   gen: number,
   run: number,
-  opts: { removeMismatch?: boolean } = {},
+  opts: { removeMismatch?: boolean; removeMismatchRecovery?: boolean } = {},
 ): Promise<{ ok: boolean; refused: boolean }> {
   const removeMismatch = opts.removeMismatch !== false;
+  const removeMismatchRecovery = opts.removeMismatchRecovery !== undefined ? opts.removeMismatchRecovery : removeMismatch;
   if (!storage || ownerDigest === '' || sealingBlocked() || gen !== accountGeneration() || run !== putRunId) {
     return { ok: false, refused: false };
   }
   if (deltaHydratedFor === ownerDigest) return { ok: true, refused: false };
-  const res = await readJsonStrict(storage, DESK_SYNC_DELTA_FILE, DESK_SYNC_DELTA_MAX_BYTES);
+
+  let liveForeign = false;
+  let recoveryForeign = false;
+  let heldForeign = false;
+  let deferHydration = false;
+  let fallbackHeld: PendingDelta | null = null;
+
+  const discardForeign = async (path: string, remove: boolean, kind: 'live' | 'recovery' | 'held'): Promise<void> => {
+    if (remove) {
+      try { await storage.fs.rm(path); } catch { /* absent */ }
+      return;
+    }
+    deferHydration = true;
+    if (kind === 'live') liveForeign = true;
+    else if (kind === 'recovery') recoveryForeign = true;
+    else heldForeign = true;
+  };
+
+  const liveRes = await readJsonStrict(storage, DESK_SYNC_DELTA_FILE, DESK_SYNC_DELTA_MAX_BYTES);
   if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return { ok: false, refused: false };
-  if (res.kind === 'error') return { ok: false, refused: res.refused };
-  if (res.kind === 'oversize') {
-    if (!removeMismatch) return { ok: false, refused: false };
-    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-    deltaHydratedFor = ownerDigest;
-    return { ok: true, refused: false };
-  }
-  if (res.kind === 'missing') {
-    if (removeMismatch) deltaHydratedFor = ownerDigest;
-    return { ok: true, refused: false };
-  }
-  let raw: unknown;
-  try { raw = JSON.parse(res.text); } catch {
-    if (!removeMismatch) return { ok: false, refused: false };
-    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-    deltaHydratedFor = ownerDigest;
-    return { ok: true, refused: false };
-  }
-  const loaded = decodeDelta(raw);
-  if (!loaded || loaded.ownerDigest !== ownerDigest) {
-    if (!removeMismatch) return { ok: false, refused: false };
-    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-    deltaHydratedFor = ownerDigest;
-    return { ok: true, refused: false };
-  }
-  deltaHydratedFor = ownerDigest;
-  if (loaded.seq > nextDeltaSeq) nextDeltaSeq = loaded.seq;
-  if (pendingDelta.ownerDigest !== ownerDigest || !pendingDelta.dirty) {
-    pendingDelta = loaded;
+  if (liveRes.kind === 'error') return { ok: false, refused: liveRes.refused };
+  if (liveRes.kind === 'missing') {
+    liveForeign = false;
+  } else if (liveRes.kind === 'oversize') {
+    await discardForeign(DESK_SYNC_DELTA_FILE, removeMismatch, 'live');
   } else {
-    pendingDelta = mergeDeltas(loaded, pendingDelta);
+    let raw: unknown;
+    let parsed = false;
+    try { raw = JSON.parse(liveRes.text); parsed = true; } catch { /* corrupt */ }
+    const loaded = parsed ? decodeDelta(raw) : null;
+    if (!loaded || loaded.ownerDigest !== ownerDigest) {
+      await discardForeign(DESK_SYNC_DELTA_FILE, removeMismatch, 'live');
+    } else {
+      liveForeign = false;
+      loaded.held = false;
+      if (loaded.seq > nextDeltaSeq) nextDeltaSeq = loaded.seq;
+      if (pendingDelta.ownerDigest !== ownerDigest || !pendingDelta.dirty) {
+        pendingDelta = loaded;
+      } else {
+        pendingDelta = mergeDeltas(loaded, pendingDelta);
+      }
+    }
   }
+
+  const recRes = await readJsonStrict(storage, DESK_SYNC_RECOVERY_FILE, DESK_SYNC_RECOVERY_MAX_BYTES);
+  if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return { ok: false, refused: false };
+  if (recRes.kind === 'error') return { ok: false, refused: recRes.refused };
+  if (recRes.kind === 'missing') {
+    recoveryForeign = false;
+  } else if (recRes.kind === 'oversize') {
+    await discardForeign(DESK_SYNC_RECOVERY_FILE, removeMismatchRecovery, 'recovery');
+  } else {
+    let raw: unknown;
+    let parsed = false;
+    try { raw = JSON.parse(recRes.text); parsed = true; } catch { /* corrupt */ }
+    const loaded = parsed ? decodeInflight(raw) : null;
+    if (!loaded || loaded.ownerDigest !== ownerDigest) {
+      await discardForeign(DESK_SYNC_RECOVERY_FILE, removeMismatchRecovery, 'recovery');
+    } else {
+      recoveryForeign = false;
+      if (loaded.preservedHeld && loaded.preservedHeld.dirty) fallbackHeld = cloneDelta(loaded.preservedHeld);
+      delete loaded.preservedHeld;
+      if (loaded.staged) {
+        // A staged pre-PUT delta was never sent: merge it back beneath any newer live pending.
+        const staged = cloneDelta(loaded.delta);
+        staged.held = false;
+        if (staged.seq > nextDeltaSeq) nextDeltaSeq = staged.seq;
+        pendingDelta = pendingDelta.ownerDigest === ownerDigest && pendingDelta.dirty
+          ? mergeDeltas(staged, pendingDelta)
+          : staged;
+        pendingDelta.held = false;
+      } else if (!inflightRecord || inflightRecord.ownerDigest !== ownerDigest) setInflight(loaded);
+    }
+  }
+
+  const heldRes = await readJsonStrict(storage, DESK_SYNC_HELD_FILE, DESK_SYNC_HELD_MAX_BYTES);
+  if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return { ok: false, refused: false };
+  if (heldRes.kind === 'error') return { ok: false, refused: heldRes.refused };
+  if (heldRes.kind === 'missing') {
+    heldForeign = false;
+  } else if (heldRes.kind === 'oversize') {
+    await discardForeign(DESK_SYNC_HELD_FILE, removeMismatchRecovery, 'held');
+  } else {
+    let raw: unknown;
+    let parsed = false;
+    try { raw = JSON.parse(heldRes.text); parsed = true; } catch { /* corrupt */ }
+    const loaded = parsed ? decodeDelta(raw) : null;
+    if (!loaded || loaded.ownerDigest !== ownerDigest) {
+      await discardForeign(DESK_SYNC_HELD_FILE, removeMismatchRecovery, 'held');
+    } else {
+      heldForeign = false;
+      loaded.held = true;
+      if (loaded.seq > nextDeltaSeq) nextDeltaSeq = loaded.seq;
+      if (!heldDelta || heldDelta.ownerDigest !== ownerDigest || !heldDelta.dirty) heldDelta = loaded;
+    }
+  }
+
+  if (fallbackHeld) {
+    const restored = cloneDelta(fallbackHeld);
+    restored.held = true;
+    if (heldDelta && heldDelta.ownerDigest === ownerDigest && heldDelta.dirty) {
+      heldDelta = mergeDeltas(heldDelta, restored);
+      heldDelta.held = true;
+    } else {
+      heldDelta = restored;
+    }
+    if (restored.seq > nextDeltaSeq) nextDeltaSeq = restored.seq;
+    heldWriteFailed = true; // the held file is not known safe yet; keep preserving the fallback until a write succeeds
+  }
+
+  // A newer persisted live edit made before hydration supersedes matching older held ops (per operation).
+  if (heldDelta && heldDelta.ownerDigest === ownerDigest && pendingDelta.dirty && pendingDelta.ownerDigest === ownerDigest) {
+    supersedeHeldByNewerDelta(heldDelta, pendingDelta);
+    if (!heldDelta.dirty) heldDelta = null;
+  }
+
+  liveFileForeign = liveForeign;
+  recoveryFileForeign = recoveryForeign;
+  heldFileForeign = heldForeign;
+  // A non-strict view that met foreign bytes must not latch hydration: the later verified pull
+  // re-reads, clears the mismatched file under the normal owner rule, and can then persist this owner's recovery.
+  if (!deferHydration) deltaHydratedFor = ownerDigest;
   return { ok: true, refused: false };
 }
 
-function enqueueDeltaWrite(storage: Storage | undefined, gen: number): void {
+/** When the held file cannot be written, keep a fallback copy inside the recovery record so a later PUT cannot erase it. */
+function inflightForStorage(rec: InflightRecord): InflightRecord {
+  if (heldDelta && heldDelta.ownerDigest === rec.ownerDigest && heldDelta.dirty) {
+    const held = cloneDelta(heldDelta);
+    held.held = true;
+    const heldBytes = encodeDelta(held);
+    const persistedMatches = heldPersistedOwner === rec.ownerDigest
+      && heldPersistedBytes !== null
+      && bytesEqual(heldBytes, heldPersistedBytes);
+    if (heldWriteFailed || heldFileForeign || !persistedMatches) {
+      return { ...rec, preservedHeld: cloneDelta(heldDelta) };
+    }
+  }
+  return rec;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function enqueueDeltaWrite(storage: Storage | undefined, gen: number, ownerHint = ''): void {
   if (!storage || sealingBlocked() || gen !== accountGeneration()) return;
   const run = putRunId;
   const step = async (): Promise<void> => {
     if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
-    const owner = pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
-    if (owner !== '' && deltaHydratedFor !== owner) {
+    const owner = ownerHint || pendingDelta.ownerDigest || inflightRecord?.ownerDigest || heldDelta?.ownerDigest || inFlightDelta?.ownerDigest || '';
+    if (owner === '') return;
+    if (deltaHydratedFor !== owner) {
       const hyd = await hydratePersistedDeltaLocked(storage, owner, gen, run, { removeMismatch: verifiedOwner === owner });
       if (!hyd.ok || sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
     }
-    const snapshot = owner !== '' ? durableDeltaFor(owner) : null;
-    if (!snapshot || !snapshot.dirty) {
-      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-      return;
+    const removeMismatch = verifiedOwner === owner;
+    const heldAtWrite = heldDelta && heldDelta.ownerDigest === owner && heldDelta.dirty ? heldDelta : null;
+
+    // 1. Held first: a failed/crashed held write must leave the recovery record intact.
+    let heldSafe = true;
+    let heldWrittenBytes: Uint8Array | null = null;
+    if (heldAtWrite) {
+      if (heldFileForeign) {
+        heldSafe = false;
+      } else {
+        const held = cloneDelta(heldAtWrite);
+        held.held = true;
+        const bytes = encodeDelta(held);
+        heldSafe = bytes.byteLength <= DESK_SYNC_HELD_MAX_BYTES
+          && await writeCurrent(gen, storage, DESK_SYNC_HELD_FILE, bytes);
+        if (heldSafe) {
+          heldWrittenBytes = bytes;
+          heldPersistedOwner = owner;
+          heldPersistedBytes = bytes.slice();
+        }
+      }
+      heldWriteFailed = !heldSafe;
+    } else {
+      heldWriteFailed = false;
     }
-    const bytes = encodeDelta(snapshot);
-    if (bytes.byteLength > DESK_SYNC_DELTA_MAX_BYTES) return;
-    await writeCurrent(gen, storage, DESK_SYNC_DELTA_FILE, bytes);
+
+    // Re-read the sync slots AFTER any held await: a push/edit/quarantine that started meanwhile may
+    // have moved live pending into staged/inflight, cleared it, or replaced held intent.
+    const real = inflightRecord && inflightRecord.ownerDigest === owner ? inflightRecord : null;
+    const stagedDelta = !real && inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held
+      ? inFlightDelta
+      : null;
+
+    // 2. Recovery next (real sent record or pre-PUT staged record). The staged record keeps the taken
+    //    delta durable and visible during GET before any base revision exists; the real record keeps it
+    //    durable across PUT/reload. Live removal below never precedes this write when staging/sending.
+    let recoveryOk = false;
+    if (!recoveryFileForeign) {
+      const rec = real ?? (stagedDelta
+        ? { ownerDigest: owner, baseRevision: '', staged: true, delta: cloneDelta(stagedDelta) } as InflightRecord
+        : null);
+      if (rec) {
+        const stored = inflightForStorage(rec);
+        let bytes = encodeInflight(stored, true);
+        if (bytes.byteLength > DESK_SYNC_RECOVERY_MAX_BYTES) bytes = encodeInflight(stored, false);
+        if (bytes.byteLength <= DESK_SYNC_RECOVERY_MAX_BYTES) {
+          recoveryOk = await writeCurrent(gen, storage, DESK_SYNC_RECOVERY_FILE, bytes);
+        }
+      }
+    }
+
+    // 3. Live pending (newer edits only; the inflight/staged delta lives in recovery). Only never-sent
+    //    ops may fall back into live pending when recovery cannot be written; copying a sent real/retry
+    //    delta into live could make it look like a newer edit and resurrect a closed window after reload.
+    let liveWriteBytes: Uint8Array | null = null;
+    if (!liveFileForeign) {
+      const live = liveDeltaFor(owner);
+      const fallbackSent = stagedDelta ?? (real && real.unsent === true ? real.delta : null);
+      const needsFallback = !!fallbackSent && !recoveryOk;
+      if (live || needsFallback) {
+        let out = live;
+        if (needsFallback && fallbackSent) {
+          out = live ? mergeDeltas(fallbackSent, live) : cloneDelta(fallbackSent);
+          out.held = false;
+        }
+        if (out) {
+          const bytes = encodeDelta(out);
+          if (bytes.byteLength <= DESK_SYNC_DELTA_MAX_BYTES && await writeCurrent(gen, storage, DESK_SYNC_DELTA_FILE, bytes)) {
+            liveWriteBytes = bytes;
+          }
+        }
+      } else {
+        // Only remove the old live copy of a staged/sent delta when that state is gone or its exact
+        // recovery write above succeeded. If state changed while awaiting, leave it for the queued write.
+        const curReal = inflightRecord && inflightRecord.ownerDigest === owner ? inflightRecord : null;
+        const curStaged = !curReal && inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held
+          ? inFlightDelta
+          : null;
+        const coversCurrent = recoveryOk && (
+          (real !== null && curReal === real && !curStaged)
+          || (real === null && stagedDelta !== null && curReal === null && curStaged === stagedDelta)
+        );
+        if ((!curReal && !curStaged) || coversCurrent) {
+          await removeOwnerFile(storage, DESK_SYNC_DELTA_FILE, owner, DESK_SYNC_DELTA_MAX_BYTES, removeMismatch);
+        }
+      }
+    }
+
+    // 4. Remove slots that are now empty only if the state that was written is still current. In
+    //    particular, never delete recovery after a concurrent quarantine moved sent ops into a changed
+    //    held delta whose new contents are not yet on disk, after a restore moved ops back into live
+    //    pending (a step that started with real/staged state never removes recovery), and re-read held
+    //    after the held-slot removal await in case a quarantine landed during that await.
+    const curLiveBeforeHeld = liveDeltaFor(owner);
+    const liveCleanBeforeHeld = !curLiveBeforeHeld
+      || (liveWriteBytes !== null && bytesEqual(encodeDelta(curLiveBeforeHeld), liveWriteBytes));
+    const curRealBeforeHeld = inflightRecord && inflightRecord.ownerDigest === owner ? inflightRecord : null;
+    const curStagedBeforeHeld = !curRealBeforeHeld && inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held
+      ? inFlightDelta
+      : null;
+    const recoveryCoversBeforeHeld = (!curRealBeforeHeld && !curStagedBeforeHeld) || (recoveryOk && (
+      (real !== null && curRealBeforeHeld === real && !curStagedBeforeHeld)
+      || (real === null && stagedDelta !== null && curRealBeforeHeld === null && curStagedBeforeHeld === stagedDelta)
+    ));
+    let curHeld = heldDelta && heldDelta.ownerDigest === owner && heldDelta.dirty ? heldDelta : null;
+    if (!curHeld && !heldFileForeign && liveCleanBeforeHeld && recoveryCoversBeforeHeld) {
+      await removeOwnerFile(storage, DESK_SYNC_HELD_FILE, owner, DESK_SYNC_HELD_MAX_BYTES, removeMismatch);
+      if (heldPersistedOwner === owner) {
+        heldPersistedOwner = '';
+        heldPersistedBytes = null;
+      }
+    }
+    curHeld = heldDelta && heldDelta.ownerDigest === owner && heldDelta.dirty ? heldDelta : null;
+    const heldOnDiskStable = !curHeld || (heldSafe && heldWrittenBytes !== null && (() => {
+      const held = cloneDelta(curHeld);
+      held.held = true;
+      return bytesEqual(encodeDelta(held), heldWrittenBytes);
+    })());
+    const curReal = inflightRecord && inflightRecord.ownerDigest === owner ? inflightRecord : null;
+    const curStaged = !curReal && inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held
+      ? inFlightDelta
+      : null;
+    const curLive = liveDeltaFor(owner);
+    const liveOnDiskClean = !curLive || (liveWriteBytes !== null && bytesEqual(encodeDelta(curLive), liveWriteBytes));
+    if (!recoveryFileForeign && !real && !stagedDelta && !curReal && !curStaged && heldOnDiskStable && liveOnDiskClean) {
+      await removeOwnerFile(storage, DESK_SYNC_RECOVERY_FILE, owner, DESK_SYNC_RECOVERY_MAX_BYTES, removeMismatch);
+    }
   };
   deltaSaveChain = deltaSaveChain.then(step, step);
+}
+
+/** Verify the exact inflight recovery record reached storage BEFORE the PUT fetch. No durable record, no PUT. */
+async function persistInflightDurable(storage: Storage | undefined, gen: number, owner: string): Promise<boolean> {
+  if (!storage) return true;
+  let ok = false;
+  const run = putRunId;
+  const step = async (): Promise<void> => {
+    if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
+    if (!inflightRecord || inflightRecord.ownerDigest !== owner || recoveryFileForeign) return;
+    const stored = inflightForStorage(inflightRecord);
+    let bytes = encodeInflight(stored, true);
+    if (bytes.byteLength > DESK_SYNC_RECOVERY_MAX_BYTES) bytes = encodeInflight(stored, false);
+    if (bytes.byteLength > DESK_SYNC_RECOVERY_MAX_BYTES) return;
+    ok = await writeCurrent(gen, storage, DESK_SYNC_RECOVERY_FILE, bytes);
+  };
+  const mine = deltaSaveChain.then(step, step);
+  deltaSaveChain = mine.then(() => undefined, () => undefined);
+  await mine;
+  return ok;
+}
+
+/** Confirm the live file holds ONLY current live pending (or is absent/foreign) before a PUT may leave this device.
+ *  A failed cleanup that leaves an unsent fallback copy of sent ops in live would let a later reload treat it as newer intent. */
+async function persistLivePendingDurable(storage: Storage | undefined, gen: number, owner: string): Promise<boolean> {
+  if (!storage) return true;
+  let ok = false;
+  const run = putRunId;
+  const step = async (): Promise<void> => {
+    if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
+    if (liveFileForeign) return;
+    const live = liveDeltaFor(owner);
+    if (live) {
+      const bytes = encodeDelta(live);
+      ok = bytes.byteLength <= DESK_SYNC_DELTA_MAX_BYTES
+        && await writeCurrent(gen, storage, DESK_SYNC_DELTA_FILE, bytes);
+      return;
+    }
+    await removeOwnerFile(storage, DESK_SYNC_DELTA_FILE, owner, DESK_SYNC_DELTA_MAX_BYTES, verifiedOwner === owner);
+    const res = await readJsonStrict(storage, DESK_SYNC_DELTA_FILE, DESK_SYNC_DELTA_MAX_BYTES);
+    if (res.kind === 'missing') {
+      ok = true;
+      return;
+    }
+    if (res.kind !== 'ok') return;
+    try {
+      const raw = JSON.parse(res.text) as Record<string, unknown> | null;
+      const fileOwner = raw && typeof raw === 'object' && typeof raw.ownerDigest === 'string' ? raw.ownerDigest : '';
+      if (fileOwner !== owner) ok = true; // foreign bytes were never ours and remain untouched
+    } catch { /* unreadable/corrupt bytes are not proof our live slot is clean */ }
+  };
+  const mine = deltaSaveChain.then(step, step);
+  deltaSaveChain = mine.then(() => undefined, () => undefined);
+  await mine;
+  return ok;
 }
 
 /** Await every queued durable desktop-delta write (including writes queued while awaiting). */
@@ -1172,7 +1847,7 @@ export async function hydratePersistedDelta(
   storage: Storage | undefined,
   ownerDigest: string,
   gen = accountGeneration(),
-  opts: { removeMismatch?: boolean } = {},
+  opts: { removeMismatch?: boolean; removeMismatchRecovery?: boolean } = {},
 ): Promise<{ ok: boolean; refused: boolean }> {
   if (!storage || ownerDigest === '' || sealingBlocked() || gen !== accountGeneration()) {
     return { ok: false, refused: false };
@@ -1189,49 +1864,57 @@ export async function hydratePersistedDelta(
   return result;
 }
 
-/** Explicitly discard the current owner's held ambiguous ACK delta (owner-tagged file only; foreign bytes untouched). */
+/** Explicitly discard ONLY the current owner's held ambiguous delta (never newer live pending; foreign bytes untouched). */
 export async function discardAmbiguousDesktopDelta(storage?: Storage): Promise<boolean> {
-  const owner = verifiedOwner || currentSessionDigest || pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
+  const owner = verifiedOwner || currentSessionDigest;
   if (owner === '') return false;
   if (storage && deltaHydratedFor !== owner) {
     await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: false });
   }
-  let dropped = false;
-  if (inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.held === true) {
-    inFlightDelta = null;
-    dropped = true;
+  if (!heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
+  if (storage && deltaHydratedFor !== owner) {
+    // A non-strict view deferred on foreign/corrupt bytes; normalize under the owner rule before
+    // mutating so the queued write cannot rehydrate the held file we are about to clear.
+    const strict = await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: true });
+    if (!strict.ok || !heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
   }
-  if (pendingDelta.ownerDigest === owner && pendingDelta.dirty && pendingDelta.held === true) {
-    pendingDelta = emptyDelta(owner);
-    dropped = true;
-  }
-  if (dropped) {
-    enqueueDeltaWrite(storage, accountGeneration());
-    await flushDesktopDeltaWrites();
-  }
-  return dropped;
+  heldDelta = null;
+  enqueueDeltaWrite(storage, accountGeneration(), owner);
+  await flushDesktopDeltaWrites();
+  return true;
 }
 
-/** Explicitly clear the held flag on the current owner's ambiguous delta and run normal fresh-GET conditional push. */
-export async function reapplyAmbiguousDesktopDelta(storage?: Storage): Promise<boolean> {
-  const owner = verifiedOwner || currentSessionDigest || pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
+/** Explicitly merge the current owner's held delta into live pending (held older base, live newer top), clear held, and push conditionally. */
+export async function reapplyAmbiguousDesktopDelta(
+  storage?: Storage,
+  opts: {
+    allowWebProbe?: boolean;
+    localPages?: { pages: readonly Page[]; recency: readonly string[]; ownerDigest: string; verified?: boolean };
+  } = {},
+): Promise<boolean> {
+  const owner = verifiedOwner || currentSessionDigest;
   if (owner === '') return false;
   if (storage && deltaHydratedFor !== owner) {
     await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: false });
   }
-  let changed = false;
-  if (inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.held === true) {
-    inFlightDelta.held = false;
-    changed = true;
+  if (!heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
+  if (storage && deltaHydratedFor !== owner) {
+    const strict = await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: true });
+    if (!strict.ok || !heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
   }
-  if (pendingDelta.ownerDigest === owner && pendingDelta.dirty && pendingDelta.held === true) {
-    pendingDelta.held = false;
-    changed = true;
-  }
-  if (!changed) return false;
+  const held = cloneDelta(heldDelta);
+  held.held = false;
+  pendingDelta = pendingDelta.dirty && pendingDelta.ownerDigest === owner
+    ? mergeDeltas(held, pendingDelta)
+    : held;
+  pendingDelta.held = false;
+  heldDelta = null;
+  // Reapply always raises the sync epoch immediately (even if offline/joining/running concurrently)
+  // so the web desk reloads its frames from the reapplied pending/held intent instead of recommitting defaults.
+  syncEpoch += 1;
   enqueueDeltaWrite(storage, accountGeneration());
   await flushDesktopDeltaWrites();
-  return syncDesktopPush(storage);
+  return syncDesktopPush(storage, opts);
 }
 
 /** Tri-state auth identity check. NEVER maps deferred or unreadable/transient states to `signedOut`. */
@@ -1293,7 +1976,10 @@ export function applyPendingPageDelta(
   }
   for (const [addr, p] of eff.opened) {
     if (addr === '' || (addr !== RADIO_ADDRESS && eff.closed.has(addr))) continue;
-    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr) });
+    const existing = pageMap.get(addr);
+    const pinOverride = eff.pinned.get(addr);
+    const pinned = pinOverride !== undefined ? pinOverride : (existing ? existing.pinned : false);
+    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr), pinned });
   }
   for (const [addr, pin] of eff.pinned) {
     const ex = pageMap.get(addr);
@@ -1385,17 +2071,31 @@ export function seedDirectBaseline(stage: DeskStageState, ownerDigest: string): 
 function applyPageOpToDelta(
   d: PendingDelta,
   op: 'open' | 'close' | 'focus' | 'pin' | 'reopen',
-  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string },
+  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string; baseline?: PageBaseline },
 ): void {
+  const recordBaseline = (addr: string): void => {
+    if (addr !== '' && data.baseline && !d.baseline.has(addr)) {
+      d.baseline.set(addr, { present: data.baseline.present === true, pinned: data.baseline.pinned === true });
+    }
+  };
   if (op === 'open' || op === 'reopen') {
     if (!data.page) return;
     const addr = canonical(data.page.address);
-    d.closed.delete(addr);
+    recordBaseline(addr);
+    const canceledClose = d.closed.delete(addr);
     d.opened.set(addr, { ...data.page, address: addr, kind: kindOf(addr), opener: data.page.opener ? canonical(data.page.opener) : '' });
+    if (canceledClose) {
+      // close removed the pin op; a reopen that cancels a pending close restores the page's pinned state explicitly.
+      d.pinned.set(addr, data.page.pinned === true);
+    } else if (op === 'reopen' && data.baseline?.present === false && data.page.pinned === true) {
+      // Reopening after a close already synced: the page is absent from the current base, so make the restored pin explicit.
+      d.pinned.set(addr, true);
+    }
     d.focused = addr;
   } else if (op === 'close') {
     const addr = data.address ? canonical(data.address) : '';
     if (addr === '' || addr === RADIO_ADDRESS) return;
+    recordBaseline(addr);
     d.closed.add(addr);
     d.opened.delete(addr);
     d.pinned.delete(addr);
@@ -1410,9 +2110,22 @@ function applyPageOpToDelta(
   } else if (op === 'pin') {
     const addr = data.address ? canonical(data.address) : '';
     if (addr === '') return;
+    recordBaseline(addr);
     d.pinned.set(addr, data.pinned === true);
     const opened = d.opened.get(addr);
     if (opened) d.opened.set(addr, { ...opened, pinned: data.pinned === true });
+  }
+}
+
+/** A close already taken into an inflight/staged push no longer lives in live pending. If the user opens the
+ *  same page again, make its current pinned value explicit so merging over the pre-close remote cannot restore
+ *  a pin the user removed by closing/reopening (unless live pending already recorded a pin op). */
+function pinOpenOverInflightClose(owner: string, op: 'open' | 'close' | 'focus' | 'pin' | 'reopen', data: { page?: Page }, d: PendingDelta): void {
+  if (op !== 'open' && op !== 'reopen') return;
+  if (!data.page || !inFlightDelta || inFlightDelta.ownerDigest !== owner) return;
+  const addr = canonical(data.page.address);
+  if (addr !== '' && inFlightDelta.closed.has(addr) && !d.pinned.has(addr)) {
+    d.pinned.set(addr, data.page.pinned === true);
   }
 }
 
@@ -1425,7 +2138,11 @@ function replayPreBindOps(gen: number, storage: Storage | undefined, persistNow:
   const matching = queued.filter((e) => e.gen === gen && (e.tag === '' || e.tag === owner));
   if (matching.length === 0) return;
   const d = ensureDeltaOwner(owner);
-  for (const e of matching) applyPageOpToDelta(d, e.op, e.data);
+  for (const e of matching) {
+    applyPageOpToDelta(d, e.op, e.data);
+    pinOpenOverInflightClose(owner, e.op, e.data, d);
+    pruneHeldByDelta(owner, pageOpDelta(owner, e.op, e.data));
+  }
   bumpDeltaSeq(d);
   if (persistNow && d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
 }
@@ -1444,7 +2161,7 @@ function noteOpenSetOp(ownerDigest: string, op: 'open' | 'close' | 'focus' | 'pi
  *  A foreign-owned visible snapshot can never write into the newly bound session's pending delta or persisted file. */
 export function notePageOp(
   op: 'open' | 'close' | 'focus' | 'pin' | 'reopen',
-  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string },
+  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string; baseline?: PageBaseline },
   _pages: readonly Page[],
   _recency: readonly string[],
   gen: number,
@@ -1460,6 +2177,8 @@ export function notePageOp(
     if (preBindOps.length > 0) replayPreBindOps(gen, storage, false);
     const d = ensureDeltaOwner();
     applyPageOpToDelta(d, op, data);
+    pinOpenOverInflightClose(owner, op, data, d);
+    pruneHeldByDelta(owner, pageOpDelta(owner, op, data));
     bumpDeltaSeq(d);
     noteOpenSetOp(owner, op, data.address ?? data.page?.address);
     if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
@@ -1476,6 +2195,8 @@ export function notePageOp(
     && provenance === localCacheOwnerDigest) {
     const d = ensureDeltaOwner(localCacheOwnerDigest);
     applyPageOpToDelta(d, op, data);
+    pinOpenOverInflightClose(localCacheOwnerDigest, op, data, d);
+    pruneHeldByDelta(localCacheOwnerDigest, pageOpDelta(localCacheOwnerDigest, op, data));
     bumpDeltaSeq(d);
     noteOpenSetOp(localCacheOwnerDigest, op, data.address ?? data.page?.address);
     if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
@@ -1546,8 +2267,9 @@ export function noteWebStageChanged(
   // referenced by this stage and not still open in the owner's authoritative page set; otherwise
   // this is a partial/limited view and must not delete unrelated windows (nor prune the cache).
   const removed: string[] = [];
+  const heldOpen = desktopHeldPageEffects(owner)?.opened ?? new Set<string>();
   for (const addr of prevCommittedStage.windows.keys()) {
-    if (!nextSnap.windows.has(addr)) removed.push(addr);
+    if (!nextSnap.windows.has(addr) && !(addr !== RADIO_ADDRESS && heldOpen.has(addr))) removed.push(addr);
   }
   if (removed.length > 0) {
     const openSet = openPageSets.get(owner);
@@ -1603,17 +2325,115 @@ export function noteWebStageChanged(
     changed = true;
   }
 
+  const heldChanged = changed ? pruneHeldByDelta(owner, d) : false;
   prevCommittedStage = {
     ownerDigest: owner,
     appliedToken: prevCommittedStage.appliedToken,
     windows: nextSnap.windows,
     focus: nextSnap.focus,
   };
-  if (changed) {
-    bumpDeltaSeq(d);
+  if (changed || heldChanged) {
+    if (changed) bumpDeltaSeq(d);
     enqueueDeltaWrite(storage, gen);
   }
   return { changed, passive: false };
+}
+
+/** Sent operations NOT reflected in the fresh remote (ignoring focus and unrelated moves); only these can be ambiguous. */
+function unabsorbedSentDelta(remote: ParsedRemoteDesktop, sent: PendingDelta): PendingDelta {
+  const out = emptyDelta(sent.ownerDigest);
+  out.seq = sent.seq;
+  for (const [addr, page] of sent.opened) {
+    if (!remote.byAddress.has(addr)) out.opened.set(addr, { ...page });
+  }
+  for (const addr of sent.closed) {
+    if (remote.byAddress.has(addr)) out.closed.add(addr);
+  }
+  for (const [addr, pin] of sent.pinned) {
+    const w = remote.byAddress.get(addr);
+    if (!w || (w.app_context?.pinned === true) !== pin) out.pinned.set(addr, pin);
+  }
+  for (const [addr, op] of sent.frameOps) {
+    const w = remote.byAddress.get(addr);
+    let mismatch = !w;
+    if (w) {
+      const g = w.geometry;
+      mismatch = Math.round(g.x) !== Math.round(op.x)
+        || Math.round(g.y) !== Math.round(op.y)
+        || Math.round(g.width) !== Math.round(op.w)
+        || Math.round(g.height) !== Math.round(op.h)
+        || w.mode !== op.mode;
+    }
+    if (mismatch) out.frameOps.set(addr, cloneFrameOp(op));
+  }
+  for (const [addr, b] of sent.baseline) {
+    if (out.opened.has(addr) || out.pinned.has(addr)) out.baseline.set(addr, { ...b });
+  }
+  recomputeDeltaDirty(out);
+  return out;
+}
+
+/** Prune held-bound ops already superseded by newer live pending operations (per operation). */
+function pruneByLivePending(delta: PendingDelta, record: InflightRecord): PendingDelta {
+  if (pendingDelta.dirty && pendingDelta.ownerDigest === record.ownerDigest) {
+    supersedeHeldByNewerDelta(delta, pendingDelta);
+  }
+  return delta;
+}
+
+type InflightClass = 'unchanged' | 'absorbed' | 'ambiguous' | 'unknown';
+
+function classifyInflight(record: InflightRecord, freshRemote: ParsedRemoteDesktop): InflightClass {
+  const freshRevision = revisionToken(freshRemote.revision);
+  if (!freshRevision) return 'unknown';
+  if (freshRevision === record.baseRevision) return 'unchanged';
+  const remaining = pruneByLivePending(unabsorbedSentDelta(freshRemote, record.delta), record);
+  return remaining.dirty ? 'ambiguous' : 'absorbed';
+}
+
+function quarantineInflight(record: InflightRecord, sent: PendingDelta): void {
+  const toHold = cloneDelta(sent);
+  toHold.held = true;
+  if (heldDelta && heldDelta.ownerDigest === record.ownerDigest && heldDelta.dirty) {
+    const merged = mergeDeltas(heldDelta, toHold);
+    merged.held = true;
+    heldDelta = merged;
+  } else {
+    heldDelta = toHold;
+  }
+  if (pendingDelta.dirty && pendingDelta.ownerDigest === record.ownerDigest) {
+    supersedeHeldByNewerDelta(heldDelta, pendingDelta);
+    if (!heldDelta.dirty) heldDelta = null;
+  }
+  clearInflight();
+}
+
+/** Resolve a quiescent recovery record against fresh remote state. Unchanged bases stay inflight for a guarded retry. */
+function resolveInflightAgainstRemote(record: InflightRecord, freshRemote: ParsedRemoteDesktop): InflightClass {
+  const kind = classifyInflight(record, freshRemote);
+  if (kind === 'unchanged') return kind;
+  if (kind === 'absorbed') {
+    clearInflight();
+    return kind;
+  }
+  const remaining = kind === 'unknown'
+    ? pruneByLivePending(cloneDelta(record.delta), record)
+    : pruneByLivePending(unabsorbedSentDelta(freshRemote, record.delta), record);
+  if (remaining.dirty) quarantineInflight(record, remaining);
+  else clearInflight();
+  return kind;
+}
+
+/** Restore a taken delta to live pending only for its own still-current account; stale GET failures must never overwrite another owner. */
+function restoreApplyingToLive(applying: PendingDelta, ownerDigest: string): boolean {
+  if (sealingBlocked()) return false;
+  if (pendingDelta.dirty && pendingDelta.ownerDigest !== ownerDigest) return false;
+  pendingDelta = pendingDelta.dirty && pendingDelta.ownerDigest === ownerDigest
+    ? mergeDeltas(applying, pendingDelta)
+    : cloneDelta(applying);
+  pendingDelta.held = false;
+  if (!inflightRecord && inFlightDelta && inFlightDelta.ownerDigest === ownerDigest) inFlightDelta = null;
+  return true;
 }
 
 /** Single-flight generation-fenced GET /api/desktop/state for the signed-in account.
@@ -1647,16 +2467,23 @@ export async function pullDesktopState(
         resetAccountMemory();
       }
       const activeRun = putRunId;
-      if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest) {
+      if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest && !inflightRecord) {
         boundInPull = true;
-        return { digest: auth.digest, remote: pulled.remote, rev: pulled.rev };
+        // Only overlay when the cached snapshot already has Exact windows; a Svelte-only/empty cached
+        // remote must keep pages.ts's preserving-local-pages branch instead of turning pending opens
+        // into a remote Exact list that drops preexisting local pages.
+        const remote = pulled.remote.hasExact ? overlayPendingDelta(pulled.remote, auth.digest) : pulled.remote;
+        return { digest: auth.digest, remote, rev: pulled.rev };
       }
-      if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun) {
+      if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun && !inflightRecord) {
         const joined = await pullFlight.p;
         if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
         if (joined.ok) {
           boundInPull = true;
-          if (joined.rev === snapshotRevision) return { digest: joined.digest, remote: joined.remote, rev: joined.rev };
+          if (joined.rev === snapshotRevision) {
+            const remote = joined.remote.hasExact ? overlayPendingDelta(joined.remote, auth.digest) : joined.remote;
+            return { digest: joined.digest, remote, rev: joined.rev };
+          }
           continue;
         }
         if (joined.stale || joined.refused) continue;
@@ -1669,7 +2496,7 @@ export async function pullDesktopState(
       boundInPull = true;
       if (pendingDelta.ownerDigest !== auth.digest) {
         pendingDelta = emptyDelta(auth.digest);
-        deltaHydratedFor = '';
+        if (deltaHydratedFor !== auth.digest) deltaHydratedFor = '';
       }
 
       let p!: Promise<PullOutcome>;
@@ -1689,7 +2516,7 @@ export async function pullDesktopState(
             }
           }
 
-          const hyd = await hydratePersistedDelta(storage, auth.digest, gen);
+          const hyd = await hydratePersistedDelta(storage, auth.digest, gen, { removeMismatch: true });
           if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
           if (!hyd.ok) return { ok: false, refused: hyd.refused };
 
@@ -1719,15 +2546,32 @@ export async function pullDesktopState(
           const wasUnverified = verifiedOwner === '';
           sawSignedOut = false;
 
+          // A pull racing an active PUT must not classify the pre-PUT GET: only a quiescent inflight
+          // record (previous run/reload after a lost ACK) is reconciled here. While PUT is live its
+          // sent delta stays in effectiveDeltaFor for the local view and is cleared only by the PUT result.
+          // Resolve only after every pre-commit await and claim committedOrder synchronously before
+          // awaiting durable delta/cache writes, so a newer commit cannot be regressed by this GET.
+          let inflightWriteQueued = false;
+          const resolveQuiescentInflight = (): void => {
+            if (inflightRecord && inflightRecord.ownerDigest === auth.digest && putFlight === null) {
+              resolveInflightAgainstRemote(inflightRecord, parsed);
+              enqueueDeltaWrite(storage, gen);
+              inflightWriteQueued = true;
+            }
+          };
+
           let effectiveRemote = parsed;
           if (parsed.hasExact) {
+            resolveQuiescentInflight();
             committedOrder = order;
             const rev = ++snapshotRevision;
             if (untaggedOrForeignDesk || wasUnverified) bumpDeskWipeEpoch();
             verifiedOwner = auth.digest;
+            committedPageSnapshot = { owner: auth.digest, pages: new Map(parsed.pages.map((p) => [canonical(p.address), p.pinned === true])) };
             if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
               enqueueDeltaWrite(storage, gen);
             }
+            // Held is separate and ignored by effectiveDeltaFor; live newer pending stays visible.
             const eff = effectiveDeltaFor(auth.digest);
             if (eff) {
               const mergedPayload = mergeDeltaOntoRemote(parsed, eff);
@@ -1747,6 +2591,7 @@ export async function pullDesktopState(
             const cacheEpoch = currentDeskWipeEpoch();
             // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
             await saveDesktopCache(storage, gen, effectiveRemote.frames, effectiveRemote.focus, effectiveRemote.minimized, effectiveRemote.maximized, effectiveRemote.maxSaved, auth.digest, cacheEpoch);
+            if (inflightWriteQueued) await deltaSaveChain;
             if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
             if (order !== committedOrder && pulled) {
               return { ok: true, digest: pulled.digest, remote: pulled.remote, rev: pulled.rev, order };
@@ -1762,6 +2607,8 @@ export async function pullDesktopState(
               if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
               if (order <= committedOrder) return { ok: false, refused: false, stale: true };
             }
+            if (order <= committedOrder) return { ok: false, refused: false, stale: true };
+            resolveQuiescentInflight();
             committedOrder = order;
             const rev = ++snapshotRevision;
             passthrough = parsed.passthrough.map(cloneWindow);
@@ -1776,12 +2623,18 @@ export async function pullDesktopState(
               localCacheOwnerDigest = localDeskStrict.kind === 'ok' ? localDeskStrict.data.ownerDigest : auth.digest;
             }
             verifiedOwner = auth.digest;
+            committedPageSnapshot = { owner: auth.digest, pages: null };
             if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
               enqueueDeltaWrite(storage, gen);
             }
             if (lastAppliedSig !== lastSyncedSig) {
               lastAppliedSig = lastSyncedSig;
               syncEpoch += 1;
+            }
+            if (inflightWriteQueued) await deltaSaveChain;
+            if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+            if (order !== committedOrder && pulled) {
+              return { ok: true, digest: pulled.digest, remote: pulled.remote, rev: pulled.rev, order };
             }
           }
           const rev = pulled && pulled.gen === gen && pulled.digest === auth.digest ? pulled.rev : snapshotRevision;
@@ -1812,6 +2665,43 @@ export async function pullDesktopState(
   }
 }
 
+async function commitRemoteSnapshot(
+  storage: Storage | undefined,
+  gen: number,
+  authDigest: string,
+  remote: ParsedRemoteDesktop,
+  order: number,
+  opts: { absorbedRemote?: boolean; lastSig?: string } = {},
+): Promise<boolean> {
+  // Never let a stale transaction regress the monotonic remote-order fence. The caller's
+  // synchronous in-memory claims (pulled/snapshotRevision/etc.) must happen before any await.
+  if (order < committedOrder) return false;
+  committedOrder = order;
+  const rev = ++snapshotRevision;
+  currentSessionDigest = authDigest;
+  verifiedOwner = authDigest;
+  passthrough = remote.passthrough.map(cloneWindow);
+  byAddress = new Map([...remote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
+  pulled = { gen, digest: authDigest, remote, rev };
+  notePagesOpenSet(authDigest, remote.pages.map((p) => p.address));
+  const sig = opts.lastSig ?? remoteSignature(remote);
+  lastSyncedSig = sig;
+  lastAppliedSig = sig;
+  localCacheOwnerDigest = authDigest;
+  committedPageSnapshot = { owner: authDigest, pages: remote.hasExact ? new Map(remote.pages.map((p) => [canonical(p.address), p.pinned === true])) : null };
+  if (opts.absorbedRemote) syncEpoch += 1;
+  const cacheEpoch = currentDeskWipeEpoch();
+  await saveDesktopCache(storage, gen, remote.frames, remote.focus, remote.minimized, remote.maximized, remote.maxSaved, authDigest, cacheEpoch);
+  return true;
+}
+
+/** Any PUT outcome (ACK, rejection, or uncertainty) invalidates every GET issued before the PUT settled. */
+function markPutSettled(): number {
+  const order = ++nextRemoteOrder;
+  if (order > committedOrder) committedOrder = order;
+  return order;
+}
+
 /** Contract-awaited push: verify fresh auth & server `owner_id`, GET latest remote (preserving Svelte + other devices' Exact windows
  *  and extra `app_context` keys), merge ONLY local delta, PUT with `driver: true`, update cached snapshot + local cache (even when empty),
  *  bump `syncEpoch` when absorbing concurrent remote changes, and drain only newly queued deltas. Let-go safe. */
@@ -1826,6 +2716,8 @@ export async function syncDesktopPush(
   const gen = accountGeneration();
   let conflictRetries = 0;
   const MAX_PUSH_CONFLICT_RETRIES = 4;
+  let ackReconcileRetries = 0;
+  const MAX_UNCONFIRMED_ACK_RECONCILES = 4;
 
   for (;;) {
     const myRun = putRunId;
@@ -1833,7 +2725,9 @@ export async function syncDesktopPush(
       const joined = await putFlight;
       if (gen !== accountGeneration() || sealingBlocked() || myRun !== putRunId) return false;
       if (joined.refused) continue;
-      if (!pendingDelta.dirty) return joined.ok;
+      if (!pendingDelta.dirty && !inflightRecord) return joined.ok;
+      // Re-evaluate: another waiter may have started a newer run while we joined this one.
+      continue;
     }
 
     let run!: Promise<PutOutcome>;
@@ -1859,15 +2753,13 @@ export async function syncDesktopPush(
       if (preBindOps.length > 0 && (verifiedOwner === authPre.digest || currentSessionDigest === authPre.digest)) {
         replayPreBindOps(gen, storage, verifiedOwner === authPre.digest);
       }
-      if (pendingDelta.ownerDigest === authPre.digest && pendingDelta.dirty && pendingDelta.held === true) {
-        return { ok: false, refused: false };
-      }
 
       let ok = true;
-      let pendingAckBaseRevision: string | null = null;
-      let ackReconcileRetries = 0;
-      const MAX_UNCONFIRMED_ACK_RECONCILES = 4;
-      while (pendingDelta.dirty) {
+      let ambiguousHeld = false;
+      let unchangedRetry = false;
+      let retryingUncertain = false;
+
+      for (;;) {
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
         const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe !== false, freshWeb: true });
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
@@ -1881,193 +2773,293 @@ export async function syncDesktopPush(
           resetAccountMemory();
           return { ok: false, refused: false };
         }
-        if (pendingDelta.ownerDigest !== auth.digest) {
-          pendingDelta = emptyDelta(auth.digest);
-          return { ok: false, refused: false };
-        }
-        if (pendingDelta.held === true) return { ok: false, refused: false };
 
-        const applying = cloneDelta(pendingDelta);
-        inFlightDelta = applying;
-        pendingDelta = emptyDelta(auth.digest);
-
-        const restoreApplying = () => {
-          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return;
-          if (currentSessionDigest !== '' && currentSessionDigest !== auth.digest) return;
-          inFlightDelta = null;
-          pendingDelta = pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest
-            ? mergeDeltas(applying, pendingDelta)
-            : applying;
+        // Reconcile a durable inflight sent record before touching live pending.
+        if (inflightRecord && inflightRecord.ownerDigest === auth.digest && !unchangedRetry) {
+          const order = ++nextRemoteOrder;
+          let freshRemote: ParsedRemoteDesktop;
+          try {
+            const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            freshRemote = parseServerDesktopState(getReply.body);
+            if (!ownerMatchesServer(auth, freshRemote.ownerId)) {
+              resetAccountMemory();
+              sawOwnerMismatch = true;
+              return { ok: false, refused: false };
+            }
+          } catch (e) {
+            return { ok: false, refused: refusedHere(e) };
+          }
+          if (order <= committedOrder) continue;
+          if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
+          const freshSig = remoteSignature(freshRemote);
+          const absorbedRemote = freshSig !== lastSyncedSig && (lastSyncedSig !== '' || freshRemote.hasExact);
+          // Resolve and commit the maintained order synchronously before awaiting durable writes;
+          // a newer concurrent GET/PUT must never be regressed by this older reconcile response.
+          const kind = resolveInflightAgainstRemote(inflightRecord, freshRemote);
           enqueueDeltaWrite(storage, gen);
-        };
-
-        let freshRemote: ParsedRemoteDesktop;
-        const order = ++nextRemoteOrder;
-        try {
-          const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+          if (kind === 'unchanged') {
+            // Keep the record inflight and retry only against the same base revision; a 409 later reclassifies.
+            await deltaSaveChain;
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            unchangedRetry = true;
+            retryingUncertain = true;
+            continue;
+          }
+          const committed = await commitRemoteSnapshot(storage, gen, auth.digest, freshRemote, order, { absorbedRemote, lastSig: freshSig });
+          if (!committed) return { ok: false, refused: false };
           if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
-          freshRemote = parseServerDesktopState(getReply.body);
-          if (!ownerMatchesServer(auth, freshRemote.ownerId)) {
-            resetAccountMemory();
-            sawOwnerMismatch = true;
+          await deltaSaveChain;
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+          if (kind === 'absorbed') {
+            if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) continue;
+            return { ok: true, refused: false };
+          }
+          if (kind === 'ambiguous') {
+            ambiguousHeld = true;
+            if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) continue;
             return { ok: false, refused: false };
           }
-        } catch (e) {
-          restoreApplying();
-          return { ok: false, refused: refusedHere(e) };
+          // unknown (old server/missing revision): held, commit fresh read authority without delta, no PUT.
+          return { ok: false, refused: false };
         }
-        if (order <= committedOrder) {
-          restoreApplying();
-          continue;
+
+        let applying: PendingDelta;
+        let freshRemote: ParsedRemoteDesktop;
+        let order: number;
+        let payloadLocalPages = opts.localPages;
+        if (unchangedRetry && inflightRecord && inflightRecord.ownerDigest === auth.digest) {
+          // Re-check the base right before retrying; never retry over a newer remote state.
+          order = ++nextRemoteOrder;
+          try {
+            const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            freshRemote = parseServerDesktopState(getReply.body);
+            if (!ownerMatchesServer(auth, freshRemote.ownerId)) {
+              resetAccountMemory();
+              sawOwnerMismatch = true;
+              return { ok: false, refused: false };
+            }
+          } catch (e) {
+            return { ok: false, refused: refusedHere(e) };
+          }
+          if (order <= committedOrder) continue;
+          if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
+          const freshRevisionNow = revisionToken(freshRemote.revision);
+          if (!freshRevisionNow || freshRevisionNow !== inflightRecord.baseRevision) {
+            unchangedRetry = false;
+            retryingUncertain = false;
+            continue;
+          }
+          if (pendingDelta.dirty && pendingDelta.ownerDigest !== auth.digest) pendingDelta = emptyDelta(auth.digest);
+          const sent = cloneDelta(inflightRecord.delta);
+          sent.held = false;
+          // Keep newer live pending completely separate from the retry. Only prune sent ops that the
+          // newer local intent directly supersedes (e.g. closing W cancels retrying an unconfirmed open).
+          if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
+            supersedeHeldByNewerDelta(sent, pendingDelta);
+          }
+          applying = sent;
+          applying.held = false;
+          const retrySeed = pruneRetryLocalPages(inflightRecord.localPages, pendingDelta);
+          payloadLocalPages = retrySeed ? stripHeldFromLocalPagesSnapshot(retrySeed, auth.digest) : undefined;
+          unchangedRetry = false;
+        } else {
+          unchangedRetry = false;
+          retryingUncertain = false;
+          payloadLocalPages = opts.localPages ? stripHeldFromLocalPagesSnapshot(opts.localPages, auth.digest) : undefined;
+          if (!pendingDelta.dirty) return { ok: ambiguousHeld ? false : ok, refused: false };
+          if (pendingDelta.ownerDigest !== auth.digest) {
+            pendingDelta = emptyDelta(auth.digest);
+            return { ok: false, refused: false };
+          }
+          applying = cloneDelta(pendingDelta);
+          pendingDelta = emptyDelta(auth.digest);
+          setStagedApplying(applying);
+          enqueueDeltaWrite(storage, gen);
+          await deltaSaveChain;
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+          order = ++nextRemoteOrder;
+          try {
+            const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            freshRemote = parseServerDesktopState(getReply.body);
+            if (!ownerMatchesServer(auth, freshRemote.ownerId)) {
+              resetAccountMemory();
+              sawOwnerMismatch = true;
+              return { ok: false, refused: false };
+            }
+          } catch (e) {
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            if (currentSessionDigest !== '' && currentSessionDigest !== auth.digest) return { ok: false, refused: false };
+            if (restoreApplyingToLive(applying, auth.digest)) {
+              enqueueDeltaWrite(storage, gen);
+              await deltaSaveChain;
+            }
+            return { ok: false, refused: refusedHere(e) };
+          }
+          if (order <= committedOrder) {
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            if (currentSessionDigest !== '' && currentSessionDigest !== auth.digest) return { ok: false, refused: false };
+            if (restoreApplyingToLive(applying, auth.digest)) {
+              enqueueDeltaWrite(storage, gen);
+              await deltaSaveChain;
+            }
+            continue;
+          }
+          if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
         }
-        if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
 
         const freshRevision = revisionToken(freshRemote.revision);
         const freshSig = remoteSignature(freshRemote);
         const absorbedRemote = freshSig !== lastSyncedSig && (lastSyncedSig !== '' || freshRemote.hasExact);
-        const payload = mergeDeltaOntoRemote(freshRemote, applying, opts.localPages);
+        const payload = mergeDeltaOntoRemote(freshRemote, applying, payloadLocalPages);
         const exactCount = payload.windows.filter(isExactWindow).length;
         const nextSig = payloadSignature(payload);
-        let commitFreshOnly = false;
-
-        if (pendingAckBaseRevision !== null) {
-          if (!freshRevision) {
-            // Old server / still invalid revision: leave the ordinary durable delta for upgrade recovery; no PUT.
-            restoreApplying();
-            await deltaSaveChain;
-            return { ok: false, refused: false };
-          }
-          if (freshRevision !== pendingAckBaseRevision) {
-            if (nextSig !== freshSig) {
-              // Ambiguous: changed revision and applying delta not absorbed (e.g. another device closed W).
-              // Commit fresh remote authority WITHOUT applying delta; quarantine intent durably as held.
-              const heldApplying = cloneDelta(applying);
-              heldApplying.held = true;
-              inFlightDelta = null;
-              pendingDelta = pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest
-                ? mergeDeltas(heldApplying, pendingDelta)
-                : heldApplying;
-              pendingAckBaseRevision = null;
-              committedOrder = order;
-              const rev = ++snapshotRevision;
-              const updatedRemote = freshRemote;
-              currentSessionDigest = auth.digest;
-              verifiedOwner = auth.digest;
-              passthrough = updatedRemote.passthrough.map(cloneWindow);
-              byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-              pulled = { gen, digest: auth.digest, remote: updatedRemote, rev };
-              notePagesOpenSet(auth.digest, updatedRemote.pages.map((p) => p.address));
-              lastSyncedSig = freshSig;
-              lastAppliedSig = freshSig;
-              localCacheOwnerDigest = auth.digest;
-              if (absorbedRemote) syncEpoch += 1;
-              const cacheEpoch = currentDeskWipeEpoch();
-              await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest, cacheEpoch);
-              if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
-              enqueueDeltaWrite(storage, gen);
-              await deltaSaveChain;
-              return { ok: false, refused: false };
-            }
-            // Changed revision and applying delta absorbed/present: commit fresh remote valid revision, no PUT.
-            pendingAckBaseRevision = null;
-            commitFreshOnly = true;
-          } else {
-            // Unchanged valid base revision: PUT did not land; safe conditional retry with this fresh token.
-            pendingAckBaseRevision = null;
-          }
-        }
 
         if (nextSig !== freshSig && !freshRevision) {
-          // No valid fresh revision: refuse PUT fail-closed, restore durable pending delta, no commit/cache/epoch.
-          restoreApplying();
+          restoreApplyingToLive(applying, auth.digest);
+          enqueueDeltaWrite(storage, gen);
           await deltaSaveChain;
           return { ok: false, refused: false };
         }
-        if (exactCount === 0 && !commitFreshOnly) {
-          inFlightDelta = null;
+        if (exactCount === 0 && !retryingUncertain) {
+          // No Exact windows exist on this remote and the local delta has no sendable Exact state:
+          // preserve the parent contract (one GET, no PUT, no retry loop).
+          clearInflight();
           enqueueDeltaWrite(storage, gen);
           await deltaSaveChain;
-          break;
+          return { ok: ambiguousHeld ? false : true, refused: false };
         }
-
-        let serverRevision = commitFreshOnly ? (freshRevision as string) : freshRemote.revision;
-        if (nextSig !== freshSig) {
-          let putReply: { body?: unknown } | null = null;
-          try {
-            putReply = await authedJSON(DESKTOP_STATE_PATH, {
-              method: 'PUT',
-              body: { ...payload, expected_revision: freshRevision },
-            });
-            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
-          } catch (e) {
-            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
-            if (e instanceof HTTPError && e.status === 409) {
-              // Revision conflict: restore delta merged with newer local edits and loop to fresh GET.
-              pendingAckBaseRevision = null;
-              if (conflictRetries >= MAX_PUSH_CONFLICT_RETRIES) {
-                restoreApplying();
-                await deltaSaveChain;
-                return { ok: false, refused: false };
-              }
-              conflictRetries += 1;
-              restoreApplying();
-              continue;
-            }
-            ok = false;
-            restoreApplying();
-            return { ok: false, refused: refusedHere(e) };
-          }
-          const putBody = putReply?.body && typeof putReply.body === 'object' ? putReply.body as Record<string, unknown> : null;
-          const returnedRevision = revisionToken(putBody?.revision);
-          if (!returnedRevision) {
-            // Missing/invalid ACK: not confirmed; no snapshot/cache/syncEpoch/delta clear.
-            restoreApplying();
-            await deltaSaveChain;
-            if (ackReconcileRetries >= MAX_UNCONFIRMED_ACK_RECONCILES) return { ok: false, refused: false };
-            ackReconcileRetries += 1;
-            pendingAckBaseRevision = freshRevision;
-            continue;
-          }
-          serverRevision = returnedRevision;
-          pendingAckBaseRevision = null;
-        }
-        if (order <= committedOrder) {
-          inFlightDelta = null;
+        if (nextSig === freshSig && !retryingUncertain) {
+          clearInflight();
+          await commitRemoteSnapshot(storage, gen, auth.digest, freshRemote, order, { absorbedRemote, lastSig: freshSig });
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
           enqueueDeltaWrite(storage, gen);
           await deltaSaveChain;
           continue;
         }
+        if (!freshRevision) {
+          restoreApplyingToLive(applying, auth.digest);
+          enqueueDeltaWrite(storage, gen);
+          await deltaSaveChain;
+          return { ok: false, refused: false };
+        }
 
-        committedOrder = order;
-        const rev = ++snapshotRevision;
-        inFlightDelta = null;
-        const updatedRemote = commitFreshOnly
-          ? freshRemote
-          : parseServerDesktopState({
-              owner_id: freshRemote.ownerId,
-              revision: serverRevision,
-              windows: payload.windows,
-              active_window_id: payload.active_window_id,
-            });
-        currentSessionDigest = auth.digest;
-        verifiedOwner = auth.digest;
-        passthrough = updatedRemote.passthrough.map(cloneWindow);
-        byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-        pulled = { gen, digest: auth.digest, remote: updatedRemote, rev };
-        notePagesOpenSet(auth.digest, updatedRemote.pages.map((p) => p.address));
-        lastSyncedSig = commitFreshOnly ? freshSig : nextSig;
-        lastAppliedSig = commitFreshOnly ? freshSig : nextSig;
-        localCacheOwnerDigest = auth.digest;
-        if (absorbedRemote) syncEpoch += 1;
-        const cacheEpoch = currentDeskWipeEpoch();
-        // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
-        await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest, cacheEpoch);
+        // Record the exact sent delta + base revision durably BEFORE the PUT fetch.
+        const priorInflight: InflightRecord | null = inflightRecord && inflightRecord.ownerDigest === auth.digest
+          ? {
+              ownerDigest: inflightRecord.ownerDigest,
+              baseRevision: inflightRecord.baseRevision,
+              delta: cloneDelta(inflightRecord.delta),
+              ...(inflightRecord.localPages ? { localPages: cloneLocalPages(inflightRecord.localPages) } : {}),
+            }
+          : null;
+        const record: InflightRecord = {
+          ownerDigest: auth.digest,
+          baseRevision: freshRevision,
+          delta: cloneDelta(applying),
+          ...(!retryingUncertain && !priorInflight ? { unsent: true } : {}),
+          ...(payloadLocalPages ? { localPages: cloneLocalPages(payloadLocalPages) } : {}),
+        };
+        setInflight(record);
+        enqueueDeltaWrite(storage, gen);
+        await deltaSaveChain;
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
-        // Persist ONLY any newer edits that arrived mid-PUT (or delete file if empty).
+        const durable = await persistInflightDurable(storage, gen, auth.digest);
+        if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+        if (!durable) {
+          // No durable inflight record means no PUT may leave this device.
+          if (priorInflight && retryingUncertain) {
+            // Preserve the earlier uncertain record; newer live pending was never removed.
+            setInflight(priorInflight);
+          } else {
+            clearInflight();
+            restoreApplyingToLive(applying, auth.digest);
+          }
+          enqueueDeltaWrite(storage, gen);
+          await deltaSaveChain;
+          return { ok: false, refused: false };
+        }
+        // Recovery is now durable: from here the record may be sent, so never treat its ops as unsent
+        // live fallback. Require live cleanup to hold only newer pending (or be absent) before the fetch.
+        if (inflightRecord && inflightRecord.ownerDigest === auth.digest) inflightRecord.unsent = false;
+        const liveClean = await persistLivePendingDurable(storage, gen, auth.digest);
+        if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+        if (!liveClean) {
+          // No clean live slot means no PUT may leave this device with an unsent fallback copy left behind.
+          if (priorInflight && retryingUncertain) {
+            setInflight(priorInflight);
+          } else {
+            clearInflight();
+            restoreApplyingToLive(applying, auth.digest);
+          }
+          enqueueDeltaWrite(storage, gen);
+          await deltaSaveChain;
+          return { ok: false, refused: false };
+        }
+
+        let putReply: { body?: unknown } | null = null;
+        let settleOrder = 0;
+        try {
+          putReply = await authedJSON(DESKTOP_STATE_PATH, {
+            method: 'PUT',
+            body: { ...payload, expected_revision: freshRevision },
+          });
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+          settleOrder = markPutSettled();
+        } catch (e) {
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+          settleOrder = markPutSettled();
+          if (e instanceof HTTPError && e.status >= 400 && e.status < 500) {
+            if (retryingUncertain) {
+              // The retry request was rejected (409 or other 4xx), so newer live pending was never
+              // part of an accepted attempt: restore the prior uncertain record and leave newer
+              // live pending untouched, then let 409 reclassify the prior record.
+              if (priorInflight) setInflight(priorInflight);
+              enqueueDeltaWrite(storage, gen);
+              await deltaSaveChain;
+              if (e.status === 409) {
+                if (conflictRetries >= MAX_PUSH_CONFLICT_RETRIES) return { ok: false, refused: false };
+                conflictRetries += 1;
+                unchangedRetry = false;
+                continue;
+              }
+              return { ok: false, refused: refusedHere(e) };
+            }
+            clearInflight();
+            restoreApplyingToLive(applying, auth.digest);
+            enqueueDeltaWrite(storage, gen);
+            await deltaSaveChain;
+            if (e.status === 409) {
+              if (conflictRetries >= MAX_PUSH_CONFLICT_RETRIES) return { ok: false, refused: false };
+              conflictRetries += 1;
+              continue;
+            }
+            return { ok: false, refused: refusedHere(e) };
+          }
+          // Uncertain (network/timeout/5xx/non-JSON 200): retain inflight durably; live pending newer stays separate.
+          return { ok: false, refused: refusedHere(e) };
+        }
+        const putBody = putReply?.body && typeof putReply.body === 'object' ? putReply.body as Record<string, unknown> : null;
+        const returnedRevision = revisionToken(putBody?.revision);
+        if (!returnedRevision) {
+          if (ackReconcileRetries >= MAX_UNCONFIRMED_ACK_RECONCILES) return { ok: false, refused: false };
+          ackReconcileRetries += 1;
+          continue;
+        }
+        clearInflight();
+        const updatedRemote = parseServerDesktopState({
+          owner_id: freshRemote.ownerId,
+          revision: returnedRevision,
+          windows: payload.windows,
+          active_window_id: payload.active_window_id,
+        });
+        await commitRemoteSnapshot(storage, gen, auth.digest, updatedRemote, settleOrder, { absorbedRemote, lastSig: nextSig });
+        if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
         enqueueDeltaWrite(storage, gen);
         await deltaSaveChain;
       }
-      return { ok, refused: false };
     })();
 
     putFlight = run;
@@ -2107,6 +3099,8 @@ export async function wipeDesktopSync(storage?: Storage): Promise<void> {
   await deltaSaveChain;
   if (!storage) return;
   try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+  try { await storage.fs.rm(DESK_SYNC_RECOVERY_FILE); } catch { /* absent */ }
+  try { await storage.fs.rm(DESK_SYNC_HELD_FILE); } catch { /* absent */ }
 }
 
 /** For unit tests: reset all module state to a clean launch. */
