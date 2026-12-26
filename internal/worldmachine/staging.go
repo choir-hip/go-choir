@@ -108,6 +108,26 @@ func newStagingSnapshot(base *Snapshot) *stagingSnapshot {
 	return &stagingSnapshot{base: base}
 }
 
+// unstaged reports that no source, event or backing is staged.
+func (s *stagingSnapshot) unstaged() bool {
+	return len(s.added.Sources) == 0 && len(s.added.Events) == 0 && len(s.added.Backings) == 0
+}
+
+// replaces reports that a staged source or backing writes over a stored one.
+func (s *stagingSnapshot) replaces() bool {
+	for id := range s.added.Sources {
+		if _, ok := s.base.source(id); ok {
+			return true
+		}
+	}
+	for id := range s.added.Backings {
+		if _, ok := s.base.backing(id); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *stagingSnapshot) entity(id string) (Entity, bool) {
 	if v, ok := s.added.Entities[id]; ok {
 		return v, true

@@ -1,7 +1,6 @@
 package worldmachine
 
 import (
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +22,7 @@ const (
 	invCaptureTrust
 	invBackings
 	invFrame
+	invCapture
 )
 
 const maxCollisionLayerDepth = 64
@@ -47,6 +47,7 @@ type snapshotDerived struct {
 	lessons       *cachedLessonEvents
 	captureTrust  *cachedCaptureTrust
 	frame         *cachedStoryFrameIndex
+	region        *cachedCaptureRegion
 }
 
 type cachedBackingsByEvent struct {
@@ -94,11 +95,6 @@ type cachedValidatedScores struct {
 type cachedBeatLifecycle struct {
 	once  sync.Once
 	index *beatLifecycleIndex
-}
-
-type cachedSourcesByEntity struct {
-	once  sync.Once
-	index sourceIndex
 }
 
 type groundForecastIndex struct {
@@ -157,6 +153,7 @@ func newSnapshotDerived(owner *Snapshot) *snapshotDerived {
 		lessons:       &cachedLessonEvents{},
 		captureTrust:  &cachedCaptureTrust{},
 		frame:         &cachedStoryFrameIndex{},
+		region:        &cachedCaptureRegion{},
 	}
 }
 
@@ -173,10 +170,13 @@ func (s *Snapshot) derivedFor() *snapshotDerived {
 // sub-cache pointer whose invalidation bit is unset and replacing invalidated
 // ones with fresh empty holders. It never mutates d.
 func (d *snapshotDerived) refreshFor(owner *Snapshot, inv derivedInv) *snapshotDerived {
-	return d.refreshForCollisions(owner, inv, nil, nil)
+	return d.refreshForWrite(owner, inv, nil, nil, nil)
 }
 
-func (d *snapshotDerived) refreshForCollisions(owner *Snapshot, inv derivedInv, added []groundCollision, removedIDs []string) *snapshotDerived {
+// refreshForWrite is refreshFor after one write batch: added and removedIDs
+// are its collisions, and delta, when not nil, what it adds, so the source
+// index and capture region are extended instead of rebuilt.
+func (d *snapshotDerived) refreshForWrite(owner *Snapshot, inv derivedInv, added []groundCollision, removedIDs []string, delta *writeDelta) *snapshotDerived {
 	if d == nil {
 		return newSnapshotDerived(owner)
 	}
@@ -209,7 +209,10 @@ func (d *snapshotDerived) refreshForCollisions(owner *Snapshot, inv derivedInv, 
 		next.scores = &cachedValidatedScores{}
 	}
 	if inv&invSources != 0 {
-		next.sources = &cachedSourcesByEntity{}
+		next.sources = d.sources.extended(owner, delta)
+	}
+	if inv&invCapture != 0 {
+		next.region = d.region.extended(owner, delta)
 	}
 	if inv&invBeatLifecycle != 0 {
 		next.beatLifecycle = &cachedBeatLifecycle{}
@@ -470,21 +473,22 @@ func computeStoryFrameIndex(snap *Snapshot, backingsByEvent map[string][]string)
 	return idx
 }
 
-func (d *snapshotDerived) getSources(snap *Snapshot) sourceIndex {
+func (d *snapshotDerived) getSources(snap *Snapshot) sourceSegments {
 	c := d.sources
 	c.once.Do(func() {
-		idx := computeSourcesByEntityFor(snap, nil)
-		// Pre-sort every entity slice once so concurrent firstWitness calls
-		// perform zero writes and need no synchronization.
-		for _, list := range idx {
-			if !list.ordered {
-				slices.SortFunc(list.items, compareAttachedSources)
-				list.ordered = true
-			}
-		}
-		c.index = idx
+		c.index = newSourceSegments(snap)
+		c.ready.Store(true)
 	})
 	return c.index
+}
+
+func (d *snapshotDerived) getCaptureRegion(snap *Snapshot) *captureRegion {
+	c := d.region
+	c.once.Do(func() {
+		c.view = buildCaptureRegion(snap, d.getBackingsByEvent(snap))
+		c.ready.Store(true)
+	})
+	return c.view
 }
 
 func (d *snapshotDerived) getGround(snap *Snapshot) groundForecastIndex {

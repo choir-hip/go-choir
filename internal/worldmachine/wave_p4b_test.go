@@ -413,7 +413,7 @@ func TestWaveP4bLayeredStagingSourceIndexAndReplacement(t *testing.T) { // P4
 	}
 	defer rel()
 	cachedSources := base.derived.getSources(base)
-	baseLen := len(cachedSources["ent:p4b-0"].items)
+	baseLen := len(p5cFlatSources(cachedSources, "ent:p4b-0"))
 
 	st := newStagingSnapshot(base)
 	idx := newRegionIndex(st, nil)
@@ -431,8 +431,8 @@ func TestWaveP4bLayeredStagingSourceIndexAndReplacement(t *testing.T) { // P4
 	if !ok || got.id != newSrc.ID {
 		t.Fatalf("layered witness = (%+v, %v), want %s", got, ok, newSrc.ID)
 	}
-	if len(cachedSources["ent:p4b-0"].items) != baseLen {
-		t.Fatalf("base derived sourceIndex mutated: %d -> %d", baseLen, len(cachedSources["ent:p4b-0"].items))
+	if len(p5cFlatSources(cachedSources, "ent:p4b-0")) != baseLen {
+		t.Fatalf("base derived sourceIndex mutated: %d -> %d", baseLen, len(p5cFlatSources(cachedSources, "ent:p4b-0")))
 	}
 	// Replacing an existing source must fall back cleanly instead of keeping old items.
 	replaced := Source{ID: "src:init-1", ArrivedAt: t0.Add(50 * time.Minute), BodyRef: "b2", Mentions: []string{"ent:p4b-5"}}

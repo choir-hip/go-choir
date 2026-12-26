@@ -11,6 +11,10 @@ import (
 // text, which events an entity or topic tag can reach, and the attached
 // sources by entity.
 //
+// Over a batch that stages onto a cached snapshot it reads the snapshot's
+// captureRegion and layers only what the batch staged over it; otherwise it
+// builds the same things itself.
+//
 // It is exact only while every change to the snapshot's Events, Sources and
 // Backings goes through putEvent, putSource and putBacking (Entities change
 // nothing it holds, and ingest writes no Supersessions or Settlements). A
@@ -20,23 +24,36 @@ import (
 //
 // It belongs to one goroutine, like the snapshot it indexes.
 type regionIndex struct {
-	snap            snapStore
+	snap snapStore
+	// region is the cached view of base, the stored snapshot that snap stages
+	// onto; nil when there is none. dirty holds the events the staged records
+	// change: those are read through snap and never memoized in region.
+	region *captureRegion
+	base   *Snapshot
+	dirty  map[string]bool
+	// backingsByEvent is every event's attached sources, or with a region only
+	// those of the events staged backings were added to.
 	backingsByEvent map[string][]string
-	// events caches per-event values, keyed by snap.Events key.
+	// events caches per-event values region does not serve, keyed by
+	// snap.Events key.
 	events map[string]*indexedEvent
 	// byEntity and byTag list the collision-target events that carry the
-	// entity (envelope or attached source) or the topic tag. May repeat keys.
-	// Built on the first neighbourhood query.
+	// entity (envelope or attached source) or the topic tag, or with a region
+	// only what staged records add. May repeat keys. Without a region they are
+	// built on the first neighbourhood query.
 	byEntity, byTag map[string][]string
 	posted          bool
+	seen            map[string]struct{}
 	sources         sourceIndex
-	baseSources     sourceIndex
+	baseSources     sourceSegments
 	extraSources    sourceIndex
 	layered         bool
 	sourcesBuilt    bool
 	// fullScan offers every event to every query instead of using postings:
 	// for a single query it is the cheaper way to the same answer.
 	fullScan bool
+	// capture is what classify reads of the last capture's own text.
+	capture captureText
 }
 
 type indexedEvent struct {
@@ -48,19 +65,50 @@ type indexedEvent struct {
 	textBuilt bool
 	sourceIDs []string // attached sources of a source-backed event, sorted
 	text      string
-	tokens    map[string]bool
+	tokens    []string // the content tokens of text, sorted and distinct
+	polarity  int      // targetTextPolarity of the event and text
 }
 
 // newRegionIndex indexes snap, taking ownership of backingsByEvent (nil to
-// build it).
+// build it, or to read a cached region's).
 func newRegionIndex(snap snapStore, backingsByEvent map[string][]string) *regionIndex {
+	x := &regionIndex{snap: snap, events: make(map[string]*indexedEvent)}
+	if st, ok := snap.(*stagingSnapshot); ok && backingsByEvent == nil && st.unstaged() {
+		if d := st.base.derivedFor(); d != nil {
+			x.base, x.region = st.base, d.getCaptureRegion(st.base)
+			x.dirty = make(map[string]bool)
+			x.backingsByEvent = make(map[string][]string)
+			x.byEntity, x.byTag = make(map[string][]string), make(map[string][]string)
+			x.posted = true
+			return x
+		}
+	}
 	if backingsByEvent == nil {
 		backingsByEvent = buildBackingsByEvent(snap)
 	}
 	if backingsByEvent == nil {
 		backingsByEvent = make(map[string][]string)
 	}
-	return &regionIndex{snap: snap, backingsByEvent: backingsByEvent, events: make(map[string]*indexedEvent)}
+	x.backingsByEvent = backingsByEvent
+	return x
+}
+
+// backingIDs is eventID's attached sources. The caller must not change them.
+func (x *regionIndex) backingIDs(eventID string) []string {
+	if ids, ok := x.backingsByEvent[eventID]; ok || x.region == nil {
+		return ids
+	}
+	return x.region.backingIDs(eventID)
+}
+
+// shared is the region's memo for the event, when the staged records leave the
+// event as it is stored.
+func (x *regionIndex) shared(key string) *eventSlot {
+	if x.region == nil || x.dirty[key] {
+		return nil
+	}
+	slot, _ := x.region.slots.newest(key)
+	return slot
 }
 
 func (x *regionIndex) entry(key string) *indexedEvent {
@@ -73,10 +121,20 @@ func (x *regionIndex) entry(key string) *indexedEvent {
 }
 
 // geometry is effectiveEventGeometryIndexed for the snapshot's event key == ev.
+// The caller must not change what it returns.
 func (x *regionIndex) geometry(key string, ev Event) *indexedEvent {
+	if slot := x.shared(key); slot != nil {
+		if e := slot.value.Load(); e != nil {
+			return e
+		}
+		e := &indexedEvent{geometryBuilt: true}
+		e.entities, e.span, e.vec = eventGeometry(x.base, ev, x.region.backingIDs(key))
+		slot.value.CompareAndSwap(nil, e)
+		return slot.value.Load()
+	}
 	e := x.entry(key)
 	if !e.geometryBuilt {
-		e.entities, e.span, e.vec = effectiveEventGeometryIndexed(x.snap, ev, x.backingsByEvent)
+		e.entities, e.span, e.vec = eventGeometry(x.snap, ev, x.backingIDs(key))
 		e.geometryBuilt = true
 	}
 	return e
@@ -85,17 +143,31 @@ func (x *regionIndex) geometry(key string, ev Event) *indexedEvent {
 // target returns the collision-comparison values of a neighbour event.
 func (x *regionIndex) target(ev Event) *indexedEvent {
 	key := ev.Envelope.ID
+	slot := x.shared(key)
 	e := x.geometry(key, ev)
-	if !e.textBuilt {
-		if ev.Envelope.BackingKind == BackingSources {
-			e.sourceIDs = slices.Clone(x.backingsByEvent[key])
-			sort.Strings(e.sourceIDs)
-		}
-		e.text = targetSummaryText(x.snap, e.sourceIDs, ev)
-		e.tokens = captureContentTokens(e.text)
-		e.textBuilt = true
+	if e.textBuilt {
+		return e
 	}
+	if slot != nil {
+		full := *e
+		full.describe(x.base, ev, x.region.backingIDs(key))
+		slot.value.Store(&full)
+		return &full
+	}
+	e.describe(x.snap, ev, x.backingIDs(key))
 	return e
+}
+
+// describe fills the text values of ev, whose attached sources are ids.
+func (e *indexedEvent) describe(snap snapReader, ev Event, ids []string) {
+	if ev.Envelope.BackingKind == BackingSources {
+		e.sourceIDs = slices.Clone(ids)
+		sort.Strings(e.sourceIDs)
+	}
+	e.text = targetSummaryText(snap, e.sourceIDs, ev)
+	e.tokens = contentTokenList(e.text)
+	e.polarity = targetTextPolarity(ev, e.text)
+	e.textBuilt = true
 }
 
 func (x *regionIndex) post(key string, ev Event, entities []string) {
@@ -132,84 +204,71 @@ func (x *regionIndex) candidates(entities, tags []string, hasVector bool, visit 
 		return
 	}
 	x.buildPostings()
-	seen := make(map[string]struct{})
+	if x.seen == nil {
+		x.seen = make(map[string]struct{})
+	}
+	clear(x.seen)
 	each := func(keys []string) {
 		for _, key := range keys {
-			if _, dup := seen[key]; dup {
+			if _, dup := x.seen[key]; dup {
 				continue
 			}
-			seen[key] = struct{}{}
+			x.seen[key] = struct{}{}
 			if ev, ok := x.snap.event(key); ok {
 				visit(key, ev)
 			}
 		}
 	}
 	for _, ent := range entities {
+		if x.region != nil {
+			x.region.byEntity.each(ent, each)
+		}
 		each(x.byEntity[ent])
 	}
 	for _, tag := range tags {
+		if x.region != nil {
+			x.region.byTag.each(tag, each)
+		}
 		each(x.byTag[tag])
 	}
 }
 
 func (x *regionIndex) sourcesByEntity() witnessLookup {
 	if !x.sourcesBuilt {
-		if st, ok := x.snap.(*stagingSnapshot); ok {
-			if d := st.base.derivedFor(); d != nil {
-				x.baseSources = d.getSources(st.base)
-				x.extraSources = nil
-				replaced := false
-				for srcID := range st.added.Sources {
-					if _, existed := st.base.source(srcID); existed {
-						replaced = true
-						break
-					}
-				}
-				if !replaced {
-					for srcID := range st.added.Backings {
-						if _, existed := st.base.backing(srcID); existed {
-							replaced = true
-							break
-						}
-					}
-				}
-				if !replaced && len(st.added.Backings) > 0 {
-					x.extraSources = make(sourceIndex)
-					for srcID, b := range st.added.Backings {
-						src, ok := st.source(srcID)
-						if !ok {
-							continue
-						}
-						item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID}
-						for _, ent := range src.Mentions {
-							list := x.extraSources[ent]
-							if list == nil {
-								list = &entitySources{}
-								x.extraSources[ent] = list
-							}
-							list.items = append(list.items, item)
-						}
-					}
-				}
-				if !replaced {
-					x.layered = true
-					x.sourcesBuilt = true
-					return layeredSourceIndex{base: x.baseSources, extra: x.extraSources}
-				}
-			}
-		}
-		if s, ok := x.snap.(*Snapshot); ok {
-			if d := s.derivedFor(); d != nil {
-				x.baseSources = d.getSources(s)
-				x.extraSources = nil
-				x.layered = true
-				x.sourcesBuilt = true
-				return layeredSourceIndex{base: x.baseSources, extra: nil}
-			}
-		}
-		x.sources = buildSourcesByEntity(x.snap)
-		x.layered = false
 		x.sourcesBuilt = true
+		switch s := x.snap.(type) {
+		case *stagingSnapshot:
+			if d := s.base.derivedFor(); d != nil && !s.replaces() {
+				x.baseSources, x.layered = d.getSources(s.base), true
+				add := func(srcID string) {
+					b, backed := s.backing(srcID)
+					src, ok := s.source(srcID)
+					if !backed || !ok {
+						return
+					}
+					if x.extraSources == nil {
+						x.extraSources = make(sourceIndex)
+					}
+					x.extraSources.add(src, b.EventID)
+				}
+				for srcID := range s.added.Backings {
+					add(srcID)
+				}
+				// A staged source may be the one a stored backing waits for.
+				for srcID := range s.added.Sources {
+					if _, staged := s.added.Backings[srcID]; !staged {
+						add(srcID)
+					}
+				}
+			}
+		case *Snapshot:
+			if d := s.derivedFor(); d != nil {
+				x.baseSources, x.layered = d.getSources(s), true
+			}
+		}
+		if !x.layered {
+			x.sources = computeSourcesByEntityFor(x.snap, nil)
+		}
 	}
 	if x.layered {
 		return layeredSourceIndex{base: x.baseSources, extra: x.extraSources}
@@ -229,21 +288,20 @@ func (x *regionIndex) attach(src Source, eventID string) {
 	if *target == nil {
 		*target = make(sourceIndex)
 	}
-	item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: eventID}
-	for _, ent := range src.Mentions {
-		list := (*target)[ent]
-		if list == nil {
-			list = &entitySources{}
-			(*target)[ent] = list
-		}
-		list.items = append(list.items, item)
-		list.ordered = false
+	target.add(src, eventID)
+}
+
+// changed drops what is cached of an event the staged records change.
+func (x *regionIndex) changed(key string) {
+	delete(x.events, key)
+	if x.region != nil {
+		x.dirty[key] = true
 	}
 }
 
 // reindex drops what an event's cached values were and posts its new entities.
 func (x *regionIndex) reindex(key string, added []string) {
-	delete(x.events, key)
+	x.changed(key)
 	if !x.posted {
 		return
 	}
@@ -270,7 +328,7 @@ func (x *regionIndex) putSource(src Source) {
 	}
 	if existed {
 		// A replaced source would leave its old items in the source index.
-		x.sources, x.baseSources, x.extraSources, x.layered, x.sourcesBuilt = nil, nil, nil, false, false
+		x.sources, x.baseSources, x.extraSources, x.layered, x.sourcesBuilt = nil, sourceSegments{}, nil, false, false
 	} else {
 		x.attach(src, b.EventID)
 	}
@@ -280,11 +338,15 @@ func (x *regionIndex) putSource(src Source) {
 // putBacking adds the backing of a source that has none yet.
 func (x *regionIndex) putBacking(b Backing) {
 	x.snap.setBacking(b)
-	x.backingsByEvent[b.EventID] = append(x.backingsByEvent[b.EventID], b.SourceID)
+	ids, own := x.backingsByEvent[b.EventID]
+	if !own && x.region != nil {
+		ids = slices.Clone(x.region.backingIDs(b.EventID))
+	}
+	x.backingsByEvent[b.EventID] = append(ids, b.SourceID)
 	src, ok := x.snap.source(b.SourceID)
 	if !ok {
 		// No geometry to change yet, but the event's source IDs did.
-		delete(x.events, b.EventID)
+		x.changed(b.EventID)
 		return
 	}
 	x.attach(src, b.EventID)

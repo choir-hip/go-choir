@@ -290,6 +290,7 @@ type snapshotOp struct {
 	apply          func(*Snapshot)
 	maps           snapshotMaps
 	eventID        string
+	key            string // a source's or a backing's source ID
 	newEvent       *Event
 	groundTargetID string
 	beatEntity     bool // a beat or story entity
@@ -320,7 +321,7 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 		if err := json.Unmarshal(obj.Body, &src); err != nil {
 			return snapshotOp{}, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
 		}
-		return snapshotOp{apply: func(snap *Snapshot) { snap.Sources[src.ID] = src }, maps: mapSources}, nil
+		return snapshotOp{apply: func(snap *Snapshot) { snap.Sources[src.ID] = src }, maps: mapSources, key: src.ID}, nil
 	case KindEvent:
 		var ev Event
 		if err := json.Unmarshal(obj.Body, &ev); err != nil {
@@ -344,6 +345,7 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 				snap.backingHashes[b.SourceID] = hash
 			},
 			maps: mapBackings,
+			key:  b.SourceID,
 		}, nil
 	case KindCitation:
 		var c Citation

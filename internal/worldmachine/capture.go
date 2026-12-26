@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -432,61 +433,65 @@ func (x *regionIndex) localRegion(query NeighborhoodQuery, includeOwnerPrivate b
 			// A full scan offers each event once, so only the neighbours
 			// kept below are worth caching.
 			if x.fullScan && x.events[key] == nil {
-				return effectiveEventGeometryIndexed(snap, ev, x.backingsByEvent)
+				return eventGeometry(snap, ev, x.backingIDs(key))
 			}
 			g := x.geometry(key, ev)
 			return g.entities, g.span, g.vec
 		}, x.sourcesByEntity)
 
-	entCap := len(query.Entities) + len(rawNeighbors)
-	entSeen := make(map[string]struct{}, entCap)
-	entIDs := make([]string, 0, entCap)
-	addEntity := func(id string) {
-		if id == "" {
-			return
-		}
-		if _, ok := entSeen[id]; ok {
-			return
-		}
-		if _, exists := snap.entity(id); exists {
-			entSeen[id] = struct{}{}
-			entIDs = append(entIDs, id)
-		}
-	}
-	for _, id := range query.Entities {
-		addEntity(id)
-	}
-
-	for _, item := range rawNeighbors {
-		ev := item.Event
-		region.Neighbors = append(region.Neighbors, item)
+	// rankNeighborhood already stopped at the limit.
+	region.Neighbors = rawNeighbors
+	// Events are large: size each list once.
+	var forecasts, outcomes, nowcasts int
+	entities := len(query.Entities)
+	for i := range rawNeighbors {
+		ev := &rawNeighbors[i].Event
 		switch {
 		case ev.Envelope.Stroke == StrokeForecast:
-			region.Forecasts = append(region.Forecasts, ev)
+			forecasts++
 		case ev.Envelope.BackingKind == BackingSources:
-			region.Outcomes = append(region.Outcomes, ev)
+			outcomes++
 		default:
-			region.Nowcasts = append(region.Nowcasts, ev)
+			nowcasts++
+		}
+		entities += len(x.geometry(ev.Envelope.ID, *ev).entities)
+	}
+	if forecasts > 0 {
+		region.Forecasts = make([]Event, 0, forecasts)
+	}
+	if outcomes > 0 {
+		region.Outcomes = make([]Event, 0, outcomes)
+	}
+	if nowcasts > 0 {
+		region.Nowcasts = make([]Event, 0, nowcasts)
+	}
+	entIDs := append(make([]string, 0, entities), query.Entities...)
+	for i := range rawNeighbors {
+		ev := &rawNeighbors[i].Event
+		switch {
+		case ev.Envelope.Stroke == StrokeForecast:
+			region.Forecasts = append(region.Forecasts, *ev)
+		case ev.Envelope.BackingKind == BackingSources:
+			region.Outcomes = append(region.Outcomes, *ev)
+		default:
+			region.Nowcasts = append(region.Nowcasts, *ev)
 		}
 		// The geometry holds the joined entities and, for a source-backed
-		// event, those its sources mention; region.Entities is sorted below.
-		for _, eid := range x.geometry(ev.Envelope.ID, ev).entities {
-			addEntity(eid)
-		}
-		if len(region.Neighbors) >= query.Limit {
-			break
-		}
+		// event, those its sources mention.
+		entIDs = append(entIDs, x.geometry(ev.Envelope.ID, *ev).entities...)
 	}
-	if len(entIDs) > 0 {
-		region.Entities = make([]Entity, 0, len(entIDs))
-		for _, id := range entIDs {
-			if ent, exists := snap.entity(id); exists {
-				region.Entities = append(region.Entities, ent)
-			}
+	slices.Sort(entIDs)
+	entIDs = slices.Compact(entIDs)
+	for i, id := range entIDs {
+		if id == "" {
+			continue
 		}
-		sort.Slice(region.Entities, func(i, j int) bool {
-			return region.Entities[i].ID < region.Entities[j].ID
-		})
+		if ent, exists := snap.entity(id); exists {
+			if region.Entities == nil {
+				region.Entities = make([]Entity, 0, len(entIDs)-i)
+			}
+			region.Entities = append(region.Entities, ent)
+		}
 	}
 	return region
 }
@@ -596,9 +601,9 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 	}
 	defer release()
 	index := newRegionIndex(newStagingSnapshot(base), nil)
-	// One capture reads the neighbourhood once: scanning is cheaper than
-	// building postings it would use once.
-	index.fullScan = len(inputs) == 1
+	// One capture reads the neighbourhood once: without a cached region,
+	// scanning is cheaper than building postings it would use once.
+	index.fullScan = len(inputs) == 1 && index.region == nil
 
 	batch := newCaptureCommitBatch()
 	results := make([]CaptureIngestResult, len(inputs))
@@ -628,17 +633,31 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 		if err := batch.commit(ctx, wm); err != nil {
 			if errors.Is(err, ErrConflict) {
 				// Concurrent writer raced between Snapshot and commitConditional;
-				// fall back to idempotent per-capture writes on a fresh snapshot.
-				freshBase, freshRelease, snapErr := wm.AcquireSharedSnapshot(ctx)
-				if snapErr != nil {
-					return results, errors.Join(append(errs, snapErr)...)
+				// redo each capture against what is stored now.
+				redo := func(in CaptureIngestInput) (CaptureIngestResult, bool, error) {
+					return ingestCaptureFallback(ctx, wm, in)
 				}
-				defer freshRelease()
-				fresh := newRegionIndex(newStagingSnapshot(freshBase), nil)
+				if wm.cache == nil {
+					// Every load reads the whole scope and nothing is cached to
+					// copy, so one snapshot serves all of them.
+					base, releaseBase, snapErr := wm.AcquireSharedSnapshot(ctx)
+					if snapErr != nil {
+						return results, errors.Join(append(errs, snapErr)...)
+					}
+					defer releaseBase()
+					shared := newRegionIndex(newStagingSnapshot(base), nil)
+					redo = func(in CaptureIngestInput) (CaptureIngestResult, bool, error) {
+						res, err := ingestCaptureSequentialFallback(ctx, wm, shared, in)
+						return res, true, err
+					}
+				}
 				for _, idx := range validInputs {
-					res, itemErr := ingestCaptureSequentialFallback(ctx, wm, fresh, inputs[idx])
+					res, loaded, itemErr := redo(inputs[idx])
 					if itemErr != nil {
 						errs = append(errs, itemErr)
+						if !loaded {
+							break
+						}
 						continue
 					}
 					results[idx] = res
@@ -649,6 +668,37 @@ func IngestCapturesBatch(ctx context.Context, wm *Store, inputs []CaptureIngestI
 		}
 	}
 	return results, errors.Join(errs...)
+}
+
+// ingestCaptureFallback ingests one capture whose batch lost a commit race. It
+// stages it over a fresh snapshot, lets go of that, then commits, so the write
+// changes the cached maps in place. A capture that loses again is written record
+// by record. loaded is false when no snapshot could be read.
+func ingestCaptureFallback(ctx context.Context, wm *Store, in CaptureIngestInput) (res CaptureIngestResult, loaded bool, err error) {
+	base, release, err := wm.AcquireSharedSnapshot(ctx)
+	if err != nil {
+		return res, false, err
+	}
+	defer release()
+	index := newRegionIndex(newStagingSnapshot(base), nil)
+	index.fullScan = index.region == nil
+	batch := newCaptureCommitBatch()
+	res, err = stageCaptureIngest(wm, index, batch, in)
+	if err != nil {
+		return res, true, err
+	}
+	release()
+	err = batch.commit(ctx, wm)
+	if !errors.Is(err, ErrConflict) {
+		return res, true, err
+	}
+	again, releaseAgain, err := wm.AcquireSharedSnapshot(ctx)
+	if err != nil {
+		return res, false, err
+	}
+	defer releaseAgain()
+	res, err = ingestCaptureSequentialFallback(ctx, wm, newRegionIndex(newStagingSnapshot(again), nil), in)
+	return res, true, err
 }
 
 type captureCommitBatch struct {
@@ -1656,18 +1706,34 @@ func buildCaptureCompressionSummary(in CaptureIngestInput, src Source, collision
 	return clipCaptureText(strings.Join(parts, " | "), maxCaptureSummaryBytes)
 }
 
+// captureText is what classify reads of an arriving capture's own title and
+// summary, the same for every neighbour.
+type captureText struct {
+	read     bool
+	text     string
+	tokens   map[string]bool
+	polarity int
+	refutes  bool
+}
+
+func (x *regionIndex) readCapture(text string) captureText {
+	if !x.capture.read || x.capture.text != text {
+		x.capture = captureText{read: true, text: text, tokens: captureContentTokens(text),
+			polarity: captureTextPolarity(text), refutes: hasExplicitRefutation(text)}
+	}
+	return x.capture
+}
+
 // classify deterministically classifies how an arriving
 // capture collides with one already-committed local-region event into one of
 // the four ratified relations: confirms, adds, repeats, or contradicts.
 func (x *regionIndex) classify(in CaptureIngestInput, src Source, neighbor NeighborhoodItem) (CollisionRelation, float64, string) {
 	target := neighbor.Event
-	captureText := strings.TrimSpace(in.Title + " " + in.Summary)
-	captureTokens := captureContentTokens(captureText)
-	capturePol := captureTextPolarity(captureText)
+	capture := x.readCapture(strings.TrimSpace(in.Title + " " + in.Summary))
+	captureTokens := capture.tokens
 
 	indexed := x.target(target)
 	targetTokens := indexed.tokens
-	targetPol := targetTextPolarity(target, indexed.text)
 
 	newEntities := differenceIDs(src.Mentions, indexed.entities)
 	tokOverlap := tokenJaccard(captureTokens, targetTokens)
@@ -1681,7 +1747,7 @@ func (x *regionIndex) classify(in CaptureIngestInput, src Source, neighbor Neigh
 
 	// 2. Check for contradiction (explicit refutation or opposite polarity on
 	// shared entities, or strongly opposing vector).
-	if isContradictionOfTarget(captureText, capturePol, target, targetPol, neighbor.VectorSimilarity) {
+	if isContradictionOfTarget(capture, indexed.polarity, neighbor.VectorSimilarity) {
 		unc := 0.30
 		if len(neighbor.SharedEntities) >= 2 {
 			unc = 0.20
@@ -1870,14 +1936,14 @@ func targetTextPolarity(target Event, targetText string) int {
 	return 0
 }
 
-func isContradictionOfTarget(captureText string, capturePol int, target Event, targetPol int, vecSim float64) bool {
+func isContradictionOfTarget(capture captureText, targetPol int, vecSim float64) bool {
 	if vecSim <= -0.25 {
 		return true
 	}
-	if capturePol != 0 && targetPol != 0 && capturePol != targetPol {
+	if capture.polarity != 0 && targetPol != 0 && capture.polarity != targetPol {
 		return true
 	}
-	if hasExplicitRefutation(captureText) && targetPol >= 0 {
+	if capture.refutes && targetPol >= 0 {
 		return true
 	}
 	return false
@@ -2015,7 +2081,7 @@ func RecordTextureCaptureScore(ctx context.Context, wm *Store, in TextureCapture
 		return Event{}, err
 	}
 	defer release()
-	return recordTextureCaptureScoreWithSnapshot(ctx, wm, snap, release, nil, in)
+	return recordTextureCaptureScoreWithSnapshot(ctx, wm, snap, release, in)
 }
 
 // RecordTextureCaptureScoresBatch records a batch of external
@@ -2068,13 +2134,29 @@ func RecordTextureCaptureScoresBatch(ctx context.Context, wm *Store, inputs []Te
 					return events, errors.Join(append(errs, snapErr)...)
 				}
 				defer releaseFresh()
-				over := newStagingSnapshot(fresh)
+				plans := make([]textureScorePlan, len(stagedInputs))
+				planErrs := make([]error, len(stagedInputs))
+				for i, in := range stagedInputs {
+					plans[i], planErrs[i] = planTextureCaptureScore(fresh, in)
+				}
+				releaseFresh()
 				events = events[:0]
-				for _, in := range stagedInputs {
-					ev, itemErr := recordTextureCaptureScoreWithSnapshot(ctx, wm, over, noRelease, over, in)
+				scorers := make(map[string]bool) // created by an earlier item
+				for i, plan := range plans {
+					if planErrs[i] != nil {
+						errs = append(errs, planErrs[i])
+						continue
+					}
+					if plan.scorer != nil && scorers[plan.scorer.ID] {
+						plan.scorer = nil
+					}
+					ev, itemErr := writeTextureCaptureScore(ctx, wm, plan)
 					if itemErr != nil {
 						errs = append(errs, itemErr)
 						continue
+					}
+					if plan.scorer != nil {
+						scorers[plan.scorer.ID] = true
 					}
 					events = append(events, ev)
 				}
@@ -2217,26 +2299,44 @@ func stageTextureCaptureScore(wm *Store, snap snapStore, batch *captureCommitBat
 var ErrOwnerPrivateRedacted = errors.New("worldmachine: owner-private capture compression is redacted; explicit score required")
 
 // release lets go of snap once everything needed from it has been read, so the
-// writes below update the cached maps in place. What it writes is also staged
-// into over, when the caller has one.
-func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap snapReader, release func(), over *stagingSnapshot, in TextureCaptureScoreInput) (Event, error) {
+// writes below update the cached maps in place.
+func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap snapReader, release func(), in TextureCaptureScoreInput) (Event, error) {
+	plan, err := planTextureCaptureScore(snap, in)
+	if err != nil {
+		return Event{}, err
+	}
+	release()
+	return writeTextureCaptureScore(ctx, wm, plan)
+}
+
+// textureScorePlan is one score ready to write, holding nothing of the snapshot
+// it was read from.
+type textureScorePlan struct {
+	event  Event
+	stored bool    // event is already stored: nothing to write
+	scorer *Entity // the scorer desk, when the snapshot lacked it
+}
+
+// planTextureCaptureScore validates in against snap and writes nothing.
+func planTextureCaptureScore(snap snapReader, in TextureCaptureScoreInput) (textureScorePlan, error) {
+	var none textureScorePlan
 	scorerID := strings.TrimSpace(in.ScorerDeskID)
 	captureID := strings.TrimSpace(in.CaptureID)
 	if scorerID == "" || captureID == "" {
-		return Event{}, fmt.Errorf("%w: scorer_desk_id and capture_id are required", ErrInvalidInput)
+		return none, fmt.Errorf("%w: scorer_desk_id and capture_id are required", ErrInvalidInput)
 	}
 	// Law L8: capture desk can NEVER write an external ScoreTextureVsCapture score on itself.
 	if scorerID == CaptureDeskEntityID {
-		return Event{}, fmt.Errorf("%w: %s cannot write external %s score on itself (Law L8)", ErrInvalidInput, CaptureDeskEntityID, ScoreTextureVsCapture)
+		return none, fmt.Errorf("%w: %s cannot write external %s score on itself (Law L8)", ErrInvalidInput, CaptureDeskEntityID, ScoreTextureVsCapture)
 	}
 	if strings.TrimSpace(in.RawText) == "" && !in.RawVerified {
-		return Event{}, fmt.Errorf("%w: raw capture text is required to score capture compression (raw reads must stay > 0)", ErrInvalidInput)
+		return none, fmt.Errorf("%w: raw capture text is required to score capture compression (raw reads must stay > 0)", ErrInvalidInput)
 	}
 
 	readEvID := CaptureReadEventID(captureID)
 	readEv, ok := snap.event(readEvID)
 	if !ok {
-		return Event{}, fmt.Errorf("%w: capture compression event %s", ErrNotFound, readEvID)
+		return none, fmt.Errorf("%w: capture compression event %s", ErrNotFound, readEvID)
 	}
 
 	src, hasSrc := snap.source(CaptureSourceID(captureID))
@@ -2249,13 +2349,13 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 	var evalNotes string
 	if in.Score != nil {
 		if !validProb(*in.Score) {
-			return Event{}, fmt.Errorf("%w: score must be in [0,1]", ErrInvalidInput)
+			return none, fmt.Errorf("%w: score must be in [0,1]", ErrInvalidInput)
 		}
 		scoreVal = *in.Score
 		evalNotes = "raw_audit explicit"
 	} else {
 		if ownerPrivate {
-			return Event{}, fmt.Errorf("%w: %w: capture %s", ErrInvalidInput, ErrOwnerPrivateRedacted, captureID)
+			return none, fmt.Errorf("%w: %w: capture %s", ErrInvalidInput, ErrOwnerPrivateRedacted, captureID)
 		}
 		summary := ""
 		if readEv.Payload != nil && readEv.Payload.Claim != nil {
@@ -2292,19 +2392,12 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 
 	scoreEvID := TextureCaptureScoreEventID(scorerID, captureID, auditKey)
 	if existing, exists := snap.event(scoreEvID); exists {
-		return existing, nil
+		return textureScorePlan{event: existing, stored: true}, nil
 	}
 
-	_, scorerExists := snap.entity(scorerID)
-	release()
-	if !scorerExists {
-		scorer := Entity{ID: scorerID, Kind: EntityDesk, Label: scorerID, CreatedAt: scoredAt}
-		if err := ensureCaptureEntity(ctx, wm, scorer); err != nil {
-			return Event{}, err
-		}
-		if over != nil {
-			over.setEntity(scorer)
-		}
+	var scorer *Entity
+	if _, exists := snap.entity(scorerID); !exists {
+		scorer = &Entity{ID: scorerID, Kind: EntityDesk, Label: scorerID, CreatedAt: scoredAt}
 	}
 
 	tags := []string{"capture:raw_audit"}
@@ -2337,14 +2430,22 @@ func recordTextureCaptureScoreWithSnapshot(ctx context.Context, wm *Store, snap 
 			},
 		},
 	}
-	err := wm.RecordScore(ctx, scoreEv)
-	if err != nil && !errors.Is(err, ErrAlreadyExists) {
+	return textureScorePlan{event: scoreEv, scorer: scorer}, nil
+}
+
+func writeTextureCaptureScore(ctx context.Context, wm *Store, plan textureScorePlan) (Event, error) {
+	if plan.stored {
+		return plan.event, nil
+	}
+	if plan.scorer != nil {
+		if err := ensureCaptureEntity(ctx, wm, *plan.scorer); err != nil {
+			return Event{}, err
+		}
+	}
+	if err := wm.RecordScore(ctx, plan.event); err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return Event{}, err
 	}
-	if err == nil && over != nil {
-		over.setEvent(scoreEvID, scoreEv)
-	}
-	return scoreEv, nil
+	return plan.event, nil
 }
 
 // CaptureCompressionTrustSummary is the pure read-only compression-quality
@@ -2613,19 +2714,38 @@ func clipCaptureText(s string, maxLen int) string {
 	return strings.TrimSpace(truncateUTF8Bytes(s, maxLen))
 }
 
+// differenceIDs is normalizeIDs of the members of a that are not in b.
 func differenceIDs(a, b []string) []string {
 	if len(a) == 0 {
 		return nil
 	}
-	bSet := make(map[string]struct{}, len(b))
-	for _, x := range b {
-		bSet[x] = struct{}{}
+	var set map[string]struct{}
+	if !slices.IsSorted(b) {
+		set = make(map[string]struct{}, len(b))
+		for _, x := range b {
+			set[x] = struct{}{}
+		}
 	}
 	var out []string
+	normal := true
 	for _, x := range a {
-		if _, ok := bSet[x]; !ok {
-			out = append(out, x)
+		var found bool
+		if set != nil {
+			_, found = set[x]
+		} else {
+			_, found = slices.BinarySearch(b, x)
 		}
+		if found {
+			continue
+		}
+		if out == nil {
+			out = make([]string, 0, len(a))
+		}
+		normal = normal && x != "" && x == strings.TrimSpace(x) && (len(out) == 0 || out[len(out)-1] < x)
+		out = append(out, x)
+	}
+	if normal {
+		return out
 	}
 	return normalizeIDs(out)
 }
@@ -2658,13 +2778,28 @@ func captureContentTokens(s string) map[string]bool {
 	return out
 }
 
-func tokenJaccard(a, b map[string]bool) float64 {
+// contentTokenList is captureContentTokens as a sorted list, which is what a
+// cached target keeps.
+func contentTokenList(s string) []string {
+	var out []string
+	for _, w := range splitLowerWords(s) {
+		if len(w) < 3 || captureStopwords[w] {
+			continue
+		}
+		out = append(out, w)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// tokenJaccard is the Jaccard index of a and the distinct tokens b.
+func tokenJaccard(a map[string]bool, b []string) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}
 	inter := 0
-	for k := range a {
-		if b[k] {
+	for _, k := range b {
+		if a[k] {
 			inter++
 		}
 	}

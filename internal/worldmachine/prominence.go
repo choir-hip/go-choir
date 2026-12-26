@@ -531,10 +531,10 @@ func prominenceCheckIndexed(snap *Snapshot, forecastEventID string, now time.Tim
 }
 
 // prominenceCheckFromSourceIndex is ProminenceCheck reusing the snapshot's
-// cached sourceIndex instead of allocating a prominenceSourceIndex. seen is an
+// cached source index instead of allocating a prominenceSourceIndex. seen is an
 // optional caller-owned scratch set (cleared before use) to avoid per-forecast
 // map allocations.
-func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now time.Time, idx sourceIndex, seen map[string]struct{}) (ProminenceCheckResult, map[string]struct{}, error) {
+func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now time.Time, idx sourceSegments, seen map[string]struct{}) (ProminenceCheckResult, map[string]struct{}, error) {
 	res, fc, topical, err := prominenceCheckStart(snap, forecastEventID)
 	if err != nil {
 		return ProminenceCheckResult{}, seen, err
@@ -553,20 +553,14 @@ func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now 
 	observed := 0
 	var witness attachedSource
 	hasWitness := false
-	for _, ent := range topical {
-		list := idx[ent]
-		if list == nil || len(list.items) == 0 {
-			continue
-		}
-		if !list.ordered {
-			slices.SortFunc(list.items, compareAttachedSources)
-			list.ordered = true
-		}
-		lo := sort.Search(len(list.items), func(i int) bool {
-			at := list.items[i].arrivedAt
+	// first is the one source counted before seen is needed.
+	first := ""
+	count := func(items []attachedSource) {
+		lo := sort.Search(len(items), func(i int) bool {
+			at := items[i].arrivedAt
 			return at.After(created) && (spanStart.IsZero() || !at.Before(spanStart))
 		})
-		rest := list.items[lo:]
+		rest := items[lo:]
 		hi := sort.Search(len(rest), func(i int) bool {
 			at := rest[i].arrivedAt
 			return (!horizon.IsZero() && at.After(horizon)) ||
@@ -587,13 +581,14 @@ func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now 
 			}
 			if seen == nil {
 				if observed == 0 && len(window) == 1 && len(topical) == 1 {
-					observed = 1
+					observed, first = 1, item.id
 					continue
 				}
 				seen = make(map[string]struct{}, len(window))
-				if observed == 1 {
-					seen[witness.id] = struct{}{}
-				}
+			}
+			if first != "" {
+				seen[first] = struct{}{}
+				first = ""
 			}
 			if _, dup := seen[item.id]; dup {
 				continue
@@ -601,6 +596,9 @@ func prominenceCheckFromSourceIndex(snap *Snapshot, forecastEventID string, now 
 			seen[item.id] = struct{}{}
 			observed++
 		}
+	}
+	for _, ent := range topical {
+		idx.each(ent, count)
 	}
 	if hasWitness {
 		res.WitnessSourceID = witness.id
@@ -1317,14 +1315,8 @@ func StoryRelatedAndPredictions(snap *Snapshot, storyDocID string, extraTopical 
 	// (or cached topical-entity postings when snap carries a derived cache).
 	var predictions []RetrievablePrediction
 	if len(topical) > 0 && frame != nil {
-		var cachedSrc sourceIndex
 		var seenSrc map[string]struct{}
-		ensureSrc := func() sourceIndex {
-			if cachedSrc == nil {
-				cachedSrc = d.getSources(snap)
-			}
-			return cachedSrc
-		}
+		ensureSrc := func() sourceSegments { return d.getSources(snap) }
 		var seenCand map[string]struct{}
 		if len(topical) > 1 {
 			seenCand = make(map[string]struct{}, 32)

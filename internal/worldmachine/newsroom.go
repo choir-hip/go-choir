@@ -1182,7 +1182,7 @@ type NewsroomCastDecision struct {
 type newsroomIndex struct {
 	snap                 *Snapshot
 	backingsByEvent      map[string][]string
-	sourcesByEntity      sourceIndex
+	sourcesByEntity      witnessLookup
 	lazySources          bool // sourcesByEntity is built by lessonSources
 	validatedScores      []Event
 	scoresByForecast     map[string][]Event
@@ -1316,7 +1316,7 @@ func buildRoutingIndex(snap *Snapshot) *newsroomIndex {
 
 // lessonSources is the source index a lesson check reads. A routing index
 // builds it on first use, holding only the entities its lessons join.
-func (idx *newsroomIndex) lessonSources() sourceIndex {
+func (idx *newsroomIndex) lessonSources() witnessLookup {
 	if idx.lazySources {
 		idx.lazySources = false
 		joined := make(map[string]bool)
@@ -3172,12 +3172,34 @@ func PromoteEmergentBeat(ctx context.Context, wm *Store, proposal EmergentBeatPr
 	if wm == nil {
 		return Entity{}, Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
 	}
-	snap, release, err := wm.AcquirePromotionSnapshot(ctx)
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
 	if err != nil {
 		return Entity{}, Event{}, err
 	}
 	defer release()
-	return PromoteEmergentBeatWithSnapshot(ctx, wm, snap, proposal, at)
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	plan, err := planEmergentBeat(snap, newLawL9Index(snap), proposal)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	// The writes need only which of the beat and its ancestors are stored: copy
+	// those and let go, so the writes update the cached maps in place.
+	desired, err := desiredNewsroomEntities([]NewsroomBeatSpec{plan.spec}, at)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	stored := &Snapshot{Entities: make(map[string]Entity, len(desired))}
+	for _, ent := range desired {
+		if have, ok := snap.Entities[ent.ID]; ok {
+			stored.Entities[ent.ID] = have
+		}
+	}
+	release()
+	return writeEmergentBeat(ctx, wm, stored, plan, at)
 }
 
 // PromoteEmergentBeatWithSnapshot is PromoteEmergentBeat against a snapshot of
@@ -3235,16 +3257,35 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 	} else {
 		at = at.UTC()
 	}
+	plan, err := planEmergentBeat(snap, l9, proposal)
+	if err != nil {
+		return Entity{}, Event{}, err
+	}
+	return writeEmergentBeat(ctx, wm, snap, plan, at)
+}
+
+// emergentBeatPlan is a verified promotion, holding nothing of the snapshot it
+// was checked against.
+type emergentBeatPlan struct {
+	spec       NewsroomBeatSpec
+	parentID   string
+	eventCount int
+	outlets    []string
+}
+
+// planEmergentBeat checks a proposal against snap and writes nothing.
+func planEmergentBeat(snap *Snapshot, l9 *lawL9Index, proposal EmergentBeatProposal) (emergentBeatPlan, error) {
+	var none emergentBeatPlan
 	normSlug, err := NormalizeBeatSlug(proposal.ProposedSlug)
 	if err != nil {
-		return Entity{}, Event{}, emergentBeatProposalRejected("invalid emergent beat slug: %v", err)
+		return none, emergentBeatProposalRejected("invalid emergent beat slug: %v", err)
 	}
 	parentID := canonicalNewsroomDeskID(proposal.ParentDeskID)
 	if parentID == "" {
 		parentID = NewsroomBeatParentEntityID(NewsroomBeatPrefix + normSlug)
 	}
 	if !IsNewsroomParentDesk(parentID) {
-		return Entity{}, Event{}, emergentBeatProposalRejected("invalid emergent beat parent_desk_id %q", parentID)
+		return none, emergentBeatProposalRejected("invalid emergent beat parent_desk_id %q", parentID)
 	}
 
 	// Re-verify proposal provenance with the same prebuilt Law L9 index and
@@ -3258,10 +3299,10 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 	for _, srcID := range srcIDs {
 		src, ok := snap.Sources[srcID]
 		if !ok {
-			return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q cites unknown source %q", normSlug, srcID)
+			return none, emergentBeatProposalRejected("emergent beat %q cites unknown source %q", normSlug, srcID)
 		}
 		if IsOwnerPrivateSource(src) {
-			return Entity{}, Event{}, emergentBeatProposalRejected("owner-private source %q cannot seed emergent beat %q", srcID, normSlug)
+			return none, emergentBeatProposalRejected("owner-private source %q cannot seed emergent beat %q", srcID, normSlug)
 		}
 		internal := strings.TrimSpace(src.SourceDeskID) != ""
 		if !internal {
@@ -3272,7 +3313,7 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 		if b, ok := snap.Backings[srcID]; ok {
 			oc := l9.underlyingOutlets(snap, b.EventID)
 			if oc.OwnerPrivateTouched {
-				return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q source %q reaches owner-private provenance under Law L9", normSlug, srcID)
+				return none, emergentBeatProposalRejected("emergent beat %q source %q reaches owner-private provenance under Law L9", normSlug, srcID)
 			}
 			if !internal {
 				for _, pub := range oc.Outlets {
@@ -3284,14 +3325,14 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 	for _, evID := range normalizeIDs(proposal.EventIDs) {
 		oc := l9.underlyingOutlets(snap, evID)
 		if oc.OwnerPrivateTouched {
-			return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q event %q reaches owner-private provenance under Law L9", normSlug, evID)
+			return none, emergentBeatProposalRejected("emergent beat %q event %q reaches owner-private provenance under Law L9", normSlug, evID)
 		}
 		for _, pub := range oc.Outlets {
 			validOutlets[pub] = struct{}{}
 		}
 	}
 	if len(validOutlets) < CorroborationMinOutlets {
-		return Entity{}, Event{}, emergentBeatProposalRejected("emergent beat %q requires >= %d verified independent external outlets from stored sources under Law L9 (got %d)",
+		return none, emergentBeatProposalRejected("emergent beat %q requires >= %d verified independent external outlets from stored sources under Law L9 (got %d)",
 			normSlug, CorroborationMinOutlets, len(validOutlets))
 	}
 
@@ -3299,7 +3340,7 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 	var topicEnts []string
 	for _, e := range normalizeIDs(proposal.TopicEntities) {
 		if IsOwnerPrivateLabel(e) {
-			return Entity{}, Event{}, emergentBeatProposalRejected("owner-private entity cannot seed an emergent beat")
+			return none, emergentBeatProposalRejected("owner-private entity cannot seed an emergent beat")
 		}
 		if isNewsroomTopicEntity(e) {
 			topicEnts = append(topicEnts, e)
@@ -3313,23 +3354,34 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 	if clusterKey == "" {
 		clusterKey = normSlug
 	}
-	beatSpec := NewsroomBeatSpec{
-		Slug:           normSlug,
-		Label:          proposal.Label,
-		ParentBeatSlug: parentBeatSlug,
-		TopicEntities:  topicEnts,
-		Emergent:       true,
-		ClusterKey:     clusterKey,
-	}
-	beatEnt, err := registerNewsroomBeatWithSnapshot(ctx, wm, snap, beatSpec, at)
+	return emergentBeatPlan{
+		spec: NewsroomBeatSpec{
+			Slug:           normSlug,
+			Label:          proposal.Label,
+			ParentBeatSlug: parentBeatSlug,
+			TopicEntities:  topicEnts,
+			Emergent:       true,
+			ClusterKey:     clusterKey,
+		},
+		parentID:   parentID,
+		eventCount: proposal.EventCount,
+		outlets:    mapKeysSorted(validOutlets),
+	}, nil
+}
+
+// writeEmergentBeat writes a planned beat and its promotion audit event.
+// stored.Entities need only hold the already-stored members of the beat and its
+// ancestors, and is updated with what is written.
+func writeEmergentBeat(ctx context.Context, wm *Store, stored *Snapshot, plan emergentBeatPlan, at time.Time) (Entity, Event, error) {
+	beatEnt, err := registerNewsroomBeatWithSnapshot(ctx, wm, stored, plan.spec, at)
 	if err != nil {
 		return Entity{}, Event{}, err
 	}
 
+	parentID, clusterKey, normSlug := plan.parentID, plan.spec.ClusterKey, plan.spec.Slug
 	evID := NewsroomBeatPromotionEventID(parentID, beatEnt.ID, clusterKey)
-	joined := append([]string{parentID, beatEnt.ID}, topicEnts...)
+	joined := append([]string{parentID, beatEnt.ID}, plan.spec.TopicEntities...)
 	joined = normalizeIDs(joined)
-	outletsSorted := mapKeysSorted(validOutlets)
 	ev := Event{
 		Envelope: EventEnvelope{
 			ID:               evID,
@@ -3350,7 +3402,7 @@ func promoteEmergentBeatWithIndex(ctx context.Context, wm *Store, snap *Snapshot
 				Probability: 1.0,
 				TargetKind:  NewsroomBeatPromotionTargetKind,
 				Summary: clipCaptureText(fmt.Sprintf("promoted emergent beat %s from offbeats (events=%d outlets=%d: %s)",
-					beatEnt.ID, proposal.EventCount, len(outletsSorted), strings.Join(outletsSorted, ",")), maxNewsroomSummaryLen),
+					beatEnt.ID, plan.eventCount, len(plan.outlets), strings.Join(plan.outlets, ",")), maxNewsroomSummaryLen),
 			},
 		},
 	}
