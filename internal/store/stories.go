@@ -203,7 +203,7 @@ func (s *Store) StorySummariesOf(ctx context.Context, docs []types.Document) []S
 		out[i].MainPoint, out[i].Succeeds = s.storyPointOf(ctx, doc.OwnerID, doc.ComputerID, doc.TrajectoryID)
 		if e := entries[i]; e != nil {
 			out[i].Version = types.RevisionNumber(e.version)
-			out[i].Lede = StoryLede(e.content)
+			out[i].Lede = e.lede
 		}
 	}
 	return out

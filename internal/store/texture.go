@@ -140,7 +140,9 @@ func (s *Store) SearchDocuments(ctx context.Context, query string, ownerID strin
 	if err != nil {
 		return nil, fmt.Errorf("search texture documents: load docs: %w", err)
 	}
-	return rankDocuments(query, docs, s.searchEntries(ctx, docs), limit), nil
+	return rankDocuments(query, docs, s.searchEntries(ctx, docs), limit, func(doc types.Document) (string, bool) {
+		return s.searchSnippetContent(ctx, doc)
+	}), nil
 }
 
 // searchableTextureDocuments lists the Texture documents a search reads,
