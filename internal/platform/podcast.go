@@ -1662,7 +1662,7 @@ func (s *Service) filterPublicRoutes(ctx context.Context, og *ObjectGraphStore, 
 	entries := make([]routeEntry, 0, len(routes))
 	pubIDs := make([]string, 0, len(routes))
 	for _, route := range routes {
-		if route == "" {
+		if route == "" || strings.IndexByte(route, 0) >= 0 || !utf8.ValidString(route) {
 			continue
 		}
 		routeObj, err := og.GetObjectByMetadata(ctx, "choir.public_route", "$.route_path", route)

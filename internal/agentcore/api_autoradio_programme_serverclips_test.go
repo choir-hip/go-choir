@@ -9,7 +9,7 @@ package agentcore
 //       attached them, the Exact phone sends none, so no programme has had a
 //       podcast_clip line since;
 //   S2. the lookup is more than one call (one per candidate), or leaves the
-//       repeated route= and limit=200 form of the public route;
+//       repeated route= and limit=300 form of the public route;
 //   S3. a candidate the phone did send clips for is asked about again, its clips
 //       are doubled, or a clip id the request already holds is attached twice;
 //   S4. more than 6 clips are attached to one candidate, or a clip outside the
@@ -32,10 +32,13 @@ package agentcore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -133,7 +136,7 @@ func TestS1_S2_TheServerAttachesClipsInOneCall(t *testing.T) {
 		t.Fatalf("S2: %d lookups for three candidates, want 1: %v", p.count(), p.calls)
 	}
 	call := p.calls[0]
-	for _, want := range []string{"GET /internal/platform/published/podcast-clips?", "route=harbour-1", "route=harbour-2", "route=budget-3", "limit=200"} {
+	for _, want := range []string{"GET /internal/platform/published/podcast-clips?", "route=harbour-1", "route=harbour-2", "route=budget-3", "limit=300"} {
 		if !strings.Contains(call, want) {
 			t.Errorf("S2: the call %q lacks %q", call, want)
 		}
@@ -437,5 +440,69 @@ func TestS11_NoClipWithoutAUsableFingerprintOrAudioIsAttached(t *testing.T) {
 	}
 	if !strings.Contains(input, "clip: "+srvClipB) {
 		t.Errorf("S11: the playable clip %s is missing from the model input", srvClipB)
+	}
+}
+
+func TestS12_FortyCandidatesAttachOver200ClipsAtLimit300(t *testing.T) {
+	const numCands = programmeMaxCands
+	const clipsPerCand = programmeMaxClipsPerCand
+	const totalClips = numCands * clipsPerCand // 40 * 6 = 240 (> 200)
+
+	allClips := make([]map[string]any, 0, totalClips)
+	cands := make([]programmeCandidate, 0, numCands)
+	for i := 0; i < numCands; i++ {
+		route := fmt.Sprintf("story-%02d", i)
+		cands = append(cands, programmeCandidate{
+			Route:   route,
+			Version: json.RawMessage("1"),
+			Title:   fmt.Sprintf("Story %02d", i),
+		})
+		for j := 0; j < clipsPerCand; j++ {
+			id := fmt.Sprintf("clip-%02x%02x00000000000000000000", i, j)
+			allClips = append(allClips, platformClip(id, "/"+route, float64(10+j*40), float64(40+j*40)))
+		}
+	}
+
+	var gotLimit int
+	p := newClipProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		gotLimit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
+		// Mirror platform's limit enforcement (podcast_read.go).
+		respClips := allClips
+		if gotLimit > 0 && len(respClips) > gotLimit {
+			respClips = respClips[:gotLimit]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"generated_at": "2026-12-26T00:00:00Z", "clips": respClips})
+	})
+
+	// Direct askPodcastClips check: sends limit=300 and receives all 240 clips.
+	routes := make([]string, numCands)
+	for i, c := range cands {
+		routes[i] = c.Route
+	}
+	ans, err := askPodcastClips(context.Background(), p.srv.URL, routes)
+	if err != nil {
+		t.Fatalf("askPodcastClips: %v", err)
+	}
+	if gotLimit != 300 {
+		t.Fatalf("askPodcastClips sent limit=%d, want 300", gotLimit)
+	}
+	if len(ans.Clips) != totalClips {
+		t.Fatalf("askPodcastClips returned %d clips, want %d", len(ans.Clips), totalClips)
+	}
+
+	// End-to-end withServerClips check: attaches all 240 clips across 40 candidates (> 200).
+	rt, _ := clipRuntime(t, p)
+	req := programmeRequest{RequestID: "s12-240-clips", Candidates: cands}
+	enriched, stats := rt.withServerClips(context.Background(), req)
+	if stats.server != totalClips {
+		t.Fatalf("withServerClips attached %d clips, want %d (stats=%+v)", stats.server, totalClips, stats)
+	}
+	if stats.server <= 200 {
+		t.Fatalf("withServerClips attached %d clips, must exceed old 200 cap", stats.server)
+	}
+	for i, c := range enriched.Candidates {
+		if len(c.Clips) != clipsPerCand {
+			t.Fatalf("candidate %d (%s) has %d clips, want %d", i, c.Route, len(c.Clips), clipsPerCand)
+		}
 	}
 }

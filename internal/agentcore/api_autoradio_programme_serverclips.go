@@ -40,9 +40,10 @@ const (
 	// rest go without clips (capClipRoutes), and the log line says so.
 	programmeClipRoutesMax = 60
 	// programmeClipLimit is the most clips the public route answers in one call
-	// (internal/platform/podcast_read.go podcastClipsMaxLimit). Its default, 120,
-	// is below 60 routes x 3 clips a story, so the largest is asked for.
-	programmeClipLimit = 200
+	// (internal/platform/podcast_read.go podcastClipsMaxLimit). Its default, 180,
+	// is below 40 candidates x 6 clips (240) and 60 routes x 3 clips, so the
+	// largest (300) is asked for.
+	programmeClipLimit = 300
 	// programmeClipBody bounds what is read of the answer: memory, not a limit on
 	// calls. An answer cut by it does not parse and the programme goes without
 	// clips.
