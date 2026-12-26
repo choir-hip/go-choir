@@ -23,7 +23,7 @@
 //  B3-7 Podcast clip listen-vs-skip telemetry:
 //       - Natural clip finish -> `heard` / `finished`; normal skip -> `skipped`; `keepListening` / `keepEnd` + skip -> `heard` / `finished`;
 //         stale `deckState` item guarded in `report()`.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { adoptNative, bindNative, resetSeam, resetSession } from './api.ts';
@@ -36,7 +36,7 @@ import { resetLapClock } from './lap.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { forget as forgetPaper } from './paper.ts';
 import * as Pod from './podcast.ts';
-import { audioEntry, getRadio, radioAir, radioHold, radioMove, radioPageFacts, radioPulse, resetRadio, SHEET_FILE, wipeRadio } from './radio-bridge.ts';
+import { audioEntry, getRadio, radioAir, radioHold, radioMove, radioPageFacts, radioPulse, resetRadio, setRadioTimeoutsForTest, SHEET_FILE, wipeRadio } from './radio-bridge.ts';
 import { digestOf } from './radio-follow.ts';
 import { radioPage, EMPTY_FACTS } from './radio-page.ts';
 import { RadioRuntime } from './radio-runtime.ts';
@@ -125,6 +125,9 @@ class MockDeck implements DeckPort {
 }
 
 const realFetch = globalThis.fetch;
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 beforeEach(async () => {
   clock.ms = 1_800_000_000_000;

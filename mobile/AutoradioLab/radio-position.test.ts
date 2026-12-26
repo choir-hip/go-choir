@@ -10,14 +10,17 @@
 //      is asked again for hours; in front again the beat moves at once.
 //  P7  the contract wires it: `posKey` is derived from the pulse's `live` and `beat` and the page's visibility, and the three screens' resources take it.
 // The contract's rule (spine.contract): a resource is asked again when its arguments change. `ask` below is that rule: the screens are read when `tick` or `posKey` moved since the last second.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { adoptNative } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { radioPage } from './radio-page.ts';
 import { respondsOf } from './voice-facts.ts';
 import type { Entry } from './runsheet-model.ts';
-import { barRun, radioAir, getRadio, radioHold, queueAct, queueView, radioMove, radioPageFacts, radioPlayAudio, radioPlayStory, radioPulse, wipeRadio } from './radio-bridge.ts';
+import { barRun, radioAir, getRadio, radioHold, queueAct, queueView, radioMove, radioPageFacts, radioPlayAudio, radioPlayStory, radioPulse, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 type Call = { op: string; name?: string; peek?: boolean };
 let calls: Call[] = [];

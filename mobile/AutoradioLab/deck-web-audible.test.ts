@@ -29,7 +29,8 @@ import { RadioRuntime } from './radio-runtime.ts';
 import type { Entry } from './runsheet-model.ts';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+const flushMicrotasks = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
+const settle = async () => { await flushMicrotasks(); await tick(); await flushMicrotasks(); };
 const RATE = 24000;
 const tone = (seconds: number, v = 0.3): Float32Array => new Float32Array(Math.round(seconds * RATE)).fill(v);
 

@@ -5,17 +5,19 @@
 //  P3 the episode id is the podcast key of the feed and the guid, else of the feed and the audio address; no feed, no id.
 //  P5 "Keep listening" to a clip asks the deck to stop ending it (`deckAct clearEnd`), through the app module's one `deck` op.
 //  P4 queue adds, play plays now; any other op does nothing; a record that is not that clip says it is not available; a missing record likewise.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { clipRecordFor, forget as forgetClips, parseClips } from './clips.ts';
 import { clipEntryOf, radioPlayClip } from './clip-play.ts';
 import { audioSpec } from './runsheet-entries.ts';
 import { episodeKey } from './podcast-model.ts';
 import type { Entry } from './runsheet-model.ts';
-import { getRadio, radioPlayAudio, wipeRadio } from './radio-bridge.ts';
+import { getRadio, radioPlayAudio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { forgetOnboarding } from './onboarding.ts';
 import { adoptNative, resetSeam } from './api.ts';
 import { podcastNow } from './podcast-now.ts';
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 afterEach(() => { delete (globalThis as typeof globalThis & { __autoradioDeckPackage?: unknown }).__autoradioDeckPackage; });
 const globals = globalThis as typeof globalThis & { __autoradioDeckPackage?: (name: string, args: Record<string, unknown>) => Promise<unknown> };
 const emptyDeck = { why: 'empty', item: '', block: 0, seconds: 0, duration: 0, held: [], seq: 0, acked: 0, journal: [] };

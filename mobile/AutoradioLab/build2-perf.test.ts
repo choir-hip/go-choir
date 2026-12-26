@@ -9,7 +9,7 @@
 //  P7 Redundant bridge elimination: radioHold on a restored sheet avoids duplicate radioFacts and deckState round-trips across getRadio -> pump -> replayOnAir -> keepHeld -> peek.
 //  P8 Accurate lap telemetry: clock jumps across lapYield / readFacts async boundaries never emit false overrun_risk events, while genuine lapAt / lapTimed slow stretches still record warn/overrun_risk.
 //  P9 Podcast clip & feed reporting: desk podcast_clip segments with lead-in text are held on the deck (holdable) as audio items and played cleanly; POST /api/platform/podcast-feeds retries after pull-to-refresh and reports newly synced subscriptions.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 import { adoptNative, bindNative, nextGeneration, resetSeam, resetSession } from './api.ts';
@@ -25,7 +25,7 @@ import * as P from './pages.ts';
 import { fetchFrontReply, forget as forgetPaper } from './paper.ts';
 import * as Pod from './podcast.ts';
 import { StretchDecoder, entryFrom, placeOp } from './programme-model.ts';
-import { getRadio, radioHold, radioPulse, resetRadio, wipeRadio, SHEET_FILE } from './radio-bridge.ts';
+import { getRadio, radioHold, radioPulse, resetRadio, setRadioTimeoutsForTest, wipeRadio, SHEET_FILE } from './radio-bridge.ts';
 import { RadioRuntime } from './radio-runtime.ts';
 import { RunSheetStore } from './runsheet-store.ts';
 import { resetTelemetryForTest, telemetryEvents } from './telemetry.ts';
@@ -88,6 +88,9 @@ class SpyDeck implements DeckPort {
 }
 
 const realFetch = globalThis.fetch;
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 beforeEach(async () => {
   clock.ms = 1_800_000_000_000;

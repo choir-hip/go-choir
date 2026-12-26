@@ -4,14 +4,17 @@
 //  N3 a deck whose package is not bound says so (`absent`); one that answers, or fails for another reason, does not.
 //  N4 web offers no voice or player control, and no sign-in that nothing here can finish; other platforms are unchanged.
 //  N5 the first run (voice setup) is not offered on web.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { accountState } from './account-state.ts';
 import { adoptNative, resetSeam } from './api.ts';
 import { nativeDeck, setDeckPortForTest } from './deck-native.ts';
 import { nativeOps } from './native-answers.ts';
 import { forgetOnboarding, onboardingAct } from './onboarding.ts';
-import { radioHold, radioPulse, wipeRadio } from './radio-bridge.ts';
+import { radioHold, radioPulse, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { resetWebRoute } from './web-route.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, frontWaitMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const absent = async (): Promise<never> => { throw Object.assign(new Error('not bound'), { name: 'NotSupportedError' }); };
 

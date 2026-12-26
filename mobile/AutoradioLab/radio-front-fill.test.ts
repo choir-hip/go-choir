@@ -1,13 +1,14 @@
 // The radio never waits, through the bridge (radio-bridge.ts): a launch with nothing but the paper's front page. The opening plays, it ends, and the first front story is read next with no ask of the desk;
 // the pulse hands native the paper's list as the turn's `candidates` (it was a Swift story list). Native and the network are fakes; the desk's route is never answered (a desk that is slow or down).
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { adoptNative } from './api.ts';
 import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { radioHold, radioPulse, getRadio, wipeRadio } from './radio-bridge.ts';
+import { radioHold, radioPulse, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 
 const realFetch = globalThis.fetch;
-afterAll(() => { globalThis.fetch = realFetch; });
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); globalThis.fetch = realFetch; });
 
 const stories = [1, 2, 3, 4].map((n) => ({ title: `Story ${n}`, dek: `Dek of story ${n}.`, route: { bare: `/p/s${n}` }, section: 'world', importance: 9 - n, updated_at: '2026-11-23T10:00:00Z', version_count: 1 }));
 type Call = { op: string; name?: string; args?: Record<string, unknown>; [k: string]: unknown };

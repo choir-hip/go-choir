@@ -6,12 +6,15 @@
 //     account's sheet) is refused when it lands after the wipe, and a push computed after the wipe (the public paper, signed out) is accepted.
 //  G3 (D3) a radioSet native refused (ok: false) is not recorded as sent: the next pulse sends it again with a fresh stamp, once per pulse; an accepted one is not sent again.
 //  G4 (D3) editionMirror returns native's refusal, the mirror is not marked pushed, and the stamp the call carries is the one it checked.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { setAnnounceDeadlineForTest, abortSignOut, adoptNative, accountGeneration, beginSignOut, nextGeneration, nativeLater, resetBootForTest, resetSeam } from './api.ts';
 import { wipeAll } from './account.ts';
 import { sealingBlocked } from './api.ts';
-import { radioHold, radioPulse, wipeRadio, getRadio, SHEET_FILE } from './radio-bridge.ts';
+import { radioHold, radioPulse, setRadioTimeoutsForTest, wipeRadio, getRadio, SHEET_FILE } from './radio-bridge.ts';
 import { nativeDevice, forgetPicks, picksPage, type Device } from './edition-picks.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 type Call = { op: string; gen?: number; boot?: boolean; [k: string]: unknown };
 /** A native that keeps SharedGeneration's rule: a boot is adopted even when it lowers the newest, a push below the newest is refused, an announcement raises it. */

@@ -1,7 +1,10 @@
 // Account wipe uses the explicit package send. It never overloads stop, and a package refusal does not leave the shared sheet behind.
-import { afterEach, expect, test } from 'bun:test';
-import { resetRadio, wipeRadio, SHEET_FILE, SHEET_BAD_FILE } from './radio-bridge.ts';
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
+import { resetRadio, setRadioTimeoutsForTest, wipeRadio, SHEET_FILE, SHEET_BAD_FILE } from './radio-bridge.ts';
 import { wipeAll, WIPES } from './account.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const globals = globalThis as typeof globalThis & { __autoradioDeckPackage?: (name: string, args: Record<string, unknown>) => Promise<unknown> };
 const original = globals.__autoradioDeckPackage;

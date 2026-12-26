@@ -15,7 +15,7 @@
 //  V11 the Autoradio page: a video on air says so (badge `YOUTUBE · channel`, kind "YouTube") and carries `videoEmbedUrl`, `videoWatchUrl`, `videoChannel`; every other entry carries "" for all three; Up next calls it "YouTube".
 //  V12 the on-air stage mounts the unobstructed official embed (one `hatch="youtube"` iframe, 240 tall, no overlay) only while the radio page is in front, with Next and "Open in Safari / YouTube"; Picture in Picture yields.
 //  V13 sign-out forgets the twins held for entries; nothing native is added.
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { RadioRuntime, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
@@ -29,8 +29,11 @@ import { isPrivateSegment } from './pip-plan.ts';
 import { embedUrl, watchUrl } from './shows-youtube-model.ts';
 import { adoptNative, resetSeam } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { getRadio, radioPlayVideo, wipeRadio } from './radio-bridge.ts';
+import { getRadio, radioPlayVideo, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 import { clock } from './clock.ts';
+
+beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0 }); });
+afterAll(async () => { await wipeRadio(undefined); setRadioTimeoutsForTest(undefined); });
 
 const src = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
 const VID = 'dQw4w9WgXcQ', VID2 = 'abcdefghijk';

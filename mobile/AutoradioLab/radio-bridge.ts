@@ -76,13 +76,30 @@ type PendingSeen = { key: string; outcome: SeenOutcome; now: number };
 export type Radio = { frontFresh: boolean; frontTriedAt: number; writeFlag?: Flag; holdFlag?: Flag; lastRadioTick: number; lastHoldDone?: { sig: string; dsSeq: number; at: number }; restoreFails: number; restoreTold: boolean; pulses: number; beatHalfSec: number; gen: number; setKey: string; rt: RadioRuntime; writer: Writer; storage: Store | undefined; web: { url: string }; inbox: string[]; front: { at: number; published: Record<string, number>; versions: Record<string, number>; lines: { title: string; dek: string }[]; images: Map<string, StoryImage>; stories: { route: string; title: string }[] }; archive: Archive; taste: TasteState; tasteLoaded: boolean; tasteReadFails: number; tasteRetryAt: number; surveyLoaded: boolean; surveySeq: number; surveyReadGen: number; tasteDirty: boolean; tasteRev: number; tasteFlushChain: Promise<void>; forecasts: Map<string, number>; frontOrderDirty: boolean; pendingSignals: SignalEvent[]; pendingSeen: PendingSeen[]; surveyPicks: SurveyPick[]; tick: number; beat: number; takeList: Take[]; started: boolean; ready: boolean; readySince: number; fetchFront(timeoutMs?: number): Promise<unknown>; native?: NativeReader; bootPreview?: { gen: number; raw: string; sheet: Sheet }; bootPreviewMissing?: number; launchBootNoted: boolean; launchContentNoted: boolean; launchRestoredNoted: boolean };
 let radio: Radio | undefined;
 
+/** Test-only timeout overrides (production defaults are preserved verbatim when unset). */
+export type RadioTestTimeouts = { settlePendingMs?: number; frontWaitMs?: number; writerFetchMs?: number };
+let testTimeouts: RadioTestTimeouts | undefined;
+export function setRadioTimeoutsForTest(t: RadioTestTimeouts | undefined): void { testTimeouts = t; }
+const cappedStores = new WeakSet<object>();
+function applySettleCapForTest(r: Radio): void {
+  if (testTimeouts?.settlePendingMs === undefined) return;
+  const store = r.rt.store;
+  if (cappedStores.has(store)) return;
+  cappedStores.add(store);
+  const orig = store.settlePending.bind(store);
+  store.settlePending = (ms: number) => {
+    const cap = testTimeouts?.settlePendingMs;
+    return orig(cap !== undefined ? Math.min(ms, cap) : ms);
+  };
+}
+
 /** Fresh state (tests; a sign-out wipes through `wipeRadio`). */
 export function resetRadio(): void { radio = undefined; storyInflight.clear(); clearFrontCache(); }
 export async function wipeRadio(storage: Store | undefined): Promise<void> {
   const r = radio; radio = undefined; storyInflight.clear(); wordCache.clear(); clearFrontCache();
   resetTurnLog();                                                                            // the lists sent with the old account's turns and its turn ids
   forgetLongURLs();                                                                          // the long web addresses of this account's entries (runsheet-entries.ts)
-  try { if (r) { r.writer.stop(); await r.rt.signOut(); } }
+  try { if (r) { r.writer.stop(); applySettleCapForTest(r); await r.rt.signOut(); } }
   finally {
     // Close the disposable PiP visual track first: it never affects audio and must not outlive the account's sheet/deck.
     await stopPiPForWipe();
@@ -534,6 +551,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
     onChange: () => { state.tick += 1; },
   });
   state.rt = rt;
+  applySettleCapForTest(state);
   if (!storage) rt.markRestored();                                // no storage (a host without app storage, a test): there is no file to read
   const front = async (timeoutMs?: number): Promise<unknown> => {
     let body: unknown, stories: Story[];
@@ -607,10 +625,20 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
     texts: async (routes) => {
       // the writer sends the first 8 KB of each: the rest of a 1.6 MB story is not read
       const out: Record<string, string[]> = {};
-      await Promise.race([Promise.all(routes.map(async (r) => { try { const w = await storyText(r, storage); if (!w) return; const ps: string[] = []; let n = 0; for (const p of w.paragraphs) { ps.push(p); n += p.length; if (n > 24 * 1024) break; } out[r] = ps; } catch { /* goes without text */ } })), new Promise((res) => setTimeout(res, 3000))]);
+      const limitMs = testTimeouts?.writerFetchMs ?? 3000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([Promise.all(routes.map(async (r) => { try { const w = await storyText(r, storage); if (!w) return; const ps: string[] = []; let n = 0; for (const p of w.paragraphs) { ps.push(p); n += p.length; if (n > 24 * 1024) break; } out[r] = ps; } catch { /* goes without text */ } })), new Promise((res) => { timer = setTimeout(res, limitMs); })]);
+      } finally { if (timer !== undefined) clearTimeout(timer); }
       return out;
     },
-    clips: async () => await Promise.race([heldClips(), new Promise<Clip[]>((res) => setTimeout(() => res([]), 3000))]),     // a late set is merged for the next ask; this one goes without
+    clips: async () => {
+      const limitMs = testTimeouts?.writerFetchMs ?? 3000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([heldClips(), new Promise<Clip[]>((res) => { timer = setTimeout(() => res([]), limitMs); })]);     // a late set is merged for the next ask; this one goes without
+      } finally { if (timer !== undefined) clearTimeout(timer); }
+    },
     takes: async () => {
       let takes: Take[] = []; let kept: Kept = await loadKept(storage as never);
       try { takes = takesOf((await seamNet('GET', '/api/platform/takes', { query: { limit: 50 } })).json); } catch { /* none offered */ }
@@ -1118,7 +1146,7 @@ async function frontWithin(r: Radio, ms: number): Promise<void> {
 async function openRadioOf(r: Radio): Promise<void> {
   await useHeldFront(r);
   if (radio !== r) return;                                   // a sign-out ran while the held list was read
-  if (r.front.lines.length === 0) await frontWithin(r, FRONT_WAIT_MS);
+  if (r.front.lines.length === 0) await frontWithin(r, testTimeouts?.frontWaitMs ?? FRONT_WAIT_MS);
   if (radio !== r) return;
   const lines = r.front.lines;
   r.rt.director.open(phoneOpening(lines, clockNow(), -clockNow().getTimezoneOffset(), mintId('p-')));

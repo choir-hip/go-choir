@@ -1,9 +1,20 @@
 // A PLAIN launch has no driver whose dumps pull resources in: the radio must start from what the page itself asks. This holds the chain on the shared-code side with a fake native module:
 // the pulse says the start is due once the native side says the first run is over (`ready`), and `radioHold` then opens the radio and hands the deck its first entry.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { adoptNative } from './api.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { radioHold, radioPulse, wipeRadio } from './radio-bridge.ts';
+import { radioHold, radioPulse, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+
+const realFetch = globalThis.fetch;
+beforeAll(() => {
+  setRadioTimeoutsForTest({ settlePendingMs: 0, frontWaitMs: 0 });
+  globalThis.fetch = (async () => { throw new Error('offline'); }) as never;
+});
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await wipeRadio(undefined);
+  setRadioTimeoutsForTest(undefined);
+});
 
 const calls: { op: string; name?: string }[] = [];
 let ready = false;
