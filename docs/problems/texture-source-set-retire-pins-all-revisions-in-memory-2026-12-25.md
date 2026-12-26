@@ -1,6 +1,6 @@
 # Texture source-set retirement pins every candidate revision in memory (2026-12-25)
 
-Standing: built | kind: happened | settled-by: live Paper health and RSS after deploy through StartTelemetryRetirement, claims 20261225T1255Z-texture-retire-streams-entities-under-100mb and 20261225T1340Z-paper-seq-18788873-clears-on-boot-replay (1108Z settled false).
+Standing: built | kind: happened | settled-by: live Paper health and RSS after deploy through StartTelemetryRetirement, claim 20261225T1715Z-texture-retire-load-rows-under-150mb (1108Z settled false, 1255Z settled false, 1340Z settled true).
 
 Mutation class: red.
 
@@ -95,19 +95,45 @@ setting `textureSourceSetRetireDocumentsPerOp = 1` (keeping
 retire ops from bundling 5 documents together, and short-circuiting attempt 0
 on `mismatch` avoids wasted work before reload.
 
+## Follow-up evidence: `81875c352` boot+57m (2026-12-25T16:57Z)
+
+`81875c352` cleared seq `18788873` via boot replay (`16:00:19Z -> 16:03:20Z`,
+`~3m01s`, `event_head_sequence=18788895`, claim `20261225T1340Z` settled
+`true`, Brier `0.01`) and cut `Prepare + LoadEntities` `70.5x`
+(`1,053.46 MB -> 14.94 MB`: `textureSourceSetRetirePrepare` `3.00 MB` live /
+`13.05 GB` alloc + `textureSourceSetRetireLoadEntities` `11.93 MB` live /
+`1.00 GB` alloc, with the live goroutine inside
+`textureSourceSetRetireLoadEntities` at line `799`).
+
+However, `autoputer` RSS was `3.86 GiB` and HWM briefly hit `4.69 GiB`
+(`4,916,180 KiB`; `0` OOM kills, `LIVE PAPER HEALTH: OK`; one transient 12s
+`check idempotency: context deadline exceeded` wedge at `16:54:29Z` cleared at
+`16:54:41Z`), so claim `20261225T1255Z` settled `false` (Brier `0.64`) on its
+conjunctive `RSS < 3.0 GiB` clause. `boot55-heap.pb.gz` exposed the next
+dominant live holder:
+
+- `textureSourceSetRetireLoadRows.func2`: **`2,172.62 MB` (`71.69%` of
+  `3,030.54 MB` total live heap)** and **`12,264,944` heap objects (`75.29%` of
+  all live Go objects)** across `725,851` `source_ref` rows retained
+  simultaneously (`718.70 MB` `rec.Metadata`, `587.55 MB` decoded strings,
+  `487.33 MB` outer `Metadata`, `275.53 MB` slices). All non-retirement live
+  heap in `autoputer` was only `842 MB`.
+
 ## Remaining Error
 
-The entity retention is the fix's next layer: `textureSourceSetRetirePrepare`
-returned `prep.expectedEntities` maps for every pending revision and
-`textureSourceSetRetireLoadEntities` loaded every pending revision's rows in
-one batch. Verifying each revision's entities immediately inside the streaming
-loop and keeping only `{canonicalID, runID, refIDs}` or `{entry, docKey}`
-removes that retention; live Paper proof is tracked by claim
-`20261225T1255Z-texture-retire-streams-entities-under-100mb`.
+Wave P4a (`texture-retire-stream-rows`) replaces `textureRetireRefRow` with a
+zero-pointer summary struct backed by an append-only `idArena []byte`, a
+length-prefixed SHA-256 `fieldsDigest` over the 15 non-timestamp fields, Unix
+seconds/nanoseconds, per-load interned `runID`/`entityID` tables, and an O(1)
+primary-key reload (`textureSourceSetRetireRefByIDSQL`) only on mismatch, and
+streams validated planner targets per connected `(DocID, RevisionID)` component
+after one global NULL-key probe. Local proof (`TestTextureSourceSetRetireLoadRowsBoundedMemory`,
+2,400 `source_ref` rows with `~1 KiB` `runID`) dropped peak live heap from
+`8.96 -> 0.11 MiB` (multi-doc planner), `7.98 -> 0.68 MiB` (single-doc
+planner), and `9.03 -> 0.73 MiB` (single-doc apply). Live proof is tracked in
+`20261225T1715Z-texture-retire-load-rows-under-150mb`.
 
-The remaining error after that is the `source_ref` rows themselves:
-`textureSourceSetRetireLoadRows` still loads every surviving `source_ref` row
-for a batch at once (9,504.41 MB allocated in the window), though each
-target's rows are freed as its revisions finish. If a single revision body
-itself exceeds hundreds of megabytes, streaming still holds that one revision
-during prepare and stamp.
+If a single document itself holds millions of `source_ref` rows, even compact
+summaries (`96 B` + `idArena`) scale linearly with that single document's row
+count; if a single revision body itself exceeds hundreds of megabytes,
+streaming still holds that one revision during prepare and stamp.

@@ -55,6 +55,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1303,6 +1304,15 @@ func TestTextureSourceSetRetirePlanUsesIndexes(t *testing.T) {
 	}
 	if !strings.Contains(entPlan, "PRIMARY KEY") {
 		t.Fatalf("entities plan does not use the og_objects primary key: %s", entPlan)
+	}
+
+	refByIDPlan := dbxplan.BodyByRowid(t, s.db, "b", textureSourceSetRetireRefByIDSQL, "id-1")
+	t.Logf("ref-by-id plan: %s", refByIDPlan)
+	if strings.Contains(strings.ToUpper(refByIDPlan), "SCAN OG_OBJECTS") {
+		t.Fatalf("ref-by-id plan scans og_objects instead of seeking canonical_id: %s", refByIDPlan)
+	}
+	if !strings.Contains(refByIDPlan, "INDEX") || !strings.Contains(refByIDPlan, "canonical_id=?") {
+		t.Fatalf("ref-by-id plan does not seek og_objects by canonical_id: %s", refByIDPlan)
 	}
 
 	legQ, legArgs := textureSourceSetRetireLegacyRefsSQL(map[string]bool{"doc-a": true}, []string{"rev-1"})
@@ -3179,6 +3189,8 @@ func TestTextureSourceSetRetireMalformedMetaAndBadKeyFailClosed(t *testing.T) {
 		{name: "legacy_missing_rev_id", metaPatch: `json_remove(metadata, '$.texture_revision_id')`, useIndex: false},
 		{name: "legacy_non_text_rev_id", metaPatch: `json_set(metadata, '$.texture_revision_id', 123)`, useIndex: false},
 		{name: "legacy_empty_rev_id", metaPatch: `json_set(metadata, '$.texture_revision_id', '   ')`, useIndex: false},
+		{name: "indexed_empty_tab_newline_rev_id", metaPatch: `json_set(metadata, '$.texture_revision_id', char(9, 10, 13))`, useIndex: true},
+		{name: "legacy_empty_tab_newline_rev_id", metaPatch: `json_set(metadata, '$.texture_revision_id', char(9, 10, 13))`, useIndex: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, start, caller := newTextureRetireHarness(t)
@@ -3562,72 +3574,428 @@ func BenchmarkTextureSourceSetRetireMegaDocScale(b *testing.B) {
 		}
 	}
 
-	b.ResetTimer()
-	// (c) Bounded doc_too_large count check (LIMIT 50001).
-	countQ, countArgs := textureSourceSetRetireDocRefCountSQL()
-	countStart := time.Now()
-	var docCount int
-	if err := s.retireReader().QueryRowContext(ctx, countQ, countArgs[0], docID, 50001).Scan(&docCount); err != nil {
-		b.Fatalf("doc ref count: %v", err)
-	}
-	countElapsed := time.Since(countStart)
-	if docCount != 50001 {
-		b.Fatalf("docCount = %d, want 50001 (bounded cap on %d rows)", docCount, totalCount)
-	}
-
-	// (a) textureSourceSetRetireLoadRows (single-doc covering index + rev filter).
-	counts := map[string]int{}
 	oldHook := textureRetireScanHook
-	textureRetireScanHook = func(phase string, rows int) { counts[phase] += rows }
 	defer func() { textureRetireScanHook = oldHook }()
-	runtime.GC()
-	var memBefore, memAfter runtime.MemStats
-	runtime.ReadMemStats(&memBefore)
-	loadStart := time.Now()
-	loaded, err := textureSourceSetRetireLoadRows(ctx, s.retireReader(), targets, true)
-	loadElapsed := time.Since(loadStart)
-	runtime.ReadMemStats(&memAfter)
-	if err != nil {
-		b.Fatalf("textureSourceSetRetireLoadRows: %v", err)
-	}
-	if counts["refs"] != targetCount {
-		b.Fatalf("refs scanned = %d, want %d (must skip %d unrelated 2 KiB bodies)", counts["refs"], targetCount, otherCount)
-	}
-	deleteIDs := make([]string, 0, targetCount)
-	for _, rows := range loaded.refs {
-		for _, r := range rows {
-			deleteIDs = append(deleteIDs, r.ObjectID)
+
+	// b.Loop times only the iterations and builds the fixture once per run.
+	for b.Loop() {
+		// (c) Bounded doc_too_large count check (LIMIT 50001).
+		countQ, countArgs := textureSourceSetRetireDocRefCountSQL()
+		countStart := time.Now()
+		var docCount int
+		if err := s.retireReader().QueryRowContext(ctx, countQ, countArgs[0], docID, 50001).Scan(&docCount); err != nil {
+			b.Fatalf("doc ref count: %v", err)
 		}
+		countElapsed := time.Since(countStart)
+		if docCount != 50001 {
+			b.Fatalf("docCount = %d, want 50001 (bounded cap on %d rows)", docCount, totalCount)
+		}
+
+		// (a) textureSourceSetRetireLoadRows (single-doc covering index + rev filter).
+		counts := map[string]int{}
+		textureRetireScanHook = func(phase string, rows int) { counts[phase] += rows }
+		runtime.GC()
+		var memBefore, memAfter runtime.MemStats
+		runtime.ReadMemStats(&memBefore)
+		loadStart := time.Now()
+		loaded, err := textureSourceSetRetireLoadRows(ctx, s.retireReader(), targets, true, false)
+		loadElapsed := time.Since(loadStart)
+		runtime.ReadMemStats(&memAfter)
+		if err != nil {
+			b.Fatalf("textureSourceSetRetireLoadRows: %v", err)
+		}
+		if counts["refs"] != targetCount {
+			b.Fatalf("refs scanned = %d, want %d (must skip %d unrelated 2 KiB bodies)", counts["refs"], targetCount, otherCount)
+		}
+		deleteIDs := make([]string, 0, targetCount)
+		for _, rows := range loaded.refs {
+			for _, r := range rows {
+				deleteIDs = append(deleteIDs, loaded.objectID(r))
+			}
+		}
+		sort.Strings(deleteIDs)
+		if len(deleteIDs) != targetCount {
+			b.Fatalf("deleteIDs = %d, want %d", len(deleteIDs), targetCount)
+		}
+
+		// (b) DropBatch + 400-row chunked DELETE FROM og_objects.
+		delStart := time.Now()
+		dtx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for start := 0; start < len(deleteIDs); start += textureSourceSetRetireCandidateBatch {
+			chunk := deleteIDs[start:min(start+textureSourceSetRetireCandidateBatch, len(deleteIDs))]
+			s.derivedKeys().DropBatch(ctx, dtx, chunk)
+			marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			if _, err := dtx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id IN (`+marks+`)`, args...); err != nil {
+				_ = dtx.Rollback()
+				b.Fatalf("batch delete: %v", err)
+			}
+		}
+		if err := dtx.Rollback(); err != nil {
+			b.Fatalf("rollback delete: %v", err)
+		}
+		delElapsed := time.Since(delStart)
+		b.Logf("mega-doc (%d target + %d unrelated 2KiB rows): count(50001)=%s load=%s (heapDelta=%.1fMiB, refs=%d) delete=%s",
+			targetCount, otherCount, countElapsed.Round(time.Millisecond), loadElapsed.Round(time.Millisecond),
+			float64(int64(memAfter.HeapAlloc)-int64(memBefore.HeapAlloc))/(1024*1024), counts["refs"], delElapsed.Round(time.Millisecond))
 	}
-	sort.Strings(deleteIDs)
-	if len(deleteIDs) != targetCount {
-		b.Fatalf("deleteIDs = %d, want %d", len(deleteIDs), targetCount)
+}
+
+// Wave P4a: compact zero-pointer source_ref summaries + byte arena +
+// connected-component (DocID, RevisionID) streaming. Failure list, written
+// before the code:
+//
+//  1. a multi-document planner pass retains all documents' source_ref rows in
+//     memory at once (on live Paper 81875c352 boot+57m: LoadRows.func2 held
+//     2,172.62 MB / 12.26M heap objects across 725,851 rows, driving HWM to
+//     4.69 GiB);
+//  2. a single-document multi-revision planner pass or apply op retains full
+//     decoded TextureSourceRefGraphRecord + raw Metadata slices instead of
+//     zero-pointer digests;
+//  3. a mismatch on any ref field loses its exact ref_field_* diagnostic
+//     reason (or misreports outer metadata / unreadable refs) when reloading
+//     the differing row by primary key;
+//  4. a corrupt undecodable source_ref body or bad outer metadata or NULL doc
+//     key fails open instead of sparing;
+//  5. header/body mismatch fallback in attempt 0 disagrees with full-load
+//     reconciliation or splits two targets sharing a RevisionID across
+//     documents;
+//  6. CreatedAt outside UnixNano's 1677-2262 range or zero CreatedAt breaks
+//     parity.
+func TestTextureSourceSetRetireLoadRowsBoundedMemory(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+	bigRunID := "run-" + strings.Repeat("r", 1024)
+	entity := projectedEntity("src-a", "https://example.com/a")
+	const refsPerRev = 200
+	refs := make([]string, refsPerRev)
+	for i := range refs {
+		refs[i] = "src-a"
+	}
+	const maxAllowedDelta = 2 << 20
+
+	measurePlan := func(t *testing.T, s *Store, cands []textureSourceSetRetireCandidate) (peak uint64, samples int, planned []textureSourceSetRetirePlanned, spared []textureRetireSpared) {
+		t.Helper()
+		var base uint64
+		sample := func(string) {
+			runtime.GC()
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			samples++
+			if ms.HeapAlloc > base {
+				if d := ms.HeapAlloc - base; d > peak {
+					peak = d
+				}
+			}
+		}
+		oldAfter, oldVerify := textureRetireAfterPrepareHook, textureRetireAfterVerifyHook
+		textureRetireAfterPrepareHook, textureRetireAfterVerifyHook = sample, sample
+		defer func() {
+			textureRetireAfterPrepareHook, textureRetireAfterVerifyHook = oldAfter, oldVerify
+		}()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		base = ms.HeapAlloc
+		var err error
+		planned, spared, err = s.textureSourceSetRetirePlan(ctx, cands)
+		if err != nil {
+			t.Fatalf("textureSourceSetRetirePlan: %v", err)
+		}
+		return peak, samples, planned, spared
 	}
 
-	// (b) DropBatch + 400-row chunked DELETE FROM og_objects.
-	delStart := time.Now()
-	dtx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		b.Fatal(err)
-	}
-	for start := 0; start < len(deleteIDs); start += textureSourceSetRetireCandidateBatch {
-		chunk := deleteIDs[start:min(start+textureSourceSetRetireCandidateBatch, len(deleteIDs))]
-		s.derivedKeys().DropBatch(ctx, dtx, chunk)
-		marks := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
+	measureApply := func(t *testing.T, s *Store, planned []textureSourceSetRetirePlanned) (peak uint64, samples int) {
+		t.Helper()
+		entries := make([]computerevent.TextureSourceSetRetireEntry, 0, len(planned))
+		for _, p := range planned {
+			entries = append(entries, p.entry)
 		}
-		if _, err := dtx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id IN (`+marks+`)`, args...); err != nil {
-			_ = dtx.Rollback()
-			b.Fatalf("batch delete: %v", err)
+		sort.Slice(entries, func(i, j int) bool { return entries[i].RevisionCanonicalID < entries[j].RevisionCanonicalID })
+		opBody, err := json.Marshal(computerevent.TextureSourceSetRetireProjection{
+			Revisions: entries,
+			Reason:    "load rows bounded memory test",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var base uint64
+		sample := func(string) {
+			runtime.GC()
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			samples++
+			if ms.HeapAlloc > base {
+				if d := ms.HeapAlloc - base; d > peak {
+					peak = d
+				}
+			}
+		}
+		oldAfter, oldVerify := textureRetireAfterPrepareHook, textureRetireAfterVerifyHook
+		textureRetireAfterPrepareHook, textureRetireAfterVerifyHook = sample, sample
+		defer func() {
+			textureRetireAfterPrepareHook, textureRetireAfterVerifyHook = oldAfter, oldVerify
+		}()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		base = ms.HeapAlloc
+		if err := s.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+			Kind: computerevent.ProjectionOpTextureSourceSetRetire, Body: opBody,
+		}}); err != nil {
+			t.Fatalf("apply retire op: %v", err)
+		}
+		return peak, samples
+	}
+
+	t.Run("multi-document planner", func(t *testing.T) {
+		h, start, _ := newTextureRetireHarness(t)
+		s := h.live
+		owner, computer := start.OwnerID, start.ComputerID
+		const docs = 12
+		var cands []textureSourceSetRetireCandidate
+		for i := 0; i < docs; i++ {
+			docID := fmt.Sprintf("doc-p4a-multi-%02d", i)
+			revID := fmt.Sprintf("rev-p4a-multi-%02d", i)
+			textureRetireSeedRevisionScoped(t, s, owner, computer, docID, revID, bigRunID, "Multi.", []texturedoc.SourceEntity{entity}, refs)
+			cid, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, revID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cands = append(cands, textureSourceSetRetireCandidate{target: textureRetireTarget{
+				Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: revID, DocID: docID, CanonicalID: cid,
+			}})
+		}
+		validateTextureRetireDerivedKeys(t, s)
+		peak, samples, planned, spared := measurePlan(t, s, cands)
+		t.Logf("multi-doc planner peak live heap delta = %.2f MiB (samples=%d, planned=%d, spared=%d)",
+			float64(peak)/(1<<20), samples, len(planned), len(spared))
+		if len(planned) != docs || len(spared) != 0 {
+			t.Fatalf("planned=%d spared=%d, want %d/0", len(planned), len(spared), docs)
+		}
+		if samples == 0 || peak > maxAllowedDelta {
+			t.Errorf("multi-doc planner peak = %.2f MiB (samples=%d), want <= %.2f MiB",
+				float64(peak)/(1<<20), samples, float64(maxAllowedDelta)/(1<<20))
+		}
+	})
+
+	t.Run("single-document planner and apply", func(t *testing.T) {
+		h, start, _ := newTextureRetireHarness(t)
+		s := h.live
+		owner, computer := start.OwnerID, start.ComputerID
+		const revs = 12
+		var cands []textureSourceSetRetireCandidate
+		for i := 0; i < revs; i++ {
+			docID := "doc-p4a-single"
+			revID := fmt.Sprintf("rev-p4a-single-%02d", i)
+			textureRetireSeedRevisionScoped(t, s, owner, computer, docID, revID, bigRunID, "Single.", []texturedoc.SourceEntity{entity}, refs)
+			cid, err := lifecycleCanonicalID(ogKindTexRev, owner, computer, revID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cands = append(cands, textureSourceSetRetireCandidate{target: textureRetireTarget{
+				Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: revID, DocID: docID, CanonicalID: cid,
+			}})
+		}
+		validateTextureRetireDerivedKeys(t, s)
+		planPeak, planSamples, planned, spared := measurePlan(t, s, cands)
+		applyPeak, applySamples := measureApply(t, s, planned)
+		t.Logf("single-doc planner peak = %.2f MiB (samples=%d); apply peak = %.2f MiB (samples=%d)",
+			float64(planPeak)/(1<<20), planSamples, float64(applyPeak)/(1<<20), applySamples)
+		if len(planned) != revs || len(spared) != 0 {
+			t.Fatalf("planned=%d spared=%d, want %d/0", len(planned), len(spared), revs)
+		}
+		if planSamples == 0 || planPeak > maxAllowedDelta {
+			t.Errorf("single-doc planner peak = %.2f MiB (samples=%d), want <= %.2f MiB",
+				float64(planPeak)/(1<<20), planSamples, float64(maxAllowedDelta)/(1<<20))
+		}
+		if applySamples == 0 || applyPeak > maxAllowedDelta {
+			t.Errorf("single-doc apply peak = %.2f MiB (samples=%d), want <= %.2f MiB",
+				float64(applyPeak)/(1<<20), applySamples, float64(maxAllowedDelta)/(1<<20))
+		}
+		if remaining, _ := sourceRowCount(t, s, owner, computer); remaining != 0 {
+			t.Fatalf("remaining source_ref rows = %d, want 0", remaining)
+		}
+	})
+}
+
+func TestTextureSourceSetRetireCompactRowParity(t *testing.T) {
+	withRetireKnobs(t)
+	ctx := context.Background()
+
+	// Time round-trip outside UnixNano's 1677-2262 range and zero CreatedAt.
+	for _, ts := range []time.Time{
+		{},
+		time.Date(1600, 3, 14, 15, 9, 26, 535897932, time.UTC),
+		time.Date(2300, 12, 31, 23, 59, 59, 987654321, time.UTC),
+	} {
+		loaded := textureRetireRows{runIDs: []string{""}, entityIDs: []string{""}}
+		var buf []byte
+		row, err := loaded.summarizeRef("ref-ts", json.RawMessage(`{}`), TextureSourceRefGraphRecord{CreatedAt: ts}, nil, sha256.New(), &buf, map[string]uint32{}, map[string]uint32{})
+		if err != nil {
+			t.Fatalf("summarizeRef(%v): %v", ts, err)
+		}
+		got := row.createdAt()
+		if ts.IsZero() && !got.IsZero() {
+			t.Fatalf("zero time round-tripped to %v", got)
+		}
+		if !ts.IsZero() && !got.Equal(ts) {
+			t.Fatalf("time %v round-tripped to %v", ts, got)
 		}
 	}
-	if err := dtx.Commit(); err != nil {
-		b.Fatalf("commit delete: %v", err)
+
+	// Corrupt ref body in doc-bad spares doc-bad while doc-good retires.
+	t.Run("corrupt ref spares only bad doc in plan", func(t *testing.T) {
+		h, start, caller := newTextureRetireHarness(t)
+		s := h.live
+		owner, computer := start.OwnerID, start.ComputerID
+		a := projectedEntity("src-a", "https://example.com/a")
+		textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-compact-good", "rev-compact-good", caller.RunID, "Good.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+		_, badGraph := textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-compact-bad", "rev-compact-bad", caller.RunID, "Bad.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+		badRefCID, err := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, badGraph.SourceRefs[0].OwnerID, badGraph.SourceRefs[0].ComputerID, badGraph.SourceRefs[0].CanonicalID+"\x00"+badGraph.SourceRefs[0].VersionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE og_bodies SET body = CAST('{corrupt' AS BLOB) WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE canonical_id = ?)`, badRefCID); err != nil {
+			t.Fatal(err)
+		}
+		validateTextureRetireDerivedKeys(t, s)
+		goodCID, _ := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-compact-good")
+		badCID, _ := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-compact-bad")
+		cands := []textureSourceSetRetireCandidate{
+			{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-compact-good", DocID: "doc-compact-good", CanonicalID: goodCID}},
+			{target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-compact-bad", DocID: "doc-compact-bad", CanonicalID: badCID}},
+		}
+		planned, spared, err := s.textureSourceSetRetirePlan(ctx, cands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(planned) != 1 || planned[0].entry.RevisionCanonicalID != goodCID {
+			t.Fatalf("planned=%+v, want only %s", planned, goodCID)
+		}
+		if len(spared) != 1 || spared[0].canonicalID != badCID || spared[0].reason != textureRetireSpareRefsUnreadable {
+			t.Fatalf("spared=%+v, want %s/%s", spared, badCID, textureRetireSpareRefsUnreadable)
+		}
+	})
+
+	// In-place mutated source_ref body fields reload via PK and report exact ref_field_* reasons.
+	for _, tc := range []struct {
+		name      string
+		sqlUpdate string
+		want      textureRetireSpareReason
+	}{
+		{"display_mode", `json_set(CAST(body AS TEXT), '$.display_mode', 'expanded_ref')`, "ref_field_display_mode"},
+		{"citation_state", `json_set(CAST(body AS TEXT), '$.citation_state', 'removed')`, "ref_field_citation_state"},
+		{"content_hash", `json_set(CAST(body AS TEXT), '$.content_hash', 'sha256-wrong')`, "ref_field_content_hash"},
+		{"body_node", `json_set(CAST(body AS TEXT), '$.body_node_id', 'node-wrong')`, "ref_field_body_node"},
+		{"revision", `json_set(CAST(body AS TEXT), '$.doc_id', 'doc-wrong')`, "ref_field_revision"},
+		{"version", `json_set(CAST(body AS TEXT), '$.version_id', 'ver-wrong')`, "ref_field_version"},
+	} {
+		t.Run("pk reload "+tc.name, func(t *testing.T) {
+			h, start, caller := newTextureRetireHarness(t)
+			s := h.live
+			owner, computer := start.OwnerID, start.ComputerID
+			a := projectedEntity("src-a", "https://example.com/a")
+			_, g := textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-field-"+tc.name, "rev-field-"+tc.name, caller.RunID, "Field.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+			refCID, err := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, g.SourceRefs[0].OwnerID, g.SourceRefs[0].ComputerID, g.SourceRefs[0].CanonicalID+"\x00"+g.SourceRefs[0].VersionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, `UPDATE og_bodies SET body = CAST(`+tc.sqlUpdate+` AS BLOB) WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE canonical_id = ?)`, refCID); err != nil {
+				t.Fatal(err)
+			}
+			validateTextureRetireDerivedKeys(t, s)
+			revCID, _ := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-field-"+tc.name)
+			planned, spared, err := s.textureSourceSetRetirePlan(ctx, []textureSourceSetRetireCandidate{{
+				target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-field-" + tc.name, DocID: "doc-field-" + tc.name, CanonicalID: revCID},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(planned) != 0 || len(spared) != 1 || spared[0].reason != tc.want {
+				t.Fatalf("planned=%+v spared=%+v, want spared %q", planned, spared, tc.want)
+			}
+		})
 	}
-	delElapsed := time.Since(delStart)
-	b.Logf("mega-doc (%d target + %d unrelated 2KiB rows): count(50001)=%s load=%s (heapDelta=%.1fMiB, refs=%d) delete=%s",
-		targetCount, otherCount, countElapsed.Round(time.Millisecond), loadElapsed.Round(time.Millisecond),
-		float64(int64(memAfter.HeapAlloc)-int64(memBefore.HeapAlloc))/(1024*1024), counts["refs"], delElapsed.Round(time.Millisecond))
+
+	// Bad outer metadata still spares as ref_outer.
+	t.Run("bad outer metadata spares ref_outer", func(t *testing.T) {
+		h, start, caller := newTextureRetireHarness(t)
+		s := h.live
+		owner, computer := start.OwnerID, start.ComputerID
+		a := projectedEntity("src-a", "https://example.com/a")
+		_, g := textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-outer", "rev-outer", caller.RunID, "Outer.", []texturedoc.SourceEntity{a}, []string{"src-a"})
+		refCID, _ := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, g.SourceRefs[0].OwnerID, g.SourceRefs[0].ComputerID, g.SourceRefs[0].CanonicalID+"\x00"+g.SourceRefs[0].VersionID)
+		if _, err := s.db.ExecContext(ctx, `UPDATE og_objects SET metadata = json_set(CAST(metadata AS TEXT), '$.version_id', 'ver-bad-outer') WHERE canonical_id = ?`, refCID); err != nil {
+			t.Fatal(err)
+		}
+		validateTextureRetireDerivedKeys(t, s)
+		revCID, _ := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-outer")
+		planned, spared, err := s.textureSourceSetRetirePlan(ctx, []textureSourceSetRetireCandidate{{
+			target: textureRetireTarget{Scope: textureRetireScope{OwnerID: owner, ComputerID: computer}, RevisionID: "rev-outer", DocID: "doc-outer", CanonicalID: revCID},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(planned) != 0 || len(spared) != 1 || spared[0].reason != textureRetireSpareRefOuter {
+			t.Fatalf("planned=%+v spared=%+v, want %q", planned, spared, textureRetireSpareRefOuter)
+		}
+	})
+}
+
+// The compact summary replaced a field-by-field comparison: a ref field that
+// neither fieldsDigest nor createdAt() sees would retire a row that differs
+// from its projection. The row must also stay pointer-free and 96 bytes.
+func TestTextureRetireRefSummaryCoversEveryField(t *testing.T) {
+	typ := reflect.TypeOf(TextureSourceRefGraphRecord{})
+	if typ.NumField() != 16 {
+		t.Fatalf("TextureSourceRefGraphRecord has %d fields, want 16: add the new field to textureRetireRefFieldsDigest, then update this count", typ.NumField())
+	}
+	summarize := func(rec TextureSourceRefGraphRecord) textureRetireRefRow {
+		var loaded textureRetireRows
+		var scratch []byte
+		row, err := loaded.summarizeRef("id", nil, rec, nil, sha256.New(), &scratch, map[string]uint32{}, map[string]uint32{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	base := TextureSourceRefGraphRecord{CreatedAt: time.Date(2026, 12, 1, 12, 0, 0, 5, time.UTC)}
+	want := summarize(base)
+	for i := range typ.NumField() {
+		changed := base
+		field := reflect.ValueOf(&changed).Elem().Field(i)
+		switch v := field.Addr().Interface().(type) {
+		case *string:
+			*v = "x"
+		case *json.RawMessage:
+			*v = json.RawMessage(`{}`)
+		case *time.Time:
+			*v = v.Add(time.Nanosecond)
+		default:
+			t.Fatalf("field %s has unhandled type %s", typ.Field(i).Name, field.Type())
+		}
+		got := summarize(changed)
+		if got.fieldsDigest == want.fieldsDigest && got.createdAt().Equal(want.createdAt()) {
+			t.Errorf("changing %s leaves fieldsDigest and createdAt() unchanged", typ.Field(i).Name)
+		}
+	}
+
+	row := reflect.TypeOf(textureRetireRefRow{})
+	if row.Size() != 96 {
+		t.Errorf("textureRetireRefRow is %d bytes, want 96", row.Size())
+	}
+	for i := range row.NumField() {
+		switch f := row.Field(i); f.Type.Kind() {
+		case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Int32, reflect.Int64, reflect.Array:
+		default:
+			t.Errorf("textureRetireRefRow.%s has kind %s; the row must stay noscan", f.Name, f.Type.Kind())
+		}
+	}
 }

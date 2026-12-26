@@ -114,14 +114,14 @@ func TestOnlyMaintainedWritersTouchOgObjects(t *testing.T) {
 						hit = true
 					}
 				case *ast.Ident:
-					if v.Name == "Maintain" || v.Name == "Drop" {
+					if v.Name == "Maintain" || v.Name == "Drop" || v.Name == "DropBatch" {
 						maintains = true
 					}
 					if v.Name == "upsertObjectSQL" || v.Name == "ObjectHeaderUpsertSQL" || v.Name == "WriteObjectTx" || v.Name == "WriteObjectStmts" {
 						usesUpsert = true
 					}
 				case *ast.SelectorExpr:
-					if v.Sel.Name == "Maintain" || v.Sel.Name == "Drop" {
+					if v.Sel.Name == "Maintain" || v.Sel.Name == "Drop" || v.Sel.Name == "DropBatch" {
 						maintains = true
 					}
 				}

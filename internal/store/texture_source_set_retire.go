@@ -52,11 +52,15 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -290,11 +294,35 @@ func (t textureRetireTarget) key() string {
 	return t.Scope.OwnerID + "\x00" + t.Scope.ComputerID + "\x00" + t.RevisionID
 }
 
+const (
+	textureRetireRefFlagCreatedAtZero uint8 = 1 << iota
+	textureRetireRefFlagOuterOK
+	textureRetireRefFlagRunIDOK
+	textureRetireRefFlagEntityIDErr
+	textureRetireRefFlagDecodeErr
+)
+
+// textureRetireRefRow is a zero-pointer (GC noscan) summary of one surviving
+// source_ref row. Its ObjectID bytes live in textureRetireRows.idArena and
+// run/entity strings are interned per load so holding hundreds of thousands of
+// rows avoids retaining full JSON metadata slices and decoded struct pointers.
 type textureRetireRefRow struct {
-	ObjectID string
-	Metadata json.RawMessage
-	Record   TextureSourceRefGraphRecord
-	Err      error
+	idOff         uint64
+	createdAtUnix int64
+	runIDIdx      uint32
+	entityIDIdx   uint32
+	createdAtNsec int32
+	idLen         uint16
+	flags         uint8
+	canHash       [32]byte
+	fieldsDigest  [32]byte
+}
+
+func (r textureRetireRefRow) createdAt() time.Time {
+	if r.flags&textureRetireRefFlagCreatedAtZero != 0 {
+		return time.Time{}
+	}
+	return time.Unix(r.createdAtUnix, int64(r.createdAtNsec)).UTC()
 }
 
 type textureRetireEntityRow struct {
@@ -305,8 +333,189 @@ type textureRetireEntityRow struct {
 }
 
 type textureRetireRows struct {
-	refs    map[string][]textureRetireRefRow
-	badDocs map[string]error // scopeKey+"\x00"+docID
+	refs      map[string][]textureRetireRefRow
+	badDocs   map[string]error // scopeKey+"\x00"+docID
+	idArena   []byte
+	runIDs    []string
+	entityIDs []string
+}
+
+func (r *textureRetireRows) objectID(row textureRetireRefRow) string {
+	return string(r.idArena[row.idOff : row.idOff+uint64(row.idLen)])
+}
+
+func (r *textureRetireRows) runID(row textureRetireRefRow) string {
+	if int(row.runIDIdx) >= len(r.runIDs) {
+		return ""
+	}
+	return r.runIDs[row.runIDIdx]
+}
+
+func (r *textureRetireRows) entityID(row textureRetireRefRow) string {
+	if int(row.entityIDIdx) >= len(r.entityIDs) {
+		return ""
+	}
+	return r.entityIDs[row.entityIDIdx]
+}
+
+func (r *textureRetireRows) appendID(id string) (uint64, uint16, error) {
+	if len(id) > math.MaxUint16 {
+		return 0, 0, fmt.Errorf("texture source set retire: source_ref id exceeds uint16 length (%d)", len(id))
+	}
+	off := uint64(len(r.idArena))
+	r.idArena = append(r.idArena, id...)
+	return off, uint16(len(id)), nil
+}
+
+func textureRetireWriteDigestBytes(h hash.Hash, b []byte) {
+	var lenBuf [8]byte
+	binary.BigEndian.PutUint64(lenBuf[:], uint64(len(b)))
+	_, _ = h.Write(lenBuf[:])
+	_, _ = h.Write(b)
+}
+
+func textureRetireWriteDigestString(h hash.Hash, s string, buf *[]byte) {
+	*buf = append((*buf)[:0], s...)
+	textureRetireWriteDigestBytes(h, *buf)
+}
+
+// textureRetireRefFieldsDigest hashes every TextureSourceRefGraphRecord field
+// except CreatedAt (stored directly as Unix seconds + nanoseconds so
+// earlier-row-time and year-range checks stay exact). Parity rests on this
+// covering every field; TestTextureRetireRefSummaryCoversEveryField guards it.
+func textureRetireRefFieldsDigest(h hash.Hash, buf *[]byte, rec TextureSourceRefGraphRecord) [32]byte {
+	h.Reset()
+	textureRetireWriteDigestString(h, rec.CanonicalID, buf)
+	textureRetireWriteDigestString(h, rec.OwnerID, buf)
+	textureRetireWriteDigestString(h, rec.ComputerID, buf)
+	textureRetireWriteDigestString(h, rec.VersionID, buf)
+	textureRetireWriteDigestString(h, rec.ContentHash, buf)
+	textureRetireWriteDigestString(h, rec.DocID, buf)
+	textureRetireWriteDigestString(h, rec.TextureRevisionID, buf)
+	textureRetireWriteDigestString(h, rec.BodyNodeID, buf)
+	textureRetireWriteDigestString(h, rec.BodyNodePathHash, buf)
+	textureRetireWriteDigestString(h, rec.LegacySourceEntityID, buf)
+	textureRetireWriteDigestString(h, rec.SourceEntityCanonicalID, buf)
+	textureRetireWriteDigestString(h, rec.SourceEntityVersionID, buf)
+	textureRetireWriteDigestString(h, rec.DisplayMode, buf)
+	textureRetireWriteDigestString(h, rec.CitationState, buf)
+	textureRetireWriteDigestBytes(h, rec.Metadata)
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
+
+func textureRetireCanonicalHash(canonicalID string, buf *[]byte) [32]byte {
+	*buf = append((*buf)[:0], canonicalID...)
+	return sha256.Sum256(*buf)
+}
+
+func (r *textureRetireRows) internString(table *[]string, idxMap map[string]uint32, s string) (uint32, error) {
+	if s == "" {
+		return 0, nil
+	}
+	if idx, ok := idxMap[s]; ok {
+		return idx, nil
+	}
+	if len(*table) == 0 {
+		*table = append(*table, "") // index 0 is reserved for ""
+	}
+	if len(*table) >= math.MaxUint32 {
+		return 0, fmt.Errorf("texture source set retire: intern table exceeded uint32 capacity")
+	}
+	idx := uint32(len(*table))
+	*table = append(*table, s)
+	idxMap[s] = idx
+	return idx, nil
+}
+
+func (r *textureRetireRows) summarizeRef(
+	id string,
+	metadata json.RawMessage,
+	rec TextureSourceRefGraphRecord,
+	decodeErr error,
+	h hash.Hash,
+	buf *[]byte,
+	runIdx map[string]uint32,
+	entIdx map[string]uint32,
+) (textureRetireRefRow, error) {
+	idOff, idLen, err := r.appendID(id)
+	if err != nil {
+		return textureRetireRefRow{}, err
+	}
+	if decodeErr != nil {
+		return textureRetireRefRow{
+			idOff: idOff,
+			idLen: idLen,
+			flags: textureRetireRefFlagDecodeErr,
+		}, nil
+	}
+	var flags uint8
+	var sec int64
+	var nsec int32
+	if rec.CreatedAt.IsZero() {
+		flags |= textureRetireRefFlagCreatedAtZero
+	} else {
+		sec = rec.CreatedAt.Unix()
+		nsec = int32(rec.CreatedAt.Nanosecond())
+	}
+	if textureSourceSetRetireRefOuterOK(metadata, rec) {
+		flags |= textureRetireRefFlagOuterOK
+	}
+	runID, runOK := textureSourceSetRetireRowRunID(rec.Metadata)
+	var ri uint32
+	if runOK {
+		flags |= textureRetireRefFlagRunIDOK
+		ri, err = r.internString(&r.runIDs, runIdx, runID)
+		if err != nil {
+			return textureRetireRefRow{}, err
+		}
+	}
+	entID, entErr := lifecycleSourceGraphCanonicalID(TextureSourceEntityObjectKind, rec.OwnerID, rec.ComputerID, rec.SourceEntityCanonicalID+"\x00"+rec.SourceEntityVersionID)
+	var ei uint32
+	if entErr != nil {
+		flags |= textureRetireRefFlagEntityIDErr
+	} else {
+		ei, err = r.internString(&r.entityIDs, entIdx, entID)
+		if err != nil {
+			return textureRetireRefRow{}, err
+		}
+	}
+	return textureRetireRefRow{
+		idOff:         idOff,
+		idLen:         idLen,
+		runIDIdx:      ri,
+		entityIDIdx:   ei,
+		createdAtUnix: sec,
+		createdAtNsec: nsec,
+		flags:         flags,
+		canHash:       textureRetireCanonicalHash(rec.CanonicalID, buf),
+		fieldsDigest:  textureRetireRefFieldsDigest(h, buf, rec),
+	}, nil
+}
+
+const textureSourceSetRetireRefByIDSQL = `SELECT b.body
+	FROM og_objects h
+	JOIN og_bodies b ON b.obj_id = h.obj_id
+	WHERE h.canonical_id = ? AND h.object_kind = 'choir.source_ref'`
+
+// loadTextureSourceSetRetireRefByID reloads one source_ref body by primary key
+// only when a compact summary reports a field mismatch, preserving exact
+// ref_field_* spare diagnostics without retaining full records during scans.
+func loadTextureSourceSetRetireRefByID(ctx context.Context, q textureRetireQuerier, canonicalID string) (TextureSourceRefGraphRecord, bool, error) {
+	var body []byte
+	err := q.QueryRowContext(ctx, textureSourceSetRetireRefByIDSQL, canonicalID).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TextureSourceRefGraphRecord{}, false, nil
+	}
+	if err != nil {
+		return TextureSourceRefGraphRecord{}, false, fmt.Errorf("texture source set retire: reload ref %s: %w", canonicalID, err)
+	}
+	var rec TextureSourceRefGraphRecord
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return TextureSourceRefGraphRecord{}, false, fmt.Errorf("texture source set retire: decode ref %s: %w", canonicalID, err)
+	}
+	return rec, true, nil
 }
 
 // textureRetireEntityRequest asks for the exact source_entity rows one target
@@ -488,6 +697,11 @@ func textureSourceSetRetireDocIndexable(docID string) bool {
 // reads use it so live apply and replay select the same rows.
 const textureSourceSetRetireMetadataDocExpr = `CASE WHEN json_valid(h.metadata) THEN CASE json_type(h.metadata, '$.doc_id') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(json_extract(h.metadata, '$.doc_id') AS TEXT) END END`
 
+// textureSourceSetRetireTrimmedRevExpr is $.texture_revision_id with ASCII
+// whitespace (tab, LF, VT, FF, CR, space) stripped; bare trim() strips only
+// spaces.
+const textureSourceSetRetireTrimmedRevExpr = `trim(CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT), char(9, 10, 11, 12, 13, 32))`
+
 // textureSourceSetRetireRevFilterSQL restricts source_ref reads to the target
 // revisions before joining og_bodies. Rows with invalid JSON metadata or a
 // missing/non-text texture_revision_id always pass so malformed rows still join
@@ -506,9 +720,9 @@ func textureSourceSetRetireRevFilterSQL(revIDs []string) (string, []any) {
 			marks[i] = "?"
 			args = append(args, r)
 		}
-		conds = append(conds, `trim(CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT)) IN (`+strings.Join(marks, ",")+`)`)
+		conds = append(conds, textureSourceSetRetireTrimmedRevExpr+` IN (`+strings.Join(marks, ",")+`)`)
 	}
-	return ` AND (COALESCE(json_valid(h.metadata), 0) = 0 OR COALESCE(json_type(h.metadata, '$.texture_revision_id'), '') <> 'text' OR trim(CAST(json_extract(h.metadata, '$.texture_revision_id') AS TEXT)) = '' OR ` + strings.Join(conds, " OR ") + `)`, args
+	return ` AND (COALESCE(json_valid(h.metadata), 0) = 0 OR COALESCE(json_type(h.metadata, '$.texture_revision_id'), '') <> 'text' OR ` + textureSourceSetRetireTrimmedRevExpr + ` = '' OR ` + strings.Join(conds, " OR ") + `)`, args
 }
 
 // textureSourceSetRetireDocRefCountSQL counts surviving source_ref key-index
@@ -649,13 +863,14 @@ func textureSourceSetRetireEntitiesByIDSQL(idCount int) string {
 		ORDER BY h.canonical_id`
 }
 
-// textureSourceSetRetireLoadRows loads every surviving source_ref row readable
-// for the target revisions' documents. With the source_ref.doc_id derived-key
-// family validated it first runs the O(1) indexed NULL-key and derive_ok=0
-// probes; either match anywhere in the store fails closed and spares every
-// target with zero ref body reads. Otherwise it reads one document at a time
-// through the covering idx_og_key_index_lookup index in k.canonical_id order.
-// Rows whose h.metadata is valid JSON with a non-empty text
+// textureSourceSetRetireLoadRows loads compact zero-pointer summaries for
+// every surviving source_ref row readable for the target revisions' documents.
+// With the source_ref.doc_id derived-key family validated it runs the O(1)
+// indexed NULL-key and derive_ok=0 probes (skipped when skipKeyProbes is true:
+// the planner already ran them once before streaming connected components);
+// either match anywhere in the store fails closed and spares every target with
+// zero ref body reads. Otherwise it reads one document at a time through the
+// covering idx_og_key_index_lookup index in k.canonical_id order. Rows whose h.metadata is valid JSON with a non-empty text
 // $.texture_revision_id outside the batch's target revisions skip joining
 // og_bodies on both indexed and legacy paths (live and replay agree
 // identically). Trust boundary: og_objects.metadata $.texture_revision_id is
@@ -665,14 +880,21 @@ func textureSourceSetRetireEntitiesByIDSQL(idCount int) string {
 // fail closed. Only on an unvalidated store does it fall back to the kind
 // scan, under the same fail-closed NULL-key rule. It never reads
 // source_entity rows here.
-func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier, targets []textureRetireTarget, useDerived bool) (textureRetireRows, error) {
+func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier, targets []textureRetireTarget, useDerived, skipKeyProbes bool) (textureRetireRows, error) {
 	out := textureRetireRows{
-		refs:    map[string][]textureRetireRefRow{},
-		badDocs: map[string]error{},
+		refs:      map[string][]textureRetireRefRow{},
+		badDocs:   map[string]error{},
+		runIDs:    []string{""},
+		entityIDs: []string{""},
 	}
 	if len(targets) == 0 {
 		return out, nil
 	}
+	runIdx := map[string]uint32{}
+	entIdx := map[string]uint32{}
+	digestHash := sha256.New()
+	var scratch []byte
+
 	byKey := make(map[string]textureRetireTarget, len(targets))
 	byRev := map[string][]string{}
 	revKeys := map[string]bool{}
@@ -728,32 +950,41 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 					}
 				}
 				if metaRev.Valid && revKeys[metaRev.String] {
+					summary, err := out.summarizeRef(id, nil, TextureSourceRefGraphRecord{}, decodeErr, digestHash, &scratch, runIdx, entIdx)
+					if err != nil {
+						return count, err
+					}
 					for _, key := range byRev[metaRev.String] {
-						out.refs[key] = append(out.refs[key], textureRetireRefRow{ObjectID: id, Metadata: json.RawMessage(metadata), Err: decodeErr})
+						out.refs[key] = append(out.refs[key], summary)
 					}
 				}
 				continue
 			}
-			matched := false
+			matchedKey := ""
 			revID := strings.TrimSpace(rec.TextureRevisionID)
 			if t, ok := byKey[recOwnerComputerKey(rec.OwnerID, rec.ComputerID)+"\x00"+revID]; ok {
 				if rec.OwnerID == t.Scope.OwnerID && rec.ComputerID == t.Scope.ComputerID && revKeys[revID] && scopeRevs[t.Scope.key()][revID] {
-					out.refs[t.key()] = append(out.refs[t.key()], textureRetireRefRow{
-						ObjectID: id, Metadata: json.RawMessage(metadata), Record: rec,
-					})
-					matched = true
+					matchedKey = t.key()
 				}
 			}
-			if !matched && metaRev.Valid && revKeys[metaRev.String] {
-				// An unmatched row whose outer revision id names several targets
-				// (the same revision id across computers/owners) is attached to
-				// EVERY matching target, so all ambiguous targets are spared
-				// deterministically instead of a random map entry winning.
-				for _, key := range byRev[metaRev.String] {
-					out.refs[key] = append(out.refs[key], textureRetireRefRow{
-						ObjectID: id, Metadata: json.RawMessage(metadata), Record: rec,
-					})
-				}
+			ambiguous := matchedKey == "" && metaRev.Valid && revKeys[metaRev.String]
+			if matchedKey == "" && !ambiguous {
+				continue
+			}
+			summary, err := out.summarizeRef(id, json.RawMessage(metadata), rec, nil, digestHash, &scratch, runIdx, entIdx)
+			if err != nil {
+				return count, err
+			}
+			if matchedKey != "" {
+				out.refs[matchedKey] = append(out.refs[matchedKey], summary)
+				continue
+			}
+			// An unmatched row whose outer revision id names several targets
+			// (the same revision id across computers/owners) is attached to
+			// EVERY matching target, so all ambiguous targets are spared
+			// deterministically instead of a random map entry winning.
+			for _, key := range byRev[metaRev.String] {
+				out.refs[key] = append(out.refs[key], summary)
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -780,43 +1011,20 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		return nil
 	}
 
-	probe := func(query string, args []any, phase string) (bool, error) {
-		var one int
-		err := q.QueryRowContext(ctx, query, args...).Scan(&one)
-		found := err == nil
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return false, fmt.Errorf("texture source set retire: %s: %w", phase, err)
-		}
-		if textureRetireScanHook != nil {
-			if found {
-				textureRetireScanHook(phase, 1)
-			} else {
-				textureRetireScanHook(phase, 0)
-			}
-		}
-		return found, nil
-	}
 	targetRevs := make([]string, 0, len(revKeys))
 	for rev := range revKeys {
 		targetRevs = append(targetRevs, rev)
 	}
 	sort.Strings(targetRevs)
 	if useDerived {
-		query, args := textureSourceSetRetireRefsUnindexedProbeSQL()
-		found, err := probe(query, args, "refs_unindexed")
-		if err != nil {
-			return out, err
-		}
-		if found {
-			return spareAll(errTextureRetireNullDocKey), nil
-		}
-		badQuery, badArgs := textureSourceSetRetireBadKeyProbeSQL()
-		badFound, err := probe(badQuery, badArgs, "refs_bad_key")
-		if err != nil {
-			return out, err
-		}
-		if badFound {
-			return spareAll(errTextureRetireNullDocKey), nil
+		if !skipKeyProbes {
+			found, err := textureSourceSetRetireProbeUnsafeDocKeys(ctx, q)
+			if err != nil {
+				return out, err
+			}
+			if found {
+				return spareAll(errTextureRetireNullDocKey), nil
+			}
 		}
 		docs := make([]string, 0, len(docKeys))
 		for d := range docKeys {
@@ -834,7 +1042,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 	// Unvalidated store only: same fail-closed NULL doc_id probe, then the
 	// exact doc_id selection and revision filter through the kind scan.
 	probeQuery, probeArgs := textureSourceSetRetireLegacyNullDocProbeSQL()
-	found, err := probe(probeQuery, probeArgs, "refs_legacy_unindexed")
+	found, err := textureSourceSetRetireProbe(ctx, q, probeQuery, probeArgs, "refs_legacy_unindexed")
 	if err != nil {
 		return out, err
 	}
@@ -848,6 +1056,36 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 		}
 	}
 	return out, nil
+}
+
+func textureSourceSetRetireProbe(ctx context.Context, q textureRetireQuerier, query string, args []any, phase string) (bool, error) {
+	var one int
+	err := q.QueryRowContext(ctx, query, args...).Scan(&one)
+	found := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("texture source set retire: %s: %w", phase, err)
+	}
+	if textureRetireScanHook != nil {
+		if found {
+			textureRetireScanHook(phase, 1)
+		} else {
+			textureRetireScanHook(phase, 0)
+		}
+	}
+	return found, nil
+}
+
+// textureSourceSetRetireProbeUnsafeDocKeys runs the two O(1) global
+// fail-closed probes of a validated source_ref.doc_id family: NULL key, then
+// derive_ok=0. Either one means no target may be retired.
+func textureSourceSetRetireProbeUnsafeDocKeys(ctx context.Context, q textureRetireQuerier) (bool, error) {
+	query, args := textureSourceSetRetireRefsUnindexedProbeSQL()
+	found, err := textureSourceSetRetireProbe(ctx, q, query, args, "refs_unindexed")
+	if err != nil || found {
+		return found, err
+	}
+	query, args = textureSourceSetRetireBadKeyProbeSQL()
+	return textureSourceSetRetireProbe(ctx, q, query, args, "refs_bad_key")
 }
 
 // textureSourceSetRetireLoadEntities reads only the exact source_entity rows
@@ -957,19 +1195,19 @@ func textureSourceSetRetireRowRunID(metadata json.RawMessage) (string, bool) {
 	return runID, true
 }
 
-func textureSourceSetRetireDeriveRunID(refs []textureRetireRefRow) (string, bool) {
+func textureSourceSetRetireDeriveRunID(loaded *textureRetireRows, refs []textureRetireRefRow) (string, bool) {
 	if len(refs) == 0 {
 		return "", false
 	}
 	runID := ""
 	for i, row := range refs {
-		if row.Err != nil {
+		if row.flags&textureRetireRefFlagDecodeErr != 0 {
 			return "", false
 		}
-		got, ok := textureSourceSetRetireRowRunID(row.Record.Metadata)
-		if !ok {
+		if row.flags&textureRetireRefFlagRunIDOK == 0 {
 			return "", false
 		}
+		got := loaded.runID(row)
 		if i == 0 {
 			runID = got
 		} else if got != runID {
@@ -980,16 +1218,6 @@ func textureSourceSetRetireDeriveRunID(refs []textureRetireRefRow) (string, bool
 		return "", false
 	}
 	return runID, true
-}
-
-func textureSourceSetRetireRefRecordEqual(a, b TextureSourceRefGraphRecord) bool {
-	return a.CanonicalID == b.CanonicalID && a.OwnerID == b.OwnerID && a.ComputerID == b.ComputerID &&
-		a.VersionID == b.VersionID && a.ContentHash == b.ContentHash && a.DocID == b.DocID &&
-		a.TextureRevisionID == b.TextureRevisionID && a.BodyNodeID == b.BodyNodeID &&
-		a.BodyNodePathHash == b.BodyNodePathHash && a.LegacySourceEntityID == b.LegacySourceEntityID &&
-		a.SourceEntityCanonicalID == b.SourceEntityCanonicalID && a.SourceEntityVersionID == b.SourceEntityVersionID &&
-		a.DisplayMode == b.DisplayMode && a.CitationState == b.CitationState &&
-		bytes.Equal(a.Metadata, b.Metadata) && a.CreatedAt.Equal(b.CreatedAt)
 }
 
 func textureSourceSetRetireEntityRecordEqual(a, b TextureSourceEntityGraphRecord) bool {
@@ -1083,15 +1311,18 @@ func textureRetireWantTime(projected, row time.Time, earlier bool) time.Time {
 	return projected
 }
 
-// textureSourceSetRetirePrepare checks one revision against its surviving ref
-// rows and returns the run id to record plus the exact entity object ids to
-// verify by primary key. entryRunID nil means the caller (planner) derives it
-// from rows/marker; non-nil (apply) requires the op's value to agree with what
-// the state itself requires.
+// textureSourceSetRetirePrepare checks one revision against its compact
+// surviving ref summaries and returns the run id to record plus the exact
+// entity object ids to verify by primary key. entryRunID nil means the caller
+// (planner) derives it from rows/marker; non-nil (apply) requires the op's
+// value to agree with what the state itself requires. loadRef reloads a single
+// source_ref body by primary key only on field mismatch so ref_field_* spare
+// reasons match the pre-compaction behavior exactly.
 // earlierRowTimes is the op's AcceptEarlierRowTimes.
 // An empty reason means the revision may be retired.
-func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, refs []textureRetireRefRow,
+func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, loaded *textureRetireRows, refs []textureRetireRefRow,
 	badDoc error, entryRunID *string, earlierRowTimes bool,
+	loadRef func(id string) (TextureSourceRefGraphRecord, bool, error),
 ) (textureRetirePrepared, textureRetireSpareReason) {
 	if errors.Is(badDoc, errTextureRetireNullDocKey) {
 		return textureRetirePrepared{}, textureRetireSpareNullDocKey
@@ -1123,7 +1354,7 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 		}
 		runID = marker.RunID
 	} else {
-		derived, ok := textureSourceSetRetireDeriveRunID(refs)
+		derived, ok := textureSourceSetRetireDeriveRunID(loaded, refs)
 		if !ok {
 			return textureRetirePrepared{}, textureRetireSpareRunIDs
 		}
@@ -1139,8 +1370,14 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 	if err != nil {
 		return textureRetirePrepared{}, textureRetireSpareProjection
 	}
-	expectedRefs := make(map[string]TextureSourceRefGraphRecord, len(set.SourceRefs))
-	expectedByCanonical := make(map[string]TextureSourceRefGraphRecord, len(set.SourceRefs))
+	type expectedRefEntry struct {
+		rec    TextureSourceRefGraphRecord
+		digest [32]byte
+	}
+	digestHash := sha256.New()
+	var scratch []byte
+	expectedRefs := make(map[string]expectedRefEntry, len(set.SourceRefs))
+	expectedByCanonical := make(map[[32]byte]expectedRefEntry, len(set.SourceRefs))
 	for _, rec := range set.SourceRefs {
 		id, err := lifecycleSourceGraphCanonicalID(TextureSourceRefObjectKind, rec.OwnerID, rec.ComputerID, rec.CanonicalID+"\x00"+rec.VersionID)
 		if err != nil {
@@ -1149,36 +1386,52 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 		if _, dup := expectedRefs[id]; dup {
 			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
-		expectedRefs[id] = rec
-		expectedByCanonical[rec.CanonicalID] = rec
+		entry := expectedRefEntry{
+			rec:    rec,
+			digest: textureRetireRefFieldsDigest(digestHash, &scratch, rec),
+		}
+		expectedRefs[id] = entry
+		expectedByCanonical[textureRetireCanonicalHash(rec.CanonicalID, &scratch)] = entry
 	}
 	if len(refs) != len(expectedRefs) {
 		return textureRetirePrepared{}, textureRetireSpareRefCount
 	}
+	reloadMismatchReason := func(id string, want TextureSourceRefGraphRecord) textureRetireSpareReason {
+		if loadRef == nil {
+			return textureRetireSpareRefsUnreadable
+		}
+		stored, found, err := loadRef(id)
+		if err != nil || !found {
+			return textureRetireSpareRefsUnreadable
+		}
+		want.CreatedAt = textureRetireWantTime(want.CreatedAt, stored.CreatedAt, earlierRowTimes)
+		return textureRetireRefFieldReason(stored, want)
+	}
 	prep := textureRetirePrepared{runID: runID, earlierRowTimes: earlierRowTimes}
 	for _, row := range refs {
-		if row.Err != nil {
+		if row.flags&textureRetireRefFlagDecodeErr != 0 {
 			return textureRetirePrepared{}, textureRetireSpareRefsUnreadable
 		}
-		rec, ok := expectedRefs[row.ObjectID]
+		rowID := loaded.objectID(row)
+		exp, ok := expectedRefs[rowID]
 		if !ok {
 			// The object id hashes the ref's metadata, so a row that differs
 			// there misses the lookup. The ref of the same occurrence says how.
-			if same, ok := expectedByCanonical[row.Record.CanonicalID]; ok {
-				same.CreatedAt = textureRetireWantTime(same.CreatedAt, row.Record.CreatedAt, earlierRowTimes)
-				return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, same)
+			if same, ok := expectedByCanonical[row.canHash]; ok {
+				return textureRetirePrepared{}, reloadMismatchReason(rowID, same.rec)
 			}
 			return textureRetirePrepared{}, textureRetireSpareRefIdentity
 		}
-		rec.CreatedAt = textureRetireWantTime(rec.CreatedAt, row.Record.CreatedAt, earlierRowTimes)
-		if !textureSourceSetRetireRefRecordEqual(row.Record, rec) {
-			return textureRetirePrepared{}, textureRetireRefFieldReason(row.Record, rec)
+		rowTime := row.createdAt()
+		wantTime := textureRetireWantTime(exp.rec.CreatedAt, rowTime, earlierRowTimes)
+		if row.fieldsDigest != exp.digest || !rowTime.Equal(wantTime) {
+			return textureRetirePrepared{}, reloadMismatchReason(rowID, exp.rec)
 		}
-		if !textureSourceSetRetireRefOuterOK(row.Metadata, rec) {
+		if row.flags&textureRetireRefFlagOuterOK == 0 {
 			return textureRetirePrepared{}, textureRetireSpareRefOuter
 		}
-		delete(expectedRefs, row.ObjectID)
-		prep.refIDs = append(prep.refIDs, row.ObjectID)
+		delete(expectedRefs, rowID)
+		prep.refIDs = append(prep.refIDs, rowID)
 	}
 	if len(expectedRefs) != 0 {
 		return textureRetirePrepared{}, textureRetireSpareRefCount
@@ -1202,11 +1455,10 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 	// Also read any entity version the verified refs pin, even if it were not
 	// in the projected entity map; the parity check still requires equality.
 	for _, row := range refs {
-		rec := row.Record
-		id, err := lifecycleSourceGraphCanonicalID(TextureSourceEntityObjectKind, rec.OwnerID, rec.ComputerID, rec.SourceEntityCanonicalID+"\x00"+rec.SourceEntityVersionID)
-		if err != nil {
+		if row.flags&textureRetireRefFlagEntityIDErr != 0 {
 			return textureRetirePrepared{}, textureRetireSpareProjection
 		}
+		id := loaded.entityID(row)
 		if !seenIDs[id] {
 			seenIDs[id] = true
 			prep.entityIDs = append(prep.entityIDs, id)
@@ -1215,6 +1467,47 @@ func textureSourceSetRetirePrepare(obj objectgraph.Object, rev types.Revision, r
 	sort.Strings(prep.refIDs)
 	sort.Strings(prep.entityIDs)
 	return prep, ""
+}
+
+// textureSourceSetRetirePrepareRecords summarizes full in-memory ref records
+// through the same compact path used by LoadRows and runs prepare (for direct
+// unit tests).
+func textureSourceSetRetirePrepareRecords(obj objectgraph.Object, rev types.Revision,
+	refs []struct {
+		ObjectID string
+		Metadata json.RawMessage
+		Record   TextureSourceRefGraphRecord
+		Err      error
+	},
+	badDoc error, entryRunID *string, earlierRowTimes bool,
+) (textureRetirePrepared, textureRetireSpareReason) {
+	loaded := textureRetireRows{
+		refs:      map[string][]textureRetireRefRow{},
+		badDocs:   map[string]error{},
+		runIDs:    []string{""},
+		entityIDs: []string{""},
+	}
+	runIdx := map[string]uint32{}
+	entIdx := map[string]uint32{}
+	h := sha256.New()
+	var scratch []byte
+	byID := make(map[string]TextureSourceRefGraphRecord, len(refs))
+	summaries := make([]textureRetireRefRow, 0, len(refs))
+	for _, r := range refs {
+		summary, err := loaded.summarizeRef(r.ObjectID, r.Metadata, r.Record, r.Err, h, &scratch, runIdx, entIdx)
+		if err != nil {
+			return textureRetirePrepared{}, textureRetireSpareRefsUnreadable
+		}
+		summaries = append(summaries, summary)
+		if r.Err == nil {
+			byID[r.ObjectID] = r.Record
+		}
+	}
+	loadRef := func(id string) (TextureSourceRefGraphRecord, bool, error) {
+		rec, ok := byID[id]
+		return rec, ok, nil
+	}
+	return textureSourceSetRetirePrepare(obj, rev, &loaded, summaries, badDoc, entryRunID, earlierRowTimes, loadRef)
 }
 
 // verifyEntities compares the primary-key-read entity rows with the
@@ -1292,9 +1585,12 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 		return 0, err
 	}
 	useDerived := derived != nil && derived.Validated(objectgraph.KeySourceRefDocID)
-	loaded, err := textureSourceSetRetireLoadRows(ctx, tx, targets, useDerived)
+	loaded, err := textureSourceSetRetireLoadRows(ctx, tx, targets, useDerived, false)
 	if err != nil {
 		return 0, err
+	}
+	loadRef := func(id string) (TextureSourceRefGraphRecord, bool, error) {
+		return loadTextureSourceSetRetireRefByID(ctx, tx, id)
 	}
 
 	type verifiedEntry struct {
@@ -1336,7 +1632,7 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 			key := target.key()
 			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
 			runID := entry.RunID
-			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, &runID, p.AcceptEarlierRowTimes)
+			prep, reason := textureSourceSetRetirePrepare(obj, rev, &loaded, loaded.refs[key], badDoc, &runID, p.AcceptEarlierRowTimes, loadRef)
 			obj, rev = objectgraph.Object{}, types.Revision{}
 			if textureRetireAfterPrepareHook != nil {
 				textureRetireAfterPrepareHook("apply")
@@ -1363,6 +1659,11 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 				if n <= 0 {
 					delete(keyUses, key)
 					delete(loaded.refs, key)
+					if len(loaded.refs) == 0 {
+						loaded.idArena = nil
+						loaded.runIDs = nil
+						loaded.entityIDs = nil
+					}
 				} else {
 					keyUses[key] = n
 				}
@@ -1378,7 +1679,7 @@ func projectTextureSourceSetRetire(ctx context.Context, tx *sql.Tx, body []byte,
 			// body-validated target set so cross-target matching and NULL-key
 			// probing match the pre-streaming behavior identically.
 			loadedTargets = actualTargets
-			loaded, err = textureSourceSetRetireLoadRows(ctx, tx, actualTargets, useDerived)
+			loaded, err = textureSourceSetRetireLoadRows(ctx, tx, actualTargets, useDerived, false)
 			if err != nil {
 				return 0, err
 			}
@@ -1684,6 +1985,104 @@ type textureSourceSetRetirePlanned struct {
 	refCount int
 }
 
+type textureRetireComponent struct {
+	targets []textureRetireTarget
+	cands   []textureSourceSetRetireCandidate
+}
+
+// partitionTextureRetireTargets partitions targets into connected components
+// across shared DocID or RevisionID values. Disjoint documents stream one at a
+// time and drop their ref arenas between components, while targets in
+// different documents that share a RevisionID stay together so cross-target
+// byRev ambiguity spares all of them deterministically.
+func partitionTextureRetireTargets(targets []textureRetireTarget, candidates []textureSourceSetRetireCandidate) ([]textureRetireComponent, []textureSourceSetRetireCandidate) {
+	n := len(targets)
+	if n == 0 {
+		return nil, append([]textureSourceSetRetireCandidate(nil), candidates...)
+	}
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			if ra < rb {
+				parent[rb] = ra
+			} else {
+				parent[ra] = rb
+			}
+		}
+	}
+	firstByDoc := make(map[string]int, n)
+	firstByRev := make(map[string]int, n)
+	cidToIdx := make(map[string]int, n)
+	for i, t := range targets {
+		if t.DocID != "" {
+			if j, ok := firstByDoc[t.DocID]; ok {
+				union(i, j)
+			} else {
+				firstByDoc[t.DocID] = i
+			}
+		}
+		if t.RevisionID != "" {
+			if j, ok := firstByRev[t.RevisionID]; ok {
+				union(i, j)
+			} else {
+				firstByRev[t.RevisionID] = i
+			}
+		}
+		if _, exists := cidToIdx[t.CanonicalID]; !exists {
+			cidToIdx[t.CanonicalID] = i
+		}
+	}
+	rootToComp := map[int]int{}
+	var comps []textureRetireComponent
+	for i, t := range targets {
+		root := find(i)
+		ci, ok := rootToComp[root]
+		if !ok {
+			ci = len(comps)
+			rootToComp[root] = ci
+			comps = append(comps, textureRetireComponent{})
+		}
+		comps[ci].targets = append(comps[ci].targets, t)
+	}
+	var untargeted []textureSourceSetRetireCandidate
+	for _, c := range candidates {
+		if ti, ok := cidToIdx[c.target.CanonicalID]; ok {
+			ci := rootToComp[find(ti)]
+			comps[ci].cands = append(comps[ci].cands, c)
+		} else {
+			untargeted = append(untargeted, c)
+		}
+	}
+	for i := range comps {
+		sort.Slice(comps[i].targets, func(a, b int) bool {
+			if comps[i].targets[a].DocID != comps[i].targets[b].DocID {
+				return comps[i].targets[a].DocID < comps[i].targets[b].DocID
+			}
+			return comps[i].targets[a].CanonicalID < comps[i].targets[b].CanonicalID
+		})
+	}
+	sort.Slice(comps, func(i, j int) bool {
+		ti, tj := comps[i].targets[0], comps[j].targets[0]
+		if ti.DocID != tj.DocID {
+			return ti.DocID < tj.DocID
+		}
+		return ti.CanonicalID < tj.CanonicalID
+	})
+	return comps, untargeted
+}
+
 // textureSourceSetRetirePlan verifies candidate targets on the read pool and
 // returns the eligible entries in ascending canonical-id order, plus the
 // candidates to record as spared. The eligible list may be empty.
@@ -1693,6 +2092,38 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	}
 	db := s.retireReader()
 	useDerived := s.textureSourceSetRetireDerivedKeysValidated()
+	loadRef := func(id string) (TextureSourceRefGraphRecord, bool, error) {
+		return loadTextureSourceSetRetireRefByID(ctx, db, id)
+	}
+	if useDerived {
+		found, err := textureSourceSetRetireProbeUnsafeDocKeys(ctx, db)
+		if err != nil {
+			return nil, nil, err
+		}
+		if found {
+			var spared []textureRetireSpared
+			for _, c := range candidates {
+				cid := c.target.CanonicalID
+				obj, okFound, err := loadTextureSourceSetRetireRevision(ctx, db, cid)
+				if err != nil {
+					return nil, nil, err
+				}
+				if !okFound {
+					spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
+					continue
+				}
+				_, rev, ok := textureSourceSetRetireTargetOf(obj)
+				if !ok {
+					spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
+					continue
+				}
+				_, reason := textureSourceSetRetirePrepare(obj, rev, nil, nil, errTextureRetireNullDocKey, nil, true, loadRef)
+				spared = append(spared, textureRetireSpared{cid, reason})
+			}
+			return nil, spared, nil
+		}
+	}
+
 	canonicalIDs := make([]string, len(candidates))
 	for i, c := range candidates {
 		canonicalIDs[i] = c.target.CanonicalID
@@ -1701,38 +2132,36 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 	if err != nil {
 		return nil, nil, err
 	}
-	loaded, err := textureSourceSetRetireLoadRows(ctx, db, targets, useDerived)
-	if err != nil {
-		return nil, nil, err
-	}
 
 	var eligible []textureSourceSetRetirePlanned
 	var spared []textureRetireSpared
-	loadedTargets := targets
-	for attempt := 0; attempt < 2; attempt++ {
-		keyUses := make(map[string]int, len(loadedTargets))
-		for _, t := range loadedTargets {
-			keyUses[t.key()]++
-		}
+	runAttempt := func(attemptTargets []textureRetireTarget, attempt int) ([]textureRetireTarget, bool, error) {
 		eligible = nil
 		spared = nil
 		var entitySpared []textureRetireSpared
 		var actualTargets []textureRetireTarget
 		mismatch := false
-		for _, c := range candidates {
+		var comps []textureRetireComponent
+		var untargeted []textureSourceSetRetireCandidate
+		if useDerived {
+			comps, untargeted = partitionTextureRetireTargets(attemptTargets, candidates)
+		} else {
+			comps = []textureRetireComponent{{targets: attemptTargets, cands: candidates}}
+		}
+		processCandidate := func(c textureSourceSetRetireCandidate, loaded *textureRetireRows, keyUses map[string]int, haveLoaded bool) error {
 			cid := c.target.CanonicalID
 			obj, found, err := loadTextureSourceSetRetireRevision(ctx, db, cid)
 			if err != nil {
-				return nil, nil, err
+				return err
 			}
 			if !found {
 				spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
-				continue
+				return nil
 			}
 			target, rev, ok := textureSourceSetRetireTargetOf(obj)
 			if !ok {
 				spared = append(spared, textureRetireSpared{cid, textureRetireSpareRevisionUnusable})
-				continue
+				return nil
 			}
 			actualTargets = append(actualTargets, target)
 			if attempt == 0 {
@@ -1740,12 +2169,15 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 					mismatch = true
 				}
 				if mismatch {
-					continue
+					return nil
 				}
+			}
+			if !haveLoaded {
+				return nil
 			}
 			key := target.key()
 			badDoc := loaded.badDocs[target.Scope.key()+"\x00"+target.DocID]
-			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded.refs[key], badDoc, nil, true)
+			prep, reason := textureSourceSetRetirePrepare(obj, rev, loaded, loaded.refs[key], badDoc, nil, true, loadRef)
 			obj, rev = objectgraph.Object{}, types.Revision{}
 			if textureRetireAfterPrepareHook != nil {
 				textureRetireAfterPrepareHook("plan")
@@ -1756,7 +2188,7 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 					targetKey: key, scope: target.Scope, ids: prep.entityIDs,
 				}})
 				if err != nil {
-					return nil, nil, err
+					return err
 				}
 				reason = prep.verifyEntities(revEntities[key])
 				prep.expectedEntities = nil
@@ -1767,7 +2199,7 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 				}
 			}
 			// Release this target's source_ref rows once no later revision in
-			// the same attempt still needs them.
+			// the same component still needs them.
 			if n, ok := keyUses[key]; ok {
 				n--
 				if n <= 0 {
@@ -1779,11 +2211,11 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 			}
 			if !prepared {
 				spared = append(spared, textureRetireSpared{cid, reason})
-				continue
+				return nil
 			}
 			if reason != "" {
 				entitySpared = append(entitySpared, textureRetireSpared{cid, reason})
-				continue
+				return nil
 			}
 			eligible = append(eligible, textureSourceSetRetirePlanned{
 				entry: computerevent.TextureSourceSetRetireEntry{
@@ -1792,21 +2224,53 @@ func (s *Store) textureSourceSetRetirePlan(ctx context.Context, candidates []tex
 				docKey:   target.Scope.key() + "\x00" + target.DocID,
 				refCount: len(prep.refIDs),
 			})
+			return nil
+		}
+
+		for _, c := range untargeted {
+			if err := processCandidate(c, nil, nil, false); err != nil {
+				return nil, false, err
+			}
+		}
+		for _, comp := range comps {
+			if attempt == 0 && mismatch {
+				for _, c := range comp.cands {
+					if err := processCandidate(c, nil, nil, false); err != nil {
+						return nil, false, err
+					}
+				}
+				continue
+			}
+			loaded, err := textureSourceSetRetireLoadRows(ctx, db, comp.targets, useDerived, useDerived)
+			if err != nil {
+				return nil, false, err
+			}
+			keyUses := make(map[string]int, len(comp.targets))
+			for _, t := range comp.targets {
+				keyUses[t.key()]++
+			}
+			for _, c := range comp.cands {
+				if err := processCandidate(c, &loaded, keyUses, true); err != nil {
+					return nil, false, err
+				}
+			}
+			loaded = textureRetireRows{}
 		}
 		spared = append(spared, entitySpared...)
-		if attempt == 0 && (mismatch || len(actualTargets) != len(provisional)) {
-			// A header omitted or disagreed with its body, or a header-valid
-			// revision turned out unusable; reload refs once for the exact
-			// body-validated target set so cross-target matching and NULL-key
-			// probing match the pre-streaming behavior identically.
-			loadedTargets = actualTargets
-			loaded, err = textureSourceSetRetireLoadRows(ctx, db, actualTargets, useDerived)
-			if err != nil {
-				return nil, nil, err
-			}
-			continue
+		return actualTargets, mismatch, nil
+	}
+
+	actualTargets, mismatch, err := runAttempt(targets, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mismatch || len(actualTargets) != len(provisional) {
+		// A header omitted or disagreed with its body, or a header-valid
+		// revision turned out unusable; reload refs once per body-validated
+		// connected component so cross-target matching matches identically.
+		if _, _, err := runAttempt(actualTargets, 1); err != nil {
+			return nil, nil, err
 		}
-		break
 	}
 	sort.Slice(eligible, func(i, j int) bool {
 		return eligible[i].entry.RevisionCanonicalID < eligible[j].entry.RevisionCanonicalID
