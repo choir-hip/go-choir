@@ -13,7 +13,7 @@ import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
 import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill, validRoute } from './radio-writer.ts';
 import { canonicalRoute, toldCanonicalRoutes } from './programme-model.ts';
-import { MAX_SEEN, freshTaste, markSeenOnly, predictMetaEngagement, rankStoriesForListening, readTasteStrict, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SeenOutcome, type SignalEvent, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
+import { freshTaste, markSeenOnly, predictMetaEngagement, rankStoriesForListening, readTasteStrict, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SeenOutcome, type SignalEvent, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
 import { parseSurvey, SURVEY_FILE, surveyWriteSeq, type Pick as SurveyPick } from './onboarding-survey.ts';
 import { applyTurnOps, resetTurnLog, turnQueueJSON } from './voice-queue.ts';
 import { routePoster, signedInRequester } from './runsheet-store.ts';
@@ -630,9 +630,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       const told = entries.filter((e) => e.state !== 'ahead').map((e) => e.title), held = new Set(entries.map((e) => e.id));
       const skip = toldCanonicalRoutes(entries);
       for (const k of seenRouteSet(state.taste)) skip.add(canonicalRoute(k));
-      return (await offlineStories(storage as never, { told, held, limit: Math.min(MAX_SEEN + 5, skip.size + 5) }))
-        .filter((l) => { const ck = canonicalRoute(l.address); return ck === '' || !skip.has(ck); })
-        .slice(0, 5)
+      return (await offlineStories(storage as never, { told, held, skip: (addr) => { const ck = canonicalRoute(addr); return ck !== '' && skip.has(ck); } }))
         .map((l) => heldStory(l.id, l.title, l.text, l.address));
     },
     post: async (body) => {

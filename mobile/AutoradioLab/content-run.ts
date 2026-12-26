@@ -113,10 +113,10 @@ export async function contentDocs(storage: Storage | undefined): Promise<Doc[]> 
 export async function contentAt(storage: Storage | undefined, address: string): Promise<StoredItem | null> { const s = await contentStore(storage); return s ? s.itemAt(address) : null; }
 
 export type LocalStory = { id: string; title: string; text: string; address: string };
-/** The newest held stories not already on the sheet (`told`: their titles; `held`: ids on the sheet): what plays when the desk cannot be reached. Ported from the Swift LocalStories. */
-export function localStories(items: StoredItem[], o: { told: string[]; held: Set<string>; limit?: number }): LocalStory[] {
+/** The newest held stories not already on the sheet (`told`: their titles; `held`: ids on the sheet; `skip`: predicate dropping already-seen addresses before sorting/slicing): what plays when the desk cannot be reached. Ported from the Swift LocalStories. */
+export function localStories(items: StoredItem[], o: { told: string[]; held: Set<string>; limit?: number; skip?: (address: string) => boolean }): LocalStory[] {
   const told = new Set(o.told.map((t) => t.trim().toLowerCase())), out: LocalStory[] = [];
-  for (const it of [...items].filter((x) => x.kind === 'story').sort((a, b) => (b.date ?? -Infinity) - (a.date ?? -Infinity))) {
+  for (const it of [...items].filter((x) => x.kind === 'story' && !o.skip?.(x.address)).sort((a, b) => (b.date ?? -Infinity) - (a.date ?? -Infinity))) {
     const title = cut(it.title.replace(/\s+/g, ' ').trim(), 300), body = it.text.trim();            // the run sheet's bounds (RunSheetBounds: 8 KiB of text, 300 bytes of one-line title)
     if (title === '' || body === '' || told.has(title.toLowerCase())) continue;
     let id = 's-';
@@ -128,7 +128,7 @@ export function localStories(items: StoredItem[], o: { told: string[]; held: Set
   return out;
 }
 /** The held stories the radio can play when the desk cannot be reached (the writer's `offlineFill`): read from the store, not on the sheet, not already told. */
-export async function offlineStories(storage: Storage | undefined, o: { told: string[]; held: Set<string>; limit?: number }): Promise<LocalStory[]> {
+export async function offlineStories(storage: Storage | undefined, o: { told: string[]; held: Set<string>; limit?: number; skip?: (address: string) => boolean }): Promise<LocalStory[]> {
   const s = await contentStore(storage);
   return s ? localStories(await s.items('story'), o) : [];
 }

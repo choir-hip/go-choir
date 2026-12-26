@@ -1037,7 +1037,6 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
 
   test('holdInner awaits pump when tasteLoaded flips false -> true and calls nothing after resolving', async () => {
     const { TASTE_FILE } = await import('./radio-taste.ts');
-    const { paperStory } = await import('./runsheet-entries.ts');
     const { resetRadio } = await import('./radio-bridge.ts');
     const files = new Map<string, Uint8Array>([[TASTE_FILE, new TextEncoder().encode(JSON.stringify({
       v: 1, seen: [], sections: {}, entities: {}, kinds: {}, shows: {}, calibration: { total: 0, heard: 0, brierSum: 0 },
@@ -1057,17 +1056,21 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
       },
     } as never;
 
+    let trackDuring = false;
     let trackAfter = false;
+    const duringCalls: string[] = [];
     const afterCalls: string[] = [];
     const trackedNative = {
       available: true,
       later: async (req: Call) => {
+        if (trackDuring && req.op === 'deck') duringCalls.push(`deck:${String(req.name)}`);
         if (trackAfter && req.op === 'deck') afterCalls.push(`deck:${String(req.name)}`);
         return native.later(req);
       },
     };
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (trackDuring) duringCalls.push(`fetch:${new URL(String(input)).pathname}`);
       if (trackAfter) afterCalls.push(`fetch:${new URL(String(input)).pathname}`);
       return origFetch(input, init);
     }) as typeof fetch;
@@ -1077,33 +1080,51 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioHold(storage, trackedNative as never);
     const r = await getRadio(storage, trackedNative as never, false);
     expect(r.tasteLoaded).toBe(false);
-    // Simulate finished opening with one queued story waiting and director wanting playback.
+    // Simulate finished opening with an empty sheet and director wanting playback so holdInner must enter advanceIfIdle + pump.
     r.started = true;
     r.rt.store.sheet.entries = [];
-    r.rt.store.place(paperStory('/p/s1', 'Story 1'), 'end', { by: 'phone', reason: 'test' });
+    (r.rt.director as unknown as { playingId?: string }).playingId = undefined;
+    current = '';
+    journal = [];
     r.rt.director.wants = true;
+    expect(r.rt.store.onAir()).toBeUndefined();
+    expect(r.rt.director.wants).toBe(true);
+    expect(r.started).toBe(true);
+    expect(r.tasteLoaded).toBe(false);
 
     failTaste = false;
     clock.ms += 60_000;
     at = clock.ms;
+    trackDuring = true;
     trackAfter = false;
     await radioHold(storage, trackedNative as never);
+    trackDuring = false;
     trackAfter = true;
     await new Promise((res) => setTimeout(res, 25));
 
     expect(r.tasteLoaded).toBe(true);
+    expect(duringCalls).toContain('deck:deckPlay');
     expect(r.rt.store.onAir()).toBeDefined();
     expect(afterCalls).toEqual([]);
   });
 
   test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#10', async () => {
     const { Database } = await import('bun:sqlite');
-    const { contentStore, forgetContent } = await import('./content-run.ts');
+    const { contentStore, forgetContent, localStories } = await import('./content-run.ts');
     const { TASTE_FILE } = await import('./radio-taste.ts');
     const { radioWrite, resetRadio } = await import('./radio-bridge.ts');
     const { clearFrontCache } = await import('./paper.ts');
     clearFrontCache();
     await forgetContent();
+
+    const body4k = 'x'.repeat(4096);
+    const many = Array.from({ length: 600 }, (_, i) => ({
+      id: `m${i}`, kind: 'story' as const, title: `Many ${i}`, text: body4k,
+      date: 1_700_000_600_000 - i * 1000, address: `/p/m${i}`, source: 'paper', version: '1', pinned: false, syncedAt: 1_700_000_600_000, meta: {},
+    }));
+    const bigSkip = new Set(Array.from({ length: 500 }, (_, i) => `/p/m${i}`));
+    const filtered = localStories(many, { told: [], held: new Set(), skip: (addr) => bigSkip.has(addr) });
+    expect(filtered.map((s) => s.title)).toEqual(['Many 500', 'Many 501', 'Many 502', 'Many 503', 'Many 504']);
 
     const rawDb = new Database(':memory:');
     const db = {
