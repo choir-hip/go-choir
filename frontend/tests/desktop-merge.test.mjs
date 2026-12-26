@@ -16,7 +16,9 @@ import {
   canSendKeepalive,
   canSendOutgoingDriverSave,
   classifySaveError,
+  createLayoutChoiceState,
   createLayoutSaveSlot,
+  createTrailingSingleFlight,
   remoteOwnerMatches,
   retryBootAction,
   samePairedBase,
@@ -26,6 +28,8 @@ import {
   shouldWarnBeforeUnload,
   shouldWarnOnDeliberateExit,
   validRevisionToken,
+  waitAndDecideDeliberateExit,
+  waitForLayoutSaveToSettle,
 } from '../src/lib/desktop-layout-sync.js';
 import { saveDesktopState } from '../src/lib/desktop.js';
 import { renewDriverLease } from '../src/lib/live-events.js';
@@ -63,6 +67,18 @@ function deferred() {
   let reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
   return { promise, resolve, reject };
+}
+
+function fakeTimer() {
+  let callback = null;
+  const timer = {
+    calls: 0,
+    fired: false,
+    setTimeoutFn(fn) { timer.calls += 1; callback = fn; return 1; },
+    clearTimeoutFn() { callback = null; },
+    fire() { timer.fired = true; const fn = callback; callback = null; if (fn) fn(); },
+  };
+  return timer;
 }
 
 test('pure conversion round-trips server state and keeps UI fields', () => {
@@ -203,11 +219,14 @@ test('T3 accepted reply lost plus unrelated remote write: unconfirmed/conflict n
   assert.ok(live.includes('layoutConflict = true'), 'dirty/conflict live event sets conflict notice');
   assert.ok(live.includes('desktopLocalDirty'), 'dirty guard exists');
   assert.equal(live.includes('mergeRemoteDesktopSharedState();'), true, 'clean live path calls mergeRemoteDesktopSharedState');
-  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
-  assert.ok(mergeFn.includes('canApplyCleanLiveRemote('), 'clean live remote apply guard used');
-  assert.ok(mergeFn.includes('layoutSaveSlot.inFlight()'), 'clean live remote apply checks single-flight slot');
-  assert.equal(mergeFn.includes('mergeDesktopConflict'), false);
-  assert.equal(mergeFn.includes('mergeLiveDesktop'), false);
+  const guardFn = shell.slice(shell.indexOf('function remoteLiveGuard'), shell.indexOf('const remoteLayoutRefresh'));
+  assert.ok(guardFn.includes('canApplyCleanLiveRemote('), 'clean live remote apply guard used');
+  assert.ok(guardFn.includes('layoutSaveSlot.inFlight()'), 'clean live remote apply checks single-flight slot');
+  const liveApply = shell.slice(shell.indexOf('const remoteLayoutRefresh'), shell.indexOf('function mergeRemoteDesktopSharedState'));
+  assert.ok(liveApply.includes('remoteLiveGuard()'), 'guard checked before each fetch and apply');
+  assert.ok(liveApply.includes('applyRemoteLayoutDirect(state)'), 'clean live remote applies remote directly');
+  assert.equal(liveApply.includes('mergeDesktopConflict'), false);
+  assert.equal(liveApply.includes('mergeLiveDesktop'), false);
 });
 
 test('T4 refused 409 unrelated remote change: conflict notice, dirty visible, no auto refetch/merge/retry, explicit discard confirmation', () => {
@@ -350,6 +369,7 @@ test('T6 hide/pagehide keepalive guard and single-flight: no S2 sends one keepal
   assert.equal(canSendKeepalive({ ...args, writesEnabled: false }), false);
   assert.equal(canSendKeepalive({ ...args, conflict: true }), false);
   assert.equal(canSendKeepalive({ ...args, unavailable: true }), false);
+  assert.equal(canSendKeepalive({ ...args, unconfirmed: true }), false, 'unconfirmed layout requires explicit retry, not auto keepalive');
   assert.equal(canSendKeepalive({ ...args, allowUnload: true }), false);
   const unconfirmedArgs = {
     epochMatches: true,
@@ -440,6 +460,11 @@ test('T7 single-flight S1 outstanding + S2 edit + hide/pagehide: one request, S1
   await d2.promise;
   await Promise.resolve();
   assert.equal(slot.inFlight(), false);
+  // Desktop's accepted-reply path schedules the coalesced follow-up save (not a manual second slot start).
+  const shell = source('../src/lib/Desktop.svelte');
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  assert.ok(saveFn.includes('if (shouldClearDirtyAfterAck({ sentState: localState, currentState: readDesktopStateForSave() }))'));
+  assert.ok(saveFn.includes('scheduleSave();'), 'later edits schedule one follow-up save against the new base');
 });
 
 test('T8 failed first load retry with local edits: guarded retry, no writes before paired state, local dirty preserved, crash guard preserved', () => {
@@ -548,9 +573,9 @@ test('T9 accepted reply lost plus another device closes W: no durable pending re
   assert.equal(shell.includes('writePendingDesktopSave'), false);
   assert.equal(shell.includes('mergeDesktopConflict'), false);
   assert.equal(shell.includes('mergeLiveDesktop'), false);
-  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
-  assert.ok(mergeFn.includes('applyRemoteLayoutDirect('), 'clean live remote applies remote directly in place');
-  assert.equal(mergeFn.includes('mergeDesktopConflict'), false);
+  const liveApply = shell.slice(shell.indexOf('const remoteLayoutRefresh'), shell.indexOf('function mergeRemoteDesktopSharedState'));
+  assert.ok(liveApply.includes('applyRemoteLayoutDirect(state)'), 'clean live remote applies remote directly in place');
+  assert.equal(liveApply.includes('mergeDesktopConflict'), false);
 });
 
 test('T10 no-op/ABA/missing token: compare tokens not content; guards reject missing token/wrong owner/passive/clean/recovery; owner fail-closed', () => {
@@ -727,8 +752,8 @@ test('source-checks: no pending engine, no auto conflict retry/merge, explicit d
   assert.ok(confirm.includes('allowUnload = true'), 'discard suppresses unload warning/keepalive');
   assert.ok(confirm.includes('void loadDesktopState();'), 'discard reloads saved layout via boot path');
   assert.ok(confirm.includes('activeDesktopSaveAbort?.abort()'), 'discard aborts active save');
-  // F2: notice panel renders only for notice kinds, never ordinary dirty.
-  assert.ok(shell.includes('{#if layoutNoticeKind}'));
+  // F2: notice panel renders only for notice kinds (or separate exit choice), never ordinary dirty.
+  assert.ok(shell.includes('{:else if layoutNoticeKind}'));
   assert.equal(shell.includes('{#if layoutNoticeKind || desktopLocalDirty}'), false, 'ordinary dirty has no unsaved panel');
   assert.ok(shell.includes('data-desktop-dirty'));
 
@@ -791,21 +816,22 @@ test('F3 explicit save result and conflict guard: false result throws/does not d
 });
 
 test('F4 deliberate exit warning: predicate, logout confirm wiring, deliberate account switch cancel, involuntary expiry unprompted', async () => {
-  const baseArgs = { dirty: true, unconfirmed: false, conflict: false, unavailable: false, bootFailed: false, inFlight: false, hasValidPairedBase: true };
+  const baseArgs = { dirty: true, unconfirmed: false, conflict: false, unavailable: false, bootFailed: false, hasValidPairedBase: true };
   assert.equal(shouldWarnOnDeliberateExit(baseArgs), false);
-  for (const patch of [{ unconfirmed: true }, { conflict: true }, { unavailable: true }, { bootFailed: true }, { inFlight: true }, { hasValidPairedBase: false }]) {
+  for (const patch of [{ unconfirmed: true }, { conflict: true }, { unavailable: true }, { bootFailed: true }, { hasValidPairedBase: false }]) {
     assert.equal(shouldWarnOnDeliberateExit({ ...baseArgs, ...patch }), true, `blocked dirty exit needs warning: ${JSON.stringify(patch)}`);
   }
   assert.equal(shouldWarnOnDeliberateExit({ ...baseArgs, dirty: false, conflict: true }), false);
+  assert.equal(shouldWarnOnDeliberateExit({ ...baseArgs, inFlight: true }), false, 'in-flight save is awaited, not treated as blocked dirty');
   const shell = source('../src/lib/Desktop.svelte');
   assert.ok(shell.includes('data-desktop-layout-stay'));
   assert.ok(shell.includes('data-desktop-layout-confirm-logout'));
   assert.ok(shell.includes('data-desktop-layout-confirm-switch'));
   const logout = shell.slice(shell.indexOf('function handleLogout()'), shell.indexOf('// The prompt bar'));
-  assert.ok(logout.includes('hasBlockedDirtyLayout()'), 'logout checks blocked dirty layout');
-  const blocked = shell.slice(shell.indexOf('function hasBlockedDirtyLayout'), shell.indexOf('function askLayoutChoice'));
+  assert.ok(logout.includes('waitAndDecideDeliberateExit('), 'logout bounded-waits active save and decides');
+  assert.ok(logout.includes('openLayoutExitChoice('), 'logout shows separate layout-only choice');
+  const blocked = shell.slice(shell.indexOf('function hasBlockedDirtyLayout'), shell.indexOf('function handleLayoutStay'));
   assert.ok(blocked.includes('shouldWarnOnDeliberateExit('), 'blocked dirty layout predicate used');
-  assert.ok(logout.includes("setLayoutNotice('logout-confirm'"), 'logout shows layout-only confirm notice');
   assert.ok(logout.includes('flushOutgoingDesktopForSignOut()'), 'ordinary logout performs captured outgoing send');
   assert.ok(logout.includes('closeLiveChannel()'));
   assert.ok(logout.includes("dispatch('logout')"));
@@ -815,7 +841,7 @@ test('F4 deliberate exit warning: predicate, logout confirm wiring, deliberate a
   assert.ok(confirmLogout.includes("dispatch('logout')"));
   const settings = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
   assert.ok(settings.includes('options?.deliberate === true'), 'only deliberate account switch prompts');
-  assert.ok(settings.includes("askLayoutChoice('account-switch-confirm'"), 'deliberate switch uses in-app choice notice');
+  assert.ok(settings.includes("openLayoutExitChoice('account-switch-confirm'"), 'deliberate switch uses in-app choice');
   assert.ok(settings.includes('throw new Error('), 'declined deliberate switch cancels before POST');
   const accounts = source('../src/lib/accounts.js');
   assert.ok(accounts.includes('prepareAccountSwitch({ deliberate: true })'));
@@ -865,6 +891,12 @@ test('F6 desktop.js behavior: default driver is isDrivingSession, explicit true/
     const big = state([win('a', { title: 'x'.repeat(61000) })], 'a');
     await saveDesktopState(big, { expectedRevision: R0, keepalive: true });
     assert.equal(calls.at(-1).options.keepalive, false, 'oversized payload falls back to non-keepalive');
+    const multibyte = state([win('a', { title: '漢'.repeat(22000) })], 'a');
+    await saveDesktopState(multibyte, { expectedRevision: R0, keepalive: true });
+    const multiBody = calls.at(-1).options.body;
+    assert.ok(multiBody.length < 60000, 'char length under 60k');
+    assert.ok(new TextEncoder().encode(multiBody).length > 60000, 'UTF-8 byte length over 60k');
+    assert.equal(calls.at(-1).options.keepalive, false, 'multibyte payload over 64KiB quota falls back non-keepalive');
     await saveDesktopState(small, { expectedRevision: R0, keepalive: false });
     assert.equal(calls.at(-1).options.keepalive, false);
   } finally {
@@ -926,12 +958,12 @@ test('source integration: single-flight slot shared by normal/keepalive/recovery
   assert.ok(shell.includes('flushPendingKeepaliveNow();'), 'pagehide/hidden/destroy call keepalive');
   assert.equal(shell.includes('abortActive: true'), false, 'pagehide no longer aborts active save');
   assert.equal(shell.includes('enqueueDesktopSave'), false, 'save queue replaced by single-flight slot');
-  assert.ok(shell.includes('{#if layoutNoticeKind}'));
+  assert.ok(shell.includes('{:else if layoutNoticeKind}'));
   assert.equal(shell.includes('{#if layoutNoticeKind || desktopLocalDirty}'), false);
-  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
-  assert.ok(mergeFn.includes('canApplyCleanLiveRemote('));
-  assert.ok(mergeFn.includes('layoutSaveSlot.inFlight()'));
-  assert.equal(mergeFn.includes('enqueueDesktopSave'), false);
+  const guardFn = shell.slice(shell.indexOf('function remoteLiveGuard'), shell.indexOf('const remoteLayoutRefresh'));
+  assert.ok(guardFn.includes('canApplyCleanLiveRemote('));
+  assert.ok(guardFn.includes('layoutSaveSlot.inFlight()'));
+  assert.equal(shell.includes('enqueueDesktopSave'), false);
 });
 
 
@@ -951,10 +983,12 @@ test('pre-push confirm-discard suppresses put/aborts active save; ordinary savea
   assert.ok(ordinaryLogout.includes('flushOutgoingDesktopForSignOut();'), 'ordinary saveable logout still sends captured outgoing');
   assert.equal(ordinaryLogout.includes('suppressActiveLayoutSaveForDiscard'), false);
   const switchFn = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
-  assert.ok(switchFn.includes('let discard = false;'));
-  assert.ok(switchFn.includes('if (discard) suppressActiveLayoutSaveForDiscard();'), 'switch discard suppresses outgoing send/aborts active');
-  assert.ok(switchFn.includes('if (discard) allowUnload = false;'), 'switch resets unload suppression after send before returning');
-  assert.ok(switchFn.indexOf('if (discard) suppressActiveLayoutSaveForDiscard();') < switchFn.indexOf('const send = flushOutgoingDesktopForSignOut();'));
+  assert.ok(switchFn.includes('beginLayoutSwitchPrepare()'), 'switch sets reversible write fence');
+  assert.ok(switchFn.includes('return { cancel:'), 'switch returns reversible cancel handle');
+  assert.ok(switchFn.includes('if (!discard) sendCapturedOutgoingLayoutBestEffort();'), 'confirmed discard skips outgoing PUT; ordinary captured send kept');
+  assert.equal(switchFn.includes('forgetDesktopState()'), false, 'prepare switch keeps paired/owner until success/cancel');
+  assert.equal(switchFn.includes('closeLiveChannel()'), false, 'prepare switch keeps live channel until success reload');
+  assert.equal(switchFn.includes('desktopLocalDirty = false'), false, 'prepare switch does not discard dirty state');
   // Confirm-discard guard itself blocks outgoing send (allowUnload true) and active slot prevents send.
   assert.equal(canSendOutgoingDriverSave({
     stateLoaded: true,
@@ -976,4 +1010,267 @@ test('pre-push confirm-discard suppresses put/aborts active save; ordinary savea
   assert.ok(clearIdx >= 0, 'accepted reply clears stale notice');
   assert.ok(dirtyIdx >= 0);
   assert.ok(clearIdx < dirtyIdx, 'notice clears before dirty/S2 reschedule branch');
+});
+
+
+test('B1/M1 exit choice state is separate from notices: notices/replies cannot clear choice; Stay preserves underlying notice; confirm resolves once', async () => {
+  const choices = createLayoutChoiceState();
+  assert.equal(choices.active(), null);
+  assert.equal(choices.isPending(), false);
+  const p1 = choices.open({ kind: 'account-switch-confirm', message: 'Switch and discard?' });
+  assert.equal(choices.active().kind, 'account-switch-confirm');
+  assert.equal(choices.isPending(), true);
+  // Underlying notice writes/replies do not touch the choice or resolver.
+  assert.equal(choices.active().kind, 'account-switch-confirm');
+  assert.equal(choices.stay(), true);
+  assert.equal(await p1, false);
+  assert.equal(choices.active(), null);
+  assert.equal(choices.stay(), false);
+  const p2 = choices.open({ kind: 'logout-confirm', message: 'Sign out and discard?' });
+  assert.equal(choices.confirm(), true);
+  assert.equal(await p2, true);
+  // Opening a new choice cancels the previous pending one (no unresolved promise).
+  const p3 = choices.open({ kind: 'logout-confirm', message: 'Logout?' });
+  const p4 = choices.open({ kind: 'account-switch-confirm', message: 'Switch?' });
+  assert.equal(await p3, false);
+  assert.equal(choices.active().kind, 'account-switch-confirm');
+  assert.equal(choices.cancel(), true);
+  assert.equal(await p4, false);
+  const shell = source('../src/lib/Desktop.svelte');
+  assert.ok(shell.includes('createLayoutChoiceState()'));
+  assert.ok(shell.includes('layoutExitChoice'));
+  assert.ok(shell.includes('layoutChoiceState'));
+  const clearNotice = shell.slice(shell.indexOf('function clearLayoutNotice()'), shell.indexOf('function layoutFenceBlocked'));
+  assert.equal(clearNotice.includes('layoutChoiceState'), false, 'notice clearing never touches exit choice');
+  assert.equal(clearNotice.includes('layoutExitChoice'), false, 'notice clearing never touches exit choice state');
+  const stay = shell.slice(shell.indexOf('function handleLayoutStay()'), shell.indexOf('function handleLayoutConfirmSwitch'));
+  assert.ok(stay.includes('layoutChoiceState.stay()'));
+  assert.equal(stay.includes('clearLayoutNotice()'), false, 'Stay preserves underlying notice');
+  const confirmLogout = shell.slice(shell.indexOf('function handleLayoutConfirmLogout'), shell.indexOf('function handleLocalDriverInput'));
+  assert.ok(confirmLogout.includes('layoutChoiceState.confirm()'), 'confirm logout resolves pending choice');
+  assert.ok(shell.includes('{#if layoutExitChoice}'), 'choice rendered separately from notice');
+  assert.ok(shell.includes('{:else if layoutNoticeKind}'));
+  // Wait for active save before blocked-exit evaluation, not inFlight predicate.
+  const blocked = shell.slice(shell.indexOf('function hasBlockedDirtyLayout'), shell.indexOf('function handleLayoutStay'));
+  assert.equal(blocked.includes('inFlight'), false);
+  const logout = shell.slice(shell.indexOf('function handleLogout()'), shell.indexOf('// The prompt bar'));
+  assert.ok(logout.includes('waitAndDecideDeliberateExit('), 'deliberate logout bounded-waits and decides');
+  assert.ok(logout.includes('hasBlockedDirtyLayout'));
+  const switchFn = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
+  assert.ok(switchFn.includes('waitAndDecideDeliberateExit('), 'deliberate account switch bounded-waits and decides');
+});
+
+test('B1 bounded wait and deliberate exit decision with deferred replies: clean settle, failure choice, hung timeout, cancel/confirm settle once', async () => {
+  // Clean settle before timeout -> proceed without showing choice.
+  {
+    const slot = createLayoutSaveSlot();
+    const d = deferred();
+    slot.begin({ kind: 'normal', base: base(R0), state: state([win('a')]), promise: d.promise });
+    let opened = 0;
+    const timer = fakeTimer();
+    const decision = waitAndDecideDeliberateExit({
+      slot,
+      isBlocked: () => false,
+      openChoice: () => { opened += 1; return Promise.resolve(false); },
+      waitOptions: { timeoutMs: 750, setTimeoutFn: timer.setTimeoutFn, clearTimeoutFn: timer.clearTimeoutFn },
+    });
+    await Promise.resolve();
+    assert.equal(slot.inFlight(), true);
+    d.resolve({ revision: R1 });
+    await d.promise;
+    assert.equal(await decision, 'proceed');
+    assert.equal(opened, 0);
+    assert.equal(timer.calls, 1);
+  }
+  // Save failure leaves blocked -> choice opens; Stay cancels preserving state; Confirm resolves discard.
+  {
+    const slot = createLayoutSaveSlot();
+    const d = deferred();
+    slot.begin({ kind: 'normal', base: base(R0), state: state([win('a')]), promise: d.promise });
+    const choices = createLayoutChoiceState();
+    const timer = fakeTimer();
+    const decision = waitAndDecideDeliberateExit({
+      slot,
+      isBlocked: () => true,
+      openChoice: () => choices.open({ kind: 'logout-confirm', message: 'Sign out and discard?' }),
+      waitOptions: { timeoutMs: 750, setTimeoutFn: timer.setTimeoutFn, clearTimeoutFn: timer.clearTimeoutFn },
+    });
+    d.reject({ status: 500 });
+    await d.promise.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(choices.active().kind, 'logout-confirm');
+    assert.equal(choices.stay(), true);
+    assert.equal(await decision, 'stay');
+    assert.equal(choices.stay(), false, 'settle exactly once');
+    // Confirm path and double-confirm safety.
+    const slot2 = createLayoutSaveSlot();
+    const d2 = deferred();
+    slot2.begin({ kind: 'normal', base: base(R0), state: state([win('a')]), promise: d2.promise });
+    const choices2 = createLayoutChoiceState();
+    const timer2 = fakeTimer();
+    const decision2 = waitAndDecideDeliberateExit({
+      slot: slot2,
+      isBlocked: () => true,
+      openChoice: () => choices2.open({ kind: 'account-switch-confirm', message: 'Switch?' }),
+      waitOptions: { timeoutMs: 750, setTimeoutFn: timer2.setTimeoutFn, clearTimeoutFn: timer2.clearTimeoutFn },
+    });
+    d2.reject({ status: 500 });
+    await d2.promise.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(choices2.confirm(), true);
+    assert.equal(choices2.confirm(), false, 'double confirm does not re-settle');
+    assert.equal(await decision2, 'discard');
+  }
+  // Hung network: bounded timeout shows choice while save still active; Stay keeps save; Confirm discard allowed.
+  {
+    const slot = createLayoutSaveSlot();
+    const hung = deferred();
+    slot.begin({ kind: 'normal', base: base(R0), state: state([win('a')]), promise: hung.promise });
+    const choices = createLayoutChoiceState();
+    const timer = fakeTimer();
+    const decision = waitAndDecideDeliberateExit({
+      slot,
+      isBlocked: () => false,
+      openChoice: () => choices.open({ kind: 'logout-confirm', message: 'Still saving. Discard?' }),
+      waitOptions: { timeoutMs: 750, setTimeoutFn: timer.setTimeoutFn, clearTimeoutFn: timer.clearTimeoutFn },
+    });
+    await Promise.resolve();
+    assert.equal(timer.fired, false);
+    timer.fire();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(choices.active().kind, 'logout-confirm');
+    assert.equal(slot.inFlight(), true, 'active save still outstanding after timeout');
+    assert.equal(choices.stay(), true);
+    assert.equal(await decision, 'stay');
+    assert.equal(slot.inFlight(), true, 'Stay keeps the active save');
+    // Teardown/forced expiry cancel settles a pending choice exactly once (false).
+    const choices2 = createLayoutChoiceState();
+    const p = choices2.open({ kind: 'account-switch-confirm', message: 'Switch?' });
+    assert.equal(choices2.cancel(), true);
+    assert.equal(choices2.cancel(), false);
+    assert.equal(await p, false);
+    assert.equal(choices2.active(), null);
+  }
+});
+
+test('B2 reversible prepare-switch fence and cancel handle restore saving/live on failed switch without destroying state', () => {
+  const accounts = source('../src/lib/accounts.js');
+  const switchSlice = accounts.slice(accounts.indexOf('export async function switchAccount'), accounts.indexOf('export async function signoutAccount'));
+  assert.ok(switchSlice.includes('const prepared = await prepareAccountSwitch({ deliberate: true });'));
+  assert.ok(switchSlice.indexOf('prepareAccountSwitch({ deliberate: true })') < switchSlice.indexOf("postJSON('/auth/accounts/switch'"));
+  assert.ok(/catch \(err\)[\s\S]{0,160}prepared\?\.cancel\?\.\(\)[\s\S]{0,80}throw err;/.test(switchSlice), 'switch failure cancels fence before rethrow');
+  const signoutSlice = accounts.slice(accounts.indexOf('export async function signoutAccount'), accounts.indexOf('export async function logoutAllAccounts'));
+  assert.ok(signoutSlice.includes('prepareAccountSwitch({ deliberate: true })'), 'active signout prep returns cancel handle');
+  assert.ok(signoutSlice.includes('prepared?.cancel?.()'));
+  assert.ok((signoutSlice.match(/prepared\?\.cancel\?\.\(\)/g) || []).length >= 2, 'active signout and next-account switch failures cancel fence');
+  assert.ok((signoutSlice.match(/throw err;/g) || []).length >= 2, 'original AccountError rethrown');
+  const logoutAllSlice = accounts.slice(accounts.indexOf('export async function logoutAllAccounts'), accounts.indexOf('export async function logoutOne') > 0 ? accounts.indexOf('export async function logoutOne') : accounts.length);
+  assert.ok(logoutAllSlice.includes('const prepared = await prepareAccountSwitch({ deliberate: true });'));
+  assert.ok(logoutAllSlice.includes('prepared?.cancel?.()'));
+  assert.ok(logoutAllSlice.includes('throw err;'));
+  assert.equal(accounts.includes('accountSwitchFailed'), false, 'no new failure hook added');
+  const shellServices = source('../src/lib/shell-services.ts');
+  assert.ok(shellServices.includes('prepareAccountSwitch?(options?: { deliberate?: boolean }): Promise<{ cancel?: () => void } | void> | { cancel?: () => void } | void;'));
+  assert.ok(shellServices.includes('export async function prepareAccountSwitch(options: { deliberate?: boolean } = {}): Promise<{ cancel?: () => void } | void>'));
+  assert.ok(shellServices.includes('return host().prepareAccountSwitch?.(options);'));
+  assert.equal(shellServices.includes('accountSwitchFailed'), false);
+  const shell = source('../src/lib/Desktop.svelte');
+  assert.ok(shell.includes('layoutSwitchPreparing'), 'write fence exists');
+  const prepare = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
+  assert.ok(prepare.includes('beginLayoutSwitchPrepare()'), 'prepare sets fence');
+  assert.ok(prepare.includes('return { cancel:'), 'prepare returns cancel handle');
+  assert.equal(prepare.includes('forgetDesktopState()'), false, 'prepare keeps paired base/owner');
+  assert.equal(prepare.includes('closeLiveChannel()'), false, 'prepare keeps live channel');
+  assert.equal(prepare.includes('desktopLocalDirty = false'), false, 'prepare does not discard dirty state');
+  const sendCaptured = shell.slice(shell.indexOf('function sendCapturedOutgoingLayoutBestEffort'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.ok(sendCaptured.includes('saveDesktopState('), 'captured outgoing direct save');
+  assert.ok(sendCaptured.includes('adoptDesktopState(local, accepted)'), 'accepted captured send adopts sent state+revision');
+  assert.ok(sendCaptured.includes('shouldClearDirtyAfterAck('), 'clears dirty only when UI equals sent');
+  assert.equal(sendCaptured.includes('forgetDesktopState'), false);
+  assert.equal(sendCaptured.includes('closeLiveChannel'), false);
+  const cancel = shell.slice(shell.indexOf('function cancelLayoutSwitchPrepare'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.ok(cancel.includes('layoutSwitchPreparing = false'));
+  const guard = shell.slice(shell.indexOf('function layoutFenceBlocked'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.ok(guard.includes('layoutSwitchPreparing'));
+  const liveFn = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
+  assert.ok(liveFn.includes('if (layoutFenceBlocked()) return;'), 'live events observed/ignored while switch fence');
+  // Fence blocks save scheduling/persist/save/live guard.
+  const schedule = shell.slice(shell.indexOf('function scheduleSave()'), shell.indexOf('let activeDesktopSaveAbort'));
+  assert.ok(schedule.includes('if (layoutFenceBlocked()) return;'));
+  const persist = shell.slice(shell.indexOf('async function persistDesktopState'), shell.indexOf('// ---- Auto-save on store changes'));
+  assert.ok(persist.includes('if (layoutFenceBlocked()) return;'));
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  assert.ok(saveFn.includes('if (layoutFenceBlocked())'), 'saveDesktopStateOnce blocked by fence');
+  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
+  assert.ok(mergeFn.includes('remoteLayoutRefresh.trigger()'));
+  const liveGuard = shell.slice(shell.indexOf('function remoteLiveGuard'), shell.indexOf('const remoteLayoutRefresh'));
+  assert.ok(liveGuard.includes('layoutFenceBlocked()'), 'clean live apply blocked by fence');
+});
+
+test('M2 trailing single-flight GET: serial order, one trailing refetch coalesces bursts, older response never applied after newer', async () => {
+  const calls = [];
+  const d1 = deferred();
+  const d2 = deferred();
+  const applied = [];
+  const runner = createTrailingSingleFlight({
+    run: () => {
+      const call = calls.length + 1;
+      calls.push(call);
+      return call === 1 ? d1.promise : d2.promise;
+    },
+    apply: (value, seq) => { applied.push({ value, seq }); },
+  });
+  const p1 = runner.trigger();
+  const p2 = runner.trigger();
+  const p3 = runner.trigger();
+  assert.equal(calls.length, 1, 'only one GET in flight');
+  assert.equal(runner.trailing(), true, 'burst coalesced into one trailing refetch');
+  d1.resolve('older');
+  await Promise.resolve();
+  assert.equal(calls.length, 2, 'trailing refetch starts after first completes');
+  assert.deepEqual(applied, [{ value: 'older', seq: 1 }]);
+  d2.resolve('newer');
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(applied, [{ value: 'older', seq: 1 }, { value: 'newer', seq: 2 }]);
+  assert.equal(calls.length, 2);
+  assert.equal(runner.inFlight(), false);
+  const shell = source('../src/lib/Desktop.svelte');
+  assert.ok(shell.includes('createTrailingSingleFlight('), 'Desktop live refresh uses trailing single-flight');
+  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
+  assert.ok(mergeFn.includes('remoteLayoutRefresh.trigger()'));
+});
+
+test('low fixes: unconfirmed keepalive guard, persistWindowSet refuses in-flight before mutating, pointerdown-only failed-boot retry, remote event during save flag', () => {
+  const B0 = base(R0);
+  assert.equal(canSendKeepalive({
+    authenticated: true,
+    stateLoaded: true,
+    boundOwnerId: 'u',
+    currentUserId: 'u',
+    driving: true,
+    dirty: true,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+    pairedBase: B0,
+    writesEnabled: true,
+    conflict: false,
+    unavailable: false,
+    allowUnload: false,
+    unconfirmed: true,
+  }), false);
+  const shell = source('../src/lib/Desktop.svelte');
+  const persistSet = shell.slice(shell.indexOf('async function persistWindowSet'), shell.indexOf('async function persistRecoveredWindows'));
+  const inFlightIdx = persistSet.indexOf('layoutSaveSlot.inFlight()');
+  const setWindowsIdx = persistSet.indexOf('setWindows(nextWindows');
+  assert.ok(inFlightIdx >= 0 && setWindowsIdx >= 0 && inFlightIdx < setWindowsIdx, 'persistWindowSet refuses before mutating windows');
+  const input = shell.slice(shell.indexOf('function handleLocalDriverInput'), shell.indexOf('const DRIVER_INPUT_EVENTS'));
+  assert.ok(input.includes("event?.type === 'pointerdown'"), 'failed-boot input retry only on pointerdown');
+  assert.ok(input.includes('event.repeat !== true'), 'failed-boot input retry ignores key repeat');
+  assert.ok(shell.includes('remoteLayoutEventDuringSave'), 'remote layout event during own save tracked');
+  const live = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
+  assert.ok(live.includes('layoutSaveSlot.inFlight()'));
+  assert.ok(live.includes('remoteLayoutEventDuringSave = true'));
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  assert.ok(saveFn.includes('remoteLayoutEventDuringSave'), 'accepted reply reconciles remote event after own save');
+  assert.ok(saveFn.includes('mergeRemoteDesktopSharedState()'), 'clean accepted save triggers trailing clean refetch');
 });

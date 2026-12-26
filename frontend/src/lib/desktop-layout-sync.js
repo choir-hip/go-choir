@@ -100,6 +100,7 @@ export function canSendKeepalive({
   writesEnabled,
   conflict,
   unavailable,
+  unconfirmed,
   allowUnload = false,
 } = {}) {
   if (authenticated !== true || stateLoaded !== true) return false;
@@ -110,7 +111,7 @@ export function canSendKeepalive({
   if (typeof currentUserId !== 'string' || currentUserId !== boundOwnerId) return false;
   if (!validPairedBase(pairedBase)) return false;
   if (writesEnabled !== true) return false;
-  if (conflict === true || unavailable === true) return false;
+  if (conflict === true || unavailable === true || unconfirmed === true) return false;
   return true;
 }
 
@@ -274,11 +275,131 @@ export function shouldWarnOnDeliberateExit({
   conflict,
   unavailable,
   bootFailed,
-  inFlight,
   hasValidPairedBase,
 } = {}) {
   if (dirty !== true) return false;
   if (unconfirmed === true || conflict === true || unavailable === true) return true;
-  if (bootFailed === true || inFlight === true || hasValidPairedBase !== true) return true;
+  if (bootFailed === true || hasValidPairedBase !== true) return true;
   return false;
+}
+
+
+/** Separate exit-choice state (Stay/discard) independent from notice state.
+ * Every resolver settles exactly once on stay/cancel/confirm/replacement. */
+export function createLayoutChoiceState() {
+  let active = null;
+  return {
+    active() { return active ? { kind: active.kind, message: active.message } : null; },
+    isPending() { return active !== null; },
+    open({ kind, message } = {}) {
+      if (active) active.settle(false);
+      let settled = false;
+      let resolvePromise;
+      const promise = new Promise((resolve) => { resolvePromise = resolve; });
+      const entry = {
+        kind: kind || '',
+        message: message || '',
+        promise,
+        settle(value) {
+          if (settled) return false;
+          settled = true;
+          resolvePromise(value);
+          if (active === entry) active = null;
+          return true;
+        },
+      };
+      active = entry;
+      return promise;
+    },
+    stay() { return active ? active.settle(false) : false; },
+    cancel() { return active ? active.settle(false) : false; },
+    confirm() { return active ? active.settle(true) : false; },
+  };
+}
+
+/** Bounded wait for the active single-flight layout save to fully settle (includes
+ * its response processing microtasks). Returns 'settled' or 'timeout'. */
+export async function waitForLayoutSaveToSettle(slot, {
+  timeoutMs = 750,
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
+} = {}) {
+  while (slot && slot.inFlight()) {
+    const active = slot.active();
+    if (!active) return 'settled';
+    let timerId;
+    const timeout = new Promise((resolve) => {
+      timerId = setTimeoutFn(() => resolve('timeout'), timeoutMs);
+    });
+    const settled = Promise.resolve(active.promise)
+      .catch(() => undefined)
+      .then(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        return 'settled';
+      });
+    const outcome = await Promise.race([settled, timeout]);
+    if (timerId !== undefined && typeof clearTimeoutFn === 'function') clearTimeoutFn(timerId);
+    if (outcome === 'timeout') return 'timeout';
+    if (!slot.inFlight()) return 'settled';
+  }
+  return 'settled';
+}
+
+/** Deliberate logout/account-switch decision: bounded-wait active save, then
+ * proceed if clean/saveable; otherwise ask the separate Stay/discard choice. */
+export async function waitAndDecideDeliberateExit({
+  slot,
+  isBlocked,
+  openChoice,
+  waitOptions,
+} = {}) {
+  const wait = await waitForLayoutSaveToSettle(slot, waitOptions);
+  if (wait === 'timeout' || (typeof isBlocked === 'function' && isBlocked() === true)) {
+    const proceed = typeof openChoice === 'function' ? await openChoice() : false;
+    return proceed === true ? 'discard' : 'stay';
+  }
+  return 'proceed';
+}
+
+/** Single-flight fetch with one coalesced trailing refetch. Only one run is in
+ * flight at a time; triggers during flight set one trailing flag; results are
+ * applied in sequence order (an older response can never apply after a newer). */
+export function createTrailingSingleFlight({ run, apply, fail } = {}) {
+  let inFlight = null;
+  let trailing = false;
+  let started = 0;
+  let applied = 0;
+  async function drain() {
+    while (true) {
+      trailing = false;
+      const seq = ++started;
+      try {
+        const value = await run(seq);
+        if (seq >= applied) {
+          applied = seq;
+          apply?.(value, seq);
+        }
+      } catch (err) {
+        if (seq >= applied) {
+          applied = seq;
+          fail?.(err, seq);
+        }
+      }
+      if (!trailing) break;
+    }
+    inFlight = null;
+  }
+  return {
+    trigger() {
+      if (inFlight) {
+        trailing = true;
+        return inFlight;
+      }
+      inFlight = drain();
+      return inFlight;
+    },
+    inFlight() { return inFlight !== null; },
+    trailing() { return trailing; },
+  };
 }

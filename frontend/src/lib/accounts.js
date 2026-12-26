@@ -31,7 +31,7 @@ import { lastUserId, setLastUserId, scopedKey } from './user-scope.js';
 // (it broke the settings contract tests), so the shell is loaded on use.
 async function prepareAccountSwitch(options = {}) {
   const shell = await import('./shell-services');
-  await shell.prepareAccountSwitch(options);
+  return shell.prepareAccountSwitch(options);
 }
 
 const RETURNING_KEY = 'choir.auth.returning';
@@ -169,8 +169,14 @@ function reload() {
  * 'member_signed_out' when that account's session is dead).
  */
 export async function switchAccount(userId) {
-  await prepareAccountSwitch({ deliberate: true });
-  const data = await postJSON('/auth/accounts/switch', { user_id: userId });
+  const prepared = await prepareAccountSwitch({ deliberate: true });
+  let data;
+  try {
+    data = await postJSON('/auth/accounts/switch', { user_id: userId });
+  } catch (err) {
+    prepared?.cancel?.();
+    throw err;
+  }
   setLastUserId(data?.user?.id || userId);
   announceSwitch(userId);
   reload();
@@ -180,11 +186,23 @@ export async function switchAccount(userId) {
 export async function signoutAccount(userId) {
   const accounts = await listAccounts().catch(() => []);
   const wasActive = accounts.find((a) => a.user_id === userId)?.active === true;
-  if (wasActive) await prepareAccountSwitch({ deliberate: true });
-  const data = await postJSON('/auth/accounts/signout', { user_id: userId });
+  const prepared = wasActive ? await prepareAccountSwitch({ deliberate: true }) : null;
+  let data;
+  try {
+    data = await postJSON('/auth/accounts/signout', { user_id: userId });
+  } catch (err) {
+    prepared?.cancel?.();
+    throw err;
+  }
   if (wasActive) {
     if (data.next_user_id) {
-      const next = await postJSON('/auth/accounts/switch', { user_id: data.next_user_id });
+      let next;
+      try {
+        next = await postJSON('/auth/accounts/switch', { user_id: data.next_user_id });
+      } catch (err) {
+        prepared?.cancel?.();
+        throw err;
+      }
       setLastUserId(next?.user?.id || data.next_user_id);
       announceSwitch(data.next_user_id);
     } else {
@@ -197,8 +215,13 @@ export async function signoutAccount(userId) {
 
 /** Sign out of every account on this browser (other devices stay signed in). */
 export async function logoutAllAccounts() {
-  await prepareAccountSwitch({ deliberate: true });
-  await postJSON('/auth/accounts/logout-all', {});
+  const prepared = await prepareAccountSwitch({ deliberate: true });
+  try {
+    await postJSON('/auth/accounts/logout-all', {});
+  } catch (err) {
+    prepared?.cancel?.();
+    throw err;
+  }
   announceSwitch('');
   reload();
 }

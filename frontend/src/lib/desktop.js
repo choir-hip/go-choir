@@ -124,6 +124,12 @@ export async function saveDesktopState(state, options = {}) {
     driver,
     expected_revision: expectedRevision,
   });
+  let bodyBytes = body.length;
+  try {
+    if (typeof TextEncoder !== 'undefined') bodyBytes = new TextEncoder().encode(body).length;
+  } catch (_err) {
+    bodyBytes = body.length;
+  }
   const res = await fetchWithRenewal('/api/desktop/state', {
     method: 'PUT',
     headers: {
@@ -133,7 +139,7 @@ export async function saveDesktopState(state, options = {}) {
       'X-Choir-Viewport': currentViewportProfile(),
       'X-Choir-Driver': driver ? 'true' : 'false',
     },
-    keepalive: options.keepalive === true && body.length < 60_000,
+    keepalive: options.keepalive === true && bodyBytes < 60_000,
     ...(options.signal ? { signal: options.signal } : {}),
     body,
   });

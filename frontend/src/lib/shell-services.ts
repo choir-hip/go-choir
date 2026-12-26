@@ -57,7 +57,7 @@ export interface ShellHost {
   showOverview?(): void;
   showDesktop?(): void;
   logout?(): void;
-  prepareAccountSwitch?(options?: { deliberate?: boolean }): Promise<void> | void;
+  prepareAccountSwitch?(options?: { deliberate?: boolean }): Promise<{ cancel?: () => void } | void> | { cancel?: () => void } | void;
   submitPrompt?(text: string, options: PromptOptions): Promise<void> | void;
 }
 
@@ -195,8 +195,8 @@ export function logout(): void {
 }
 
 /** Before an account switch: the desktop saves its state and closes its live channel. */
-export async function prepareAccountSwitch(options: { deliberate?: boolean } = {}): Promise<void> {
-  await host().prepareAccountSwitch?.(options);
+export async function prepareAccountSwitch(options: { deliberate?: boolean } = {}): Promise<{ cancel?: () => void } | void> {
+  return host().prepareAccountSwitch?.(options);
 }
 
 /** Send text through the prompt bar's door: the focused app agent takes it, or the conductor routes it. */
