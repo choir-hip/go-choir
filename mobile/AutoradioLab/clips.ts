@@ -13,8 +13,10 @@
 //  3. The same clip twice: held once.         4. A show's feed asked for at most once per session or retry, never on every draw.
 //  5. A clip the phone does not have (gone, never fetched): "That clip is not available any more."     6. A clip with no fingerprint: the episode.
 //  7. Open episode for a clip with no feed: nothing happens.     8. A show lists at most ten clips, ordered by clip id; a story lists at most three, in the server's order (best first).
-//  9. A fetch that lands after the account changed is dropped (the generation is taken before the request).   10. A fetched clip replaces the held one with the same id (a repaired fingerprint
-//     or range is picked up); ids absent from a response are kept.   11. The whole set is asked again each time a story page is reached from another page and on a retry tick; a failed ask is retried then.
+//  9. A fetch that lands after the account changed or after forget() is dropped (the generation and forget epoch are taken before the request); an older answer never merges over a newer kept one.
+//  10. A fetched clip replaces the held one with the same id (a repaired fingerprint or range is picked up); ids absent from a response are kept.
+//  11. The whole set is asked again each time a story page is reached from another page and on a retry tick; a failed ask is retried then.
+//  12. Waiting answers on one completed whole-set ask share that flight's single replacement (if any), never join another generation and never loop.
 
 import type { Result } from './app.contract.d.ts';
 import { accountGeneration, getJSON } from './api.ts';
@@ -93,8 +95,15 @@ const missedRouteIDs = new Set<string>();
 const routeFlights = new Map<string, { gen: number; p: Promise<boolean> }>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
-type WholeOutcome = 'ok' | 'failed' | 'refused';
-let asked = false, asking: { gen: number; p: Promise<WholeOutcome> } | null = null;
+type WholeOutcome = 'ok' | 'failed' | 'refused' | 'dropped';
+type WholeFlight = {
+  gen: number; order: number; epoch: number;
+  p: Promise<WholeOutcome>;
+  outcome?: WholeOutcome;
+  /** The single replacement promise (or null for no retry) shared by every waiting answer of this flight. */
+  successor?: Promise<WholeOutcome> | null;
+};
+let asked = false, asking: WholeFlight | null = null;
 let clipMiss: { gen: number; p: Promise<boolean> } | null = null;
 let lastTick = 0;
 let seq = 0;
@@ -102,6 +111,8 @@ let seq = 0;
 let latest: string[] = [];
 /** Whole requests in the order they were sent and the highest order kept: a late answer older than that one is ignored whole, cache rows included. `forget` moves the kept order past every pending request. */
 let wholeSent = 0, wholeKept = 0;
+/** Incremented by `forget()`: a flight from before it is dropped even in the same account generation. */
+let forgetEpoch = 0;
 /** Whether Shows → Latest was the page last asked, so coming back to it on the same tick asks the whole set again. */
 let latestOn = false;
 /** The story page last asked for ('' when the last page asked was not a story): a story reached from another page asks the whole set again. */
@@ -110,7 +121,7 @@ let lastStory = '';
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; latestOn = false; lastStory = ''; latest = []; wholeKept = ++wholeSent; }
+export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; latestOn = false; lastStory = ''; latest = []; forgetEpoch += 1; wholeKept = ++wholeSent; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
 function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); clearMiss(c.clipID); } }
@@ -217,18 +228,24 @@ export async function ensureClipRecord(clipID: string, route?: string): Promise<
 function tickOver(tick: number): void { if (tick !== lastTick) { lastTick = tick; askedFeeds.clear(); feedFlights.clear(); asked = false; } }
 
 /** Start one whole-set request. A refusal is not an answer: clearing `asked` lets the next answer ask again; a server or network failure stays once per tick/page until a retry tick or a return to the page. */
-function startWhole(gen: number): { gen: number; p: Promise<WholeOutcome> } {
+function startWhole(gen: number): WholeFlight {
   const order = ++wholeSent;
-  let flight!: { gen: number; p: Promise<WholeOutcome> };
-  const p = (async (): Promise<WholeOutcome> => {
+  const flight: WholeFlight = { gen, order, epoch: forgetEpoch, p: Promise.resolve('failed') };
+  asking = flight;
+  flight.p = (async (): Promise<WholeOutcome> => {
     let result: WholeOutcome = 'failed';
+    const stale = (): boolean => gen !== accountGeneration() || flight.epoch !== forgetEpoch;
     try {
       const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
-      if (gen !== accountGeneration()) result = 'ok';
+      if (stale()) result = 'dropped';
+      else if (order <= wholeKept) result = 'ok';                   // a newer whole answer is already kept
       else result = mergeWhole(body, order) ? 'ok' : 'failed';
     } catch (e) {
-      if (gen === accountGeneration()) result = refusedHere(e) ? 'refused' : 'failed';
+      if (stale()) result = 'dropped';
+      else if (order <= wholeKept) result = 'ok';                   // a newer whole answer is already kept
+      else result = refusedHere(e) ? 'refused' : 'failed';
     } finally {
+      flight.outcome = result;
       if (asking === flight) {
         asking = null;
         if (result === 'refused') asked = false;
@@ -236,25 +253,41 @@ function startWhole(gen: number): { gen: number; p: Promise<WholeOutcome> } {
     }
     return result;
   })();
-  flight = { gen, p };
-  asking = flight;
   return flight;
+}
+
+/** The one replacement promise (or null) shared by every waiting answer of a completed flight: a refusal or a failure after a return/tick cleared `asked` retries once; a same-page failure stays put. */
+function successorFor(shared: WholeFlight, gen: number): Promise<WholeOutcome> | null {
+  const outcome = shared.outcome;
+  if (outcome !== 'refused' && outcome !== 'failed') return null;
+  if (outcome === 'failed' && asked) return null;
+  let flight = asking;
+  if (flight && (flight.gen !== gen || flight.epoch !== forgetEpoch)) flight = null;
+  if (!flight) {
+    if (asked) return null;                                          // another ask already owns the slot
+    asked = true;
+    flight = startWhole(gen);
+  }
+  return flight.p;
 }
 
 /** The whole set (`GET /api/platform/podcast-clips?limit=200`): one request for every page, never one per story. (A data source has no clock: a pull to refresh is what asks again.) */
 async function ensureAll(): Promise<void> {
-  if (asking) {
-    const shared = asking;
+  const gen = accountGeneration();                                   // a clip set that lands after the account changed is not kept
+  if (asking && (asking.gen !== gen || asking.epoch !== forgetEpoch)) asking = null;
+  const shared = asking;
+  if (shared) {
     const outcome = await shared.p;
-    const live = shared.gen === accountGeneration() && !asking;
-    if (!live) return;
+    if (gen !== accountGeneration() || shared.gen !== gen || shared.epoch !== forgetEpoch) return;
     if (outcome === 'ok') { asked = true; return; }
-    if (outcome === 'failed' && asked) return;
-    // The starter answer was let go, or it failed after this caller's return/tick cleared asked: ask once in this answer.
+    if (outcome === 'dropped') return;
+    if (shared.successor === undefined) shared.successor = successorFor(shared, gen);
+    const replacement = shared.successor;
+    if (replacement) await replacement;                             // every waiter awaits the same single replacement, then returns
+    return;
   }
   if (asked) return;
-  const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
-  asked = true;                                                       // once a page or retry: a failure is asked again on the next return or tick, never on every draw
+  asked = true;                                                      // once a page or retry: a failure is asked again on the next return or tick, never on every draw
   await startWhole(gen).p;
 }
 

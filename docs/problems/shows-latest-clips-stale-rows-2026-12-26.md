@@ -73,6 +73,113 @@ timer or loop is armed. `latestClips` tracks whether Shows → Latest was the pa
 last asked and clears `asked` on return, like a story page; `parseClip` trims
 story titles.
 
+## Third review: shared completion invariant (2026-12-26)
+
+Found in independent review of `6e7b54978`, before landing. Three defects in the
+same day in one subsystem — `clips.ts`'s shared whole-set ask (`ensureAll`,
+`startWhole`, `asking`, `asked`) — are one recurring problem, not three patches:
+membership kept stale rows (F1–F8), the ask flag stayed set across a failure or
+let-go (F9–F12), and now waiters on one completed flight race each other to
+replace it (F13–F18).
+
+### Clustering and structural assessment
+
+All three live in the same boundary: one shared request is represented by a
+mutable global `asking` plus booleans that each caller re-reads after its own
+`await`. Membership and cache lived beside the flight; `asked`/`asking` were
+independent of the flight's outcome and era; after a flight settles, every
+waiter independently decides whether to retry and re-reads `asking`. That is
+how a waiter can see the first waiter's replacement as "someone else's ask",
+return empty before it lands, or why a failure clears `asked` into a race. A
+fourth local condition would keep moving the race.
+
+Cognitive-transform portfolio:
+
+Current uncertainty or obstacle: no local flag check makes all waiters of one
+completed ask observe the same replacement while preserving starter/wait-order,
+failure policy and the account boundary.
+
+Selected transforms:
+
+1. Name the real object — the unit is a whole-set flight with one outcome and
+   at most one successor; `asking` is only the current slot, not the plan.
+2. Find the load-bearing variable — per-flight `successor` and era (account
+   generation plus forget epoch), not whether `asking` is nonnull at a waiter's
+   resume.
+3. Counterfactual/adversarial boundary — deferred replacement, terminal
+   refusal/failure, `forget()`/account change, and a late older answer.
+
+Route-changing insights:
+
+- `asking !== null` cannot distinguish a legitimate same-generation successor
+  from another era's flight or from a waiter that must not retry; each waiter
+  deciding after `await` is the race.
+- Deciding the successor once per completed flight and storing its promise on
+  the flight makes every waiter of that flight await the same replacement,
+  once; the starter keeps its existing return-on-refusal behavior.
+- Classifying completion by generation, forget epoch and kept order as
+  `dropped` keeps stale completions from merging, setting `asked` or starting a
+  replacement.
+
+Changed plan:
+
+- implementation: flights carry outcome and a shared `successor`; `startWhole`
+  returns `ok`, `failed`, `refused` or `dropped`; waiters join only a same-era
+  flight and share one successor; same-page failure still suppresses retries.
+- verifier/evidence: F13–F18 added against `6e7b54978` (F13, F14 and F17
+  reproduce the defects), then pass with the existing F1–F12 and focused suites
+  in Bun; no native build.
+- scope: `mobile/AutoradioLab/clips.ts`, its focused tests, this record and the
+  changelog.
+- stopping condition: both three-caller deferred replacement cases return the
+  new shelf to both waiters with exactly two fetches; terminal refusal/failure
+  and forget/account cases settle as listed.
+
+Next high-information action: add F13–F18 to `clips.test.ts` and run them
+against `6e7b54978` before editing `clips.ts`.
+
+### Fix
+
+`WholeFlight` carries `outcome` and a single `successor` promise; `startWhole`
+records generation, forget epoch and keep order and resolves `ok`, `failed`,
+`refused` or `dropped` (a late answer after `forget()`, an account change or a
+newer kept whole answer never merges, never retries and never sets `asked`).
+On a completed flight, the first eligible waiter computes `successorFor` once:
+a refusal or a failure after a return/tick cleared `asked` starts or joins one
+same-era replacement, while a same-page failure stays unretried. Every waiter
+of that flight awaits the same `successor` once and returns; the starter still
+returns on its own outcome, and the entry checks never join another era's
+`asking`.
+
+Evidence: on `6e7b54978`, F13 and F14 fail because the second waiter settles
+empty before the deferred replacement, and F17 fails because the stale waiter
+sets `asked` after `forget()`. After the fix `clips.test.ts` is 66 pass, 0 fail
+and the focused six-file suite is 299 pass, 0 fail (1611 expect calls); the
+new F15, F16 and F18 also hold as guards for terminal refusal/failure and the
+account boundary.
+
+### Failure list
+
+- F13 Three callers share one whole-set answer that Exact lets go: the first
+  waiter starts the deferred replacement and the second waiter awaits that same
+  replacement (not return empty before it); both read the new shelf; exactly
+  two fetches.
+- F14 Three callers share a failed whole-set answer whose `asked` was cleared
+  by a retry tick: both waiters await one deferred shared replacement and read
+  its shelf; exactly two fetches.
+- F15 A replacement that is let go is terminal for that shared answer: all
+  waiters settle empty after the second fetch, no third request until a new
+  ask; a later ask still fetches because a refusal is not an answer.
+- F16 A replacement that fails is terminal for that shared answer: waiters
+  settle without a loop, `asked` stays set so a same-page redraw makes no
+  request, and a retry tick asks again.
+- F17 `forget()` during an in-flight answer drops it: waiters resolve without
+  starting a replacement, nothing merges, `asked` is not set by the stale
+  outcome, and a later ask fetches fresh.
+- F18 An account change during an in-flight answer drops the old flight: old
+  waiters resolve without joining or waiting on the new generation's flight,
+  the old rows never merge, and the new ask fetches its own fresh set.
+
 ## Remaining error
 
 Story "Hear it" rows and the programme writer's held set still sort the retained

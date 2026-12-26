@@ -606,6 +606,176 @@ describe('Latest Clips', () => {
     C.rememberClip(blank);
     expect(await C.clipAct('story', blank.clipID)).toMatchObject({ open: 'pub:/pub/texture/news', openTitle: 'Story' });
   });
+
+  test('F13 three callers share one deferred replacement after a let-go refusal', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((r) => { releaseSecond = r; });
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      await secondGate;
+      return Response.json({ clips: [mk(100), mk(101)] });
+    }) as typeof fetch;
+    const starter = shelfIDs(0);
+    const waiter1 = shelfIDs(0);
+    const waiter2 = shelfIDs(0);
+    rejectFirst(new Error('the answer was let go before this fetch'));
+    expect(await starter).toEqual([]);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toHaveLength(2);
+    let settled = 0;
+    waiter1.then(() => { settled += 1; }, () => { settled += 1; });
+    waiter2.then(() => { settled += 1; }, () => { settled += 1; });
+    await Promise.resolve(); await Promise.resolve();
+    expect(settled).toBe(0);
+    releaseSecond();
+    expect(await waiter1).toEqual(['clip-100', 'clip-101']);
+    expect(await waiter2).toEqual(['clip-100', 'clip-101']);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F14 three callers share one deferred replacement after a failure cleared asked on a retry tick', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((r) => { releaseSecond = r; });
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      await secondGate;
+      return Response.json({ clips: [mk(100), mk(101)] });
+    }) as typeof fetch;
+    const starter = shelfIDs(0);
+    const waiter1 = shelfIDs(1);
+    const waiter2 = shelfIDs(1);
+    rejectFirst(new Error('offline'));
+    expect(await starter).toEqual([]);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toHaveLength(2);
+    let settled = 0;
+    waiter1.then(() => { settled += 1; }, () => { settled += 1; });
+    waiter2.then(() => { settled += 1; }, () => { settled += 1; });
+    await Promise.resolve(); await Promise.resolve();
+    expect(settled).toBe(0);
+    releaseSecond();
+    expect(await waiter1).toEqual(['clip-100', 'clip-101']);
+    expect(await waiter2).toEqual(['clip-100', 'clip-101']);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F15 a refused replacement is terminal for shared waiters and the next ask fetches again', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let rejectSecond!: (e: Error) => void;
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      const k = ++n;
+      if (k === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      if (k === 2) return new Promise<Response>((_, reject) => { rejectSecond = reject; });
+      return Response.json({ clips: [mk(100)] });
+    }) as typeof fetch;
+    const starter = shelfIDs(0);
+    const waiter1 = shelfIDs(0);
+    const waiter2 = shelfIDs(0);
+    rejectFirst(new Error('the answer was let go before this fetch'));
+    expect(await starter).toEqual([]);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toHaveLength(2);
+    rejectSecond(new Error('the answer was let go before this reply; the request may already have been sent'));
+    expect(await waiter1).toEqual([]);
+    expect(await waiter2).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(await shelfIDs(0)).toEqual(['clip-100']);
+    expect(calls).toHaveLength(3);
+  });
+
+  test('F16 a failed replacement is terminal, a same-page redraw asks nothing, and a retry tick asks again', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      const k = ++n;
+      if (k === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      if (k === 2) return new Response('', { status: 500 });
+      return Response.json({ clips: [mk(100)] });
+    }) as typeof fetch;
+    const starter = shelfIDs(0);
+    const waiter1 = shelfIDs(1);
+    const waiter2 = shelfIDs(1);
+    rejectFirst(new Error('offline'));
+    expect(await starter).toEqual([]);
+    expect(await waiter1).toEqual([]);
+    expect(await waiter2).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(await shelfIDs(1)).toEqual([]);
+    expect(calls).toHaveLength(2);
+    expect(await shelfIDs(2)).toEqual(['clip-100']);
+    expect(calls).toHaveLength(3);
+  });
+
+  test('F17 forget drops an in-flight answer and its waiters without a replacement, stale merge or asked flag', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) { await gate; return Response.json({ clips: [mk(100)] }); }
+      return Response.json({ clips: [mk(200)] });
+    }) as typeof fetch;
+    const starter = shelfIDs(0);
+    const waiter1 = shelfIDs(0);
+    const waiter2 = shelfIDs(0);
+    C.forget();
+    release();
+    expect(await starter).toEqual([]);
+    expect(await waiter1).toEqual([]);
+    expect(await waiter2).toEqual([]);
+    expect(C.remembered()).toBe(0);
+    expect(calls).toHaveLength(1);
+    expect((await C.heldClips()).map((c) => c.clipID)).toEqual(['clip-200']);
+    expect(C.remembered()).toBe(1);
+    expect(C.clipRecordFor('clip-100')).toBe('');
+    expect(calls).toHaveLength(2);
+  });
+
+  test('F18 an account change drops the old flight, never joins it, and fetches fresh without a stale merge', async () => {
+    let releaseOld!: () => void;
+    let releaseNew!: () => void;
+    const oldGate = new Promise<void>((r) => { releaseOld = r; });
+    const newGate = new Promise<void>((r) => { releaseNew = r; });
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) { await oldGate; return Response.json({ clips: [mk(100)] }); }
+      await newGate;
+      return Response.json({ clips: [mk(200)] });
+    }) as typeof fetch;
+    const oldStarter = shelfIDs(0);
+    const oldWaiter1 = shelfIDs(0);
+    const oldWaiter2 = shelfIDs(0);
+    nextGeneration(); C.forget();
+    const fresh = shelfIDs(0);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toHaveLength(2);
+    expect(C.remembered()).toBe(0);
+    releaseOld();
+    expect(await oldStarter).toEqual([]);
+    expect(await oldWaiter1).toEqual([]);
+    expect(await oldWaiter2).toEqual([]);
+    expect(C.remembered()).toBe(0);
+    expect(calls).toHaveLength(2);
+    let settled = false;
+    fresh.then(() => { settled = true; });
+    await Promise.resolve(); await Promise.resolve();
+    expect(settled).toBe(false);
+    releaseNew();
+    expect(await fresh).toEqual(['clip-200']);
+    expect(C.remembered()).toBe(1);
+    expect(C.clipRecordFor('clip-100')).toBe('');
+    expect(calls).toHaveLength(2);
+  });
 });
 
 describe('Latest Clips contracts', () => {
