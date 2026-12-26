@@ -2,11 +2,33 @@ import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, sealingBlocked } from './api.ts';
 import { DESK_BREAKPOINT, loadDesktop, parseDeskURL, saveDeskFrames, validatedFrames, type Viewport } from './desk-layout.ts';
 import { emptyDeskStage, type DeskStageState } from './desk-stage.ts';
-import { noteWebStageChanged, pullDesktopState } from './desktop-sync.ts';
+import {
+  activeOwnerDigest,
+  cachedRemoteDesktop,
+  noteWebStageChanged,
+  pullDesktopState,
+  readAuthIdentity,
+} from './desktop-sync.ts';
 
 // Bind once after account settlement. A retired session cannot adopt a new generation.
 // Serialize across sessions so a stale write's cleanup precedes the new account's save.
 let pending = Promise.resolve(false);
+function remoteToStage(remote: NonNullable<ReturnType<typeof cachedRemoteDesktop>>['remote'], viewport: Viewport): DeskStageState {
+  const frames = validatedFrames(remote.frames, viewport);
+  const present = new Set(frames.map((f) => f.address));
+  const minimized = remote.minimized.filter((a) => present.has(a));
+  const maximized = remote.maximized !== '' && present.has(remote.maximized) && !minimized.includes(remote.maximized) ? remote.maximized : '';
+  const maxSaved = maximized !== '' ? validatedFrames(remote.maxSaved, viewport).filter((f) => f.address === maximized) : [];
+  return {
+    ...emptyDeskStage(),
+    frames,
+    floatFrames: frames,
+    focus: remote.focus,
+    minimized,
+    maximized,
+    maxSaved,
+  };
+}
 export function desktopSession(storage: Storage | undefined) {
   const generation = accountGeneration();
   const current = () => !sealingBlocked() && generation === accountGeneration();
@@ -14,23 +36,20 @@ export function desktopSession(storage: Storage | undefined) {
     async restore(viewport: Viewport, allowWebProbe = false): Promise<DeskStageState> {
       await pending;
       if (!current()) return emptyDeskStage();
-      const remote = await pullDesktopState(storage, allowWebProbe);
+      // Always prefer the cached remote snapshot (updated post-PUT, B5).
+      const cached = cachedRemoteDesktop();
+      if (cached && cached.remote.hasExact) return remoteToStage(cached.remote, viewport);
+      const auth = await readAuthIdentity({ allowWebProbe });
       if (!current()) return emptyDeskStage();
-      if (remote && remote.hasExact) {
-        const frames = validatedFrames(remote.frames, viewport);
-        const present = new Set(frames.map((f) => f.address));
-        const minimized = remote.minimized.filter((a) => present.has(a));
-        const maximized = remote.maximized !== '' && present.has(remote.maximized) && !minimized.includes(remote.maximized) ? remote.maximized : '';
-        const maxSaved = maximized !== '' ? validatedFrames(remote.maxSaved, viewport).filter((f) => f.address === maximized) : [];
-        return {
-          ...emptyDeskStage(),
-          frames,
-          floatFrames: frames,
-          focus: remote.focus,
-          minimized,
-          maximized,
-          maxSaved,
-        };
+      if (auth.kind === 'signedIn') {
+        const pulled = await pullDesktopState(storage, { allowWebProbe });
+        if (!current()) return emptyDeskStage();
+        if (pulled && pulled.remote.hasExact) return remoteToStage(pulled.remote, viewport);
+        const saved = await loadDesktop(storage, viewport);
+        if (!current()) return emptyDeskStage();
+        return saved.ownerDigest === auth.digest
+          ? { ...emptyDeskStage(), ...saved, floatFrames: saved.frames }
+          : emptyDeskStage();
       }
       const saved = await loadDesktop(storage, viewport);
       return current() ? { ...emptyDeskStage(), ...saved, floatFrames: saved.frames } : emptyDeskStage();
@@ -44,7 +63,8 @@ export function desktopSession(storage: Storage | undefined) {
       const size = { ...viewport };
       pending = pending.then(async () => {
         if (!current()) return false;
-        const ok = await saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved });
+        const ownerDigest = activeOwnerDigest();
+        const ok = await saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest });
         if (ok && current()) {
           noteWebStageChanged(storage, { frames, floatFrames, focus, tiled, minimized, maximized, maxSaved }, generation);
         }

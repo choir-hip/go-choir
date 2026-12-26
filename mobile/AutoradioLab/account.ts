@@ -39,7 +39,7 @@ import { forgetNotebook } from './notebook-run.ts';
 import { resetReaderForTest as forgetReader } from './reader.ts';
 import { wipePages, PAGES_FILE } from './pages.ts';
 import { wipeDeskFrames, DESK_FRAMES_FILE } from './desk-layout.ts';
-import { wipeDesktopSync } from './desktop-sync.ts';
+import { markAccountTransition, wipeDesktopSync } from './desktop-sync.ts';
 import { wipeTold, TOLD_FILE } from './cards.ts';
 import { wipeRecent, RECENT_FILE } from './recent-pages.ts';
 import { wipeSteer, STEER_FILE } from './steer.ts';
@@ -559,6 +559,7 @@ export function resetSettled(): void { settledValue = null; settling = null; set
 
 /** Keep the key a sign-in made and have the account reconciled again at the next answer: the new key may be another account's (the old one was refused), and `settleAccount` runs once per launch otherwise, so the old account's stored data would be read under the new key. `reconcile` then sees a stamp that is not this key's and wipes. */
 export function adoptKey(store: { set(n: string, v: string): void; forget(n: string): void }, key: string, keyId: string): void {
+  markAccountTransition();
   keepKey(store, key, keyId);
   resetSettled();
 }

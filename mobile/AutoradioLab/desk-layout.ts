@@ -248,12 +248,13 @@ export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
 function encodeFrames(
   list: DeskFrame[],
   focus?: string,
-  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[] },
+  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[]; ownerDigest?: string },
 ): Uint8Array {
   const payload: Record<string, unknown> = { frames: list, focus };
   if (extra?.minimized && extra.minimized.length > 0) payload.minimized = extra.minimized;
   if (extra?.maximized) payload.maximized = extra.maximized;
   if (extra?.maxSaved && extra.maxSaved.length > 0) payload.maxSaved = extra.maxSaved;
+  if (extra?.ownerDigest) payload.ownerDigest = extra.ownerDigest;
   return new TextEncoder().encode(JSON.stringify(payload));
 }
 
@@ -263,6 +264,7 @@ export type LoadedDesktop = {
   minimized: string[];
   maximized: string;
   maxSaved: DeskFrame[];
+  ownerDigest: string;
 };
 
 /** Read the saved desk frames; missing, corrupt, oversized or malformed files answer [] (never a throw). */
@@ -271,7 +273,7 @@ export async function loadDeskFrames(storage: Storage | undefined, viewport: Vie
 }
 
 export async function loadDesktop(storage: Storage | undefined, viewport: Viewport): Promise<LoadedDesktop> {
-  const empty: LoadedDesktop = { frames: [], focus: '', minimized: [], maximized: '', maxSaved: [] };
+  const empty: LoadedDesktop = { frames: [], focus: '', minimized: [], maximized: '', maxSaved: [], ownerDigest: '' };
   if (!storage) return empty;
   const gen = accountGeneration();
   let buf: ArrayBuffer;
@@ -285,6 +287,7 @@ export async function loadDesktop(storage: Storage | undefined, viewport: Viewpo
   const frames = validatedFrames(raw, viewport);
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const focus = obj.focus;
+  const ownerDigest = typeof obj.ownerDigest === 'string' ? obj.ownerDigest : '';
   const minimized = Array.isArray(obj.minimized)
     ? [...new Set(obj.minimized.filter((a): a is string => typeof a === 'string' && a !== '' && a.length <= DESK_FRAMES_MAX_ADDRESS && frames.some((f) => f.address === a)))]
     : [];
@@ -298,6 +301,7 @@ export async function loadDesktop(storage: Storage | undefined, viewport: Viewpo
     minimized,
     maximized,
     maxSaved,
+    ownerDigest,
   };
 }
 
@@ -307,7 +311,7 @@ export async function saveDeskFrames(
   frames: readonly DeskFrame[],
   viewport: Viewport,
   focus?: string,
-  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[] },
+  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[]; ownerDigest?: string },
 ): Promise<boolean> {
   if (!storage) return false;
   const gen = accountGeneration();
@@ -316,10 +320,11 @@ export async function saveDeskFrames(
     minimized: (extra.minimized ?? []).filter((a) => typeof a === 'string' && list.some((f) => f.address === a)),
     maximized: typeof extra.maximized === 'string' && list.some((f) => f.address === extra.maximized) ? extra.maximized : '',
     maxSaved: extra.maxSaved ? validatedFrames({ frames: extra.maxSaved }, viewport).filter((f) => f.address === extra.maximized) : [],
+    ownerDigest: typeof extra.ownerDigest === 'string' ? extra.ownerDigest : '',
   } : undefined;
   let n = list.length;
   let bytes = encodeFrames(list, focus, cleanExtra);
-  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus); }
+  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus, cleanExtra ? { ownerDigest: cleanExtra.ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
   return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
 }
@@ -333,6 +338,7 @@ export async function saveDesktopCache(
   minimized: readonly string[],
   maximized: string,
   maxSaved: readonly DeskFrame[],
+  ownerDigest = '',
 ): Promise<boolean> {
   if (!storage || gen !== accountGeneration()) return false;
   const cleanFrames: DeskFrame[] = [];
@@ -357,10 +363,11 @@ export async function saveDesktopCache(
     maxSaved: maxSaved
       .filter((f) => f && f.address === maximized && finite(f.x) && finite(f.y) && finite(f.w) && finite(f.h))
       .map((f) => ({ address: f.address, x: Math.round(f.x), y: Math.round(f.y), w: Math.max(1, Math.round(f.w)), h: Math.max(1, Math.round(f.h)), z: 0 })),
+    ownerDigest,
   };
   let n = cleanFrames.length;
   let bytes = encodeFrames(cleanFrames, focus, cleanExtra);
-  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(cleanFrames.slice(cleanFrames.length - n)), focus); }
+  while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(cleanFrames.slice(cleanFrames.length - n)), focus, ownerDigest ? { ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
   return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
 }

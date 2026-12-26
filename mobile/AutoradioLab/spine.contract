@@ -60,7 +60,7 @@ members Autoradio
   // once per request id and gives the new view; the set is read again after it.
   resource preq = pageRequest() as shape PageRequest else empty()
   resource preqd = pageRequested(preq.id, preq.address, preq.title) as shape PageList else empty()
-  resource pgs = pagesView(`${signedOutTick}|${au.signedIn}`, preqd.top) as shape PageList else empty()
+  resource pgs = pagesView(signedOutTick, preqd.top) as shape PageList else empty()
   derive pg = pgs
   // The themes are shared code (themes.ts, both platforms). The system's scheme and Reduce Motion are Exact's own facts (`vp`, members-stack.contract); until the first answer lands, firstTheme: the whole bundled default theme (every field; themes.test.ts P1 keeps it in step), resolved for vp.prefersReducedMotion.
   resource thLoaded = theme(vp.prefersColorScheme, vp.prefersReducedMotion) as shape Theme else empty()
@@ -114,6 +114,23 @@ members Autoradio
   // The shared set's handles (pages.ts); each refreshes the shared view.
   mutation pms as shape PageList refreshes pgs
   mutation pcs as shape PageList refreshes pgs
+  // Contract-awaited per-account desktop-state sync (desktop-sync.ts): runs on Exact 2 native and Exact 3 Web with zero unawaited timers.
+  mutation dsyncPull as shape SettingsAck refreshes pgs
+  mutation dsyncPush as shape SettingsAck refreshes pgs
+  derive dsyncPullTarget = `${acs.state}|${signedOutTick}|${hpg.visibilityState}|${hpg.hasFocus}`
+  state dsyncPulledKey = ""
+  action desktopSyncPullNow
+    dsyncPulledKey = dsyncPullTarget
+    send dsyncPull = desktopSyncPull(acs.state)
+  task desktopSyncPullTask when acs.state == "signedIn" and hpg.visibilityState == "visible" and dsyncPulledKey != dsyncPullTarget key=dsyncPullTarget
+    after(50, desktopSyncPullNow)
+  derive dsyncPushTarget = `${acs.state}|${signedOutTick}|${pg.count}|${pg.top}|${pg.rows.slice(0, 64).map(r => `${r.address}:${r.pinned}`).join(",")}`
+  state dsyncPushedKey = ""
+  action desktopSyncPushNow
+    dsyncPushedKey = dsyncPushTarget
+    send dsyncPush = desktopSyncPush(acs.state)
+  task desktopSyncPushTask when acs.state == "signedIn" and pg.count > 0 and dsyncPushedKey != dsyncPushTarget key=dsyncPushTarget
+    after(300, desktopSyncPushNow)
 
   // The layer above the page: "" (none), "menu" (the mark's navigation sheet, launcher-layer). The expanded player is gone: the
   // Autoradio page (radio.contract, the app's opening surface) is where the radio is read.

@@ -23,7 +23,7 @@ export function visualSentence(rawDeck: unknown, rawAir: unknown): number {
   rewrite('pages.ts',[
     ["export const RADIO =",`import {loadDesktop, DESK_BREAKPOINT} from './desk-layout.ts';
 export const RADIO =`],
-    ['        const named = launchRoute();',`        if (!syncedAccountDigest() && onWeb() && globalThis.innerWidth >= DESK_BREAKPOINT) {
+    ['        if (!launchDeepLinkRead) {',`        if (!cachedRemoteDesktop() && onWeb() && globalThis.innerWidth >= DESK_BREAKPOINT) {
           const savedDesk = await loadDesktop(storage,{width:globalThis.innerWidth,height:globalThis.innerHeight});
           if (mine !== epoch) return;
           for (const frame of savedDesk.frames) {
@@ -31,7 +31,7 @@ export const RADIO =`],
           }
           if (savedDesk.focus && pages.some(p=>p.address===savedDesk.focus)) focusLocked(savedDesk.focus);
         }
-        const named = launchRoute();`],
+        if (!launchDeepLinkRead) {`],
   ]);
   rewrite('members-stack.contract',[
     ['  action focusPage(address: string)\n    let addr = canonicalAddr(address)\n    order = [addr].concat(order.filter(a => a != addr))\n    deskShow(addr)',

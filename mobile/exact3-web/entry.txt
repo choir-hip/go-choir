@@ -66,17 +66,19 @@ let session: ReturnType<typeof desktopSession> | undefined;
 let generation = -1;
 let sessionToken = -1;
 const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:'',maxSaved:[],generation:-1});
-export function desktopGeneration(tick:number,signOut:string,account:string) {
-  return accountGeneration() * 2 + (account === 'signedIn' ? 1 : 0);
+export function desktopGeneration(tick:number,signOut:string,account:string,syncRev='') {
+  return accountGeneration() * 1_000_000 + (parseInt(syncRev, 10) || 0) * 2 + (account === 'signedIn' ? 1 : 0);
 }
 export async function desktopLoad(width:number,height:number,account:string,expected=desktopGeneration(0,'',account)) {
-  if (sealingBlocked() || expected !== desktopGeneration(0,'',account)) return emptySaved();
   const at = accountGeneration();
+  const parity = account === 'signedIn' ? 1 : 0;
+  if (sealingBlocked() || expected < 0 || Math.floor(expected / 1_000_000) !== at || (expected % 2) !== parity) return emptySaved();
   if (generation !== at || !session) {
     generation = at;
     session = desktopSession(storage);
   }
-  const restored = await session.restore({width,height}, account === 'signedIn');
+  // Strictly local-first / cached-remote: never block desktopLoad on a network GET.
+  const restored = await session.restore({width,height}, false);
   if (sealingBlocked() || at !== accountGeneration()) return emptySaved();
   sessionToken = expected;
   return {

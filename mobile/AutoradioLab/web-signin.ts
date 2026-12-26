@@ -2,6 +2,7 @@
 import type { WebSignIn } from './app-signin.ts';
 import { apiOrigin, forgetCredentials, openWebSignIn, resetSession, signInSessionRead, webSignInOutstanding } from './api.ts';
 import { resetSettled } from './account.ts';
+import { markAccountTransition } from './desktop-sync.ts';
 import { inBrowser, webCookieEligible } from './origin.ts';
 
 /** Build the browser sign-in environment. Passing `platform === 'web'` fails closed (`eligible: false`)
@@ -15,6 +16,6 @@ export function webSignInEnv(platform = ''): WebSignIn | undefined {
     sending: openWebSignIn,
     outstanding: webSignInOutstanding,
     // As `adoptKey` does for a phone's new key: the next answer reconciles again, so another account's stored data is wiped before any source answers. A key left in this browser from before is forgotten locally (not revoked via `/auth/api-keys`, which browsers must never call): it would outrank the cookie.
-    adopt: () => { forgetCredentials(); resetSession(); resetSettled(); },
+    adopt: () => { markAccountTransition(); forgetCredentials(); resetSession(); resetSettled(); },
   };
 }

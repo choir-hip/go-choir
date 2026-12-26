@@ -2,17 +2,17 @@
 // Syncs open pages, focus/recency, pinned flags, openers, and Web window geometry/mode/restored_geometry through the
 // existing authenticated `/api/desktop/state` endpoint (`GET` / `PUT`, `driver: true`).
 //
-// Invariants (desktop-sync.test.ts D1-D9):
-//  - Signed-out: ZERO requests to `/api/desktop/state` (no 401s); local files stay local-only signed-out state.
-//  - Signed-in: local files act as fast offline cache; single-flight generation-fenced GET on boot/sign-in/account settle;
-//    debounced/coalesced generation-fenced PUT on mutations; transient errors degrade to local cache without throwing.
-//  - Web writes `has_geometry: true` with real integer geometry, `mode`, `restored_geometry`, and `z_index` 1..N.
-//  - Mobile preserves surviving addresses' `geometry`, `restored_geometry`, `mode`, and `has_geometry` verbatim from the
-//    last remote snapshot; pages newly opened on Mobile get `has_geometry: false` with server-valid 600x400 placeholder
-//    geometry so Web auto-places them via `defaultFrame(...)`.
-//  - Non-Exact Svelte windows (lacking `app_context.exact_v === 1`) pass through untouched across every PUT.
-//  - Sign-out / account switch cancels pending PUTs immediately, drops stale in-flight GET/PUT replies, and wipes
-//    in-memory snapshot/passthrough entries (`account.ts` WIPES `desktop-sync`).
+// Design invariants (desktop-sync.test.ts D1-D10, B1-B8, S1-3, TZ):
+//  - ZERO unawaited setTimeout calls: sync runs strictly inside Contract-awaited mutations/tasks (`spine.contract`, `desktop.txt`).
+//  - Local-first: `pages.ts` `load()` reads ONLY local cache (never blocks on network GET).
+//  - Every local cache file carries `ownerDigest`. Untagged legacy files are treated as signed-out/unowned and NEVER uploaded.
+//  - `sawSignedOut` flips true ONLY on confirmed `keyState().state === 'absent'` (never on deferred web probe or unreadable/transient).
+//  - Every `PUT` verifies fresh auth (bypassing the 2 s Web cookie cache), performs a fresh `GET /api/desktop/state` first,
+//    merges ONLY the local delta on top (preserving remote Svelte passthrough + other devices' Exact windows & geometry),
+//    and updates the cached remote snapshot + local cache post-`PUT`.
+//  - Mobile preserves surviving addresses' `geometry`, `restored_geometry`, `mode`, and `has_geometry` verbatim;
+//    newly opened Mobile pages get `has_geometry: false` with server-valid 600x400 placeholder geometry.
+//  - Monotonic `putRunId` lets `wipeDesktopSync()` clear `putFlight` immediately across account switches.
 
 import type { Storage } from './app.contract.d.ts';
 import {
@@ -21,23 +21,26 @@ import {
   authedJSON,
   keyState,
   onSignOutBegin,
+  probeWebSession,
   rejectedDigest,
   sealingBlocked,
+  webCookieMode,
 } from './api.ts';
 import { webCookieEligible } from './origin.ts';
 import {
   MAX_WINDOWS,
+  loadDesktop,
   saveDesktopCache,
   wipeDeskFrames,
   type DeskFrame,
 } from './desk-layout.ts';
 import type { DeskStageState } from './desk-stage.ts';
-import { canonical, defaultTitle, kindOf, PAGES_FILE, type Page } from './pages.ts';
+import { canonical, defaultTitle, kindOf, type Page } from './pages.ts';
 
 export const DESKTOP_STATE_PATH = '/api/desktop/state';
 export const EXACT_WINDOW_VERSION = 1;
-export const DEFAULT_PUT_DEBOUNCE_MS = 250;
 export const PLACEHOLDER_GEOMETRY: ServerWindowGeometry = { x: 100, y: 100, width: 600, height: 400 };
+const RADIO_ADDRESS = 'radio:';
 
 export type ServerWindowMode = 'normal' | 'minimized' | 'maximized';
 export type ServerWindowGeometry = { x: number; y: number; width: number; height: number };
@@ -79,6 +82,28 @@ export type ParsedRemoteDesktop = {
   byAddress: Map<string, ServerWindowState>;
 };
 
+export type AuthIdentity =
+  | { kind: 'signedIn'; digest: string }
+  | { kind: 'signedOut' }
+  | { kind: 'deferred' }
+  | { kind: 'unreadable' };
+
+export type PendingDelta = {
+  ownerDigest: string;
+  opened: Map<string, Page>;
+  closed: Set<string>;
+  pinned: Map<string, boolean>;
+  focused: string;
+  stageFrames: Map<string, DeskFrame>;
+  stageMinimized: string[] | null;
+  stageMaximized: string | null;
+  stageMaxSaved: DeskFrame[] | null;
+  stageFocus: string | null;
+  stageDirty: boolean;
+  dirty: boolean;
+  seq: number;
+};
+
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 function validGeometry(raw: unknown): ServerWindowGeometry | null {
@@ -112,6 +137,42 @@ function cloneWindow(w: ServerWindowState): ServerWindowState {
     out.app_context = { ...w.app_context };
   }
   return out;
+}
+
+function emptyDelta(ownerDigest = ''): PendingDelta {
+  return {
+    ownerDigest,
+    opened: new Map(),
+    closed: new Set(),
+    pinned: new Map(),
+    focused: '',
+    stageFrames: new Map(),
+    stageMinimized: null,
+    stageMaximized: null,
+    stageMaxSaved: null,
+    stageFocus: null,
+    stageDirty: false,
+    dirty: false,
+    seq: 0,
+  };
+}
+
+function cloneDelta(d: PendingDelta): PendingDelta {
+  return {
+    ownerDigest: d.ownerDigest,
+    opened: new Map([...d.opened.entries()].map(([k, v]) => [k, { ...v }])),
+    closed: new Set(d.closed),
+    pinned: new Map(d.pinned),
+    focused: d.focused,
+    stageFrames: new Map([...d.stageFrames.entries()].map(([k, v]) => [k, { ...v }])),
+    stageMinimized: d.stageMinimized ? d.stageMinimized.slice() : null,
+    stageMaximized: d.stageMaximized,
+    stageMaxSaved: d.stageMaxSaved ? d.stageMaxSaved.map((f) => ({ ...f })) : null,
+    stageFocus: d.stageFocus,
+    stageDirty: d.stageDirty,
+    dirty: d.dirty,
+    seq: d.seq,
+  };
 }
 
 export function isExactWindow(raw: unknown): raw is ServerWindowState {
@@ -208,11 +269,11 @@ export function parseServerDesktopState(raw: unknown): ParsedRemoteDesktop {
 
   const pages = exactEntries.map((e) => e.page);
 
-  // Web frames: ONLY windows with `has_geometry: true`, ordered bottom-to-top by z_index.
+  // Web frames: ONLY windows with `has_geometry: true`, ordered bottom-to-top by z_index, keeping topmost MAX_WINDOWS.
   const geomEntries = exactEntries
     .filter((e) => e.hasGeometry)
     .sort((a, b) => a.win.z_index - b.win.z_index || a.seq - b.seq)
-    .slice(0, MAX_WINDOWS);
+    .slice(-MAX_WINDOWS);
   const frames: DeskFrame[] = geomEntries.map((e, i) => ({
     address: e.page.address,
     x: e.win.geometry.x,
@@ -291,7 +352,6 @@ export function buildDesktopPayload(args: {
       const c = canonical(f.address);
       if (c !== '' && !frameMap.has(c)) frameMap.set(c, f);
     }
-    // Only synthesize pages from stage frames when called standalone without pages.ts state.
     if (uniquePages.length === 0) {
       for (const [addr] of frameMap) {
         if (!seen.has(addr)) {
@@ -310,8 +370,6 @@ export function buildDesktopPayload(args: {
     const maxAddr = args.stage.maximized ? canonical(args.stage.maximized) : '';
     const focusAddr = args.stage.focus ? canonical(args.stage.focus) : '';
 
-    // Order bottom-to-top: non-frame pages first (oldest->newest), then framed windows by frame.z ascending,
-    // with the focused non-minimized window guaranteed at the top so server topVisibleWindowID matches.
     ordered = uniquePages.slice().sort((a, b) => {
       const aFocus = focusAddr !== '' && a.address === focusAddr && !minSet.has(a.address);
       const bFocus = focusAddr !== '' && b.address === focusAddr && !minSet.has(b.address);
@@ -369,8 +427,6 @@ export function buildDesktopPayload(args: {
       };
     });
   } else {
-    // Mobile / pages-only mode: reverse recency (least recent = z 1, most recent = z N), preserving surviving Web
-    // geometry, restored_geometry, mode, and has_geometry verbatim from `previousByAddress`.
     ordered = uniquePages
       .slice()
       .sort((a, b) => (recencyRank.get(b.address) ?? 0) - (recencyRank.get(a.address) ?? 0));
@@ -433,6 +489,156 @@ export function buildDesktopPayload(args: {
   };
 }
 
+/** Merge ONLY the local delta onto a fresh remote snapshot (preserving remote Svelte passthrough and other devices' Exact windows & geometry). */
+export function mergeDeltaOntoRemote(
+  remote: ParsedRemoteDesktop,
+  delta: PendingDelta,
+  localFallback?: { pages: readonly Page[]; recency: readonly string[]; ownerDigest: string },
+): DesktopSavePayload {
+  const useLocalSeed = !remote.hasExact && !!localFallback && localFallback.ownerDigest !== '' && localFallback.ownerDigest === delta.ownerDigest;
+  const basePages = useLocalSeed ? localFallback!.pages : remote.pages;
+  const baseRecency = useLocalSeed ? localFallback!.recency : remote.recency;
+
+  const pageMap = new Map<string, Page>();
+  for (const p of basePages) {
+    const addr = canonical(p.address);
+    if (addr === '' || addr.length > 2048 || (addr !== RADIO_ADDRESS && delta.closed.has(addr))) continue;
+    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr), opener: p.opener ? canonical(p.opener) : '' });
+  }
+  for (const [addr, p] of delta.opened) {
+    if (addr === '' || addr.length > 2048 || (addr !== RADIO_ADDRESS && delta.closed.has(addr))) continue;
+    pageMap.set(addr, { ...p, address: addr, kind: kindOf(addr), opener: p.opener ? canonical(p.opener) : '' });
+  }
+  for (const [addr, pinned] of delta.pinned) {
+    const existing = pageMap.get(addr);
+    if (existing) pageMap.set(addr, { ...existing, pinned });
+  }
+  if (pageMap.size > 0 && !pageMap.has(RADIO_ADDRESS)) {
+    pageMap.set(RADIO_ADDRESS, { address: RADIO_ADDRESS, kind: 'radio', title: 'Autoradio', opener: '', pinned: false });
+  }
+
+  const recency: string[] = [];
+  const pushRec = (raw: string) => {
+    const c = canonical(raw);
+    if (pageMap.has(c) && !recency.includes(c)) recency.push(c);
+  };
+  if (delta.focused !== '') pushRec(delta.focused);
+  for (const [addr] of [...delta.opened.entries()].reverse()) pushRec(addr);
+  for (const r of baseRecency) pushRec(r);
+  for (const addr of pageMap.keys()) pushRec(addr);
+
+  const stageActive = delta.stageDirty;
+  const stageMinSet = delta.stageMinimized ? new Set(delta.stageMinimized.map(canonical)) : null;
+  const stageMaxAddr = delta.stageMaximized !== null ? (delta.stageMaximized === '' ? '' : canonical(delta.stageMaximized)) : null;
+  const stageMaxSavedMap = new Map<string, DeskFrame>();
+  if (delta.stageMaxSaved) {
+    for (const f of delta.stageMaxSaved) {
+      const c = canonical(f.address);
+      if (c !== '') stageMaxSavedMap.set(c, f);
+    }
+  }
+  const stageFocusAddr = delta.stageFocus !== null && delta.stageFocus !== '' ? canonical(delta.stageFocus) : '';
+  const recencyRank = new Map<string, number>();
+  recency.forEach((a, i) => recencyRank.set(a, i));
+
+  const ordered = [...pageMap.values()].sort((a, b) => {
+    if (stageActive) {
+      const aFocus = stageFocusAddr !== '' && a.address === stageFocusAddr && !(stageMinSet?.has(a.address) ?? false);
+      const bFocus = stageFocusAddr !== '' && b.address === stageFocusAddr && !(stageMinSet?.has(b.address) ?? false);
+      if (aFocus !== bFocus) return aFocus ? 1 : -1;
+      const fa = delta.stageFrames.get(a.address);
+      const fb = delta.stageFrames.get(b.address);
+      if (fa && fb) return fa.z - fb.z;
+      if (fa !== fb) return fa ? 1 : -1;
+    }
+    return (recencyRank.get(b.address) ?? 0) - (recencyRank.get(a.address) ?? 0);
+  });
+
+  const exactWindows: ServerWindowState[] = ordered.map((page, i) => {
+    const prev = remote.byAddress.get(page.address);
+    const frame = stageActive ? delta.stageFrames.get(page.address) : undefined;
+    if (frame) {
+      const isMin = stageMinSet ? stageMinSet.has(page.address) : prev?.mode === 'minimized';
+      const isMax = !isMin && (stageMaxAddr !== null ? stageMaxAddr === page.address : prev?.mode === 'maximized');
+      const mode: ServerWindowMode = isMin ? 'minimized' : isMax ? 'maximized' : 'normal';
+      let restoredGeometry: ServerWindowGeometry | undefined;
+      if (mode === 'maximized') {
+        const saved = stageMaxSavedMap.get(page.address);
+        if (saved) restoredGeometry = intGeometry(saved.x, saved.y, saved.w, saved.h);
+        else if (prev?.restored_geometry) restoredGeometry = intGeometry(prev.restored_geometry.x, prev.restored_geometry.y, prev.restored_geometry.width, prev.restored_geometry.height);
+      }
+      return {
+        window_id: page.address,
+        app_id: page.kind,
+        title: page.title,
+        geometry: intGeometry(frame.x, frame.y, frame.w, frame.h),
+        ...(restoredGeometry ? { restored_geometry: restoredGeometry } : {}),
+        mode,
+        z_index: i + 1,
+        app_context: {
+          exact_v: EXACT_WINDOW_VERSION,
+          address: page.address,
+          opener: page.opener,
+          pinned: page.pinned,
+          has_geometry: true,
+        },
+      };
+    }
+    if (prev) {
+      const restored = prev.restored_geometry
+        ? intGeometry(prev.restored_geometry.x, prev.restored_geometry.y, prev.restored_geometry.width, prev.restored_geometry.height)
+        : undefined;
+      return {
+        window_id: page.address,
+        app_id: page.kind,
+        title: page.title,
+        geometry: intGeometry(prev.geometry.x, prev.geometry.y, prev.geometry.width, prev.geometry.height),
+        ...(restored ? { restored_geometry: restored } : {}),
+        mode: prev.mode,
+        z_index: i + 1,
+        app_context: {
+          exact_v: EXACT_WINDOW_VERSION,
+          address: page.address,
+          opener: page.opener,
+          pinned: page.pinned,
+          has_geometry: prev.app_context?.has_geometry === true,
+        },
+      };
+    }
+    return {
+      window_id: page.address,
+      app_id: page.kind,
+      title: page.title,
+      geometry: { ...PLACEHOLDER_GEOMETRY },
+      mode: 'normal',
+      z_index: i + 1,
+      app_context: {
+        exact_v: EXACT_WINDOW_VERSION,
+        address: page.address,
+        opener: page.opener,
+        pinned: page.pinned,
+        has_geometry: false,
+      },
+    };
+  });
+
+  let activeWindowId = '';
+  let activeZ = -1;
+  for (const w of exactWindows) {
+    if (w.mode === 'minimized') continue;
+    if (activeWindowId === '' || w.z_index >= activeZ) {
+      activeWindowId = w.window_id;
+      activeZ = w.z_index;
+    }
+  }
+
+  return {
+    windows: [...remote.passthrough.map(cloneWindow), ...exactWindows],
+    active_window_id: activeWindowId,
+    driver: true,
+  };
+}
+
 function payloadSignature(payload: { windows: readonly ServerWindowState[]; active_window_id: string }): string {
   const normalized = payload.windows.map((w) => {
     if (!isExactWindow(w)) return w;
@@ -450,287 +656,388 @@ function payloadSignature(payload: { windows: readonly ServerWindowState[]; acti
   return JSON.stringify({ windows: normalized, active_window_id: payload.active_window_id });
 }
 
-// ---- stateful sync coordinator (generation-fenced, single-flight GET, debounced/coalesced PUT) ----
+function remoteSignature(remote: ParsedRemoteDesktop): string {
+  const sortedExact = [...remote.byAddress.values()].sort((a, b) => a.z_index - b.z_index);
+  return payloadSignature({ windows: [...remote.passthrough, ...sortedExact], active_window_id: remote.focus });
+}
+
+// ---- stateful sync coordinator (local-first, owner-tagged, Contract-awaited, monotonic putRunId) ----
 
 let passthrough: ServerWindowState[] = [];
 let byAddress = new Map<string, ServerWindowState>();
-let lastPages: { pages: Page[]; recency: string[] } | null = null;
-let lastStage: DeskStageState | null = null;
 let lastSyncedSig = '';
+let lastAppliedSig = '';
 let pulled: { gen: number; digest: string; remote: ParsedRemoteDesktop } | null = null;
-let pullFlight: { gen: number; digest: string; p: Promise<ParsedRemoteDesktop | null> } | null = null;
+let pullFlight: { gen: number; digest: string; runId: number; p: Promise<{ digest: string; remote: ParsedRemoteDesktop; wipeLocal: boolean } | null> } | null = null;
 let syncEpoch = 0;
 let lastAuthDigest = '';
+let localCacheOwnerDigest = '';
 let sawSignedOut = false;
+let pendingDelta: PendingDelta = emptyDelta('');
 
-let debounceMs = DEFAULT_PUT_DEBOUNCE_MS;
-let putTimer: ReturnType<typeof setTimeout> | null = null;
-let putFlight: Promise<void> | null = null;
-let putDirty = false;
-let putGen = -1;
-let putStorage: Storage | undefined;
-
-export function desktopSyncEpoch(): number { return syncEpoch; }
-export function syncedAccountDigest(): string { return pulled && pulled.gen === accountGeneration() ? pulled.digest : ''; }
-
-export function setDesktopSyncDebounceForTest(ms: number | undefined): void {
-  debounceMs = ms ?? DEFAULT_PUT_DEBOUNCE_MS;
-}
-
-function cancelPendingPut(): void {
-  if (putTimer !== null) {
-    clearTimeout(putTimer);
-    putTimer = null;
-  }
-  putDirty = false;
-  putGen = -1;
-}
+let putRunId = 0;
+let putFlight: Promise<boolean> | null = null;
+let putFlightRunId = -1;
 
 let signOutHooked = false;
 function ensureSignOutHook(): void {
   if (signOutHooked) return;
   signOutHooked = true;
-  onSignOutBegin(() => { cancelPendingPut(); });
+  onSignOutBegin(() => {
+    putRunId += 1;
+    putFlight = null;
+    putFlightRunId = -1;
+    pendingDelta = emptyDelta('');
+  });
 }
 
-async function signedInDigest(allowWebProbe = false): Promise<string | null> {
-  if (sealingBlocked()) return null;
-  if (webCookieEligible(apiOrigin()) && !allowWebProbe && lastAuthDigest === '') return null;
+function resetAccountMemory(): void {
+  putRunId += 1;
+  putFlight = null;
+  putFlightRunId = -1;
+  passthrough = [];
+  byAddress.clear();
+  lastSyncedSig = '';
+  lastAppliedSig = '';
+  pulled = null;
+  pullFlight = null;
+  pendingDelta = emptyDelta('');
+  lastAuthDigest = '';
+  localCacheOwnerDigest = '';
+  sawSignedOut = false;
+}
+
+export function desktopSyncEpoch(): number { return syncEpoch; }
+export function syncedAccountDigest(): string { return pulled && pulled.gen === accountGeneration() && !sealingBlocked() ? pulled.digest : ''; }
+export function cachedRemoteDesktop(): { gen: number; digest: string; remote: ParsedRemoteDesktop } | null {
+  return pulled && pulled.gen === accountGeneration() && !sealingBlocked() ? pulled : null;
+}
+export function activeOwnerDigest(): string {
+  return lastAuthDigest || pullFlight?.digest || localCacheOwnerDigest || '';
+}
+export function noteLocalOwnerDigest(digest: string): void {
+  if (typeof digest === 'string' && digest !== '') localCacheOwnerDigest = digest;
+}
+export function hasPendingDesktopDelta(): boolean {
+  return pendingDelta.dirty;
+}
+
+/** Tri-state auth identity check. NEVER maps deferred or unreadable/transient states to `signedOut`. */
+export async function readAuthIdentity(opts: { allowWebProbe?: boolean; freshWeb?: boolean } = {}): Promise<AuthIdentity> {
+  if (sealingBlocked()) return { kind: 'deferred' };
+  const webEligible = webCookieEligible(apiOrigin());
+  if (webEligible && !opts.allowWebProbe && lastAuthDigest === '') return { kind: 'deferred' };
   try {
+    if (opts.freshWeb && webEligible && (await webCookieMode())) {
+      const s = await probeWebSession(true);
+      if ('transient' in s) return { kind: 'unreadable' };
+      if (!s.authenticated) return { kind: 'signedOut' };
+    }
     const k = await keyState();
-    if (k.state !== 'present' || k.digest === '') return null;
-    if (rejectedDigest() !== '' && rejectedDigest() === k.digest) return null;
-    return k.digest;
+    if (k.state === 'absent') return { kind: 'signedOut' };
+    if (k.state !== 'present' || k.digest === '') return { kind: 'unreadable' };
+    if (rejectedDigest() !== '' && rejectedDigest() === k.digest) return { kind: 'unreadable' };
+    return { kind: 'signedIn', digest: k.digest };
   } catch {
-    return null;
+    return { kind: 'unreadable' };
   }
 }
 
-/** Single-flight generation-fenced GET /api/desktop/state for the signed-in account.
- *  Returns null when signed out (with ZERO network calls), when generation moved, or on transient error. */
-export async function pullDesktopState(storage: Storage | undefined, allowWebProbe = false): Promise<ParsedRemoteDesktop | null> {
+function ensureDeltaOwner(): PendingDelta {
+  ensureSignOutHook();
+  const owner = activeOwnerDigest();
+  if (pendingDelta.ownerDigest !== owner) {
+    pendingDelta = emptyDelta(owner);
+  }
+  return pendingDelta;
+}
+
+/** Record an open-page mutation synchronously (zero timers, zero fetches). */
+export function notePageOp(
+  op: 'open' | 'close' | 'focus' | 'pin' | 'reopen',
+  data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string },
+  _pages: readonly Page[],
+  _recency: readonly string[],
+  gen: number,
+): void {
+  if (sealingBlocked() || gen !== accountGeneration()) return;
+  const d = ensureDeltaOwner();
+  if (op === 'open' || op === 'reopen') {
+    if (!data.page) return;
+    const addr = canonical(data.page.address);
+    d.closed.delete(addr);
+    d.opened.set(addr, { ...data.page, address: addr, kind: kindOf(addr), opener: data.page.opener ? canonical(data.page.opener) : '' });
+    d.focused = addr;
+  } else if (op === 'close') {
+    const addr = data.address ? canonical(data.address) : '';
+    if (addr === '' || addr === RADIO_ADDRESS) return;
+    d.closed.add(addr);
+    d.opened.delete(addr);
+    d.pinned.delete(addr);
+    d.stageFrames.delete(addr);
+    if (d.stageMinimized) d.stageMinimized = d.stageMinimized.filter((a) => canonical(a) !== addr);
+    if (d.stageMaximized && canonical(d.stageMaximized) === addr) d.stageMaximized = '';
+    if (d.stageMaxSaved) d.stageMaxSaved = d.stageMaxSaved.filter((f) => canonical(f.address) !== addr);
+    if (d.focused === addr) d.focused = data.openerFocus ? canonical(data.openerFocus) : '';
+    if (d.stageFocus && canonical(d.stageFocus) === addr) d.stageFocus = d.focused;
+  } else if (op === 'focus') {
+    const addr = data.address ? canonical(data.address) : '';
+    if (addr === '') return;
+    d.focused = addr;
+    if (d.stageDirty) d.stageFocus = addr;
+  } else if (op === 'pin') {
+    const addr = data.address ? canonical(data.address) : '';
+    if (addr === '') return;
+    d.pinned.set(addr, data.pinned === true);
+    const opened = d.opened.get(addr);
+    if (opened) d.opened.set(addr, { ...opened, pinned: data.pinned === true });
+  }
+  d.dirty = true;
+  d.seq += 1;
+}
+
+/** Record a Web desk stage mutation synchronously (geometry, mode, focus; zero timers). */
+export function noteWebStageChanged(
+  _storage: Storage | undefined,
+  stage: DeskStageState,
+  gen: number,
+): void {
+  if (sealingBlocked() || gen !== accountGeneration()) return;
+  const d = ensureDeltaOwner();
+  d.stageFrames = new Map(stage.frames.map((f) => [canonical(f.address), { ...f, address: canonical(f.address) }]));
+  d.stageMinimized = stage.minimized.map(canonical);
+  d.stageMaximized = stage.maximized ? canonical(stage.maximized) : '';
+  d.stageMaxSaved = stage.maxSaved.map((f) => ({ ...f, address: canonical(f.address) }));
+  d.stageFocus = stage.focus ? canonical(stage.focus) : '';
+  d.stageDirty = true;
+  d.dirty = true;
+  d.seq += 1;
+}
+
+/** Single-flight generation-fenced GET /api/desktop/state for the signed-in account. */
+export async function pullDesktopState(
+  storage: Storage | undefined,
+  opts: { allowWebProbe?: boolean; force?: boolean } = {},
+): Promise<{ digest: string; remote: ParsedRemoteDesktop; wipeLocal: boolean } | null> {
+  ensureSignOutHook();
   const gen = accountGeneration();
-  const digest = await signedInDigest(allowWebProbe);
-  if (!digest) {
+  const myRun = putRunId;
+  const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe === true });
+  if (gen !== accountGeneration() || sealingBlocked() || myRun !== putRunId) return null;
+  if (auth.kind === 'signedOut') {
     sawSignedOut = true;
     return null;
   }
-  if (gen !== accountGeneration() || sealingBlocked()) return null;
-  if (pulled && pulled.gen === gen && pulled.digest === digest) return pulled.remote;
-  if (pullFlight && pullFlight.gen === gen && pullFlight.digest === digest) return pullFlight.p;
+  if (auth.kind !== 'signedIn') return null;
 
-  let p!: Promise<ParsedRemoteDesktop | null>;
-  p = (async (): Promise<ParsedRemoteDesktop | null> => {
+  if (lastAuthDigest !== '' && lastAuthDigest !== auth.digest) {
+    resetAccountMemory();
+  }
+  const activeRun = putRunId;
+  if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest) {
+    return { digest: auth.digest, remote: pulled.remote, wipeLocal: false };
+  }
+  if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun) {
+    return pullFlight.p;
+  }
+
+  // Record owner digest BEFORE awaiting GET so mutations during in-flight GET or offline fallback bind to this account (B6).
+  lastAuthDigest = auth.digest;
+  if (pendingDelta.ownerDigest !== auth.digest) {
+    pendingDelta = emptyDelta(auth.digest);
+  }
+
+  let p!: Promise<{ digest: string; remote: ParsedRemoteDesktop; wipeLocal: boolean } | null>;
+  p = (async (): Promise<{ digest: string; remote: ParsedRemoteDesktop; wipeLocal: boolean } | null> => {
     try {
       const reply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
-      if (gen !== accountGeneration() || sealingBlocked()) return null;
+      if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
       const parsed = parseServerDesktopState(reply.body);
+      const localDesk = await loadDesktop(storage, { width: 1440, height: 900 });
+      if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
 
-      // Signing in from signed-out (or another digest): wipe signed-out local files before adopting remote.
-      if (sawSignedOut || (lastAuthDigest !== '' && lastAuthDigest !== digest)) {
-        sawSignedOut = false;
-        await wipeDeskFrames(storage);
-        if (storage) { try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
+      const untaggedOrForeignDesk = localDesk.ownerDigest !== auth.digest;
+      const wipeLocal = sawSignedOut || (untaggedOrForeignDesk && (localDesk.frames.length > 0 || !parsed.hasExact));
+      sawSignedOut = false;
+
+      if (pendingDelta.ownerDigest !== auth.digest) {
+        pendingDelta = emptyDelta(auth.digest);
       }
-      lastAuthDigest = digest;
-      passthrough = parsed.passthrough.map(cloneWindow);
-      byAddress = new Map([...parsed.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-      pulled = { gen, digest, remote: parsed };
 
+      let effectiveRemote = parsed;
       if (parsed.hasExact) {
-        lastPages = { pages: parsed.pages.map((x) => ({ ...x })), recency: parsed.recency.slice() };
-        if (parsed.frames.length > 0 || parsed.minimized.length > 0 || parsed.maximized !== '') {
-          await saveDesktopCache(storage, gen, parsed.frames, parsed.focus, parsed.minimized, parsed.maximized, parsed.maxSaved);
+        if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
+          const mergedPayload = mergeDeltaOntoRemote(parsed, pendingDelta);
+          effectiveRemote = parseServerDesktopState({ windows: mergedPayload.windows, active_window_id: mergedPayload.active_window_id });
         }
-        const sortedExact = [...byAddress.values()].sort((a, b) => a.z_index - b.z_index);
-        lastSyncedSig = payloadSignature({ windows: [...passthrough, ...sortedExact], active_window_id: parsed.focus });
+        passthrough = effectiveRemote.passthrough.map(cloneWindow);
+        byAddress = new Map([...effectiveRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
+        pulled = { gen, digest: auth.digest, remote: effectiveRemote };
+        lastSyncedSig = remoteSignature(parsed);
+        const effSig = remoteSignature(effectiveRemote);
+        if (effectiveRemote.frames.length > 0 || effectiveRemote.minimized.length > 0 || effectiveRemote.maximized !== '') {
+          await saveDesktopCache(storage, gen, effectiveRemote.frames, effectiveRemote.focus, effectiveRemote.minimized, effectiveRemote.maximized, effectiveRemote.maxSaved, auth.digest);
+          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
+        }
+        localCacheOwnerDigest = auth.digest;
+        if (effSig !== lastAppliedSig) {
+          lastAppliedSig = effSig;
+          syncEpoch += 1;
+        }
       } else {
-        lastSyncedSig = payloadSignature({ windows: passthrough, active_window_id: '' });
+        passthrough = parsed.passthrough.map(cloneWindow);
+        byAddress.clear();
+        pulled = { gen, digest: auth.digest, remote: parsed };
+        lastSyncedSig = remoteSignature(parsed);
+        if (untaggedOrForeignDesk) {
+          await wipeDeskFrames(storage);
+          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
+          localCacheOwnerDigest = auth.digest;
+        } else {
+          localCacheOwnerDigest = localDesk.ownerDigest;
+        }
+        if (lastAppliedSig !== lastSyncedSig) {
+          lastAppliedSig = lastSyncedSig;
+          syncEpoch += 1;
+        }
       }
-      syncEpoch += 1;
-      return parsed;
+      return { digest: auth.digest, remote: effectiveRemote, wipeLocal };
     } catch {
       return null;
     } finally {
       if (pullFlight?.p === p) pullFlight = null;
     }
   })();
-  pullFlight = { gen, digest, p };
+  pullFlight = { gen, digest: auth.digest, runId: activeRun, p };
   return p;
 }
 
-/** Check whether auth transitioned from signed-out (or another account) to a signed-in account needing a fresh remote pull. */
-export async function pullIfAuthChanged(
+/** Contract-awaited push: verify fresh auth, GET latest remote (preserving Svelte + other devices' Exact windows),
+ *  merge ONLY local delta, PUT with `driver: true`, and update cached remote snapshot + local cache post-PUT. */
+export async function syncDesktopPush(
   storage: Storage | undefined,
-  loadedDigest: string,
-  allowWebProbe = false,
-): Promise<{ digest: string; remote: ParsedRemoteDesktop } | null> {
-  const digest = await signedInDigest(allowWebProbe);
-  if (!digest) {
-    sawSignedOut = true;
-    return null;
-  }
-  if (digest === loadedDigest && pulled && pulled.gen === accountGeneration() && pulled.digest === digest) return null;
-  const remote = await pullDesktopState(storage, allowWebProbe);
-  if (!remote) return null;
-  return { digest, remote };
-}
-
-function schedulePush(storage: Storage | undefined, gen: number): void {
-  if (sealingBlocked() || gen !== accountGeneration()) return;
+  opts: {
+    allowWebProbe?: boolean;
+    localPages?: { pages: readonly Page[]; recency: readonly string[]; ownerDigest: string };
+  } = {},
+): Promise<boolean> {
   ensureSignOutHook();
-  putStorage = storage;
-  putGen = gen;
-  putDirty = true;
-  if (putTimer !== null) clearTimeout(putTimer);
-  putTimer = setTimeout(() => {
-    putTimer = null;
-    drainPush().catch(() => undefined);
-  }, debounceMs);
-}
+  const gen = accountGeneration();
+  const myRun = putRunId;
+  if (putFlight && putFlightRunId === myRun) {
+    await putFlight;
+    if (gen !== accountGeneration() || sealingBlocked() || myRun !== putRunId) return false;
+    if (!pendingDelta.dirty) return true;
+  }
 
-async function drainPush(): Promise<void> {
-  if (putFlight) return putFlight;
-  let run!: Promise<void>;
-  run = (async () => {
-    while (putDirty) {
-      const targetGen = putGen;
-      const storage = putStorage;
-      putDirty = false;
-      if (sealingBlocked() || targetGen !== accountGeneration()) return;
-      const digest = await signedInDigest();
-      if (!digest || sealingBlocked() || targetGen !== accountGeneration()) return;
-
-      // Always pull first if we haven't seen this account's remote state yet so passthrough + Web geometry are preserved.
-      if (!pulled || pulled.gen !== targetGen || pulled.digest !== digest) {
-        const fetched = await pullDesktopState(storage, true);
-        if (!fetched || sealingBlocked() || targetGen !== accountGeneration()) return;
+  let run!: Promise<boolean>;
+  run = (async (): Promise<boolean> => {
+    let ok = true;
+    while (pendingDelta.dirty) {
+      if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return false;
+      const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe !== false, freshWeb: true });
+      if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return false;
+      if (auth.kind === 'signedOut') {
+        sawSignedOut = true;
+        return false;
+      }
+      if (auth.kind !== 'signedIn') return false;
+      if (lastAuthDigest !== '' && lastAuthDigest !== auth.digest) {
+        resetAccountMemory();
+        return false;
+      }
+      if (pendingDelta.ownerDigest !== auth.digest) {
+        pendingDelta = emptyDelta(auth.digest);
+        return false;
       }
 
-      const pagesSnapshot = lastPages
-        ? { pages: lastPages.pages.map((p) => ({ ...p })), recency: lastPages.recency.slice() }
-        : { pages: [], recency: [] };
-      const stageSnapshot = lastStage
-        ? {
-            ...lastStage,
-            frames: lastStage.frames.map((f) => ({ ...f })),
-            floatFrames: lastStage.floatFrames.map((f) => ({ ...f })),
-            minimized: lastStage.minimized.slice(),
-            maxSaved: lastStage.maxSaved.map((f) => ({ ...f })),
-          }
-        : undefined;
-
-      const payload = buildDesktopPayload({
-        mode: stageSnapshot ? 'web' : 'pages',
-        pages: pagesSnapshot.pages,
-        recency: pagesSnapshot.recency,
-        stage: stageSnapshot,
-        passthrough,
-        previousByAddress: byAddress,
-      });
-
-      // Avoid writing an empty Exact list when no pages/frames exist.
-      const exactCount = payload.windows.filter(isExactWindow).length;
-      if (exactCount === 0) continue;
-
-      const sig = payloadSignature(payload);
-      if (sig === lastSyncedSig) continue;
-
+      const applying = cloneDelta(pendingDelta);
+      const applyingSeq = pendingDelta.seq;
+      let freshRemote: ParsedRemoteDesktop;
       try {
-        await authedJSON(DESKTOP_STATE_PATH, { method: 'PUT', body: payload });
-        if (targetGen !== accountGeneration() || sealingBlocked()) return;
-        lastSyncedSig = sig;
-        const nextByAddr = new Map<string, ServerWindowState>();
-        for (const w of payload.windows) {
-          if (isExactWindow(w)) nextByAddr.set(canonical(w.window_id), cloneWindow(w));
-        }
-        byAddress = nextByAddr;
+        const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+        if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return false;
+        freshRemote = parseServerDesktopState(getReply.body);
       } catch {
-        // Transient network/server error: keep local offline cache intact and never poison the Exact runner.
-        return;
+        return false;
+      }
+
+      const freshSig = remoteSignature(freshRemote);
+      const payload = mergeDeltaOntoRemote(freshRemote, applying, opts.localPages);
+      const exactCount = payload.windows.filter(isExactWindow).length;
+      if (exactCount === 0) {
+        if (pendingDelta.seq === applyingSeq) pendingDelta = emptyDelta(auth.digest);
+        break;
+      }
+
+      const nextSig = payloadSignature(payload);
+      if (nextSig !== freshSig) {
+        try {
+          await authedJSON(DESKTOP_STATE_PATH, { method: 'PUT', body: payload });
+          if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return false;
+        } catch {
+          ok = false;
+          return false;
+        }
+      }
+
+      const updatedRemote = parseServerDesktopState({ windows: payload.windows, active_window_id: payload.active_window_id });
+      lastAuthDigest = auth.digest;
+      passthrough = updatedRemote.passthrough.map(cloneWindow);
+      byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
+      pulled = { gen, digest: auth.digest, remote: updatedRemote };
+      lastSyncedSig = nextSig;
+      lastAppliedSig = nextSig;
+      localCacheOwnerDigest = auth.digest;
+      if (updatedRemote.frames.length > 0 || updatedRemote.minimized.length > 0 || updatedRemote.maximized !== '') {
+        await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest);
+        if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return false;
+      }
+      if (pendingDelta.seq === applyingSeq) {
+        pendingDelta = emptyDelta(auth.digest);
+      } else {
+        // Newer mutation landed while PUT was in flight; continue draining loop.
+        continue;
       }
     }
+    return ok;
   })();
+
   putFlight = run;
+  putFlightRunId = myRun;
   try {
-    await run;
+    return await run;
   } finally {
-    if (putFlight === run) putFlight = null;
+    if (putFlight === run) {
+      putFlight = null;
+      putFlightRunId = -1;
+    }
   }
 }
 
-/** Record an open-page mutation (from pages.ts on Web or Mobile) and schedule a debounced signed-in PUT. */
-export function notePagesChanged(
-  storage: Storage | undefined,
-  pages: readonly Page[],
-  recency: readonly string[],
-  gen: number,
-): void {
-  if (sealingBlocked() || gen !== accountGeneration()) return;
-  lastPages = { pages: pages.map((p) => ({ ...p })), recency: recency.slice() };
-  if (lastStage) {
-    const open = new Set(pages.map((p) => canonical(p.address)));
-    lastStage = {
-      ...lastStage,
-      frames: lastStage.frames.filter((f) => open.has(canonical(f.address))),
-      floatFrames: lastStage.floatFrames.filter((f) => open.has(canonical(f.address))),
-      minimized: lastStage.minimized.filter((a) => open.has(canonical(a))),
-      maximized: lastStage.maximized !== '' && open.has(canonical(lastStage.maximized)) ? lastStage.maximized : '',
-      maxSaved: lastStage.maxSaved.filter((f) => open.has(canonical(f.address))),
-      focus: lastStage.focus !== '' && open.has(canonical(lastStage.focus)) ? lastStage.focus : (recency[0] ?? ''),
-    };
-  }
-  schedulePush(storage, gen);
+/** Flush helper for callers/tests (awaits Contract-style push directly, zero timers). */
+export async function flushDesktopSync(storage?: Storage): Promise<boolean> {
+  return syncDesktopPush(storage);
 }
 
-/** Record a Web desk stage mutation (geometry, mode, focus) and schedule a debounced signed-in PUT. */
-export function noteWebStageChanged(
-  storage: Storage | undefined,
-  stage: DeskStageState,
-  gen: number,
-): void {
-  if (sealingBlocked() || gen !== accountGeneration()) return;
-  lastStage = {
-    ...stage,
-    frames: stage.frames.map((f) => ({ ...f })),
-    floatFrames: stage.floatFrames.map((f) => ({ ...f })),
-    minimized: stage.minimized.slice(),
-    maxSaved: stage.maxSaved.map((f) => ({ ...f })),
-  };
-  schedulePush(storage, gen);
-}
-
-/** Flush any pending debounced PUT immediately (used by tests and deterministic verification). */
-export async function flushDesktopSync(): Promise<void> {
-  if (putTimer !== null) {
-    clearTimeout(putTimer);
-    putTimer = null;
-    await drainPush();
-  } else if (putFlight) {
-    await putFlight;
-  }
-  if (putDirty) await drainPush();
-}
-
-/** Sign-out / account-switch wipe (`account.ts` WIPES `desktop-sync`): cancel pending PUTs and drop all remote state. */
-export function wipeDesktopSync(): void {
-  cancelPendingPut();
-  passthrough = [];
-  byAddress.clear();
-  lastPages = null;
-  lastStage = null;
-  lastSyncedSig = '';
+/** Called when a sign-in adopts a new account so any signed-out pending delta is discarded cleanly. */
+export function markAccountTransition(): void {
+  putRunId += 1;
+  putFlight = null;
+  putFlightRunId = -1;
+  if (pendingDelta.ownerDigest === '') pendingDelta = emptyDelta('');
   pulled = null;
   pullFlight = null;
-  lastAuthDigest = '';
-  sawSignedOut = false;
+}
+
+/** Sign-out / account-switch wipe (`account.ts` WIPES `desktop-sync`): bump putRunId, drop all remote state & pending deltas. */
+export function wipeDesktopSync(): void {
+  resetAccountMemory();
   syncEpoch += 1;
 }
 
 /** For unit tests: reset all module state to a clean launch. */
 export function resetDesktopSyncForTest(): void {
-  wipeDesktopSync();
-  putFlight = null;
-  putStorage = undefined;
+  resetAccountMemory();
   syncEpoch = 0;
 }

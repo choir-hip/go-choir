@@ -363,7 +363,12 @@ const sources: Sources = {
   learnedReset: (_a, _s, storage) => cards.learnedReset(storage),
   // The answer card's Close (bar.ts): the entry the card shows stays closed, whatever turns come after.
   answerDismissShared: ([id]) => { dismissAnswer(id); return { ok: true, message: '' }; },
-  pagesView: ([tick, _requested], _store, storage) => pages.pagesView(storage, { allowWebProbe: String(tick ?? '').endsWith('|true') }),
+  pagesView: ([_tick, _requested], _store, storage) => pages.pagesView(storage),
+  desktopSyncPull: async ([acct], _s, storage) => {
+    const r = await pages.syncPagesFromServer(storage, { allowWebProbe: String(acct ?? '') === 'signedIn', force: true });
+    return { ok: r.ok, message: String(r.epoch) };
+  },
+  desktopSyncPush: async ([acct], _s, storage) => pages.syncPagesToServer(storage, { allowWebProbe: String(acct ?? '') === 'signedIn' }),
   pageRequested: ([id, address, title], _store, storage) => pages.pageRequested(storage, id, address, title),
   pagesOpen: ([address, title], _store, storage) => pages.pagesOpen(storage, address, title),
   pagesClose: ([address], _store, storage) => pages.pagesClose(storage, address),

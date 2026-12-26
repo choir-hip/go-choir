@@ -7,7 +7,17 @@ import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { note as noteRecent } from './recent-pages.ts';
 import { canonicalShows } from './shows-youtube-model.ts';
 import { forgetShownRoute, launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppedRoute } from './web-route.ts';
-import { notePagesChanged, pullDesktopState, pullIfAuthChanged, syncedAccountDigest, type ParsedRemoteDesktop } from './desktop-sync.ts';
+import {
+  activeOwnerDigest,
+  cachedRemoteDesktop,
+  desktopSyncEpoch,
+  noteLocalOwnerDigest,
+  notePageOp,
+  pullDesktopState,
+  syncDesktopPush,
+  type ParsedRemoteDesktop,
+} from './desktop-sync.ts';
+import { sealingBlocked } from './api.ts';
 
 export const PAGES_FILE = 'app:/data/open-pages-shared.json';
 export const RADIO = 'radio:';
@@ -75,7 +85,9 @@ let lastClosed: Page | null = null;
 let loaded = false;
 let loading: Promise<void> | null = null;
 let epoch = 0;                       // bumped by a wipe: a read that began before it belongs to the old account and is dropped
-let loadedDigest = '';               // account digest whose remote state was last applied ('' when signed out / offline)
+let localOwnerDigest = '';           // account digest persisted in PAGES_FILE ('' = untagged/signed-out)
+let launchDeepLink: string | null = null;
+let launchDeepLinkRead = false;
 
 const radioPage = (): Page => ({ address: RADIO, kind: 'radio', title: 'Autoradio', opener: '', pinned: false });
 function focusLocked(address: string): void { recency = [address, ...recency.filter((a) => a !== address)]; }
@@ -97,8 +109,8 @@ function openLocked(p: Page): Page {
 }
 
 /** What a stored file holds, entry by entry: a malformed entry is dropped (or its field takes the default), never half-applied. */
-function validated(raw: unknown): { pages: Page[]; recency: string[] } {
-  const o = typeof raw === 'object' && raw !== null ? (raw as { pages?: unknown; recency?: unknown }) : {};
+function validated(raw: unknown): { pages: Page[]; recency: string[]; ownerDigest: string } {
+  const o = typeof raw === 'object' && raw !== null ? (raw as { pages?: unknown; recency?: unknown; ownerDigest?: unknown }) : {};
   const out: Page[] = []; const seen = new Set<string>();
   for (const q of Array.isArray(o.pages) ? o.pages : []) {
     if (typeof q !== 'object' || q === null || typeof (q as { address?: unknown }).address !== 'string') continue;
@@ -114,7 +126,7 @@ function validated(raw: unknown): { pages: Page[]; recency: string[] } {
     if (out.some((x) => x.address === c) && !inRec.has(c)) { inRec.add(c); rec.push(c); }
   }
   for (const q of out) if (!inRec.has(q.address)) rec.push(q.address);
-  return { pages: out, recency: rec };
+  return { pages: out, recency: rec, ownerDigest: typeof o.ownerDigest === 'string' ? o.ownerDigest : '' };
 }
 
 /** Open (or bring forward) the page an address names. */
@@ -137,36 +149,25 @@ function applyRemotePages(remote: ParsedRemoteDesktop): void {
   }
 }
 
-/** One read at a time (single flight): a second caller during the read waits for it. A wipe during the read drops its result and the caller reads again. */
-async function load(storage: Storage | undefined, allowWebProbe = false): Promise<void> {
+/** Strictly local-first read (never blocks on network GET). One read at a time (single flight). */
+async function load(storage: Storage | undefined): Promise<void> {
   for (let tries = 0; !loaded && tries < 3; tries++) {
     if (!loading) {
       const mine = epoch;
-      const gen = accountGeneration();
       const p: Promise<void> = (async () => {
         let stored: unknown = null;
         if (storage) { try { stored = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(PAGES_FILE))); } catch { /* none kept yet, or damaged: the radio alone */ } }
         if (mine !== epoch) return;                                        // wiped while reading: this is the old account's file
-        const remote = await pullDesktopState(storage, allowWebProbe);
-        if (mine !== epoch) return;
-        if (remote !== null) {
-          loadedDigest = syncedAccountDigest();
-          if (remote.hasExact) {
-            applyRemotePages(remote);
-            await save(storage, gen);
-          } else {
-            const v = validated(stored);
-            pages = v.pages; recency = v.recency;
-            openLocked(radioPage());
-          }
-        } else {
-          loadedDigest = '';
-          const v = validated(stored);
-          pages = v.pages; recency = v.recency;
-          openLocked(radioPage());                                         // every launch lands on the radio
+        const v = validated(stored);
+        pages = v.pages; recency = v.recency;
+        localOwnerDigest = v.ownerDigest;
+        noteLocalOwnerDigest(v.ownerDigest);
+        openLocked(radioPage());                                           // every launch lands on the radio
+        if (!launchDeepLinkRead) {
+          launchDeepLinkRead = true;
+          launchDeepLink = launchRoute();                                  // on the web, unless the address names a page (web-route.ts)
         }
-        const named = launchRoute();                                       // on the web, unless the address names a page (web-route.ts)
-        if (named !== null) openRoute(named);
+        if (launchDeepLink !== null) openRoute(launchDeepLink);
         loaded = true;
       })().finally(() => { if (loading === p) loading = null; });
       loading = p;
@@ -179,6 +180,11 @@ let saving: Promise<unknown> = Promise.resolve();
 let saveBusy = false;
 let saveQueued: { storage: Storage | undefined; gen: number } | null = null;
 let bgStorage: Promise<void> = Promise.resolve();
+function encodePagesFile(): Uint8Array {
+  const body: Record<string, unknown> = { pages, recency };
+  if (localOwnerDigest !== '') body.ownerDigest = localOwnerDigest;
+  return new TextEncoder().encode(JSON.stringify(body));
+}
 /** Saves run one after another, starting synchronously inside the active answer when idle and coalescing rapid taps so the last state always wins the file.
  *  Exact's main-thread runtime (LLP 1097, storage.js:128-132) moves un-awaited storage writes started in an answer to its `background` queue and runs chained continuations there. */
 function save(storage: Storage | undefined, gen: number): Promise<void> {
@@ -189,10 +195,10 @@ function save(storage: Storage | undefined, gen: number): Promise<void> {
   saveBusy = true;
   const run = (async () => {
     try {
-      await writeCurrent(gen, storage, PAGES_FILE, new TextEncoder().encode(JSON.stringify({ pages, recency })));
+      await writeCurrent(gen, storage, PAGES_FILE, encodePagesFile());
       while (saveQueued) {
         const next = saveQueued; saveQueued = null;
-        await writeCurrent(next.gen, next.storage, PAGES_FILE, new TextEncoder().encode(JSON.stringify({ pages, recency })));
+        await writeCurrent(next.gen, next.storage, PAGES_FILE, encodePagesFile());
       }
     } catch { /* best effort: in-memory view stands */ }
     finally { saveBusy = false; }
@@ -226,30 +232,97 @@ async function mirror(gen: number): Promise<void> {
 }
 let mirrored = false;
 
-/** Read the set. The first read of a launch also hands the voice its facts. */
-export async function pagesView(storage: Storage | undefined, opts: { allowWebProbe?: boolean } = {}): Promise<PageList> {
+/** Read the set (strictly local-first; remote sync runs in Contract-awaited `syncPagesFromServer` / `syncPagesToServer`). */
+export async function pagesView(storage: Storage | undefined): Promise<PageList> {
   const gen = accountGeneration();
-  const allowWebProbe = opts.allowWebProbe === true;
   // On the web the file is read on every ask, so the runtime watches it and a `popstate` can ask again (web-route.ts ROUTE_TOPIC).
   if (onWeb() && storage) { try { await storage.fs.readFile(ROUTE_TOPIC); } catch { /* none kept yet */ } }
-  await load(storage, allowWebProbe);
-  if (loaded && gen === accountGeneration()) {
-    const mine = epoch;
-    const synced = await pullIfAuthChanged(storage, loadedDigest, allowWebProbe);
-    if (synced && mine === epoch && gen === accountGeneration()) {
-      loadedDigest = synced.digest;
-      applyRemotePages(synced.remote);
-      if (synced.remote.hasExact) await save(storage, gen);
-    }
-  }
+  await load(storage);
   const named = loaded ? takePoppedRoute() : null;
   if (named !== null && gen === accountGeneration()) {
     openRoute(named);
-    notePagesChanged(storage, pages, recency, gen);
+    const p = pages.find((x) => x.address === canonical(named));
+    if (p) notePageOp('open', { page: p }, pages, recency, gen);
     await Promise.all([save(storage, gen), mirror(gen)]);
   }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
   return view();
+}
+
+/** Contract-awaited pull from `/api/desktop/state`: merges pending same-owner delta and re-applies any launch deep link on top. */
+export async function syncPagesFromServer(
+  storage: Storage | undefined,
+  opts: { allowWebProbe?: boolean; force?: boolean } = {},
+): Promise<{ ok: boolean; epoch: number; pages: PageList }> {
+  await load(storage);
+  const mine = epoch;
+  const gen = accountGeneration();
+  const res = await pullDesktopState(storage, opts);
+  if (!res || mine !== epoch || gen !== accountGeneration() || sealingBlocked()) {
+    return { ok: false, epoch: desktopSyncEpoch(), pages: view() };
+  }
+  if (res.remote.hasExact) {
+    applyRemotePages(res.remote);
+    if (launchDeepLink !== null) {
+      const deep = launchDeepLink;
+      launchDeepLink = null;
+      openRoute(deep);
+      const p = pages.find((x) => x.address === canonical(deep));
+      if (p) notePageOp('open', { page: p }, pages, recency, gen);
+    }
+    localOwnerDigest = res.digest;
+    noteLocalOwnerDigest(res.digest);
+    await Promise.all([save(storage, gen), mirror(gen)]);
+  } else if (localOwnerDigest === res.digest) {
+    // Same-account tagged local desktop preserved when remote has no Exact windows yet (B3).
+    if (launchDeepLink !== null) {
+      const deep = launchDeepLink;
+      launchDeepLink = null;
+      openRoute(deep);
+    }
+    noteLocalOwnerDigest(res.digest);
+  } else {
+    // Untagged legacy or foreign signed-out cache: discard cleanly without uploading (B2).
+    if (storage) { try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
+    if (mine !== epoch || gen !== accountGeneration() || sealingBlocked()) {
+      return { ok: false, epoch: desktopSyncEpoch(), pages: view() };
+    }
+    pages = [radioPage()];
+    recency = [RADIO];
+    if (launchDeepLink !== null) {
+      const deep = launchDeepLink;
+      launchDeepLink = null;
+      openRoute(deep);
+    }
+    localOwnerDigest = res.digest;
+    noteLocalOwnerDigest(res.digest);
+    await mirror(gen);
+  }
+  return { ok: true, epoch: desktopSyncEpoch(), pages: view() };
+}
+
+/** Contract-awaited push to `/api/desktop/state`: GET-before-PUT delta merge, then reflect merged remote pages locally. */
+export async function syncPagesToServer(
+  storage: Storage | undefined,
+  opts: { allowWebProbe?: boolean } = {},
+): Promise<{ ok: boolean; message: string }> {
+  await load(storage);
+  const mine = epoch;
+  const gen = accountGeneration();
+  const ok = await syncDesktopPush(storage, {
+    allowWebProbe: opts.allowWebProbe !== false,
+    localPages: { pages: pages.slice(), recency: recency.slice(), ownerDigest: localOwnerDigest },
+  });
+  if (ok && mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
+    const updated = cachedRemoteDesktop();
+    if (updated && updated.remote.hasExact) {
+      applyRemotePages(updated.remote);
+      localOwnerDigest = updated.digest;
+      noteLocalOwnerDigest(updated.digest);
+      await save(storage, gen);
+    }
+  }
+  return { ok, message: '' };
 }
 
 /** A page a native module asked to open (`pageRequest`: an episode opened from the playing bar): opened once per request id, then the new view. An id of 0 asks nothing. */
@@ -264,8 +337,9 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   await load(storage);
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
-  openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
-  notePagesChanged(storage, pages, recency, gen);
+  const opened = openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
+  if (localOwnerDigest === '') { const owner = activeOwnerDigest(); if (owner !== '') localOwnerDigest = owner; }
+  notePageOp('open', { page: opened }, pages, recency, gen);
   // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
   // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
   const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address)]).then(() => undefined, () => undefined);
@@ -279,7 +353,8 @@ export async function pagesFocus(storage: Storage | undefined, rawAddress: strin
   const address = canonical(rawAddress);
   if (pages.some((x) => x.address === address)) {
     focusLocked(address);
-    notePagesChanged(storage, pages, recency, gen);
+    if (localOwnerDigest === '') { const owner = activeOwnerDigest(); if (owner !== '') localOwnerDigest = owner; }
+    notePageOp('focus', { address }, pages, recency, gen);
   }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
@@ -294,7 +369,8 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
     pages = pages.filter((x) => x.address !== address); recency = recency.filter((a) => a !== address);
     lastClosed = p;
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
-    notePagesChanged(storage, pages, recency, gen);
+    if (localOwnerDigest === '') { const owner = activeOwnerDigest(); if (owner !== '') localOwnerDigest = owner; }
+    notePageOp('close', { address, openerFocus: recency[0] ?? '' }, pages, recency, gen);
     await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen)]);
     return view();
   }
@@ -306,8 +382,9 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   if (gen !== accountGeneration()) return view();
   const p = lastClosed; lastClosed = null;
   if (!p) return view();
-  openLocked({ ...p });                                                    // the opener it had is kept (the Swift reopen does the same)
-  notePagesChanged(storage, pages, recency, gen);
+  const reopened = openLocked({ ...p });                                   // the opener it had is kept (the Swift reopen does the same)
+  if (localOwnerDigest === '') { const owner = activeOwnerDigest(); if (owner !== '') localOwnerDigest = owner; }
+  notePageOp('reopen', { page: reopened }, pages, recency, gen);
   await Promise.all([save(storage, gen), mirror(gen)]);
   return view();
 }
@@ -318,11 +395,12 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
   const p = pages.find((x) => x.address === address);
   if (p) {
     p.pinned = !p.pinned;
-    notePagesChanged(storage, pages, recency, gen);
+    if (localOwnerDigest === '') { const owner = activeOwnerDigest(); if (owner !== '') localOwnerDigest = owner; }
+    notePageOp('pin', { address, pinned: p.pinned }, pages, recency, gen);
   }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; loadedDigest = ''; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; launchDeepLink = null; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
