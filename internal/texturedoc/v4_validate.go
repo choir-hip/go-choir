@@ -35,6 +35,11 @@ func validateDocTyped(doc DocV2, entities []SourceEntity, opts V2Options, allowV
 	if err != nil {
 		return err
 	}
+	for i, entity := range entities {
+		if entity.SourceEntityID != strings.TrimSpace(entity.SourceEntityID) {
+			return fmt.Errorf("source_entities[%d]: source_entity_id %q must not have leading or trailing whitespace", i, entity.SourceEntityID)
+		}
+	}
 	for _, id := range unusedSourceEntityIDs {
 		id = strings.TrimSpace(id)
 		if id == "" {

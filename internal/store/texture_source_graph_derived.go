@@ -226,6 +226,8 @@ func textureTurnProjectSourceSet(rev types.Revision, runID string) (TextureSourc
 	bodyDoc, sourceEntities := rev.BodyDoc, rev.SourceEntities
 	var err error
 	var doc texturedoc.StructuredTextureDoc
+	var typedDoc texturedoc.DocV2
+	var isTyped bool
 	var entities []texturedoc.SourceEntity
 	if len(strings.TrimSpace(string(sourceEntities))) > 0 {
 		if err := json.Unmarshal(sourceEntities, &entities); err != nil {
@@ -236,8 +238,18 @@ func textureTurnProjectSourceSet(rev types.Revision, runID string) (TextureSourc
 		if len(entities) > 0 {
 			return TextureSourceGraphWriteSet{}, fmt.Errorf("a revision with %d source entities has no body_doc", len(entities))
 		}
-	} else if err := json.Unmarshal(bodyDoc, &doc); err != nil {
-		return TextureSourceGraphWriteSet{}, fmt.Errorf("decode body_doc: %w", err)
+	} else {
+		var head struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(bodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+			isTyped = true
+			if typedDoc, err = texturedoc.ParseTyped(bodyDoc); err != nil {
+				return TextureSourceGraphWriteSet{}, fmt.Errorf("decode body_doc: %w", err)
+			}
+		} else if err := json.Unmarshal(bodyDoc, &doc); err != nil {
+			return TextureSourceGraphWriteSet{}, fmt.Errorf("decode body_doc: %w", err)
+		}
 	}
 	var set TextureSourceGraphWriteSet
 	byLegacyID := make(map[string]TextureSourceEntityGraphRecord, len(entities))
@@ -253,7 +265,12 @@ func textureTurnProjectSourceSet(rev types.Revision, runID string) (TextureSourc
 		byLegacyID[entity.SourceEntityID] = rec
 		set.SourceEntities = append(set.SourceEntities, rec)
 	}
-	expectedRefs, err := textureTurnExpectedSourceRefs(rev, doc, byLegacyID, runID)
+	var expectedRefs []TextureSourceRefGraphRecord
+	if isTyped {
+		expectedRefs, err = textureTurnExpectedTypedSourceRefs(rev, typedDoc, byLegacyID, runID)
+	} else {
+		expectedRefs, err = textureTurnExpectedSourceRefs(rev, doc, byLegacyID, runID)
+	}
 	if err != nil {
 		return TextureSourceGraphWriteSet{}, err
 	}
