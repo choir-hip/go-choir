@@ -179,8 +179,10 @@ EXTRA_SEARCH_PLAN = [
 ]
 
 PLAYLIST_PREFIXES = (b"#extm3u", b"ffconcat", b"[playlist]", b"<asx")
-SPAM_HOSTS = ("feeds.fexingo.com",)
-SPAM_TITLE_SUBSTRINGS = ("the daily news now!", "with fexingo:")
+SPAM_HOSTS = ("feeds.fexingo.com", "lukasiewiczzachary-svg.github.io", "feeds.fastcast.ai")
+SPAM_TITLE_SUBSTRINGS = ("the daily news now", "with fexingo:")
+TRACKING_QUERY_PARAMS = frozenset({"_ga"})
+PODBEAN_POSSESSIVE_CLONE_RE = re.compile(r"['’]s\s+podcast$", re.I)
 # Primary genres that carry no news or specialist reporting. Apple lists them
 # beside an allowed parent genre ("Alternative Health" sits under "Health &
 # Fitness"), so the allow list alone lets them in.
@@ -191,11 +193,18 @@ OFF_BEAT_GENRES = {
     "Relationships", "Religion & Spirituality", "Self-Improvement", "Sexuality", "Soccer",
     "Sports News", "True Crime", "TV & Film", "TV Reviews", "Visual Arts", "Wilderness",
 }
-# Ambient audio, re-uploads and machine-made weather bulletins seen in the
-# 2026-12-26 sweep.
+# Ambient audio, re-uploads, machine-made weather bulletins, and off-beat
+# paranormal/ghost/true-crime/sci-fi/sports titles passing under allowed parent
+# genres (2026-12-26 Slice 4a/4b sweeps).
 OFF_BEAT_TITLE_RE = re.compile(
     r"\bsleep|rain sounds|thunder|\bwhite noise|\bbrown noise|\basmr\b|hypnosis|meditation|affirmation"
-    r"|abraham hicks|national weather service|forecast by warn|old time radio",
+    r"|abraham hicks|national weather service|forecast by warn|old time radio"
+    r"|\bweather (?:daily|podcast)\b"
+    r"|\b(?:paranormal|supernatural|bigfoot|sasquatch|dogman|ufo|uap|ghosts?|ghosteas|haunt(?:ed|ing)?|horror)\b"
+    r"|\b(?:true crime|ridiculous crime|crime desk|crime stories|mystery audiobooks|conspiracy theories)\b"
+    r"|\b(?:science fiction|sci-?fi|fantasy story|short stories)\b"
+    r"|\b(?:hockey show|sneaker podcast|movies and booze|dark histories|creek devil|ancient mysteries|megalithic marvels)\b"
+    r"|\bwaddle\s*&\s*silvy\b|\bhangin['’]?\s+with\s+the\s+['’]?boys\b",
     re.I,
 )
 _tag_re = re.compile(r"<[^>]*>")
@@ -261,6 +270,25 @@ def check_feed_url(raw: str) -> tuple[bool, str]:
     return True, ""
 
 
+def strip_tracking_query(query: str) -> str:
+    if not query:
+        return ""
+    pairs = urllib.parse.parse_qsl(query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if k.lower() not in TRACKING_QUERY_PARAMS]
+    if len(kept) == len(pairs):
+        return query
+    return urllib.parse.urlencode(kept, doseq=True)
+
+
+def clean_feed_url(raw: str) -> str:
+    raw = raw.strip()
+    u = urllib.parse.urlsplit(raw)
+    query = strip_tracking_query(u.query)
+    if query == u.query:
+        return raw
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, query, u.fragment))
+
+
 def normalize_feed_url(raw: str) -> str:
     raw = raw.strip()
     ok, reason = check_feed_url(raw)
@@ -276,7 +304,7 @@ def normalize_feed_url(raw: str) -> str:
     path = u.path
     if path == "/" or len(path) > 1:
         path = path.rstrip("/")
-    return urllib.parse.urlunsplit((scheme, netloc, path, u.query, ""))
+    return urllib.parse.urlunsplit((scheme, netloc, path, strip_tracking_query(u.query), ""))
 
 
 def bound_show(raw: str) -> str:
@@ -547,7 +575,7 @@ def alias_feed_key(raw: str) -> tuple[str, str, str]:
     path = u.path
     if path == "/" or len(path) > 1:
         path = path.rstrip("/")
-    return (host, path, u.query)
+    return (host, path, strip_tracking_query(u.query))
 
 
 def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set[str] | None = None) -> tuple[bool, str]:
@@ -560,6 +588,8 @@ def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set
     low = (show or "").lower()
     if any(sub in low for sub in SPAM_TITLE_SUBSTRINGS):
         return False, "spam template title"
+    if host == "feed.podbean.com" and PODBEAN_POSSESSIVE_CLONE_RE.search(show or ""):
+        return False, "podbean possessive clone"
     if OFF_BEAT_TITLE_RE.search(show or ""):
         return False, "off-beat title"
     if genre in OFF_BEAT_GENRES:
@@ -720,7 +750,7 @@ def merge_feeds_preserve_order(existing_data: dict, selected: list[dict], today:
             continue
         seen.add(norm)
         seen_aliases.add(akey)
-        added.append({"show": bound_show(v["show"]), "url": v["url"].strip()})
+        added.append({"show": bound_show(v["show"]), "url": clean_feed_url(v["url"])})
         if v.get("tier") in tier_counts:
             tier_counts[v["tier"]] += 1
     out = dict(existing_data)
@@ -831,6 +861,47 @@ class _SelfTests(unittest.TestCase):
             normalize_feed_url("http://feeds.example.com:80/"),
             "http://feeds.example.com",
         )
+        self.assertEqual(
+            normalize_feed_url("https://feeds.libsyn.com/437910/rss?_ga=2.72548624.2029135712"),
+            "https://feeds.libsyn.com/437910/rss",
+        )
+        self.assertEqual(
+            normalize_feed_url("https://example.com/feed.xml?id=42&_ga=1.2.3&lang=en"),
+            "https://example.com/feed.xml?id=42&lang=en",
+        )
+        self.assertEqual(
+            alias_feed_key("https://www.example.com/rss?_ga=1.2.3"),
+            alias_feed_key("https://example.com/rss"),
+        )
+        self.assertEqual(
+            clean_feed_url("https://feeds.libsyn.com/437910/rss?_ga=2.72548624.2029135712"),
+            "https://feeds.libsyn.com/437910/rss",
+        )
+
+    def test_slice4b_tightened_filters(self):
+        parent = {"News", "History", "Science", "Technology", "Society & Culture"}
+        for show, url, genre in (
+            ("Believe: Paranormal & UFO News Podcast", "https://feeds.acast.com/x", "News"),
+            ("Ghost Tales by the Fireside", "https://rss.art19.com/x", "History"),
+            ("How Haunted? Podcast", "https://feeds.megaphone.fm/x", "History"),
+            ("Trooper's Crime Desk | True Crime & Investigation", "https://api.riverside.com/x", "News"),
+            ("LIGHTSPEED MAGAZINE - Science Fiction and Fantasy Story Podcast", "https://feeds.megaphone.fm/x", "Science"),
+            ("The Hockey Show", "https://rss.amperwave.net/x", "News"),
+            ("The Hawaii Weather Podcast", "https://media.rss.com/x", "News"),
+            ("London Weather Daily", "https://feeds.captivate.fm/x", "News"),
+            ("Agricultural Robotics", "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/x/feed.xml", "Technology"),
+            ("Europe News Today | 2 Min News | The Daily News Now", "https://feeds.fastcast.ai/europe.xml", "News"),
+            ("Doctor Ramani’s Podcast", "https://feed.podbean.com/mnbg87vgfd/feed.xml", "Health & Fitness"),
+            ("The Alex Hormozi’s Podcast", "https://feed.podbean.com/alexhormozi/feed.xml", "Business"),
+        ):
+            self.assertFalse(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, url, genre))
+        # Legitimate shows must continue to pass (including non-Podbean possessive title).
+        for show, url, genre in (
+            ("The Women's Podcast", "https://feeds.acast.com/public/shows/6155e18746dfcc0014273af1", "News"),
+            ("Inside Politics", "https://example.com/f.xml", "Politics"),
+            ("Talking Headways", "https://example.com/g.xml", "Government"),
+        ):
+            self.assertTrue(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, url, genre))
 
     def test_redirect_handler_blocks_private_and_odd_port(self):
         h = SafeRedirectHandler(max_redirects=2, verify_dns=False)

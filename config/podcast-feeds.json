@@ -1,5 +1,5 @@
 {
-  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
+  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Curated 2026-12-26 (Slice 4b): stripped _ga= tracking params from 1 post-952 entry and removed 52 spam/duplicate/off-beat post-952 entries (1760 -> 1708; first 952 entries unchanged).",
   "feeds": [
     {
       "show": "Up First",
@@ -3818,14 +3818,6 @@
       "url": "https://podcast.solasintel.com/feed.xml"
     },
     {
-      "show": "Agricultural Robotics",
-      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/agricultural-robotics/feed.xml"
-    },
-    {
-      "show": "Food Service Robotics",
-      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/food-service-robotics/feed.xml"
-    },
-    {
       "show": "Arvin Ash",
       "url": "https://feeds.megaphone.fm/arvin-ash"
     },
@@ -3844,18 +3836,6 @@
     {
       "show": "Headline News",
       "url": "https://cgtn-radio-data.cgtn.com/rss/programother/159"
-    },
-    {
-      "show": "The Alex Hormozi’s Podcast",
-      "url": "https://feed.podbean.com/alexhormozi/feed.xml"
-    },
-    {
-      "show": "The Dr. Ramani’s Podcast",
-      "url": "https://feed.podbean.com/doctorramani/feed.xml"
-    },
-    {
-      "show": "Doctor Ramani’s Podcast",
-      "url": "https://feed.podbean.com/mnbg87vgfd/feed.xml"
     },
     {
       "show": "AAA NEWS (English)",
@@ -3878,10 +3858,6 @@
       "url": "https://wtbrfm.com/feed/podcast/"
     },
     {
-      "show": "Aerial Survey Robotics",
-      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/aerial-survey-robotics/feed.xml"
-    },
-    {
       "show": "Adventures into Chemistry",
       "url": "https://anchor.fm/s/1029585a0/podcast/rss"
     },
@@ -3890,16 +3866,8 @@
       "url": "https://rss.libsyn.com/shows/239768/destinations/1788746.xml"
     },
     {
-      "show": "The Hawaii Weather Podcast",
-      "url": "https://media.rss.com/hawaii-weather-podcast/feed.xml"
-    },
-    {
       "show": "Jordan B Peterson",
       "url": "https://feed.podbean.com/jordanbpeterson/feed.xml"
-    },
-    {
-      "show": "The Chris Williamson’s Podcast",
-      "url": "https://feed.podbean.com/ChrisWilliamsonOfficial/feed.xml"
     },
     {
       "show": "Mark Tilbury",
@@ -3930,10 +3898,6 @@
       "url": "https://www.spreaker.com/show/7297166/episodes/feed"
     },
     {
-      "show": "The Alaska Weather Podcast",
-      "url": "https://media.rss.com/alaska-weather-podcast/feed.xml"
-    },
-    {
       "show": "ABC News",
       "url": "https://feeds.acast.com/public/shows/6b0a52871318d7444cd66152"
     },
@@ -3950,16 +3914,8 @@
       "url": "https://rss.pdrl.fm/14d51a/www.spreaker.com/show/5701156/episodes/feed"
     },
     {
-      "show": "Ancient Mysteries",
-      "url": "https://anchor.fm/s/1081df188/podcast/rss"
-    },
-    {
       "show": "The Level Up Podcast w/ Paul Alex",
       "url": "https://rss.pdrl.fm/0c37ea/feeds.megaphone.fm/ARML5552075612"
-    },
-    {
-      "show": "The Oregon Weather Podcast",
-      "url": "https://media.rss.com/oregon-weather-podcast/feed.xml"
     },
     {
       "show": "The Economic Times Headlines",
@@ -3970,24 +3926,12 @@
       "url": "https://rss.pdrl.fm/9b1303/feeds.megaphone.fm/ARML5229575461"
     },
     {
-      "show": "The Nevada Weather Podcast",
-      "url": "https://media.rss.com/nevada-weather-podcast/feed.xml"
-    },
-    {
-      "show": "Robotics Capital",
-      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/robotics-capital/feed.xml"
-    },
-    {
       "show": "News Manşet - International (English)",
       "url": "https://newsmanset.com/podcast/channel/52920824-1eec-4612-a0cf-7d51ce6e0ab8/apple.xml"
     },
     {
       "show": "Neural Nexus — Investigative AI & Tech Documentaries",
       "url": "https://anchor.fm/s/1196c2b6c/podcast/rss"
-    },
-    {
-      "show": "Believe: Paranormal & UFO News Podcast",
-      "url": "https://feeds.acast.com/public/shows/a7563ab0-cc6d-5cf0-9e46-c7db8197ca5b"
     },
     {
       "show": "A Family History Of...",
@@ -4008,10 +3952,6 @@
     {
       "show": "Parliaments, Courts and AI",
       "url": "https://kimkj.com/podcast/law-ai-en/feed.xml"
-    },
-    {
-      "show": "The Arizona Weather Podcast",
-      "url": "https://media.rss.com/arizona-weather-podcast/feed.xml"
     },
     {
       "show": "Inside China Business: China Business and Supply Chains",
@@ -4056,10 +3996,6 @@
     {
       "show": "Brian Entin Investigates",
       "url": "https://feeds.speakeasystudio.ai/feeds/pkOqe7SpE1Yyg3EB/feed.xml"
-    },
-    {
-      "show": "Europe News Today | 2 Min News | The Daily News Now",
-      "url": "https://feeds.fastcast.ai/europe-news-today-2-min-news.xml"
     },
     {
       "show": "Life and Technology with Charlie Brown",
@@ -4122,10 +4058,6 @@
       "url": "https://rss.amperwave.net/v2/feed/audacynetwork/5537203662b07a9b9672f6283a43aa54"
     },
     {
-      "show": "Singapore Weather Daily",
-      "url": "https://feeds.captivate.fm/singapore-weather-daily/"
-    },
-    {
       "show": "The Delegates Lounge",
       "url": "https://rss.buzzsprout.com/2396989.rss"
     },
@@ -4148,10 +4080,6 @@
     {
       "show": "The People Profiles",
       "url": "https://anchor.fm/s/f2d5afa0/podcast/rss"
-    },
-    {
-      "show": "Disclosure: UAP & Alien Files",
-      "url": "https://www.spreaker.com/show/6833730/episodes/feed"
     },
     {
       "show": "Apple Bitz XL w/ Brian Tong",
@@ -4188,10 +4116,6 @@
     {
       "show": "Kinsey Schofield Unfiltered",
       "url": "https://feeds.megaphone.fm/RSV9534883726"
-    },
-    {
-      "show": "Nocturnal Tales: Mystery Audiobooks and Crime Stories",
-      "url": "https://anchor.fm/s/10caa1704/podcast/rss"
     },
     {
       "show": "Rev Left Radio",
@@ -4350,10 +4274,6 @@
       "url": "https://anchor.fm/s/111a75e9c/podcast/rss"
     },
     {
-      "show": "My Bigfoot Sighting",
-      "url": "https://www.spreaker.com/show/5101987/episodes/feed"
-    },
-    {
       "show": "ABC NEWS",
       "url": "https://anchor.fm/s/11a00c858/podcast/rss"
     },
@@ -4392,10 +4312,6 @@
     {
       "show": "Encrypted Ambition: Where Ambition Meets Encryption - Inside The Minds Of Disruptors.",
       "url": "https://petronella.ai/podcast/encrypted-ambition/feed.xml"
-    },
-    {
-      "show": "CREEK DEVIL",
-      "url": "https://feed.podbean.com/williamjevning/feed.xml"
     },
     {
       "show": "Todd N Tyler Radio Empire",
@@ -4587,7 +4503,7 @@
     },
     {
       "show": "Moose on The Loose",
-      "url": "https://feeds.libsyn.com/437910/rss?_ga=2.72548624.2029135712.1663948408-1342872848.1643399287"
+      "url": "https://feeds.libsyn.com/437910/rss"
     },
     {
       "show": "Mint Techcetra",
@@ -4702,10 +4618,6 @@
       "url": "https://feeds.captivate.fm/breach-please/"
     },
     {
-      "show": "Chicago Weather Daily",
-      "url": "https://feeds.captivate.fm/chicago-weather-daily/"
-    },
-    {
       "show": "Food News",
       "url": "https://feeds.megaphone.fm/house-of-carbs"
     },
@@ -4806,16 +4718,8 @@
       "url": "https://anchor.fm/s/10340ed50/podcast/rss"
     },
     {
-      "show": "New York Weather Daily",
-      "url": "https://feeds.captivate.fm/new-york-weather-daily/"
-    },
-    {
       "show": "Open to Debate",
       "url": "https://feeds.megaphone.fm/PNP1207584390"
-    },
-    {
-      "show": "Philadelphia Weather Daily",
-      "url": "https://feeds.captivate.fm/philadelphia-weather/"
     },
     {
       "show": "Rapid Response",
@@ -4910,10 +4814,6 @@
       "url": "https://feeds.speakeasystudio.ai/feeds/tS9JEs7uHevq4x9U/feed.xml?1783353951"
     },
     {
-      "show": "Ghosteas",
-      "url": "https://feeds.megaphone.fm/ADL1882996825"
-    },
-    {
       "show": "MichMash Politics",
       "url": "https://feed.cdnstream1.com/zjb/feed/download/ef/4b/76/ef4b76e1-2e59-4341-9d79-ea0e72ac4eb9.xml"
     },
@@ -4962,10 +4862,6 @@
       "url": "https://rss.pdrl.fm/ccb7c9/feeds.megaphone.fm/ARML6613457202"
     },
     {
-      "show": "Conspiracy Theories, Cults, & Crimes",
-      "url": "https://rss.amperwave.net/v2/feed/audacynetwork/conspiracy-theories-cults-crimes"
-    },
-    {
       "show": "The Hot Tub Podcast",
       "url": "https://www.spreaker.com/show/6574315/episodes/feed"
     },
@@ -4996,10 +4892,6 @@
     {
       "show": "Macroaggressions",
       "url": "https://rss.pdrl.fm/5b4797/feeds.blubrry.com/feeds/3956294.xml"
-    },
-    {
-      "show": "So Supernatural",
-      "url": "https://feeds.simplecast.com/kC8PV5p6"
     },
     {
       "show": "Tesla Shorts Time",
@@ -5186,16 +5078,8 @@
       "url": "https://serve.podhome.fm/rss/54b02f4b-221c-5d30-a548-f9aa23ae099d"
     },
     {
-      "show": "Haunted American History",
-      "url": "https://feeds.simplecast.com/SnddebOi"
-    },
-    {
       "show": "ID:IOTS - Infectious Disease Insight Of Two Specialists",
       "url": "https://rss.buzzsprout.com/1782416.rss"
-    },
-    {
-      "show": "London Weather Daily",
-      "url": "https://feeds.captivate.fm/london-weather-daily/"
     },
     {
       "show": "Nigeria Daily",
@@ -5216,10 +5100,6 @@
     {
       "show": "The Shawn Ryan Show",
       "url": "https://rss.pdrl.fm/ac69ac/feeds.megaphone.fm/WWO7410387571"
-    },
-    {
-      "show": "UAP Unidentified Alien Podcast",
-      "url": "https://rss.pdrl.fm/59663c/rss.art19.com/uap-unidentified-alien-podcast"
     },
     {
       "show": "Curiosity Chronicle",
@@ -5274,10 +5154,6 @@
       "url": "https://www.spreaker.com/show/2680176/episodes/feed"
     },
     {
-      "show": "iNTO THE FRAY RADIO - Encounters with the Paranormal",
-      "url": "https://www.spreaker.com/show/6867663/episodes/feed"
-    },
-    {
       "show": "The Plodcast",
       "url": "https://feeds.megaphone.fm/GLT4385385584"
     },
@@ -5306,10 +5182,6 @@
       "url": "https://anchor.fm/s/699da9cc/podcast/rss"
     },
     {
-      "show": "UFO Chronicles Podcast",
-      "url": "https://www.spreaker.com/show/3395068/episodes/feed"
-    },
-    {
       "show": "Ancient Warfare Podcast",
       "url": "https://rss.libsyn.com/shows/91136/destinations/454542.xml"
     },
@@ -5324,10 +5196,6 @@
     {
       "show": "The Astrocast: Astronomy & Astrophotography",
       "url": "https://rss.buzzsprout.com/2299708.rss"
-    },
-    {
-      "show": "THE BIGFOOT PROJECT",
-      "url": "https://anchor.fm/s/111df0a2c/podcast/rss"
     },
     {
       "show": "Where Politics Meets History",
@@ -5354,20 +5222,12 @@
       "url": "https://feed.podbean.com/eddiealw/feed.xml"
     },
     {
-      "show": "Dogman Encounters Radio",
-      "url": "https://www.spreaker.com/show/5009193/episodes/feed"
-    },
-    {
       "show": "Barangay Love Stories",
       "url": "https://feeds.acast.com/public/shows/6ae2af6c660738d6f934d1fa"
     },
     {
       "show": "Death Panel",
       "url": "https://feeds.soundcloud.com/users/soundcloud:users:545327328/sounds.rss"
-    },
-    {
-      "show": "Ghost Tales by the Fireside - True Ghost Stories Podcast",
-      "url": "https://rss.art19.com/ghost-tales-by-the-fireside-true-ghost-stories-podcast"
     },
     {
       "show": "Hacker Public Radio",
@@ -5396,10 +5256,6 @@
     {
       "show": "Willy Willy Harry Stee...",
       "url": "https://feeds.acast.com/public/shows/643708c2cf22560011db18ed"
-    },
-    {
-      "show": "Waddle & Silvy",
-      "url": "https://rss.amperwave.net/v2/feed/good-karma/waddle_silvy_itunes/itunes_akrgV"
     },
     {
       "show": "World Insight with Tian Wei",
@@ -5518,10 +5374,6 @@
       "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/8a41f416-1f78-4661-a896-a740008c4060/e5703448-0960-4fbd-b1f2-a740008c406e/podcast.rss"
     },
     {
-      "show": "The Sneak Diss Sneaker Podcast",
-      "url": "https://feeds.simplecast.com/p3BDjxmb"
-    },
-    {
       "show": "Geopolitical Cousins",
       "url": "https://feeds.captivate.fm/geopolitical-cousins/"
     },
@@ -5620,10 +5472,6 @@
     {
       "show": "Truecopy THINK - Malayalam Podcasts",
       "url": "https://anchor.fm/s/fd484df8/podcast/rss"
-    },
-    {
-      "show": "Dark Histories",
-      "url": "https://rss.pdrl.fm/df6afb/feeds.megaphone.fm/ARML6519154570"
     },
     {
       "show": "News in Pacific Languages",
@@ -5760,10 +5608,6 @@
     {
       "show": "Safety Third",
       "url": "https://feeds.redcircle.com/c6d2e869-22ae-4e68-b88e-e1957d070d3a"
-    },
-    {
-      "show": "Movies and Booze on Moncrieff",
-      "url": "https://rss.podplaystudio.com/2757.xml"
     },
     {
       "show": "Wisdom From North - with Jannecke",
@@ -5934,10 +5778,6 @@
       "url": "https://feeds.megaphone.fm/ASEMS8895807375"
     },
     {
-      "show": "SASQUATCH THEORY",
-      "url": "https://www.spreaker.com/show/6232466/episodes/feed"
-    },
-    {
       "show": "Alcohol-Free Lifestyle",
       "url": "https://rss.libsyn.com/shows/274292/destinations/5070460.xml"
     },
@@ -5948,14 +5788,6 @@
     {
       "show": "More Than Speculation | The Chill Crypto Convo",
       "url": "https://anchor.fm/s/f8d7082c/podcast/rss"
-    },
-    {
-      "show": "Supernatural Confessions",
-      "url": "https://feeds.acast.com/public/shows/69d4da06bfb0dc501b2ef5c2"
-    },
-    {
-      "show": "UAP Files Podcast",
-      "url": "https://anchor.fm/s/e3a2d760/podcast/rss"
     },
     {
       "show": "UK Business Journal",
@@ -6012,10 +5844,6 @@
     {
       "show": "Hey Jonas!",
       "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/e1bf9c31-b143-4cab-9326-b435011facc4/207c15f2-8abc-4ee3-af74-b435011fb18c/podcast.rss"
-    },
-    {
-      "show": "How Haunted? Podcast | Horrible Histories, Real Life Ghost Stories, and Paranormal Investigations from Some of the Most Haunt",
-      "url": "https://feeds.megaphone.fm/SGMKL4246817726"
     },
     {
       "show": "In The Loop",
@@ -6254,10 +6082,6 @@
       "url": "https://rss.libsyn.com/shows/67940/destinations/278377.xml"
     },
     {
-      "show": "Ridiculous Crime",
-      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/0b4bcc39-7ba2-453f-aaac-ae510011dd80/3a4c50f5-ff69-4807-aa26-ae510011dd8e/podcast.rss"
-    },
-    {
       "show": "Shipwrecks and Sea Dogs",
       "url": "https://rss.introcast.io/1640165188/feeds.megaphone.fm/RVS9175208713"
     },
@@ -6276,10 +6100,6 @@
     {
       "show": "To The Contrary with Charlie Sykes",
       "url": "https://feeds.acast.com/public/shows/67a407e5340a5590cd2953ad"
-    },
-    {
-      "show": "Trooper's Crime Desk | True Crime & Investigation",
-      "url": "https://api.riverside.com/hosting/RAyojzdR.rss"
     },
     {
       "show": "The Clement Manyathela Show",
@@ -6594,10 +6414,6 @@
       "url": "https://rss.pdrl.fm/f3a8ed/feeds.megaphone.fm/RVS2806063932"
     },
     {
-      "show": "Ghost Encounters Unsolved",
-      "url": "https://anchor.fm/s/d9216810/podcast/rss"
-    },
-    {
       "show": "SBS On the Money",
       "url": "https://sbs-ondemand.streamguys1.com/sbs-money/"
     },
@@ -6632,10 +6448,6 @@
     {
       "show": "Instant Classics",
       "url": "https://feeds.megaphone.fm/IMP2568764140"
-    },
-    {
-      "show": "LIGHTSPEED MAGAZINE - Science Fiction and Fantasy Story Podcast (Sci-Fi | Audiobook | Short Stories)",
-      "url": "https://feeds.megaphone.fm/SBP7078874085"
     },
     {
       "show": "Maxwell Leadership Executive Podcast",
@@ -6680,10 +6492,6 @@
     {
       "show": "AI Inside",
       "url": "https://rss.introcast.io/1726128797/feeds.megaphone.fm/aiinsideshow"
-    },
-    {
-      "show": "The Paranormal UFO Consciousness Podcast",
-      "url": "https://anchor.fm/s/519ba4f0/podcast/rss"
     },
     {
       "show": "The Last Word with Lawrence O’Donnell",
@@ -6854,16 +6662,8 @@
       "url": "https://anchor.fm/s/111730250/podcast/rss"
     },
     {
-      "show": "Hillbilly Horror Stories Paranormal Podcast",
-      "url": "https://www.spreaker.com/show/6180443/episodes/feed"
-    },
-    {
       "show": "trading places",
       "url": "https://anchor.fm/s/1089ba538/podcast/rss"
-    },
-    {
-      "show": "The Hockey Show",
-      "url": "https://rss.amperwave.net/v2/feed/good-karma/the_hockey_show"
     },
     {
       "show": "Srimad Bhagavad Gita",
@@ -6884,10 +6684,6 @@
     {
       "show": "The Royals",
       "url": "https://feeds.acast.com/public/shows/662f8689e9f4880011c29f68"
-    },
-    {
-      "show": "Megalithic Marvels",
-      "url": "https://anchor.fm/s/12aabc40/podcast/rss"
     },
     {
       "show": "Ben Fordham Live on 2GB Breakfast",
@@ -7020,10 +6816,6 @@
     {
       "show": "Cross Question with Iain Dale",
       "url": "https://feeds.captivate.fm/cross-question-with-iain/"
-    },
-    {
-      "show": "Hangin' With The 'Boys",
-      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/90d9d2ae-237d-4b9f-85b4-aeac01489ce1/d0b71267-5d6a-4ede-846f-aeac01489cea/podcast.rss"
     },
     {
       "show": "The Manufacturing Marketer",

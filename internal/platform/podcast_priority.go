@@ -350,15 +350,19 @@ func (s *Service) loadPodcastPrioritySnapshot(ctx context.Context, og *ObjectGra
 	return snap, true
 }
 
+// recentPodcastTranscriptTimesSQL uses the literal podcastOwner so both custom
+// and generic cached plans match the partial index predicate of
+// idx_og_objects_podcast_transcript_updated_live (updated_at DESC) WHERE
+// object_kind = 'choir.podcast_transcript' AND owner_id = 'platform' AND NOT
+// tombstone, without sorting or walking idx_og_objects_updated.
+const recentPodcastTranscriptTimesSQL = `SELECT metadata, updated_at FROM og_objects
+	WHERE object_kind = 'choir.podcast_transcript' AND owner_id = '` + podcastOwner + `' AND tombstone = FALSE
+	ORDER BY updated_at DESC LIMIT ?`
+
 // recentPodcastTranscriptTimes reads the newest stored transcripts' episode ids
-// and times, without their text. The MATERIALIZED CTE keeps PostgreSQL from
-// walking the updated_at index across every object kind.
+// and times, without their text.
 func (s *Service) recentPodcastTranscriptTimes(ctx context.Context, limit int) (map[string]time.Time, error) {
-	rows, err := s.store.corpus().QueryContext(ctx, `WITH transcripts AS MATERIALIZED (
-		SELECT metadata, updated_at FROM og_objects
-		WHERE object_kind = 'choir.podcast_transcript' AND owner_id = ? AND tombstone = FALSE
-	)
-	SELECT metadata, updated_at FROM transcripts ORDER BY updated_at DESC LIMIT ?`, podcastOwner, limit)
+	rows, err := s.store.corpus().QueryContext(ctx, recentPodcastTranscriptTimesSQL, limit)
 	if err != nil {
 		return nil, err
 	}
