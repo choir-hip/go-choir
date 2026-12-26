@@ -316,32 +316,70 @@
   background: var(--choir-state-hover);
 }
 
-/* A figure's picture lies over its plate inside one square, flat frame (Rothko). The frame takes the picture's width and a fixed ratio, and the picture is cropped to it, never stretched;
-   a picture that does not load is hidden (texture-v2.js hydrateTextureV2) and the plate shows. A hero figure (the Texture's own mark) is the wider frame. */
+/* A figure's picture renders whole at its natural aspect ratio (object-fit: contain, never cropped) over its fallback plate inside one flat Rothko frame.
+   While loading, or if loading fails (texture-v2.js hydrateTextureV2 hides the failed img and clears data-v2-loaded), the plate shows; once loaded, the plate
+   hides so SVG bars never peek past portrait images. A hero figure takes a taller max-height and tucks softly beneath its label with a top paper veil. */
 .rendered-doc .v2-photo-frame {
   position: relative;
+  display: grid;
+  place-items: center;
   width: 100%;
+  background: var(--choir-state-hover);
   overflow: hidden;
 }
 
 .rendered-doc .v2-photo-frame .v2-plate {
-  height: auto;
-  aspect-ratio: 3 / 2;
-  max-height: 22rem;
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 7.5rem;
 }
 
-.rendered-doc .v2-figure-hero .v2-photo-frame .v2-plate {
-  aspect-ratio: 16 / 9;
-  max-height: 30rem;
+.rendered-doc .v2-photo-frame[data-v2-loaded='true'] .v2-plate {
+  display: none;
 }
 
 .rendered-doc .v2-photo {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 22rem;
+  object-fit: contain;
   border: 0;
+}
+
+.rendered-doc .v2-photo[hidden] {
+  display: none;
+}
+
+.rendered-doc .v2-figure-hero .v2-label {
+  position: relative;
+  z-index: 3;
+}
+
+.rendered-doc .v2-figure-hero .v2-photo-frame {
+  margin-top: -0.6rem;
+  background: var(--choir-surface-document);
+}
+
+.rendered-doc .v2-figure-hero .v2-photo-frame::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5rem;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--choir-surface-document) 0%, transparent 100%);
+}
+
+.rendered-doc .v2-figure-hero .v2-photo {
+  max-height: 30rem;
 }
 
 .rendered-doc .v2-credit {
