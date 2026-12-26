@@ -7,7 +7,7 @@ What: Stage separate Web inputs from AutoradioLab, with named sources, browser f
 
 Why: The old launch path always focused Radio and the frame serializer had no production caller. Web needs a persistent trusted module and the playing document without a new window or a focus change.
 
-Proof: Local Bun tests cover the adapters, generated browser bundle, playback selection, geometry and account changes. Exact static build, browser sweep, auth and staging remain unproved.
+Proof: Local Bun tests cover the adapters, generated browser bundle, playback selection, geometry and account changes. The local static build emitted 13 files. Signed-out playback, story display, pause and two-window reload worked locally. Visual inspection caught a retained launch overlay. Full browser sweep, auth and staging remain unproved.
 
 Replaced: No deployment or native pin changed. The staging copy substitutes browser providers for native package imports.
 

@@ -12,6 +12,9 @@ test('stage only web inputs in a fresh directory', () => {
   try {
     stage(target);
     const manifest = JSON.parse(readFileSync(join(target,'app.json'),'utf8'));
+    // A retained opaque exit can hide an otherwise interactive desktop.
+    expect(readFileSync(join(target,'app.contract'),'utf8')).not.toContain('launchFadeOut 220ms');
+    expect(readFileSync(join(target,'ground.contract'),'utf8')).toContain('testId="field-strokes" opacity=0.08');
     expect(manifest.modules).toEqual(['app-sources']);
     expect(Object.keys(manifest.host)).toEqual(['web']);
     expect(manifest.host.web.head.some((h:any)=>h.script.text.includes('window.choirWeb='))).toBe(true);

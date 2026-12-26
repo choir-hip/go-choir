@@ -873,3 +873,16 @@ remain. The Web projection uses finite Gzhel and Rothko paint values,
 portable symbols and explicit reading controls. It quantizes decorative
 opacity and does not retain all theme effects or native image zoom.
 An emitted site alone is not browser or staging acceptance.
+
+[run] For local signed-out proof, serve the staged dist directory with
+`python3 mobile/exact3-web/serve.py "$stage/dist" --port 47639`.
+The loopback server reuses the public GET relay, including MESM assets,
+and returns an explicit signed-out session. Run
+`node mobile/exact3-web/sweep.mjs http://127.0.0.1:47639/` with the
+frontend Playwright dependencies installed. The first bake loaded the
+speech model and advanced the clock. Moving from the opening to a story
+rendered its matching Texture in Radio. Pausing restored Radio controls.
+After maximizing Paper and reloading, Radio and Paper retained their
+rectangles and stacking order. Inspect pixels too. The first bake left
+a launch mark over interactive controls during an exit transition.
+This local harness cannot establish cookie or passkey acceptance.

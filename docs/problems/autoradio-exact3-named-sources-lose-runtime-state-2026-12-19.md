@@ -83,3 +83,13 @@ sites or pretending an empty shell is the application cannot prove the
 cutover. Residual risks include loss of theme fidelity, browser-only frame
 navigation restrictions, and a large retained scene. A successful bake
 still needs real browser and runner recovery proof.
+
+### Static Web visual inspection, 2026-12-25
+
+The first successful bake responded to clicks and restored frames while an
+opaque launch mark still covered the desk. A retained data-exact-leaving
+node contained the full-screen loading column. Hiding it in the inspector
+revealed black brush masks where the native tint had been removed. A DOM
+click alone therefore cannot prove a usable desk. Remove the loading exit
+in the Web copy and attenuate untinted masks. Check a fresh render as well
+as the frame assertions. Exact theme fidelity remains a separate risk.

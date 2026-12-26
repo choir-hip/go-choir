@@ -50,7 +50,8 @@ async function sweep(engine) {
       } else {
         const story=page.locator('[data-testid^="paper-story-"]').nth(i-places.length);
         address='pub:'+(await story.getAttribute('data-testid')).slice('paper-story-'.length);
-        const title=(await story.innerText()).trim().split(/[.?!]/)[0].slice(0,72);
+        const title=(await story.innerText()).trim().split(/[\n.?!]/)[0].slice(0,48);
+        await search.fill('');
         await search.fill(title);
         await id('search-hit-'+address).click();
       }
@@ -75,9 +76,12 @@ async function sweep(engine) {
         console.log(engine,opened.length,'windows');
       }
     }
+    const arranged=await frame(opened.at(-1)).boundingBox();
     await page.reload({waitUntil:'domcontentloaded'});
     for (const a of opened) await frame(a).waitFor({state:'attached'});
+    assert.deepEqual(await frame(opened.at(-1)).boundingBox(),arranged);
     await health();
+    console.log(engine,'restored all 16');
   } finally { await browser.close(); }
 }
 for (const engine of ['chromium','webkit']) await sweep(engine);

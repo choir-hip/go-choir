@@ -43,7 +43,8 @@ function project(attr:string,v:string) {
   if (attr==='transition' && !v.startsWith('"')) return '"none"';
   if (attr==='animation' && v.includes('${')) return v.replace(/\$\{[^}]*\}/g,part=>part.includes('stagger')||part.includes('delay')||part.includes('i *')?'0':'320');
   if (['color','fill','stroke','background-color','border-color'].includes(attr)) {
-    if (['tone','tint','accent','accent2','body','p.fill','c.fill'].includes(v) || v.includes('underWarm'))
+    if (v.includes('underWarm')) return '(body == "#3A070B" ? "#3A070B" : (body == "#560D13" ? "#560D13" : (body == "#27B2AA" ? "#27B2AA" : (body == "#F9FAFD" ? "#F9FAFD" : (body == "#0A1324" ? "#0A1324" : "transparent")))))';
+    if (['tone','tint','accent','accent2','body','p.fill','c.fill'].includes(v))
       return '('+v+' == "#3A070B" ? "#3A070B" : ('+v+' == "#F9FAFD" ? "#F9FAFD" : "#7189A8"))';
     return v.replace(/\b(th|t)\.(fg|muted|accent2?|danger|success|onAccent|paper2?|rule|scrim|onScrim)\b/g,paint);
   }
