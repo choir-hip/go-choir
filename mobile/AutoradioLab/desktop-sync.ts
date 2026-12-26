@@ -833,16 +833,29 @@ function remoteSignature(remote: ParsedRemoteDesktop): string {
 
 // ---- stateful sync coordinator (local-first, provenance-gated, per-window diff, durable delta, let-go safe) ----
 
-type PullOutcome = { ok: true; digest: string; remote: ParsedRemoteDesktop } | { ok: false; refused: boolean };
+type PullOutcome =
+  | { ok: true; digest: string; remote: ParsedRemoteDesktop; rev: number; order: number }
+  | { ok: false; refused: boolean; stale?: boolean };
 type PutOutcome = { ok: boolean; refused: boolean };
+type RemoteSnapshot = { gen: number; digest: string; remote: ParsedRemoteDesktop; rev: number };
 
 let passthrough: ServerWindowState[] = [];
 let byAddress = new Map<string, ServerWindowState>();
 let lastSyncedSig = '';
 let lastAppliedSig = '';
-let pulled: { gen: number; digest: string; remote: ParsedRemoteDesktop } | null = null;
+let pulled: RemoteSnapshot | null = null;
 let pullFlight: { gen: number; digest: string; runId: number; p: Promise<PullOutcome> } | null = null;
 let syncEpoch = 0;
+
+// Monotonic order of remote GET/PUT transactions and the last committed snapshot order.
+// A stale response is dropped before touching `pulled`, caches, files, or caller apply.
+let nextRemoteOrder = 0;
+let committedOrder = 0;
+let snapshotRevision = 0;
+
+// Authoritative open-page sets by owner digest (loaded pages or merged remote snapshots).
+// Deletion inference is fenced against this set so partial/limited views never close unrelated windows.
+const openPageSets = new Map<string, Set<string>>();
 
 // Separate session identity (for binding intentional post-sign-in delta ops while initial GET is in flight)
 // from `verifiedOwnerDigest` (set ONLY after initial GET resolves and discards untagged/foreign caches).
@@ -934,6 +947,10 @@ function ensureSignOutHook(): void {
     verifiedServerOwnerId = '';
     currentSessionDigest = '';
     localCacheOwnerDigest = '';
+    openPageSets.clear();
+    nextRemoteOrder = 0;
+    committedOrder = 0;
+    snapshotRevision = 0;
   });
 }
 
@@ -961,10 +978,31 @@ function resetAccountMemory(): void {
   verifiedServerOwnerId = '';
   localCacheOwnerDigest = '';
   sawSignedOut = false;
+  openPageSets.clear();
+  nextRemoteOrder = 0;
+  committedOrder = 0;
+  snapshotRevision = 0;
 }
 
 export function desktopSyncEpoch(): number { return syncEpoch; }
 export function desktopSyncDeltaSeq(): number { return pendingDelta.dirty && pendingDelta.ownerDigest !== '' ? pendingDelta.seq : 0; }
+export function desktopSnapshotRevision(): number { return snapshotRevision; }
+/** Record the authoritative open-page set for an owner (from persisted pages or a committed remote snapshot). */
+export function notePagesOpenSet(ownerDigest: string, addresses: readonly string[]): void {
+  const key = typeof ownerDigest === 'string' ? ownerDigest : '';
+  const set = new Set<string>();
+  for (const raw of addresses) {
+    if (typeof raw !== 'string') continue;
+    const addr = canonical(raw);
+    if (addr !== '' && addr.length <= 2048) set.add(addr);
+  }
+  openPageSets.set(key, set);
+}
+/** Ensure a restored local desk has an open-page set for deletion fencing without overwriting a fuller snapshot set. */
+export function ensurePagesOpenSet(ownerDigest: string, addresses: readonly string[]): void {
+  if (typeof ownerDigest !== 'string' || ownerDigest === '' || openPageSets.has(ownerDigest)) return;
+  notePagesOpenSet(ownerDigest, addresses);
+}
 export function syncedAccountDigest(): string { return pulled && pulled.gen === accountGeneration() && !sealingBlocked() ? pulled.digest : ''; }
 export function sessionOwnerDigest(): string { return !sealingBlocked() ? currentSessionDigest : ''; }
 export function verifiedOwnerDigest(): string { return !sealingBlocked() ? verifiedOwner : ''; }
@@ -1296,7 +1334,18 @@ function replayPreBindOps(gen: number, storage: Storage | undefined, persistNow:
   if (persistNow && d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
 }
 
-/** Record an open-page mutation synchronously (zero timers, zero fetches, durable when signed in). */
+function noteOpenSetOp(ownerDigest: string, op: 'open' | 'close' | 'focus' | 'pin' | 'reopen', address: string | undefined): void {
+  const set = openPageSets.get(ownerDigest);
+  if (!set || !address) return;
+  const addr = canonical(address);
+  if (addr === '' || addr.length > 2048) return;
+  if (op === 'close') set.delete(addr);
+  else if (op === 'open' || op === 'reopen') set.add(addr);
+}
+
+/** Record an open-page mutation synchronously (zero timers, zero fetches, durable when signed in).
+ *  `stateOwner` is the provenance of the visible pages snapshot (persisted PAGES_FILE owner or applied remote digest).
+ *  A foreign-owned visible snapshot can never write into the newly bound session's pending delta or persisted file. */
 export function notePageOp(
   op: 'open' | 'close' | 'focus' | 'pin' | 'reopen',
   data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string },
@@ -1304,15 +1353,19 @@ export function notePageOp(
   _recency: readonly string[],
   gen: number,
   storage?: Storage,
+  stateOwner = '',
 ): void {
   if (sealingBlocked() || gen !== accountGeneration()) return;
   ensureSignOutHook();
   const owner = verifiedOwner || currentSessionDigest;
+  const provenance = typeof stateOwner === 'string' ? stateOwner : '';
+  if (provenance !== '' && owner !== '' && provenance !== owner) return;
   if (owner === '') {
     if (!sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
       let tag: string | null = null;
-      if (localCacheOwnerDigest !== '' && (currentSessionDigest === '' || currentSessionDigest === localCacheOwnerDigest)) {
-        tag = localCacheOwnerDigest;
+      const candidate = provenance !== '' ? provenance : localCacheOwnerDigest;
+      if (candidate !== '' && (currentSessionDigest === '' || currentSessionDigest === candidate)) {
+        tag = candidate;
       } else if (activePullCount > 0 && activePullGen === gen) {
         tag = '';
       }
@@ -1331,6 +1384,7 @@ export function notePageOp(
   const d = ensureDeltaOwner();
   applyPageOpToDelta(d, op, data);
   bumpDeltaSeq(d);
+  noteOpenSetOp(owner, op, data.address ?? data.page?.address);
   if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
 }
 
@@ -1352,6 +1406,7 @@ export function noteWebStageChanged(
     : '';
   const owner = verifiedOwner || fallbackOwner;
   if (owner === '') return { changed: false, passive: false };
+  if (opts.loadedOwnerDigest && opts.loadedOwnerDigest !== owner) return { changed: false, passive: false };
   if (preBindOps.length > 0 && (owner === verifiedOwner || owner === currentSessionDigest)) {
     replayPreBindOps(gen, storage, false);
   }
@@ -1379,8 +1434,34 @@ export function noteWebStageChanged(
 
   const maxRect = maximizedFrameGeometry(viewport);
   const fillGeom = intGeometry(maxRect.x, maxRect.y, maxRect.w, maxRect.h);
+
+  // Walk deletions before survivors. A missing window is a real close only when it is not still
+  // referenced by this stage and not still open in the owner's authoritative page set; otherwise
+  // this is a partial/limited view and must not delete unrelated windows (nor prune the cache).
+  const removed: string[] = [];
+  for (const addr of prevCommittedStage.windows.keys()) {
+    if (!nextSnap.windows.has(addr)) removed.push(addr);
+  }
+  if (removed.length > 0) {
+    const openSet = openPageSets.get(owner);
+    const stillReferenced = (addr: string): boolean =>
+      addr === RADIO_ADDRESS
+      || (openSet !== undefined && openSet.has(addr))
+      || (Array.isArray(stage.minimized) && stage.minimized.includes(addr))
+      || (stage.maximized === addr)
+      || (Array.isArray(stage.maxSaved) && stage.maxSaved.some((f) => canonical(f.address) === addr))
+      || (Array.isArray(stage.floatFrames) && stage.floatFrames.some((f) => canonical(f.address) === addr));
+    if (stage.frames.length === 0 || removed.some(stillReferenced)) {
+      return { changed: false, passive: true };
+    }
+  }
+
   const d = ensureDeltaOwner(owner);
   let changed = false;
+  for (const addr of removed) {
+    applyPageOpToDelta(d, 'close', { address: addr, openerFocus: nextSnap.focus });
+    changed = true;
+  }
 
   for (const [addr, cur] of nextSnap.windows) {
     const prev = prevCommittedStage.windows.get(addr);
@@ -1433,7 +1514,7 @@ export function noteWebStageChanged(
 export async function pullDesktopState(
   storage: Storage | undefined,
   opts: { allowWebProbe?: boolean; force?: boolean } = {},
-): Promise<{ digest: string; remote: ParsedRemoteDesktop } | null> {
+): Promise<{ digest: string; remote: ParsedRemoteDesktop; rev: number } | null> {
   ensureSignOutHook();
   const gen = accountGeneration();
   const pullTrackRun = putRunId;
@@ -1461,16 +1542,17 @@ export async function pullDesktopState(
       const activeRun = putRunId;
       if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest) {
         boundInPull = true;
-        return { digest: auth.digest, remote: pulled.remote };
+        return { digest: auth.digest, remote: pulled.remote, rev: pulled.rev };
       }
       if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun) {
         const joined = await pullFlight.p;
         if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
         if (joined.ok) {
           boundInPull = true;
-          return { digest: joined.digest, remote: joined.remote };
+          if (joined.rev === snapshotRevision) return { digest: joined.digest, remote: joined.remote, rev: joined.rev };
+          continue;
         }
-        if (joined.refused) continue;
+        if (joined.stale || joined.refused) continue;
         return null;
       }
 
@@ -1506,22 +1588,25 @@ export async function pullDesktopState(
 
           replayPreBindOps(gen, storage, verifiedOwner === auth.digest);
 
+          const order = ++nextRemoteOrder;
           const reply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
           if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+          if (order <= committedOrder) return { ok: false, refused: false, stale: true };
           const parsed = parseServerDesktopState(reply.body);
           if (!ownerMatchesServer(auth, parsed.ownerId)) {
             resetAccountMemory();
             sawOwnerMismatch = true;
             return { ok: false, refused: false };
           }
-          sawOwnerMismatch = false;
-          if (parsed.ownerId !== '') verifiedServerOwnerId = parsed.ownerId;
 
           const localDeskStrict = await loadDesktopStrict(storage, { width: 1440, height: 900 });
           if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+          if (order <= committedOrder) return { ok: false, refused: false, stale: true };
           if (localDeskStrict.kind === 'error') {
             return { ok: false, refused: localDeskStrict.refused };
           }
+          sawOwnerMismatch = false;
+          if (parsed.ownerId !== '') verifiedServerOwnerId = parsed.ownerId;
           const untaggedOrForeignDesk = localDeskStrict.kind === 'oversize'
             || (localDeskStrict.kind === 'ok' && localDeskStrict.data.ownerDigest !== auth.digest);
           const wasUnverified = verifiedOwner === '';
@@ -1529,6 +1614,8 @@ export async function pullDesktopState(
 
           let effectiveRemote = parsed;
           if (parsed.hasExact) {
+            committedOrder = order;
+            const rev = ++snapshotRevision;
             if (untaggedOrForeignDesk || wasUnverified) bumpDeskWipeEpoch();
             verifiedOwner = auth.digest;
             if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
@@ -1545,26 +1632,36 @@ export async function pullDesktopState(
             }
             passthrough = effectiveRemote.passthrough.map(cloneWindow);
             byAddress = new Map([...effectiveRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-            pulled = { gen, digest: auth.digest, remote: effectiveRemote };
+            pulled = { gen, digest: auth.digest, remote: effectiveRemote, rev };
+            notePagesOpenSet(auth.digest, effectiveRemote.pages.map((p) => p.address));
             lastSyncedSig = remoteSignature(parsed);
             const effSig = remoteSignature(effectiveRemote);
             const cacheEpoch = currentDeskWipeEpoch();
             // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
             await saveDesktopCache(storage, gen, effectiveRemote.frames, effectiveRemote.focus, effectiveRemote.minimized, effectiveRemote.maximized, effectiveRemote.maxSaved, auth.digest, cacheEpoch);
             if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+            if (order !== committedOrder && pulled) {
+              return { ok: true, digest: pulled.digest, remote: pulled.remote, rev: pulled.rev, order };
+            }
             localCacheOwnerDigest = auth.digest;
             if (effSig !== lastAppliedSig) {
               lastAppliedSig = effSig;
               syncEpoch += 1;
             }
           } else {
-            passthrough = parsed.passthrough.map(cloneWindow);
-            byAddress.clear();
-            pulled = { gen, digest: auth.digest, remote: parsed };
-            lastSyncedSig = remoteSignature(parsed);
             if (untaggedOrForeignDesk) {
               await wipeDeskFrames(storage);
               if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+              if (order <= committedOrder) return { ok: false, refused: false, stale: true };
+            }
+            committedOrder = order;
+            const rev = ++snapshotRevision;
+            passthrough = parsed.passthrough.map(cloneWindow);
+            byAddress.clear();
+            pulled = { gen, digest: auth.digest, remote: parsed, rev };
+            notePagesOpenSet(auth.digest, parsed.pages.map((p) => p.address));
+            lastSyncedSig = remoteSignature(parsed);
+            if (untaggedOrForeignDesk) {
               localCacheOwnerDigest = auth.digest;
             } else {
               if (wasUnverified) bumpDeskWipeEpoch();
@@ -1579,7 +1676,8 @@ export async function pullDesktopState(
               syncEpoch += 1;
             }
           }
-          return { ok: true, digest: auth.digest, remote: effectiveRemote };
+          const rev = pulled && pulled.gen === gen && pulled.digest === auth.digest ? pulled.rev : snapshotRevision;
+          return { ok: true, digest: auth.digest, remote: effectiveRemote, rev, order };
         } catch (e) {
           return { ok: false, refused: refusedHere(e) };
         } finally {
@@ -1588,7 +1686,12 @@ export async function pullDesktopState(
       })();
       pullFlight = { gen, digest: auth.digest, runId: activeRun, p };
       const outcome = await p;
-      if (outcome.ok) return { digest: outcome.digest, remote: outcome.remote };
+      if (outcome.ok) return { digest: outcome.digest, remote: outcome.remote, rev: outcome.rev };
+      if (outcome.stale) {
+        if (opts.force) return null;
+        continue;
+      }
+      if (outcome.refused) return null;
       return null;
     }
   } finally {
@@ -1682,6 +1785,7 @@ export async function syncDesktopPush(
         };
 
         let freshRemote: ParsedRemoteDesktop;
+        const order = ++nextRemoteOrder;
         try {
           const getReply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
           if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
@@ -1691,11 +1795,15 @@ export async function syncDesktopPush(
             sawOwnerMismatch = true;
             return { ok: false, refused: false };
           }
-          if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
         } catch (e) {
           restoreApplying();
           return { ok: false, refused: refusedHere(e) };
         }
+        if (order <= committedOrder) {
+          restoreApplying();
+          continue;
+        }
+        if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
 
         const freshSig = remoteSignature(freshRemote);
         const absorbedRemote = freshSig !== lastSyncedSig && (lastSyncedSig !== '' || freshRemote.hasExact);
@@ -1719,7 +1827,17 @@ export async function syncDesktopPush(
             return { ok: false, refused: refusedHere(e) };
           }
         }
+        if (order <= committedOrder) {
+          // A newer snapshot committed while this PUT was in flight; do not overwrite it. Our payload is
+          // already on the server, so only drain any newer local edits with a fresh order.
+          inFlightDelta = null;
+          enqueueDeltaWrite(storage, gen);
+          await deltaSaveChain;
+          continue;
+        }
 
+        committedOrder = order;
+        const rev = ++snapshotRevision;
         inFlightDelta = null;
         const updatedRemote = parseServerDesktopState({
           owner_id: freshRemote.ownerId,
@@ -1730,7 +1848,8 @@ export async function syncDesktopPush(
         verifiedOwner = auth.digest;
         passthrough = updatedRemote.passthrough.map(cloneWindow);
         byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-        pulled = { gen, digest: auth.digest, remote: updatedRemote };
+        pulled = { gen, digest: auth.digest, remote: updatedRemote, rev };
+        notePagesOpenSet(auth.digest, updatedRemote.pages.map((p) => p.address));
         lastSyncedSig = nextSig;
         lastAppliedSig = nextSig;
         localCacheOwnerDigest = auth.digest;

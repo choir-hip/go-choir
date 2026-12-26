@@ -14,6 +14,7 @@ import { emptyDeskStage, type DeskStageState } from './desk-stage.ts';
 import {
   cachedRemoteDesktop,
   confirmVerifiedLocalOwner,
+  ensurePagesOpenSet,
   hydratePersistedDelta,
   noteWebStageChanged,
   overlayPendingDelta,
@@ -60,19 +61,23 @@ export function desktopSession(storage: Storage | undefined) {
         const overlaid = overlayPendingDelta(cached.remote, cached.digest);
         const stage = remoteToStage(overlaid, viewport);
         loadedOwnerDigest = cached.digest;
+        ensurePagesOpenSet(cached.digest, stage.frames.map((f) => f.address));
         seedDirectBaseline(stage, cached.digest);
         return stage;
       }
       const auth = await readAuthIdentity({ allowWebProbe });
       if (!current()) return emptyDeskStage();
       if (auth.kind === 'signedIn') {
-        const pulled = allowWebProbe ? await pullDesktopState(storage, { allowWebProbe }) : null;
+        if (allowWebProbe) await pullDesktopState(storage, { allowWebProbe });
         if (!current()) return emptyDeskStage();
-        if (pulled && pulled.remote.hasExact) {
-          const overlaid = overlayPendingDelta(pulled.remote, pulled.digest);
+        // Apply only the committed snapshot revision, never a stale pull from an older caller.
+        const latest = cachedRemoteDesktop();
+        if (latest && latest.remote.hasExact) {
+          const overlaid = overlayPendingDelta(latest.remote, latest.digest);
           const stage = remoteToStage(overlaid, viewport);
-          loadedOwnerDigest = pulled.digest;
-          seedDirectBaseline(stage, pulled.digest);
+          loadedOwnerDigest = latest.digest;
+          ensurePagesOpenSet(latest.digest, overlaid.pages.map((p) => p.address));
+          seedDirectBaseline(stage, latest.digest);
           return stage;
         }
         const saved = await loadDesktop(storage, viewport);
@@ -84,6 +89,7 @@ export function desktopSession(storage: Storage | undefined) {
           const overlaidLocal = overlayPendingFramesOnLocal(saved, auth.digest, viewport);
           const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
           loadedOwnerDigest = auth.digest;
+          ensurePagesOpenSet(auth.digest, stage.frames.map((f) => f.address));
           seedDirectBaseline(stage, auth.digest);
           return stage;
         }
@@ -102,6 +108,7 @@ export function desktopSession(storage: Storage | undefined) {
         ? overlayPendingFramesOnLocal(saved, saved.ownerDigest, viewport)
         : saved;
       const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
+      ensurePagesOpenSet(saved.ownerDigest, stage.frames.map((f) => f.address));
       seedDirectBaseline(stage, saved.ownerDigest);
       return stage;
     },

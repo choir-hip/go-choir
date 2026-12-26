@@ -10,9 +10,11 @@ import { forgetShownRoute, launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppe
 import {
   applyPendingPageDelta,
   cachedRemoteDesktop,
+  desktopSnapshotRevision,
   desktopSyncEpoch,
   hasPendingDesktopDelta,
   notePageOp,
+  notePagesOpenSet,
   pullDesktopState,
   setLocalCacheOwnerDigest,
   syncDesktopPush,
@@ -88,6 +90,7 @@ let loaded = false;
 let loading: Promise<void> | null = null;
 let epoch = 0;                       // bumped by a wipe: a read that began before it belongs to the old account and is dropped
 let localOwnerDigest = '';           // account digest persisted in PAGES_FILE ('' = untagged/signed-out)
+let pagesOwner = '';                 // provenance of the in-memory open-page snapshot (persisted/applied owner, '' untagged fresh)
 let launchDeepLink: string | null = null;
 let launchDeepLinkTrimmed: string[] = [];
 let launchDeepLinkRead = false;
@@ -140,7 +143,7 @@ function openRoute(rawAddress: string): { page: Page; trimmed: string[] } {
   return openLocked({ address, kind: kindOf(address), title: defaultTitle(address), opener: recency[0] ?? '', pinned: false });
 }
 
-function applyRemotePages(remote: ParsedRemoteDesktop): void {
+function applyRemotePages(remote: ParsedRemoteDesktop, ownerDigest: string): void {
   if (remote.hasExact) {
     pages = remote.pages.map((p) => ({ ...p }));
     recency = remote.recency.slice();
@@ -152,6 +155,8 @@ function applyRemotePages(remote: ParsedRemoteDesktop): void {
     pages = [radioPage()];
     recency = [RADIO];
   }
+  pagesOwner = ownerDigest;
+  notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
 }
 
 /** Strictly local-first read (never blocks on network GET). One read at a time (single flight). */
@@ -166,6 +171,7 @@ async function load(storage: Storage | undefined): Promise<void> {
         const v = validated(stored);
         pages = v.pages; recency = v.recency;
         localOwnerDigest = v.ownerDigest;
+        pagesOwner = v.ownerDigest;
         setLocalCacheOwnerDigest(v.ownerDigest);
         openLocked(radioPage());                                           // every launch lands on the radio
         if (!launchDeepLinkRead) {
@@ -176,6 +182,7 @@ async function load(storage: Storage | undefined): Promise<void> {
           const { trimmed } = openRoute(launchDeepLink);
           launchDeepLinkTrimmed = trimmed;
         }
+        notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
         loaded = true;
       })().finally(() => { if (loading === p) loading = null; });
       loading = p;
@@ -251,8 +258,8 @@ export async function pagesView(storage: Storage | undefined): Promise<PageList>
     const addr = canonical(named);
     if (launchDeepLink !== null && canonical(launchDeepLink) !== addr) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
     const { page, trimmed } = openRoute(addr);
-    for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-    notePageOp('open', { page }, pages, recency, gen, storage);
+    for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+    notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
     await Promise.all([save(storage, gen), mirror(gen)]);
   }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
@@ -269,19 +276,20 @@ export async function syncPagesFromServer(
   const gen = accountGeneration();
   const preOwner = localOwnerDigest;
   const res = await pullDesktopState(storage, opts);
-  if (!res || mine !== epoch || gen !== accountGeneration() || sealingBlocked()) {
+  if (!res || mine !== epoch || gen !== accountGeneration() || sealingBlocked() || res.rev !== desktopSnapshotRevision()) {
     return { ok: false, epoch: desktopSyncEpoch(), pages: view() };
   }
   if (res.remote.hasExact) {
-    applyRemotePages(res.remote);
+    applyRemotePages(res.remote, res.digest);
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
       const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-      notePageOp('open', { page }, pages, recency, gen, storage);
+      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
     }
+    notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     localOwnerDigest = res.digest;
     setLocalCacheOwnerDigest(res.digest);
     await Promise.all([save(storage, gen), mirror(gen)]);
@@ -290,18 +298,20 @@ export async function syncPagesFromServer(
     const applied = applyPendingPageDelta(pages, recency);
     pages = applied.pages;
     recency = applied.recency;
+    pagesOwner = res.digest;
     let changed = false;
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       const loadTrimmed = launchDeepLinkTrimmed;
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
-      for (const gone of loadTrimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
+      for (const gone of loadTrimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
       const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-      notePageOp('open', { page }, pages, recency, gen, storage);
+      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
       changed = true;
     }
+    notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     setLocalCacheOwnerDigest(res.digest);
     if (changed) await Promise.all([save(storage, gen), mirror(gen)]);
   } else {
@@ -313,6 +323,7 @@ export async function syncPagesFromServer(
     const clean = applyPendingPageDelta([radioPage()], [RADIO]);
     pages = clean.pages;
     recency = clean.recency;
+    pagesOwner = res.digest;
     if (!pages.some((p) => p.address === RADIO)) {
       pages.push(radioPage());
       recency.push(RADIO);
@@ -322,9 +333,10 @@ export async function syncPagesFromServer(
       launchDeepLink = null;
       launchDeepLinkTrimmed = [];
       const { page, trimmed } = openRoute(deep);
-      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-      notePageOp('open', { page }, pages, recency, gen, storage);
+      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+      notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
     }
+    notePagesOpenSet(pagesOwner, pages.map((p) => p.address));
     localOwnerDigest = res.digest;
     setLocalCacheOwnerDigest(res.digest);
     if (pages.length > 1) await save(storage, gen);
@@ -356,7 +368,7 @@ export async function syncPagesToServer(
   if (ok && mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
     const updated = cachedRemoteDesktop();
     if (updated && updated.remote.hasExact) {
-      applyRemotePages(updated.remote);
+      applyRemotePages(updated.remote, updated.digest);
       localOwnerDigest = updated.digest;
       setLocalCacheOwnerDigest(updated.digest);
       await save(storage, gen);
@@ -379,8 +391,8 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   const address = canonical(rawAddress);
   if (launchDeepLink !== null && canonical(launchDeepLink) !== address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   const { page: opened, trimmed } = openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
-  for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-  notePageOp('open', { page: opened }, pages, recency, gen, storage);
+  for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+  notePageOp('open', { page: opened }, pages, recency, gen, storage, pagesOwner);
   // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
   // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
   const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address)]).then(() => undefined, () => undefined);
@@ -395,7 +407,7 @@ export async function pagesFocus(storage: Storage | undefined, rawAddress: strin
   if (launchDeepLink !== null && canonical(launchDeepLink) !== address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   if (pages.some((x) => x.address === address)) {
     focusLocked(address);
-    notePageOp('focus', { address }, pages, recency, gen, storage);
+    notePageOp('focus', { address }, pages, recency, gen, storage, pagesOwner);
   }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
@@ -411,7 +423,7 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
     pages = pages.filter((x) => x.address !== address); recency = recency.filter((a) => a !== address);
     lastClosed = p;
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
-    notePageOp('close', { address, openerFocus: recency[0] ?? '' }, pages, recency, gen, storage);
+    notePageOp('close', { address, openerFocus: recency[0] ?? '' }, pages, recency, gen, storage, pagesOwner);
     await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen)]);
     return view();
   }
@@ -425,8 +437,8 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   if (!p) return view();
   if (launchDeepLink !== null && canonical(launchDeepLink) !== canonical(p.address)) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   const { page: reopened, trimmed } = openLocked({ ...p });                // the opener it had is kept (the Swift reopen does the same)
-  for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
-  notePageOp('reopen', { page: reopened }, pages, recency, gen, storage);
+  for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
+  notePageOp('reopen', { page: reopened }, pages, recency, gen, storage, pagesOwner);
   await Promise.all([save(storage, gen), mirror(gen)]);
   return view();
 }
@@ -437,11 +449,11 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
   const p = pages.find((x) => x.address === address);
   if (p) {
     p.pinned = !p.pinned;
-    notePageOp('pin', { address, pinned: p.pinned }, pages, recency, gen, storage);
+    notePageOp('pin', { address, pinned: p.pinned }, pages, recency, gen, storage, pagesOwner);
   }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; setLocalCacheOwnerDigest(''); launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; pagesOwner = ''; setLocalCacheOwnerDigest(''); launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }

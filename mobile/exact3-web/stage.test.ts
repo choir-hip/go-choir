@@ -6,6 +6,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stage } from './stage.ts';
 
+test('staged close paths never resurrect closed frames from desk-frames.json', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'choir-close-stage-'));
+  try {
+    const target = join(dir, 'app');
+    stage(target);
+    const pages = readFileSync(join(target, 'pages.ts'), 'utf8');
+    // Loading saved frames back into the open set restores windows that closed offline.
+    expect(pages).not.toContain('if (!pages.some(p=>p.address===frame.address)) openRoute(frame.address)');
+    expect(pages).toContain('each frame is restored only when its page is still open');
+    const desk = readFileSync(join(target, 'members-deskstage.contract'), 'utf8');
+    const close = desk.slice(desk.indexOf('  action deskClose'), desk.indexOf('  action desk', desk.indexOf('  action deskClose') + 20));
+    expect(close).toContain('send pcs = pagesClose(address)');
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 test('stage only web inputs in a fresh directory', () => {
   const dir = mkdtempSync(join(tmpdir(), 'choir-stage-'));
   const target = join(dir,'app');

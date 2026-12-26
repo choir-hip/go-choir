@@ -93,3 +93,14 @@ revealed black brush masks where the native tint had been removed. A DOM
 click alone therefore cannot prove a usable desk. Remove the loading exit
 in the Web copy and attenuate untinted masks. Check a fresh render as well
 as the frame assertions. Exact theme fidelity remains a separate risk.
+
+### Desktop sync Round 8 boundary, 2026-12-26
+
+The shared desktop sync ownership/ordering/deletion clustering and its local
+proof are recorded in
+`docs/problems/exact3-desktop-sync-round8-clustering-2026-12-26.md`.
+A-owned visible page ops are fenced from B deltas, remote snapshots have a
+monotonic commit order with caller revision checks, and close deletions are
+recorded and cache-pruned without letting partial views delete unrelated
+windows. Staged `pages.ts` no longer reopens closed saved frames. Live staging
+and independent review remain open.

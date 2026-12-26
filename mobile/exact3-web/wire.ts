@@ -27,9 +27,7 @@ export const RADIO =`],
           const savedDesk = await loadDesktop(storage,{width:globalThis.innerWidth,height:globalThis.innerHeight});
           if (mine !== epoch) return;
           if (savedDesk.ownerDigest === localOwnerDigest) {
-            for (const frame of savedDesk.frames) {
-              if (!pages.some(p=>p.address===frame.address)) openRoute(frame.address);
-            }
+            // Saved geometry and focus never reopen pages: each frame is restored only when its page is still open.
             if (savedDesk.focus && pages.some(p=>p.address===savedDesk.focus)) focusLocked(savedDesk.focus);
           }
         }
