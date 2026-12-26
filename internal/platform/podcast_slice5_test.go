@@ -111,3 +111,89 @@ func TestPodcastSlice5_MalformedRoutesSkipCleanlyAndKeepValidSiblings(t *testing
 		}
 	})
 }
+
+func TestPodcastSlice5_NewlineRouteDoesNotPoisonMultiRouteCache(t *testing.T) {
+	f := newFrontFixture(t)
+	ctx := context.Background()
+	feed := "https://feeds.example.test/slice5-nl.xml"
+	listFeeds(t, f, feed)
+	ep := podcastFixtureEpisode("s5-nl-1", 900)
+	ep.FeedURL = feed
+	if _, _, _, err := f.svc.RecordPodcastEpisodes(ctx, []PodcastEpisodeIn{ep}); err != nil {
+		t.Fatal(err)
+	}
+	epID := PodcastEpisodeID(feed, "s5-nl-1")
+	seedTranscript(t, f, epID, 900, "harbor cranes moved cargo steadily", nil)
+
+	pubA := publishStoryRevision(t, f.svc, "doc-s5-nl-a", 1, "Slice 5 NL A", "Body A.", nil)
+	pubB := publishStoryRevision(t, f.svc, "doc-s5-nl-b", 1, "Slice 5 NL B", "Body B.", nil)
+	for _, r := range []struct {
+		route string
+		start float64
+		end   float64
+	}{
+		{pubA.RoutePath, 10, 40},
+		{pubB.RoutePath, 50, 80},
+	} {
+		if _, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{{
+			StoryRoute: r.route, EpisodeID: epID, Start: r.start, End: r.end,
+			Quote: "harbor cranes moved cargo steadily", Support: 0.9,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pair := []string{pubA.RoutePath, pubB.RoutePath}
+	resp, err := f.svc.ListPodcastClips(ctx, pair, nil, 10)
+	if err != nil {
+		t.Fatalf("initial pair read: %v", err)
+	}
+	if len(resp.Clips) != 2 {
+		t.Fatalf("initial pair read: got %d clips, want 2", len(resp.Clips))
+	}
+
+	f.svc.podcastCache.reset()
+	poison := []string{pubA.RoutePath + "\n" + pubB.RoutePath}
+	pResp, err := f.svc.ListPodcastClips(ctx, poison, nil, 10)
+	if err != nil {
+		t.Fatalf("newline route read: %v", err)
+	}
+	if len(pResp.Clips) != 0 {
+		t.Fatalf("newline route read: got %d clips, want 0", len(pResp.Clips))
+	}
+
+	// Must NOT reset cache here: verifies the newline request did not poison pair's key.
+	afterResp, err := f.svc.ListPodcastClips(ctx, pair, nil, 10)
+	if err != nil {
+		t.Fatalf("pair read after newline request: %v", err)
+	}
+	if len(afterResp.Clips) != 2 {
+		t.Fatalf("pair read after newline request: got %d clips, want 2 (cache poisoned)", len(afterResp.Clips))
+	}
+
+	// Valid sibling preserved alongside CRLF route.
+	sibResp, err := f.svc.ListPodcastClips(ctx, []string{pubA.RoutePath + "\r\n" + pubB.RoutePath, pubA.RoutePath}, nil, 10)
+	if err != nil {
+		t.Fatalf("sibling read: %v", err)
+	}
+	if len(sibResp.Clips) != 1 || sibResp.Clips[0].Story.Route != pubA.RoutePath {
+		t.Fatalf("sibling read: got %+v, want 1 clip for %s", sibResp.Clips, pubA.RoutePath)
+	}
+
+	// All-invalid explicit routes return empty response (never unfiltered "*").
+	for name, bad := range map[string][]string{
+		"nul":          {"\x00"},
+		"invalid_utf8": {"/pub/texture/\xff"},
+	} {
+		badResp, err := f.svc.ListPodcastClips(ctx, bad, nil, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if badResp.GeneratedAt.IsZero() {
+			t.Fatalf("%s: GeneratedAt is zero", name)
+		}
+		if len(badResp.Clips) != 0 {
+			t.Fatalf("%s: got %d clips, want 0", name, len(badResp.Clips))
+		}
+	}
+}
