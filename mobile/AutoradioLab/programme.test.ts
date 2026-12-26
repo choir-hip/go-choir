@@ -225,6 +225,13 @@ describe('a segment becomes an entry (12, 22)', () => {
     expect(e.cites?.some((c) => c.ref === 'pub:harbour')).toBe(true);
     expect(entryFrom(seg('k', 'take', { take_id: 'take-9', forecast: { p_heard: 0.5, caused_by: 'x', claim_id: 'c' } }), look)).toBeUndefined();
   });
+  test('show and episode reviews keep their podcast target', () => {
+    for (const route of ['podcast:show:feed-1', 'podcast:ep:ep-1']) {
+      const take = { ...look.take('take-1')!, responds_to: { route, title: 'Harbour' } };
+      const e = entryFrom(seg('k', 'take', { take_id: 'take-1', forecast: { p_heard: 0.5, caused_by: 'x', claim_id: 'c' } }), { ...look, take: () => take });
+      expect(e?.cites?.map(c => c.ref)).toContain(route);
+    }
+  });
   test('a take line without a forecast or with a bad id is dropped by the decoder (the server drops it too)', () => {
     const d = new StretchDecoder();
     d.feed(line({ kind: 'take', take: 'take-1', text: 'x' }) + '\n'); d.feed(line({ kind: 'take', take: 'bad id!', text: 'x', p_heard: 0.5 }) + '\n');
