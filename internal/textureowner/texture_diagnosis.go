@@ -95,6 +95,15 @@ var projectedTextureSourceRefRE = regexp.MustCompile(`\[[0-9]{1,3}\]`)
 
 func textureRevisionSourceMarkerCount(rev types.Revision) int {
 	if len(strings.TrimSpace(string(rev.BodyDoc))) > 0 {
+		var head struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(rev.BodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+			if doc, err := texturedoc.ParseTyped(rev.BodyDoc); err == nil {
+				return len(texturedoc.WalkTypedSourceRefs(doc))
+			}
+			return len(projectedTextureSourceRefRE.FindAllString(rev.Content, -1))
+		}
 		var doc texturedoc.StructuredTextureDoc
 		if err := json.Unmarshal(rev.BodyDoc, &doc); err == nil {
 			return countStructuredTextureSourceNodes(doc.Doc)

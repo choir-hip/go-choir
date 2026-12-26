@@ -405,3 +405,75 @@ func TestAStoryHoldingEvidenceIsHeldNotPublished(t *testing.T) {
 	}
 	pub.none(t, "a story holding evidence")
 }
+
+func TestOwnerRouteCannotAddEvidenceEmbedInV4Prose(t *testing.T) {
+	embedA := texturedoc.Node{Type: "embed", Attrs: map[string]any{
+		"id": "embed-kept", "kind": texturedoc.EmbedKindCapsuleEvidence,
+		"target": map[string]any{
+			"digest": evidenceDigest('1'), "operation_id": "op-1", "computer_id": "computer-1",
+			"file": "Self-development/op-1/screens/a.png", "width": 1280, "height": 800, "blank": false,
+		},
+		"caption": "Screenshot a.png", "alt": "Screenshot a.png",
+	}}
+	forged := texturedoc.Node{Type: "embed", Attrs: map[string]any{
+		"id": "embed-forged-v4", "kind": texturedoc.EmbedKindCapsuleEvidence,
+		"target": map[string]any{
+			"digest": evidenceDigest('9'), "operation_id": "op-fake", "computer_id": "computer-1",
+			"file": "Self-development/op-fake/screens/fake.png", "width": 1280, "height": 800, "blank": false,
+		},
+		"caption": "Forged screenshot", "alt": "Forged screenshot",
+	}}
+	altered := texturedoc.Node{Type: "embed", Attrs: map[string]any{
+		"id": "embed-kept", "kind": texturedoc.EmbedKindCapsuleEvidence,
+		"target": map[string]any{
+			"digest": evidenceDigest('1'), "operation_id": "op-1", "computer_id": "computer-1",
+			"file": "Self-development/op-1/screens/a.png", "width": 1280, "height": 800, "blank": false,
+		},
+		"caption": "Altered caption", "alt": "Screenshot a.png",
+	}}
+	v4With := func(prose ...texturedoc.Node) json.RawMessage {
+		blocks := make([]texturedoc.BlockV2, 0, len(prose)+1)
+		blocks = append(blocks, texturedoc.BlockV2{Prose: &texturedoc.Node{
+			Type: "paragraph", Attrs: map[string]any{"id": "p1"}, Content: []texturedoc.Node{{Type: "text", Text: "Text."}},
+		}})
+		for _, n := range prose {
+			copyNode := n
+			blocks = append(blocks, texturedoc.BlockV2{Prose: &copyNode})
+		}
+		raw, err := json.Marshal(texturedoc.DocV4{
+			Schema: texturedoc.SchemaV4,
+			Doc:    texturedoc.RootV4{Type: "doc", Attrs: texturedoc.RootAttrs{ID: "doc-v4"}, Content: blocks},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	parent := v4With(embedA)
+	if added := newEmbeds(parent, v4With(embedA, forged)); len(added) != 1 || added[0] != "embed-forged-v4" {
+		t.Fatalf("forged v4 embed: got %v, want [embed-forged-v4]", added)
+	}
+	if added := newEmbeds(parent, v4With(altered)); len(added) != 1 || added[0] != "embed-kept" {
+		t.Fatalf("altered v4 embed: got %v, want [embed-kept]", added)
+	}
+	if added := newEmbeds(parent, v4With(embedA)); len(added) != 0 {
+		t.Fatalf("kept v4 embed: got %v, want none", added)
+	}
+	if added := newEmbeds(parent, v4With()); len(added) != 0 {
+		t.Fatalf("deleted v4 embed: got %v, want none", added)
+	}
+	// Cross-schema parent (v1 holding embedA) -> v4 keeping embedA is allowed, adding forged is refused.
+	v1Parent, err := json.Marshal(texturedoc.StructuredTextureDoc{
+		Schema: texturedoc.SchemaV1,
+		Doc:    texturedoc.Node{Type: "doc", Attrs: map[string]any{"id": "doc-v1"}, Content: []texturedoc.Node{embedA}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added := newEmbeds(v1Parent, v4With(embedA)); len(added) != 0 {
+		t.Fatalf("cross-schema kept embed: got %v, want none", added)
+	}
+	if added := newEmbeds(v1Parent, v4With(embedA, forged)); len(added) != 1 || added[0] != "embed-forged-v4" {
+		t.Fatalf("cross-schema forged embed: got %v, want [embed-forged-v4]", added)
+	}
+}

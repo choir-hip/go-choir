@@ -112,6 +112,12 @@ func prepareTextureRevision(rev types.Revision, ownerInput bool) (types.Revision
 		literalOwnerText bool
 	)
 	if hasBodyDoc {
+		var head struct {
+			Schema string `json:"schema"`
+		}
+		if json.Unmarshal(rev.BodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+			return prepareTypedTextureRevision(rev, head.Schema)
+		}
 		doc, entities, err = decodeStructuredTextureRevision(rev.BodyDoc, rev.SourceEntities, rev.Metadata)
 		if err != nil {
 			return types.Revision{}, "", "", err
@@ -149,6 +155,58 @@ func prepareTextureRevision(rev types.Revision, ownerInput bool) (types.Revision
 	bodyDocJSON, err := json.Marshal(doc)
 	if err != nil {
 		return types.Revision{}, "", "", fmt.Errorf("%w: marshal body_doc: %v", ErrInvalidTextureRevision, err)
+	}
+	sourceEntitiesJSON, err := json.Marshal(entities)
+	if err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: marshal source_entities: %v", ErrInvalidTextureRevision, err)
+	}
+	rev.BodyDoc = json.RawMessage(bodyDocJSON)
+	if len(entities) > 0 {
+		rev.SourceEntities = json.RawMessage(sourceEntitiesJSON)
+	} else {
+		rev.SourceEntities = nil
+	}
+	return rev, string(bodyDocJSON), string(sourceEntitiesJSON), nil
+}
+
+func prepareTypedTextureRevision(rev types.Revision, schema string) (types.Revision, string, string, error) {
+	typedDoc, err := texturedoc.ParseTyped(rev.BodyDoc)
+	if err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: body_doc must be valid %s JSON: %v", ErrInvalidTextureRevision, schema, err)
+	}
+	var entities []texturedoc.SourceEntity
+	sourceEntitiesText := strings.TrimSpace(string(rev.SourceEntities))
+	if sourceEntitiesText == "" || sourceEntitiesText == "null" {
+		entities = []texturedoc.SourceEntity{}
+	} else if err := json.Unmarshal(rev.SourceEntities, &entities); err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: source_entities must be a valid SourceEntity array: %v", ErrInvalidTextureRevision, err)
+	}
+	unusedIDs := textureRevisionUnusedSourceEntityIDs(rev.Metadata)
+	if err := texturedoc.ValidateTyped(typedDoc, entities, unusedIDs...); err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: %v", ErrInvalidTextureRevision, err)
+	}
+	if err := rejectLegacySourceSidecars(rev); err != nil {
+		return types.Revision{}, "", "", err
+	}
+	ownerProj, err := texturedoc.ProjectTyped(typedDoc, entities, texturedoc.ProjectOptions{}, unusedIDs...)
+	if err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: %v", ErrInvalidTextureRevision, err)
+	}
+	pubProj, err := texturedoc.ProjectTyped(typedDoc, entities, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic}, unusedIDs...)
+	if err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: %v", ErrInvalidTextureRevision, err)
+	}
+	if strings.TrimSpace(rev.Content) != "" && rev.Content != ownerProj.Text && rev.Content != pubProj.Text {
+		return types.Revision{}, "", "", fmt.Errorf("%w: content must match derived body_doc projection", ErrInvalidTextureRevision)
+	}
+	rev.Content = ownerProj.Text
+
+	bodyDocJSON, err := json.Marshal(typedDoc)
+	if err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: marshal body_doc: %v", ErrInvalidTextureRevision, err)
+	}
+	if _, err := texturedoc.ParseTyped(bodyDocJSON); err != nil {
+		return types.Revision{}, "", "", fmt.Errorf("%w: canonical body_doc exceeds typed limits: %v", ErrInvalidTextureRevision, err)
 	}
 	sourceEntitiesJSON, err := json.Marshal(entities)
 	if err != nil {

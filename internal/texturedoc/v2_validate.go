@@ -250,8 +250,12 @@ func checkProseAttrValue(nodeType, key string, val any, path string) error {
 	at := fmt.Sprintf("%s.%s attrs.%s", path, nodeType, key)
 	switch key {
 	case "id", "source_entity_id", "display_mode", "label":
-		if _, ok := val.(string); !ok {
+		s, ok := val.(string)
+		if !ok {
 			return fmt.Errorf("%s must be a string", at)
+		}
+		if nodeType == "source_ref" && key == "source_entity_id" && s != strings.TrimSpace(s) {
+			return fmt.Errorf("%s %q must not have leading or trailing whitespace", at, s)
 		}
 	case "level", "start":
 		switch n := val.(type) {

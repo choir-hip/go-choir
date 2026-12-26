@@ -150,6 +150,21 @@ func textureToolSourceGraphWriteSet(rev types.Revision, materialized materialize
 	if rawBodyDoc == "" || rawBodyDoc == "null" {
 		return graph, nil
 	}
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(materialized.BodyDoc, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+		typedDoc, err := texturedoc.ParseTyped(materialized.BodyDoc)
+		if err != nil {
+			return store.TextureSourceGraphWriteSet{}, fmt.Errorf("decode structured body_doc: %w", err)
+		}
+		refs, err := textureToolTypedSourceRefGraphRecords(rev, typedDoc, recordsByLegacyID, rec)
+		if err != nil {
+			return store.TextureSourceGraphWriteSet{}, err
+		}
+		graph.SourceRefs = refs
+		return graph, nil
+	}
 	var doc texturedoc.StructuredTextureDoc
 	if err := json.Unmarshal(materialized.BodyDoc, &doc); err != nil {
 		return store.TextureSourceGraphWriteSet{}, fmt.Errorf("decode structured body_doc: %w", err)
@@ -160,6 +175,19 @@ func textureToolSourceGraphWriteSet(rev types.Revision, materialized materialize
 	}
 	graph.SourceRefs = refs
 	return graph, nil
+}
+
+func textureToolTypedSourceRefGraphRecords(rev types.Revision, doc texturedoc.DocV2, entitiesByLegacyID map[string]store.TextureSourceEntityGraphRecord, rec *types.RunRecord) ([]store.TextureSourceRefGraphRecord, error) {
+	occs := texturedoc.WalkTypedSourceRefs(doc)
+	refs := make([]store.TextureSourceRefGraphRecord, 0, len(occs))
+	for _, occ := range occs {
+		ref, err := textureToolSourceRefGraphRecordForOccurrence(rev, occ.Path, occ.NodeID, occ.SourceEntityID, occ.DisplayMode, entitiesByLegacyID, rec)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, nil
 }
 
 func textureToolSourceRefGraphRecords(rev types.Revision, doc texturedoc.StructuredTextureDoc, entitiesByLegacyID map[string]store.TextureSourceEntityGraphRecord, rec *types.RunRecord) ([]store.TextureSourceRefGraphRecord, error) {
@@ -187,8 +215,10 @@ func textureToolSourceRefGraphRecords(rev types.Revision, doc texturedoc.Structu
 }
 
 func textureToolSourceRefGraphRecord(rev types.Revision, node texturedoc.Node, path string, entitiesByLegacyID map[string]store.TextureSourceEntityGraphRecord, rec *types.RunRecord) (store.TextureSourceRefGraphRecord, error) {
-	nodeID := textureNodeStringAttr(node, "id")
-	sourceEntityID := textureNodeStringAttr(node, "source_entity_id")
+	return textureToolSourceRefGraphRecordForOccurrence(rev, path, textureNodeStringAttr(node, "id"), textureNodeStringAttr(node, "source_entity_id"), textureNodeStringAttr(node, "display_mode"), entitiesByLegacyID, rec)
+}
+
+func textureToolSourceRefGraphRecordForOccurrence(rev types.Revision, path, nodeID, sourceEntityID, displayMode string, entitiesByLegacyID map[string]store.TextureSourceEntityGraphRecord, rec *types.RunRecord) (store.TextureSourceRefGraphRecord, error) {
 	if sourceEntityID == "" {
 		return store.TextureSourceRefGraphRecord{}, fmt.Errorf("source_ref at %s has no source_entity_id", path)
 	}
@@ -196,7 +226,6 @@ func textureToolSourceRefGraphRecord(rev types.Revision, node texturedoc.Node, p
 	if !ok {
 		return store.TextureSourceRefGraphRecord{}, fmt.Errorf("source_ref at %s source_entity_id %q does not resolve to a graph source entity version", path, sourceEntityID)
 	}
-	displayMode := textureNodeStringAttr(node, "display_mode")
 	if displayMode == "" {
 		displayMode = store.TextureSourceRefDisplayNumbered
 	}

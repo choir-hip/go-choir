@@ -376,32 +376,67 @@ func newEmbeds(parentBody, nextBody json.RawMessage) []string {
 	if strings.TrimSpace(string(nextBody)) == "" || strings.TrimSpace(string(nextBody)) == "null" {
 		return nil
 	}
-	var next texturedoc.StructuredTextureDoc
-	if err := json.Unmarshal(nextBody, &next); err != nil {
+	nextEmbeds, ok := embedNodesOfBody(nextBody)
+	if !ok {
 		return nil // the store's validator refuses it with its own reason
 	}
 	held := map[string]bool{}
-	if raw := strings.TrimSpace(string(parentBody)); raw != "" && raw != "null" {
-		var parent texturedoc.StructuredTextureDoc
-		if err := json.Unmarshal(parentBody, &parent); err == nil {
-			for _, n := range parent.Doc.Content {
-				if n.Type == "embed" {
-					data, _ := json.Marshal(n)
-					held[string(data)] = true
-				}
-			}
+	if parentEmbeds, ok := embedNodesOfBody(parentBody); ok {
+		for _, n := range parentEmbeds {
+			data, _ := json.Marshal(n)
+			held[string(data)] = true
 		}
 	}
 	var out []string
-	for _, n := range next.Doc.Content {
-		if n.Type != "embed" {
-			continue
-		}
+	for _, n := range nextEmbeds {
 		if data, _ := json.Marshal(n); !held[string(data)] {
 			out = append(out, firstNonEmpty(stringAttrOf(n, "id"), "(no id)"))
 		}
 	}
 	return out
+}
+
+func embedNodesOfBody(raw json.RawMessage) ([]texturedoc.Node, bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, true
+	}
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(raw, &head) == nil && texturedoc.IsTypedSchema(head.Schema) {
+		doc, err := texturedoc.ParseTyped(raw)
+		if err != nil {
+			return nil, false
+		}
+		var out []texturedoc.Node
+		var walk func(n texturedoc.Node)
+		walk = func(n texturedoc.Node) {
+			if n.Type == "embed" {
+				out = append(out, n)
+			}
+			for _, c := range n.Content {
+				walk(c)
+			}
+		}
+		for _, b := range doc.Doc.Content {
+			if b.Prose != nil {
+				walk(*b.Prose)
+			}
+		}
+		return out, true
+	}
+	var doc texturedoc.StructuredTextureDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, false
+	}
+	var out []texturedoc.Node
+	for _, n := range doc.Doc.Content {
+		if n.Type == "embed" {
+			out = append(out, n)
+		}
+	}
+	return out, true
 }
 
 func stringAttrOf(n texturedoc.Node, key string) string {
