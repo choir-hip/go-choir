@@ -463,6 +463,18 @@ and [Universal Texture as Agent Context & Yaegi–Exact Bridge](../design/univer
 
 ## Incomplete or unproved live
 
+**Podcast Show Textures (PD-1, 2026-12-26).** The
+[show projection and review API](../changes/2026-12-26-podcast-show-texture.md)
+passed lane CI. Verify on staging with a featured show and a delisted feed.
+Reader acceptance requires opening a clip into its show or episode, searching
+the catalog, posting a review against that exact target, and reopening the
+citation from the resulting Texture. Resolve the difference between the
+feed-based page address and stable corpus references in shared Exact.
+Check quoted text against its actual timestamp. Introductory excerpts alone
+do not establish topical coverage. Full transcript extraction, multi-story
+links and selective episode publication remain separate work under the
+[podcast design](../design/podcast-discourse-object-graph-2026-12-25.md).
+
 Landed in code is not live. These need an explicit unblock before they are
 called working, and no one should build on them as if they ran.
 
