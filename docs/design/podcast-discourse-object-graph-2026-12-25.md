@@ -8,7 +8,7 @@ Class: green (design specification). Rollback: revert.
 
 On 2026-12-25 the owner issued connected directives across podcasts, takes, vision, and Textures:
 
-1. **Podcast-as-Discourse & Radio Density:** Higher podcast density and frequency, many voices (never a single voice; AI DJ voice rotates naturally), and ~50% of radio time as podcast time. Textures must write articles on **every podcast**, treating podcasts as a **discourse**: connecting episodes on shared content inside the Autopaper object graph and interlinking their topics with world events.
+1. **Podcast-as-Discourse & Radio Density:** Higher podcast density and frequency, many voices (never a single voice; AI DJ voice rotates naturally), and ~50% of radio time as podcast time. Analyze **every transcribed podcast** as primary source material, treating podcasts as a **discourse**: connecting episodes on shared content inside the Autopaper object graph and interlinking their topics with world events.
 2. **ONE Unified Voice Pipeline (all four voice kinds):** Every voice item — **podcast episode**, **podcast clip**, **user take** (`choir.take`), and **spoken answer** — flows through one pipeline:
    `capture -> word-timed transcribe -> embed -> object-graph discourse (topics/entities/claims/speakers) -> Texture/discourse article -> clipping/match -> airing -> outcome settlement`.
    For **takes** specifically: record/transcribe -> embed (`vec_takes`) -> discourse -> Texture article, link to what the take responds to (`responds_to` edge), and play back with multi-voice rotation (`DJ_ROTATION_CAST` / `resolveSpeakerVoice`) and citations/transclusions (`BlockTransclusion` + podcast handles).
@@ -34,9 +34,11 @@ Already-landed foundation:
 
 ## 2. Object-Graph Model, Four-Stroke Records & Custody (`PD-1` / `VIS-2`, red)
 
+Owner refinement, 2026-12-26. Extract timestamped claims, segments, entities and attributed speakers across all topics in each transcript. Preserve segment evidence on cross-podcast links and on each `discourse_links_story` edge. Search the preceding 7–14 days relative to the episode date because recording and release can be days apart. PD-3 world-event bundles retrieve those passages directly as primary sources even when no episode Texture exists. A claim records what a speaker said, without implying independent verification.
+
 | Data kind | Store & key | Custody & rules |
 | --- | --- | --- |
-| `choir.podcast_discourse` | Autopaper object graph (Store B, `og_objects`), owner `platform`, keyed by `(voice_kind, source_id, transcript_content_hash)` | Featured feeds (episodes/clips) and public voice items (takes/spoken answers; never private account subscriptions). Immutable per transcript content hash; a longer transcript supersedes the prior version. Zero duplicate `choir.web_capture` rows. |
+| `choir.podcast_discourse` | Autopaper object graph (Store B, `og_objects`), owner `platform`, keyed by `(voice_kind, source_id, transcript_content_hash)` | All authorized corpus transcripts (episodes/clips) and public voice items (takes/spoken answers; never private account subscriptions). Immutable per transcript content hash; a longer transcript supersedes the prior version. Zero duplicate `choir.web_capture` rows. |
 | `choir.discourse_forecast` | Store B `og_objects` | Precommitment forecast for analyzing/transcribing an episode or take: world-event relevance, predicted clip/airtime yield, listener demand, diversity score. Settled by non-author outcomes (airing, listen/skip, `choir.take_outcome`, reads, citations); lessons feed queue priority, feed weights, and prompts (user-readable personalization files only). |
 | `choir.image_forecast` | Store B `og_objects` | Precommitment forecast before/after `choir.ViewImage` (`VIS-2`): expected visual fit (subject relevance, P18 accuracy, natural crop, 1 vs 2+ photos). Settled by non-author outcomes (hero selection, management/verifier verdict, reader click/listen engagement) per show/topic/entity. |
 | `discourse_for` edge | `og_edges`: `choir.podcast_discourse` -> `choir.podcast_episode` or `choir.take` | Provenance link binding extracted discourse to its source voice item. |
@@ -51,9 +53,11 @@ Extraction discipline:
 
 ---
 
-## 3. Every-Podcast & Take Discourse Texture Generation + Multi-Picture Plan (`PD-2`, red)
+## 3. Selected Episode & Public Take Discourse Texture Generation + Multi-Picture Plan (`PD-2`, red)
 
-Each eligible featured transcribed episode and public take receives a structured Discourse Texture (`choir.texture_doc.v2` or `choir.texture_doc.v4`) authored through normal custody:
+Select newsworthy shows with large audiences using Apple chart or popularity evidence, news/editorial tier and the episode’s precommitted `choir.discourse_forecast`. Keep unselected episodes available to research. Link and transclude the several stories discussed across recent days. A public review uses `responds_to` and a pinned `BlockTransclusion` of the original episode Texture when published. Otherwise cite the bounded transcript directly and retain the episode link.
+
+Each selected episode and public take receives a structured Discourse Texture (`choir.texture_doc.v2` or `choir.texture_doc.v4`) authored through normal custody:
 
 - **Direct corpus citations & verbatim transclusions:** cite `podcast:ep:` and `podcast:clip:` handles directly (zero duplicate captures) and embed verbatim quotes using `BlockTransclusion` (`3.0.0`) with deterministic timestamp ranges.
 - **Discourse graph & world-event links:** link cross-podcast agreements/rebuttals (`discourse_links_podcast`), what a take responds to (`responds_to`), and world-event stories (`kind=texture` / `relies_on` / `discourse_links_story`).
@@ -108,7 +112,7 @@ Note: `choir.podcast_clip.metadata` holds `story_route` (newer rows offload `bod
 | 1 | Clear P0 Paper OOM (`90b9c5e94`) + land `V-Host-2b`, `choir-desk-live-health`, `VIS-1` (`lane/rlm-image-input`), and `choir.texture_doc.v4` `V4-1` -> `V4-2` Choir Desk -> `V4-3` proof | in flight | P0 deploy/verify owned by Efficiency |
 | 2 | `VIS-2`: `choir.image_forecast` precommitment + non-author outcome settlement | 1d | Two-seat RED review; `VIS-1` + `V4-2` |
 | 3 | `PD-1`: unified `choir.podcast_discourse` ingestion (episodes + takes) + `choir.discourse_forecast` + cross-podcast & world-event edges | 1.5–2d | Two-seat RED review; P0 resolved |
-| 4 | `PD-2`: every-podcast & take Discourse Textures (`v2`/`v4`, `responds_to`, multi-speaker, 2+ pictures via `VIS-1`/`VIS-2`) | 1.5–2d | Two-seat RED review; `PD-1` + Exact Web `resolveSpeakerVoice` |
+| 4 | `PD-2`: selected episode & public take Discourse Textures (`v2`/`v4`, `responds_to`, multi-speaker, 2+ pictures via `VIS-1`/`VIS-2`) | 1.5–2d | Two-seat RED review; `PD-1` + Exact Web `resolveSpeakerVoice` |
 | 5 | `PD-3`: world-event story bundle integration + adaptive queue/feed weights (user-readable files only) + related-story picture verification + web CSS parity | 1–1.5d | Orange/Red review; `PD-1` + Efficiency `V-Host-1b` backfill improves recall |
 
 External blockers for full scale:
