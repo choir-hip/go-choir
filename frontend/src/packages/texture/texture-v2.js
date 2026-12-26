@@ -1153,9 +1153,15 @@ export function hydrateTextureV2(root) {
     hydrated.add(root);
     root.addEventListener('input', handle);
     root.addEventListener('click', handle);
-    // A figure's picture that fails to load is hidden, leaving the plate under it. An `error` event does not bubble, so it is heard on the way down.
+    // A figure's picture that loads hides its fallback plate (via data-v2-loaded on the frame); one that fails to load is hidden, leaving the plate under it. Neither event bubbles, so both are heard on the way down.
+    root.addEventListener('load', markLoadedPhoto, true);
     root.addEventListener('error', hideFailedPhoto, true);
   }
+  root.querySelectorAll?.('img.v2-photo').forEach?.((img) => {
+    if (img.complete && img.naturalWidth > 0 && !img.hidden) {
+      img.closest?.('.v2-photo-frame')?.setAttribute?.('data-v2-loaded', 'true');
+    }
+  });
   // Apply initial Cue 0 visual highlights without mutating scenario input defaults (matches Exact initial state).
   root.querySelectorAll?.('[data-v4-scene]').forEach?.((sceneEl) => {
     const scene = sceneRegistry.get(sceneEl.getAttribute?.('data-v4-scene'));
@@ -1165,7 +1171,17 @@ export function hydrateTextureV2(root) {
     applySceneFrame(root, sceneEl, scene, frame, false);
   });
 }
+function markLoadedPhoto(event) {
+  const img = event?.target;
+  if (img && typeof img.matches === 'function' && img.matches('img.v2-photo')) {
+    img.hidden = false;
+    img.closest?.('.v2-photo-frame')?.setAttribute?.('data-v2-loaded', 'true');
+  }
+}
 function hideFailedPhoto(event) {
   const img = event?.target;
-  if (img && typeof img.matches === 'function' && img.matches('img.v2-photo')) img.hidden = true;
+  if (img && typeof img.matches === 'function' && img.matches('img.v2-photo')) {
+    img.hidden = true;
+    img.closest?.('.v2-photo-frame')?.removeAttribute?.('data-v2-loaded');
+  }
 }

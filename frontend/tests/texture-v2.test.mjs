@@ -202,7 +202,7 @@ test('W5 the page\'s delegated handler recomputes the outputs from the inputs, w
   const page = fakeScenarioPage(html);
   hydrateTextureV2(page.rootEl);
   hydrateTextureV2(page.rootEl);                                                                  // idempotent
-  assert.deepEqual(Object.keys(page.listeners).sort(), ['click', 'error', 'input']);
+  assert.deepEqual(Object.keys(page.listeners).sort(), ['click', 'error', 'input', 'load']);
   const rate = page.inputs[0];
   rate.value = '10';
   page.listeners.input({ type: 'input', target: rate });
@@ -606,11 +606,11 @@ test('V4 chart, graph, and scene render safely, obey D1 public filtering, reject
     querySelectorAll: (s) => (s === '[data-v4-scene]' ? currentScenes : s === '[data-v4-block]' ? currentBlocks : []),
   };
   hydrateTextureV2(reusedRoot);
-  assert.equal(listenerAdds, 3);
+  assert.equal(listenerAdds, 4);
   currentScenes = [reusedSceneEl];
   currentBlocks = [graphEl];
   hydrateTextureV2(reusedRoot);
-  assert.equal(listenerAdds, 3, 'listeners must be attached only once per root');
+  assert.equal(listenerAdds, 4, 'listeners must be attached only once per root');
   assert.equal(reusedCue.getAttribute('data-v4-active'), 'true', 're-render must receive initial Cue 0 highlight');
 
   // Scrubbing away from an overriding cue (frame 60 -> rate=8) to a cue without overrides (frame 10) resets scenario input to default (4).
@@ -668,4 +668,71 @@ test('V4 publicView strips hidden-claim-only chart annotations, cues, dead chart
 
   const html = renderTextureV2HTML({ schema: TEXTURE_DOC_SCHEMA_V4, doc: { type: 'doc', content: view } }, [{ source_entity_id: 'src_a' }, { source_entity_id: 'src_secret' }], { audience: 'public', sourceEntityID: entityID });
   assert.ok(!html.includes('SECRET') && !html.includes('src_secret') && html.includes('Public mixed.'));
+});
+
+test('W9 figure CSS uses natural contain framing, hides failed photos and loaded plates, and defines a real hero veil token', () => {
+  const css = readFileSync(join(root, 'src', 'packages', 'texture', 'texture-v2.css'), 'utf8');
+  assert.ok(!css.includes('object-fit: cover'));
+  assert.ok(!css.includes('aspect-ratio: 3 / 2'));
+  assert.ok(!css.includes('aspect-ratio: 16 / 9'));
+  assert.ok(!css.includes('--choir-bg-surface'));
+  assert.match(css, /\.rendered-doc\s+\.v2-photo\s*\{[^}]*object-fit:\s*contain;/);
+  assert.match(css, /\.rendered-doc\s+\.v2-photo\[hidden\]\s*\{[^}]*display:\s*none;/);
+  assert.match(css, /\.rendered-doc\s+\.v2-photo-frame\[data-v2-loaded='true'\]\s+\.v2-plate\s*\{[^}]*display:\s*none;/);
+  assert.match(css, /\.rendered-doc\s+\.v2-figure-hero\s+\.v2-photo-frame\s*\{[^}]*background:\s*var\(--choir-surface-document\);/);
+  assert.match(css, /\.rendered-doc\s+\.v2-figure-hero\s+\.v2-photo-frame::after\s*\{[^}]*var\(--choir-surface-document\)/);
+});
+
+test('W9 hydrateTextureV2 toggles data-v2-loaded on photo load, error, and already-complete images', () => {
+  const makeFrame = () => {
+    const attrs = new Map();
+    return {
+      attrs,
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+    };
+  };
+  const makePhoto = ({ complete = false, naturalWidth = 0, hidden = false } = {}) => {
+    const frame = makeFrame();
+    return {
+      frame,
+      complete,
+      naturalWidth,
+      hidden,
+      matches: (sel) => sel === 'img.v2-photo',
+      closest: (sel) => (sel === '.v2-photo-frame' ? frame : null),
+    };
+  };
+
+  const preloaded = makePhoto({ complete: true, naturalWidth: 800, hidden: false });
+  const pending = makePhoto({ complete: false, naturalWidth: 0, hidden: false });
+  const failedPreload = makePhoto({ complete: true, naturalWidth: 0, hidden: false });
+  const listeners = {};
+  const rootEl = {
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    querySelectorAll: (sel) => (sel === 'img.v2-photo' ? [preloaded, pending, failedPreload] : []),
+  };
+
+  hydrateTextureV2(rootEl);
+  assert.equal(preloaded.frame.attrs.get('data-v2-loaded'), 'true');
+  assert.equal(pending.frame.attrs.has('data-v2-loaded'), false);
+  assert.equal(failedPreload.frame.attrs.has('data-v2-loaded'), false);
+  assert.equal(typeof listeners.load, 'function');
+  assert.equal(typeof listeners.error, 'function');
+
+  pending.hidden = true;
+  listeners.load({ type: 'load', target: pending });
+  assert.equal(pending.hidden, false);
+  assert.equal(pending.frame.attrs.get('data-v2-loaded'), 'true');
+
+  listeners.error({ type: 'error', target: pending });
+  assert.equal(pending.hidden, true);
+  assert.equal(pending.frame.attrs.has('data-v2-loaded'), false);
+
+  const otherFrame = makeFrame();
+  const other = { hidden: false, matches: () => false, closest: () => otherFrame };
+  listeners.load({ type: 'load', target: other });
+  listeners.error({ type: 'error', target: other });
+  assert.equal(other.hidden, false);
+  assert.equal(otherFrame.attrs.has('data-v2-loaded'), false);
 });
