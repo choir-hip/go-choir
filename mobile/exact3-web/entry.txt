@@ -66,7 +66,9 @@ function call<S extends keyof Sources>(name:S, args:Args<S>) {
 let session: ReturnType<typeof desktopSession> | undefined;
 let generation = -1;
 let sessionToken = -1;
-const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:'',maxSaved:[],generation:-1});
+let loadSeq = 0;
+let appliedSeq = 0;
+const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:[],maxSaved:[],generation:-1});
 export function desktopGeneration(tick:number,signOut:string,account:string,syncRev='') {
   const rev = String(syncRev || '').split('|').reduce((max, part) => Math.max(max, parseInt(part, 10) || 0), 0);
   return accountGeneration() * 1_000_000 + rev * 2 + (account === 'signedIn' ? 1 : 0);
@@ -79,10 +81,13 @@ export async function desktopLoad(width:number,height:number,account:string,expe
     generation = at;
     session = desktopSession(storage);
   }
+  const seq = ++loadSeq;
   // Strictly local-first / cached-remote: never block desktopLoad on a network GET.
   const restored = await session.restore({width,height}, false);
   if (sealingBlocked() || at !== accountGeneration()) return emptySaved();
-  sessionToken = expected;
+  // Overlapping cold loads: sessionToken is gated strictly on load-start sequence, so an older
+  // answer that resolves last can never overwrite the newest session token.
+  if (seq > appliedSeq) { appliedSeq = seq; sessionToken = expected; }
   return {
     frames: restored.frames,
     focus: restored.focus,

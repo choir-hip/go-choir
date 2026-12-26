@@ -226,6 +226,20 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	if s.dryRunPositionHook != nil {
 		s.dryRunPositionHook(pos)
 	}
+	// A conditional desktop save carries its expected full-domain token only
+	// in this dry-run context (never on the tape): check it here against the
+	// same consistent snapshot / selected scope GET uses, under the appender
+	// mutex for the authoritative append. A mismatch refuses before canonical
+	// pin/CAS and writes no state, tape event, presence, or product event.
+	if cond, ok := desktopDryRunConditionFrom(ctx); ok {
+		_, currentToken, _, err := s.desktopStateForSessionTx(ctx, tx, cond.ownerID, cond.desktopID, cond.computerID, cond.sessionID)
+		if err != nil {
+			return headSequence, err
+		}
+		if currentToken != cond.expectedToken {
+			return headSequence, fmt.Errorf("%w: expected token %s, current %s", ErrDesktopStateConflict, cond.expectedToken, currentToken)
+		}
+	}
 	// A guarded write's conditions are decided here, not where they were
 	// first read: an append's last dry run runs under the appender mutex (and
 	// again if the head moves), so no other write can land between this check

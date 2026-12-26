@@ -224,7 +224,7 @@ func projectDesktopState(ctx context.Context, tx *sql.Tx, body json.RawMessage, 
 			return fmt.Errorf("insert projected placement: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM desktop_sessions WHERE owner_id = ? AND desktop_id = ?`, ownerID, desktopID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM desktop_sessions WHERE owner_id = ? AND desktop_id = ? AND (computer_id = ? OR computer_id = '')`, ownerID, desktopID, computerID); err != nil {
 		return fmt.Errorf("replace projected session identities: %w", err)
 	}
 	for _, session := range state.Sessions {

@@ -1,6 +1,7 @@
 package shotsandbox
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -38,7 +39,24 @@ func runFakeAutoputer(mode string) {
 			os.Getenv("RUNTIME_STORE_PATH"), os.Getenv("AUTOPUTER_FILES_ROOT"), os.Getenv("CHOIR_GUEST_TRUST_LOOPBACK"), os.Getenv("RUNTIME_LLM_PROVIDER"))
 	})
 	mux.HandleFunc("/api/desktop/state", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || !strings.Contains(r.Header.Get("X-Authenticated-User"), "owner") {
+		if !strings.Contains(r.Header.Get("X-Authenticated-User"), "owner") {
+			http.Error(w, "bad reset", http.StatusBadRequest)
+			return
+		}
+		if r.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"owner_id":"owner","windows":[],"revision":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}`)
+			return
+		}
+		if r.Method != http.MethodPut {
+			http.Error(w, "bad reset", http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Windows          []any   `json:"windows"`
+			ExpectedRevision *string `json:"expected_revision"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ExpectedRevision == nil || *body.ExpectedRevision == "" || len(body.Windows) != 0 {
 			http.Error(w, "bad reset", http.StatusBadRequest)
 			return
 		}
@@ -47,7 +65,9 @@ func runFakeAutoputer(mode string) {
 			fmt.Fprintln(f, "reset")
 			f.Close()
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, `{"ok":true,"revision":"sha256:0000000000000000000000000000000000000000000000000000000000000001"}`)
 	})
 	_ = http.ListenAndServe("127.0.0.1:"+port, mux)
 	os.Exit(4)

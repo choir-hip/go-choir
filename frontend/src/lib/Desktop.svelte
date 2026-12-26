@@ -518,7 +518,7 @@
   async function mergeRemoteDesktopSharedState() {
     try {
       const state = await fetchDesktopState();
-      if (!state?.windows) return;
+      if (!state?.windows) return false;
       applyPersistedDesktopState(() => {
         const merged = mergeRemoteDesktopWindows(state.windows.map((w) => ({
           windowId: w.window_id,
@@ -538,10 +538,12 @@
         })));
         setWindows(merged.windows, merged.activeWindowId);
       });
+      return true;
     } catch (err) {
       if (err instanceof AuthRequiredError) {
         dispatch('authexpired');
       }
+      return false;
     }
   }
 
@@ -1130,10 +1132,7 @@
     settleCrashWindows(windowsSnapshot().map((w) => w.windowId).filter((id) => !keptIds.has(id)));
     setWindows(nextWindows, nextActiveId || '');
     await tick();
-    await saveDesktopState({
-      windows: serializeWindowsForSave(nextWindows),
-      active_window_id: nextActiveId || '',
-    });
+    await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({}));
   }
 
   async function persistRecoveredWindows(nextWindows, nextActiveId) {
@@ -1153,7 +1152,8 @@
         return;
       }
       restoreRecoveryStatus = err?.message || 'Could not update saved desktop state';
-      setWindows([], '');
+      const conflict = !!err && (err.status === 409 || err.code === 'desktop_state_conflict');
+      if (!conflict) setWindows([], '');
     } finally {
       restoreRecoverySaving = false;
     }
@@ -1214,6 +1214,39 @@
     await persistDesktopState(options);
   }
 
+  let desktopSaveQueue = Promise.resolve();
+  function enqueueDesktopSave(task) {
+    const run = desktopSaveQueue.then(task, task);
+    desktopSaveQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  function isDesktopConflict(err) {
+    return !!err && (err.status === 409 || err.code === 'desktop_state_conflict');
+  }
+
+  async function saveDesktopStateWithConflictRetry(options = {}) {
+    const keepalive = options.keepalive === true;
+    const maxRetries = 3;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await saveDesktopState(readDesktopStateForSave(), { keepalive });
+      } catch (err) {
+        if (err instanceof AuthRequiredError) throw err;
+        if (!isDesktopConflict(err)) throw err;
+        if (attempt < maxRetries) {
+          const merged = await mergeRemoteDesktopSharedState();
+          if (!merged) throw err;
+          continue;
+        }
+        // Exhausted bounded retries: adopt the latest remote revision+merged UI for the next queued save,
+        // never resend the old snapshot and never clear local windows.
+        await mergeRemoteDesktopSharedState();
+        throw err;
+      }
+    }
+  }
+
   async function persistDesktopState(options = {}) {
     if ((!authenticated && !options.allowSignedOutTransition) || !stateLoaded) return;
     if (!isDrivingSession()) return;
@@ -1221,15 +1254,16 @@
       clearTimeout(saveTimer);
       saveTimer = null;
     }
-    try {
-      await saveDesktopState(readDesktopStateForSave(), {
-        keepalive: options.keepalive === true,
-      });
-    } catch (err) {
-      if (err instanceof AuthRequiredError) {
-        dispatch('authexpired');
+    return enqueueDesktopSave(async () => {
+      if ((!authenticated && !options.allowSignedOutTransition) || !stateLoaded || !isDrivingSession()) return;
+      try {
+        await saveDesktopStateWithConflictRetry({ keepalive: options.keepalive === true });
+      } catch (err) {
+        if (err instanceof AuthRequiredError) {
+          dispatch('authexpired');
+        }
       }
-    }
+    });
   }
 
   // ---- Auto-save on store changes ----

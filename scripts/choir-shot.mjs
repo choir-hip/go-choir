@@ -1074,12 +1074,24 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 // shot N shows the windows of shots 1..N-1. `put` is injectable for the unit test.
 export const DESKTOP_STATE_PATH = '/api/desktop/state';
 export async function resetDesktop(base, put = fetch) {
-  const res = await put(base + DESKTOP_STATE_PATH, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-Choir-Driver': 'true' },
-    body: JSON.stringify({ windows: [], active_window_id: '', driver: true }),
-  });
-  if (!res.ok) throw new Error(`desktop reset failed (${res.status})`);
+  for (let attempt = 0; ; attempt++) {
+    const get = await put(base + DESKTOP_STATE_PATH, {
+      method: 'GET',
+      headers: { 'X-Choir-Stage-Reset': '1' },
+    });
+    if (!get.ok) throw new Error(`desktop reset failed (${get.status})`);
+    const state = await get.json().catch(() => ({}));
+    const raw = state?.revision;
+    const revision = typeof raw === 'string' ? raw : '';
+    const res = await put(base + DESKTOP_STATE_PATH, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Choir-Driver': 'true', 'X-Choir-Stage-Reset': '1' },
+      body: JSON.stringify({ windows: [], active_window_id: '', driver: true, expected_revision: revision }),
+    });
+    if (res.status === 409 && attempt < 4) continue;
+    if (!res.ok) throw new Error(`desktop reset failed (${res.status})`);
+    return;
+  }
 }
 
 function proxy(req, res) {

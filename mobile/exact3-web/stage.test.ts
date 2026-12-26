@@ -1,7 +1,8 @@
 // Failure list: staging overwrites an existing tree, imports the native release
 // manifest, loses member files, or silently accepts an incomplete migration.
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stage } from './stage.ts';
@@ -258,5 +259,219 @@ test('a deep-link launch route beats the saved desktop focus while keeping saved
     delete host.choirDeepFiles;
     host.choirWeb=prevWeb; host.innerWidth=prevW; host.innerHeight=prevH;
     rmSync(dir,{recursive:true});
+  }
+});
+
+test('R9-2B staged runtime: cold 503 tagged cache close+commit is durable, reload does not resurrect, recovery removes window, foreign B files stay identical', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'choir-r9-b2-'));
+  try {
+    const target = join(dir, 'app');
+    stage(target);
+    const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+    const ownerA = `web-cookie:${sha('user:alice')}`;
+    const ownerB = `web-cookie:${sha('user:r9-staged-bob')}`;
+    const foreignDir = join(dir, 'foreign-b');
+    mkdirSync(join(foreignDir, 'fs'), { recursive: true });
+    const foreignFiles: Record<string, string> = {
+      'app:/data/open-pages-shared.json': JSON.stringify({ ownerDigest: ownerB, pages: [{ address: 'radio:', title: 'Autoradio', opener: '', pinned: false }, { address: 'pub:/pub/texture/b-foreign', title: 'B foreign', opener: 'radio:', pinned: false }], recency: ['radio:', 'pub:/pub/texture/b-foreign'] }),
+      'app:/data/desk-frames.json': JSON.stringify({ ownerDigest: ownerB, frames: [{ address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 }, { address: 'pub:/pub/texture/b-foreign', x: 99, y: 88, w: 640, h: 480, z: 1 }], focus: 'radio:' }),
+      'app:/data/desk-sync-delta.json': JSON.stringify({ ownerDigest: ownerB, opened: {}, closed: ['pub:/pub/texture/not-ours'], pinned: {}, focused: '', frameOps: {}, stageFocus: null, seq: 7 }),
+    };
+    const foreignPath = (p: string) => join(foreignDir, 'fs', Buffer.from(p).toString('base64url'));
+    for (const [p, v] of Object.entries(foreignFiles)) writeFileSync(foreignPath(p), v);
+    const foreignServerFile = join(foreignDir, 'server.json');
+    writeFileSync(foreignServerFile, JSON.stringify({ owner_id: 'bob', windows: [{ window_id: 'pub:/pub/texture/b-foreign', app_context: { exact_v: 1, address: 'pub:/pub/texture/b-foreign' } }] }));
+    const hashFile = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex');
+    const before = Object.fromEntries([...Object.keys(foreignFiles).map(foreignPath), foreignServerFile].map((p) => [p, hashFile(p)]));
+
+    const phaseScript = join(dir, 'phase.ts');
+    const script = [
+      "import { createHash } from 'node:crypto';",
+      "import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';",
+      "import { dirname, join } from 'node:path';",
+      "const [target, phase, scenario, stateDir] = process.argv.slice(2);",
+      "const fsDir = join(stateDir, 'fs');",
+      "const serverFile = join(stateDir, 'server.json');",
+      "mkdirSync(fsDir, { recursive: true });",
+      "const enc = new TextEncoder();",
+      "const ownerA = 'web-cookie:' + createHash('sha256').update('user:alice').digest('hex');",
+      "(globalThis as any).choirWeb = { href: () => 'https://choir.news/exact/', replace: () => {}, push: () => {}, base: () => '/exact/', onPop: () => {} };",
+      "(globalThis as any).innerWidth = 1440;",
+      "(globalThis as any).innerHeight = 900;",
+      "const fp = (p: string) => join(fsDir, Buffer.from(p).toString('base64url'));",
+      "const readJson = (p: string) => JSON.parse(readFileSync(p, 'utf8'));",
+      "const writeJson = (p: string, v: unknown) => writeFileSync(p, JSON.stringify(v, null, 2));",
+      "const readStore = (p: string) => JSON.parse(readFileSync(fp(p), 'utf8'));",
+      "const hasStore = (p: string) => existsSync(fp(p));",
+      "const storage = { fs: {",
+      "  readFile: async (p: string) => { try { const raw = readFileSync(fp(p)); return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength); } catch { throw new DOMException('File does not exist', 'NotFoundError'); } },",
+      "  atomicWriteFile: async (p: string, d: Uint8Array) => { const dest = fp(p); mkdirSync(dirname(dest), { recursive: true }); writeFileSync(dest, d); },",
+      "  rm: async (p: string) => { try { unlinkSync(fp(p)); } catch {} },",
+      "  stat: async (p: string) => { const s = statSync(fp(p)); return { size: s.size, modifiedMs: s.mtimeMs }; },",
+      "} };",
+      "const exactWin = (address: string, g: any, z: number) => ({ window_id: address, app_id: address.split(':')[0], title: address, geometry: g, mode: 'normal', z_index: z, app_context: { exact_v: 1, address, opener: address === 'radio:' ? '' : 'radio:', pinned: false, has_geometry: true } });",
+      "if (phase === 'phase1') {",
+      "  writeFileSync(fp('app:/data/open-pages-shared.json'), enc.encode(JSON.stringify({ ownerDigest: ownerA, pages: [{ address: 'radio:', title: 'Autoradio', opener: '', pinned: false }, { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false }, { address: 'pub:/pub/texture/background', title: 'Background', opener: 'radio:', pinned: false }], recency: ['radio:', 'pub:/pub/texture/background', 'paper:front'] })));",
+      "  writeFileSync(fp('app:/data/desk-frames.json'), enc.encode(JSON.stringify({ ownerDigest: ownerA, frames: [{ address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 }, { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 }, { address: 'pub:/pub/texture/background', x: 140, y: 90, w: 520, h: 420, z: 2 }], focus: 'radio:' })));",
+      "  writeJson(serverFile, { owner_id: 'alice', desktop_id: 'primary', active_window_id: 'radio:', revision: 'sha256:' + '2'.padStart(64, '0'), windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1), exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2), exactWin('pub:/pub/texture/background', { x: 140, y: 90, width: 520, height: 420 }, 3)] });",
+      "}",
+      "let sessionMode = '503'; let online = false;",
+      "(globalThis as any).fetch = (async (u: string, init?: any) => {",
+      "  const path = new URL(String(u)).pathname;",
+      "  if (path === '/auth/session') return sessionMode === '200' ? new Response(JSON.stringify({ authenticated: true, user: { id: 'alice', email: 'alice@example.com' } }), { status: 200 }) : new Response('{\"error\":\"down\"}', { status: 503 });",
+      "  if (path === '/api/compute/status') return online ? new Response(JSON.stringify({ computers: [{ computer_id: 'comp-r9', current: true }] }), { status: 200 }) : new Response('{\"error\":\"down\"}', { status: 503 });",
+      "  if (path === '/api/desktop/state') {",
+      "    if (!online) return new Response('{\"error\":\"down\"}', { status: 503 });",
+      "    if (init?.method === 'PUT') {",
+      "      const body = JSON.parse(String(init.body));",
+      "      const cur = readJson(serverFile);",
+      "      if (body.expected_revision !== cur.revision) return new Response('{\"error\":\"desktop state changed; refetch and retry\"}', { status: 409 });",
+      "      const next = { ...cur, windows: body.windows, active_window_id: body.active_window_id, revision: 'sha256:' + (parseInt(String(cur.revision).slice(-1), 16) + 1).toString(16).padStart(64, '0') };",
+      "      writeJson(serverFile, next);",
+      "      return new Response(JSON.stringify({ ok: true, revision: next.revision }), { status: 200 });",
+      "    }",
+      "    return new Response(JSON.stringify(readJson(serverFile)), { status: 200 });",
+      "  }",
+      "  return new Response('{}', { status: 404 });",
+      "}) as any;",
+      "const { DESK_FRAMES_FILE, loadDesktop } = await import(join(target, 'desk-layout.ts'));",
+      "const API = await import(join(target, 'api.ts'));",
+      "const DS = await import(join(target, 'desktop-sync.ts'));",
+      "const { desktopSession } = await import(join(target, 'web-stage.ts'));",
+      "const P = await import(join(target, 'pages.ts'));",
+      "API.resetSeam(); API.bindNative({ available: false } as any);",
+      "const view = { width: 1440, height: 900 };",
+      "const snapshot = () => ({ pagesFile: hasStore(P.PAGES_FILE) ? readStore(P.PAGES_FILE) : null, deskFile: hasStore(DESK_FRAMES_FILE) ? readStore(DESK_FRAMES_FILE) : null, deltaFile: hasStore(DS.DESK_SYNC_DELTA_FILE) ? readStore(DS.DESK_SYNC_DELTA_FILE) : null, server: readJson(serverFile) });",
+      "let out: any;",
+      "if (phase === 'phase1') {",
+      "  const session = desktopSession(storage as any);",
+      "  const boot = await session.restore(view, true);",
+      "  await P.pagesView(storage as any);",
+      "  const bootCommit = await session.commit(boot, view, { appliedToken: 1 });",
+      "  const keep = boot.frames.filter((f: any) => f.address !== 'pub:/pub/texture/background');",
+      "  const stage = { ...boot, frames: keep, floatFrames: keep, focus: 'radio:' };",
+      "  const closed = await P.pagesClose(storage as any, 'pub:/pub/texture/background');",
+      "  const closedCommit = await session.commit(stage, view, { appliedToken: 1 });",
+      "  out = { phase, scenario, bootFrames: boot.frames.map((f: any) => f.address), closeRows: closed.rows.map((r: any) => r.address), closeTop: closed.top, bootCommit, closedCommit, deltaSeq: DS.desktopSyncDeltaSeq(), hasPending: DS.hasPendingDesktopDelta(), snapshot: snapshot() };",
+      "} else {",
+      "  const offlinePages = await P.pagesView(storage as any);",
+      "  const offlineStage = await desktopSession(storage as any).restore(view, true);",
+      "  const offline = { rows: offlinePages.rows.map((r: any) => r.address), frames: offlineStage.frames.map((f: any) => f.address), snapshot: snapshot() };",
+      "  sessionMode = '200'; online = true;",
+      "  const pulled = await P.syncPagesFromServer(storage as any, { allowWebProbe: true, force: true });",
+      "  const pushed = await P.syncPagesToServer(storage as any, { allowWebProbe: true });",
+      "  const after = { rows: (await P.pagesView(storage as any)).rows.map((r: any) => r.address), deskFrames: (await loadDesktop(storage as any, view)).frames.map((f: any) => f.address), pulled: { ok: pulled.ok }, pushed, snapshot: snapshot() };",
+      "  out = { phase, scenario, offline, after };",
+      "}",
+      "console.log('RESULT ' + JSON.stringify(out));",
+    ].join('\n');
+    writeFileSync(phaseScript, script);
+    const runPhase = (phase: string, scenario: string, stateDir: string) => {
+      const r = Bun.spawnSync([process.execPath, phaseScript, target, phase, scenario, stateDir], { stdout: 'pipe', stderr: 'pipe' });
+      const stdout = r.stdout.toString();
+      const line = stdout.split('\n').find((l) => l.startsWith('RESULT '));
+      if (!line) throw new Error(`phase crashed ${phase}/${scenario} exit=${r.exitCode} stdout=${stdout} stderr=${r.stderr.toString()}`);
+      return JSON.parse(line.slice('RESULT '.length));
+    };
+    for (const scenario of ['external', 'desk']) {
+      const stateDir = join(dir, 'state-' + scenario);
+      const p1 = runPhase('phase1', scenario, stateDir);
+      expect(p1.bootFrames).toEqual(expect.arrayContaining(['pub:/pub/texture/background', 'radio:']));
+      expect(p1.closeRows).not.toContain('pub:/pub/texture/background');
+      expect(p1.closeTop).toBe('radio:');
+      expect(p1.closedCommit).toBe(true);
+      expect(p1.snapshot.deltaFile).toBeTruthy();
+      expect(p1.snapshot.deltaFile.ownerDigest).toBe(ownerA);
+      expect(p1.snapshot.deltaFile.closed).toContain('pub:/pub/texture/background');
+      expect(p1.snapshot.deskFile.frames.map((f: any) => f.address)).not.toContain('pub:/pub/texture/background');
+      expect(p1.snapshot.deskFile.ownerDigest).toBe(ownerA);
+
+      const p2 = runPhase('phase2', scenario, stateDir);
+      expect(p2.offline.rows).not.toContain('pub:/pub/texture/background');
+      expect(p2.offline.frames).not.toContain('pub:/pub/texture/background');
+      expect(p2.after.rows).not.toContain('pub:/pub/texture/background');
+      expect(p2.after.deskFrames).not.toContain('pub:/pub/texture/background');
+      expect(p2.after.rows).toContain('paper:front');
+      expect(p2.after.deskFrames).toContain('paper:front');
+      const serverWindows = p2.after.snapshot.server.windows.map((w: any) => w.window_id);
+      expect(serverWindows).not.toContain('pub:/pub/texture/background');
+      expect(serverWindows).toContain('paper:front');
+      expect(p2.after.snapshot.server.revision).not.toBe('sha256:' + '2'.padStart(64, '0'));
+    }
+    const after = Object.fromEntries([...Object.keys(foreignFiles).map(foreignPath), foreignServerFile].map((p) => [p, hashFile(p)]));
+    expect(after).toEqual(before);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('R9-3B staged overlapping desktopLoad keeps the newest session token so a drag at the newest generation is saved', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'choir-r9-b3-'));
+  const files = new Map<string, Uint8Array>();
+  const host = globalThis as any;
+  const DESK = 'app:/data/choir-desk-frames.json';
+  const DELTA = 'app:/data/choir-desk-sync-delta.json';
+  const ownerA = 'web-cookie:' + createHash('sha256').update('user:r9-b3').digest('hex');
+  const record = (text: string) => {
+    const body = new TextEncoder().encode(text);
+    const out = new Uint8Array(8 + body.byteLength);
+    new DataView(out.buffer).setFloat64(0, Date.now());
+    out.set(body, 8);
+    return out;
+  };
+  files.set(DESK, record(JSON.stringify({
+    ownerDigest: ownerA,
+    frames: [
+      { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+      { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+    ],
+    focus: 'radio:',
+  })));
+  let holdRead = true;
+  let releaseRead!: () => void;
+  let readStarted!: () => void;
+  const readGate = new Promise<void>((r) => { releaseRead = r; });
+  const started = new Promise<void>((r) => { readStarted = r; });
+  const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+  host.choirB3Files = {
+    async readFile(key: string) {
+      if (key === DESK && holdRead) { holdRead = false; readStarted(); await readGate; }
+      const value = files.get(key);
+      if (!value) throw new DOMException('File does not exist', 'NotFoundError');
+      return value.slice().buffer;
+    },
+    async atomicWriteFile(key: string, bytes: Uint8Array) { files.set(key, bytes.slice()); },
+    async readdir() { return []; },
+    async rm(key: string) { files.delete(key); },
+  };
+  try {
+    const target = join(dir, 'app');
+    stage(target);
+    const result = await Bun.build({ entrypoints: [join(target, 'app.ts')], target: 'browser',
+      define: { 'import.meta.storage.fs': 'globalThis.choirB3Files', 'import.meta.env.API_BASE_URL': '""', 'import.meta.env.APP_ID': '""' } });
+    expect(result.success).toBe(true);
+    const out = join(dir, 'app.mjs');
+    await Bun.write(out, result.outputs[0]);
+    const app = await import(out);
+    const olderP = app.desktopLoad(1440, 900, 'signedout', 0);
+    await started;
+    const newer = await app.desktopLoad(1440, 900, 'signedout', 2);
+    expect(newer.generation).toBe(2);
+    expect(newer.frames.map((f: any) => f.address)).toEqual(['radio:', 'paper:front']);
+    expect((await app.desktopSave(newer.frames, newer.focus, 1440, 900, newer.generation)).ok).toBe(true);
+    releaseRead();
+    const older = await olderP;
+    expect(older.generation).toBe(0);
+    const moved = newer.frames.map((f: any) => f.address === 'radio:' ? { ...f, x: f.x + 40 } : f);
+    const drag = await app.desktopSave(moved, newer.focus, 1440, 900, newer.generation);
+    expect(drag.ok).toBe(true);
+    const rawDelta = files.get(DELTA);
+    expect(rawDelta).toBeTruthy();
+    const delta = JSON.parse(decode(rawDelta!.subarray(8)));
+    expect(delta.ownerDigest).toBe(ownerA);
+    const radioOp = delta.frameOps.find(([addr]: [string, any]) => addr === 'radio:');
+    expect(radioOp).toBeTruthy();
+    expect(radioOp[1].x).toBe(moved.find((f: any) => f.address === 'radio:').x);
+  } finally {
+    delete host.choirB3Files;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

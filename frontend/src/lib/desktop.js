@@ -17,6 +17,28 @@
 import { fetchWithRenewal, AuthRequiredError } from './auth.js';
 import { currentDeviceId, currentSessionId, currentViewportProfile, isDrivingSession } from './live-events.js';
 
+let latestRevision = '';
+let latestRemoteState = null;
+
+function revisionToken(raw) {
+  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : '';
+}
+
+function recordDesktopState(state, revision) {
+  latestRevision = revision;
+  latestRemoteState = state && typeof state === 'object' ? state : null;
+}
+
+/** The opaque revision token paired with the last fetched/successfully saved server desktop state. */
+export function desktopStateRevision() {
+  return latestRevision;
+}
+
+/** The last fetched/successfully saved server state together with its revision token. */
+export function desktopStateSnapshot() {
+  return latestRemoteState ? { revision: latestRevision, state: latestRemoteState } : null;
+}
+
 // ---------------------------------------------------------------------------
 // Desktop state fetch
 // ---------------------------------------------------------------------------
@@ -43,10 +65,15 @@ export async function fetchDesktopState() {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Desktop state fetch failed (${res.status})`);
+    const error = new Error(err.error || `Desktop state fetch failed (${res.status})`);
+    error.status = res.status;
+    error.code = res.status === 409 ? 'desktop_state_conflict' : 'desktop_state_fetch_failed';
+    throw error;
   }
 
-  return res.json();
+  const state = await res.json();
+  recordDesktopState(state, revisionToken(state?.revision));
+  return state;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,10 +96,16 @@ export async function fetchDesktopState() {
  * @throws {AuthRequiredError} If auth renewal fails.
  */
 export async function saveDesktopState(state, options = {}) {
+  const expectedRevision = typeof options.expectedRevision === 'string'
+    ? options.expectedRevision
+    : latestRevision;
+  const windows = state.windows;
+  const activeWindowId = state.active_window_id || '';
   const body = JSON.stringify({
-    windows: state.windows,
-    active_window_id: state.active_window_id || '',
+    windows,
+    active_window_id: activeWindowId,
     driver: isDrivingSession(),
+    expected_revision: expectedRevision,
   });
   const res = await fetchWithRenewal('/api/desktop/state', {
     method: 'PUT',
@@ -89,8 +122,17 @@ export async function saveDesktopState(state, options = {}) {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Desktop state save failed (${res.status})`);
+    const error = new Error(err.error || `Desktop state save failed (${res.status})`);
+    error.status = res.status;
+    error.code = res.status === 409 ? 'desktop_state_conflict' : 'desktop_state_save_failed';
+    throw error;
   }
 
-  return res.json();
+  const result = await res.json().catch(() => ({}));
+  const returnedRevision = revisionToken(result?.revision);
+  recordDesktopState(
+    { windows, active_window_id: activeWindowId },
+    returnedRevision || expectedRevision,
+  );
+  return result;
 }

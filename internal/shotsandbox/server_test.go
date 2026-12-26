@@ -2,6 +2,7 @@ package shotsandbox
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -95,9 +96,23 @@ func TestFrontendHandlerUpstreamDownIsBadGateway(t *testing.T) {
 
 func TestResetDesktopPutsAnEmptyDesktopAndFailsOnRefusal(t *testing.T) {
 	var body, method atomic.Value
+	var stageReset atomic.Bool
+	stageReset.Store(true)
 	status := atomic.Int32{}
 	status.Store(200)
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if calls.Load()%2 == 1 {
+			stageReset.Store(stageReset.Load() && r.Header.Get(stageResetHeader) == "1")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, `{"revision":"sha256:0000000000000000000000000000000000000000000000000000000000000007"}`)
+			return
+		}
+		if r.Header.Get(stageResetHeader) != "1" {
+			stageReset.Store(false)
+		}
 		b, _ := io.ReadAll(r.Body)
 		body.Store(string(b))
 		method.Store(r.Method + " " + r.URL.Path + " " + r.Header.Get("X-Choir-Driver"))
@@ -109,12 +124,55 @@ func TestResetDesktopPutsAnEmptyDesktopAndFailsOnRefusal(t *testing.T) {
 	if err := resetDesktop(ctx, srv.Client(), srv.URL); err != nil {
 		t.Fatal(err)
 	}
-	if method.Load() != "PUT /api/desktop/state true" || !strings.Contains(body.Load().(string), `"windows":[]`) {
+	if method.Load() != "PUT /api/desktop/state true" || !strings.Contains(body.Load().(string), `"windows":[]`) || !strings.Contains(body.Load().(string), `"expected_revision":"sha256:0000000000000000000000000000000000000000000000000000000000000007"`) {
 		t.Fatalf("reset sent %v %v", method.Load(), body.Load())
+	}
+	if !stageReset.Load() || calls.Load() != 2 {
+		t.Fatalf("reset calls=%d stageReset=%v, want GET then PUT both stage-reset", calls.Load(), stageReset.Load())
 	}
 	status.Store(500)
 	if err := resetDesktop(ctx, srv.Client(), srv.URL); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("a refused reset must fail the view, got %v", err)
+	}
+}
+
+func TestResetDesktopRetriesConflictWithFreshRevision(t *testing.T) {
+	revision := "sha256:0000000000000000000000000000000000000000000000000000000000000003"
+	nextRevision := "sha256:0000000000000000000000000000000000000000000000000000000000000004"
+	puts := 0
+	var secondExpected atomic.Value
+	secondExpected.Store("")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"revision":"`+revision+`"}`)
+		case http.MethodPut:
+			puts++
+			var body struct {
+				ExpectedRevision string `json:"expected_revision"`
+			}
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &body)
+			if puts == 1 {
+				revision = nextRevision
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, `{"error":"desktop state changed; refetch and retry"}`)
+				return
+			}
+			secondExpected.Store(body.ExpectedRevision)
+			w.WriteHeader(200)
+			_, _ = io.WriteString(w, `{"ok":true,"revision":"`+nextRevision+`"}`)
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := resetDesktop(ctx, srv.Client(), srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	if puts != 2 || secondExpected.Load() != nextRevision {
+		t.Fatalf("reset puts=%d second expected=%v, want retry with revision %s", puts, secondExpected.Load(), nextRevision)
 	}
 }
 

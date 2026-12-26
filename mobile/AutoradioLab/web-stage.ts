@@ -15,7 +15,9 @@ import {
   cachedRemoteDesktop,
   confirmVerifiedLocalOwner,
   ensurePagesOpenSet,
+  flushDesktopDeltaWrites,
   hydratePersistedDelta,
+  noteLocalOwnerDigest,
   noteWebStageChanged,
   overlayPendingDelta,
   overlayPendingFramesOnLocal,
@@ -49,21 +51,35 @@ export function desktopSession(storage: Storage | undefined) {
   const generation = accountGeneration();
   const current = () => !sealingBlocked() && generation === accountGeneration();
   let loadedOwnerDigest = '';
+  let restoreSeq = 0;
+  let appliedRestoreSeq = 0;
+  const claimRestore = (seq: number): boolean => {
+    if (!current() || seq <= appliedRestoreSeq) return false;
+    appliedRestoreSeq = seq;
+    return true;
+  };
   return {
     async restore(viewport: Viewport, allowWebProbe = false): Promise<DeskStageState> {
       await pending;
       if (!current()) return emptyDeskStage();
+      const seq = ++restoreSeq;
       // Always prefer the cached remote snapshot overlaid with pending delta (B4, B5).
       const cached = cachedRemoteDesktop();
       if (cached && cached.remote.hasExact) {
         await hydratePersistedDelta(storage, cached.digest, generation, { removeMismatch: allowWebProbe });
         if (!current()) return emptyDeskStage();
-        const overlaid = overlayPendingDelta(cached.remote, cached.digest);
-        const stage = remoteToStage(overlaid, viewport);
-        loadedOwnerDigest = cached.digest;
-        ensurePagesOpenSet(cached.digest, stage.frames.map((f) => f.address));
-        seedDirectBaseline(stage, cached.digest);
-        return stage;
+        // Re-read after the await: a newer snapshot commit may have replaced or invalidated the captured one.
+        const latest = cachedRemoteDesktop();
+        if (latest && latest.remote.hasExact) {
+          if (!claimRestore(seq)) return emptyDeskStage();
+          const overlaid = overlayPendingDelta(latest.remote, latest.digest);
+          const stage = remoteToStage(overlaid, viewport);
+          loadedOwnerDigest = latest.digest;
+          ensurePagesOpenSet(latest.digest, stage.frames.map((f) => f.address));
+          seedDirectBaseline(stage, latest.digest);
+          return stage;
+        }
+        // Invalidated during hydration: fall through instead of returning the stale captured snapshot.
       }
       const auth = await readAuthIdentity({ allowWebProbe });
       if (!current()) return emptyDeskStage();
@@ -73,6 +89,7 @@ export function desktopSession(storage: Storage | undefined) {
         // Apply only the committed snapshot revision, never a stale pull from an older caller.
         const latest = cachedRemoteDesktop();
         if (latest && latest.remote.hasExact) {
+          if (!claimRestore(seq)) return emptyDeskStage();
           const overlaid = overlayPendingDelta(latest.remote, latest.digest);
           const stage = remoteToStage(overlaid, viewport);
           loadedOwnerDigest = latest.digest;
@@ -86,6 +103,7 @@ export function desktopSession(storage: Storage | undefined) {
           confirmVerifiedLocalOwner(auth.digest);
           await hydratePersistedDelta(storage, auth.digest, generation, { removeMismatch: allowWebProbe });
           if (!current()) return emptyDeskStage();
+          if (!claimRestore(seq)) return emptyDeskStage();
           const overlaidLocal = overlayPendingFramesOnLocal(saved, auth.digest, viewport);
           const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
           loadedOwnerDigest = auth.digest;
@@ -93,17 +111,20 @@ export function desktopSession(storage: Storage | undefined) {
           seedDirectBaseline(stage, auth.digest);
           return stage;
         }
+        if (!claimRestore(seq)) return emptyDeskStage();
         loadedOwnerDigest = '';
         seedDirectBaseline(emptyDeskStage(), auth.digest);
         return emptyDeskStage();
       }
       const saved = await loadDesktop(storage, viewport);
       if (!current()) return emptyDeskStage();
-      loadedOwnerDigest = saved.ownerDigest;
       if (saved.ownerDigest !== '') {
         await hydratePersistedDelta(storage, saved.ownerDigest, generation, { removeMismatch: false });
         if (!current()) return emptyDeskStage();
       }
+      if (!claimRestore(seq)) return emptyDeskStage();
+      loadedOwnerDigest = saved.ownerDigest;
+      if (saved.ownerDigest !== '') noteLocalOwnerDigest(saved.ownerDigest);
       const overlaidLocal = saved.ownerDigest !== ''
         ? overlayPendingFramesOnLocal(saved, saved.ownerDigest, viewport)
         : saved;
@@ -139,19 +160,30 @@ export function desktopSession(storage: Storage | undefined) {
         : { changed: false, passive: false };
       if (ownerDigest !== '' && !change.changed) {
         // Passive commit for an owned cache: keep unclamped remote coordinates intact on disk.
-        pending = pending.then(() => current(), () => false);
+        pending = pending.then(async () => {
+          if (!current()) return false;
+          await flushDesktopDeltaWrites();
+          return current();
+        }, () => false);
         return pending;
       }
       pending = pending.then(async () => {
         if (!current() || writeEpoch !== currentDeskWipeEpoch()) return false;
+        let saved = false;
         if (ownerDigest !== '') {
           const cached = cachedRemoteDesktop();
           if (cached && cached.digest === ownerDigest && cached.remote.hasExact) {
             const overlaid = overlayPendingDelta(cached.remote, ownerDigest);
-            return saveDesktopCache(storage, generation, overlaid.frames, overlaid.focus, overlaid.minimized, overlaid.maximized, overlaid.maxSaved, ownerDigest, writeEpoch);
+            saved = await saveDesktopCache(storage, generation, overlaid.frames, overlaid.focus, overlaid.minimized, overlaid.maximized, overlaid.maxSaved, ownerDigest, writeEpoch);
+          } else {
+            saved = await saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest, expectedWipeEpoch: writeEpoch });
           }
+        } else {
+          saved = await saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest, expectedWipeEpoch: writeEpoch });
         }
-        return saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest, expectedWipeEpoch: writeEpoch });
+        // Commit completes only after the durable owner-tagged delta write lands.
+        await flushDesktopDeltaWrites();
+        return saved;
       }).catch(() => false);
       return pending;
     },

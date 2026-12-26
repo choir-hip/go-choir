@@ -180,29 +180,73 @@ func NewCountingFrontendHandler(dist string, autoputerPort int, user string) (ht
 	}), counter
 }
 
-// resetDesktop empties the owner's persisted desktop (PUT /api/desktop/state
-// with no windows, as the driver) through the served origin, so a view starts
-// from a clean desktop: the shell restores saved windows on load, and the
-// autoputer keeps them across views.
+// resetDesktop empties the owner's persisted desktop (GET revision, then
+// conditional PUT /api/desktop/state with no windows, as the driver) through
+// the served origin, so a view starts from a clean desktop: the shell restores
+// saved windows on load, and the autoputer keeps them across views. On a
+// revision conflict (409) it refetches the revision and retries the empty
+// reset; the clear intent is always an empty desktop.
 func resetDesktop(ctx context.Context, client *http.Client, base string) error {
-	body := strings.NewReader(`{"windows":[],"active_window_id":"","driver":true}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, base+DesktopStatePath, body)
-	if err != nil {
-		return err
+	for attempt := 0; ; attempt++ {
+		getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+DesktopStatePath, nil)
+		if err != nil {
+			return err
+		}
+		getReq.Header.Set(stageResetHeader, "1")
+		getRes, err := client.Do(getReq)
+		if err != nil {
+			return fmt.Errorf("desktop reset: %w", err)
+		}
+		getBody, readErr := io.ReadAll(io.LimitReader(getRes.Body, 1<<20))
+		_ = getRes.Body.Close()
+		if getRes.StatusCode < 200 || getRes.StatusCode > 299 {
+			return fmt.Errorf("desktop reset failed (%d)", getRes.StatusCode)
+		}
+		if readErr != nil {
+			return fmt.Errorf("desktop reset read: %w", readErr)
+		}
+		var state struct {
+			Revision json.RawMessage `json:"revision"`
+		}
+		if err := json.Unmarshal(getBody, &state); err != nil {
+			return fmt.Errorf("desktop reset revision: %w", err)
+		}
+		revision := ""
+		if len(state.Revision) > 0 && string(state.Revision) != "null" {
+			if err := json.Unmarshal(state.Revision, &revision); err != nil {
+				return fmt.Errorf("desktop reset revision: %w", err)
+			}
+		}
+		payload, err := json.Marshal(map[string]any{
+			"windows":           []any{},
+			"active_window_id":  "",
+			"driver":            true,
+			"expected_revision": revision,
+		})
+		if err != nil {
+			return err
+		}
+		putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, base+DesktopStatePath, bytes.NewReader(payload))
+		if err != nil {
+			return err
+		}
+		putReq.Header.Set("Content-Type", "application/json")
+		putReq.Header.Set("X-Choir-Driver", "true")
+		putReq.Header.Set(stageResetHeader, "1")
+		res, err := client.Do(putReq)
+		if err != nil {
+			return fmt.Errorf("desktop reset: %w", err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
+		_ = res.Body.Close()
+		if res.StatusCode == http.StatusConflict && attempt < 4 {
+			continue
+		}
+		if res.StatusCode < 200 || res.StatusCode > 299 {
+			return fmt.Errorf("desktop reset failed (%d)", res.StatusCode)
+		}
+		return nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Choir-Driver", "true")
-	req.Header.Set(stageResetHeader, "1")
-	res, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("desktop reset: %w", err)
-	}
-	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return fmt.Errorf("desktop reset failed (%d)", res.StatusCode)
-	}
-	return nil
 }
 
 // autoputerEnv is the autoputer's whole environment: a scrubbed base, the

@@ -28,6 +28,7 @@ import {
   accountGeneration,
   apiOrigin,
   authedJSON,
+  HTTPError,
   keyState,
   onSignOutBegin,
   probeWebSession,
@@ -90,10 +91,12 @@ export type DesktopSavePayload = {
   windows: ServerWindowState[];
   active_window_id: string;
   driver: true;
+  expected_revision?: string;
 };
 
 export type ParsedRemoteDesktop = {
   ownerId: string;
+  revision: string;
   hasExact: boolean;
   pages: Page[];
   recency: string[];
@@ -105,6 +108,14 @@ export type ParsedRemoteDesktop = {
   passthrough: ServerWindowState[];
   byAddress: Map<string, ServerWindowState>;
 };
+
+function revisionToken(raw: unknown): string | null {
+  if (typeof raw === 'string') {
+    const token = raw.trim();
+    return token === '' ? null : token;
+  }
+  return null;
+}
 
 export type AuthIdentity =
   | { kind: 'signedIn'; digest: string; expectedOwnerId?: string }
@@ -367,6 +378,7 @@ export function isExactWindow(raw: unknown): raw is ServerWindowState {
 export function parseServerDesktopState(raw: unknown): ParsedRemoteDesktop {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const ownerId = typeof obj.owner_id === 'string' ? obj.owner_id.trim() : '';
+  const revision = revisionToken(obj.revision) ?? '';
   const list = Array.isArray(obj.windows) ? obj.windows : [];
   const rawActive = typeof obj.active_window_id === 'string' ? obj.active_window_id.trim() : '';
 
@@ -489,7 +501,7 @@ export function parseServerDesktopState(raw: unknown): ParsedRemoteDesktop {
     ? activeCanonical
     : recency.find((a) => !minSet.has(a)) ?? '';
 
-  return { ownerId, hasExact, pages, recency, frames, focus, minimized, maximized, maxSaved, passthrough, byAddress };
+  return { ownerId, revision, hasExact, pages, recency, frames, focus, minimized, maximized, maxSaved, passthrough, byAddress };
 }
 
 /** Build a canonical `PUT /api/desktop/state` payload from Web or Mobile state while preserving passthrough windows and extra `app_context` keys. */
@@ -1117,6 +1129,15 @@ function enqueueDeltaWrite(storage: Storage | undefined, gen: number): void {
   deltaSaveChain = deltaSaveChain.then(step, step);
 }
 
+/** Await every queued durable desktop-delta write (including writes queued while awaiting). */
+export async function flushDesktopDeltaWrites(): Promise<void> {
+  let prev: Promise<void>;
+  do {
+    prev = deltaSaveChain;
+    await prev;
+  } while (prev !== deltaSaveChain);
+}
+
 /** Hydrate persisted owner-tagged `pendingDelta` once per owner digest; delete mismatched/foreign files unless disabled. */
 export async function hydratePersistedDelta(
   storage: Storage | undefined,
@@ -1223,6 +1244,7 @@ export function overlayPendingDelta(remote: ParsedRemoteDesktop, ownerDigest: st
   const merged = mergeDeltaOntoRemote(remote, eff);
   return parseServerDesktopState({
     owner_id: remote.ownerId,
+    revision: remote.revision,
     windows: merged.windows,
     active_window_id: merged.active_window_id,
   });
@@ -1359,33 +1381,44 @@ export function notePageOp(
   ensureSignOutHook();
   const owner = verifiedOwner || currentSessionDigest;
   const provenance = typeof stateOwner === 'string' ? stateOwner : '';
-  if (provenance !== '' && owner !== '' && provenance !== owner) return;
-  if (owner === '') {
-    if (!sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
-      let tag: string | null = null;
-      const candidate = provenance !== '' ? provenance : localCacheOwnerDigest;
-      if (candidate !== '' && (currentSessionDigest === '' || currentSessionDigest === candidate)) {
-        tag = candidate;
-      } else if (activePullCount > 0 && activePullGen === gen) {
-        tag = '';
-      }
-      if (tag !== null) {
-        preBindOps.push({
-          gen,
-          tag,
-          op,
-          data: { ...data, ...(data.page ? { page: { ...data.page } } : {}) },
-        });
-      }
-    }
+  if (owner !== '') {
+    if (provenance !== '' && provenance !== owner) return;
+    if (preBindOps.length > 0) replayPreBindOps(gen, storage, false);
+    const d = ensureDeltaOwner();
+    applyPageOpToDelta(d, op, data);
+    bumpDeltaSeq(d);
+    noteOpenSetOp(owner, op, data.address ?? data.page?.address);
+    if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
     return;
   }
-  if (preBindOps.length > 0) replayPreBindOps(gen, storage, false);
-  const d = ensureDeltaOwner();
-  applyPageOpToDelta(d, op, data);
-  bumpDeltaSeq(d);
-  noteOpenSetOp(owner, op, data.address ?? data.page?.address);
-  if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
+  if (provenance !== '' && provenance !== localCacheOwnerDigest) return;
+  // Offline/cold-start provisional owner: a tagged local cache (PAGES_FILE or
+  // desk-frames.json) is sufficient provenance for its own edits. Record the
+  // op into the durable owner-tagged delta immediately rather than waiting in
+  // memory-only preBindOps, so a 503 cold start never loses close/open edits.
+  if (!sawSignedOut && !sawOwnerMismatch
+    && localCacheOwnerDigest !== ''
+    && (currentSessionDigest === '' || currentSessionDigest === localCacheOwnerDigest)
+    && provenance === localCacheOwnerDigest) {
+    const d = ensureDeltaOwner(localCacheOwnerDigest);
+    applyPageOpToDelta(d, op, data);
+    bumpDeltaSeq(d);
+    noteOpenSetOp(localCacheOwnerDigest, op, data.address ?? data.page?.address);
+    if (d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
+    return;
+  }
+  // Unknown owner: buffer only untagged early pull taps; never adopt foreign provenance.
+  if (!sawSignedOut && !sawOwnerMismatch
+    && activePullCount > 0 && activePullGen === gen
+    && provenance === ''
+    && preBindOps.length < MAX_PRE_BIND_OPS) {
+    preBindOps.push({
+      gen,
+      tag: '',
+      op,
+      data: { ...data, ...(data.page ? { page: { ...data.page } } : {}) },
+    });
+  }
 }
 
 /** Diff a committed Web stage per-window against `prevCommittedStage` (commit-to-commit, zero viewport re-clamping).
@@ -1626,6 +1659,7 @@ export async function pullDesktopState(
               const mergedPayload = mergeDeltaOntoRemote(parsed, eff);
               effectiveRemote = parseServerDesktopState({
                 owner_id: parsed.ownerId,
+                revision: parsed.revision,
                 windows: mergedPayload.windows,
                 active_window_id: mergedPayload.active_window_id,
               });
@@ -1716,6 +1750,8 @@ export async function syncDesktopPush(
 ): Promise<boolean> {
   ensureSignOutHook();
   const gen = accountGeneration();
+  let conflictRetries = 0;
+  const MAX_PUSH_CONFLICT_RETRIES = 4;
 
   for (;;) {
     const myRun = putRunId;
@@ -1817,15 +1853,37 @@ export async function syncDesktopPush(
         }
 
         const nextSig = payloadSignature(payload);
+        let serverRevision = freshRemote.revision;
         if (nextSig !== freshSig) {
+          let putReply: { body?: unknown } | null = null;
           try {
-            await authedJSON(DESKTOP_STATE_PATH, { method: 'PUT', body: payload });
+            putReply = await authedJSON(DESKTOP_STATE_PATH, {
+              method: 'PUT',
+              body: { ...payload, expected_revision: freshRemote.revision },
+            });
             if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
           } catch (e) {
+            if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+            if (e instanceof HTTPError && e.status === 409) {
+              // Revision conflict: another writer committed after our GET. Restore our delta merged with
+              // any newer local edits, write it durably, and loop: the next iteration refetches the latest
+              // remote and merges ONLY local delta intent onto it. No snapshot/cache/syncEpoch change here.
+              if (conflictRetries >= MAX_PUSH_CONFLICT_RETRIES) {
+                restoreApplying();
+                await deltaSaveChain;
+                return { ok: false, refused: false };
+              }
+              conflictRetries += 1;
+              restoreApplying();
+              continue;
+            }
             ok = false;
             restoreApplying();
             return { ok: false, refused: refusedHere(e) };
           }
+          const putBody = putReply?.body && typeof putReply.body === 'object' ? putReply.body as Record<string, unknown> : null;
+          const returnedRevision = revisionToken(putBody?.revision);
+          serverRevision = returnedRevision ?? freshRemote.revision;
         }
         if (order <= committedOrder) {
           // A newer snapshot committed while this PUT was in flight; do not overwrite it. Our payload is
@@ -1841,6 +1899,7 @@ export async function syncDesktopPush(
         inFlightDelta = null;
         const updatedRemote = parseServerDesktopState({
           owner_id: freshRemote.ownerId,
+          revision: serverRevision,
           windows: payload.windows,
           active_window_id: payload.active_window_id,
         });

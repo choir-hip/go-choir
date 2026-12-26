@@ -28,7 +28,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
-  beginSignOut, abortSignOut, bindNative, nextGeneration, resetSeam, authedJSON,
+  beginSignOut, abortSignOut, bindNative, nextGeneration, resetSeam, authedJSON, accountGeneration,
 } from './api.ts';
 import * as P from './pages.ts';
 import { DESK_FRAMES_FILE, loadDesktop, saveDeskFrames, saveDesktopCache, validatedFrames, type Viewport, syncFrames } from './desk-layout.ts';
@@ -44,13 +44,17 @@ import {
   confirmVerifiedLocalOwner,
   desktopSyncDeltaSeq,
   desktopSyncEpoch,
+  desktopSnapshotRevision,
+  flushDesktopDeltaWrites,
   hasPendingDesktopDelta,
   markAccountTransition,
   mergeDeltaOntoRemote,
+  notePageOp,
   parseServerDesktopState,
   pullDesktopState,
   readAuthIdentity,
   resetDesktopSyncForTest,
+  setLocalCacheOwnerDigest,
   syncDesktopPush,
   verifiedOwnerDigest,
   wipeDesktopSync,
@@ -3796,5 +3800,354 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     expect((await loadDesktop(storage, DESK)).frames).toHaveLength(16);
     const diskPages = JSON.parse(new TextDecoder().decode(files.get(P.PAGES_FILE)!));
     expect(diskPages.pages.length).toBeGreaterThan(16);
+  });
+});
+
+describe('Round 9: conditional desktop save boundary and durable offline owner edits', () => {
+  test('R9-1B parseServerDesktopState carries opaque string token and defaults to empty', () => {
+    const token = `sha256:${'a'.repeat(64)}`;
+    expect(parseServerDesktopState({ revision: token }).revision).toBe(token);
+    expect(parseServerDesktopState({ revision: '12' }).revision).toBe('12');
+    expect(parseServerDesktopState({}).revision).toBe('');
+    expect(parseServerDesktopState({ revision: 7 }).revision).toBe('');
+    expect(parseServerDesktopState({ revision: '   ' }).revision).toBe('');
+  });
+
+  test('R9-1B PUT sends expected_revision token and a 409 restores delta merged with a concurrent local edit onto fresh remote', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const tok = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+    const T3 = tok(3), T4 = tok(4), T5 = tok(5);
+    bindSignedIn('choir_sk_test-r9-1b', 'comp-r9-1b');
+    const { storage, files } = memStorage();
+    let serverRevision = T3;
+    let serverDesktop = {
+      owner_id: 'u-r9-1b', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+      ],
+    };
+    const putBodies: Array<Record<string, any>> = [];
+    let releaseFirstPut!: () => void;
+    let firstPutStarted!: () => void;
+    const firstPutGate = new Promise<void>((r) => { releaseFirstPut = r; });
+    const firstPutSeen = new Promise<void>((r) => { firstPutStarted = r; });
+    let releaseRetryGet!: () => void;
+    let retryGetStarted!: () => void;
+    const retryGetGate = new Promise<void>((r) => { releaseRetryGet = r; });
+    const retryGetSeen = new Promise<void>((r) => { retryGetStarted = r; });
+    let gets = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        putBodies.push(body);
+        if (putBodies.length === 1) {
+          firstPutStarted();
+          await firstPutGate;
+          // Another device committed token T4 while this PUT was in flight.
+          serverDesktop = {
+            ...serverDesktop,
+            windows: [
+              ...serverDesktop.windows,
+              exactWin('pub:/pub/texture/external', { x: 220, y: 120, width: 520, height: 420 }, 3),
+            ],
+          };
+          serverRevision = T4;
+          return new Response('{"error":"desktop state changed; refetch and retry"}', { status: 409 });
+        }
+        if (body.expected_revision !== serverRevision) {
+          return new Response('{"error":"desktop state changed; refetch and retry"}', { status: 409 });
+        }
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = T5;
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      gets += 1;
+      if (gets === 3) {
+        retryGetStarted();
+        await retryGetGate;
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+
+    await P.syncPagesFromServer(storage);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(T3);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const epochBefore = desktopSyncEpoch();
+    const snapshotRevBefore = desktopSnapshotRevision();
+    const cacheBefore = new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!);
+
+    const pushP = P.syncPagesToServer(storage, { allowWebProbe: false });
+    await firstPutSeen;
+    // A newer local edit arrives while the conflicting PUT is in flight.
+    await P.pagesOpen(storage, 'pub:/pub/texture/fresh-local', 'Fresh Local');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect(putBodies[0].expected_revision).toBe(T3);
+
+    releaseFirstPut();
+    await retryGetSeen;
+    // The conflict itself wrote no snapshot, epoch, or cache bytes.
+    expect(desktopSyncEpoch()).toBe(epochBefore);
+    expect(desktopSnapshotRevision()).toBe(snapshotRevBefore);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(T3);
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('pub:/pub/texture/external')).toBe(false);
+    expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
+    const restored = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(restored.ownerDigest).toBe(sha256('choir_sk_test-r9-1b'));
+    expect(restored.opened.map((p: { address: string }) => p.address)).toEqual(
+      expect.arrayContaining(['mailbox:inbox', 'pub:/pub/texture/fresh-local']),
+    );
+
+    releaseRetryGet();
+    expect((await pushP).ok).toBe(true);
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1].expected_revision).toBe(T4);
+    expect(putBodies[1].windows.map((w: { window_id: string }) => w.window_id)).toEqual(
+      expect.arrayContaining(['radio:', 'paper:front', 'pub:/pub/texture/external', 'mailbox:inbox', 'pub:/pub/texture/fresh-local']),
+    );
+    expect(putBodies[1].driver).toBe(true);
+    expect(serverRevision).toBe(T5);
+    expect(serverDesktop.windows.map((w) => w.window_id)).toEqual(
+      expect.arrayContaining(['radio:', 'paper:front', 'pub:/pub/texture/external', 'mailbox:inbox', 'pub:/pub/texture/fresh-local']),
+    );
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(T5);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toEqual(
+      expect.arrayContaining(['radio:', 'paper:front', 'pub:/pub/texture/external', 'mailbox:inbox', 'pub:/pub/texture/fresh-local']),
+    );
+    await flushDesktopDeltaWrites();
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+
+  test('R9-1B persistent 409 conflict is bounded, does not spin, and leaves delta restored and persisted dirty', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const T0 = `sha256:${'b'.repeat(64)}`;
+    bindSignedIn('choir_sk_test-r9-1b-bound', 'comp-r9-1b-bound');
+    const { storage, files } = memStorage();
+    let serverDesktop = {
+      owner_id: 'u-r9-1b-bound', desktop_id: 'primary', active_window_id: 'radio:',
+      windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+    };
+    let puts = 0;
+    let gets = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_revision).toBe(T0);
+        return new Response('{"error":"desktop state changed; refetch and retry"}', { status: 409 });
+      }
+      gets += 1;
+      return new Response(JSON.stringify({ ...serverDesktop, revision: T0 }), { status: 200 });
+    }) as never;
+
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const outcome = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(outcome.ok).toBe(false);
+    expect(puts).toBe(5);
+    expect(gets).toBe(6);
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect(desktopSyncDeltaSeq()).toBeGreaterThan(0);
+    await flushDesktopDeltaWrites();
+    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(delta.ownerDigest).toBe(sha256('choir_sk_test-r9-1b-bound'));
+    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+  });
+
+  test('R9-2B offline /auth/session 503 on a tagged cache persists owner-bound page edits durably and ignores foreign provenance', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const ownerA = `web-cookie:${sha256('user:r9-b2-a')}`;
+    const ownerB = `web-cookie:${sha256('user:r9-b2-b')}`;
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+        { address: 'pub:/pub/texture/background', title: 'Background', opener: 'radio:', pinned: false },
+      ],
+      recency: ['radio:', 'pub:/pub/texture/background', 'paper:front'],
+    })));
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      frames: [
+        { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+        { address: 'pub:/pub/texture/background', x: 140, y: 90, w: 520, h: 420, z: 2 },
+      ],
+      focus: 'radio:',
+    })));
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response('{"error":"down"}', { status: 503 });
+    }) as never;
+
+    try {
+      await P.pagesView(storage);
+      await P.pagesClose(storage, 'pub:/pub/texture/background');
+      const deltaAfterClose = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+      expect(deltaAfterClose.ownerDigest).toBe(ownerA);
+      expect(deltaAfterClose.closed).toContain('pub:/pub/texture/background');
+      expect(hasPendingDesktopDelta()).toBe(true);
+      expect(verifiedOwnerDigest()).toBe('');
+
+      await P.pagesOpen(storage, 'pub:/pub/texture/offline-open', 'Offline Open');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+      const deltaAfterOpen = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+      expect(deltaAfterOpen.ownerDigest).toBe(ownerA);
+      expect(deltaAfterOpen.opened.map((p: { address: string }) => p.address)).toContain('pub:/pub/texture/offline-open');
+      expect(deltaAfterOpen.closed).toContain('pub:/pub/texture/background');
+
+      const seqBefore = desktopSyncDeltaSeq();
+      const bytesBefore = new TextDecoder().decode(files.get(DELTA_FILE)!);
+      notePageOp('open', {
+        page: { address: 'pub:/pub/texture/foreign-a', kind: 'reader', title: 'Foreign', opener: '', pinned: false },
+      }, [], [], accountGeneration(), storage, ownerB);
+      await flushDesktopDeltaWrites();
+      const deltaAfterForeign = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+      expect(deltaAfterForeign.opened.map((p: { address: string }) => p.address)).not.toContain('pub:/pub/texture/foreign-a');
+      expect(desktopSyncDeltaSeq()).toBe(seqBefore);
+      expect(new TextDecoder().decode(files.get(DELTA_FILE)!)).toBe(bytesBefore);
+      expect(fetchCalls).toBe(0);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('R9-2B never-signed-in untagged visitor with no active pull writes no delta file and no PUT', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    delete host.choirWeb;
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['radio:', 'paper:front'],
+    })));
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return new Response('{}', { status: 404 });
+    }) as never;
+    try {
+      await P.pagesView(storage);
+      await P.pagesOpen(storage, 'pub:/pub/texture/visitor', 'Visitor');
+      await P.flushPages();
+      await flushDesktopDeltaWrites();
+      expect(files.has(DELTA_FILE)).toBe(false);
+      expect(desktopSyncDeltaSeq()).toBe(0);
+      expect(hasPendingDesktopDelta()).toBe(false);
+      expect(fetchCalls).toBe(0);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+});
+
+describe('Round 9 B2 matching provenance and single delta slot', () => {
+  test('R9-2B untagged visible pages beside a tagged cache are not attributed to the tagged owner', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const ownerA = `web-cookie:${sha256('user:r9-prov-a')}`;
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['radio:', 'paper:front'],
+    })));
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      frames: [
+        { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+      ],
+      focus: 'radio:',
+    })));
+    await desktopSession(storage).restore(DESK, false);
+    await P.pagesView(storage);
+    await P.pagesOpen(storage, 'pub:/pub/texture/untagged-open', 'Untagged');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(desktopSyncDeltaSeq()).toBe(0);
+
+    // Direct provenance mismatch: tagged local cache digest but unowned visible snapshot is ignored.
+    resetDesktopSyncForTest();
+    setLocalCacheOwnerDigest(ownerA);
+    notePageOp('open', {
+      page: { address: 'pub:/pub/texture/unowned-open', kind: 'reader', title: 'Unowned', opener: '', pinned: false },
+    }, [], [], accountGeneration(), storage, '');
+    await flushDesktopDeltaWrites();
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(desktopSyncDeltaSeq()).toBe(0);
+  });
+
+  test('R9-2B foreign owner delta occupying the sole slot leaves A memory-pending and foreign bytes untouched', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const ownerA = `web-cookie:${sha256('user:r9-slot-a')}`;
+    const ownerB = `web-cookie:${sha256('user:r9-slot-b')}`;
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'pub:/pub/texture/background', title: 'Background', opener: 'radio:', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['radio:', 'pub:/pub/texture/background', 'paper:front'],
+    })));
+    const foreignBytes = new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerB,
+      opened: [{ address: 'pub:/pub/texture/b-only', kind: 'reader', title: 'B Only', opener: 'radio:', pinned: false }],
+      closed: [],
+      pinned: [],
+      focused: 'pub:/pub/texture/b-only',
+      frameOps: [],
+      stageFocus: null,
+      seq: 7,
+    }));
+    files.set(DELTA_FILE, foreignBytes);
+    await P.pagesView(storage);
+    await P.pagesClose(storage, 'pub:/pub/texture/background');
+    await flushDesktopDeltaWrites();
+    expect(new TextDecoder().decode(files.get(DELTA_FILE)!)).toBe(new TextDecoder().decode(foreignBytes));
+    expect(hasPendingDesktopDelta()).toBe(true);
+    expect(desktopSyncDeltaSeq()).toBeGreaterThan(0);
+    expect(verifiedOwnerDigest()).toBe('');
+  });
+
+  test('R9-2B A delta written first is owner-tagged with no foreign leak and foreign slot stays absent', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const ownerA = `web-cookie:${sha256('user:r9-slot-a2')}`;
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'pub:/pub/texture/background', title: 'Background', opener: 'radio:', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['radio:', 'pub:/pub/texture/background', 'paper:front'],
+    })));
+    await P.pagesView(storage);
+    await P.pagesClose(storage, 'pub:/pub/texture/background');
+    await flushDesktopDeltaWrites();
+    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(delta.ownerDigest).toBe(ownerA);
+    expect(delta.closed).toContain('pub:/pub/texture/background');
+    expect(JSON.stringify(delta)).not.toContain('foreign');
   });
 });

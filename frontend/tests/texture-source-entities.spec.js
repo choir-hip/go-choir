@@ -596,11 +596,12 @@ test('published source entity quote falls back to transclusion source selector s
 test('Source Viewer renders publication transclusion selector-set quote without flat selectors', async ({ desktopSession }) => {
   const { page } = desktopSession;
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -638,6 +639,7 @@ test('Source Viewer renders publication transclusion selector-set quote without 
         created_by: 'browser-test',
       },
     };
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     const stateRes = await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
@@ -662,6 +664,7 @@ test('Source Viewer renders publication transclusion selector-set quote without 
           },
         }],
         active_window_id: 'source-viewer-transclusion-selector-set',
+        expected_revision: current?.revision ?? '',
       }),
     });
     if (!stateRes.ok) throw new Error(`desktop state save failed: ${stateRes.status}`);
@@ -820,11 +823,12 @@ test('Texture renders source entities as expandable sources and opens owning med
 test('Texture opens content-item text sources as reader-mode markdown', async ({ desktopSession }) => {
   const { page } = desktopSession;
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -985,11 +989,12 @@ test('Texture opens content-item text sources as reader-mode markdown', async ({
 test('Texture source URL opens Source Viewer unless browser is explicitly requested', async ({ desktopSession }) => {
   const { page } = desktopSession;
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1098,11 +1103,12 @@ test('Texture renders and opens graph-wrapper sources when legacy revision sourc
   const inlineSourceViewerQuote = 'Inline graph citation quote stays in the Texture note.';
   const graphSourceViewerReaderBody = 'Graph object reader body proves Source Viewer opened from the wrapper body.';
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1315,11 +1321,12 @@ test('Texture renders and opens graph-wrapper sources when legacy revision sourc
 test('published source readers prefer publication snapshots over loaded content items', async ({ desktopSession }) => {
   const { page } = desktopSession;
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1411,11 +1418,12 @@ test('published source readers prefer publication snapshots over loaded content 
         },
       },
     ];
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     const stateRes = await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows, active_window_id: 'published-source-reader-fixture' }),
+      body: JSON.stringify({ windows, active_window_id: 'published-source-reader-fixture', expected_revision: current?.revision ?? '' }),
     });
     if (!stateRes.ok) throw new Error(`desktop state save failed: ${stateRes.status}`);
     return { contentID: item.content_id };
@@ -1443,11 +1451,12 @@ test('published source readers prefer publication snapshots over loaded content 
 test('Texture source panel omits retired artifact attachment UI while structured sources still expand', async ({ desktopSession }) => {
   const { page } = desktopSession;
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1536,11 +1545,12 @@ test('Texture lays out expanded text sources as noncanonical journal flow', asyn
   const { page } = desktopSession;
   await page.setViewportSize({ width: 1440, height: 980 });
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1729,11 +1739,12 @@ test('Texture uses stacked journal flow instead of old source card when side rou
   const { page } = desktopSession;
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();
@@ -1853,11 +1864,12 @@ test('Texture mobile source journal flow stays within the reader width', async (
   const { page } = desktopSession;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(async () => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     await fetch('/api/desktop/state', {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ windows: [], active_window_id: '' }),
+      body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
     });
   });
   await page.reload();

@@ -487,15 +487,44 @@ console.log('choir_shot_test: ok');
   assert.equal(verdictLine(4, [], 0), 'choir-shot: OK 4/4 shots');
 }
 
-// Each shot starts from a clean desktop: the reset PUTs an empty window list as the driver.
+// Each shot starts from a clean desktop: the reset reads the opaque revision token, then PUTs an empty window list as the driver.
 {
   const calls = [];
-  await resetDesktop('http://h:1', async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200 }; });
-  assert.equal(calls.length, 1);
+  let revision = 'sha256:0000000000000000000000000000000000000000000000000000000000000005';
+  const nextRevision = 'sha256:0000000000000000000000000000000000000000000000000000000000000006';
+  await resetDesktop('http://h:1', async (url, init) => {
+    calls.push({ url, init });
+    if (init.method === 'GET') {
+      return { ok: true, status: 200, json: async () => ({ revision }) };
+    }
+    const body = JSON.parse(init.body);
+    assert.equal(body.expected_revision, revision);
+    revision = nextRevision;
+    return { ok: true, status: 200, json: async () => ({ ok: true, revision }) };
+  });
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].url, 'http://h:1/api/desktop/state');
-  assert.equal(calls[0].init.method, 'PUT');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { windows: [], active_window_id: '', driver: true });
-  await assert.rejects(resetDesktop('http://h:1', async () => ({ ok: false, status: 500 })), /desktop reset failed \(500\)/);
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers['X-Choir-Stage-Reset'], '1');
+  assert.equal(calls[1].url, 'http://h:1/api/desktop/state');
+  assert.equal(calls[1].init.method, 'PUT');
+  assert.equal(calls[1].init.headers['X-Choir-Stage-Reset'], '1');
+  assert.deepEqual(JSON.parse(calls[1].init.body), { windows: [], active_window_id: '', driver: true, expected_revision: 'sha256:0000000000000000000000000000000000000000000000000000000000000005' });
+  await assert.rejects(resetDesktop('http://h:1', async (url, init) => init.method === 'GET'
+    ? { ok: true, status: 200, json: async () => ({ revision: 'sha256:0000000000000000000000000000000000000000000000000000000000000000' }) }
+    : { ok: false, status: 500, json: async () => ({}) }), /desktop reset failed \(500\)/);
+  // A 409 conflict refetches the token and retries the empty reset once.
+  const retryCalls = [];
+  const tokenA = 'sha256:0000000000000000000000000000000000000000000000000000000000000002';
+  const tokenB = 'sha256:0000000000000000000000000000000000000000000000000000000000000004';
+  await resetDesktop('http://h:1', async (url, init) => {
+    retryCalls.push(init.method);
+    if (init.method === 'GET') return { ok: true, status: 200, json: async () => ({ revision: retryCalls.length === 1 ? tokenA : tokenB }) };
+    const body = JSON.parse(init.body);
+    if (body.expected_revision !== tokenB) return { ok: false, status: 409, json: async () => ({ error: 'conflict' }) };
+    return { ok: true, status: 200, json: async () => ({ ok: true, revision: tokenB }) };
+  });
+  assert.deepEqual(retryCalls, ['GET', 'PUT', 'GET', 'PUT']);
 }
 
 // A shot that opens an app fails when no visible, sized, unminimized window of it is on screen.

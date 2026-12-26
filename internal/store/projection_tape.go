@@ -245,7 +245,7 @@ func (t *projectionTape) appendDirectParts(ctx context.Context, parts [][]comput
 			head, err := t.dryRun(computerevent.WithEventOccurredAt(ctx, occurredAt), &batch)
 			if err != nil {
 				t.stats.tapeBatchesRefused.Add(1)
-				return fmt.Errorf("store: append projection batch: %w: %v", computerevent.ErrBatchRefused, err)
+				return fmt.Errorf("store: append projection batch: %w: %w", computerevent.ErrBatchRefused, err)
 			}
 			// The appender compares this head with the local head under its
 			// mutex and validates again if another writer moved it.

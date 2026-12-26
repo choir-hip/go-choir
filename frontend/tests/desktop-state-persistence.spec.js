@@ -288,12 +288,14 @@ test('mobile restore recovery pauses too many heavyweight saved windows', async 
   }));
 
   await page.evaluate(async ({ windows }) => {
+    const current = await (await fetch('/api/desktop/state', { credentials: 'include' })).json();
     const res = await fetch('/api/desktop/state', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         windows,
         active_window_id: 'recovery-window-7',
+        expected_revision: current?.revision ?? '',
       }),
     });
     if (!res.ok) {

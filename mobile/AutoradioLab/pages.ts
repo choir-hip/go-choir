@@ -12,6 +12,7 @@ import {
   cachedRemoteDesktop,
   desktopSnapshotRevision,
   desktopSyncEpoch,
+  flushDesktopDeltaWrites,
   hasPendingDesktopDelta,
   notePageOp,
   notePagesOpenSet,
@@ -260,7 +261,7 @@ export async function pagesView(storage: Storage | undefined): Promise<PageList>
     const { page, trimmed } = openRoute(addr);
     for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
     notePageOp('open', { page }, pages, recency, gen, storage, pagesOwner);
-    await Promise.all([save(storage, gen), mirror(gen)]);
+    await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
   }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
   return view();
@@ -395,7 +396,7 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   notePageOp('open', { page: opened }, pages, recency, gen, storage, pagesOwner);
   // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
   // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
-  const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address)]).then(() => undefined, () => undefined);
+  const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address), flushDesktopDeltaWrites()]).then(() => undefined, () => undefined);
   bgStorage = bgStorage.then(() => storageWork, () => storageWork);
   mirror(gen).catch(() => undefined);
   return view();
@@ -409,7 +410,7 @@ export async function pagesFocus(storage: Storage | undefined, rawAddress: strin
     focusLocked(address);
     notePageOp('focus', { address }, pages, recency, gen, storage, pagesOwner);
   }
-  await Promise.all([save(storage, gen), mirror(gen)]); return view();
+  await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]); return view();
 }
 /** Close a page. When it was in front, its opener (if still open) comes forward, else the next most recent. */
 export async function pagesClose(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
@@ -424,10 +425,10 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
     lastClosed = p;
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
     notePageOp('close', { address, openerFocus: recency[0] ?? '' }, pages, recency, gen, storage, pagesOwner);
-    await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen)]);
+    await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
     return view();
   }
-  await Promise.all([save(storage, gen), mirror(gen)]); return view();
+  await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]); return view();
 }
 export async function pagesReopen(storage: Storage | undefined): Promise<PageList> {
   const gen = accountGeneration();
@@ -439,7 +440,7 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   const { page: reopened, trimmed } = openLocked({ ...p });                // the opener it had is kept (the Swift reopen does the same)
   for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage, pagesOwner);
   notePageOp('reopen', { page: reopened }, pages, recency, gen, storage, pagesOwner);
-  await Promise.all([save(storage, gen), mirror(gen)]);
+  await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]);
   return view();
 }
 export async function pagesPin(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
@@ -451,7 +452,7 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
     p.pinned = !p.pinned;
     notePageOp('pin', { address, pinned: p.pinned }, pages, recency, gen, storage, pagesOwner);
   }
-  await Promise.all([save(storage, gen), mirror(gen)]); return view();
+  await Promise.all([save(storage, gen), mirror(gen), flushDesktopDeltaWrites()]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */

@@ -3,7 +3,9 @@ package desktopstate
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -77,13 +79,16 @@ type desktopStateGetResponse struct {
 	Windows        []types.WindowState `json:"windows"`
 	ActiveWindowID string              `json:"active_window_id,omitempty"`
 	UpdatedAt      string              `json:"updated_at"`
+	Revision       string              `json:"revision"`
 }
 
 // desktopStateSaveRequest is the JSON payload for PUT /api/desktop/state.
+// ExpectedRevision is the opaque token required in the request body.
 type desktopStateSaveRequest struct {
-	Windows        []types.WindowState `json:"windows"`
-	ActiveWindowID string              `json:"active_window_id,omitempty"`
-	Driver         bool                `json:"driver,omitempty"`
+	Windows          []types.WindowState `json:"windows"`
+	ActiveWindowID   string              `json:"active_window_id,omitempty"`
+	Driver           bool                `json:"driver,omitempty"`
+	ExpectedRevision *string             `json:"expected_revision"`
 }
 
 // desktopStateSaveResponse is the JSON response for PUT /api/desktop/state.
@@ -91,6 +96,20 @@ type desktopStateSaveResponse struct {
 	OK        bool   `json:"ok"`
 	DesktopID string `json:"desktop_id"`
 	UpdatedAt string `json:"updated_at"`
+	Revision  string `json:"revision"`
+}
+
+func validDesktopToken(token string) bool {
+	token = strings.TrimSpace(token)
+	if !strings.HasPrefix(token, "sha256:") {
+		return false
+	}
+	digest := strings.TrimPrefix(token, "sha256:")
+	if len(digest) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
 }
 
 type apiError struct {
@@ -223,7 +242,7 @@ func (h *Handler) HandleDesktopStateGet(w http.ResponseWriter, r *http.Request) 
 	desktopID := requestDesktopID(r)
 
 	session := requestDesktopSessionContext(r, false)
-	state, err := h.store.GetDesktopStateForSession(r.Context(), ownerID, desktopID, session.SessionID)
+	state, revision, err := h.store.GetDesktopStateForSessionRevision(r.Context(), ownerID, desktopID, session.SessionID)
 	if err != nil {
 		log.Printf("runtime api: get desktop state: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to get desktop state"})
@@ -238,6 +257,7 @@ func (h *Handler) HandleDesktopStateGet(w http.ResponseWriter, r *http.Request) 
 		Windows:        state.Windows,
 		ActiveWindowID: state.ActiveWindowID,
 		UpdatedAt:      state.UpdatedAt.Format("2006-01-02T15:04:05.000Z"),
+		Revision:       revision,
 	})
 }
 
@@ -264,6 +284,16 @@ func (h *Handler) HandleDesktopStateSave(w http.ResponseWriter, r *http.Request)
 		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return
 	}
+	if req.ExpectedRevision == nil {
+		writeAPIJSON(w, http.StatusPreconditionRequired, apiError{Error: "expected_revision is required"})
+		return
+	}
+	expectedToken := strings.TrimSpace(*req.ExpectedRevision)
+	if !validDesktopToken(expectedToken) {
+		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "expected_revision is invalid"})
+		return
+	}
+	req.ExpectedRevision = &expectedToken
 
 	now := time.Now().UTC()
 	windows, activeWindowID := sanitizeWindowStates(req.Windows, req.ActiveWindowID)
@@ -277,7 +307,12 @@ func (h *Handler) HandleDesktopStateSave(w http.ResponseWriter, r *http.Request)
 		UpdatedAt:      now,
 	}
 
-	if err := h.store.SaveDesktopStateForSession(r.Context(), state, session); err != nil {
+	revision, err := h.store.SaveDesktopStateForSessionIfRevision(r.Context(), state, session, req.ExpectedRevision)
+	if err != nil {
+		if errors.Is(err, store.ErrDesktopStateConflict) {
+			writeAPIJSON(w, http.StatusConflict, apiError{Error: "desktop state changed; refetch and retry"})
+			return
+		}
 		log.Printf("runtime api: save desktop state: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to save desktop state"})
 		return
@@ -303,6 +338,7 @@ func (h *Handler) HandleDesktopStateSave(w http.ResponseWriter, r *http.Request)
 		OK:        true,
 		DesktopID: desktopID,
 		UpdatedAt: now.Format("2006-01-02T15:04:05.000Z"),
+		Revision:  revision,
 	})
 }
 

@@ -22,9 +22,10 @@ async function fetchJSON(page, path, options = {}) {
 }
 
 async function clearDesktopWindows(page) {
+  const current = await fetchJSON(page, '/api/desktop/state');
   await fetchJSON(page, '/api/desktop/state', {
     method: 'PUT',
-    body: JSON.stringify({ windows: [], active_window_id: '' }),
+    body: JSON.stringify({ windows: [], active_window_id: '', expected_revision: current?.revision ?? '' }),
   });
 }
 
