@@ -70,6 +70,14 @@ export function closeModal(result?: unknown): void {
   current.resolve(result);
 }
 
+/** Close the open modal only when it is `component` (never an unrelated modal). */
+export function closeModalFor(component: ComponentType, result?: unknown): boolean {
+  const current = get(modalState);
+  if (!current || current.component !== component) return false;
+  closeModal(result);
+  return true;
+}
+
 export function isModalOpen(): boolean {
   return Boolean(get(modalState));
 }

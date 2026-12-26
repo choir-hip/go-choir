@@ -284,39 +284,6 @@ export function shouldWarnOnDeliberateExit({
 }
 
 
-/** Separate exit-choice state (Stay/discard) independent from notice state.
- * Every resolver settles exactly once on stay/cancel/confirm/replacement. */
-export function createLayoutChoiceState() {
-  let active = null;
-  return {
-    active() { return active ? { kind: active.kind, message: active.message } : null; },
-    isPending() { return active !== null; },
-    open({ kind, message } = {}) {
-      if (active) active.settle(false);
-      let settled = false;
-      let resolvePromise;
-      const promise = new Promise((resolve) => { resolvePromise = resolve; });
-      const entry = {
-        kind: kind || '',
-        message: message || '',
-        promise,
-        settle(value) {
-          if (settled) return false;
-          settled = true;
-          resolvePromise(value);
-          if (active === entry) active = null;
-          return true;
-        },
-      };
-      active = entry;
-      return promise;
-    },
-    stay() { return active ? active.settle(false) : false; },
-    cancel() { return active ? active.settle(false) : false; },
-    confirm() { return active ? active.settle(true) : false; },
-  };
-}
-
 /** Bounded wait for the active single-flight layout save to fully settle (includes
  * its response processing microtasks). Returns 'settled' or 'timeout'. */
 export async function waitForLayoutSaveToSettle(slot, {
@@ -353,10 +320,18 @@ export async function waitAndDecideDeliberateExit({
   isBlocked,
   openChoice,
   waitOptions,
+  isCurrent,
 } = {}) {
+  const alive = () => (typeof isCurrent === 'function' ? isCurrent() === true : true);
+  if (!alive()) return 'aborted';
   const wait = await waitForLayoutSaveToSettle(slot, waitOptions);
-  if (wait === 'timeout' || (typeof isBlocked === 'function' && isBlocked() === true)) {
-    const proceed = typeof openChoice === 'function' ? await openChoice() : false;
+  if (!alive()) return 'aborted';
+  const blocked = typeof isBlocked === 'function' && isBlocked() === true;
+  if (wait === 'timeout' || blocked) {
+    if (!alive()) return 'aborted';
+    const reason = wait === 'timeout' ? 'timeout' : 'blocked';
+    const proceed = typeof openChoice === 'function' ? await openChoice(reason) : false;
+    if (!alive()) return 'aborted';
     return proceed === true ? 'discard' : 'stay';
   }
   return 'proceed';
@@ -436,4 +411,15 @@ export function decideSwitchCancelReconcile({
   if (remoteEvent === true && conflict !== true && unavailable !== true) return 'refetch';
   if (dirty === true && conflict !== true && unavailable !== true && unconfirmed !== true && inFlight !== true) return 'schedule';
   return 'none';
+}
+
+
+/** A live GET result is applicable only when the paired base revision that was
+ * current when the GET started is still current (exact token compare; missing
+ * token never matches). */
+export function shouldApplyLiveRemoteBase({ startedRevision, currentRevision } = {}) {
+  const started = validRevisionToken(startedRevision);
+  const current = validRevisionToken(currentRevision);
+  if (started === '' || current === '') return false;
+  return started === current;
 }

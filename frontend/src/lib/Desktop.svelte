@@ -46,13 +46,13 @@
     canSendKeepalive,
     canSendOutgoingDriverSave,
     classifySaveError,
-    createLayoutChoiceState,
     createLayoutSaveSlot,
     createTrailingSingleFlight,
     decideSwitchCancelReconcile,
     remoteOwnerMatches,
     retryBootAction,
     samePairedBase,
+    shouldApplyLiveRemoteBase,
     shouldClearDirtyAfterAck,
     shouldIgnoreBootLayoutSave,
     shouldMarkCapturedOutgoingFailure,
@@ -61,6 +61,7 @@
     shouldWarnOnDeliberateExit,
     validRevisionToken,
     waitAndDecideDeliberateExit,
+    waitForLayoutSaveToSettle,
   } from './desktop-layout-sync.js';
   import { withDesktopSelector } from './desktop-selector.js';
   import {
@@ -86,6 +87,8 @@
   import './menu-host';
   import { contextMenu } from './context-menu';
   import ModalHost from './ModalHost.svelte';
+  import LayoutExitChoice from './LayoutExitChoice.svelte';
+  import { closeModalFor, openModal } from './modal';
   import './installed-surfaces';
   import './services/windows';
   import { installContextCoverage } from './context-coverage';
@@ -311,8 +314,8 @@
     allowUnload = false;
     bootLoadReady = false;
     bootFailureBaselineState = null;
-    layoutChoiceState.cancel();
-    layoutExitChoice = layoutChoiceState.active();
+    closeLayoutExitChoice();
+    layoutSessionEpoch += 1;
     layoutSwitchPreparing = false;
     layoutSwitchPrepareId += 1;
     layoutSwitchActivePrepareId = 0;
@@ -470,8 +473,8 @@
     layoutNoticeKind = '';
     layoutNoticeMessage = '';
     allowUnload = false;
-    layoutChoiceState.cancel();
-    layoutExitChoice = layoutChoiceState.active();
+    closeLayoutExitChoice();
+    layoutSessionEpoch += 1;
     layoutSwitchPreparing = false;
     layoutSwitchPrepareId += 1;
     layoutSwitchActivePrepareId = 0;
@@ -537,8 +540,7 @@
   let allowUnload = false;
   let layoutSaveEpoch = 0;
   const layoutSaveSlot = createLayoutSaveSlot();
-  const layoutChoiceState = createLayoutChoiceState();
-  let layoutExitChoice = null;
+  let layoutSessionEpoch = 0;
   let layoutSwitchPreparing = false;
   let layoutSwitchPrepareId = 0;
   let layoutSwitchActivePrepareId = 0;
@@ -614,19 +616,16 @@
     return layoutSwitchPreparing;
   }
 
-  function syncLayoutExitChoice() {
-    layoutExitChoice = layoutChoiceState.active();
-  }
-
   function openLayoutExitChoice(kind, message) {
-    const promise = layoutChoiceState.open({ kind, message });
-    syncLayoutExitChoice();
-    return promise;
+    const label = kind === 'account-switch-confirm'
+      ? 'Switch account with unsaved desktop layout changes'
+      : 'Sign out with unsaved desktop layout changes';
+    return openModal(LayoutExitChoice, { kind, message }, { label })
+      .then((result) => result === 'discard');
   }
 
-  function cancelLayoutExitChoice() {
-    layoutChoiceState.cancel();
-    syncLayoutExitChoice();
+  function closeLayoutExitChoice() {
+    closeModalFor(LayoutExitChoice, undefined);
   }
 
   function applyRemoteLayoutDirect(remoteState) {
@@ -652,20 +651,32 @@
   const remoteLayoutRefresh = createTrailingSingleFlight({
     run: async () => {
       if (!remoteLiveGuard()) return null;
+      const startedRevision = validRevisionToken(desktopStateSnapshot()?.revision);
       try {
-        return await fetchDesktopState();
+        const state = await fetchDesktopState();
+        return { state, startedRevision };
       } catch (err) {
-        return { __liveError: err };
+        return { __liveError: err, startedRevision };
       }
     },
-    apply: (state) => {
-      if (!state) return;
-      if (state.__liveError) {
-        if (state.__liveError instanceof AuthRequiredError) dispatch('authexpired');
+    apply: (result) => {
+      if (!result) return;
+      if (result.__liveError) {
+        if (result.__liveError instanceof AuthRequiredError) dispatch('authexpired');
         return;
       }
+      const state = result.state;
       if (!remoteLiveGuard()) return;
       if (!state?.windows || !fetchedRemoteOwnerMatches(state)) return;
+      const currentRevision = validRevisionToken(desktopStateSnapshot()?.revision);
+      if (!shouldApplyLiveRemoteBase({ startedRevision: result.startedRevision, currentRevision })) {
+        // Base changed while GET was in flight (e.g. accepted PUT): never apply stale state;
+        // request one trailing refetch against the current base.
+        if (validRevisionToken(result.startedRevision) !== '' && currentRevision !== '') {
+          void remoteLayoutRefresh.trigger();
+        }
+        return;
+      }
       const revision = validRevisionToken(state.revision);
       if (revision === '') {
         applyRemoteLayoutDirect(state);
@@ -791,13 +802,20 @@
     return layoutSwitchPrepareId;
   }
 
-  function cancelLayoutSwitchPrepare(id) {
+  function cancelLayoutSwitchPrepare(id, { discardRequested = false } = {}) {
     if (id === 0 || layoutSwitchActivePrepareId !== id) return;
     layoutSwitchActivePrepareId = 0;
     layoutSwitchPreparing = false;
     allowUnload = false;
     const hadRemoteEvent = remoteLayoutEventDuringFence;
     remoteLayoutEventDuringFence = false;
+    if (discardRequested && desktopLocalDirty) {
+      // Confirmed discard happens only on successful exit; a failed switch keeps
+      // the dirty layout visibly unsaved with no automatic PUT.
+      layoutUnconfirmed = true;
+      setLayoutNotice('unconfirmed', 'Account switch failed after discard. Unsaved desktop layout changes remain in this tab; retry or reload saved layout.');
+      return;
+    }
     const action = decideSwitchCancelReconcile({
       dirty: desktopLocalDirty,
       conflict: layoutConflict,
@@ -828,6 +846,32 @@
     layoutUnconfirmed = true;
     setLayoutNotice('unconfirmed', 'Could not confirm whether the saved desktop layout was updated. Your layout stays in this tab; retry or reload saved layout.');
     if (!layoutSwitchPreparing && !layoutConflict && !layoutUnavailable) scheduleSave();
+  }
+
+  function handleCapturedOutgoingError(epoch, base, err) {
+    if (epoch !== layoutSaveEpoch) return;
+    if (!samePairedBase(base, desktopStateSnapshot())) return;
+    if (err instanceof AuthRequiredError) {
+      dispatch('authexpired');
+      return;
+    }
+    const kindErr = classifySaveError(err);
+    if (kindErr === 'auth') {
+      dispatch('authexpired');
+      return;
+    }
+    if (kindErr === 'conflict') {
+      layoutConflict = true;
+      layoutUnconfirmed = false;
+      setLayoutNotice('conflict', 'Saved desktop layout changed on another device. Your layout stays in this tab; reload saved layout to discard local changes.');
+      return;
+    }
+    if (kindErr === 'refused') {
+      layoutUnavailable = true;
+      setLayoutNotice('unavailable', 'Desktop saving is unavailable. Update or reload required.');
+      return;
+    }
+    markCapturedOutgoingFailure(epoch, base);
   }
 
   function sendCapturedOutgoingLayoutBestEffort() {
@@ -873,8 +917,8 @@
         scheduleSave();
       }
       return true;
-    }).catch(() => {
-      markCapturedOutgoingFailure(epoch, base);
+    }).catch((err) => {
+      handleCapturedOutgoingError(epoch, base, err);
       return false;
     });
   }
@@ -914,6 +958,7 @@
   }
 
   function retryBootRestore() {
+    if (layoutFenceBlocked()) return Promise.resolve(false);
     const action = retryBootAction({
       authenticated,
       authenticatedStartupRunning,
@@ -1028,7 +1073,7 @@
     } finally {
       if (bootRestoreRunId === runId) {
         bootRestoreInFlight = false;
-        allowUnload = false;
+        if (!layoutFenceBlocked()) allowUnload = false;
       }
     }
   }
@@ -1592,7 +1637,6 @@
 
   function scheduleSave() {
     if (!authenticated || !stateLoaded) return;
-    if (layoutFenceBlocked()) return;
     if (!isDrivingSession()) return;
     if (restoreRecovery || restoreRecoverySaving) {
       if (saveTimer) {
@@ -1610,11 +1654,14 @@
         current,
       })) return;
     }
+    // Mark dirty even while the switch fence blocks timer/PUT so edits made
+    // during preparation are not silently lost on cancel.
     desktopLocalDirty = true;
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    if (layoutFenceBlocked()) return;
     if (layoutSaveSlot.inFlight()) return; // coalesce later edits; settle schedules one next save
     if (layoutBootFailed) {
       setLayoutNotice('boot-failed', 'Could not load saved desktop layout. Unsaved layout changes stay in this tab only; retry or reload saved layout.');
@@ -1920,7 +1967,8 @@
     layoutSaveEpoch += 1;
     bootRestoreRunId += 1;
     bootRestoreInFlight = false;
-    cancelLayoutExitChoice();
+    closeLayoutExitChoice();
+    layoutSessionEpoch += 1;
     try { activeDesktopSaveAbort?.abort(); } catch (_err) { /* ignore */ }
     layoutSaveSlot.clear();
     desktopLocalDirty = false;
@@ -1945,16 +1993,6 @@
     });
   }
 
-  function handleLayoutStay() {
-    layoutChoiceState.stay();
-    syncLayoutExitChoice();
-  }
-
-  function handleLayoutConfirmSwitch() {
-    layoutChoiceState.confirm();
-    syncLayoutExitChoice();
-  }
-
   function suppressActiveLayoutSaveForDiscard() {
     allowUnload = true;
     layoutSaveEpoch += 1;
@@ -1962,19 +2000,9 @@
     layoutSaveSlot.clear();
   }
 
-  function handleLayoutConfirmLogout() {
-    layoutChoiceState.confirm();
-    syncLayoutExitChoice();
-    clearLayoutNotice();
-    suppressActiveLayoutSaveForDiscard();
-    const send = flushOutgoingDesktopForSignOut();
-    closeLiveChannel();
-    dispatch('logout');
-    void send;
-  }
-
   function handleLocalDriverInput(event = {}) {
     renewDriverLease();
+    if (layoutFenceBlocked()) return;
     if (!bootRestoreCompleted && layoutBootFailed && event?.type === 'pointerdown' && event.repeat !== true && event.isPrimary !== false) {
       void retryBootRestore();
     }
@@ -2334,16 +2362,32 @@
   }
 
   async function runLogout() {
+    const sessionEpoch = layoutSessionEpoch;
     const decision = await waitAndDecideDeliberateExit({
       slot: layoutSaveSlot,
       isBlocked: hasBlockedDirtyLayout,
-      openChoice: () => openLayoutExitChoice('logout-confirm', 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or sign out and discard them.'),
+      openChoice: (reason) => openLayoutExitChoice(
+        'logout-confirm',
+        reason === 'timeout'
+          ? 'A desktop layout save is still in progress and your latest layout may not be saved. Stay to keep this tab, or sign out and discard.'
+          : 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or sign out and discard them.',
+      ),
+      isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated,
     });
-    if (decision !== 'proceed') return;
-    const send = flushOutgoingDesktopForSignOut();
-    closeLiveChannel();
-    dispatch('logout');
-    void send;
+    if (decision === 'proceed') {
+      const send = flushOutgoingDesktopForSignOut();
+      closeLiveChannel();
+      dispatch('logout');
+      void send;
+      return;
+    }
+    if (decision === 'discard') {
+      suppressActiveLayoutSaveForDiscard();
+      const send = flushOutgoingDesktopForSignOut();
+      closeLiveChannel();
+      dispatch('logout');
+      void send;
+    }
   }
 
   // The prompt bar's door (lib/prompt-submit.ts): the focus goes to its app
@@ -2610,13 +2654,21 @@
     showDesktop: () => handleShowDesktop(),
     logout: () => handleLogout(),
     prepareAccountSwitch: async (options = {}) => {
+      const sessionEpoch = layoutSessionEpoch;
       let discard = false;
       if (options?.deliberate === true) {
         const decision = await waitAndDecideDeliberateExit({
           slot: layoutSaveSlot,
           isBlocked: hasBlockedDirtyLayout,
-          openChoice: () => openLayoutExitChoice('account-switch-confirm', 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or switch accounts and discard them.'),
+          openChoice: (reason) => openLayoutExitChoice(
+            'account-switch-confirm',
+            reason === 'timeout'
+              ? 'A desktop layout save is still in progress and your latest layout may not be saved. Stay to keep this tab, or switch accounts and discard.'
+              : 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or switch accounts and discard them.',
+          ),
+          isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated,
         });
+        if (decision === 'aborted') throw new Error('Account switch cancelled: session changed');
         if (decision === 'stay') throw new Error('Account switch cancelled: unsaved desktop layout changes');
         if (decision === 'discard') {
           discard = true;
@@ -2624,8 +2676,15 @@
         }
       }
       const prepareId = beginLayoutSwitchPrepare();
-      if (!discard) sendCapturedOutgoingLayoutBestEffort();
-      return { cancel: () => cancelLayoutSwitchPrepare(prepareId) };
+      if (!discard) {
+        sendCapturedOutgoingLayoutBestEffort();
+        await waitForLayoutSaveToSettle(layoutSaveSlot, { timeoutMs: 750 });
+        if (layoutSessionEpoch !== sessionEpoch || !authenticated) {
+          cancelLayoutSwitchPrepare(prepareId);
+          throw new Error('Account switch cancelled: session changed');
+        }
+      }
+      return { cancel: () => cancelLayoutSwitchPrepare(prepareId, { discardRequested: discard }) };
     },
     submitPrompt: (text, options) => handlePromptSubmit({ detail: { text, ...options } }),
   });
@@ -2767,8 +2826,8 @@
   onDestroy(() => {
     mounted = false;
     stopChangelogWatch();
-    layoutChoiceState.cancel();
-    layoutExitChoice = layoutChoiceState.active();
+    closeLayoutExitChoice();
+    layoutSessionEpoch += 1;
     flushPendingKeepaliveNow();
     window.removeEventListener('resize', refreshOverviewViewport);
     desktopAreaObserver?.disconnect();
@@ -2809,24 +2868,7 @@
     on:pointerdown|capture={noteDesktopMenuTarget}
     use:contextMenu={{ label: 'Desktop actions', items: desktopMenuItems }}
   >
-    {#if layoutExitChoice}
-      <div class="desktop-layout-notice desktop-layout-choice" data-desktop-layout-choice data-desktop-layout-choice-kind={layoutExitChoice.kind} role="dialog" aria-live="assertive">
-        <p>{layoutExitChoice.message}</p>
-        <div class="desktop-layout-discard-confirm">
-          {#if layoutExitChoice.kind === 'account-switch-confirm'}
-            <div data-desktop-layout-account-switch-confirm>
-              <button type="button" data-desktop-layout-stay on:click={handleLayoutStay}>Stay</button>
-              <button type="button" data-desktop-layout-confirm-switch on:click={handleLayoutConfirmSwitch}>Switch and discard</button>
-            </div>
-          {:else}
-            <div data-desktop-layout-logout-confirm>
-              <button type="button" data-desktop-layout-stay on:click={handleLayoutStay}>Stay</button>
-              <button type="button" data-desktop-layout-confirm-logout on:click={handleLayoutConfirmLogout}>Sign out and discard</button>
-            </div>
-          {/if}
-        </div>
-      </div>
-    {:else if layoutNoticeKind}
+    {#if layoutNoticeKind}
       <div class="desktop-layout-notice" data-desktop-layout-notice data-desktop-layout-notice-kind={layoutNoticeKind} role="status" aria-live="polite">
         <p>{layoutNoticeMessage || 'Desktop layout notice'}</p>
         <div class="desktop-layout-notice-actions">

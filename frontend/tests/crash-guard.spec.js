@@ -523,11 +523,17 @@ test('legacy exit choice renders above the open launcher; Stay keeps session; co
     const top = await page.evaluate(() => {
       const button = document.querySelector('[data-desktop-layout-choice] [data-desktop-layout-stay]');
       const panel = button && button.closest('[data-desktop-layout-choice]');
-      if (!button || !panel) return { inside: false, z: '' };
+      const backdrop = button && button.closest('[data-modal-backdrop]');
+      if (!button || !panel || !backdrop) return { inside: false, z: '', modal: false };
       const rect = button.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      return { inside: Boolean(hit && hit.closest('[data-desktop-layout-choice]')), z: getComputedStyle(panel).zIndex };
+      return {
+        inside: Boolean(hit && hit.closest('[data-desktop-layout-choice]')),
+        z: getComputedStyle(backdrop).zIndex,
+        modal: Boolean(button.closest('[data-modal][role="dialog"][aria-modal="true"]')),
+      };
     });
+    expect(top.modal).toBe(true);
     expect(Number(top.z)).toBeGreaterThan(9999);
     expect(top.inside).toBe(true);
 
