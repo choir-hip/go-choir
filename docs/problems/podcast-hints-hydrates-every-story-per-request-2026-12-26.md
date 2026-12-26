@@ -13,7 +13,7 @@ also fails a request that did not name it.
 ## Evidence
 
 Read from code, not measured. The front request is up to 2,000 stories over 20
-pages (Slice 7a), so at 25 routes a request one pass is up to 80 requests.
+pages (Slice 7a), so at 25 routes one pass is up to 80 requests.
 
 ## Belief
 
@@ -21,13 +21,19 @@ pages (Slice 7a), so at 25 routes a request one pass is up to 80 requests.
 those rows. `PutPodcastClips` uses it. Passing the request's route set gives
 the same answer for the requested routes.
 
-Calculated, not measured: with 2,000 stories and each requested once, story
-builds per pass fall from up to 160,000 (80 x 2,000) to up to 2,000.
+Illustrative calculation, not a maximum and not measured: assume 2,000 eligible
+stories and 80 successful requests of 25 routes each. The full walk then builds
+160,000 stories (80 x 2,000); building only the requested routes builds 2,000.
+The real counts depend on how many stories are eligible and how many requests
+succeed.
 
 ## Remaining error
 
-- Each request still reads and decodes publication metadata rows, up to
-  `podcastRecentFrontScanMax` (5,000). A route that is not on the front makes
-  its request read the whole window. Calculated only; no timing taken.
+- Each request still scans publication metadata rows. The actual cap is
+  `podcastRecentFrontScanMax`, 5,000 rows per request. A route that is not on
+  the front makes its request read the whole window. Calculated only; no timing
+  taken.
 - A requested story that is unreadable still fails its request.
-- The full walk has other callers, not looked at here.
+- The full `recentPodcastStories` walk now has only test callers
+  (`podcast_slice4a_test.go`, `podcast_front_window_test.go`); no runtime code
+  calls it.
