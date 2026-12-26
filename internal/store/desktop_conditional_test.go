@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,17 @@ func getDesktopStateAndToken(t *testing.T, s *Store, ownerID, desktopID, session
 		t.Fatalf("token = %q, want sha256:<64 hex>", token)
 	}
 	return state, token
+}
+
+func openProjectStoreNamed(t *testing.T, name string) *Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
 }
 
 func bindDesktopReplayTape(t *testing.T, live *Store, computerID string) *computerevent.ComputerEventAppender {
@@ -471,7 +483,7 @@ func TestDesktopConditionalProjectionTapeUnconditionalReplayAndRestart(t *testin
 	}
 
 	// Replay into a fresh store: unconditional, identical state + full-domain token, never refuses historical repeats.
-	replayed := openProjectStore(t)
+	replayed := openProjectStoreNamed(t, "replayed")
 	if err := appender.ReconstructInto(ctx, replayed); err != nil {
 		t.Fatalf("replay into fresh store: %v", err)
 	}
@@ -600,7 +612,7 @@ func TestDesktopConditionalBoundConcurrentSameToken(t *testing.T) {
 			if present != 1 {
 				t.Fatalf("%s race presence rows=%d, want only accepted writer", name, present)
 			}
-			replayed := openProjectStore(t)
+			replayed := openProjectStoreNamed(t, "replayed-"+name)
 			if err := appender.ReconstructInto(ctx, replayed); err != nil {
 				t.Fatalf("%s replay: %v", name, err)
 			}
@@ -793,66 +805,93 @@ func TestDesktopReturnedTokenBelongsToAcceptedWrite(t *testing.T) {
 	}
 }
 
-func TestDesktopSealedStaleWriterAfterDryRunConflicts(t *testing.T) {
+func TestDesktopSealedControlledOrderSameToken(t *testing.T) {
 	ctx := context.Background()
 	live := openProjectStore(t)
-	computerID := "computer-desktop-r9-stale-after-dryrun"
-	_, cas := bindDesktopSealedReplayTape(t, live, computerID)
-	_, tok0 := getDesktopStateAndToken(t, live, "owner-stale", types.PrimaryDesktopID, "first")
-
-	var secondToken string
-	var secondErr error
-	hookRan := false
-	live.projectionTape.afterDryRun = func() {
-		if hookRan {
-			return
+	computerID := "computer-desktop-r9-sealed-controlled"
+	appender, cas := bindDesktopSealedReplayTape(t, live, computerID)
+	_, tok0 := getDesktopStateAndToken(t, live, "owner-sealed", types.PrimaryDesktopID, "writer-a")
+	headSeq := func(s *Store) uint64 {
+		t.Helper()
+		head, err := s.Head(ctx, computerID)
+		if err != nil || head == nil {
+			t.Fatalf("head: %v %#v", err, head)
 		}
-		hookRan = true
-		secondToken, secondErr = live.SaveDesktopStateForSessionIfRevision(
-			ctx,
-			desktopWindowState("owner-stale", types.PrimaryDesktopID, "win-second", 22),
-			driverSession("second"),
-			&tok0,
-		)
+		return head.Sequence
 	}
-	defer func() { live.projectionTape.afterDryRun = nil }()
+	startSeq := headSeq(live)
 
-	firstToken, firstErr := live.SaveDesktopStateForSessionIfRevision(
-		ctx,
-		desktopWindowState("owner-stale", types.PrimaryDesktopID, "win-first", 11),
-		driverSession("first"),
-		&tok0,
-	)
-	if !errors.Is(firstErr, ErrDesktopStateConflict) {
-		t.Fatalf("stale writer after dry-run err=%v, want ErrDesktopStateConflict", firstErr)
+	type result struct {
+		index int
+		token string
+		err   error
 	}
-	if firstToken != "" {
-		t.Fatalf("stale writer returned token %q, want empty on conflict", firstToken)
+	releases := make(chan chan struct{}, 2)
+	desktopSaveAfterPrecheckHook = func() {
+		release := make(chan struct{})
+		releases <- release
+		<-release
 	}
-	if secondErr != nil {
-		t.Fatalf("interleaved winner save: %v", secondErr)
+	defer func() { desktopSaveAfterPrecheckHook = nil }()
+
+	results := make(chan result, 2)
+	states := []types.DesktopState{
+		desktopWindowState("owner-sealed", types.PrimaryDesktopID, "win-a", 10),
+		desktopWindowState("owner-sealed", types.PrimaryDesktopID, "win-b", 20),
 	}
-	if secondToken == "" || secondToken == tok0 {
-		t.Fatalf("winner token=%q, want changed", secondToken)
+	sessions := []string{"writer-a", "writer-b"}
+	for i := range states {
+		go func(i int) {
+			token, err := live.SaveDesktopStateForSessionIfRevision(ctx, states[i], driverSession(sessions[i]), &tok0)
+			results <- result{index: i, token: token, err: err}
+		}(i)
 	}
-	head, err := live.Head(ctx, computerID)
-	if err != nil || head == nil {
-		t.Fatalf("head: %v %#v", err, head)
+	// Both writers reach the barrier with the same observed token before either appends.
+	rel1 := <-releases
+	rel2 := <-releases
+	// Release the first writer only; it becomes the deterministic winner.
+	close(rel1)
+	first := <-results
+	if first.err != nil || first.token == "" || first.token == tok0 {
+		t.Fatalf("first sealed writer result token=%q err=%v, want accepted changed token", first.token, first.err)
 	}
-	if head.Sequence != 2 {
-		t.Fatalf("head sequence=%d, want genesis + exactly one winner event", head.Sequence)
+	// Release the second writer only after the first accepted; same token must conflict.
+	close(rel2)
+	second := <-results
+	if !errors.Is(second.err, ErrDesktopStateConflict) {
+		t.Fatalf("second sealed writer err=%v, want ErrDesktopStateConflict", second.err)
+	}
+	if second.token != "" {
+		t.Fatalf("losing sealed writer returned token %q, want empty", second.token)
+	}
+	if got := headSeq(live); got != startSeq+1 {
+		t.Fatalf("head moved %d -> %d, want exactly one canonical winner event", startSeq, got)
 	}
 	if cas == nil || len(cas.events) != 2 {
-		t.Fatalf("events=%d, want genesis + exactly one winner event", len(cas.events))
+		t.Fatalf("sealed tape events=%d, want genesis + one winner event", len(cas.events))
 	}
-	finalState, finalToken := getDesktopStateAndToken(t, live, "owner-stale", types.PrimaryDesktopID, "first")
-	if finalToken != secondToken || len(finalState.Windows) != 1 || finalState.Windows[0].WindowID != "win-second" {
-		t.Fatalf("final state token=%q windows=%+v, want winner %q", finalToken, finalState.Windows, secondToken)
+	if last := cas.events[len(cas.events)-1]; last.Request.Event.PrivacyClass != "private" {
+		t.Fatalf("sealed winner privacy=%q, want private", last.Request.Event.PrivacyClass)
 	}
-	if _, ok := live.desktopSessionPresence("owner-stale", types.PrimaryDesktopID, "first"); ok {
-		t.Fatal("losing stale writer mutated presence")
+	winnerSession := sessions[first.index]
+	loserSession := sessions[second.index]
+	finalState, finalToken := getDesktopStateAndToken(t, live, "owner-sealed", types.PrimaryDesktopID, winnerSession)
+	if finalToken != first.token || len(finalState.Windows) != 1 {
+		t.Fatalf("live state token=%q windows=%+v, winner returned %q", finalToken, finalState.Windows, first.token)
 	}
-	if _, ok := live.desktopSessionPresence("owner-stale", types.PrimaryDesktopID, "second"); !ok {
-		t.Fatal("winning writer presence missing")
+	if _, ok := live.desktopSessionPresence("owner-sealed", types.PrimaryDesktopID, winnerSession); !ok {
+		t.Fatalf("winner presence missing for %s", winnerSession)
+	}
+	if _, ok := live.desktopSessionPresence("owner-sealed", types.PrimaryDesktopID, loserSession); ok {
+		t.Fatalf("loser presence written for %s", loserSession)
+	}
+
+	replayed := openProjectStoreNamed(t, "sealed-replayed")
+	if err := appender.ReconstructInto(ctx, replayed); err != nil {
+		t.Fatalf("sealed replay into distinct store: %v", err)
+	}
+	replayState, replayToken := getDesktopStateAndToken(t, replayed, "owner-sealed", types.PrimaryDesktopID, winnerSession)
+	if replayToken != finalToken || len(replayState.Windows) != 1 || replayState.Windows[0].WindowID != finalState.Windows[0].WindowID {
+		t.Fatalf("sealed replay token=%q windows=%+v, live token=%q windows=%+v", replayToken, replayState.Windows, finalToken, finalState.Windows)
 	}
 }

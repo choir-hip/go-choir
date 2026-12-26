@@ -159,7 +159,7 @@ function contextDiff(baseContext, localContext) {
   for (const key of keys) {
     const inBase = Object.prototype.hasOwnProperty.call(base, key);
     const inLocal = Object.prototype.hasOwnProperty.call(local, key);
-    if (inBase !== inLocal || !inLocal || JSON.stringify(base[key]) !== JSON.stringify(local[key])) {
+    if (inBase !== inLocal || !inLocal || stableJson(base[key]) !== stableJson(local[key])) {
       changed.set(key, inLocal ? { present: true, value: cloneValue(local[key]) } : { present: false });
     }
   }
@@ -174,7 +174,7 @@ function windowDiff(baseWindow, localWindow) {
       if (context.size > 0) diff.appContext = context;
       continue;
     }
-    if (JSON.stringify(baseWindow[field]) !== JSON.stringify(localWindow[field])) {
+    if (stableJson(baseWindow[field]) !== stableJson(localWindow[field])) {
       diff.fields[field] = cloneValue(localWindow[field]);
     }
   }

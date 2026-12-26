@@ -48,6 +48,11 @@ export function desktopStateSnapshot() {
   return pairedState ? { revision: pairedState.revision, state: cloneServerState(pairedState.state) } : null;
 }
 
+/** Clear the paired base (sign-out / account switch / auth loss). */
+export function forgetDesktopState() {
+  pairedState = null;
+}
+
 // ---------------------------------------------------------------------------
 // Desktop state fetch
 // ---------------------------------------------------------------------------
@@ -109,12 +114,13 @@ export async function saveDesktopState(state, options = {}) {
     throw new Error('expectedRevision is required');
   }
   const expectedRevision = options.expectedRevision;
+  const driver = options.driver === true || (options.driver === undefined && isDrivingSession());
   const windows = state.windows;
   const activeWindowId = state.active_window_id || '';
   const body = JSON.stringify({
     windows,
     active_window_id: activeWindowId,
-    driver: isDrivingSession(),
+    driver,
     expected_revision: expectedRevision,
   });
   const res = await fetchWithRenewal('/api/desktop/state', {
@@ -124,7 +130,7 @@ export async function saveDesktopState(state, options = {}) {
       'X-Choir-Device': currentDeviceId(),
       'X-Choir-Session': currentSessionId(),
       'X-Choir-Viewport': currentViewportProfile(),
-      'X-Choir-Driver': isDrivingSession() ? 'true' : 'false',
+      'X-Choir-Driver': driver ? 'true' : 'false',
     },
     keepalive: options.keepalive === true && body.length < 60_000,
     ...(options.signal ? { signal: options.signal } : {}),
@@ -139,8 +145,7 @@ export async function saveDesktopState(state, options = {}) {
     throw error;
   }
 
-  const result = await res.json().catch(() => ({}));
-  const returnedRevision = revisionToken(result?.revision) || expectedRevision;
-  adoptDesktopState({ windows, active_window_id: activeWindowId }, returnedRevision);
-  return result;
+  // The caller adopts the accepted state+returned revision only when its
+  // captured base is still current and the driver reply advanced the token.
+  return res.json().catch(() => ({}));
 }

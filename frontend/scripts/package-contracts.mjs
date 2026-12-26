@@ -532,8 +532,14 @@ export async function runContract(context, { base, pkg, mode, installed = [], mo
       }
     }
     for (const r of pkg.contract.expect_requests || []) {
-      const hit = apiHits.find((h) => h.request === r.request && (r.body === undefined || h.body.includes(r.body)));
-      if (!hit) row.problems.push(`the steps never sent ${r.request}${r.body !== undefined ? ` with a body holding ${JSON.stringify(r.body)}` : ''}`);
+      const matched = () => apiHits.some((h) => h.request === r.request && (r.body === undefined || h.body.includes(r.body)));
+      try {
+        // A click handler may start its fetch asynchronously after the click
+        // returns; wait bounded like steps do before declaring the request missing.
+        await until(matched, STEP_MS);
+      } catch {
+        row.problems.push(`the steps never sent ${r.request}${r.body !== undefined ? ` with a body holding ${JSON.stringify(r.body)}` : ''}`);
+      }
     }
     // Errors thrown after mount (a failed fetch handled badly, a timer) land in the quiet window.
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
