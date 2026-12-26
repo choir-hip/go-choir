@@ -19,6 +19,7 @@ import {
   remoteOwnerMatches,
   samePairedBase,
   shouldClearDirtyAfterAck,
+  shouldMarkKeepaliveUnconfirmed,
   shouldWarnBeforeUnload,
   validRevisionToken,
 } from '../src/lib/desktop-layout-sync.js';
@@ -343,6 +344,23 @@ test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends 
   assert.equal(canSendKeepalive({ ...args, restoreRecoverySaving: true }), false);
   assert.equal(canSendKeepalive({ ...args, writesEnabled: false }), false);
   assert.equal(canSendKeepalive({ ...args, unavailable: true }), false);
+  const unconfirmedArgs = {
+    epochMatches: true,
+    allowUnload: false,
+    authenticated: true,
+    boundOwnerId: 'u',
+    currentUserId: 'u',
+    dirty: true,
+    baseUnchanged: true,
+  };
+  assert.equal(shouldMarkKeepaliveUnconfirmed(unconfirmedArgs), true);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, epochMatches: false }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, allowUnload: true }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, authenticated: false }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, boundOwnerId: '' }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, currentUserId: 'other' }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, dirty: false }), false);
+  assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, baseUnchanged: false }), false);
   const shell = source('../src/lib/Desktop.svelte');
   const keepalive = shell.slice(shell.indexOf('function flushPendingKeepaliveNow'), shell.indexOf('function handlePageHide'));
   assert.ok(keepalive.includes('canSendKeepalive('), 'keepalive uses pure guard');
@@ -350,6 +368,13 @@ test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends 
   assert.ok(keepalive.includes('expectedRevision: revision'), 'keepalive sends paired revision token');
   assert.ok(keepalive.includes('acceptedSaveAdoption('), 'keepalive reply adopts only with unchanged captured base');
   assert.ok(keepalive.includes('shouldClearDirtyAfterAck('), 'keepalive clears dirty only when UI equals sent state');
+  assert.ok(keepalive.includes('markKeepaliveUnconfirmed(epoch, base)'), 'keepalive failure/unknown marks unconfirmed');
+  assert.equal((keepalive.match(/markKeepaliveUnconfirmed\(epoch, base\)/g) || []).length >= 2, true, 'both accepted-null and catch paths mark unconfirmed');
+  const markFn = shell.slice(shell.indexOf('function markKeepaliveUnconfirmed'), shell.indexOf('function flushPendingKeepaliveNow'));
+  assert.ok(markFn.includes('shouldMarkKeepaliveUnconfirmed('));
+  assert.ok(markFn.includes('layoutUnconfirmed = true'));
+  assert.ok(markFn.includes("setLayoutNotice('unconfirmed'"));
+  assert.equal(markFn.includes('desktopLocalDirty = false'), false, 'unconfirmed keepalive failure keeps dirty');
   assert.ok(shell.includes('flushPendingKeepaliveNow({ abortActive: true })'), 'pagehide aborts active save');
   assert.ok(shell.includes('flushPendingKeepaliveNow({ abortActive: false })'), 'hidden does not abort active save');
 });
@@ -689,7 +714,12 @@ test('source-checks: no pending engine, no auto conflict retry/merge, explicit d
 test('pre-push fixes: sign-out blocks conflict/unavailable/discard, driver-lease is not a layout conflict, owner checked before save, notice CSS non-blocking', () => {
   const shell = source('../src/lib/Desktop.svelte');
   const outgoing = shell.slice(shell.indexOf('function flushOutgoingDesktopForSignOut'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
-  assert.ok(outgoing.includes('currentUserMatchesBound()'), 'sign-out requires bound/current owner match');
+  assert.ok(outgoing.includes("const owner = boundOwnerId"), 'sign-out captures bound owner');
+  assert.ok(outgoing.includes("owner !== ''"), 'sign-out requires nonempty bound owner');
+  assert.equal(outgoing.includes('currentUserMatchesBound()'), false, 'sign-out does not require live currentUser (App clears it before authenticated=false)');
+  const app = source('../src/App.svelte');
+  const logout = app.slice(app.indexOf('async function handleLogout'), app.indexOf('async function handleLogout') + 400);
+  assert.ok(logout.includes('currentUser = null'), 'App clears currentUser during logout before Desktop sign-out transition');
   assert.ok(outgoing.includes('conflict: layoutConflict'), 'sign-out blocked on layout conflict');
   assert.ok(outgoing.includes('unavailable: layoutUnavailable'), 'sign-out blocked when layout unavailable');
   assert.ok(outgoing.includes('allowUnload'), 'explicit discard suppresses sign-out send');

@@ -50,6 +50,7 @@
     remoteOwnerMatches,
     samePairedBase,
     shouldClearDirtyAfterAck,
+    shouldMarkKeepaliveUnconfirmed,
     shouldWarnBeforeUnload,
     validRevisionToken,
   } from './desktop-layout-sync.js';
@@ -686,7 +687,10 @@
     const owner = boundOwnerId;
     const base = desktopStateSnapshot();
     const local = readDesktopStateForSave();
-    const canSend = owner !== '' && currentUserMatchesBound() && canSendOutgoingDriverSave({
+    // App clears currentUser before Desktop sees authenticated=false; the bound
+    // owner was verified when the paired base was adopted and remote owner was
+    // checked on load/apply, so sign-out relies on boundOwnerId !== ''.
+    const canSend = owner !== '' && canSendOutgoingDriverSave({
       stateLoaded,
       restoreRecovery,
       restoreRecoverySaving,
@@ -1600,6 +1604,20 @@
   let unsubscribeActive;
   let unsubscribeIconPositions;
 
+  function markKeepaliveUnconfirmed(epoch, base) {
+    if (!shouldMarkKeepaliveUnconfirmed({
+      epochMatches: epoch === layoutSaveEpoch,
+      allowUnload,
+      authenticated,
+      boundOwnerId,
+      currentUserId: currentUserIdValue(),
+      dirty: desktopLocalDirty,
+      baseUnchanged: samePairedBase(base, desktopStateSnapshot()),
+    })) return;
+    layoutUnconfirmed = true;
+    setLayoutNotice('unconfirmed', 'Could not confirm whether the saved desktop layout was updated. Your layout stays in this tab; retry or reload saved layout.');
+  }
+
   function flushPendingKeepaliveNow({ abortActive = false } = {}) {
     if (!canSendKeepalive({
       authenticated,
@@ -1642,7 +1660,10 @@
           expectedRevision: revision,
           reply,
         });
-        if (!accepted) return;
+        if (!accepted) {
+          markKeepaliveUnconfirmed(epoch, base);
+          return;
+        }
         applyPersistedDesktopState(() => { adoptDesktopState(local, accepted); });
         layoutUnconfirmed = false;
         if (shouldClearDirtyAfterAck({ sentState: local, currentState: readDesktopStateForSave() })) {
@@ -1653,7 +1674,11 @@
           scheduleSave();
         }
       })
-      .catch(() => { /* keepalive failures are best effort */ });
+      .catch(() => {
+        // Hidden keepalive failure is not silent: keep dirty and mark unconfirmed
+        // when this tab still owns the same base; pagehide/unload ignores best effort.
+        markKeepaliveUnconfirmed(epoch, base);
+      });
   }
 
   function handlePageHide() {

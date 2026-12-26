@@ -185,6 +185,27 @@ export function canApplyCleanLiveRemote({
   return true;
 }
 
+/** Hidden/pagehide keepalive failure marks unconfirmed only when the tab still owns
+ * the same dirty layout and paired base, is authenticated/bound, and not discarding. */
+export function shouldMarkKeepaliveUnconfirmed({
+  epochMatches,
+  allowUnload = false,
+  authenticated,
+  boundOwnerId,
+  currentUserId,
+  dirty,
+  baseUnchanged,
+} = {}) {
+  if (epochMatches !== true) return false;
+  if (allowUnload === true) return false;
+  if (authenticated !== true) return false;
+  if (typeof boundOwnerId !== 'string' || boundOwnerId === '') return false;
+  if (typeof currentUserId !== 'string' || currentUserId !== boundOwnerId) return false;
+  if (dirty !== true) return false;
+  if (baseUnchanged !== true) return false;
+  return true;
+}
+
 /** Clear dirty after an ACK only when the current UI still equals the sent state. */
 export function shouldClearDirtyAfterAck({ sentState, currentState } = {}) {
   if (!validState(sentState) || !validState(currentState)) return false;
