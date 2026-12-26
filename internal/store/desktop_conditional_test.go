@@ -416,6 +416,26 @@ func TestDesktopConditionalProjectionTapeUnconditionalReplayAndRestart(t *testin
 		t.Fatalf("second no-op same-token save err=%v, want conflict", err)
 	}
 
+	// Passive bound session: matching token only upserts presence and returns current token; stale conflicts without presence.
+	passiveState := desktopWindowState("owner-1", types.PrimaryDesktopID, "win-passive-bound", 66)
+	passiveToken, err := live.SaveDesktopStateForSessionIfRevision(ctx, passiveState, passiveSession("browser-passive"), &tokNoop)
+	if err != nil || passiveToken != tokNoop {
+		t.Fatalf("bound passive matching save token=%q err=%v, want current %q", passiveToken, err, tokNoop)
+	}
+	if _, ok := live.desktopSessionPresence("owner-1", types.PrimaryDesktopID, "browser-passive"); !ok {
+		t.Fatal("bound passive matching save did not upsert presence")
+	}
+	passiveAfter, passiveAfterToken := getDesktopStateAndToken(t, live, "owner-1", types.PrimaryDesktopID, "browser-passive")
+	if passiveAfterToken != tokNoop || len(passiveAfter.Windows) != 1 || passiveAfter.Windows[0].WindowID != "win-live-a" {
+		t.Fatalf("bound passive save changed state token=%q windows=%+v", passiveAfterToken, passiveAfter.Windows)
+	}
+	if _, err := live.SaveDesktopStateForSessionIfRevision(ctx, passiveState, passiveSession("browser-passive-stale"), &tok1); !errors.Is(err, ErrDesktopStateConflict) {
+		t.Fatalf("bound passive stale save err=%v, want conflict", err)
+	}
+	if _, ok := live.desktopSessionPresence("owner-1", types.PrimaryDesktopID, "browser-passive-stale"); ok {
+		t.Fatal("bound stale passive save mutated presence")
+	}
+
 	// Unconditional projection ops (no condition on tape): repeated/reverted states and gaps replay and apply.
 	historicalWindows := desktopWindowState("owner-1", types.PrimaryDesktopID, "win-historical", 33).Windows
 	historical := projectedDesktopState{
@@ -536,11 +556,13 @@ func TestDesktopConditionalBoundConcurrentSameToken(t *testing.T) {
 			}
 			close(release)
 			accepted, conflicted := 0, 0
+			acceptedToken := ""
 			for i := 0; i < 2; i++ {
 				res := <-results
 				switch {
 				case res.err == nil && res.token != "" && res.token != tok0:
 					accepted++
+					acceptedToken = res.token
 				case errors.Is(res.err, ErrDesktopStateConflict):
 					conflicted++
 				default:
@@ -565,6 +587,9 @@ func TestDesktopConditionalBoundConcurrentSameToken(t *testing.T) {
 			raceState, raceToken := getDesktopStateAndToken(t, live, "owner-race", types.PrimaryDesktopID, "race-a")
 			if raceToken == tok0 || len(raceState.Windows) != 1 {
 				t.Fatalf("%s race state token=%q windows=%+v", name, raceToken, raceState.Windows)
+			}
+			if acceptedToken != raceToken {
+				t.Fatalf("%s accepted save returned token %q, authoritative state token is %q", name, acceptedToken, raceToken)
 			}
 			present := 0
 			for _, sid := range raceSessions {
@@ -714,4 +739,120 @@ func TestDesktopScopeSiblingIsolationMixedLegacyAndSiblingSessions(t *testing.T)
 	assertCount(t, live, `SELECT COUNT(*) FROM desktop_sessions WHERE owner_id='owner-scope' AND computer_id='computer-b' AND desktop_id='primary' AND session_id='sib-session'`, 1)
 	assertCount(t, live, `SELECT COUNT(*) FROM desktop_workspaces WHERE owner_id='owner-scope' AND computer_id='computer-b' AND desktop_id='primary'`, 1)
 	assertCount(t, live, `SELECT COUNT(*) FROM desktop_app_instances WHERE owner_id='owner-scope' AND computer_id='computer-b' AND desktop_id='primary'`, 1)
+}
+
+func TestDesktopReturnedTokenBelongsToAcceptedWrite(t *testing.T) {
+	ctx := context.Background()
+	live := openProjectStore(t)
+	computerID := "computer-desktop-r9-returned-token"
+	bindDesktopReplayTape(t, live, computerID)
+	_, tok0 := getDesktopStateAndToken(t, live, "owner-token", types.PrimaryDesktopID, "first")
+
+	var firstStateToken, secondToken string
+	var secondErr error
+	hookRan := false
+	desktopSaveAfterAppendHook = func() {
+		if hookRan {
+			return
+		}
+		hookRan = true
+		_, firstStateToken = getDesktopStateAndToken(t, live, "owner-token", types.PrimaryDesktopID, "first")
+		secondToken, secondErr = live.SaveDesktopStateForSessionIfRevision(
+			ctx,
+			desktopWindowState("owner-token", types.PrimaryDesktopID, "win-second", 22),
+			driverSession("second"),
+			&firstStateToken,
+		)
+	}
+	defer func() { desktopSaveAfterAppendHook = nil }()
+
+	firstToken, err := live.SaveDesktopStateForSessionIfRevision(
+		ctx,
+		desktopWindowState("owner-token", types.PrimaryDesktopID, "win-first", 11),
+		driverSession("first"),
+		&tok0,
+	)
+	if err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if secondErr != nil {
+		t.Fatalf("interleaved second save: %v", secondErr)
+	}
+	if firstStateToken == "" || secondToken == "" {
+		t.Fatalf("captured tokens first=%q second=%q", firstStateToken, secondToken)
+	}
+	if firstToken != firstStateToken {
+		t.Fatalf("first save returned token %q, its accepted-write token was %q (second writer token %q)", firstToken, firstStateToken, secondToken)
+	}
+	if firstToken == secondToken {
+		t.Fatalf("first save returned the second writer's token %q", secondToken)
+	}
+	finalState, finalToken := getDesktopStateAndToken(t, live, "owner-token", types.PrimaryDesktopID, "first")
+	if finalToken != secondToken || len(finalState.Windows) != 1 || finalState.Windows[0].WindowID != "win-second" {
+		t.Fatalf("final state token=%q windows=%+v, want second accepted write %q", finalToken, finalState.Windows, secondToken)
+	}
+}
+
+func TestDesktopSealedStaleWriterAfterDryRunConflicts(t *testing.T) {
+	ctx := context.Background()
+	live := openProjectStore(t)
+	computerID := "computer-desktop-r9-stale-after-dryrun"
+	_, cas := bindDesktopSealedReplayTape(t, live, computerID)
+	_, tok0 := getDesktopStateAndToken(t, live, "owner-stale", types.PrimaryDesktopID, "first")
+
+	var secondToken string
+	var secondErr error
+	hookRan := false
+	live.projectionTape.afterDryRun = func() {
+		if hookRan {
+			return
+		}
+		hookRan = true
+		secondToken, secondErr = live.SaveDesktopStateForSessionIfRevision(
+			ctx,
+			desktopWindowState("owner-stale", types.PrimaryDesktopID, "win-second", 22),
+			driverSession("second"),
+			&tok0,
+		)
+	}
+	defer func() { live.projectionTape.afterDryRun = nil }()
+
+	firstToken, firstErr := live.SaveDesktopStateForSessionIfRevision(
+		ctx,
+		desktopWindowState("owner-stale", types.PrimaryDesktopID, "win-first", 11),
+		driverSession("first"),
+		&tok0,
+	)
+	if !errors.Is(firstErr, ErrDesktopStateConflict) {
+		t.Fatalf("stale writer after dry-run err=%v, want ErrDesktopStateConflict", firstErr)
+	}
+	if firstToken != "" {
+		t.Fatalf("stale writer returned token %q, want empty on conflict", firstToken)
+	}
+	if secondErr != nil {
+		t.Fatalf("interleaved winner save: %v", secondErr)
+	}
+	if secondToken == "" || secondToken == tok0 {
+		t.Fatalf("winner token=%q, want changed", secondToken)
+	}
+	head, err := live.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %v %#v", err, head)
+	}
+	if head.Sequence != 2 {
+		t.Fatalf("head sequence=%d, want genesis + exactly one winner event", head.Sequence)
+	}
+	if cas == nil || len(cas.events) != 2 {
+		t.Fatalf("events=%d, want genesis + exactly one winner event", len(cas.events))
+	}
+	finalState, finalToken := getDesktopStateAndToken(t, live, "owner-stale", types.PrimaryDesktopID, "first")
+	if finalToken != secondToken || len(finalState.Windows) != 1 || finalState.Windows[0].WindowID != "win-second" {
+		t.Fatalf("final state token=%q windows=%+v, want winner %q", finalToken, finalState.Windows, secondToken)
+	}
+	if _, ok := live.desktopSessionPresence("owner-stale", types.PrimaryDesktopID, "first"); ok {
+		t.Fatal("losing stale writer mutated presence")
+	}
+	if _, ok := live.desktopSessionPresence("owner-stale", types.PrimaryDesktopID, "second"); !ok {
+		t.Fatal("winning writer presence missing")
+	}
 }

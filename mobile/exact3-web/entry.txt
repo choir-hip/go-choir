@@ -68,7 +68,8 @@ let generation = -1;
 let sessionToken = -1;
 let loadSeq = 0;
 let appliedSeq = 0;
-const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:[],maxSaved:[],generation:-1});
+let appliedSaved: { frames: ReturnType<typeof emptyDeskStage>['frames']; focus:string; minimized:string[]; maximized:string; maxSaved: ReturnType<typeof emptyDeskStage>['maxSaved']; generation:number } | null = null;
+const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:'',maxSaved:[],generation:-1});
 export function desktopGeneration(tick:number,signOut:string,account:string,syncRev='') {
   const rev = String(syncRev || '').split('|').reduce((max, part) => Math.max(max, parseInt(part, 10) || 0), 0);
   return accountGeneration() * 1_000_000 + rev * 2 + (account === 'signedIn' ? 1 : 0);
@@ -86,16 +87,23 @@ export async function desktopLoad(width:number,height:number,account:string,expe
   const restored = await session.restore({width,height}, false);
   if (sealingBlocked() || at !== accountGeneration()) return emptySaved();
   // Overlapping cold loads: sessionToken is gated strictly on load-start sequence, so an older
-  // answer that resolves last can never overwrite the newest session token.
-  if (seq > appliedSeq) { appliedSeq = seq; sessionToken = expected; }
-  return {
-    frames: restored.frames,
-    focus: restored.focus,
-    minimized: restored.minimized,
-    maximized: restored.maximized,
-    maxSaved: restored.maxSaved,
-    generation: expected,
-  };
+  // answer that resolves last can never overwrite the newest session token. A superseded answer
+  // returns the latest applied saved result (or sentinel -1 when none), never a valid-generation
+  // empty stage that would blank the desk.
+  if (seq > appliedSeq) {
+    appliedSeq = seq;
+    sessionToken = expected;
+    appliedSaved = {
+      frames: restored.frames,
+      focus: restored.focus,
+      minimized: restored.minimized,
+      maximized: restored.maximized,
+      maxSaved: restored.maxSaved,
+      generation: expected,
+    };
+    return { ...appliedSaved };
+  }
+  return appliedSaved ? { ...appliedSaved } : emptySaved();
 }
 export async function desktopSave(
   frames: ReturnType<typeof emptyDeskStage>['frames'],

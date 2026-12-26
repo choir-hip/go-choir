@@ -459,7 +459,12 @@ test('R9-3B staged overlapping desktopLoad keeps the newest session token so a d
     expect((await app.desktopSave(newer.frames, newer.focus, 1440, 900, newer.generation)).ok).toBe(true);
     releaseRead();
     const older = await olderP;
-    expect(older.generation).toBe(0);
+    // A superseded overlapping load returns the latest applied saved result (not a valid-generation empty desk),
+    // so applying the older answer cannot blank the desk or win the session token.
+    expect(older.generation).toBe(newer.generation);
+    expect(older.frames).toEqual(newer.frames);
+    expect(older.focus).toBe(newer.focus);
+    expect(older.maximized).toBe('');
     const moved = newer.frames.map((f: any) => f.address === 'radio:' ? { ...f, x: f.x + 40 } : f);
     const drag = await app.desktopSave(moved, newer.focus, 1440, 900, newer.generation);
     expect(drag.ok).toBe(true);

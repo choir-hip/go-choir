@@ -231,7 +231,8 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	// same consistent snapshot / selected scope GET uses, under the appender
 	// mutex for the authoritative append. A mismatch refuses before canonical
 	// pin/CAS and writes no state, tape event, presence, or product event.
-	if cond, ok := desktopDryRunConditionFrom(ctx); ok {
+	cond, hasDesktopCondition := desktopDryRunConditionFrom(ctx)
+	if hasDesktopCondition && cond.requireMatch {
 		_, currentToken, _, err := s.desktopStateForSessionTx(ctx, tx, cond.ownerID, cond.desktopID, cond.computerID, cond.sessionID)
 		if err != nil {
 			return headSequence, err
@@ -267,9 +268,26 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 		}
 	}
 	if len(dry.Ops) == 0 {
+		if hasDesktopCondition && cond.result != nil {
+			cond.result.token = ""
+		}
 		return headSequence, nil
 	}
-	return headSequence, projectBatch(ctx, tx, dry, pos, time.Time{}, nil, stmts, s.newPartitionBatch(true))
+	if err := projectBatch(ctx, tx, dry, pos, time.Time{}, nil, stmts, s.newPartitionBatch(true)); err != nil {
+		return headSequence, err
+	}
+	if hasDesktopCondition && cond.result != nil {
+		// Compute the accepted state's token inside the same dry-run transaction
+		// that just applied the batch (and is rolled back after this returns), so
+		// the returned token belongs to this exact accepted write and cannot be
+		// displaced by a later writer.
+		_, token, _, err := s.desktopStateForSessionTx(ctx, tx, cond.ownerID, cond.desktopID, cond.computerID, cond.sessionID)
+		if err != nil {
+			return headSequence, err
+		}
+		cond.result.token = token
+	}
+	return headSequence, nil
 }
 
 // trustedRecordedEventTime is the timestamp the apply may treat as "now":

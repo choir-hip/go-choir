@@ -31,12 +31,24 @@ var ErrDesktopStateConflict = errors.New("desktop state revision conflict")
 // production.
 var desktopSaveAfterPrecheckHook func()
 
+// desktopSaveAfterAppendHook is a test seam called after a bound save's
+// projection append succeeds and before it returns the dry-run-captured token.
+// Tests use it to interleave a second accepted write and prove the first save
+// returns the token of its own accepted write, not a later writer's token.
+var desktopSaveAfterAppendHook func()
+
+type desktopDryRunResult struct {
+	token string
+}
+
 type desktopDryRunCondition struct {
 	ownerID       string
 	desktopID     string
 	computerID    string
 	sessionID     string
 	expectedToken string
+	requireMatch  bool
+	result        *desktopDryRunResult
 }
 
 type desktopDryRunConditionKey struct{}
@@ -399,7 +411,11 @@ func (s *Store) GetDesktopStateForSessionRevision(ctx context.Context, ownerID, 
 		return types.DesktopState{}, "", fmt.Errorf("begin desktop state read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	return s.desktopStateForSessionTx(ctx, tx, ownerID, desktopID, s.desktopComputerID(), sessionID)
+	state, token, _, err := s.desktopStateForSessionTx(ctx, tx, ownerID, desktopID, s.desktopComputerID(), sessionID)
+	if err != nil {
+		return types.DesktopState{}, "", err
+	}
+	return state, token, nil
 }
 
 // GetDesktopStateForSession returns the persisted desktop state without the
@@ -511,41 +527,35 @@ func (s *Store) saveDesktopStateBound(ctx context.Context, state types.DesktopSt
 	}
 	writeNow := strictWriteTimestamp(now, prevWrite)
 	proj := desktopStateProjection(state, desktopID, sessionID, writeNow)
-	appendCtx := ctx
-	if expectedToken != nil {
-		appendCtx = withDesktopDryRunCondition(appendCtx, desktopDryRunCondition{
-			ownerID:       state.OwnerID,
-			desktopID:     desktopID,
-			computerID:    computerID,
-			sessionID:     sessionID,
-			expectedToken: *expectedToken,
-		})
+	dryResult := &desktopDryRunResult{}
+	cond := desktopDryRunCondition{
+		ownerID:      state.OwnerID,
+		desktopID:    desktopID,
+		computerID:   computerID,
+		sessionID:    sessionID,
+		requireMatch: expectedToken != nil,
+		result:       dryResult,
 	}
+	if expectedToken != nil {
+		cond.expectedToken = *expectedToken
+	}
+	appendCtx := withDesktopDryRunCondition(ctx, cond)
 	if err := s.projectionTape.appendDesktop(appendCtx, proj); err != nil {
 		if errors.Is(err, ErrDesktopStateConflict) {
 			return "", fmt.Errorf("%w: %v", ErrDesktopStateConflict, err)
 		}
 		return "", err
 	}
+	if dryResult.token == "" {
+		return "", fmt.Errorf("desktop state save: projection dry run returned no token")
+	}
+	if desktopSaveAfterAppendHook != nil {
+		desktopSaveAfterAppendHook()
+	}
 	if err := s.upsertDesktopSession(ctx, state.OwnerID, desktopID, sessionID, session); err != nil {
 		return "", err
 	}
-	token, err := s.currentDesktopTokenConsistent(ctx, state.OwnerID, desktopID, sessionID)
-	if err != nil {
-		return "", err
-	}
-	return token, nil
-}
-
-func (s *Store) currentDesktopTokenConsistent(ctx context.Context, ownerID, desktopID, sessionID string) (string, error) {
-	computerID := s.desktopComputerID()
-	tx, err := s.ReadSnapshotTx(ctx)
-	if err != nil {
-		return "", fmt.Errorf("begin desktop token read: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, token, _, err := s.desktopStateForSessionTx(ctx, tx, ownerID, normalizeDesktopID(desktopID), computerID, sessionID)
-	return token, err
+	return dryResult.token, nil
 }
 
 func (s *Store) saveDesktopStateDirect(ctx context.Context, state types.DesktopState, desktopID, sessionID string, session types.DesktopSessionContext, expectedToken *string, now time.Time) (string, error) {

@@ -17,26 +17,35 @@
 import { fetchWithRenewal, AuthRequiredError } from './auth.js';
 import { currentDeviceId, currentSessionId, currentViewportProfile, isDrivingSession } from './live-events.js';
 
-let latestRevision = '';
-let latestRemoteState = null;
+let pairedState = null;
 
 function revisionToken(raw) {
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : '';
 }
 
-function recordDesktopState(state, revision) {
-  latestRevision = revision;
-  latestRemoteState = state && typeof state === 'object' ? state : null;
+function cloneServerState(state) {
+  if (!state || typeof state !== 'object') return null;
+  const windows = Array.isArray(state.windows) ? JSON.parse(JSON.stringify(state.windows)) : [];
+  return { ...state, windows };
 }
 
-/** The opaque revision token paired with the last fetched/successfully saved server desktop state. */
+/** Adopt a server state together with its revision token at the moment the UI applies it. */
+export function adoptDesktopState(state, revision) {
+  const snapshot = cloneServerState(state);
+  if (!snapshot) return null;
+  const token = typeof revision === 'string' ? revision.trim() : revisionToken(snapshot.revision);
+  pairedState = { revision: token, state: snapshot };
+  return { revision: token, state: cloneServerState(snapshot) };
+}
+
+/** The opaque revision token paired with the currently adopted server state. */
 export function desktopStateRevision() {
-  return latestRevision;
+  return pairedState ? pairedState.revision : '';
 }
 
-/** The last fetched/successfully saved server state together with its revision token. */
+/** The adopted server state together with its paired revision token. */
 export function desktopStateSnapshot() {
-  return latestRemoteState ? { revision: latestRevision, state: latestRemoteState } : null;
+  return pairedState ? { revision: pairedState.revision, state: cloneServerState(pairedState.state) } : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -71,9 +80,9 @@ export async function fetchDesktopState() {
     throw error;
   }
 
-  const state = await res.json();
-  recordDesktopState(state, revisionToken(state?.revision));
-  return state;
+  // Caller adopts this state+revision only when it applies it to the UI (no
+  // microtask gap where a save could read a newer token with an older state).
+  return res.json();
 }
 
 // ---------------------------------------------------------------------------
@@ -96,9 +105,10 @@ export async function fetchDesktopState() {
  * @throws {AuthRequiredError} If auth renewal fails.
  */
 export async function saveDesktopState(state, options = {}) {
-  const expectedRevision = typeof options.expectedRevision === 'string'
-    ? options.expectedRevision
-    : latestRevision;
+  if (typeof options.expectedRevision !== 'string') {
+    throw new Error('expectedRevision is required');
+  }
+  const expectedRevision = options.expectedRevision;
   const windows = state.windows;
   const activeWindowId = state.active_window_id || '';
   const body = JSON.stringify({
@@ -117,6 +127,7 @@ export async function saveDesktopState(state, options = {}) {
       'X-Choir-Driver': isDrivingSession() ? 'true' : 'false',
     },
     keepalive: options.keepalive === true && body.length < 60_000,
+    ...(options.signal ? { signal: options.signal } : {}),
     body,
   });
 
@@ -129,10 +140,7 @@ export async function saveDesktopState(state, options = {}) {
   }
 
   const result = await res.json().catch(() => ({}));
-  const returnedRevision = revisionToken(result?.revision);
-  recordDesktopState(
-    { windows, active_window_id: activeWindowId },
-    returnedRevision || expectedRevision,
-  );
+  const returnedRevision = revisionToken(result?.revision) || expectedRevision;
+  adoptDesktopState({ windows, active_window_id: activeWindowId }, returnedRevision);
   return result;
 }

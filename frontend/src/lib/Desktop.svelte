@@ -37,7 +37,9 @@
   import { fetchWithRenewal, AuthRequiredError, renewSession } from './auth.js';
   import { handoffToComputerSurfaceIfStale } from './computer-surface-handoff.js';
   import { createPromptSubmitter } from './prompt-submit';
-  import { fetchDesktopState, saveDesktopState } from './desktop.js';
+  import { adoptDesktopState, desktopStateSnapshot, fetchDesktopState, saveDesktopState } from './desktop.js';
+  import { fromServerState, mergeDesktopConflict, mergedWindowsToUi, saveStatesEqual, toServerState } from './desktop-merge.js';
+  import { DESKTOP_PENDING_KEY, clearPendingDesktopSave, makePendingDesktopSave, readPendingDesktopSave, writePendingDesktopSave } from './desktop-pending.js';
   import { withDesktopSelector } from './desktop-selector.js';
   import {
     currentSessionId,
@@ -515,29 +517,57 @@
     return { windows: merged, activeWindowId: nextActive };
   }
 
+  function pendingStorage() {
+    if (typeof window === 'undefined') return { storage: null, key: DESKTOP_PENDING_KEY };
+    const key = scopedKey(DESKTOP_PENDING_KEY);
+    let storage = null;
+    try { storage = window.localStorage; } catch (_err) { storage = null; }
+    return { storage, key };
+  }
+
+  function readPendingDesktopSaveLocal() {
+    const { storage, key } = pendingStorage();
+    return readPendingDesktopSave(storage, key);
+  }
+
+  function writePendingDesktopSaveLocal() {
+    const base = desktopStateSnapshot();
+    if (!base) return false;
+    const pending = makePendingDesktopSave(base, readDesktopStateForSave(), Date.now());
+    if (!pending) return false;
+    const { storage, key } = pendingStorage();
+    return writePendingDesktopSave(storage, key, pending);
+  }
+
+  function clearPendingDesktopSaveLocal() {
+    const { storage, key } = pendingStorage();
+    return clearPendingDesktopSave(storage, key);
+  }
+
+  function applyMergedDesktopState(merged) {
+    const ui = mergedWindowsToUi(merged, windowsSnapshot(), getAppIcon);
+    setWindows(ui.windows, ui.activeWindowId);
+  }
+
+  function mergeAndAdoptRemoteDesktop(baseState, remoteState, localState = readDesktopStateForSave()) {
+    const merged = mergeDesktopConflict(
+      fromServerState(baseState),
+      fromServerState(localState),
+      fromServerState(remoteState),
+    );
+    applyPersistedDesktopState(() => {
+      applyMergedDesktopState(merged);
+      adoptDesktopState(remoteState, remoteState.revision);
+    });
+    return merged;
+  }
+
   async function mergeRemoteDesktopSharedState() {
     try {
       const state = await fetchDesktopState();
       if (!state?.windows) return false;
-      applyPersistedDesktopState(() => {
-        const merged = mergeRemoteDesktopWindows(state.windows.map((w) => ({
-          windowId: w.window_id,
-          appId: w.app_id,
-          title: w.title,
-          icon: getAppIcon(w.app_id),
-          x: w.geometry?.x ?? 100,
-          y: w.geometry?.y ?? 100,
-          width: w.geometry?.width ?? 600,
-          height: w.geometry?.height ?? 400,
-          mode: w.mode ?? 'normal',
-          zIndex: w.z_index ?? 1,
-          restoredGeometry: w.restored_geometry
-            ? { x: w.restored_geometry.x, y: w.restored_geometry.y, width: w.restored_geometry.width, height: w.restored_geometry.height }
-            : null,
-          appContext: w.app_context ?? {},
-        })));
-        setWindows(merged.windows, merged.activeWindowId);
-      });
+      const base = desktopStateSnapshot();
+      mergeAndAdoptRemoteDesktop(base ? base.state : state, state);
       return true;
     } catch (err) {
       if (err instanceof AuthRequiredError) {
@@ -630,7 +660,20 @@
             restoreRecoveryStatus = '';
             setWindows([], '');
           }
+          adoptDesktopState(state);
         });
+        const pending = readPendingDesktopSaveLocal();
+        if (pending) {
+          const merged = mergeAndAdoptRemoteDesktop(pending.base.state, state, pending.local);
+          const mergedSaveState = toServerState(merged, { icon_positions: state.icon_positions });
+          if (saveStatesEqual(mergedSaveState, state)) {
+            if (saveStatesEqual(readDesktopStateForSave(), mergedSaveState)) clearPendingDesktopSaveLocal();
+          } else {
+            writePendingDesktopSaveLocal();
+            await tick();
+            await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({ keepalive: false })).catch(() => undefined);
+          }
+        }
       }
     } catch (err) {
       if (err instanceof AuthRequiredError) {
@@ -1132,6 +1175,7 @@
     settleCrashWindows(windowsSnapshot().map((w) => w.windowId).filter((id) => !keptIds.has(id)));
     setWindows(nextWindows, nextActiveId || '');
     await tick();
+    writePendingDesktopSaveLocal();
     await enqueueDesktopSave(() => saveDesktopStateWithConflictRetry({}));
   }
 
@@ -1146,22 +1190,23 @@
       restoreRecoveryWindows = [];
       restoreRecoveryActiveId = '';
       restoreRecoveryStatus = '';
+      return true;
     } catch (err) {
       if (err instanceof AuthRequiredError) {
         dispatch('authexpired');
-        return;
+        return false;
       }
       restoreRecoveryStatus = err?.message || 'Could not update saved desktop state';
       const conflict = !!err && (err.status === 409 || err.code === 'desktop_state_conflict');
       if (!conflict) setWindows([], '');
+      return false;
     } finally {
       restoreRecoverySaving = false;
     }
   }
 
   async function handleClearRestoredWindows() {
-    await persistRecoveredWindows([], '');
-    showToast('Saved desktop windows cleared');
+    if (await persistRecoveredWindows([], '')) showToast('Saved desktop windows cleared');
   }
 
   async function handleKeepTopRestoredWindow() {
@@ -1170,8 +1215,9 @@
       await handleClearRestoredWindows();
       return;
     }
-    await persistRecoveredWindows([{ ...topWindow, mode: topWindow.mode === 'minimized' ? 'normal' : topWindow.mode }], topWindow.windowId);
-    showToast('Saved desktop reduced to one window');
+    if (await persistRecoveredWindows([{ ...topWindow, mode: topWindow.mode === 'minimized' ? 'normal' : topWindow.mode }], topWindow.windowId)) {
+      showToast('Saved desktop reduced to one window');
+    }
   }
 
   function handleRestoreAllWindows() {
@@ -1202,6 +1248,7 @@
   function scheduleSave() {
     if (!authenticated || !stateLoaded) return;
     if (!isDrivingSession()) return;
+    writePendingDesktopSaveLocal();
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(persistDesktopState, SAVE_DEBOUNCE_MS);
   }
@@ -1215,6 +1262,7 @@
   }
 
   let desktopSaveQueue = Promise.resolve();
+  let activeDesktopSaveAbort = null;
   function enqueueDesktopSave(task) {
     const run = desktopSaveQueue.then(task, task);
     desktopSaveQueue = run.then(() => undefined, () => undefined);
@@ -1229,20 +1277,43 @@
     const keepalive = options.keepalive === true;
     const maxRetries = 3;
     for (let attempt = 0; ; attempt += 1) {
+      const base = desktopStateSnapshot();
+      if (!base) throw new Error('desktop state base is not ready');
+      const localState = readDesktopStateForSave();
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      if (controller) activeDesktopSaveAbort = controller;
       try {
-        return await saveDesktopState(readDesktopStateForSave(), { keepalive });
+        const reply = await saveDesktopState(localState, {
+          keepalive,
+          expectedRevision: base.revision,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        const revision = typeof reply?.revision === 'string' && reply.revision.trim() !== ''
+          ? reply.revision.trim()
+          : base.revision;
+        applyPersistedDesktopState(() => { adoptDesktopState(localState, revision); });
+        if (saveStatesEqual(readDesktopStateForSave(), localState)) clearPendingDesktopSaveLocal();
+        return reply;
       } catch (err) {
         if (err instanceof AuthRequiredError) throw err;
         if (!isDesktopConflict(err)) throw err;
         if (attempt < maxRetries) {
-          const merged = await mergeRemoteDesktopSharedState();
-          if (!merged) throw err;
+          const remoteState = await fetchDesktopState();
+          if (!remoteState?.windows) throw err;
+          mergeAndAdoptRemoteDesktop(base.state, remoteState);
+          writePendingDesktopSaveLocal();
           continue;
         }
         // Exhausted bounded retries: adopt the latest remote revision+merged UI for the next queued save,
         // never resend the old snapshot and never clear local windows.
-        await mergeRemoteDesktopSharedState();
+        const remoteState = await fetchDesktopState().catch(() => null);
+        if (remoteState?.windows) {
+          mergeAndAdoptRemoteDesktop(base.state, remoteState);
+          writePendingDesktopSaveLocal();
+        }
         throw err;
+      } finally {
+        if (controller && activeDesktopSaveAbort === controller) activeDesktopSaveAbort = null;
       }
     }
   }
@@ -1254,6 +1325,7 @@
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    writePendingDesktopSaveLocal();
     return enqueueDesktopSave(async () => {
       if ((!authenticated && !options.allowSignedOutTransition) || !stateLoaded || !isDrivingSession()) return;
       try {
@@ -1272,12 +1344,32 @@
   let unsubscribeActive;
   let unsubscribeIconPositions;
 
+  function flushPendingKeepaliveNow() {
+    writePendingDesktopSaveLocal();
+    if (saveTimer === null) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try { activeDesktopSaveAbort?.abort(); } catch (_err) { /* ignore */ }
+    const base = desktopStateSnapshot();
+    if (!base) return;
+    const local = readDesktopStateForSave();
+    // Immediate keepalive save with the paired base revision; NOT queued behind an in-flight save.
+    // Pending snapshot stays as recovery if unload or 409 wins.
+    void saveDesktopState(local, { keepalive: true, expectedRevision: base.revision })
+      .then((reply) => {
+        const revision = typeof reply?.revision === 'string' && reply.revision.trim() !== ''
+          ? reply.revision.trim()
+          : base.revision;
+        applyPersistedDesktopState(() => { adoptDesktopState(local, revision); });
+        if (saveStatesEqual(readDesktopStateForSave(), local)) clearPendingDesktopSaveLocal();
+      })
+      .catch(() => { /* pending survives unload/409 for next-load recovery */ });
+  }
+
   function handlePageHide() {
     // The handler ran, so this page was not hung: it takes its markers with it.
     crashGuard?.leave();
-    if (saveTimer !== null) {
-      void flushDesktopState({ keepalive: true });
-    }
+    flushPendingKeepaliveNow();
   }
 
   // Shown again after leaving (a backgrounded tab, the back-forward cache): the
@@ -1298,7 +1390,7 @@
     if (document.visibilityState === 'hidden') crashGuard?.leave();
     else rejoinCrashGuard();
     if (document.visibilityState === 'hidden' && saveTimer !== null) {
-      void flushDesktopState({ keepalive: true });
+      flushPendingKeepaliveNow();
     }
   }
 
