@@ -16,7 +16,7 @@ import (
 //
 //	corpus_captures  a page of the computer's captures, metadata rows;
 //	corpus_texts     the text of many captures at once (corpusd's /texts);
-//	corpus_near      the nearest captures and published stories to a capture,
+//	corpus_near      the nearest captures, stories and podcast passages to a capture,
 //	                 a story or a text, with the similarity;
 //	corpus_edges     the edges around a capture or a published story.
 //
@@ -28,8 +28,8 @@ import (
 // bound (a "cut" list or a cursor says so), and an answer that still reaches
 // the bound is refused here, never read short.
 
-// corpusReplCaller is a capture sink that can post to corpusd's corpus routes.
-type corpusReplCaller interface {
+// CorpusReplCaller is a capture sink that can post to corpusd's corpus routes.
+type CorpusReplCaller interface {
 	CorpusCall(ctx context.Context, route string, body any) (json.RawMessage, error)
 }
 
@@ -72,8 +72,8 @@ func corpusScope(ctx context.Context, verb string) (owner, computer string, err 
 	return owner, computer, nil
 }
 
-func corpusCaller(deps Dependencies, verb string) (corpusReplCaller, error) {
-	c, ok := deps.Captures.(corpusReplCaller)
+func corpusCaller(deps Dependencies, verb string) (CorpusReplCaller, error) {
+	c, ok := deps.Captures.(CorpusReplCaller)
 	if !ok || deps.Captures == nil {
 		return nil, fmt.Errorf("%s: the shared capture store is not configured", verb)
 	}
@@ -123,7 +123,7 @@ func newCorpusNearTool(deps Dependencies) toolregistry.Tool {
 		Until string `json:"until,omitempty"`
 	}
 	return toolregistry.Tool{Name: "corpus_near",
-		Description: "The nearest captures and published stories to a capture id, a publication id or a text.",
+		Description: "The nearest captures, published stories and featured podcast passages to a capture id, a publication id or a text.",
 		Parameters: toolregistry.JSONSchemaObject(map[string]any{
 			"of": map[string]any{"type": "string"}, "k": map[string]any{"type": "integer"},
 			"since": map[string]any{"type": "string"}, "until": map[string]any{"type": "string"},
