@@ -4,16 +4,19 @@
 //  E3 a long feed or guid makes the ref pass the sheet's 2048-byte bound and the whole clip is refused (`refTooLong`), or an invalid feed costs the clip;
 //  E4 a clip the phone supplied (`clipLookup`) does not name its episode;
 //  E5 the queue's answer (what the screens read) has no episode address, on a host with no native module (Exact Web);
-//  E6 the page still asks the native-only `openEpisode` verb instead of the shared `openPage`, or a clip cut from one story loses that story's link.
+//  E6 the page still asks the native-only `openEpisode` verb instead of the shared `openPage`, or a clip cut from one story loses that story's link;
+//  E7 a malformed web address such as https://?x in a decoded or held clip's feed_url is kept as the episode identity, an invalid audio address is judged by a different rule than shared podcast-model webURL, or an invalid identity costs the clip its playback;
+//  E8 a server-placed clip entry adopted from the server sheet (through decodeSheet and RunSheetStore.adopt) loses its playback fields or its episode, or an old server entry with a plain clip:<id> ref loses its playback.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { StretchDecoder, entryFrom, toldCanonicalRoutes, type Incoming, type Lookups } from './programme-model.ts';
+import { StretchDecoder, entryFrom, toldCanonicalRoutes, type Incoming, type Lookups, type ClipInfo } from './programme-model.ts';
 import { audioSpec, refTooLong } from './runsheet-entries.ts';
 import { episodeAddress, episodeKey, parseEpisodeKey, parseEpisode } from './podcast-model.ts';
-import { validEntry, Bounds, type Entry } from './runsheet-model.ts';
+import { decodeSheet, validEntry, Bounds, type Entry } from './runsheet-model.ts';
+import { RunSheetStore } from './runsheet-store.ts';
 import { utf8Length } from './bytes.ts';
 import { clipLookup, clipsByRoute, fromFront } from './radio-writer.ts';
-import { parseClips } from './clips.ts';
+import { parseClip, parseClips } from './clips.ts';
 import { getRadio, queueView, wipeRadio } from './radio-bridge.ts';
 
 const FEED = 'https://feeds.example.com/bd.xml?x=1&y=2', GUID = 'tag:bd.example,2026:ep/7 #x', AUDIO = 'https://cdn.example.com/ep.mp3';
@@ -95,6 +98,39 @@ describe('a desk clip names its episode', () => {
     const e = entryFrom(decode({ clip_id: held.clipID, story_ref: 'pub:/a@v2', seconds: 60 }), look)!;
     expect(audioSpec(e)?.episode_id).toBe(episodeKey(held.feedURL, held.episodeGUID || held.audioURL));
   });
+
+  test('E7 shared webURL guards decoded and held clips, and playback survives an invalid identity', () => {
+    const baseSource = { ref: 'clip:' + ID, label: 'Business Daily', url: AUDIO, start: 10, end: 95, clip_id: ID };
+    for (const bad of ['https://?x', 'https://#x', 'https://:80/x', 'https://@x/f.xml', 'file:///tmp/f.xml', 'https:///f.xml']) {
+      const incoming = decode({ ...details, feed_url: bad, episode_guid: GUID });
+      expect(incoming.clip?.feed_url).toBeUndefined();
+      expect(incoming.clip?.audio_url).toBe(AUDIO);
+      const e = entryFrom(incoming, none)!;
+      expect(e.source).toEqual(baseSource);
+      expect(audioSpec(e)).toMatchObject({ url: AUDIO, start: 10, end: 95, is_clip: true });
+      expect(audioSpec(e)?.episode_id).toBeUndefined();
+    }
+    // The same rule for a clip the phone holds (ClipInfo from clipLookup or a held Clip).
+    const held: ClipInfo = { clip_id: ID, show: 'Business Daily', audio_url: AUDIO, start: 10, end: 95, seconds: 85, route: 'a', version: 2, story_title: 'Story', episode_title: 'Trade', relocatable: true, feed_url: 'https://?x', episode_guid: GUID };
+    const look: Lookups = { clip: (id) => (id === ID ? held : undefined), take: () => undefined };
+    const e = entryFrom(decode({ clip_id: ID, story_ref: 'pub:a@v2', seconds: 88 }), look)!;
+    expect(e.source).toEqual(baseSource);
+    expect(audioSpec(e)?.episode_id).toBeUndefined();
+    expect(audioSpec(e)?.url).toBe(AUDIO);
+    // Padded addresses are trimmed, as podcast-model's webURL does.
+    const padded = entryFrom(decode({ ...details, feed_url: '  ' + FEED + '\n', episode_guid: GUID, audio_url: ' ' + AUDIO + ' ' }), none)!;
+    expect(padded.source).toEqual({ ...baseSource, ref: `clip:${ID}#${episodeKey(FEED, GUID)}` });
+    // The public clips route's held clip uses the same webURL rules: a bad
+    // feed is dropped but the clip stays playable; a bad audio address is not a clip.
+    const raw = { clip_id: ID, story: { route: '/a', version: 2, title: 'Story' }, show: 'Business Daily', episode_title: 'Trade', feed_url: 'https://?x', episode_guid: GUID, audio_url: AUDIO, start: 10, end: 95, quote: 'q' };
+    const clip = parseClip(raw)!;
+    expect(clip.feedURL).toBe('');
+    expect(clip.audioURL).toBe(AUDIO);
+    expect(parseClip({ ...raw, clip_id: 'clip-0000000000e2', audio_url: 'https://?x' })).toBeNull();
+    const goodFeed = parseClip({ ...raw, clip_id: 'clip-0000000000e3', feed_url: '  ' + FEED + ' ', audio_url: ' ' + AUDIO + ' ' })!;
+    expect(goodFeed.feedURL).toBe(FEED);
+    expect(goodFeed.audioURL).toBe(AUDIO);
+  });
 });
 
 describe('what the screens read, on a host with no native module (Exact Web)', () => {
@@ -133,5 +169,31 @@ describe('the page', () => {
   test('E6 a clip cut from one story still lists that story under the stage', () => {
     expect(page).toContain('if rp.builtOn.length > 1 or (rp.builtOn.length == 1 and qv.audio and qv.episodeAddress != "")\n');
     expect(readFileSync(new URL('./queue-types.contract', import.meta.url), 'utf8')).toContain('  episodeAddress: string\n');
+  });
+});
+
+describe('the server sheet', () => {
+  const serverEntry = (o: Partial<Entry> = {}): Entry => ({
+    id: 'd-st.s1', kind: 'clip', placed_by: 'desk', state: 'ahead', title: 'EU-India talks', text: 'From Business Daily, the envoy.',
+    source: { ref: `clip:${ID}#pod:https%3A%2F%2Ffeeds.example.com%2Fbd.xml%3Fx%3D1%26y%3D2/tag%3Abd.example%2C2026%3Aep%2F7%20%23x`, label: 'Business Daily', url: AUDIO, start: 10, end: 95, clip_id: ID },
+    forecast: { caused_by: 'importance', claim_id: 'c1' }, est_seconds: 95, revision: 0, ...o,
+  });
+
+  test('E8 a server-placed clip entry adopted from the sheet keeps playback and the episode', () => {
+    const sheet = decodeSheet(JSON.parse(JSON.stringify({ version: 1, position_seconds: 0, entries: [serverEntry()], applied_ops: [], master_version: 0, sheet_epoch: 0 })));
+    expect(validEntry(sheet.entries[0])).toBe(true);
+    const store = new RunSheetStore();
+    store.adopt(sheet, 1);
+    const got = store.entry('d-st.s1')!;
+    expect(audioSpec(got)).toEqual({ url: AUDIO, title: 'EU-India talks', show: 'Business Daily', is_clip: true, start: 10, end: 95, episode_id: episodeKey(FEED, GUID) });
+    expect(parseEpisodeKey(audioSpec(got)!.episode_id!)).toEqual({ feed: FEED, id: GUID });
+
+    // An old server entry with the plain ref still plays, with no episode.
+    const old = serverEntry({ id: 'd-st.s2', source: { ref: 'clip:' + ID, label: 'Business Daily', url: AUDIO, start: 10, end: 95, clip_id: ID } });
+    const oldSheet = decodeSheet(JSON.parse(JSON.stringify({ version: 1, position_seconds: 0, entries: [old], applied_ops: [], master_version: 0, sheet_epoch: 0 })));
+    expect(validEntry(oldSheet.entries[0])).toBe(true);
+    const store2 = new RunSheetStore();
+    store2.adopt(oldSheet, 1);
+    expect(audioSpec(store2.entry('d-st.s2')!)).toEqual({ url: AUDIO, title: 'EU-India talks', show: 'Business Daily', is_clip: true, start: 10, end: 95 });
   });
 });

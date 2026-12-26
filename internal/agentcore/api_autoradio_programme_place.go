@@ -12,8 +12,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yusefmosiah/go-choir/internal/calibration"
 	"github.com/yusefmosiah/go-choir/internal/runsheet"
@@ -100,6 +102,68 @@ func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "") == s }
 
 const programmeOriginPrefix = "programme/"
 
+// programmeWebURL is shared Exact podcast-model.ts webURL: the trimmed
+// address when it is an http or https URL with a host (not starting with ':'
+// or '@'), else "". It decides which clip feed and audio addresses may reach
+// the sheet, as the phone's decoder decides which it keeps.
+func programmeWebURL(s string) string {
+	t := strings.TrimSpace(s)
+	lower := strings.ToLower(t)
+	var rest string
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		rest = t[len("https://"):]
+	case strings.HasPrefix(lower, "http://"):
+		rest = t[len("http://"):]
+	default:
+		return ""
+	}
+	end := 0
+	for i, r := range rest {
+		if r == '/' || r == '?' || r == '#' || unicode.IsSpace(r) {
+			break
+		}
+		end = i + len(string(r))
+	}
+	host := rest[:end]
+	if host == "" || host[0] == ':' || host[0] == '@' {
+		return ""
+	}
+	return t
+}
+
+// programmePodcastSegment is shared Exact podcast-model.ts segment (the
+// Swift PathSegment): UTF-8 percent-encoding of everything but A-Z a-z 0-9
+// - _ . ~, with "." and ".." encoded whole. Go and Exact must produce the same
+// #pod: key for an entry.
+func programmePodcastSegment(s string) string {
+	if s == "." {
+		return "%2E"
+	}
+	if s == ".." {
+		return "%2E%2E"
+	}
+	const hex = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hex[c>>4])
+		b.WriteByte(hex[c&15])
+	}
+	return b.String()
+}
+
+// programmeEpisodeKey is shared Exact podcast-model.ts episodeKey:
+// pod:<segment(feed)>/<segment(id)>.
+func programmeEpisodeKey(feed, id string) string {
+	return "pod:" + programmePodcastSegment(feed) + "/" + programmePodcastSegment(id)
+}
+
 // programmeEntry is the entry a committed segment is on the sheet. The text
 // is what the segment record holds (cut to the sheet's bound), the forecast
 // is the segment's claim and its stated probability.
@@ -159,7 +223,40 @@ func (c *programmeCall) programmeEntry(s *programmeSegment) (runsheet.Entry, boo
 		e.Between = &runsheet.Between{After: programmeEntryID(s.BetweenAfter), Before: programmeEntryID(s.BetweenBefore)}
 	}
 	if kind == runsheet.KindClip && s.ClipID != "" {
-		e.Source = &runsheet.Source{Ref: "clip:" + s.ClipID, Label: cutBytes(s.Title, runsheet.MaxRefBytes), ClipID: s.ClipID}
+		// The phone's clip source (runsheet-entries.ts audio, programme-model
+		// entryFrom): the ref names the episode after '#' using the shared
+		// Exact key when the feed is a web URL, the guid is present or falls
+		// back to the audio address, and the whole ref fits the sheet's bound;
+		// the playback fields stay even when the identity does not. The server
+		// places this entry before the phone's own copy, so an adopted sheet
+		// needs all of them.
+		baseRef := "clip:" + s.ClipID
+		ref := baseRef
+		audioURL := programmeWebURL(s.ClipAudioURL)
+		if feed := programmeWebURL(s.ClipFeedURL); feed != "" {
+			id := s.ClipEpisodeGUID
+			if id == "" {
+				id = audioURL
+			}
+			if id != "" {
+				key := programmeEpisodeKey(feed, id)
+				if len(baseRef)+1+len(key) <= runsheet.MaxURLBytes {
+					ref = baseRef + "#" + key
+				}
+			}
+		}
+		label := s.ClipShow
+		if label == "" {
+			label = s.Title // records written before clip_show
+		}
+		src := &runsheet.Source{Ref: ref, Label: cutBytes(label, runsheet.MaxRefBytes), ClipID: s.ClipID}
+		if audioURL != "" && len(audioURL) <= runsheet.MaxURLBytes && s.ClipStart >= 0 && s.ClipEnd > s.ClipStart &&
+			!math.IsNaN(s.ClipStart) && !math.IsInf(s.ClipStart, 0) &&
+			!math.IsNaN(s.ClipEnd) && !math.IsInf(s.ClipEnd, 0) {
+			start, end := s.ClipStart, s.ClipEnd
+			src.URL, src.Start, src.End = audioURL, &start, &end
+		}
+		e.Source = src
 		e.EstSeconds += s.ClipSeconds
 	}
 	if kind == runsheet.KindTake && s.TakeID != "" {

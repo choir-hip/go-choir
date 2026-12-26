@@ -71,7 +71,7 @@ was used with another `cause`, 413 body too large, 503 no streaming model bound.
   `block_count` is the server's `SplitBlocks` count of `text`, the one the heard
   route will check; the phone never recomputes it. `title` may be empty on an
   `ident` or `bridge`. The event carries no probability or cause (they are written to the tape and never sent). It carries `entry_id` (`d-<segment_id>`, characters outside `[A-Za-z0-9_.-]` made `-`, 64 bytes: the phone's own grammar, so the phone's entry and the server's are one) and, for a content segment, `claim_id` (its forecast claim).
-- A `podcast_clip` segment is a `segment` event with `cut_at: "segment"` (real audio is cut only between segments), `clip: {clip_id, story_ref, seconds}` (plus playback fields `audio_url`, `start`, `end`, `show`, `episode_title`, `story_title`, `route`, `version`, `relocatable` when server-attached), and a forecast (`claim_id`, `p_heard`, `caused_by`). When a `podcast_clip` carries non-empty lead-in `text` and is not already immediately preceded by a `transition`, the server emits a linked spoken `transition` segment directly ahead of it (without counting against the 6-segment model cap) so the phone speaks the intro aloud before starting the MP3 audio (`cites` is the one story the clip is for, role `quoted`, filled by the server).
+- A `podcast_clip` segment is a `segment` event with `cut_at: "segment"` (real audio is cut only between segments), `clip: {clip_id, story_ref, seconds}` (plus playback fields `audio_url`, `start`, `end`, `show`, `episode_title`, `story_title`, `route`, `version`, `relocatable` and the episode identity `feed_url`, `episode_guid` when server-attached), and a forecast (`claim_id`, `p_heard`, `caused_by`). When a `podcast_clip` carries non-empty lead-in `text` and is not already immediately preceded by a `transition`, the server emits a linked spoken `transition` segment directly ahead of it (without counting against the 6-segment model cap) so the phone speaks the intro aloud before starting the MP3 audio (`cites` is the one story the clip is for, role `quoted`, filled by the server).
 - `done`: `{stretch_id, status: "completed", replayed, segments, claims, dropped, provider, model, index_record_id, timings_ms, members_tried, usage}`.
 - `error`: `{stretch_id, spoken, reason, status}` instead of `done`: a claim
   write failed (`store_failed`), three invalid lines in a row (`invalid_run`),
@@ -203,11 +203,11 @@ each as one fence-safe line. The prompt section that names `podcast_clip`
 request lists at least one clip; a request with none sends the prompt byte for
 byte as before (test C7).
 
-A candidate that arrives without clips gets up to three the computer looks up itself: one read of the public clips route through corpusd's guest route `/internal/platform/published/podcast-clips` (repeated `route=`, `limit=200`, the paper-search deadline 1.5 s; a failed read logs one line and the programme goes on without clips). Phone-supplied clips are kept and their candidates are not asked about again; a clip id already in the request is never attached twice; only a clip with a usable fingerprint and an http(s) audio address is attached, and only on a cause that can commit a `podcast_clip` (not `open`). The model writes `{"kind":"podcast_clip","title":...,"clip":"<clip id>","text":"<lead-in>","p_heard":0.7,"caused_by":"importance"}`
+A candidate that arrives without clips gets up to three the computer looks up itself: one read of the public clips route through corpusd's guest route `/internal/platform/published/podcast-clips` (repeated `route=`, `limit=200`, the paper-search deadline 1.5 s; a failed read logs one line and the programme goes on without clips). Phone-supplied clips are kept and their candidates are not asked about again; a clip id already in the request is never attached twice; only a clip with a usable fingerprint and an http(s) audio address is attached, and only on a cause that can commit a `podcast_clip` (not `open`). For a server-attached clip the public row's `feed_url` and `episode_guid` are read too: a feed address that passes the server's http(s) check is trimmed and stored, and the guid is one line cut to 2048 bytes; a bad feed is left out and never costs the clip. The clip object on the event carries `feed_url` and `episode_guid` when known, and the segment record stores `clip_feed_url` and `clip_episode_guid` beside `clip_audio_url`, `clip_start`, `clip_end`, `clip_show`, `clip_episode_title`, `clip_story_title`, `clip_route`, `clip_version` and `clip_relocatable`, so a replay reads them back. Records written before those two fields have playback but no identity. On the phone, both decoded clips (the segment event's clip) and held clips (`clips.ts` from the public route, `clipLookup`) validate `feed_url` and `audio_url` with shared `podcast-model.ts` `webURL`: a malformed feed such as `https://?x` is dropped as an identity while the clip keeps its playback, and an invalid audio address is not a playable clip. The model writes `{"kind":"podcast_clip","title":...,"clip":"<clip id>","text":"<lead-in>","p_heard":0.7,"caused_by":"importance"}`
 (text at most 800 bytes). A line is dropped when the clip is not one of the
 request's, or is already used in this stretch (a clip plays once), `clip` or `title` is missing, or `p_heard` /
 `caused_by` is missing or invalid. A `podcast_clip` writes a segment record (with `clip_id`,
-`clip_seconds`, `clip_show`, and `clip_start`/`clip_end` when known) and a `calib:autoradio` forecast claim (closing residual R2; tagged with `clip:`, `clip_band:`, `clip_sec:`, `clip_start:` when episode offsets are known, `show:`, and `route:`). When a `podcast_clip` has non-empty lead-in `text` and is not immediately preceded by a `transition`, the server validates its forecast first and auto-emits a linked spoken `transition` segment ahead of it without counting against the 6-segment model cap. The invalid-run rule counts `podcast_clip` like any line.
+`clip_seconds`, `clip_show`, `clip_audio_url`, `clip_start`/`clip_end` when known, and `clip_feed_url`/`clip_episode_guid` when known) and a `calib:autoradio` forecast claim (closing residual R2; tagged with `clip:`, `clip_band:`, `clip_sec:`, `clip_start:` when episode offsets are known, `show:`, and `route:`). When a `podcast_clip` has non-empty lead-in `text` and is not immediately preceded by a `transition`, the server validates its forecast first and auto-emits a linked spoken `transition` segment ahead of it without counting against the 6-segment model cap. The invalid-run rule counts `podcast_clip` like any line.
 
 ## On the run sheet (settlement slice, 2026-11-17)
 
@@ -236,6 +236,29 @@ settlement and the learning route".
   given); a listener's or the phone's own entry is never removed. The sheet's
   heard/skipped tail keeps 50 (the reducer's rule); settlement is written when
   the op applies, so a trimmed entry loses no evidence.
+- **A desk clip is the phone's clip entry, not a skeletal source.** The server
+  places this entry before the phone's own copy (the phone's later place of the
+  same id is `duplicate_id`), and a phone that adopts the server sheet
+  (`RunSheetStore.adopt`, a full `sheet` stream event, or a repair epoch) plays
+  the server's copy. Its `source` therefore carries what `entryFrom` builds:
+  `ref` is `clip:<clip_id>` plus, when the clip has a usable feed, `#` +
+  `pod:<segment(feed)>/<segment(guid or audio_url)>`; `segment` is shared Exact
+  `podcast-model.ts` `segment` (UTF-8 percent-encoding of everything but
+  `A-Z a-z 0-9 - _ . ~`, with `.`/`..` encoded whole), the feed is validated
+  and trimmed by shared `webURL`, a missing guid falls back to the audio URL,
+  and the whole ref must fit the sheet's 2048-byte bound or the episode suffix
+  is dropped and the plain `clip:<clip_id>` ref kept. `label` is the clip's
+  show (an old record without `clip_show` uses the segment title); `url` is
+  the trimmed audio address and `start`/`end` the clip range, included only
+  when the audio address is a web URL within 2048 bytes and `0 <= start < end`;
+  `clip_id` is the clip id. An invalid identity or an over-bound ref never
+  costs the playback fields, and an entry the reducer would drop as invalid is
+  never written. Old segment records without `clip_feed_url`/
+  `clip_episode_guid` replay with the plain ref and their stored playback; a
+  record with no playback fields stays a plain source labelled show/clip, and
+  a phone-supplied clip (whose audio and feed stay on the phone) has only that
+  plain server source. The phone's `entryFrom` and `StretchDecoder` build the
+  same ref from decoded and held clips, with the same `webURL` validation.
 
 
 ## The notebook in the input (stations L4 and L5, 2026-11-18, lane `learn-notebook`)
