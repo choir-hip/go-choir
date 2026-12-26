@@ -109,12 +109,14 @@ export type ParsedRemoteDesktop = {
   byAddress: Map<string, ServerWindowState>;
 };
 
+const DESKTOP_REVISION_TOKEN_RE = /^sha256:[0-9a-fA-F]{64}$/;
+
+/** Validate a server desktop revision token exactly like internal/desktopstate/handler.go
+ *  validDesktopToken: trim spaces, require `sha256:` prefix, 64 hex digits (case-insensitive). */
 function revisionToken(raw: unknown): string | null {
-  if (typeof raw === 'string') {
-    const token = raw.trim();
-    return token === '' ? null : token;
-  }
-  return null;
+  if (typeof raw !== 'string') return null;
+  const token = raw.trim();
+  return DESKTOP_REVISION_TOKEN_RE.test(token) ? token : null;
 }
 
 export type AuthIdentity =
@@ -142,6 +144,8 @@ export type PendingDelta = {
   stageFocus: string | null;
   dirty: boolean;
   seq: number;
+  /** Quarantined ambiguous ACK intent: persisted durably but ignored by overlay/merge/push until explicit reapply/discard. */
+  held: boolean;
 };
 
 type WindowStageSnapshot = {
@@ -264,6 +268,7 @@ function emptyDelta(ownerDigest = ''): PendingDelta {
     stageFocus: null,
     dirty: false,
     seq: 0,
+    held: false,
   };
 }
 
@@ -289,6 +294,7 @@ function cloneDelta(d: PendingDelta): PendingDelta {
     stageFocus: d.stageFocus,
     dirty: d.dirty,
     seq: d.seq,
+    held: d.held === true,
   };
 }
 
@@ -302,6 +308,7 @@ function encodeDelta(d: PendingDelta): Uint8Array {
     frameOps: [...d.frameOps.entries()],
     stageFocus: d.stageFocus,
     seq: d.seq,
+    held: d.held === true,
   }));
 }
 
@@ -364,6 +371,7 @@ function decodeDelta(raw: unknown): PendingDelta | null {
   }
   d.stageFocus = typeof o.stageFocus === 'string' ? (o.stageFocus === '' ? '' : canonical(o.stageFocus)) : null;
   d.seq = finite(o.seq) ? Math.max(1, Math.trunc(o.seq)) : 1;
+  d.held = o.held === true;
   d.dirty = d.opened.size > 0 || d.closed.size > 0 || d.pinned.size > 0 || d.focused !== '' || d.frameOps.size > 0 || d.stageFocus !== null;
   return d.dirty ? d : null;
 }
@@ -920,6 +928,7 @@ function mergeDeltas(base: PendingDelta, top: PendingDelta): PendingDelta {
   const maxSeq = Math.max(base.seq, top.seq);
   if (maxSeq > nextDeltaSeq) nextDeltaSeq = maxSeq;
   merged.seq = maxSeq;
+  merged.held = base.held === true || top.held === true;
   merged.dirty = merged.opened.size > 0
     || merged.closed.size > 0
     || merged.pinned.size > 0
@@ -929,7 +938,17 @@ function mergeDeltas(base: PendingDelta, top: PendingDelta): PendingDelta {
   return merged;
 }
 
+/** Non-held delta effective for overlay/merge/push (held ambiguous delta is invisible here). */
 function effectiveDeltaFor(owner: string): PendingDelta | null {
+  if (owner === '') return null;
+  const fly = inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty && !inFlightDelta.held ? inFlightDelta : null;
+  const cur = pendingDelta.ownerDigest === owner && pendingDelta.dirty && !pendingDelta.held ? pendingDelta : null;
+  if (fly && cur) return mergeDeltas(fly, cur);
+  return cur ?? fly;
+}
+
+/** Durable delta for storage writer: includes held ambiguous intent. */
+function durableDeltaFor(owner: string): PendingDelta | null {
   if (owner === '') return null;
   const fly = inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.dirty ? inFlightDelta : null;
   const cur = pendingDelta.ownerDigest === owner && pendingDelta.dirty ? pendingDelta : null;
@@ -1040,7 +1059,17 @@ export function setLocalCacheOwnerDigest(digest: string): void {
 export function hasPendingDesktopDelta(): boolean {
   const owner = verifiedOwner || currentSessionDigest;
   if (owner !== '') return effectiveDeltaFor(owner) !== null;
-  return pendingDelta.dirty && pendingDelta.ownerDigest !== '';
+  return pendingDelta.dirty && pendingDelta.ownerDigest !== '' && !pendingDelta.held;
+}
+
+/** True when the current owner has a persisted held (ambiguous ACK) delta awaiting explicit reapply/discard. */
+export function desktopHasAmbiguousDelta(): boolean {
+  const owner = verifiedOwner || currentSessionDigest;
+  const heldFor = (d: PendingDelta | null, o: string): boolean =>
+    !!d && d.dirty && d.held === true && (o === '' || d.ownerDigest === o);
+  if (heldFor(inFlightDelta, owner)) return true;
+  if (heldFor(pendingDelta, owner)) return true;
+  return false;
 }
 
 async function readPagesOwnerStrict(
@@ -1117,7 +1146,7 @@ function enqueueDeltaWrite(storage: Storage | undefined, gen: number): void {
       const hyd = await hydratePersistedDeltaLocked(storage, owner, gen, run, { removeMismatch: verifiedOwner === owner });
       if (!hyd.ok || sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
     }
-    const snapshot = owner !== '' ? effectiveDeltaFor(owner) : null;
+    const snapshot = owner !== '' ? durableDeltaFor(owner) : null;
     if (!snapshot || !snapshot.dirty) {
       try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
       return;
@@ -1158,6 +1187,51 @@ export async function hydratePersistedDelta(
   deltaSaveChain = mine;
   await mine;
   return result;
+}
+
+/** Explicitly discard the current owner's held ambiguous ACK delta (owner-tagged file only; foreign bytes untouched). */
+export async function discardAmbiguousDesktopDelta(storage?: Storage): Promise<boolean> {
+  const owner = verifiedOwner || currentSessionDigest || pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
+  if (owner === '') return false;
+  if (storage && deltaHydratedFor !== owner) {
+    await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: false });
+  }
+  let dropped = false;
+  if (inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.held === true) {
+    inFlightDelta = null;
+    dropped = true;
+  }
+  if (pendingDelta.ownerDigest === owner && pendingDelta.dirty && pendingDelta.held === true) {
+    pendingDelta = emptyDelta(owner);
+    dropped = true;
+  }
+  if (dropped) {
+    enqueueDeltaWrite(storage, accountGeneration());
+    await flushDesktopDeltaWrites();
+  }
+  return dropped;
+}
+
+/** Explicitly clear the held flag on the current owner's ambiguous delta and run normal fresh-GET conditional push. */
+export async function reapplyAmbiguousDesktopDelta(storage?: Storage): Promise<boolean> {
+  const owner = verifiedOwner || currentSessionDigest || pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
+  if (owner === '') return false;
+  if (storage && deltaHydratedFor !== owner) {
+    await hydratePersistedDelta(storage, owner, accountGeneration(), { removeMismatch: false });
+  }
+  let changed = false;
+  if (inFlightDelta && inFlightDelta.ownerDigest === owner && inFlightDelta.held === true) {
+    inFlightDelta.held = false;
+    changed = true;
+  }
+  if (pendingDelta.ownerDigest === owner && pendingDelta.dirty && pendingDelta.held === true) {
+    pendingDelta.held = false;
+    changed = true;
+  }
+  if (!changed) return false;
+  enqueueDeltaWrite(storage, accountGeneration());
+  await flushDesktopDeltaWrites();
+  return syncDesktopPush(storage);
 }
 
 /** Tri-state auth identity check. NEVER maps deferred or unreadable/transient states to `signedOut`. */
@@ -1785,8 +1859,14 @@ export async function syncDesktopPush(
       if (preBindOps.length > 0 && (verifiedOwner === authPre.digest || currentSessionDigest === authPre.digest)) {
         replayPreBindOps(gen, storage, verifiedOwner === authPre.digest);
       }
+      if (pendingDelta.ownerDigest === authPre.digest && pendingDelta.dirty && pendingDelta.held === true) {
+        return { ok: false, refused: false };
+      }
 
       let ok = true;
+      let pendingAckBaseRevision: string | null = null;
+      let ackReconcileRetries = 0;
+      const MAX_UNCONFIRMED_ACK_RECONCILES = 4;
       while (pendingDelta.dirty) {
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
         const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe !== false, freshWeb: true });
@@ -1805,6 +1885,7 @@ export async function syncDesktopPush(
           pendingDelta = emptyDelta(auth.digest);
           return { ok: false, refused: false };
         }
+        if (pendingDelta.held === true) return { ok: false, refused: false };
 
         const applying = cloneDelta(pendingDelta);
         inFlightDelta = applying;
@@ -1841,33 +1922,88 @@ export async function syncDesktopPush(
         }
         if (freshRemote.ownerId !== '') verifiedServerOwnerId = freshRemote.ownerId;
 
+        const freshRevision = revisionToken(freshRemote.revision);
         const freshSig = remoteSignature(freshRemote);
         const absorbedRemote = freshSig !== lastSyncedSig && (lastSyncedSig !== '' || freshRemote.hasExact);
         const payload = mergeDeltaOntoRemote(freshRemote, applying, opts.localPages);
         const exactCount = payload.windows.filter(isExactWindow).length;
-        if (exactCount === 0) {
+        const nextSig = payloadSignature(payload);
+        let commitFreshOnly = false;
+
+        if (pendingAckBaseRevision !== null) {
+          if (!freshRevision) {
+            // Old server / still invalid revision: leave the ordinary durable delta for upgrade recovery; no PUT.
+            restoreApplying();
+            await deltaSaveChain;
+            return { ok: false, refused: false };
+          }
+          if (freshRevision !== pendingAckBaseRevision) {
+            if (nextSig !== freshSig) {
+              // Ambiguous: changed revision and applying delta not absorbed (e.g. another device closed W).
+              // Commit fresh remote authority WITHOUT applying delta; quarantine intent durably as held.
+              const heldApplying = cloneDelta(applying);
+              heldApplying.held = true;
+              inFlightDelta = null;
+              pendingDelta = pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest
+                ? mergeDeltas(heldApplying, pendingDelta)
+                : heldApplying;
+              pendingAckBaseRevision = null;
+              committedOrder = order;
+              const rev = ++snapshotRevision;
+              const updatedRemote = freshRemote;
+              currentSessionDigest = auth.digest;
+              verifiedOwner = auth.digest;
+              passthrough = updatedRemote.passthrough.map(cloneWindow);
+              byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
+              pulled = { gen, digest: auth.digest, remote: updatedRemote, rev };
+              notePagesOpenSet(auth.digest, updatedRemote.pages.map((p) => p.address));
+              lastSyncedSig = freshSig;
+              lastAppliedSig = freshSig;
+              localCacheOwnerDigest = auth.digest;
+              if (absorbedRemote) syncEpoch += 1;
+              const cacheEpoch = currentDeskWipeEpoch();
+              await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest, cacheEpoch);
+              if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
+              enqueueDeltaWrite(storage, gen);
+              await deltaSaveChain;
+              return { ok: false, refused: false };
+            }
+            // Changed revision and applying delta absorbed/present: commit fresh remote valid revision, no PUT.
+            pendingAckBaseRevision = null;
+            commitFreshOnly = true;
+          } else {
+            // Unchanged valid base revision: PUT did not land; safe conditional retry with this fresh token.
+            pendingAckBaseRevision = null;
+          }
+        }
+
+        if (nextSig !== freshSig && !freshRevision) {
+          // No valid fresh revision: refuse PUT fail-closed, restore durable pending delta, no commit/cache/epoch.
+          restoreApplying();
+          await deltaSaveChain;
+          return { ok: false, refused: false };
+        }
+        if (exactCount === 0 && !commitFreshOnly) {
           inFlightDelta = null;
           enqueueDeltaWrite(storage, gen);
           await deltaSaveChain;
           break;
         }
 
-        const nextSig = payloadSignature(payload);
-        let serverRevision = freshRemote.revision;
+        let serverRevision = commitFreshOnly ? (freshRevision as string) : freshRemote.revision;
         if (nextSig !== freshSig) {
           let putReply: { body?: unknown } | null = null;
           try {
             putReply = await authedJSON(DESKTOP_STATE_PATH, {
               method: 'PUT',
-              body: { ...payload, expected_revision: freshRemote.revision },
+              body: { ...payload, expected_revision: freshRevision },
             });
             if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
           } catch (e) {
             if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
             if (e instanceof HTTPError && e.status === 409) {
-              // Revision conflict: another writer committed after our GET. Restore our delta merged with
-              // any newer local edits, write it durably, and loop: the next iteration refetches the latest
-              // remote and merges ONLY local delta intent onto it. No snapshot/cache/syncEpoch change here.
+              // Revision conflict: restore delta merged with newer local edits and loop to fresh GET.
+              pendingAckBaseRevision = null;
               if (conflictRetries >= MAX_PUSH_CONFLICT_RETRIES) {
                 restoreApplying();
                 await deltaSaveChain;
@@ -1883,11 +2019,19 @@ export async function syncDesktopPush(
           }
           const putBody = putReply?.body && typeof putReply.body === 'object' ? putReply.body as Record<string, unknown> : null;
           const returnedRevision = revisionToken(putBody?.revision);
-          serverRevision = returnedRevision ?? freshRemote.revision;
+          if (!returnedRevision) {
+            // Missing/invalid ACK: not confirmed; no snapshot/cache/syncEpoch/delta clear.
+            restoreApplying();
+            await deltaSaveChain;
+            if (ackReconcileRetries >= MAX_UNCONFIRMED_ACK_RECONCILES) return { ok: false, refused: false };
+            ackReconcileRetries += 1;
+            pendingAckBaseRevision = freshRevision;
+            continue;
+          }
+          serverRevision = returnedRevision;
+          pendingAckBaseRevision = null;
         }
         if (order <= committedOrder) {
-          // A newer snapshot committed while this PUT was in flight; do not overwrite it. Our payload is
-          // already on the server, so only drain any newer local edits with a fresh order.
           inFlightDelta = null;
           enqueueDeltaWrite(storage, gen);
           await deltaSaveChain;
@@ -1897,20 +2041,22 @@ export async function syncDesktopPush(
         committedOrder = order;
         const rev = ++snapshotRevision;
         inFlightDelta = null;
-        const updatedRemote = parseServerDesktopState({
-          owner_id: freshRemote.ownerId,
-          revision: serverRevision,
-          windows: payload.windows,
-          active_window_id: payload.active_window_id,
-        });
+        const updatedRemote = commitFreshOnly
+          ? freshRemote
+          : parseServerDesktopState({
+              owner_id: freshRemote.ownerId,
+              revision: serverRevision,
+              windows: payload.windows,
+              active_window_id: payload.active_window_id,
+            });
         currentSessionDigest = auth.digest;
         verifiedOwner = auth.digest;
         passthrough = updatedRemote.passthrough.map(cloneWindow);
         byAddress = new Map([...updatedRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
         pulled = { gen, digest: auth.digest, remote: updatedRemote, rev };
         notePagesOpenSet(auth.digest, updatedRemote.pages.map((p) => p.address));
-        lastSyncedSig = nextSig;
-        lastAppliedSig = nextSig;
+        lastSyncedSig = commitFreshOnly ? freshSig : nextSig;
+        lastAppliedSig = commitFreshOnly ? freshSig : nextSig;
         localCacheOwnerDigest = auth.digest;
         if (absorbedRemote) syncEpoch += 1;
         const cacheEpoch = currentDeskWipeEpoch();

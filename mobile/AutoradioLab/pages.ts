@@ -357,6 +357,7 @@ export async function syncPagesToServer(
   await load(storage);
   const mine = epoch;
   const gen = accountGeneration();
+  const snapshotBefore = desktopSnapshotRevision();
   const ok = await syncDesktopPush(storage, {
     allowWebProbe: opts.allowWebProbe !== false,
     localPages: {
@@ -366,9 +367,12 @@ export async function syncPagesToServer(
       verified: localOwnerDigest !== '' && localOwnerDigest === verifiedOwnerDigest(),
     },
   });
-  if (ok && mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
+  if (mine === epoch && gen === accountGeneration() && !sealingBlocked()) {
     const updated = cachedRemoteDesktop();
-    if (updated && updated.remote.hasExact) {
+    const committed = desktopSnapshotRevision() !== snapshotBefore;
+    // Ambiguous unconfirmed ACK commits fresh remote authority with held delta and returns ok=false;
+    // still reflect the committed fresh remote pages (e.g. W closed elsewhere) and keep held durable.
+    if (updated && updated.remote.hasExact && (ok || committed)) {
       applyRemotePages(updated.remote, updated.digest);
       localOwnerDigest = updated.digest;
       setLocalCacheOwnerDigest(updated.digest);

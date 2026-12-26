@@ -45,6 +45,9 @@ import {
   desktopSyncDeltaSeq,
   desktopSyncEpoch,
   desktopSnapshotRevision,
+  desktopHasAmbiguousDelta,
+  discardAmbiguousDesktopDelta,
+  reapplyAmbiguousDesktopDelta,
   flushDesktopDeltaWrites,
   hasPendingDesktopDelta,
   markAccountTransition,
@@ -64,6 +67,7 @@ import {
 const DESK: Viewport = { width: 1440, height: 900 };
 const origFetch = globalThis.fetch;
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
+const REV = (n: number): string => `sha256:${n.toString(16).padStart(64, '0')}`;
 
 function memStorage() {
   const files = new Map<string, Uint8Array>();
@@ -323,6 +327,7 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
         return new Response(JSON.stringify({
           owner_id: 'u1',
           desktop_id: 'primary',
+          revision: REV(1),
           active_window_id: 'paper:front',
           windows: [
             SVELTE_WINDOW,
@@ -367,6 +372,7 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
     let serverState = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'radio:',
       windows: [SVELTE_WINDOW, exactWin('radio:', { x: 12, y: 12, width: 520, height: 420 }, 1)],
     };
@@ -376,8 +382,8 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
           puts.push(body);
-          serverState = { ...serverState, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverState = { ...serverState, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverState.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverState), { status: 200 });
       }
@@ -424,8 +430,8 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
     let puts = 0;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') { puts++; return new Response(JSON.stringify({ ok: true }), { status: 200 }); }
-        return new Response(JSON.stringify({ owner_id: 'u1', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+        if (init?.method === 'PUT') { puts++; return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 }); }
+        return new Response(JSON.stringify({ owner_id: 'u1', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -448,7 +454,7 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         await getGate;
         return new Response(JSON.stringify({
-          owner_id: 'old', desktop_id: 'primary', active_window_id: 'paper:front',
+          owner_id: 'old', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
           windows: [exactWin('paper:front', { x: 10, y: 10, width: 500, height: 400 }, 1)],
         }), { status: 200 });
       }
@@ -465,6 +471,7 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: '',
       windows: [SVELTE_WINDOW] as ServerWindowState[],
     };
@@ -472,8 +479,8 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -538,6 +545,7 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
     let desktop = {
       owner_id: 'cookie-user',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         SVELTE_WINDOW,
@@ -557,8 +565,8 @@ describe('D5-D10 network, offline cache, fencing, and cross-device flows', () =>
       }
       if (path === DESKTOP_STATE_PATH && init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        desktop = { ...desktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        desktop = { ...desktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: desktop.revision }), { status: 200 });
       }
       if (path === DESKTOP_STATE_PATH) {
         return new Response(JSON.stringify(desktop), { status: 200 });
@@ -601,6 +609,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         SVELTE_WINDOW,
@@ -616,8 +625,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
         ops.push(m);
         if (m === 'PUT') {
           const body = JSON.parse(String(init!.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -628,6 +637,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     // Another device mutates the server: closes Svelte1 & textures:, opens Svelte2 & mailbox:inbox.
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(2),
       active_window_id: 'mailbox:inbox',
       windows: [
         SVELTE_WINDOW_2,
@@ -672,8 +682,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     const puts: unknown[] = [];
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') { puts.push(JSON.parse(String(init.body))); return new Response('{"ok":true}', { status: 200 }); }
-        return new Response(JSON.stringify({ owner_id: 'b2', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+        if (init?.method === 'PUT') { puts.push(JSON.parse(String(init.body))); return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 }); }
+        return new Response(JSON.stringify({ owner_id: 'b2', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -740,7 +750,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     bindSignedIn(key, 'comp-b3');
     globalThis.fetch = (async (u: string) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        return new Response(JSON.stringify({ owner_id: 'b3', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+        return new Response(JSON.stringify({ owner_id: 'b3', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -769,6 +779,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
         return new Response(JSON.stringify({
           owner_id: 'u1',
           desktop_id: 'primary',
+          revision: REV(1),
           active_window_id: 'paper:front',
           windows: [
             exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -800,6 +811,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -810,8 +822,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -840,6 +852,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -851,8 +864,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         if (gateNextGet) { gateNextGet = false; await getGate; }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
@@ -878,8 +891,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
         if (offline) return new Response('{"error":"down"}', { status: 503 });
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -928,7 +941,7 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     const oldPutGate = new Promise<void>((r) => { releaseOldPut = r; });
     const oldStarted = new Promise<void>((r) => { oldPutStarted = r; });
     let acctBServer = {
-      owner_id: 'b', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'b', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
     };
     let active: 'A' | 'B' = 'A';
@@ -938,14 +951,14 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
           if (active === 'A') {
             oldPutStarted();
             await oldPutGate;
-            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+            return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
           }
           const body = JSON.parse(String(init.body));
-          acctBServer = { ...acctBServer, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          acctBServer = { ...acctBServer, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: acctBServer.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(active === 'A'
-          ? { owner_id: 'a', desktop_id: 'primary', active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)] }
+          ? { owner_id: 'a', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)] }
           : acctBServer), { status: 200 });
       }
       return new Response('{}', { status: 404 });
@@ -984,8 +997,8 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
         if (init?.method === 'PUT') {
           if (failPut) return new Response('{"error":"busy"}', { status: 503 });
           const body = JSON.parse(String(init.body));
-          acctBServer = { ...acctBServer, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          acctBServer = { ...acctBServer, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+          return new Response(JSON.stringify({ ok: true, revision: acctBServer.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(acctBServer), { status: 200 });
       }
@@ -1019,11 +1032,11 @@ describe('Round 4 structural invariants A-D', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           puts.push(JSON.parse(String(init.body)));
-          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
         }
         getStarted();
         await getGate;
-        return new Response(JSON.stringify({ owner_id: 'acct-a', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+        return new Response(JSON.stringify({ owner_id: 'acct-a', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -1081,12 +1094,13 @@ describe('Round 4 structural invariants A-D', () => {
       }
       if (path === DESKTOP_STATE_PATH && init?.method === 'PUT') {
         puts++;
-        return new Response('{"ok":true}', { status: 200 });
+        return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
       }
       if (path === DESKTOP_STATE_PATH) {
         return new Response(JSON.stringify({
           owner_id: ownerOnServer,
           desktop_id: 'primary',
+          revision: REV(1),
           active_window_id: 'paper:front',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1), exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2)],
         }), { status: 200 });
@@ -1138,6 +1152,7 @@ describe('Round 4 structural invariants A-D', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'radio:',
       windows: [
         SVELTE_WINDOW,
@@ -1150,8 +1165,8 @@ describe('Round 4 structural invariants A-D', () => {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
           puts.push(body);
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1165,6 +1180,7 @@ describe('Round 4 structural invariants A-D', () => {
     // Device B concurrently moves radio: to (700, 300) and minimizes it.
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(2),
       windows: [
         SVELTE_WINDOW,
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 1),
@@ -1206,12 +1222,13 @@ describe('Round 4 structural invariants A-D', () => {
     const serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [exactWin('paper:front', { x: 1900, y: 100, width: 1600, height: 1100 }, 1)],
     };
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') { puts.push(JSON.parse(String(init.body))); return new Response('{"ok":true}', { status: 200 }); }
+        if (init?.method === 'PUT') { puts.push(JSON.parse(String(init.body))); return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 }); }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
       return new Response('{}', { status: 404 });
@@ -1276,6 +1293,7 @@ describe('Round 4 structural invariants A-D', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -1289,8 +1307,8 @@ describe('Round 4 structural invariants A-D', () => {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
           puts.push(body);
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1345,6 +1363,7 @@ describe('Round 4 structural invariants A-D', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -1375,8 +1394,8 @@ describe('Round 4 structural invariants A-D', () => {
         if (offline) return new Response('{"error":"down"}', { status: 503 });
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1405,15 +1424,18 @@ describe('Round 4 structural invariants A-D', () => {
     let serverDesktop = {
       owner_id: 'u1',
       desktop_id: 'primary',
+      revision: REV(1),
       active_window_id: 'radio:',
       windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
     };
+    let revN = 1;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          revN += 1;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(revN) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1442,10 +1464,11 @@ describe('Round 4 structural invariants A-D', () => {
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (offline) return new Response('{"error":"down"}', { status: 503 });
-        if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+        if (init?.method === 'PUT') return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
         return new Response(JSON.stringify({
           owner_id: 'u1',
           desktop_id: 'primary',
+          revision: REV(1),
           active_window_id: 'paper:front',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1), exactWin('paper:front', { x: 120, y: 80, width: 640, height: 480 }, 2)],
         }), { status: 200 });
@@ -1499,6 +1522,7 @@ describe('Round 4 structural invariants A-D', () => {
         return new Response(JSON.stringify({
           owner_id: 'u1',
           desktop_id: 'primary',
+          revision: REV(1),
           active_window_id: 'radio:',
           windows: [{ ...exactWin('radio:', { x: 100, y: 100, width: 600, height: 400 }, 1), app_context: { exact_v: 1, address: 'radio:', opener: '', pinned: false, has_geometry: false } }],
         }), { status: 200 });
@@ -1521,8 +1545,8 @@ describe('Round 4 structural invariants A-D', () => {
     let putsAfterTransition = 0;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') { putsAfterTransition++; return new Response('{"ok":true}', { status: 200 }); }
-        return new Response(JSON.stringify({ owner_id: 'u2', desktop_id: 'primary', active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)] }), { status: 200 });
+        if (init?.method === 'PUT') { putsAfterTransition++; return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 }); }
+        return new Response(JSON.stringify({ owner_id: 'u2', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:', windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)] }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -1544,7 +1568,7 @@ describe('Round 4 structural invariants A-D', () => {
           throw new Error('the answer was let go before this fetch');
         }
         return new Response(JSON.stringify({
-          owner_id: 'u1', desktop_id: 'primary', active_window_id: 'radio:',
+          owner_id: 'u1', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
         }), { status: 200 });
       }
@@ -1599,11 +1623,11 @@ describe('Round 5 structural shifts 1-4', () => {
     const startedGet = new Promise<void>((r) => { getStarted = r; });
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+        if (init?.method === 'PUT') return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
         getStarted();
         await getGate;
         return new Response(JSON.stringify({
-          owner_id: 'acct-a', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '',
+          owner_id: 'acct-a', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '',
         }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
@@ -1685,9 +1709,9 @@ describe('Round 5 structural shifts 1-4', () => {
 
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+        if (init?.method === 'PUT') return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
         return new Response(JSON.stringify({
-          owner_id: 'u-1b', desktop_id: 'primary', active_window_id: 'radio:',
+          owner_id: 'u-1b', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
         }), { status: 200 });
       }
@@ -1730,7 +1754,7 @@ describe('Round 5 structural shifts 1-4', () => {
     } as never;
     globalThis.fetch = (async (u: string) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
-        return new Response(JSON.stringify({ owner_id: 'u-1c', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+        return new Response(JSON.stringify({ owner_id: 'u-1c', desktop_id: 'primary', revision: REV(1), windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
@@ -1748,15 +1772,15 @@ describe('Round 5 structural shifts 1-4', () => {
     bindSignedIn(key, 'comp-r5-1k');
     const { storage, files } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-1k', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-1k', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
     };
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1814,7 +1838,7 @@ describe('Round 5 structural shifts 1-4', () => {
     const { storage, files } = memStorage();
     const puts: Array<{ windows: ServerWindowState[] }> = [];
     let serverDesktop = {
-      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 1200, height: 700 }, 2),
@@ -1825,8 +1849,8 @@ describe('Round 5 structural shifts 1-4', () => {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
           puts.push(body);
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1861,18 +1885,20 @@ describe('Round 5 structural shifts 1-4', () => {
     bindSignedIn();
     const { storage } = memStorage();
     let serverDesktop = {
-      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 900, y: 80, width: 600, height: 460 }, 2),
       ],
     };
+    let revN = 1;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          revN += 1;
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(revN) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1888,8 +1914,10 @@ describe('Round 5 structural shifts 1-4', () => {
     // X2: restore at 1600x1000, passive commit, Device B moves paper:front to (200, 50), shrink to 900x600, focus radio:.
     const initial = await s1.restore(wide);
     await commitT(initial, wide, { appliedToken: 1 });
+    revN += 1;
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(revN),
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 200, y: 50, width: 600, height: 460 }, 2),
@@ -1903,8 +1931,9 @@ describe('Round 5 structural shifts 1-4', () => {
     // X4: reset, Device B moves paper:front to (200, 50), user drags radio: to (40, 40) and pushes.
     P.forget();
     resetDesktopSyncForTest();
+    revN += 1;
     serverDesktop = {
-      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u1', desktop_id: 'primary', revision: REV(revN), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 900, y: 80, width: 600, height: 460 }, 2),
@@ -1915,8 +1944,10 @@ describe('Round 5 structural shifts 1-4', () => {
     const commitT2 = s2.commit as (s: Awaited<ReturnType<typeof s2.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
     const boot2 = await s2.restore(wide);
     await commitT2(boot2, wide, { appliedToken: 1 });
+    revN += 1;
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(revN),
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 200, y: 50, width: 600, height: 460 }, 2),
@@ -1948,7 +1979,7 @@ describe('Round 5 structural shifts 1-4', () => {
     bindSignedIn();
     const { storage } = memStorage();
     let serverDesktop = {
-      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -1958,8 +1989,8 @@ describe('Round 5 structural shifts 1-4', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -1993,7 +2024,7 @@ describe('Round 5 structural shifts 1-4', () => {
     const { storage, files } = memStorage();
     let offline = true;
     let serverDesktop = {
-      owner_id: 'cookie-b4', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'cookie-b4', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -2028,8 +2059,8 @@ describe('Round 5 structural shifts 1-4', () => {
         if (offline) return new Response('{"error":"down"}', { status: 503 });
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -2072,10 +2103,10 @@ describe('Round 5 structural shifts 1-4', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           puts.push(JSON.parse(String(init.body)));
-          return new Response('{"ok":true}', { status: 200 });
+          return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
         }
         return new Response(JSON.stringify({
-          owner_id: 'u-n1', desktop_id: 'primary', active_window_id: 'paper:front',
+          owner_id: 'u-n1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
           windows: [
             exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
             exactWin('paper:front', { x: 200, y: 100, width: 640, height: 480 }, 2),
@@ -2116,7 +2147,7 @@ describe('Round 5 structural shifts 1-4', () => {
       recency: ['settings:root', 'radio:'],
     })));
     let serverDesktop = {
-      owner_id: 'cookie-n2', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'cookie-n2', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 120, y: 80, width: 640, height: 480 }, 2),
@@ -2143,8 +2174,8 @@ describe('Round 5 structural shifts 1-4', () => {
       if (path === DESKTOP_STATE_PATH) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -2192,7 +2223,7 @@ describe('Round 5 structural shifts 1-4', () => {
       recency: pagesSeed.slice().reverse().map((p) => p.address),
     })));
     let serverDesktop = {
-      owner_id: 'u-n3', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-n3', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [SVELTE_WINDOW] as ServerWindowState[],
     };
     let getCount = 0;
@@ -2200,8 +2231,8 @@ describe('Round 5 structural shifts 1-4', () => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         getCount += 1;
         const body = JSON.stringify(serverDesktop);
@@ -2209,6 +2240,7 @@ describe('Round 5 structural shifts 1-4', () => {
           // Inject seed-1 after GET #1 so only an explicit close op can keep it out on PUT.
           serverDesktop = {
             ...serverDesktop,
+            revision: REV(2),
             windows: [
               SVELTE_WINDOW,
               exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -2252,7 +2284,7 @@ describe('Round 5 structural shifts 1-4', () => {
       }
       if (path === DESKTOP_STATE_PATH) {
         return new Response(JSON.stringify({
-          owner_id: '', desktop_id: 'primary', active_window_id: 'radio:',
+          owner_id: '', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
         }), { status: 200 });
       }
@@ -2306,7 +2338,7 @@ describe('Round 5 structural shifts 1-4', () => {
     const put1Gate = new Promise<void>((r) => { releasePut1 = r; });
     const put1Ready = new Promise<void>((r) => { put1Started = r; });
     let serverDesktop = {
-      owner_id: 'u-nb5', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-nb5', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -2321,16 +2353,17 @@ describe('Round 5 structural shifts 1-4', () => {
           if (putCount === 1) {
             put1Started();
             await put1Gate;
-            serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+            serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
             // Device B moves paper:front to x=777 right after PUT #1 lands (before PUT #2 GET).
             serverDesktop = {
               ...serverDesktop,
+              revision: REV(3),
               windows: serverDesktop.windows.map((w) => (w.window_id === 'paper:front' ? { ...w, geometry: { ...w.geometry, x: 777 } } : w)),
             };
-            return new Response('{"ok":true}', { status: 200 });
+            return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 });
           }
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(4) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -2367,7 +2400,7 @@ describe('Round 6 blockers and NBs', () => {
     const { storage } = memStorage();
     let puts = 0;
     let serverDesktop = {
-      owner_id: 'cookie-r6-2b1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'cookie-r6-2b1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 120, y: 80, width: 640, height: 480 }, 2),
@@ -2385,8 +2418,8 @@ describe('Round 6 blockers and NBs', () => {
         if (init?.method === 'PUT') {
           puts += 1;
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -2478,7 +2511,7 @@ describe('Round 6 blockers and NBs', () => {
     let authStatus = 503;
     let activeUser = 'cookie-r6-b2-a';
     let serverDesktop = {
-      owner_id: 'cookie-r6-b2-a', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'cookie-r6-b2-a', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -2496,8 +2529,8 @@ describe('Round 6 blockers and NBs', () => {
       if (path === DESKTOP_STATE_PATH) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify({ ...serverDesktop, owner_id: activeUser }), { status: 200 });
       }
@@ -2549,7 +2582,7 @@ describe('Round 6 blockers and NBs', () => {
       activeUser = 'cookie-r6-b2-b';
       let putsB = 0;
       serverDesktop = {
-        owner_id: 'cookie-r6-b2-b', desktop_id: 'primary', active_window_id: 'radio:',
+        owner_id: 'cookie-r6-b2-b', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
         windows: [SVELTE_WINDOW],
       };
       globalThis.fetch = (async (u: string, init?: RequestInit) => {
@@ -2561,7 +2594,7 @@ describe('Round 6 blockers and NBs', () => {
           return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-cookie-r6-b2-b', current: true }] }), { status: 200 });
         }
         if (path === DESKTOP_STATE_PATH) {
-          if (init?.method === 'PUT') { putsB += 1; return new Response('{"ok":true}', { status: 200 }); }
+          if (init?.method === 'PUT') { putsB += 1; return new Response(JSON.stringify({ ok: true, revision: REV(2) }), { status: 200 }); }
           return new Response(JSON.stringify(serverDesktop), { status: 200 });
         }
         return new Response('{}', { status: 404 });
@@ -2655,7 +2688,7 @@ describe('Round 6 blockers and NBs', () => {
     bindSignedIn('choir_sk_test-r6-nb1', 'comp-nb1');
     const { storage } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-r6-nb1', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u-r6-nb1', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [{
         window_id: 'paper:front',
         app_id: 'paper',
@@ -2677,8 +2710,8 @@ describe('Round 6 blockers and NBs', () => {
               ? Object.fromEntries(Object.keys(w.app_context).sort().map((k) => [k, w.app_context![k]]))
               : undefined,
           }));
-          serverDesktop = { ...serverDesktop, windows: sortedWindows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: sortedWindows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         return new Response(JSON.stringify(serverDesktop), { status: 200 });
       }
@@ -2702,7 +2735,7 @@ describe('Round 6 blockers and NBs', () => {
     globalThis.fetch = (async (u: string) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         return new Response(JSON.stringify({
-          owner_id: 'u-nb3', desktop_id: 'primary', active_window_id: 'radio:',
+          owner_id: 'u-nb3', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
           windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
         }), { status: 200 });
       }
@@ -2867,7 +2900,7 @@ describe('Round 7 blockers and NBs', () => {
     globalThis.fetch = (async (u: string) => {
       if (String(u).endsWith(DESKTOP_STATE_PATH)) {
         return new Response(JSON.stringify({
-          owner_id: 'u-r7-2n3', desktop_id: 'primary', active_window_id: '', windows: [SVELTE_WINDOW],
+          owner_id: 'u-r7-2n3', desktop_id: 'primary', revision: REV(1), active_window_id: '', windows: [SVELTE_WINDOW],
         }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
@@ -2896,7 +2929,9 @@ describe('Round 7 blockers and NBs', () => {
       getDesktop: () => { owner_id: string; desktop_id: string; active_window_id: string; windows: ServerWindowState[] },
       setDesktop: (w: ServerWindowState[], a: string) => void,
       onPut?: () => void,
-    ) => (async (u: string, init?: RequestInit) => {
+    ) => {
+      let rev = 1;
+      return (async (u: string, init?: RequestInit) => {
       const path = new URL(String(u)).pathname;
       if (path === '/auth/session') {
         const st = getStatus();
@@ -2911,12 +2946,14 @@ describe('Round 7 blockers and NBs', () => {
           onPut?.();
           const body = JSON.parse(String(init.body));
           setDesktop(body.windows, body.active_window_id);
-          return new Response('{"ok":true}', { status: 200 });
+          rev += 1;
+          return new Response(JSON.stringify({ ok: true, revision: REV(rev) }), { status: 200 });
         }
-        return new Response(JSON.stringify(getDesktop()), { status: 200 });
+        return new Response(JSON.stringify({ ...getDesktop(), revision: REV(rev) }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     }) as never;
+    };
 
     try {
       // X1: tagged PAGES_FILE -> pagesView -> pagesOpen('early') before pull starts -> pull + push keeps and uploads early.
@@ -3139,7 +3176,7 @@ describe('Round 7 blockers and NBs', () => {
     const getBReady = new Promise<void>((r) => { getBStarted = r; });
     let holdGetB = true;
     let serverDesktopB = {
-      owner_id: 'cookie-r7-1b5-b', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'cookie-r7-1b5-b', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
     };
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
@@ -3153,8 +3190,8 @@ describe('Round 7 blockers and NBs', () => {
       if (path === DESKTOP_STATE_PATH) {
         if (init?.method === 'PUT') {
           const body = JSON.parse(String(init.body));
-          serverDesktopB = { ...serverDesktopB, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktopB = { ...serverDesktopB, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktopB.revision }), { status: 200 });
         }
         if (holdGetB) {
           holdGetB = false;
@@ -3220,7 +3257,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     const started = new Promise<void>((r) => { getStarted = r; });
     let holdGet = true;
     let serverDesktop = {
-      owner_id: 'r8-b', desktop_id: 'primary', active_window_id: 'textures:',
+      owner_id: 'r8-b', desktop_id: 'primary', revision: REV(1), active_window_id: 'textures:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3240,8 +3277,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
         if (init?.method === 'PUT') {
           puts += 1;
           const body = JSON.parse(String(init.body));
-          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-          return new Response('{"ok":true}', { status: 200 });
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+          return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
         }
         if (holdGet) {
           holdGet = false;
@@ -3318,7 +3355,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
         const started = new Promise<void>((r) => { getStarted = r; });
         let holdGet = true;
         let serverDesktop = {
-          owner_id: 'r8-b', desktop_id: 'primary', active_window_id: 'paper:front',
+          owner_id: 'r8-b', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
           windows: [
             exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
             exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3337,8 +3374,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
             if (init?.method === 'PUT') {
               puts += 1;
               const body = JSON.parse(String(init.body));
-              serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-              return new Response('{"ok":true}', { status: 200 });
+              serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+              return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
             }
             if (holdGet) {
               holdGet = false;
@@ -3373,7 +3410,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     bindSignedIn(key, 'comp-r8-2');
     const { storage, files } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-r8-2', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u-r8-2', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3388,8 +3425,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(3) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       if (holdNextGet) {
         holdNextGet = false;
@@ -3406,6 +3443,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(2),
       active_window_id: 'textures:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -3456,7 +3494,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     bindSignedIn(key, 'comp-r8-2-rev');
     const { storage, files } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-r8-2-rev', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u-r8-2-rev', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3475,8 +3513,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       gets += 1;
       if (gets === 1) {
@@ -3498,6 +3536,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     await ready0;
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(3),
       active_window_id: 'textures:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -3529,6 +3568,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     const g2Ready = new Promise<void>((r) => { g2Start = r; });
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(4),
       active_window_id: 'radio:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -3538,7 +3578,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     let holdFirst = true;
     globalThis.fetch = (async (u: string, init?: RequestInit) => {
       if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
-      if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+      if (init?.method === 'PUT') return new Response(JSON.stringify({ ok: true, revision: REV(5) }), { status: 200 });
       if (holdFirst) {
         holdFirst = false;
         const captured = JSON.stringify(serverDesktop);
@@ -3552,6 +3592,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     await g2Ready;
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(6),
       active_window_id: 'textures:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -3572,7 +3613,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     bindSignedIn(key, 'comp-r8-2-push');
     const { storage, files } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-r8-2-push', desktop_id: 'primary', active_window_id: 'paper:front',
+      owner_id: 'u-r8-2-push', desktop_id: 'primary', revision: REV(1), active_window_id: 'paper:front',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3582,8 +3623,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       return new Response(JSON.stringify(serverDesktop), { status: 200 });
     }) as never;
@@ -3601,8 +3642,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(4) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       gets += 1;
       if (holdPushGet) {
@@ -3619,6 +3660,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     await pushStarted;
     serverDesktop = {
       ...serverDesktop,
+      revision: REV(3),
       active_window_id: 'textures:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
@@ -3655,7 +3697,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     const { storage, files } = memStorage();
     let offline = false;
     let serverDesktop = {
-      owner_id: 'u-r8-3', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-r8-3', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('pub:/pub/texture/r8-close', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3667,8 +3709,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (offline) return new Response('{"error":"down"}', { status: 503 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       return new Response(JSON.stringify(serverDesktop), { status: 200 });
     }) as never;
@@ -3719,7 +3761,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     const { storage } = memStorage();
     let offline = false;
     let serverDesktop = {
-      owner_id: 'u-r8-3-desk', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-r8-3-desk', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         exactWin('pub:/pub/texture/r8-desk', { x: 100, y: 80, width: 600, height: 460 }, 2),
@@ -3731,8 +3773,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (offline) return new Response('{"error":"down"}', { status: 503 });
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       return new Response(JSON.stringify(serverDesktop), { status: 200 });
     }) as never;
@@ -3759,7 +3801,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     bindSignedIn(key, 'comp-r8-3-partial');
     const { storage, files } = memStorage();
     let serverDesktop = {
-      owner_id: 'u-r8-3-partial', desktop_id: 'primary', active_window_id: 'radio:',
+      owner_id: 'u-r8-3-partial', desktop_id: 'primary', revision: REV(1), active_window_id: 'radio:',
       windows: [
         exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
         ...Array.from({ length: 18 }, (_, i) => exactWin(`pub:/pub/texture/r8-${i + 1}`, { x: 40 + i, y: 60 + i, width: 520, height: 400 }, i + 2)),
@@ -3772,8 +3814,8 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
       if (init?.method === 'PUT') {
         puts += 1;
         const body = JSON.parse(String(init.body));
-        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
-        return new Response('{"ok":true}', { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id, revision: REV(2) };
+        return new Response(JSON.stringify({ ok: true, revision: serverDesktop.revision }), { status: 200 });
       }
       return new Response(JSON.stringify(serverDesktop), { status: 200 });
     }) as never;
@@ -3807,7 +3849,7 @@ describe('Round 9: conditional desktop save boundary and durable offline owner e
   test('R9-1B parseServerDesktopState carries opaque string token and defaults to empty', () => {
     const token = `sha256:${'a'.repeat(64)}`;
     expect(parseServerDesktopState({ revision: token }).revision).toBe(token);
-    expect(parseServerDesktopState({ revision: '12' }).revision).toBe('12');
+    expect(parseServerDesktopState({ revision: '12' }).revision).toBe('');
     expect(parseServerDesktopState({}).revision).toBe('');
     expect(parseServerDesktopState({ revision: 7 }).revision).toBe('');
     expect(parseServerDesktopState({ revision: '   ' }).revision).toBe('');
@@ -4149,5 +4191,385 @@ describe('Round 9 B2 matching provenance and single delta slot', () => {
     expect(delta.ownerDigest).toBe(ownerA);
     expect(delta.closed).toContain('pub:/pub/texture/background');
     expect(JSON.stringify(delta)).not.toContain('foreign');
+  });
+});
+
+
+describe('Shared Exact version skew: token validation, unconfirmed PUT/ACK, ambiguous reconciliation', () => {
+  const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+  const tok = (n: number) => `sha256:${n.toString(16).padStart(64, '0')}`;
+  const skewDesktop = (extra: Record<string, unknown> = {}) => ({
+    owner_id: 'u-skew',
+    desktop_id: 'primary',
+    active_window_id: 'radio:',
+    windows: [
+      exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+      exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+    ],
+    ...extra,
+  });
+
+  test('validator matches server format: trim, sha256:, 64 hex case-insensitive; malformed rejected', () => {
+    const mixed = `sha256:${'aB'.repeat(32)}`;
+    expect(parseServerDesktopState({ revision: mixed }).revision).toBe(mixed);
+    expect(parseServerDesktopState({ revision: `  ${mixed}  ` }).revision).toBe(mixed);
+    const upper = `sha256:${'A'.repeat(64)}`;
+    expect(parseServerDesktopState({ revision: upper }).revision).toBe(upper);
+    const bad: unknown[] = [
+      '', '   ', '12', 7, null, undefined,
+      `sha256:${'a'.repeat(63)}`, `sha256:${'a'.repeat(65)}`,
+      `sha256:${'g'.repeat(64)}`, `SHA256:${'a'.repeat(64)}`, `md5:${'a'.repeat(64)}`,
+      `sha256-${'a'.repeat(64)}`,
+    ];
+    for (const revision of bad) expect(parseServerDesktopState({ revision }).revision).toBe('');
+  });
+
+  test('old-server GET without revision: reads/cache work, edit durable across reload, zero PUT; upgrade recovery sends conditional PUT', async () => {
+    const key = 'choir_sk_test-r9-skew-old';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-r9-skew-old');
+    const { storage, files } = memStorage();
+    let serverRevision = '';
+    let serverDesktop: Record<string, unknown> = skewDesktop({ owner_id: 'u-r9-skew-old' });
+    let puts = 0;
+    const putBodies: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        putBodies.push(body);
+        if (serverRevision === '') return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        if (body.expected_revision !== serverRevision) return new Response('{"error":"desktop state changed"}', { status: 409 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(20 + puts);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, ...(serverRevision ? { revision: serverRevision } : {}) }), { status: 200 });
+    }) as never;
+
+    await P.syncPagesFromServer(storage);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe('');
+    expect(files.has(DESK_FRAMES_FILE)).toBe(true);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toEqual(
+      expect.arrayContaining(['radio:', 'paper:front']),
+    );
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await flushDesktopDeltaWrites();
+    const epochBefore = desktopSyncEpoch();
+    const snapBefore = desktopSnapshotRevision();
+    const cacheBefore = new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!);
+    const outcome = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(outcome.ok).toBe(false);
+    expect(puts).toBe(0);
+    expect(desktopSyncEpoch()).toBe(epochBefore);
+    expect(desktopSnapshotRevision()).toBe(snapBefore);
+    expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
+    expect(hasPendingDesktopDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(delta.ownerDigest).toBe(owner);
+    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(delta.held).not.toBe(true);
+
+    // Reload without the server upgrade: remains durable, no PUT.
+    P.forget();
+    resetDesktopSyncForTest();
+    const oldAgain = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(oldAgain.ok).toBe(false);
+    expect(puts).toBe(0);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+
+    // Upgraded server with valid revision: conditional PUT applies durable edit and clears delta.
+    serverRevision = tok(1);
+    const upgraded = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(upgraded.ok).toBe(true);
+    expect(puts).toBe(1);
+    expect(putBodies[0].expected_revision).toBe(tok(1));
+    expect(putBodies[0].windows.map((w: { window_id: string }) => w.window_id)).toContain('mailbox:inbox');
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(21));
+    await flushDesktopDeltaWrites();
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+
+  test('malformed GET revision tokens behave like old server: reads work, edit durable, zero PUT', async () => {
+    const malformed = [
+      '12',
+      `sha256:${'a'.repeat(63)}`,
+      `sha256:${'g'.repeat(64)}`,
+      `SHA256:${'a'.repeat(64)}`,
+      `md5:${'a'.repeat(64)}`,
+    ];
+    for (let i = 0; i < malformed.length; i += 1) {
+      P.forget();
+      resetDesktopSyncForTest();
+      const key = `choir_sk_test-r9-skew-bad-${i}`;
+      bindSignedIn(key, `comp-r9-skew-bad-${i}`);
+      const { storage, files } = memStorage();
+      let puts = 0;
+      globalThis.fetch = (async (u: string, init?: RequestInit) => {
+        if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+        if (init?.method === 'PUT') { puts += 1; return new Response('{"ok":true}', { status: 200 }); }
+        return new Response(JSON.stringify({ ...skewDesktop({ owner_id: 'u-skew' }), revision: malformed[i] }), { status: 200 });
+      }) as never;
+      await P.syncPagesFromServer(storage);
+      expect(cachedRemoteDesktop()?.remote.revision).toBe('');
+      expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('radio:');
+      await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+      const res = await P.syncPagesToServer(storage, { allowWebProbe: false });
+      expect(res.ok).toBe(false);
+      expect(puts).toBe(0);
+      await flushDesktopDeltaWrites();
+      const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+      expect(delta.ownerDigest).toBe(sha256(key));
+      expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+      expect(desktopHasAmbiguousDelta()).toBe(false);
+    }
+  });
+
+  test('missing/invalid ACK: no premature commit; accepted payload reconciles via fresh GET with no second PUT', async () => {
+    const key = 'choir_sk_test-r9-skew-ack-absorbed';
+    bindSignedIn(key, 'comp-r9-skew-ack-absorbed');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = skewDesktop({ owner_id: 'u-skew' });
+    let puts = 0;
+    let gets = 0;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expect(body.expected_revision).toBe(tok(1));
+        // Write lands on server, but ACK has no valid revision.
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      gets += 1;
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(true);
+    expect(puts).toBe(1);
+    expect(gets).toBe(3); // pull + pre-PUT GET + reconcile GET
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(2));
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+  });
+
+  test('unaccepted empty ACK with unchanged valid base retries conditionally with valid fresh revision', async () => {
+    bindSignedIn('choir_sk_test-r9-skew-ack-retry', 'comp-r9-skew-ack-retry');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = skewDesktop({ owner_id: 'u-skew' });
+    let puts = 0;
+    const expected: string[] = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        expected.push(body.expected_revision);
+        expect(body.expected_revision).toBe(tok(1));
+        if (puts === 1) return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true, revision: tok(2) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(true);
+    expect(puts).toBe(2);
+    expect(expected).toEqual([tok(1), tok(1)]);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(2));
+    await flushDesktopDeltaWrites();
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+
+  test('persistent malformed/missing ACK is bounded, leaves snapshot/cache/epoch unchanged and delta restored persisted dirty', async () => {
+    bindSignedIn('choir_sk_test-r9-skew-ack-bounded', 'comp-r9-skew-ack-bounded');
+    const { storage, files } = memStorage();
+    const serverRevision = tok(1);
+    const serverDesktop: Record<string, any> = skewDesktop({ owner_id: 'u-skew' });
+    let puts = 0;
+    const acks: Array<Record<string, unknown>> = [{ ok: true }, { ok: true, revision: '12' }, { ok: true, revision: 7 }, { ok: true, revision: `sha256:${'g'.repeat(64)}` }, { ok: true, revision: `sha256:${'a'.repeat(63)}` }];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        const ack = acks[Math.min(puts, acks.length - 1)];
+        puts += 1;
+        return new Response(JSON.stringify(ack), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await flushDesktopDeltaWrites();
+    const epochBefore = desktopSyncEpoch();
+    const snapBefore = desktopSnapshotRevision();
+    const cacheBefore = new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!);
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(5); // bounded MAX_UNCONFIRMED_ACK_RECONCILES=4 -> 5 attempts
+    expect(desktopSyncEpoch()).toBe(epochBefore);
+    expect(desktopSnapshotRevision()).toBe(snapBefore);
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(1));
+    expect(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!)).toBe(cacheBefore);
+    expect(hasPendingDesktopDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(delta.ownerDigest).toBe(sha256('choir_sk_test-r9-skew-ack-bounded'));
+    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+  });
+
+  test('ambiguous ACK: A opens W, ACK invalid, B closes W before reconcile GET -> fresh no-W committed, held durable, no replay/resurrection, explicit reapply/discard', async () => {
+    const key = 'choir_sk_test-r9-skew-ambiguous';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-r9-skew-ambiguous');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = skewDesktop({ owner_id: 'u-skew' });
+    let puts = 0;
+    const putBodies: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        putBodies.push(body);
+        // A's first PUT is accepted but the ACK has no valid revision; explicit reapply gets a real ACK.
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        if (puts === 1) {
+          serverRevision = tok(2);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        serverRevision = tok(4);
+        return new Response(JSON.stringify({ ok: true, revision: tok(4) }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    await flushDesktopDeltaWrites();
+    // After A's PUT is accepted but before reconciliation GET, B closes W and advances the revision.
+    let closedByB = false;
+    const baseFetch = globalThis.fetch as unknown as (u: string, init?: RequestInit) => Promise<Response>;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!closedByB && puts === 1 && String(u).endsWith(DESKTOP_STATE_PATH) && init?.method !== 'PUT') {
+        closedByB = true;
+        serverDesktop = {
+          ...serverDesktop,
+          windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox'),
+        };
+        serverRevision = tok(3);
+      }
+      return baseFetch(u, init);
+    }) as never;
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1); // no automatic replay/second PUT
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(3));
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('mailbox:inbox')).toBe(false);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const delta = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(delta.ownerDigest).toBe(owner);
+    expect(delta.held).toBe(true);
+    expect(delta.opened.map((p: { address: string }) => p.address)).toContain('mailbox:inbox');
+
+    // Reload/old-server/fresh pull does not resurrect W; held stays owner-tagged.
+    P.forget();
+    resetDesktopSyncForTest();
+    await P.syncPagesFromServer(storage);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).not.toContain('mailbox:inbox');
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('mailbox:inbox')).toBe(false);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(puts).toBe(1);
+
+    // Explicit reapply clears held and conditionally sends W with the current fresh revision.
+    const reapplied = await reapplyAmbiguousDesktopDelta(storage);
+    expect(reapplied).toBe(true);
+    expect(puts).toBe(2);
+    expect(putBodies[1].expected_revision).toBe(tok(3));
+    expect(cachedRemoteDesktop()?.remote.revision).toBe(tok(4));
+    expect(cachedRemoteDesktop()?.remote.byAddress.has('mailbox:inbox')).toBe(true);
+    await P.syncPagesFromServer(storage);
+    expect((await P.pagesView(storage)).rows.map((r) => r.address)).toContain('mailbox:inbox');
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(hasPendingDesktopDelta()).toBe(false);
+    expect(files.has(DELTA_FILE)).toBe(false);
+  });
+
+  test('ambiguous held delta: explicit discard clears held/file without PUT; foreign bytes untouched and wipe removes held', async () => {
+    const key = 'choir_sk_test-r9-skew-discard';
+    const owner = sha256(key);
+    bindSignedIn(key, 'comp-r9-skew-discard');
+    const { storage, files } = memStorage();
+    let serverRevision = tok(1);
+    let serverDesktop: Record<string, any> = skewDesktop({ owner_id: 'u-skew' });
+    let puts = 0;
+    let closeW = false;
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body));
+        serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+        serverRevision = tok(2);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (closeW && puts === 1) {
+        closeW = false;
+        serverDesktop = { ...serverDesktop, windows: (serverDesktop.windows as any[]).filter((w) => w.window_id !== 'mailbox:inbox') };
+        serverRevision = tok(3);
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage);
+    await P.pagesOpen(storage, 'mailbox:inbox', 'Mail');
+    closeW = true;
+    const out = await P.syncPagesToServer(storage, { allowWebProbe: false });
+    expect(out.ok).toBe(false);
+    expect(puts).toBe(1);
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    await flushDesktopDeltaWrites();
+    const heldBytes = new TextDecoder().decode(files.get(DELTA_FILE)!);
+    expect(JSON.parse(heldBytes).held).toBe(true);
+
+    const discarded = await discardAmbiguousDesktopDelta(storage);
+    expect(discarded).toBe(true);
+    expect(desktopHasAmbiguousDelta()).toBe(false);
+    expect(puts).toBe(1);
+    expect(files.has(DELTA_FILE)).toBe(false);
+    await flushDesktopDeltaWrites();
+
+    // Foreign delta bytes are never touched by discard on another owner.
+    const foreign = new TextEncoder().encode(JSON.stringify({
+      ownerDigest: 'web-cookie:foreign-owner',
+      opened: [{ address: 'pub:/pub/texture/foreign', kind: 'reader', title: 'Foreign', opener: 'radio:', pinned: false }],
+      closed: [], pinned: [], focused: 'pub:/pub/texture/foreign', frameOps: [], stageFocus: null, seq: 3, held: true,
+    }));
+    files.set(DELTA_FILE, foreign);
+    files.delete(P.PAGES_FILE);
+    files.delete(DESK_FRAMES_FILE);
+    expect(await discardAmbiguousDesktopDelta(storage)).toBe(false);
+    expect(new TextDecoder().decode(files.get(DELTA_FILE)!)).toBe(new TextDecoder().decode(foreign));
+    await wipeDesktopSync(storage);
+    expect(files.has(DELTA_FILE)).toBe(false);
   });
 });
