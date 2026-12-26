@@ -51,7 +51,7 @@ describe('C3 and C4 a show\'s clips', () => {
   test('its own clips by feed, ordered, with quote, story and length', async () => {
     const r = await C.showClips('podcast:show/' + encodeURIComponent(FEED), 0);
     expect(r.rows.map((x) => x.clipID)).toEqual(['clip-000000000001', 'clip-000000000002', 'clip-000000000004']);
-    expect(r.rows[0]).toEqual({ clipID: 'clip-000000000001', show: 'Synthetic Hour', episode: 'Episode One', length: '1 min', quote: 'A quote 1.', story: 'Story 1', episodeOnly: false });
+    expect(r.rows[0]).toEqual({ clipID: 'clip-000000000001', show: 'Synthetic Hour', episode: 'Episode One', length: '1 min', quote: 'A quote 1.', story: 'Story 1', episodeOnly: false, readStory: false });
     expect(r.rows[1].episodeOnly).toBe(true);
   });
   test('asked once, and again after a retry; the request is public and names the feed', async () => {
@@ -461,6 +461,101 @@ describe('Latest Clips', () => {
     }
     expect(calls).toHaveLength(1);
   });
+  // docs/problems/shows-latest-clips-stale-rows-2026-12-26.md, F1 to F8.
+  const mk = (n: number) => ({ ...body.clips[0], clip_id: 'clip-' + n });
+  const span = (from: number, count: number) => Array.from({ length: count }, (_, i) => mk(from + i));
+  const ids = (clips: { clip_id?: unknown }[]) => clips.map((c) => c.clip_id);
+  const shelfIDs = async (tick: number) => (await C.latestClips('shows:', 0, tick)).rows.map((r) => r.clipID);
+  const answer = (clips: unknown[]) => { handler = () => Response.json({ clips }); };
+
+  test('F1 F2 membership and order follow the newest answer across the twelve-row cap; dropped clips stay cached', async () => {
+    answer(span(100, 15));
+    expect(await shelfIDs(0)).toEqual(ids(span(100, 12)));
+    const rotated = [...span(200, 8), mk(113), mk(101), ...span(300, 5)];
+    answer(rotated);
+    expect(await shelfIDs(1)).toEqual(ids(rotated.slice(0, 12)));
+    answer([mk(101), mk(100)]);
+    expect(await shelfIDs(2)).toEqual(ids([mk(101), mk(100)]));
+    expect(C.clipRecordFor('clip-200')).not.toBe('');
+    expect((await C.clipAct('play', 'clip-200')).play.clip).toBe('clip-200');
+  });
+
+  test('F3 show, route and remembered clips are cached but never join or reorder the shelf', async () => {
+    handler = (u) => Response.json({ clips: u.searchParams.has('feed') ? [mk(900), mk(101)] : u.searchParams.has('route') ? [mk(901)] : [mk(100), mk(101)] });
+    await C.showClips('podcast:show/' + encodeURIComponent(FEED), 0);
+    await C.ensureClipRecord('clip-901', '/pub/texture/elsewhere');
+    C.rememberClip(C.parseClip(mk(902))!);
+    expect(await shelfIDs(0)).toEqual(['clip-100', 'clip-101']);
+    expect(C.remembered()).toBe(5);
+  });
+
+  test('F4 a successful empty answer empties the shelf', async () => {
+    expect((await shelfIDs(0)).length).toBeGreaterThan(0);
+    answer([]);
+    expect(await shelfIDs(1)).toEqual([]);
+    expect(C.remembered()).toBeGreaterThan(0);
+  });
+
+  test('F5 a failed or malformed answer keeps the last successful shelf', async () => {
+    answer([mk(100), mk(101)]);
+    await shelfIDs(0);
+    handler = () => new Response('', { status: 500 });
+    expect(await shelfIDs(1)).toEqual(['clip-100', 'clip-101']);
+    handler = () => Response.json({ error: 'no clips field' });
+    expect(await shelfIDs(2)).toEqual(['clip-100', 'clip-101']);
+    globalThis.fetch = (async () => { throw new Error('offline'); }) as typeof fetch;
+    expect(await shelfIDs(3)).toEqual(['clip-100', 'clip-101']);
+  });
+
+  test('F6 forget drops the membership even when the next ask fails', async () => {
+    await shelfIDs(0);
+    C.forget();
+    handler = () => new Response('', { status: 500 });
+    expect(await shelfIDs(0)).toEqual([]);
+  });
+
+  test('F6 a late answer from before forget does not restore the membership or cache', async () => {
+    answer([mk(100)]);
+    expect(await shelfIDs(0)).toEqual(['clip-100']);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    globalThis.fetch = (async () => { await gate; return Response.json({ clips: [mk(200)] }); }) as typeof fetch;
+    const pending = shelfIDs(1);
+    await Promise.resolve();
+    C.forget();
+    release();
+    expect(await pending).toEqual([]);
+    expect(C.remembered()).toBe(0);
+    globalThis.fetch = (async (input: RequestInfo | URL) => handler(new URL(String(input)))) as typeof fetch;
+    handler = () => new Response('', { status: 500 });
+    expect(await shelfIDs(2)).toEqual([]);
+  });
+
+  test('F7 an older whole request that lands late does not replace the newer answer, order or cache rows', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    let n = 0;
+    const oldRow = { ...mk(100), quote: 'Old quote.' }, freshRow = { ...mk(100), quote: 'Fresh quote.' };
+    globalThis.fetch = (async () => {
+      if (++n === 1) { await gate; return Response.json({ clips: [oldRow, mk(150)] }); }
+      return Response.json({ clips: [freshRow, mk(200)] });
+    }) as typeof fetch;
+    const older = C.ensureClipRecord('clip-100');
+    expect(await shelfIDs(0)).toEqual(['clip-100', 'clip-200']);
+    release();
+    expect(JSON.parse(await older).quote).toBe('Fresh quote.');
+    expect(C.remembered()).toBe(2);
+    expect(JSON.parse((await C.clipAct('play', 'clip-100')).play.record).quote).toBe('Fresh quote.');
+    expect(await shelfIDs(0)).toEqual(['clip-100', 'clip-200']);
+  });
+
+  test('F8 Read story is offered only with a public story route and a title', () => {
+    const can = (story: unknown) => C.row(C.parseClip({ ...body.clips[0], story })!).readStory;
+    expect(can({ route: '/pub/texture/news/v4', title: 'The news' })).toBe(true);
+    expect(can({ route: 'pub:/pub/texture/news@v4', title: 'The news' })).toBe(true);
+    for (const title of ['', '   ', undefined]) expect(can({ route: '/pub/texture/news', title })).toBe(false);
+    for (const route of ['', 'https://example.org', 'radio:', '/other', '/pub/', undefined]) expect(can({ route, title: 'The news' })).toBe(false);
+  });
 });
 
 describe('Latest Clips contracts', () => {
@@ -492,7 +587,7 @@ describe('Latest Clips contracts', () => {
 
   test('L6 Read story is conditional, actions wrap, and untitled rows fall back to episode metadata', () => {
     const actions = parents('clips.contract', 'button press=clipDo("story", r.clipID) testId=`clip-story-${r.clipID}`');
-    expect(actions).toContain('if byStory and r.story != ""');
+    expect(actions).toContain('if byStory and r.readStory');
     expect(actions).toContain('row gap=16 flex-wrap="wrap" align-items="center"');
     expect(source('clips.contract')).toContain('byStory and r.story != "" ? `${r.story} · ${r.show} · ${r.length}` : `${r.show} · ${r.episode} · ${r.length}`');
   });

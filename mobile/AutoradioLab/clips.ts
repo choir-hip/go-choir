@@ -96,16 +96,29 @@ let asked = false, asking: Promise<void> | null = null;
 let clipMiss: { gen: number; p: Promise<boolean> } | null = null;
 let lastTick = 0;
 let seq = 0;
+/** Latest Clips' membership and order: the ids of the newest successful whole answer, apart from the cache (which keeps omitted and partial rows). */
+let latest: string[] = [];
+/** Whole requests in the order they were sent and the highest order kept: a late answer older than that one is ignored whole, cache rows included. `forget` moves the kept order past every pending request. */
+let wholeSent = 0, wholeKept = 0;
 /** The story page last asked for ('' when the last page asked was not a story): a story reached from another page asks the whole set again. */
 let lastStory = '';
 
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
+export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; latest = []; wholeKept = ++wholeSent; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
 function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); clearMiss(c.clipID); } }
+
+/** A successful answer to a whole-set request (`order`: when it was sent): cached, and its ids become Latest Clips. A body with no clip list is not one, and an answer older than the kept one (or sent before a forget) is ignored whole. */
+function mergeWhole(body: unknown, order: number): void {
+  if (order <= wholeKept || !obj(body) || !Array.isArray(body.clips)) return;
+  const clips = parseClips(body);
+  merge(clips, true);
+  wholeKept = order;
+  latest = [...new Set(clips.map((c) => c.clipID))];
+}
 
 /** A clip we now hold is no longer a miss, for the whole set or for any story route. */
 function clearMiss(clipID: string): void {
@@ -174,10 +187,11 @@ export async function ensureClipRecord(clipID: string, route?: string): Promise<
     const flight = { gen, p: undefined as unknown as Promise<boolean> };
     mine = (async () => {
       let fetched = false;
+      const order = ++wholeSent;
       try {
         const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
         fetched = true;
-        if (gen === accountGeneration()) merge(parseClips(body), true);
+        if (gen === accountGeneration()) mergeWhole(body, order);
       } catch { /* the route is missing or down: nothing, silently */ }
       finally { if (clipMiss === flight) clipMiss = null; }
       return fetched;
@@ -203,7 +217,8 @@ function ensureAll(): Promise<void> {
   asked = true;                                                       // once a retry: a failure is asked again by the next one, never on every draw
   const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
   let mine!: Promise<void>;
-  mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) merge(parseClips(body), true); } catch { /* the route is missing or down: nothing, silently */ } finally { if (asking === mine) asking = null; } })();
+  const order = ++wholeSent;
+  mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) mergeWhole(body, order); } catch { /* the route is missing or down: nothing, silently */ } finally { if (asking === mine) asking = null; } })();
   asking = mine;
   return mine;
 }
@@ -212,7 +227,7 @@ function ensureAll(): Promise<void> {
 export async function heldClips(): Promise<Clip[]> { await ensureAll(); return [...byID.values()].sort((a, b) => a.rank - b.rank); }
 
 export function row(c: Clip): Rows['rows'][number] {
-  return { clipID: c.clipID, show: c.show, episode: c.episodeTitle, length: lengthLabel(c), quote: c.quote, story: c.storyTitle, episodeOnly: !usable(c.fingerprint) };
+  return { clipID: c.clipID, show: c.show, episode: c.episodeTitle, length: lengthLabel(c), quote: c.quote, story: c.storyTitle, episodeOnly: !usable(c.fingerprint), readStory: c.storyTitle.trim() !== '' && normalizeClipRoute(c.route) !== '' };
 }
 
 /** Shows → Latest shares the public set with story pages, including when no shows are followed. */
@@ -220,7 +235,7 @@ export async function latestClips(address: string, tab: number, tick: number): P
   tickOver(tick);
   if ((address !== HOME && address !== LEGACY_HOME) || tab !== 0) return { rows: [] };
   await ensureAll();
-  return { rows: [...byID.values()].sort((a, b) => a.rank - b.rank).slice(0, LATEST_MAX).map(row) };
+  return { rows: latest.slice(0, LATEST_MAX).map((id) => row(byID.get(id)!)) };
 }
 
 /** The clips found for a show (a podcast show page's address): its own fetch once per session or retry; none for any other address. */
