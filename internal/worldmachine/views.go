@@ -310,10 +310,10 @@ type witnessLookup interface {
 	firstWitness(fc Event, ent string) (attachedSource, bool)
 }
 
-// layeredSourceIndex combines an immutable cached base sourceIndex with a
+// layeredSourceIndex combines the immutable cached base index with a
 // per-goroutine extra sourceIndex holding staged additions.
 type layeredSourceIndex struct {
-	base  sourceIndex
+	base  sourceSegments
 	extra sourceIndex
 }
 
@@ -335,7 +335,7 @@ func (l layeredSourceIndex) firstWitness(fc Event, ent string) (attachedSource, 
 	}
 }
 
-func buildSourcesByEntity(snap snapReader) sourceIndex {
+func buildSourcesByEntity(snap snapReader) witnessLookup {
 	if s, ok := snap.(*Snapshot); ok {
 		if d := s.derivedFor(); d != nil {
 			return d.getSources(s)
@@ -346,7 +346,7 @@ func buildSourcesByEntity(snap snapReader) sourceIndex {
 
 // buildSourcesByEntityFor is buildSourcesByEntity restricted to the entities in
 // only (nil for all): a forecast check reads just its joined entities.
-func buildSourcesByEntityFor(snap snapReader, only map[string]bool) sourceIndex {
+func buildSourcesByEntityFor(snap snapReader, only map[string]bool) witnessLookup {
 	if only == nil {
 		if s, ok := snap.(*Snapshot); ok {
 			if d := s.derivedFor(); d != nil {
@@ -367,20 +367,36 @@ func computeSourcesByEntityFor(snap snapReader, only map[string]bool) sourceInde
 		if !ok {
 			return
 		}
+		if only == nil {
+			byEnt.add(src, b.EventID)
+			return
+		}
 		item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID}
 		for _, ent := range src.Mentions {
-			if only != nil && !only[ent] {
-				continue
+			if only[ent] {
+				byEnt.append(ent, item)
 			}
-			list := byEnt[ent]
-			if list == nil {
-				list = &entitySources{}
-				byEnt[ent] = list
-			}
-			list.items = append(list.items, item)
 		}
 	})
 	return byEnt
+}
+
+// add indexes one source attached to eventID under every entity it mentions.
+func (idx sourceIndex) add(src Source, eventID string) {
+	item := attachedSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: eventID}
+	for _, ent := range src.Mentions {
+		idx.append(ent, item)
+	}
+}
+
+func (idx sourceIndex) append(ent string, item attachedSource) {
+	list := idx[ent]
+	if list == nil {
+		list = &entitySources{}
+		idx[ent] = list
+	}
+	list.items = append(list.items, item)
+	list.ordered = false
 }
 
 func compareAttachedSources(a, b attachedSource) int {
@@ -604,11 +620,36 @@ func effectiveEventGeometry(snap *Snapshot, ev Event) (entities []string, span T
 }
 
 func effectiveEventGeometryIndexed(snap snapReader, ev Event, backingsByEvent map[string][]string) (entities []string, span TimeSpan, vec []float64) {
+	var ids []string
+	if ev.Envelope.BackingKind == BackingSources {
+		ids = backingIDsOf(snap, ev.Envelope.ID, backingsByEvent)
+	}
+	return eventGeometry(snap, ev, ids)
+}
+
+// backingIDsOf is eventID's attached sources from backingsByEvent, or from a
+// scan of snap when that is nil.
+func backingIDsOf(snap snapReader, eventID string, backingsByEvent map[string][]string) []string {
+	if backingsByEvent != nil {
+		return backingsByEvent[eventID]
+	}
+	var ids []string
+	snap.eachBacking(func(srcID string, b Backing) {
+		if b.EventID == eventID {
+			ids = append(ids, srcID)
+		}
+	})
+	return ids
+}
+
+// eventGeometry is effectiveEventGeometryIndexed given ev's attached sources,
+// which are read only for a source-backed event.
+func eventGeometry(snap snapReader, ev Event, sourceIDs []string) (entities []string, span TimeSpan, vec []float64) {
 	span = ev.Envelope.Span
 	vec = ev.Envelope.Vector
 	var mentioned []string
 	if ev.Envelope.BackingKind == BackingSources {
-		ov := sourceGeometry(snap, ev.Envelope.ID, backingsByEvent)
+		ov := sourceGeometry(snap, sourceIDs)
 		mentioned = ov.mentions
 		if !ov.span.Start.IsZero() {
 			span = ov.span
@@ -675,17 +716,7 @@ type sourceBackedGeometry struct {
 // sourceGeometry is the mentions, span and mean vector OutcomeEventView reads
 // from an event's attached sources, without its sets and copies when the event
 // has one source.
-func sourceGeometry(snap snapReader, eventID string, backingsByEvent map[string][]string) (g sourceBackedGeometry) {
-	var ids []string
-	if backingsByEvent != nil {
-		ids = backingsByEvent[eventID]
-	} else {
-		snap.eachBacking(func(srcID string, b Backing) {
-			if b.EventID == eventID {
-				ids = append(ids, srcID)
-			}
-		})
-	}
+func sourceGeometry(snap snapReader, ids []string) (g sourceBackedGeometry) {
 	// The mean vector and a zero arrival time depend on the order, which is
 	// by source ID.
 	if len(ids) > 1 && !slices.IsSorted(ids) {
@@ -978,6 +1009,16 @@ func rankNeighborhood(
 		entities  []string
 		sim, rank float64
 	}
+	compareHits := func(a, b hit) int {
+		if a.rank != b.rank {
+			if a.rank > b.rank {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	}
+	// With a limit, hits stays ordered and holds only the best so far.
 	var hits []hit
 
 	candidates(qEnts, qTags, len(query.Vector) > 0, func(key string, ev Event) {
@@ -1005,19 +1046,23 @@ func rankNeighborhood(
 		if sim > 0 {
 			rank += sim
 		}
-		hits = append(hits, hit{key: key, id: ev.Envelope.ID, entities: ents, sim: sim, rank: rank})
-	})
-	slices.SortFunc(hits, func(a, b hit) int {
-		if a.rank != b.rank {
-			if a.rank > b.rank {
-				return -1
-			}
-			return 1
+		h := hit{key: key, id: ev.Envelope.ID, entities: ents, sim: sim, rank: rank}
+		if query.Limit <= 0 {
+			hits = append(hits, h)
+			return
 		}
-		return strings.Compare(a.id, b.id)
+		full := len(hits) == query.Limit
+		if full && compareHits(h, hits[len(hits)-1]) >= 0 {
+			return
+		}
+		i, _ := slices.BinarySearchFunc(hits, h, compareHits)
+		if full {
+			hits = hits[:len(hits)-1]
+		}
+		hits = slices.Insert(hits, i, h)
 	})
-	if query.Limit > 0 && len(hits) > query.Limit {
-		hits = hits[:query.Limit]
+	if query.Limit <= 0 {
+		slices.SortFunc(hits, compareHits)
 	}
 	if len(hits) == 0 {
 		return nil
@@ -1318,7 +1363,7 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 
 	var out []ActiveLesson
 	d := snap.derivedFor()
-	var sources sourceIndex
+	var sources witnessLookup
 	for _, ev := range lessons {
 		if retracted[ev.Envelope.ID] {
 			continue

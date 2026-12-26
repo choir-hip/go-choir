@@ -1924,7 +1924,14 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 	// pre-update index, so without this a stale seed could append active and
 	// dormant with identical timestamps.
 	transitioned := map[string]bool{}
-	for _, tr := range detectRewarmIndexed(idx, now, opts.Lifecycle) {
+	// Every detector reads the same pre-update index, so all of them run before
+	// the first write and the snapshot is let go: the writes below then update
+	// the cached maps in place.
+	rewarm := detectRewarmIndexed(idx, now, opts.Lifecycle)
+	dormant := detectDormantIndexed(idx, now, opts.Lifecycle)
+	splits := detectBeatSplitsIndexed(idx, now, opts.Split)
+	release()
+	for _, tr := range rewarm {
 		if _, err := ApplyBeatLifecycleTransition(ctx, wm, tr, now, BeatValueOptions{}); err != nil {
 			fail("activate "+tr.BeatID, err)
 			continue
@@ -1937,7 +1944,7 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 		}
 	}
 	folded := map[string]bool{}
-	for _, tr := range detectDormantIndexed(idx, now, opts.Lifecycle) {
+	for _, tr := range dormant {
 		if transitioned[tr.BeatID] {
 			continue
 		}
@@ -1948,7 +1955,7 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 		folded[tr.BeatID] = true
 		res.Dormant = append(res.Dormant, tr.BeatID)
 	}
-	for _, prop := range detectBeatSplitsIndexed(idx, now, opts.Split) {
+	for _, prop := range splits {
 		if folded[prop.ParentDeskID] {
 			continue
 		}

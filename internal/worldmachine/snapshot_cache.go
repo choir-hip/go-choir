@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -38,6 +39,8 @@ type SnapshotCache struct {
 	entries map[Scope]*snapshotCacheEntry
 	gens    map[Scope]uint64
 	writers map[Scope]*sync.Mutex
+	// mapCopies counts the snapshot maps writes copied because they were held.
+	mapCopies atomic.Uint64
 }
 
 type snapshotCacheEntry struct {
@@ -185,6 +188,9 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	if touched&mapSupersessions != 0 {
 		inv |= invSuperseded | invCaptureTrust
 	}
+	if touched&(mapEvents|mapSources|mapBackings) != 0 {
+		inv |= invCapture
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -290,11 +296,13 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			}
 			addedCols = addedCols[:w]
 		}
-		e.copyHeld(touched)
+		// e.snap still holds the state before this batch.
+		delta := e.snap.writeDelta(ops)
+		c.mapCopies.Add(uint64(e.copyHeld(touched)))
 		for _, op := range ops {
 			op.apply(e.snap)
 		}
-		e.snap.derived = e.snap.derived.refreshForCollisions(e.snap, inv, addedCols, removedColIDs)
+		e.snap.derived = e.snap.derived.refreshForWrite(e.snap, inv, addedCols, removedColIDs, delta)
 	default:
 		if len(e.pending)+len(ops) > maxPendingWrites {
 			c.invalidateLocked(scope)
@@ -306,10 +314,39 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	}
 }
 
+// writeDelta names what ops add to s and whether they write over anything the
+// capture views hold. s is the state before the ops apply.
+func (s *Snapshot) writeDelta(ops []snapshotOp) *writeDelta {
+	d := &writeDelta{}
+	for _, op := range ops {
+		switch op.maps {
+		case mapSources:
+			if _, ok := s.Sources[op.key]; ok {
+				d.replaced = true
+			} else {
+				d.sources = append(d.sources, op.key)
+			}
+		case mapBackings:
+			if _, ok := s.Backings[op.key]; ok {
+				d.replaced = true
+			} else {
+				d.backings = append(d.backings, op.key)
+			}
+		case mapEvents:
+			if prev, ok := s.Events[op.eventID]; !ok {
+				d.events = append(d.events, op.eventID)
+			} else if isCaptureCollisionTarget(prev) || isCaptureCollisionTarget(*op.newEvent) {
+				d.replacedTarget = true
+			}
+		}
+	}
+	return d
+}
+
 // copyHeld readies e.snap for a write to the maps in touched: a held map is
 // copied, onto a new snapshot when this one is itself held, so no holder sees
-// the write.
-func (e *snapshotCacheEntry) copyHeld(touched snapshotMaps) {
+// the write. It reports how many maps it copied.
+func (e *snapshotCacheEntry) copyHeld(touched snapshotMaps) int {
 	var need snapshotMaps
 	for i, r := range e.mapRefs {
 		if m := snapshotMaps(1) << i; touched&m != 0 && r.held() {
@@ -317,18 +354,21 @@ func (e *snapshotCacheEntry) copyHeld(touched snapshotMaps) {
 		}
 	}
 	if need == 0 {
-		return
+		return 0
 	}
 	if e.structRef.held() {
 		next := *e.snap
 		e.snap, e.structRef = &next, nil
 	}
 	e.snap.copyMaps(need)
+	copied := 0
 	for i := range e.mapRefs {
 		if need&(1<<i) != 0 {
 			e.mapRefs[i] = nil
+			copied++
 		}
 	}
+	return copied
 }
 
 // hold adds one holder to the current snapshot and its maps, returning the
