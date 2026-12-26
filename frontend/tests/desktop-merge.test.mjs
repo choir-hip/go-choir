@@ -933,3 +933,47 @@ test('source integration: single-flight slot shared by normal/keepalive/recovery
   assert.ok(mergeFn.includes('layoutSaveSlot.inFlight()'));
   assert.equal(mergeFn.includes('enqueueDesktopSave'), false);
 });
+
+
+test('pre-push confirm-discard suppresses put/aborts active save; ordinary saveable logout still sends; accepted reply clears stale notice even with later edits', () => {
+  const shell = source('../src/lib/Desktop.svelte');
+  const suppress = shell.slice(shell.indexOf('function suppressActiveLayoutSaveForDiscard'), shell.indexOf('function handleLayoutConfirmLogout'));
+  assert.ok(suppress.includes('allowUnload = true'), 'discard suppresses outgoing send');
+  assert.ok(suppress.includes('layoutSaveEpoch += 1'), 'discard supersedes in-flight epoch');
+  assert.ok(suppress.includes('activeDesktopSaveAbort?.abort()'), 'discard aborts active save');
+  assert.ok(suppress.includes('layoutSaveSlot.clear()'), 'discard clears single-flight slot');
+  const confirmLogout = shell.slice(shell.indexOf('function handleLayoutConfirmLogout'), shell.indexOf('function handleLocalDriverInput'));
+  assert.ok(confirmLogout.includes('suppressActiveLayoutSaveForDiscard();'), 'confirm logout suppresses outgoing send before flush');
+  assert.ok(confirmLogout.indexOf('suppressActiveLayoutSaveForDiscard();') < confirmLogout.indexOf('flushOutgoingDesktopForSignOut();'));
+  assert.ok(confirmLogout.includes('closeLiveChannel();'));
+  assert.ok(confirmLogout.includes("dispatch('logout');"));
+  const ordinaryLogout = shell.slice(shell.indexOf('function handleLogout()'), shell.indexOf('// The prompt bar'));
+  assert.ok(ordinaryLogout.includes('flushOutgoingDesktopForSignOut();'), 'ordinary saveable logout still sends captured outgoing');
+  assert.equal(ordinaryLogout.includes('suppressActiveLayoutSaveForDiscard'), false);
+  const switchFn = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
+  assert.ok(switchFn.includes('let discard = false;'));
+  assert.ok(switchFn.includes('if (discard) suppressActiveLayoutSaveForDiscard();'), 'switch discard suppresses outgoing send/aborts active');
+  assert.ok(switchFn.includes('if (discard) allowUnload = false;'), 'switch resets unload suppression after send before returning');
+  assert.ok(switchFn.indexOf('if (discard) suppressActiveLayoutSaveForDiscard();') < switchFn.indexOf('const send = flushOutgoingDesktopForSignOut();'));
+  // Confirm-discard guard itself blocks outgoing send (allowUnload true) and active slot prevents send.
+  assert.equal(canSendOutgoingDriverSave({
+    stateLoaded: true,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+    driving: true,
+    dirty: true,
+    base: base(R0),
+    local: state([win('a'), win('new')], 'new'),
+    allowUnload: true,
+  }), false);
+  // Accepted reply clears notice on any accepted driver reply, before dirty check (S2 later edits keep dirty/reschedule).
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  const acceptedIdx = saveFn.indexOf('const acceptedRevision = acceptedSaveAdoption(');
+  assert.ok(acceptedIdx >= 0);
+  const acceptedBody = saveFn.slice(acceptedIdx);
+  const clearIdx = acceptedBody.indexOf('if (!layoutUnavailable) clearLayoutNotice();');
+  const dirtyIdx = acceptedBody.indexOf('shouldClearDirtyAfterAck(');
+  assert.ok(clearIdx >= 0, 'accepted reply clears stale notice');
+  assert.ok(dirtyIdx >= 0);
+  assert.ok(clearIdx < dirtyIdx, 'notice clears before dirty/S2 reschedule branch');
+});

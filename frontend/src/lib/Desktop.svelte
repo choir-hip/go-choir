@@ -1570,9 +1570,9 @@
     applyPersistedDesktopState(() => { adoptDesktopState(localState, acceptedRevision); });
     layoutConflict = false;
     layoutUnconfirmed = false;
+    if (!layoutUnavailable) clearLayoutNotice();
     if (shouldClearDirtyAfterAck({ sentState: localState, currentState: readDesktopStateForSave() })) {
       desktopLocalDirty = false;
-      if (!layoutUnavailable) clearLayoutNotice();
     } else {
       desktopLocalDirty = true;
       scheduleSave();
@@ -1784,9 +1784,17 @@
     if (resolver) resolver(true);
   }
 
+  function suppressActiveLayoutSaveForDiscard() {
+    allowUnload = true;
+    layoutSaveEpoch += 1;
+    try { activeDesktopSaveAbort?.abort(); } catch (_err) { /* ignore */ }
+    layoutSaveSlot.clear();
+  }
+
   function handleLayoutConfirmLogout() {
     clearLayoutNotice();
     layoutChoiceResolver = null;
+    suppressActiveLayoutSaveForDiscard();
     const send = flushOutgoingDesktopForSignOut();
     closeLiveChannel();
     dispatch('logout');
@@ -2417,14 +2425,18 @@
     showDesktop: () => handleShowDesktop(),
     logout: () => handleLogout(),
     prepareAccountSwitch: async (options = {}) => {
+      let discard = false;
       if (options?.deliberate === true && hasBlockedDirtyLayout()) {
         const proceed = await askLayoutChoice('account-switch-confirm', 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or switch accounts and discard them.');
         if (!proceed) throw new Error('Account switch cancelled: unsaved desktop layout changes');
+        discard = true;
       }
+      if (discard) suppressActiveLayoutSaveForDiscard();
       // Capture outgoing local state+base synchronously before the switch reloads; then clear outgoing paired base.
       const send = flushOutgoingDesktopForSignOut();
       closeLiveChannel();
       try { await send; } catch (_err) { /* the reload follows regardless */ }
+      if (discard) allowUnload = false;
     },
     submitPrompt: (text, options) => handlePromptSubmit({ detail: { text, ...options } }),
   });
