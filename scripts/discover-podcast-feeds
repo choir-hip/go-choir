@@ -79,6 +79,11 @@ CHART_COUNTRIES = (
 # Government, History, Society & Culture, Education, Health & Fitness.
 GENRE_CHART_IDS = (1489, 1321, 1533, 1318, 1511, 1487, 1324, 1304, 1512)
 GENRE_CHART_COUNTRIES = ("us", "gb", "ca", "au", "ie", "nz", "in", "za", "sg")
+# High-signal sub-genre charts added for Slice 5 (verified 2026-12-26 against
+# iTunes toppodcasts JSON): Daily News, Politics, Tech News, News Commentary,
+# Investing, Entrepreneurship, Nature, Astronomy, Chemistry, Earth Sciences.
+SLICE5_GENRE_CHART_IDS = (1526, 1527, 1528, 1530, 1412, 1493, 1537, 1538, 1539, 1540)
+SLICE5_GENRE_CHART_COUNTRIES = ("us", "gb", "ca", "au", "ie", "nz", "sg", "in", "za", "de", "fr", "nl", "se", "jp", "kr")
 SEARCH_DELAY = 3.2  # seconds between iTunes Search calls (~20/min, Apple's documented rate)
 ALLOWED_CHART_GENRES = {
     "News",
@@ -178,8 +183,69 @@ EXTRA_SEARCH_PLAN = [
     ("kr", ["korea news english", "korea politics english"]),
 ]
 
+SLICE5_SEARCH_PLAN = [
+    ("us", [
+        "monetary policy", "bond market", "sovereign debt", "earnings analysis", "financial regulation",
+        "corporate governance", "bankruptcy law", "mergers acquisitions", "shipping logistics", "aviation news",
+        "nuclear energy", "geothermal energy", "hydrogen fuel", "battery technology", "solar wind energy",
+        "grid modernization", "climate adaptation", "carbon market", "environmental law", "biodiversity",
+        "international law", "maritime law", "patent law", "appellate court", "federal court",
+        "cyber defense", "space policy", "satellite industry", "cloud infrastructure", "chip manufacturing",
+        "biomedical research", "epidemiology", "clinical trials", "public health policy", "genomics",
+        "ai safety", "machine learning research", "database engineering", "distributed systems", "developer news",
+        "congress news", "senate politics", "pentagon news", "state department", "white house briefing",
+        "propublica investigative", "longform journalism", "data journalism", "fact checking", "local public radio",
+        "municipal policy", "urban planning", "transit policy", "infrastructure policy", "housing economics",
+        "baltimore news", "detroit news", "pittsburgh news", "minneapolis news", "portland news",
+        "phoenix news", "miami news", "dallas news", "houston news", "san diego news",
+        "san francisco news", "st louis news", "kansas city news", "milwaukee news", "cleveland news",
+        "nashville news", "charlotte news", "raleigh news", "sacramento politics", "albany politics",
+        "un politics", "nato defense", "indo pacific security", "arctic geopolitics", "taiwan strait",
+        "iran policy", "ukraine analysis", "balkans news", "mediterranean news", "global trade",
+    ]),
+    ("gb", [
+        "financial times news", "bank of england", "whitehall politics", "british economy", "uk tech policy",
+        "bbc world service", "bbc science", "uk climate energy", "uk foreign policy", "nhs policy",
+        "belfast news", "edinburgh news", "cardiff news", "bristol news", "leeds news",
+    ]),
+    ("ca", [
+        "ottawa politics", "bank of canada", "toronto news", "vancouver news", "montreal news",
+        "canada energy climate", "canada tech policy", "arctic sovereignty",
+    ]),
+    ("au", [
+        "canberra politics", "reserve bank australia", "sydney news", "melbourne news", "brisbane news",
+        "australia china policy", "critical minerals", "pacific islands news",
+    ]),
+    ("ie", ["irish economy", "irish foreign policy", "eu politics ireland"]),
+    ("nz", ["wellington politics", "new zealand economy", "nz science"]),
+    ("sg", ["singapore economy", "malaysia news english", "indonesia news english", "vietnam business english"]),
+    ("in", ["indian markets", "rbi economy", "mumbai news", "delhi policy", "india climate energy"]),
+    ("za", ["africa geopolitics", "african economy", "johannesburg news"]),
+    ("de", ["germany economy english", "brussels policy", "eu regulation english"]),
+    ("fr", ["paris policy english", "european union english", "french economy english"]),
+    ("nl", ["european tech", "eu law english", "energy transition europe"]),
+    ("se", ["nordic economy english", "scandinavia news english", "baltic security"]),
+    ("jp", ["tokyo politics english", "east asia security", "japan tech english"]),
+    ("kr", ["korean peninsula", "semiconductor asia", "seoul business english"]),
+    ("il", ["middle east analysis", "israel news english", "israel tech"]),
+    ("ae", ["gulf economy english", "middle east energy", "dubai business"]),
+    ("br", ["latin america politics", "brazil economy english"]),
+    ("mx", ["mexico news english", "north america trade"]),
+]
+
 PLAYLIST_PREFIXES = (b"#extm3u", b"ffconcat", b"[playlist]", b"<asx")
-SPAM_HOSTS = ("feeds.fexingo.com", "lukasiewiczzachary-svg.github.io", "feeds.fastcast.ai")
+SPAM_HOSTS = (
+    "feeds.fexingo.com",
+    "lukasiewiczzachary-svg.github.io",
+    "github.io",
+    "raw.githubusercontent.com",
+    "feeds.fastcast.ai",
+    "static.dailyaibyai.news",
+    "audio.agora-intelligence.com",
+    "limitless-ai-podcasts.s3.us-east-2.amazonaws.com",
+    "ai-briefing-feed.timjohnsonod.workers.dev",
+    "locl.co.za",
+)
 SPAM_TITLE_SUBSTRINGS = ("the daily news now", "with fexingo:")
 TRACKING_QUERY_PARAMS = frozenset({"_ga"})
 PODBEAN_POSSESSIVE_CLONE_RE = re.compile(r"['’]s\s+podcast$", re.I)
@@ -197,9 +263,12 @@ OFF_BEAT_GENRES = {
 # paranormal/ghost/true-crime/sci-fi/sports titles passing under allowed parent
 # genres (2026-12-26 Slice 4a/4b sweeps).
 OFF_BEAT_TITLE_RE = re.compile(
-    r"\bsleep|rain sounds|thunder|\bwhite noise|\bbrown noise|\basmr\b|hypnosis|meditation|affirmation"
+    r"\bsleep|fall asleep|\bsnoozy\b|rain sounds|thunder|\bwhite noise|\bbrown noise|\basmr\b|hypnosis|meditation|affirmation"
     r"|abraham hicks|national weather service|forecast by warn|old time radio"
-    r"|\bweather (?:daily|podcast)\b"
+    r"|\bweather (?:daily|podcast|minute|with enthusiasm)\b|\bjc weather\b|\baccuweather daily\b"
+    r"|\b(?:deep sea|outdoor) sounds\b|\bastrolog(?:y|ical)\b|\bexopolitics\b|\bkids news\b"
+    r"|\b(?:daily ai,\s*by ai|ai news by ai)\b|\bburmese edition\b"
+    r"|\b(?:pastor|the god show|messianic world update)\b"
     r"|\b(?:paranormal|supernatural|bigfoot|sasquatch|dogman|ufo|uap|ghosts?|ghosteas|haunt(?:ed|ing)?|horror)\b"
     r"|\b(?:true crime|ridiculous crime|crime desk|crime stories|mystery audiobooks|conspiracy theories)\b"
     r"|\b(?:science fiction|sci-?fi|fantasy story|short stories)\b"
@@ -600,14 +669,19 @@ def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set
     return True, ""
 
 
-def search_plan() -> list[tuple[str, list[str]]]:
-    """SEARCH_PLAN then EXTRA_SEARCH_PLAN, merged per storefront, no repeats."""
+def search_plan(mode: str = "full") -> list[tuple[str, list[str]]]:
+    """Merge SEARCH_PLAN, EXTRA_SEARCH_PLAN, and SLICE5_SEARCH_PLAN per storefront, no repeats."""
+    if mode == "slice5":
+        sources = (SLICE5_SEARCH_PLAN,)
+    else:
+        sources = (SEARCH_PLAN, EXTRA_SEARCH_PLAN, SLICE5_SEARCH_PLAN)
     merged: dict[str, list[str]] = {}
-    for cc, terms in (*SEARCH_PLAN, *EXTRA_SEARCH_PLAN):
-        have = merged.setdefault(cc, [])
-        for term in terms:
-            if term not in have:
-                have.append(term)
+    for plan in sources:
+        for cc, terms in plan:
+            have = merged.setdefault(cc, [])
+            for term in terms:
+                if term not in have:
+                    have.append(term)
     return list(merged.items())
 
 
@@ -627,7 +701,12 @@ def genre_chart_ids(data: dict | None) -> list[str]:
     return out
 
 
-def discover_candidates(existing_norms: set[str], max_candidates: int = 20000) -> tuple[list[dict], dict]:
+def discover_candidates(
+    existing_norms: set[str],
+    max_candidates: int = 20000,
+    plan_mode: str = "full",
+    charts_only: bool = False,
+) -> tuple[list[dict], dict]:
     seen_norms = set(existing_norms)
     seen_aliases = {alias_feed_key(n) for n in existing_norms}
     candidates: list[dict] = []
@@ -654,30 +733,36 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 20000) -
         seen_aliases.add(akey)
         candidates.append({"show": bound_show(show), "url": feed_url, "norm": norm, "source": source, "genre": genre})
 
-    # 1. Apple Marketing Tools top charts + batched iTunes lookup.
+    # 1. Apple Marketing Tools top charts + legacy genre charts + batched iTunes lookup.
     chart_ids: list[str] = []
     seen_ids: set[str] = set()
-    for cc in CHART_COUNTRIES:
-        url = f"https://rss.applemarketingtools.com/api/v2/{cc}/podcasts/top/100/podcasts.json"
-        data = fetch_json(url, timeout=15, retries=1)
-        if not data:
-            continue
-        for item in data.get("feed", {}).get("results", []):
-            pid = str(item.get("id") or "").strip()
-            if not pid or pid in seen_ids:
+    if plan_mode != "slice5":
+        for cc in CHART_COUNTRIES:
+            url = f"https://rss.applemarketingtools.com/api/v2/{cc}/podcasts/top/100/podcasts.json"
+            data = fetch_json(url, timeout=15, retries=1)
+            if not data:
                 continue
-            seen_ids.add(pid)
-            chart_ids.append(pid)
-        time.sleep(0.25)
-    for cc in GENRE_CHART_COUNTRIES:
-        for genre_id in GENRE_CHART_IDS:
-            url = f"https://itunes.apple.com/{cc}/rss/toppodcasts/limit=200/genre={genre_id}/json"
-            data = fetch_json(url, timeout=20, retries=2)
-            for pid in genre_chart_ids(data):
-                if pid not in seen_ids:
-                    seen_ids.add(pid)
-                    chart_ids.append(pid)
-            time.sleep(0.5)
+            for item in data.get("feed", {}).get("results", []):
+                pid = str(item.get("id") or "").strip()
+                if not pid or pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                chart_ids.append(pid)
+            time.sleep(0.25)
+        chart_pairs = [(cc, gid) for cc in GENRE_CHART_COUNTRIES for gid in GENRE_CHART_IDS]
+        for cc in SLICE5_GENRE_CHART_COUNTRIES:
+            for gid in SLICE5_GENRE_CHART_IDS:
+                chart_pairs.append((cc, gid))
+    else:
+        chart_pairs = [(cc, gid) for cc in SLICE5_GENRE_CHART_COUNTRIES for gid in SLICE5_GENRE_CHART_IDS]
+    for cc, genre_id in chart_pairs:
+        url = f"https://itunes.apple.com/{cc}/rss/toppodcasts/limit=200/genre={genre_id}/json"
+        data = fetch_json(url, timeout=20, retries=2)
+        for pid in genre_chart_ids(data):
+            if pid not in seen_ids:
+                seen_ids.add(pid)
+                chart_ids.append(pid)
+        time.sleep(0.35)
     stats["chart_ids"] = len(chart_ids)
     for start in range(0, len(chart_ids), 100):
         chunk = chart_ids[start : start + 100]
@@ -690,9 +775,12 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 20000) -
                 add_item(str(item.get("collectionName") or ""), str(item.get("feedUrl") or ""), "apple-chart", genre, genres)
                 stats["chart_hits"] += 1
         time.sleep(SEARCH_DELAY)
+    print(f"After charts: {len(candidates)} unique candidates ({json.dumps(stats)})", file=sys.stderr)
+    if charts_only:
+        return candidates, stats
 
     # 2. iTunes Search API across English categories and storefronts.
-    for cc, terms in search_plan():
+    for cc, terms in search_plan(plan_mode):
         for term in terms:
             if len(candidates) >= max_candidates:
                 return candidates, stats
@@ -903,6 +991,34 @@ class _SelfTests(unittest.TestCase):
         ):
             self.assertTrue(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, url, genre))
 
+    def test_slice5_tightened_filters(self):
+        parent = {"News", "Daily News", "Tech News", "Earth Sciences", "Astronomy", "Nature", "Politics"}
+        for show, url, genre in (
+            ("Slow Orbit", "https://garryassistantoffice-alt.github.io/slow-orbit/feed.xml", "Astronomy"),
+            ("AI News with Quack Quack", "https://raw.githubusercontent.com/x/y/feed.xml", "Tech News"),
+            ("Daily AI, by AI", "https://static.dailyaibyai.news/feed.xml", "Tech News"),
+            ("NOVA — Industry & Products | AGORA Intelligence", "https://audio.agora-intelligence.com/podcast/en/NOVA.xml", "Tech News"),
+            ("Ollie the Octopus", "https://limitless-ai-podcasts.s3.us-east-2.amazonaws.com/feed.xml", "Nature"),
+            ("locl daily briefing", "https://locl.co.za/shows/daily/podcast.xml", "Daily News"),
+            ("Snoozy Science", "https://www.spreaker.com/show/1/episodes/feed", "Earth Sciences"),
+            ("Fall Asleep in Space", "https://anchor.fm/s/1/podcast/rss", "Astronomy"),
+            ("Deep Sea Sounds (500 Episodes)", "https://feeds.acast.com/public/shows/x", "Nature"),
+            ("Your Astrological Energy", "https://www.spreaker.com/show/2/episodes/feed", "Astronomy"),
+            ("Kids News Flash: Daily News for Kids", "https://feeds.transistor.fm/x", "Daily News"),
+            ("The Irrawaddy Newscast - Burmese Edition", "https://rss.buzzsprout.com/1.rss", "Politics"),
+            ("North Sound Weather Minute", "https://anchor.fm/s/2/podcast/rss", "Earth Sciences"),
+            ("AccuWeather Daily", "https://rss.pdrl.fm/x", "Earth Sciences"),
+            ("Hope For Our Times - Pastor Tom Hughes", "https://feed.podbean.com/x/feed.xml", "News"),
+            ("AI-Gen Daily: AI News by AI", "https://anchor.fm/s/3/podcast/rss", "Tech News"),
+        ):
+            self.assertFalse(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, url, genre))
+        for show, url, genre in (
+            ("PBS News Hour - Politics", "https://www.pbs.org/newshour/feeds/rss/podcasts/politics", "Politics"),
+            ("Reuters Morning Bid", "https://feeds.megaphone.fm/reutersmorningbid", "Investing"),
+            ("KQED Newscast", "https://feeds.megaphone.fm/KQED1", "Daily News"),
+        ):
+            self.assertTrue(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, url, genre))
+
     def test_redirect_handler_blocks_private_and_odd_port(self):
         h = SafeRedirectHandler(max_redirects=2, verify_dns=False)
         req = urllib.request.Request("https://feeds.example.com/a.xml")
@@ -977,6 +1093,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--target-add", type=int, default=1100)
     ap.add_argument("--max-candidates", type=int, default=20000)
     ap.add_argument("--workers", type=int, default=24)
+    ap.add_argument("--plan", choices=("full", "slice5"), default="full")
+    ap.add_argument("--charts-only", action="store_true")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--report", default="")
     ap.add_argument("--self-test", action="store_true")
@@ -999,7 +1117,7 @@ def main(argv: list[str]) -> int:
 
     now = dt.datetime.now(dt.timezone.utc)
     print(f"Loaded {len(existing_feeds)} existing feeds ({len(existing_norms)} normalized).", file=sys.stderr)
-    candidates, dstats = discover_candidates(existing_norms, max_candidates=args.max_candidates)
+    candidates, dstats = discover_candidates(existing_norms, max_candidates=args.max_candidates, plan_mode=args.plan, charts_only=args.charts_only)
     print(f"Discovered {len(candidates)} unique candidates: {json.dumps(dstats)}", file=sys.stderr)
 
     verified: list[dict] = []
