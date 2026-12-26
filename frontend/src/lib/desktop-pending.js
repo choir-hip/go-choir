@@ -40,11 +40,12 @@ export function isValidPendingDesktopSave(pending) {
     && typeof pending.pageId === 'string'
     && validBase(pending.base)
     && validState(pending.local)
+    && (pending.sent === undefined || typeof pending.sent === 'boolean')
     && typeof pending.at === 'number' && Number.isFinite(pending.at);
 }
 
-export function makePendingDesktopSave({ ownerId, desktopId = 'primary', pageId = '', base, local, at = Date.now() }) {
-  const pending = { ownerId, desktopId, pageId, base, local, at };
+export function makePendingDesktopSave({ ownerId, desktopId = 'primary', pageId = '', base, local, at = Date.now(), sent = false }) {
+  const pending = { ownerId, desktopId, pageId, base, local, at, sent: sent === true };
   return isValidPendingDesktopSave(pending) ? pending : null;
 }
 
@@ -177,9 +178,97 @@ export function canSendOutgoingDriverSave({
   return !saveStatesEqual(base.state, local);
 }
 
+/** Mark the own pending record sent when a driver/keepalive request is dispatched.
+ * When `base` is supplied, only mark when the pending base state matches the state
+ * actually sent (refreshing its revision to the sent base revision); otherwise
+ * leave it unsent so recovery applies its base->local intent. Exact raw update. */
+export function markPendingDesktopSaveSent(storage, key, { base } = {}) {
+  try {
+    if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return null;
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!isValidPendingDesktopSave(parsed)) return null;
+    if (base && typeof base === 'object' && validBase(base)) {
+      if (!saveStatesEqual(parsed.base.state, base.state)) return null;
+      parsed.base = { revision: base.revision, state: parsed.base.state };
+    }
+    parsed.sent = true;
+    const nextRaw = JSON.stringify(parsed);
+    storage.setItem(key, nextRaw);
+    return { key, raw: nextRaw, pending: parsed };
+  } catch (_err) {
+    return null;
+  }
+}
+
+/** Refresh the own pending record's base revision after an accepted save when its
+ * base state matches the accepted state (edits made during the save keep their
+ * base = in-flight sent state, now paired with the accepted revision). */
+export function updatePendingDesktopBaseRevision(storage, key, { state, revision } = {}) {
+  try {
+    if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') return null;
+    if (!validState(state) || typeof revision !== 'string' || revision.trim() === '') return null;
+    const raw = storage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!isValidPendingDesktopSave(parsed)) return null;
+    if (!saveStatesEqual(parsed.base.state, state)) return null;
+    parsed.base = { revision: revision.trim(), state: parsed.base.state };
+    const nextRaw = JSON.stringify(parsed);
+    storage.setItem(key, nextRaw);
+    return { key, raw: nextRaw, pending: parsed };
+  } catch (_err) {
+    return null;
+  }
+}
+
+/** Effective pending base while a save is in flight: the in-flight sent state with
+ * the paired base revision (or last accepted revision); otherwise the paired base. */
+export function effectivePendingBaseState({ pairedBase, inflightSentState, lastAcceptedRevision = '' } = {}) {
+  if (inflightSentState && validState(inflightSentState)) {
+    const revision = (pairedBase && typeof pairedBase.revision === 'string' && pairedBase.revision.trim() !== '')
+      ? pairedBase.revision
+      : (typeof lastAcceptedRevision === 'string' ? lastAcceptedRevision.trim() : '');
+    if (revision === '') return null;
+    return { revision, state: inflightSentState };
+  }
+  return pairedBase || null;
+}
+
+/** Partition pending entries against the fetched remote state.
+ * - remote already equals pending.local: consumed (clear, no apply).
+ * - pending.sent && remote.revision !== pending.base.revision: remote advanced
+ *   during the sent request; drop stale local intent (consumed, no apply).
+ * - pending.sent && remote.revision === pending.base.revision: request did not
+ *   accept; apply local intent.
+ * - !pending.sent: apply local intent normally. */
+export function partitionPendingDesktopSaves(entries = [], remoteState) {
+  const apply = [];
+  const consumed = [];
+  const dropped = [];
+  const remoteRevision = typeof remoteState?.revision === 'string' ? remoteState.revision.trim() : '';
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const pending = entry && entry.pending ? entry.pending : entry;
+    if (!isValidPendingDesktopSave(pending)) continue;
+    if (saveStatesEqual(remoteState, pending.local)) {
+      consumed.push(entry);
+      continue;
+    }
+    if (pending.sent === true && remoteRevision !== pending.base.revision) {
+      consumed.push(entry);
+      dropped.push(entry);
+      continue;
+    }
+    apply.push(entry);
+  }
+  return { apply, consumed, dropped };
+}
+
 export function mergePendingDesktopSavesOntoRemote(entries = [], remoteState) {
+  const { apply } = partitionPendingDesktopSaves(entries, remoteState);
   let merged = fromServerState(remoteState);
-  for (const entry of entries) {
+  for (const entry of apply) {
     const pending = entry && entry.pending ? entry.pending : entry;
     if (!isValidPendingDesktopSave(pending)) continue;
     merged = mergeDesktopConflict(fromServerState(pending.base.state), fromServerState(pending.local), merged);

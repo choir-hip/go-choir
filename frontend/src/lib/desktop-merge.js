@@ -276,10 +276,10 @@ export function saveStatesEqual(left, right) {
   return stableJson(fromServerState(left)) === stableJson(fromServerState(right));
 }
 
-/** Live merge helper: missing base falls back to local (never remote), so remote windows are always preserved. */
+/** Live merge helper: missing base falls back to an EMPTY base (never remote or local), so local-only windows are local intent and remote windows are preserved. */
 export function mergeLiveDesktop(baseState, localState, remoteState) {
   const local = localState || { windows: [], active_window_id: '' };
-  const base = baseState || local;
+  const base = baseState || { windows: [], active_window_id: '' };
   return mergeDesktopConflict(fromServerState(base), fromServerState(local), fromServerState(remoteState));
 }
 

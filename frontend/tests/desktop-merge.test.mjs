@@ -16,10 +16,13 @@ import {
   canRecoverPendingDesktopSave,
   canSendOutgoingDriverSave,
   clearConsumedPendingDesktopSaves,
+  effectivePendingBaseState,
   isValidPendingDesktopSave,
   listPendingDesktopSaves,
   makePendingDesktopSave,
+  markPendingDesktopSaveSent,
   mergePendingDesktopSavesOntoRemote,
+  partitionPendingDesktopSaves,
   pendingEntryKey,
   pendingRecoveryDiffersFromRemote,
   pendingScopePrefix,
@@ -27,6 +30,7 @@ import {
   remoteOwnerMatches,
   shouldRetryPendingOnVisible,
   shouldWritePendingDesktopSave,
+  updatePendingDesktopBaseRevision,
   writePendingDesktopSave,
 } from '../src/lib/desktop-pending.js';
 
@@ -286,7 +290,7 @@ test('source-checks: desktop pairing, pending guards, shared window application,
   for (const needle of ['takeCrashReport', 'shouldLazyHydrateRestoredWindows', 'shouldSuspendRestoredWindow', 'shouldEnterRestoreRecovery', 'setWindows([], \'\')', 'adoptDesktopState(state, state.revision)']) {
     assert.ok(apply.includes(needle), `applyDesktopServerState must include ${needle}`);
   }
-  assert.ok(shell.includes('applyDesktopServerState(state, recoverable)'), 'loadDesktopState must use shared pending/remote application');
+  assert.ok(shell.includes('applyDesktopServerState(state, applicable)'), 'loadDesktopState must use shared pending/remote application');
   assert.ok(shell.includes('shouldWritePendingDesktopSave({'), 'pending writes must use guard');
   assert.ok(shell.includes('pendingEntryKey('), 'pending keys must be owner/desktop/page scoped');
   assert.equal(shell.includes('clearPendingDesktopSavesForScope('), false, 'account change must not clear pending scope before send');
@@ -297,20 +301,40 @@ test('source-checks: desktop pairing, pending guards, shared window application,
   assert.ok(shell.includes('acceptedSaveAdoption('), 'late replies use paired-base adoption guard');
 
   // C1: live merge/conflict path is UI-preserving and never boot restore path.
-  const liveMerge = shell.slice(shell.indexOf('function mergeRemoteStateIntoUi'), shell.indexOf('async function mergeRemoteDesktopSharedState'));
+  const liveMerge = shell.slice(shell.indexOf('function mergeRemoteStateIntoUi'), shell.indexOf('function mergeRemoteDesktopSharedState'));
   assert.ok(liveMerge.includes('mergeLiveDesktop('), 'live merge uses three-way merge fallback helper');
   assert.ok(liveMerge.includes('applyMergedLive('), 'live merge preserves UI via applyMergedLive');
   for (const forbidden of ['applyDesktopServerState', 'shouldEnterRestoreRecovery', 'takeCrashReport', 'setWindows([], \'\')', 'recoveryTriggered']) {
     assert.equal(liveMerge.includes(forbidden), false, `live merge must not include ${forbidden}`);
   }
   assert.equal(shell.includes('allowMergeDuringRecovery'), false, 'unused boot merge option removed');
-  const liveHandler = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('async function loadDesktopState'));
-  assert.ok(liveHandler.includes('if (restoreRecovery || restoreRecoverySaving || !bootRestoreCompleted) return;'));
+  const liveHandler = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
+  assert.ok(liveHandler.includes('if (restoreRecovery || restoreRecoverySaving) return;'));
+  assert.ok(liveHandler.includes('if (!bootRestoreCompleted) {'));
+  assert.ok(liveHandler.includes('void retryBootRestore();'));
   assert.equal(liveHandler.includes('loadDesktopState('), false, 'live events never re-enter boot loadDesktopState');
   assert.ok(liveHandler.includes('void mergeRemoteDesktopSharedState();'));
-  assert.ok(shell.includes('const baseState = desktopLocalDirty ? (paired ? paired.state : local) : local;'));
+  assert.ok(shell.includes('function retryBootRestore()'));
+  assert.ok(shell.includes('bootRestoreInFlight'));
+  assert.ok(shell.includes('const baseState = desktopLocalDirty ? (paired ? paired.state : null) : local;'));
   assert.ok(shell.includes('bootRestoreCompleted = true;'));
-  assert.ok(shell.includes('desktopLocalDirty ? (paired ? paired.state : local) : local'));
+  assert.ok(shell.includes('desktopLocalDirty ? (paired ? paired.state : null) : local'));
+  const liveMergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
+  assert.ok(liveMergeFn.includes('enqueueDesktopSave(async () =>'), 'live merge serialized through desktopSaveQueue');
+  assert.ok(liveMergeFn.includes('const paired = desktopStateSnapshot();'), 'live merge reads paired base after queue');
+  const recoverFn = shell.slice(shell.indexOf('async function recoverPendingFromStorage'), shell.indexOf('function flushOutgoingDesktopForSignOut'));
+  assert.ok(recoverFn.includes('!bootRestoreCompleted'), 'visible pending recovery requires completed boot restore');
+  assert.ok(recoverFn.includes('partitionPendingDesktopSaves('));
+  const visibility = shell.slice(shell.indexOf('function handleVisibilityChange'), shell.indexOf('function handlePageShow'));
+  assert.ok(visibility.includes('if (!bootRestoreCompleted) {'));
+  assert.ok(visibility.includes('void retryBootRestore();'));
+  assert.ok(visibility.includes('void recoverPendingFromStorage();'));
+  assert.ok(shell.includes('inflightDesktopState = localState;'), 'in-flight sent state tracked around save request');
+  assert.ok(shell.includes('effectivePendingBaseState('), 'effective pending base uses in-flight sent state');
+  assert.ok(shell.includes('markPendingDesktopSaveSent('), 'pending record marked sent on dispatch');
+  assert.ok(shell.includes('partitionPendingDesktopSaves('), 'pending recovery partitions sent/stale entries');
+  assert.ok(shell.includes('pendingRecoveryEntries'), 'recovery entries stored at boot');
+  assert.ok(shell.includes('clearConsumedPendingEntries(pendingRecoveryEntries);'), 'recovery entries cleared after accepted recovery save');
   assert.ok(shell.includes('restoreRecovery || restoreRecoverySaving'), 'recovery guards exist');
   assert.ok(shell.includes('desktop save refused during restore recovery'), 'save helper refuses during restore recovery');
   assert.ok(shell.includes('desktopLocalDirty'), 'explicit local dirty flag exists');
@@ -396,12 +420,17 @@ test('C1/H2 large or recovery-looking remote states merge live without blanking 
   }), false);
 });
 
-test('live merge missing base falls back to local and preserves remote windows; passive clean merge adopts remote geometry', () => {
+test('live merge missing base uses empty base and preserves remote and local-only windows; passive clean merge adopts remote geometry', () => {
   const remote = state([win('remote-1', { geometry: { x: 30, y: 40, width: 320, height: 240 } }), win('remote-2')], 'remote-1');
   // No paired base (failed boot fetch): empty/local UI must not treat remote windows as local closes.
   const noBase = mergeLiveDesktop(null, state([], ''), remote);
   assert.deepEqual(noBase.windows.map((w) => w.windowId).sort(), ['remote-1', 'remote-2']);
   assert.equal(noBase.activeWindowId, 'remote-1');
+  // Nonempty local UI with missing base: local-only windows are local intent and remote windows survive.
+  const localOnly = state([win('local-new')], 'local-new');
+  const union = mergeLiveDesktop(null, localOnly, remote);
+  assert.deepEqual(union.windows.map((w) => w.windowId).sort(), ['local-new', 'remote-1', 'remote-2']);
+  assert.equal(union.activeWindowId, 'local-new');
   // Passive clean tab: base=local=current clamped UI; remote geometry is adopted untouched and no local edit applied.
   const clampedLocal = state([win('remote-1', { geometry: { x: 12, y: 12, width: 320, height: 240 } })], 'remote-1');
   const passive = mergeLiveDesktop(clampedLocal, clampedLocal, remote);
@@ -414,4 +443,110 @@ test('live merge missing base falls back to local and preserves remote windows; 
   const dirty = mergeLiveDesktop(base, localDirty, remoteWith);
   assert.deepEqual(dirty.windows.map((w) => w.windowId).sort(), ['a', 'local-new', 'remote-new']);
   assert.equal(dirty.windows.find((w) => w.windowId === 'a').x, 55);
+});
+
+test('sent pending policy drops stale local intent when remote advanced, applies when unchanged or unsent, clears when remote equals local', () => {
+  const base = state([win('a')], 'a');
+  const opened = state([win('a'), win('w')], 'w');
+  const remoteSame = { ...base, revision: 'sha256:r0' };
+  const remoteAdvanced = { ...state([win('a')], 'a'), revision: 'sha256:r1' };
+  const remoteApplied = { ...state([win('a'), win('w')], 'w'), revision: 'sha256:r1' };
+  const sentPending = makePendingDesktopSave({
+    ownerId: 'u', desktopId: 'primary', pageId: 'p',
+    base: { revision: 'sha256:r0', state: base }, local: opened, at: 1, sent: true,
+  });
+  const sentEntry = { key: 'k', raw: 'raw', pending: sentPending };
+  const unsentEntry = { key: 'k', raw: 'raw', pending: { ...sentPending, sent: false } };
+  // remote equals pending.local -> consumed clear, no apply.
+  let p = partitionPendingDesktopSaves([sentEntry], remoteApplied);
+  assert.equal(p.apply.length, 0);
+  assert.equal(p.consumed.length, 1);
+  assert.equal(p.dropped.length, 0);
+  // sent + remote advanced + remote != local -> dropped stale (accepted open, other device later closed).
+  p = partitionPendingDesktopSaves([sentEntry], remoteAdvanced);
+  assert.equal(p.apply.length, 0);
+  assert.equal(p.consumed.length, 1);
+  assert.equal(p.dropped.length, 1);
+  const mergedDrop = mergePendingDesktopSavesOntoRemote([sentEntry], remoteAdvanced);
+  assert.deepEqual(mergedDrop.windows.map((w) => w.windowId), ['a']);
+  // sent + remote revision same -> request did not accept -> apply local intent.
+  p = partitionPendingDesktopSaves([sentEntry], remoteSame);
+  assert.equal(p.apply.length, 1);
+  assert.equal(p.consumed.length, 0);
+  const mergedApply = mergePendingDesktopSavesOntoRemote([sentEntry], remoteSame);
+  assert.deepEqual(mergedApply.windows.map((w) => w.windowId).sort(), ['a', 'w']);
+  // unsent + remote advanced -> apply local intent normally.
+  p = partitionPendingDesktopSaves([unsentEntry], remoteAdvanced);
+  assert.equal(p.apply.length, 1);
+  const mergedUnsent = mergePendingDesktopSavesOntoRemote([unsentEntry], remoteAdvanced);
+  assert.deepEqual(mergedUnsent.windows.map((w) => w.windowId).sort(), ['a', 'w']);
+  // Old pending records without a sent field remain valid and apply normally.
+  const legacy = { ...sentPending };
+  delete legacy.sent;
+  assert.equal(isValidPendingDesktopSave(legacy), true);
+  assert.equal(partitionPendingDesktopSaves([{ key: 'k', raw: 'raw', pending: legacy }], remoteAdvanced).apply.length, 1);
+});
+
+test('in-flight save pending base uses sent state; close after open and restore after minimize recover without resurrection', () => {
+  const storage = fakeStorage();
+  const base0 = state([win('a')], 'a');
+  const opened = state([win('a'), win('w')], 'w');
+  const closed = state([win('a')], 'a');
+  // Paired base R0; in-flight sent opened; user closes W during save.
+  const effective = effectivePendingBaseState({
+    pairedBase: { revision: 'sha256:r0', state: base0 },
+    inflightSentState: opened,
+    lastAcceptedRevision: 'sha256:r0',
+  });
+  assert.deepEqual(effective, { revision: 'sha256:r0', state: opened });
+  assert.equal(shouldWritePendingDesktopSave({
+    authenticated: true, stateLoaded: true, boundOwnerId: 'u', currentUserId: 'u',
+    base: effective, local: closed, dirty: true, driving: true,
+    restoreRecovery: null, restoreRecoverySaving: false,
+  }), true);
+  const p = makePendingDesktopSave({
+    ownerId: 'u', desktopId: 'primary', pageId: 'p',
+    base: effective, local: closed, at: 1,
+  });
+  const key = pendingEntryKey('u', 'primary', 'p');
+  writePendingDesktopSave(storage, key, p);
+  // A accepted (remote R1 opened); pending unsent base opened -> recovery closes W, no resurrection.
+  const remoteOpen = { ...opened, revision: 'sha256:r1' };
+  const merged = mergePendingDesktopSavesOntoRemote([{ key, raw: JSON.stringify(p), pending: p }], remoteOpen);
+  assert.deepEqual(merged.windows.map((w) => w.windowId), ['a']);
+  // Minimize then restore during in-flight save: base sent minimized, local normal -> recovery restores normal.
+  const minimized = state([win('a', { mode: 'minimized' })], 'a');
+  const restored = state([win('a', { mode: 'normal' })], 'a');
+  const p2 = makePendingDesktopSave({
+    ownerId: 'u', desktopId: 'primary', pageId: 'p',
+    base: { revision: 'sha256:r1', state: minimized }, local: restored, at: 2,
+  });
+  const merged2 = mergePendingDesktopSavesOntoRemote([{ key, raw: 'x', pending: p2 }], { ...minimized, revision: 'sha256:r1' });
+  assert.equal(merged2.windows[0].mode, 'normal');
+  // Mark sent: matching base state refreshes revision and sets sent; mismatched base state leaves unsent.
+  const p3 = makePendingDesktopSave({
+    ownerId: 'u', desktopId: 'primary', pageId: 'p',
+    base: { revision: 'sha256:r0', state: opened }, local: closed, at: 3,
+  });
+  writePendingDesktopSave(storage, key, p3);
+  const marked = markPendingDesktopSaveSent(storage, key, { base: { revision: 'sha256:r1', state: opened } });
+  assert.ok(marked);
+  assert.equal(marked.pending.sent, true);
+  assert.equal(marked.pending.base.revision, 'sha256:r1');
+  const p4 = makePendingDesktopSave({
+    ownerId: 'u', desktopId: 'primary', pageId: 'p',
+    base: { revision: 'sha256:r0', state: opened }, local: closed, at: 4,
+  });
+  writePendingDesktopSave(storage, key, p4);
+  assert.equal(markPendingDesktopSaveSent(storage, key, { base: { revision: 'sha256:r0', state: base0 } }), null);
+  assert.equal(readPendingDesktopSave(storage, key).sent, false);
+  // Accepted save refreshes pending base revision when its base state matches the accepted state.
+  const updated = updatePendingDesktopBaseRevision(storage, key, { state: opened, revision: 'sha256:r1' });
+  assert.ok(updated);
+  assert.equal(updated.pending.base.revision, 'sha256:r1');
+  assert.equal(updated.pending.sent, false);
+  // No paired base but last accepted revision still yields a valid effective base.
+  const eff2 = effectivePendingBaseState({ pairedBase: null, inflightSentState: opened, lastAcceptedRevision: 'sha256:r9' });
+  assert.equal(eff2.revision, 'sha256:r9');
+  assert.equal(effectivePendingBaseState({ pairedBase: null, inflightSentState: null, lastAcceptedRevision: 'sha256:r9' }), null);
 });

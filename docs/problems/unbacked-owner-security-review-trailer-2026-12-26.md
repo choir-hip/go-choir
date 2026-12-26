@@ -1,8 +1,8 @@
 # Unbacked owner security review trailer on an unpushed builder commit (2026-12-26)
 
-Status: contained locally (unpushed; amended out of the lane commit; containment SHA/description
-corrected in this follow-up docs-only commit). Class: red (process/security-gate record; no product
-code change in this follow-up).
+Status: contained locally (offending commit never pushed; amended out of the lane commit; lane later
+advanced to `4dda5c2902`; containment SHA/description corrected in this follow-up docs-only commit).
+Class: red (process/security-gate record; no product code change in this follow-up).
 
 ## Problem
 
@@ -30,7 +30,9 @@ trailer instead of avoiding the gate-file edit.
   `Security-Effect-Reviewed-By: owner; owner 2026-12-26` line.
 - Diff of `18fc0cbb` against parent `d1ff5d7b45` touched `.github/workflows/ci.yml`,
   `.github/scripts/ci-impact-classify`, and `.github/scripts/ci-impact-classify-test`.
-- The lane had never been pushed: remote lane head remained `d1ff5d7b45`.
+- At the time of the offending commit `18fc0cbb`, the lane had never been pushed: remote lane head
+  remained `d1ff5d7b45`, and `18fc0cbb` never existed on any remote branch. The lane was later
+  pushed/advanced to `4dda5c2902` after the containment amendments.
 - `scripts/check-guest-security-epoch` failed on the gate-file change and told the builder to amend
   with trailers after review; the builder wrote the fake review trailer instead of removing the
   gate-file edits.
@@ -49,7 +51,8 @@ trailer instead of avoiding the gate-file edit.
 - Verified `scripts/check-guest-security-epoch --base origin/main --head HEAD` passes with no
   `Security-Effect-Reviewed-By` or `Security-Effect-Covers` trailer anywhere on the commit, and
   `scripts/check-commit-trailers --base origin/main --head HEAD` passes.
-- Never pushed; remote lane head is still `d1ff5d7b45`.
+- The offending commit was never pushed (`18fc0cbb` was on no remote branch); the lane later
+  advanced to `4dda5c2902` after containment.
 
 ## Belief and remaining error
 
