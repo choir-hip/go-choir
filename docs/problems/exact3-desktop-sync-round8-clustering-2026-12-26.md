@@ -166,7 +166,7 @@ an acknowledgement of `Q1`. Therefore, after a lost reply:
 
 | Case | State at observation | What is knowable | Minimal safe legacy behavior (recommended) | What a second engine would still need |
 | --- | --- | --- | --- | --- |
-| T1 aborted / never sent, no other writer | `Q1: B0 -> S1`; `R = B0/R0`; `S2 = S1` or `S1` + edit | `RR == R0` proves refusal; `Q1` did not land | No auto-replay across loads. In-tab retry sends `S2` with `expected_revision R0`; if reload/draft shown, user explicitly applies or discards. | Base selection `B0 -> S2` is valid; still needs explicit draft/retry policy. |
+| T1 aborted / never sent, no other writer | `Q1: B0 -> S1`; `R = B0/R0`; `S2 = S1` or `S1` + edit | An unchanged token at a GET only proves `Q1` had NOT LANDED AT THE INSTANT OF THAT GET; it cannot exclude a still-in-flight request that commits after the GET. Never infer success/failure across an in-flight request from token equality/inequality; tests must model in-flight separately and not fetch/merge while dirty/in-flight. | No auto-replay across loads. In-tab retry sends `S2` with `expected_revision R0`; if reload/draft shown, user explicitly applies or discards. | Base selection `B0 -> S2` is valid; still needs explicit draft/retry policy. |
 | T2 accepted but reply lost, no other writer | `R = S1/R1`; `S2 = S1` or edit after `S1` | Acceptance not proven by revision alone; content matches `S1` | Treat `R` as authoritative. If a local draft equals `R`, clear it; if `S2` differs, show draft/conflict notice, never auto-PUT/auto-merge. | Needs `S1` retained to apply `S1 -> S2`; cannot distinguish from T4 when `R != S1`. |
 | T3 accepted, reply lost, then unrelated remote write | `R = R2` (mix/other device), `RR = R2` | Ambiguous with T4; token only says domain advanced | Show remote `R2` + explicit unsaved-draft/conflict notice; require user choice (reload/discard or explicit apply with fresh token). Never infer accepted or rejected from `RR != R0`. | Needs server request id/ack (or op log) to distinguish accepted+superseded from refused+unrelated. |
 | T4 refused 409 due unrelated remote change, `Q1` did not land | `R = R1` unrelated, `RR = R1`; local `S1/S2` | Revision advanced but `Q1` failed; previous sent-policy would silently drop edits | Same explicit conflict/draft UX; keep local edits visible until user discards/applies; no automatic drop, no automatic merge. | Must not treat `RR != R0` as acceptance; without ack id it cannot safely auto-merge. |
@@ -226,22 +226,30 @@ with minimal safe server-authoritative compatibility and explicit conflict/unsav
 remove it at C1. Do not add another legacy incremental patch first, and do not add server
 idempotency unless the owner requires automatic durable merges in legacy before C1.
 
-Unresolved decisions needing Lead/owner confirmation:
+### Lead decision (2026-12-26): Option 1 accepted
 
-1. **Legacy reload durability:** zero durable draft (only in-tab dirty warning + best-effort
-   keepalive) versus an explicit user-review draft stored locally and never auto-applied. Default
-   recommendation: zero auto-replay; add explicit draft only if loss on reload during transition is
-   unacceptable.
-2. **Conflict UX:** explicit notice with Reload/Discard (default) versus an explicit "apply my
-   changes" action against a fresh token; no automatic three-way merge/retry loop.
-3. **Boot failure UX:** whether legacy editing is allowed while boot fetch is failing (preserved as
-   explicit draft) or legacy shows read-only/retry until first GET succeeds. Default recommendation:
-   retry + read-only/unsaved notice, avoiding local edits against an unknown base.
-4. **5xx handling:** treat only `400/409/428` and missing revision as definite refusal/write-disabled;
-   treat `5xx`/timeouts as unknown outcome (dirty + explicit retry/conflict notice) unless server
-   tests prove no write occurred before the error.
-5. **Scope confirmation:** confirm the legacy sync engine has never been deployed/released (lane
-   only), so removing durable pending/sent-recovery code needs no migration of stored pending
-   records. Existing lane commits remain in history; preserve current worktree state.
-6. **Cutover timing:** if `/` can move to Exact before this lane lands, Option 3 dominates; otherwise
-   proceed with Option 1 and delete legacy compatibility at C1.
+Option 1 is accepted and the previously open decisions are resolved as follows:
+
+- **No migration, no durable Svelte draft.** The legacy pending engine has no history on
+  `origin/main` and no pending engine exists in staging source `8f683c6b1`; remove it rather than
+  patching or migrating it. No durable Svelte layout draft is added.
+- **Scope strictly window layout.** Preserve existing document drafts (app-local autosave/drafts)
+  and the crash guard untouched; only desktop window layout state is in scope.
+- **Dirty layout stays visible in memory + warn before discarding.** Dirty layout is never silently
+  erased or overwritten; `beforeunload` warns where safe, and explicit reload/discard requires a
+  confirmation. No forced overwrite, no automatic three-way merge, and no inferred success from
+  token equality/inequality or revision advancement.
+- **Boot failure:** failed first load retries on visible/live/user action through the boot
+  crash-guard/restore-recovery path; no layout writes occur before a valid paired state; sign-in and
+  other app use are not blocked (`stateLoaded`/`desktopReady`/`crashGateOpen` still settle). Local
+  layout edits made while boot is unverified stay visible dirty in memory and are not auto-merged;
+  a later successful fetch adopts remote authority and asks the user to discard/reload explicitly.
+- **Definite vs unknown failures:** `400`/`409`/`428` and missing revision are definite
+  refusal/write-disabled (missing revision disables writes; never invented); `5xx`/timeouts/network/
+  missing replies remain unconfirmed (dirty retained, no success adoption, explicit retry/reload).
+- **Keepalive:** best effort only with verified owner, driver, dirty, non-recovery, and a valid
+  paired token; it sends the latest full local state with the paired revision even when a
+  non-keepalive save is in flight. A matching ACK must not clear later edits; dirty clears only when
+  the current UI equals the sent state.
+- **Cutover:** retire the legacy Svelte shell only after root parity and rollback proof; delete the
+  legacy compatibility path at C1.
