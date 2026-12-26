@@ -294,8 +294,9 @@ func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawM
 		// owner-private capture in bulk).
 		return captureReadLabels.Union(worldReadLabels, types.NewLabelSet(researchtools.CorpusTextLabels(result)...)), true
 	case yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges:
-		// Titles, URLs and ids of captures and published stories: web text, the
-		// world's; no passage of a stored page.
+		// Titles, URLs and ids of captures and published stories, and from
+		// CorpusNear excerpts of public featured podcast transcripts: outside
+		// text, the world's; no passage of a stored page.
 		return worldReadLabels, true
 	case yaegikernel.ActionRead, yaegikernel.ActionPollSource, yaegikernel.ActionSourceAPI,
 		yaegikernel.ActionSearchStart, yaegikernel.ActionWikiQuery, yaegikernel.ActionEntityVisual,
