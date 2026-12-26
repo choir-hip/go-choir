@@ -115,3 +115,11 @@ tiling preserves order. Carry each frame's z into its new rectangle during
 one map. The stage test fixes that projection and the two by-value ground
 passes in place. This guards these specific paths only. Recovery after an
 injected evaluator overrun and the deployed two-engine sweep remain open.
+
+On a65d944a3 Chromium restored 16 frames. WebKit reached four windows,
+restored Files from the dock, then failed a real hover for 30 seconds
+because Choir Desk intercepted the pointer. The restore action skipped
+pagesOpen when the previous pg.top was still Files. A pending minimize can
+then publish Choir Desk after the restore. Make the most recent restore
+request explicit even while the page snapshot lags, and retain the hover
+as a check. This diagnosis needs the repeat WebKit run.

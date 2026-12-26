@@ -128,3 +128,55 @@ test('Web size and tile handlers keep list scans out of per-item callbacks',()=>
     }
   } finally {rmSync(dir,{recursive:true});}
 });
+
+// RED review failures: arbitrary frames inherit origin, switching accounts
+// keeps a gesture alive, and a retired read authorizes restore or download.
+test('untrusted frames are opaque and only YouTube retains origin',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'choir-iframe-'));
+  try {
+    const target=join(dir,'app'); stage(target);
+    for (const file of ['reader','queue']) {
+      const frame=readFileSync(join(target,file+'.contract'),'utf8').split('\n').find(l=>l.includes('-web-frame"'));
+      expect(frame).toContain('sandbox="allow-scripts allow-forms"');
+    }
+  } finally {rmSync(dir,{recursive:true});}
+});
+test('a generation change discards gestures and reseeds focus without resize',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'choir-reset-'));
+  try {
+    const target=join(dir,'app'); stage(target);
+    const src=readFileSync(join(target,'members-deskstage.contract'),'utf8');
+    expect(src).toContain('desktopGeneration(radioTick, signedOutTick, acs.state)');
+    const reset=src.split('action deskReconcileNow')[1].split('let base =')[0];
+    for(const field of ['deskTiled = false','deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
+      expect(reset).toContain(field);
+    expect(src).toContain('deskSaved.focus');
+    const restore=src.split('  action deskRestore(address: string)')[1].split('  action deskClose')[0];
+    expect(restore).not.toContain('if pg.top != address');
+    expect(restore).toContain('focusShownPage(address)');
+    expect(src).not.toContain('rair.id, ds.block');
+  } finally {rmSync(dir,{recursive:true});}
+});
+test('picked files support stat and removal, stale restore and download are discarded',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'choir-red-'));
+  const host=globalThis as any;
+  try {
+    const target=join(dir,'app'); stage(target);
+    const path=join(target,'app.ts');
+    await Bun.write(path,readFileSync(path,'utf8')+"\nexport {storage}; export {nextGeneration} from './api.ts';\n");
+    const result=await Bun.build({entrypoints:[path],target:'browser',define:{'import.meta.storage.fs':'globalThis.reviewFiles','import.meta.env.API_BASE_URL':'""','import.meta.env.APP_ID':'""'}});
+    let change=()=>{};
+    host.reviewFiles={async readFile(){change();return new ArrayBuffer(8);}};
+    const out=join(dir,'review.mjs');await Bun.write(out,result.outputs[0]);
+    const app=await import(out);
+    change=app.nextGeneration;
+    const restored=await app.desktopLoad(1440,900,'signedout');
+    const saved=await app.saveFile('app:/data/a','a').then(()=>true,()=>false);
+    expect({generation:restored.generation,saved}).toEqual({generation:-1,saved:true});
+    const [picked]=app.pickFiles([new File(['abc'],'a',{lastModified:123})]);
+    expect(await app.storage.fs.stat(picked.path)).toEqual({size:3,modifiedMs:123});
+    await app.storage.fs.rm(picked.path);
+    await expect(app.storage.fs.readFile(picked.path)).rejects.toThrow();
+
+  } finally {delete host.reviewFiles;rmSync(dir,{recursive:true});}
+});

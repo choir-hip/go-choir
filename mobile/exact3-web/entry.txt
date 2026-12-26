@@ -20,16 +20,26 @@ export function pickFiles(files:File[]) {
     return {path,name:file.name,type:file.type,size:file.size,lastModified:file.lastModified};
   });
 }
+function pickedFile(path:string) {
+  const file=picked.get(path);
+  if (!file || !path.startsWith('app:/tmp/picked/'+accountGeneration()+'/')) throw new DOMException('Selection expired','NotFoundError');
+  return file;
+}
 const storage = {fs:{...fs,
+  async stat(path:string) {
+    if (!path.startsWith('app:/tmp/picked/')) return fs.stat(path);
+    const file=pickedFile(path);
+    return {size:file.size,modifiedMs:file.lastModified};
+  },
   async readFile(path:string) {
     if (!path.startsWith('app:/tmp/picked/')) return fs.readFile(path);
-    const file=picked.get(path);
+    const file=pickedFile(path);
     picked.delete(path);
-    if (!file || !path.startsWith('app:/tmp/picked/'+accountGeneration()+'/')) throw new DOMException('Selection expired','NotFoundError');
     return file.arrayBuffer();
   },
   async rm(path:string) {
     if (path==='app:/tmp/picked') {picked.clear();return;}
+    if (path.startsWith('app:/tmp/picked/')) {picked.delete(path);return;}
     return fs.rm(path);
   },
 },sqlite:{open:unavailable}};
@@ -51,14 +61,16 @@ function call<S extends keyof Sources>(name:S, args:Args<S>) {
 }
 let session: ReturnType<typeof desktopSession> | undefined;
 let generation = -1;
-export async function desktopLoad(width:number,height:number,account:string) {
+export function desktopGeneration(tick:number,signOut:string,account:string) { return accountGeneration(); }
+export async function desktopLoad(width:number,height:number,account:string,expected=accountGeneration()) {
+  if (expected !== accountGeneration()) return {frames:[],focus:'',generation:-1};
   if (generation !== accountGeneration() || !session) {
     generation = accountGeneration();
     session = desktopSession(storage);
   }
   const at = generation;
   const {frames,focus} = await session.restore({width,height});
-  return {frames,focus,generation:at};
+  return at === accountGeneration() ? {frames,focus,generation:at} : {frames:[],focus:'',generation:-1};
 }
 export async function desktopSave(frames: ReturnType<typeof emptyDeskStage>['frames'], focus:string,width:number,height:number,at:number) {
   if (!session || at !== generation || at !== accountGeneration()) return {ok:false,message:"Account changed"};
@@ -74,9 +86,13 @@ export function playbackVisual(sheet:string,airRoute:string,playing:boolean,widt
     return visual ? 'pub:'+visual.route : '';
   } catch { return ''; }
 }
+export {visualSentence} from './radio-follow.ts';
 export {sceneClock} from './web-stage.ts';
+// web/src/commands.rs consumes the effect id and forwards only path and name.
 export async function saveFile(path:string,name:string) {
+  const gen = accountGeneration();
   const bytes = await storage.fs.readFile(path);
+  if (gen !== accountGeneration()) return;
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([bytes]));
   link.download = name;

@@ -6,7 +6,7 @@ const require = createRequire(new URL('../../frontend/package.json',import.meta.
 const playwright = require('@playwright/test');
 const origin = new URL(process.argv[2]);
 if (!['localhost','127.0.0.1'].includes(origin.hostname)) throw Error('Use an isolated local bake');
-const poison = /poisoned|IterationLimit|Trap\(|refused (reply|action|advance)/i;
+const poison = /Mutation turn limit reached|CommitRefused|overrun|poisoned|IterationLimit|Trap\(|refused (reply|action|advance)/i;
 const places = [['paper','paper:front'],['choir-desk','choir-desk:'],['files','file:/'],
   ['mail','mailbox:inbox'],['settings','settings:root'],['podcasts','shows:'],
   ['notebook','notebook:'],['textures','textures:']];
@@ -16,14 +16,25 @@ async function sweep(engine) {
   try {
     const page = await browser.newPage({viewport:{width:1440,height:900}});
     const failures = [];
+    let reported=false;
     page.on('pageerror',err=>failures.push(err.message));
     page.on('crash',()=>failures.push('page crashed'));
     page.on('console',msg=>{if(poison.test(msg.text())) failures.push(msg.text());});
     const id = key=>page.getByTestId(key);
     const frame = a=>id('desk-window-'+a);
     async function health() {
-      const lines = await page.evaluate(()=>JSON.stringify(window.exact?.journal ?? []));
-      assert.doesNotMatch(lines,poison);
+      const journal = await page.evaluate(isStaticWeb=>{
+        if (window.exact?.journal) return Array.from(window.exact.journal,String).join('\n');
+        // f120c7b3 emits JS turns, with no Exact 2 runner. Require positive
+        // evidence of that emitter before relying on its console diagnostics.
+        if (!isStaticWeb)
+          throw Error('Missing Exact runner journal and no recognized Web turn runtime');
+        return null;
+      },staticWeb);
+      if (journal===null) {
+        if (!reported) console.warn(engine,'Exact 3 has no window.exact.journal. Checking turn refusals, page errors and frame changes.');
+        reported=true;
+      } else assert.doesNotMatch(journal,poison);
       assert.deepEqual(failures,[]);
     }
     async function drag(control,dx,dy) {
@@ -35,7 +46,10 @@ async function sweep(engine) {
       await page.mouse.move(x+dx,y+dy,{steps:8});
       await page.mouse.up();
     }
-    await page.goto(origin.href,{waitUntil:'domcontentloaded'});
+    const response=await page.goto(origin.href,{waitUntil:'domcontentloaded'});
+    // The boot script may remove its own node. Inspect the actual response.
+    const html=await (await page.request.get(response.url())).text();
+    const staticWeb=html.includes('CommitRefused') && /exact-motion[.][a-f0-9]+[.]mjs/.test(html);
     await frame('radio:').waitFor();
     await health();
     const opened=['radio:'];
@@ -84,4 +98,8 @@ async function sweep(engine) {
     console.log(engine,'restored all 16');
   } finally { await browser.close(); }
 }
-for (const engine of ['chromium','webkit']) await sweep(engine);
+const engines=process.argv.slice(3);
+for (const engine of engines.length ? engines : ['chromium','webkit']) {
+  assert.ok(['chromium','webkit'].includes(engine));
+  await sweep(engine);
+}

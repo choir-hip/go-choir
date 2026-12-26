@@ -20,7 +20,7 @@ export function desktopSession(storage: Storage | undefined) {
       const frames = state.frames.map(frame => ({ ...frame }));
       const { focus } = state;
       const size = { ...viewport };
-      pending = pending.then(() => current() && saveDeskFrames(storage, frames, size, focus));
+      pending = pending.then(() => current() && saveDeskFrames(storage, frames, size, focus)).catch(() => false);
       return pending;
     },
   };

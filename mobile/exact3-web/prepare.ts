@@ -37,6 +37,7 @@ export function prepare(target:string) {
         .replaceAll('symbol:skip-next-fill','symbol:forward-chevron')
         .replace(/^( +)(column .*?testId="(?:reader|paper)-content") press=readingToggle(.*(?:\n +animation=.*)?)$/gm,
           '$1$2$3\n$1  button "Reading mode" press=readingToggle appearance="none" align-self="flex-end" padding="6px 14px" color=th.muted')
+        .replaceAll('sandbox="allow-scripts allow-same-origin allow-forms allow-popups"', 'sandbox="allow-scripts allow-forms"')
         .replaceAll(' allow-popups"', '"')
         .replace(' testId="doc-frame"',' sandbox="" testId="doc-frame"')
         .replace(/iframe src=(ytVideo.embedUrl|rp.videoEmbedUrl) /g,'iframe src=$1 sandbox="allow-scripts allow-same-origin" ')
@@ -54,6 +55,17 @@ export function prepare(target:string) {
       write(file,src);
     }
   }
+  for (const [file,id] of [['reader','reader-web-frame'],['queue','bar-web-frame']]) {
+    const lines=read(file+'.contract').split('\n').filter(line=>line.includes('testId="'+id+'"'));
+    if (lines.length!==1 || !lines[0].includes('sandbox="allow-scripts allow-forms"')) throw Error('Unsafe frame: '+id);
+  }
+  for (const file of readdirSync(target).filter(f=>f.endsWith('.contract'))) {
+    for (const line of read(file).split('\n')) {
+      if (line.includes('allow-same-origin') && !/iframe src=(ytVideo.embedUrl|rp.videoEmbedUrl) /.test(line))
+        throw Error('Unexpected same-origin sandbox in '+file);
+    }
+  }
+  if (!read('domain.ts').includes('const credentials = webCredentials();')) throw Error('Missing browser passkeys');
   write('platform.ts',[
     "export async function unavailable(...args: unknown[]):Promise<never> { throw new DOMException('Native operation unavailable on Web','NotSupportedError'); }",
     ...[...native].map(name=>'export const '+name+' = unavailable;'),

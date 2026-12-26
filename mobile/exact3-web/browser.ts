@@ -9,7 +9,7 @@ type FlatFiles = {
 function split(path: string) {
   const [scheme, area, ...parts] = path.split('/');
   if (scheme !== 'app:' || !['data','cache'].includes(area) ||
-      parts.some(p => !p || p === '.' || p === '..' || /[\\\x00-\x1f]/.test(p))) throw new TypeError('Invalid app path');
+      parts.some(p => !p || p === '.' || p === '..' || /[\\\x00-\x1f\x7f]/.test(p))) throw new TypeError('Invalid app path');
   return {root: scheme + '/' + area, name: parts.join('/')};
 }
 function key(path: string) {
@@ -23,11 +23,19 @@ export function browserFiles(flat: FlatFiles) {
     const {root,name} = split(path);
     const prefix = name ? name+'/' : '';
     return (await flat.readdir(root)).filter(n => n.startsWith('choir-'))
-      .map(n => decodeURIComponent(n.slice(6))).filter(n => n.startsWith(prefix))
+      .flatMap(n => {
+        try { return [decodeURIComponent(n.slice(6))]; } catch { return []; }
+      }).filter(n => n.startsWith(prefix))
       .map(n => n.slice(prefix.length));
   }
   // Mail eviction needs modification order. Commit the timestamp and payload together.
-  const readFile = (path: string) => flat.readFile(key(path)).then(record => record.slice(8));
+  function recordAt(path:string) {
+    return flat.readFile(key(path)).catch(error=>{
+      if (error?.name === 'NotFoundError') throw Object.assign(new Error('No such file'),{code:'ENOENT'});
+      throw error;
+    });
+  }
+  const readFile = (path: string) => recordAt(path).then(record => record.slice(8));
   const writeFile = (path: string, bytes: ArrayBuffer | Uint8Array) => {
     const record = new Uint8Array(8 + bytes.byteLength);
     new DataView(record.buffer).setFloat64(0,Date.now());
@@ -42,7 +50,8 @@ export function browserFiles(flat: FlatFiles) {
     },
     async stat(path: string) {
       try {
-        const record = await flat.readFile(key(path));
+        const record = await recordAt(path);
+        if (record.byteLength < 8) return {size:0,modifiedMs:0};
         return {size:record.byteLength-8,modifiedMs:new DataView(record).getFloat64(0)};
       }
       catch (error) { if ((await descendants(path)).length) return {size:0,modifiedMs:0}; throw error; }
@@ -67,12 +76,14 @@ export function webCredentials(api = globalThis.PublicKeyCredential, provider = 
       if (!api?.parseRequestOptionsFromJSON || !provider?.get) throw unsupported();
       const result = await provider.get({publicKey:api.parseRequestOptionsFromJSON(publicKey)});
       if (!result) throw new DOMException('No credential','NotAllowedError');
+      if (typeof (result as PublicKeyCredential).toJSON !== 'function') throw unsupported();
       return (result as PublicKeyCredential).toJSON();
     },
     async create({publicKey}: {publicKey: PublicKeyCredentialCreationOptionsJSON}) {
       if (!api?.parseCreationOptionsFromJSON || !provider?.create) throw unsupported();
       const result = await provider.create({publicKey:api.parseCreationOptionsFromJSON(publicKey)});
       if (!result) throw new DOMException('No credential','NotAllowedError');
+      if (typeof (result as PublicKeyCredential).toJSON !== 'function') throw unsupported();
       return (result as PublicKeyCredential).toJSON();
     },
   };

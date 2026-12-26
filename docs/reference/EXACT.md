@@ -886,3 +886,26 @@ After maximizing Paper and reloading, Radio and Paper retained their
 rectangles and stacking order. Inspect pixels too. The first bake left
 a launch mark over interactive controls during an exit transition.
 This local harness cannot establish cookie or passkey acceptance.
+
+[src] At f120c7b3, web/src/commands.rs lines 683–685 consume the first
+argument of Contract saveFile(id, path, name) and call the app module with
+(path, name). Keep that two-argument export and recheck account generation
+after reading bytes. Web storage reports a missing record as NotFoundError.
+Translate that at the file boundary for the shared ENOENT checks. The Web
+deck reports block zero even during speech. Use the validated deck place
+and handed text to locate the sentence in the playing entry.
+
+[src] The emitted Web JavaScript has no Exact 2 window.exact.journal.
+web/src/mutation-failures.js reports a mutation turn limit to the console
+and returns CommitRefused. The sweep requires either a real journal or
+positive evidence of this emitter and reports which diagnostics it used.
+It checks console refusals, page errors, gestures and restoration. This
+cannot establish recovery after a deliberately injected overrun.
+
+For signed-in acceptance use the same HTTPS origin for the page and API.
+Keep /auth/ out of any asset rewrite. Use the test account to check login
+begin, the browser WebAuthn JSON conversion, login finish and a fresh
+authenticated session for that same account. Reload, cancel a second
+attempt, sign out and check the cookie session and desktop wipe after
+reload. Check that no browser request uses app key endpoints. Never log
+credentials. The local public relay cannot perform this proof.

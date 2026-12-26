@@ -30,3 +30,21 @@ test('credential JSON crosses the browser boundary once',async()=>{
   expect(await credentials.get({publicKey:'challenge'})).toEqual({id:'challenge'});
   await expect(credentials.create({publicKey:{}})).rejects.toMatchObject({name:'NotSupportedError'});
 });
+
+test('absence, corrupt records and invalid keys stay isolated',async()=>{
+  const missing=async()=>{throw new DOMException('File does not exist','NotFoundError');};
+  const fs=browserFiles({readFile:async path=>path.endsWith('short')?new ArrayBuffer(2):missing(),
+    readdir:async()=>['choir-%xx','choir-short'],rm:async()=>{},atomicWriteFile:async()=>{}});
+  const path='app:/data/missing';
+  for (const op of [()=>fs.readFile(path),()=>fs.stat(path),()=>fs.rename(path,'app:/data/quarantine')])
+    await expect(op()).rejects.toMatchObject({code:'ENOENT'});
+  expect(await fs.readdir('app:/data')).toEqual(['short']);
+  expect((await fs.stat('app:/data/short')).size).toBe(0);
+  expect(()=>fs.readFile('app:/data/\x7f')).toThrow();
+});
+test('older passkey implementations fail as unsupported',async()=>{
+  const api={parseRequestOptionsFromJSON:()=>({}),parseCreationOptionsFromJSON:()=>({})};
+  const provider={get:async()=>({}),create:async()=>({})};
+  const web=webCredentials(api as never,provider as never);
+  for (const op of [web.get,web.create]) await expect(op({publicKey:{} as never})).rejects.toMatchObject({name:'NotSupportedError'});
+});

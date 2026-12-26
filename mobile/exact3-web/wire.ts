@@ -12,6 +12,13 @@ export function wire(target:string) {
     }
     writeFileSync(path,src);
   }
+  rewrite('radio-follow.ts', [['export { NO_PLACE };',`export { NO_PLACE };
+export function visualSentence(rawDeck: unknown, rawAir: unknown): number {
+  const ds = readState(rawDeck), air = readAir(rawAir);
+  if (!owns(ds, air, ['playing'])) return -1;
+  const say = sayingOf(ds.place, air.handedText);
+  return say ? entrySpans(air.handedText).findIndex(s => s.s <= say.at && say.at < s.e) : -1;
+}`]]);
   rewrite('radio-page.ts', [['function readSheet(', 'export function readSheet(']]);
   rewrite('pages.ts',[
     ["export const RADIO =",`import {loadDesktop, DESK_BREAKPOINT} from './desk-layout.ts';
@@ -41,6 +48,9 @@ export const RADIO =`],
     ['showFile(src, title=name)','saveFile("original", src, name)'],
   ]);
   rewrite('members-deskstage.contract',[
+    // The previous minimize may still be publishing a different pg.top.
+    ['      if pg.top != address\n        focusShownPage(address)\n\n  // Close a non-fixed window',
+     '      focusShownPage(address)\n\n  // Close a non-fixed window'],
     // Tiling changes geometry only. Reuse the same frame's rank by value.
     ['deskRanked(deskTileFrames(frames.map(f => f.address), vw, vh).map(t => DeskFrame(t, z=deskZOf(frames, t.address))))',
      'frames.map((f, i) => DeskFrame(deskTileFrame(f.address, i, frames.length, vw, vh), z=f.z))'],
@@ -54,9 +64,25 @@ shape SavedDesktop
 
 members Autoradio`],
     ['  task deskSync when deskOn key=`',readFileSync(join(import.meta.dir,'desktop.txt'),'utf8')+
-      '  task deskSync when deskOn and deskSaved.generation >= 0 key=`${deskSaved.generation}|'],
-    ['      let source = deskTiled ? deskFloatFrames : deskFrames',`      let source = deskRestored != deskSaved.generation ? deskSaved.frames : (deskTiled ? deskFloatFrames : deskFrames)
-      deskRestored = deskSaved.generation`],
+      '  task deskSync when deskOn and deskSaved.generation >= 0 and deskSaved.generation == deskGeneration key=`${deskSaved.generation}|'],
+    ['  action deskReconcileNow',`  action deskReconcileNow
+    if deskOn and deskRestored != deskSaved.generation
+      deskTiled = false
+      deskMinimized = []
+      deskMaxAddr = ""
+      deskMaxSaved = []
+      deskDragAddr = ""
+      deskRestored = deskSaved.generation
+      let base = deskReconcileFrames(deskSaved.frames, deskOpenAddrs, vp.width, vp.height)
+      let want = deskOpenAddrs.includes(deskSaved.focus) ? deskSaved.focus : (deskOpenAddrs.includes(pg.top) ? pg.top : deskTopAddress(base))
+      let raised = want != "" and deskTopAddress(base) != want ? deskRaiseFrames(base, want) : base
+      deskFloatFrames = raised
+      deskFrames = raised
+      deskFocusAddr = want
+      deskTopSeen = pg.top
+    else
+      deskReconcileExisting()
+  action deskReconcileExisting`],
     ['      deskFrames = []','      deskRestored = -1\n      deskFrames = []'],
   ]);
   rewrite('app.contract',[['    rdocs\n','    rdocs\n    visualAddress\n    visualDoc\n    visualTyped\n    visualV4\n    visualScn\n']]);

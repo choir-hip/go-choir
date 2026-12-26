@@ -10,8 +10,8 @@ const palette = gzhel.colors as Record<string,{light:string;dark:string}>;
 const warm = rothko.colors as Record<string,string>;
 function paint(ref:string,theme:string,role:string) {
   const colors=palette[role];
-  if (theme==="t") return `(t.id == "rothko" ? "${warm[role]}" : "${colors.light}")`;
   if (!colors) return ref;
+  if (theme==="t") return `(t.id == "rothko" ? "${warm[role]}" : "${colors.light}")`;
   return '('+theme+'.id == "rothko" ? "'+warm[role]+'" : ('+theme+'.scheme == "dark" ? "'+colors.dark+'" : "'+colors.light+'"))';
 }
 const rank=Array.from({length:15},(_,i)=>'f.z == '+i+' ? '+i+' : ').join('')+'15';
