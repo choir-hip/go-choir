@@ -434,7 +434,7 @@ run python3 -I scripts/check-service-worker-image-inputs --selftest
 run python3 -I scripts/check-service-worker-image-inputs
 run bash scripts/test-node-b-deploy-disk-preflight.sh
 run bash scripts/test-node-b-disk-forecast.sh
-# the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; about 3 s)
+# the host alert sweeper that mails the owner (fake systemctl, journalctl and curl; independent sections run side by side)
 run bash scripts/test-node-b-host-alerts.sh
 # the site disk status responder and the home check that fails a unit the sweeper mails
 run bash scripts/test-node-b-host-disk-status.sh
@@ -579,4 +579,7 @@ else
   run scripts/check-package-export
 fi
 run scripts/check-guest-security-epoch --base "$base" --head HEAD
+# a trailer cut off from the last paragraph by a blank line is invisible to git, so Ring-Expedite expedites nothing
+run scripts/selftest-check-commit-trailers
+run scripts/check-commit-trailers --base "$base" --head HEAD
 gates_finish
