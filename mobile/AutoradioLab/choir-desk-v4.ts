@@ -3,6 +3,8 @@
 // falling back to public /api/desk/choir/textures, and offline to deterministic
 // schema-valid v4 fallback bundles — zero HTML/Markdown scraping).
 import { accountGeneration, authedJSON, getJSON, HTTPError, isSignedOut, signedOutStatus, unreadableWords } from './api.ts';
+import { isStaleTimestamp, laterNow } from './choir-desk-telemetry.ts';
+import { clock } from './clock.ts';
 import { localPageWithoutAPI } from './origin.ts';
 import { publicView, toTyped, typedText, V4_SCHEMA, v4View, type V4ChartView, type V4GraphView, type V4SceneView } from './texture-v2.ts';
 import type { TypedBlock } from './texture-v2.ts';
@@ -31,6 +33,9 @@ export type ChoirDeskTextureBundle = {
   sourceEntities: Obj[];
 };
 
+export type V4ClaimRowView = { id: string; claim: string; verdict: string; asOf: string };
+export type V4ClaimsView = { block: string; rows: V4ClaimRowView[] };
+
 export type ChoirDeskV4View = {
   origin: string;
   tier: string;
@@ -42,14 +47,17 @@ export type ChoirDeskV4View = {
   briefingScenes: V4SceneView[];
   briefingCharts: V4ChartView[];
   briefingGraphs: V4GraphView[];
+  briefingClaims: V4ClaimsView[];
   healthRef: string;
   healthSpoken: string;
   healthCharts: V4ChartView[];
   healthScenes: V4SceneView[];
+  healthClaims: V4ClaimsView[];
   archRef: string;
   archSpoken: string;
   archGraphs: V4GraphView[];
   archScenes: V4SceneView[];
+  archClaims: V4ClaimsView[];
 };
 
 export function applyChoirDeskV4State(current: string, key: string, value: string): string {
@@ -255,12 +263,18 @@ function evaluateBundle(bundle: ChoirDeskTextureBundle, tier: 'public' | 'owner'
     if (t) typed.push(t);
   }
   const view = v4View(typed, v4State);
+  // The rows of the blocks above: a public bundle has already lost its non-supported rows (publicView).
+  const claims: V4ClaimsView[] = typed.flatMap((t) => (t.claims
+    ? [{ block: t.id, rows: t.claims.rows.map((r) => ({ id: r.id, claim: r.claim, verdict: r.verdict, asOf: r.as_of })) }]
+    : []));
   const derivedSpoken = typed.map((t) => typedText(t)).filter(Boolean).join('\n');
   const spoken = tier === 'public' ? derivedSpoken : (bundle.spokenText !== '' ? bundle.spokenText : derivedSpoken);
-  return { ref: `choir:desk:v4:${bundle.id}`, spoken, view };
+  return { ref: `choir:desk:v4:${bundle.id}`, spoken, view, claims };
 }
 
-export function normalizeChoirDeskV4Response(raw: unknown, v4State: string, note = '', allowedTier: 'public' | 'owner' = 'owner'): ChoirDeskV4View | null {
+/** The view, or null when the reply is not a valid v4 envelope for `allowedTier`. It is stale when the server says so or `measuredAt` is older than
+ *  ten minutes, more than a minute ahead, or unreadable at `nowMs` (choir-desk-telemetry.ts `isStaleTimestamp`; 0 is no clock, so stale). */
+export function normalizeChoirDeskV4Response(raw: unknown, v4State: string, note = '', allowedTier: 'public' | 'owner' = 'owner', nowMs: number = clock.ms): ChoirDeskV4View | null {
   if (!isObj(raw) || str(raw.schemaVersion) !== CHOIR_DESK_V4_SCHEMA) return null;
   const parsed = arr(raw.textures).map(parseBundle).filter((b): b is ChoirDeskTextureBundle => b !== null);
   if (allowedTier === 'public' && hasOwnerLeak(raw, parsed)) return null;
@@ -276,21 +290,24 @@ export function normalizeChoirDeskV4Response(raw: unknown, v4State: string, note
     origin: briefB.origin,
     tier,
     measuredAt: str(raw.measuredAt),
-    stale: raw.stale === true,
+    stale: raw.stale === true || isStaleTimestamp(str(raw.measuredAt), nowMs),
     note,
     briefingRef: brief.ref,
     briefingSpoken: brief.spoken,
     briefingScenes: brief.view.scenes,
     briefingCharts: brief.view.charts,
     briefingGraphs: brief.view.graphs,
+    briefingClaims: brief.claims,
     healthRef: health.ref,
     healthSpoken: health.spoken,
     healthCharts: health.view.charts,
     healthScenes: health.view.scenes,
+    healthClaims: health.claims,
     archRef: arch.ref,
     archSpoken: arch.spoken,
     archGraphs: arch.view.graphs,
     archScenes: arch.view.scenes,
+    archClaims: arch.claims,
   };
 }
 
@@ -305,14 +322,14 @@ export function fallbackChoirDeskV4View(v4State: string, note = ''): ChoirDeskV4
   }, v4State, note)!;
 }
 
-type FetchResult = { status: number; body: unknown; unreadableNote?: string };
+type FetchResult = { status: number; body: unknown; unreadableNote?: string; serverTime?: number | null };
 type FetchFn = (path: string) => Promise<FetchResult>;
 const defaultFetch: FetchFn = async (path) => {
   try {
     const reply = path === OWNER_TEXTURES_PATH
       ? await authedJSON(path, { timeoutMs: DEADLINE_MS })
       : await getJSON(path, {}, DEADLINE_MS);
-    return { status: 200, body: reply.body };
+    return { status: 200, body: reply.body, serverTime: reply.serverTime };
   } catch (e) {
     if (isSignedOut(e)) {
       return { status: signedOutStatus(e), body: null, unreadableNote: unreadableWords(e) ?? undefined };
@@ -322,7 +339,8 @@ const defaultFetch: FetchFn = async (path) => {
   }
 };
 
-let cache: { gen: number; signedIn: boolean; tick: number; allowedTier: 'public' | 'owner'; raw: unknown } | null = null;
+/** `fresh` is how the reply read when it arrived: only a fresh entry that has since turned stale is asked for again. */
+let cache: { gen: number; signedIn: boolean; tick: number; allowedTier: 'public' | 'owner'; raw: unknown; serverTime: number; measuredAt: string; fresh: boolean } | null = null;
 
 /** Tests and account wipe: clear cached network response. */
 export function forgetChoirDeskV4(): void { cache = null; }
@@ -330,6 +348,7 @@ export function forgetChoirDeskV4(): void { cache = null; }
 export async function choirDeskV4(
   input: { signedIn: boolean; tick: number; v4State: string },
   fetchJSON: FetchFn = defaultFetch,
+  nowMs: number = clock.ms,
 ): Promise<ChoirDeskV4View> {
   const { signedIn, tick, v4State } = input;
   if (localPageWithoutAPI()) {
@@ -340,8 +359,11 @@ export async function choirDeskV4(
     cache = null;
   }
   if (cache && cache.gen === gen && cache.gen === accountGeneration() && cache.tick === tick && cache.signedIn === signedIn) {
-    const view = normalizeChoirDeskV4Response(cache.raw, v4State, '', cache.allowedTier);
-    if (view) return view;
+    const refNow = laterNow(nowMs, cache.serverTime);
+    if (!(cache.fresh && isStaleTimestamp(cache.measuredAt, refNow))) {
+      const view = normalizeChoirDeskV4Response(cache.raw, v4State, '', cache.allowedTier, refNow);
+      if (view) return view;
+    }
   }
   const paths = signedIn ? [OWNER_TEXTURES_PATH, PUBLIC_TEXTURES_PATH] : [PUBLIC_TEXTURES_PATH];
   let unreadableNote = '';
@@ -356,10 +378,11 @@ export async function choirDeskV4(
       if (res.status === 200) {
         const allowedTier: 'public' | 'owner' = path === OWNER_TEXTURES_PATH ? 'owner' : 'public';
         const note = unreadableNote !== '' ? unreadableNote : (ownerTransient ? 'Owner telemetry temporarily unavailable — showing public view.' : '');
-        const view = normalizeChoirDeskV4Response(res.body, v4State, note, allowedTier);
+        const serverTime = res.serverTime ?? 0;
+        const view = normalizeChoirDeskV4Response(res.body, v4State, note, allowedTier, laterNow(nowMs, serverTime));
         if (view) {
           if (unreadableNote === '' && !ownerTransient) {
-            cache = { gen, signedIn, tick, allowedTier, raw: res.body };
+            cache = { gen, signedIn, tick, allowedTier, raw: res.body, serverTime, measuredAt: view.measuredAt, fresh: !view.stale };
           }
           return view;
         }

@@ -857,9 +857,19 @@ func (h *Handler) cachedChoirDeskPublicTextures(ctx context.Context) ([]byte, er
 				frontCount, frontSrcTotal, frontSrcOK, newestStoryMin, frontOK = h.probeChoirDeskFrontStats(srcCtx, nowProbe)
 			}()
 			wg.Wait()
+			// Parity with collectChoirPublicTelemetry: an unreachable or stale
+			// Paper is "degraded"; "unknown" is left for a Paper never asked
+			// or a status Paper answered that is not recognized.
 			status := "unknown"
-			if paperRes.source.Status == "ok" && paperRes.reading != nil && !choirTelemetryMeasuredAtStale(paperRes.source.MeasuredAt, nowProbe) {
-				status = coarsePublicStatus(paperRes.reading.Status)
+			switch {
+			case paperRes.source.Status == "unavailable" || paperRes.source.Status == "stale":
+				status = "degraded"
+			case paperRes.source.Status == "ok" && paperRes.reading != nil:
+				if choirTelemetryMeasuredAtStale(paperRes.source.MeasuredAt, nowProbe) {
+					status = "degraded"
+				} else {
+					status = coarsePublicStatus(paperRes.reading.Status)
+				}
 			}
 			telem := choirTelemetryResponse{
 				SchemaVersion: choirTelemetrySchemaVersion,

@@ -432,3 +432,127 @@ func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
 		})
 	}
 }
+
+// Failure list for Paper status parity: the public v4 bundle says "unknown"
+// where /api/desk/choir/public-telemetry says "degraded" (unreachable guest,
+// non-200, reading older than ten minutes), or the two disagree on a healthy
+// or an unconfigured Paper.
+func TestChoirDeskV4PublicStatusParityWithPublicTelemetry(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	prevNow := choirTelemetryNow
+	choirTelemetryNow = func() time.Time { return now }
+	t.Cleanup(func() { choirTelemetryNow = prevNow })
+
+	cases := []struct {
+		name      string
+		guest     http.HandlerFunc
+		dead      bool
+		want      string
+		wantGraph string
+		wantStale bool
+	}{
+		{name: "healthy", want: "ok", wantGraph: "ok", guest: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(healthyChoirTelemetryGuest(now))
+		}},
+		{name: "unreachable", dead: true, want: "degraded", wantGraph: "warn", wantStale: true},
+		{name: "non200", want: "degraded", wantGraph: "warn", wantStale: true, guest: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}},
+		{name: "stale_reading", want: "degraded", wantGraph: "warn", wantStale: true, guest: func(w http.ResponseWriter, _ *http.Request) {
+			g := healthyChoirTelemetryGuest(now)
+			g.MeasuredAt = now.Add(-2 * time.Hour).Format(time.RFC3339)
+			_ = json.NewEncoder(w).Encode(g)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := tc.guest
+			if handler == nil {
+				handler = func(http.ResponseWriter, *http.Request) {}
+			}
+			guest := httptest.NewServer(handler)
+			url := guest.URL
+			if tc.dead {
+				guest.Close()
+			} else {
+				t.Cleanup(guest.Close)
+			}
+			h, _, _ := choirTelemetryWorld(t, url, now.Add(-2*time.Minute))
+
+			telemRec := doChoirPublicTelemetry(t, h, http.MethodGet)
+			var telem choirTelemetryResponse
+			if err := json.Unmarshal(telemRec.Body.Bytes(), &telem); err != nil {
+				t.Fatalf("decode public telemetry: %v", err)
+			}
+			if telem.Health.Status != tc.want {
+				t.Fatalf("public telemetry status = %q, want %q", telem.Health.Status, tc.want)
+			}
+
+			rec := httptest.NewRecorder()
+			h.HandleAPI(rec, httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil))
+			var resp choirDeskTexturesResponse
+			if rec.Code != http.StatusOK {
+				t.Fatalf("textures status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode textures: %v", err)
+			}
+			if resp.Stale != tc.wantStale {
+				t.Fatalf("textures stale = %v, want %v", resp.Stale, tc.wantStale)
+			}
+			var gotClaim, gotGraph string
+			for _, b := range resp.Textures {
+				if b.ID != "briefing" {
+					continue
+				}
+				doc, err := texturedoc.ParseV4(b.BodyDoc)
+				if err != nil {
+					t.Fatalf("ParseV4: %v", err)
+				}
+				for _, blk := range doc.Doc.Content {
+					if blk.Claims != nil {
+						for _, row := range blk.Claims.Rows {
+							if row.ID == "r_paper_status" {
+								gotClaim = row.Claim
+							}
+						}
+					}
+					if blk.Graph != nil {
+						for _, n := range blk.Graph.Nodes {
+							if n.ID == "publish" {
+								gotGraph = n.Status
+							}
+						}
+					}
+				}
+			}
+			if !strings.Contains(gotClaim, "status is "+tc.want+" ") {
+				t.Fatalf("v4 paper claim = %q, want status %q like public telemetry", gotClaim, tc.want)
+			}
+			if gotGraph != tc.wantGraph {
+				t.Fatalf("publish node status = %q, want %q", gotGraph, tc.wantGraph)
+			}
+		})
+	}
+}
+
+// Both public routes keep "unknown" for a Paper that was never asked.
+func TestChoirDeskV4PublicStatusUnconfiguredStaysUnknown(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	prevNow := choirTelemetryNow
+	choirTelemetryNow = func() time.Time { return now }
+	t.Cleanup(func() { choirTelemetryNow = prevNow })
+	h, _, _ := choirTelemetryWorld(t, "", now)
+	h.vmctlClient = nil
+	h.cfg.AllowDirectAutoputerForTests = false
+
+	var telem choirTelemetryResponse
+	if err := json.Unmarshal(doChoirPublicTelemetry(t, h, http.MethodGet).Body.Bytes(), &telem); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.HandleAPI(rec, httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil))
+	if telem.Health.Status != "unknown" || !strings.Contains(rec.Body.String(), "status is unknown") {
+		t.Fatalf("unconfigured: telemetry=%q textures=%s", telem.Health.Status, rec.Body.String())
+	}
+}

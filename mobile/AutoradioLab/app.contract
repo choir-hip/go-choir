@@ -714,6 +714,7 @@ component Autoradio
     chdDocTranscludable
     chdSpeaking
     chdSpokeRef
+    chdListenMsg
     chdListenNote
     chdListenPress
     chdv4

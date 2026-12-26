@@ -14,7 +14,7 @@
 //      empty summary, making it changes the doc, or a path that is not a repo doc is called transcludable.
 //  D14 the Docs preview has no Listen/Stop, no reference strip, or leaves a voice playing for a doc no longer shown.
 //  D11 on a local web page (and only there) the front page says why it is the snapshot's.
-//  D12 the Live tab (health, computers, activity, sources) and the Architecture pipeline graph are wired from shared code.
+//  D12 the Live tab (health, computers, activity, sources) is wired from shared code (the Architecture graph is the v4 panel, choir-desk-v4.test.ts).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { clock } from './clock.ts';
@@ -217,21 +217,7 @@ describe('D8, D9 purity and wiring', () => {
   });
 });
 
-describe('D12 the Live tab data and the Architecture graph', () => {
-  test('the snapshot view carries the layered pipeline graph of the after stages', async () => {
-    const v = await choirDesk('all', 0);
-    const after = shipped.architecture.pipelineStages.filter((s) => s.phase === 'after');
-    expect(v.pipelineGraph.id).toBe('choir-pipeline');
-    expect(v.pipelineGraph.nodeCount).toBe(after.length);
-    expect(v.pipelineGraph.edgeCount).toBe(after.length - 1);
-    expect(v.pipelineGraph.hasCycle).toBe(false);
-    expect(v.pipelineGraph.layers.length).toBe(after.length);
-    expect(v.pipelineGraph.layers[0].nodes[0].label).toContain('webxtract');
-    expect(v.pipelineGraph.layers[0].nodes[0].outgoing[0]).toEqual({ from: 'stage-1', to: 'stage-2', label: 'feeds' });
-    const page = read('./choir-desk-graph.contract');
-    for (const id of ['choir-desk-graph', 'choir-desk-graph-layer-', 'choir-desk-graph-node-', 'choir-desk-graph-edge-', 'choir-desk-graph-cycle']) expect(page).toContain(id);
-  });
-
+describe('D12 the Live tab data', () => {
   test('Live has a signed-out public live read and stale-safe snapshot fallback with zero owner figures', async () => {
     const { telemetryFromSnapshot, choirTelemetry } = await import('./choir-desk-telemetry.ts');
     const snap = normalizeSnapshot(shipped)!;

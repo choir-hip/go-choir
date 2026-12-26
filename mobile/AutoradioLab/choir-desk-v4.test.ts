@@ -1,5 +1,13 @@
+// Choir Desk v4 bundles (choir-desk-v4.ts), failure list written before the code:
+//  F1 a bundle measured more than 10 minutes ago, more than 60 s in the future, or with an empty or unparseable time, reads as fresh.
+//  F2 staleness is judged only when the reply arrives: a cache hit on the same tick keeps saying fresh after ten minutes.
+//  F3 a cached fresh entry that has turned stale is served forever for that tick instead of being asked again.
+//  F4 an entry already stale when cached is asked again on every state step (no refetch loop wanted).
+//  F5 the radio clock frozen at 0 judges a fresh reply stale although the reply carries the server's Date header.
+//  F6 an owner diagnostic claim (r_owner_diag, r_health_owner_summary) or a non-supported row reaches the public tier, or is missing on the owner tier.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { nextGeneration, resetSeam, SignedOutError } from './api.ts';
+import { clock } from './clock.ts';
 import { WORDS } from './words.ts';
 import {
   applyChoirDeskV4State,
@@ -11,7 +19,7 @@ import {
   normalizeChoirDeskV4Response,
 } from './choir-desk-v4.ts';
 
-beforeEach(() => { resetSeam(); forgetChoirDeskV4(); });
+beforeEach(() => { resetSeam(); forgetChoirDeskV4(); clock.ms = 0; });
 
 function serverPayload(tier: 'public' | 'owner') {
   const bundles = fallbackChoirDeskV4Bundles().map((b) => ({
@@ -305,3 +313,124 @@ function fallbackPayload(tier: 'public' | 'owner') {
     textures: fallbackChoirDeskV4Bundles().map((b) => ({ ...b, tier, origin: 'server' })),
   };
 }
+
+const AT = Date.parse('2026-12-25T12:00:00Z');
+const MIN = 60 * 1000;
+const staleAt = (measuredAt: string, nowMs: number, serverStale = false): boolean =>
+  normalizeChoirDeskV4Response({ ...serverPayload('public'), measuredAt, stale: serverStale }, '', '', 'public', nowMs)!.stale;
+
+describe('F1 measuredAt staleness', () => {
+  test('fresh up to ten minutes, stale after; future skew, empty and unparseable are stale', () => {
+    const t = '2026-12-25T12:00:00Z';
+    expect(staleAt(t, AT + 5 * MIN)).toBe(false);
+    expect(staleAt(t, AT + 10 * MIN)).toBe(false);
+    expect(staleAt(t, AT + 10 * MIN + 1000)).toBe(true);
+    expect(staleAt(t, AT - 30_000)).toBe(false);
+    expect(staleAt(t, AT - 61_000)).toBe(true);
+    expect(staleAt('', AT)).toBe(true);
+    expect(staleAt('yesterday', AT)).toBe(true);
+    expect(staleAt('2026-12-25', AT)).toBe(true);
+    expect(staleAt(t, 0)).toBe(true);
+    expect(staleAt(t, AT + MIN, true)).toBe(true);
+    // the default clock is the radio clock fact: 0 until the native side says, so the default is fail-closed
+    expect(normalizeChoirDeskV4Response(serverPayload('public'), '')!.stale).toBe(true);
+    clock.ms = AT + MIN;
+    expect(normalizeChoirDeskV4Response(serverPayload('public'), '')!.stale).toBe(false);
+  });
+});
+
+describe('F2 to F5 staleness on the cache', () => {
+  const server = (measuredAt: string, stale = false) => ({ ...serverPayload('public'), measuredAt, stale });
+  const ask = (nowMs: number, v4State: string, fetcher: (path: string) => Promise<{ status: number; body: unknown; serverTime?: number | null }>) =>
+    choirDeskV4({ signedIn: false, tick: 1, v4State }, fetcher, nowMs);
+
+  test('a fresh entry is reused until it turns stale, then asked again', async () => {
+    let asked = 0;
+    const net = async () => {
+      asked += 1;
+      return { status: 200, body: server(asked === 1 ? '2026-12-25T12:00:00Z' : '2026-12-25T12:11:00Z') };
+    };
+    expect((await ask(AT + MIN, '', net)).stale).toBe(false);
+    const stepped = await ask(AT + 5 * MIN, 'nd:g_arch=n_texture', net);
+    expect([asked, stepped.stale]).toEqual([1, false]);
+    const later = await ask(AT + 11 * MIN, 'nd:g_arch=n_texture', net);
+    expect([asked, later.stale, later.measuredAt]).toEqual([2, false, '2026-12-25T12:11:00Z']);
+  });
+
+  test('a fresh entry turned stale with no answer falls back instead of staying fresh', async () => {
+    let asked = 0;
+    const net = async () => {
+      asked += 1;
+      if (asked > 1) throw new Error('offline');
+      return { status: 200, body: server('2026-12-25T12:00:00Z') };
+    };
+    await ask(AT + MIN, '', net);
+    const later = await ask(AT + 11 * MIN, 'nd:g_arch=n_texture', net);
+    expect([asked, later.stale, later.origin]).toEqual([2, true, 'fallback']);
+  });
+
+  test('an entry already stale when cached is not asked again on each step', async () => {
+    let asked = 0;
+    const net = async () => { asked += 1; return { status: 200, body: server('2026-12-25T11:00:00Z') }; };
+    expect((await ask(AT, '', net)).stale).toBe(true);
+    expect((await ask(AT + MIN, 'nd:g_arch=n_texture', net)).stale).toBe(true);
+    expect(asked).toBe(1);
+  });
+
+  test('a frozen radio clock reads the reply Date header, on the first answer and on cache hits', async () => {
+    let asked = 0;
+    const net = async () => { asked += 1; return { status: 200, body: server('2026-12-25T12:00:00Z'), serverTime: AT + MIN }; };
+    expect((await ask(0, '', net)).stale).toBe(false);
+    expect((await ask(0, 'nd:g_arch=n_texture', net)).stale).toBe(false);
+    expect(asked).toBe(1);
+  });
+
+  test('the default fetch carries the Date header through', async () => {
+    const before = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify(server('2026-12-25T12:00:00Z')), { status: 200, headers: { date: new Date(AT + MIN).toUTCString() } })) as typeof fetch;
+    try {
+      const view = await choirDeskV4({ signedIn: false, tick: 1, v4State: '' }, undefined, 0);
+      expect([view.origin, view.stale]).toEqual(['server', false]);
+    } finally { globalThis.fetch = before; }
+  });
+});
+
+function claimsPayload(tier: 'public' | 'owner') {
+  const extra: Record<string, unknown[]> = {
+    briefing: [{ id: 'r_owner_diag', claim: 'Owner diagnostics: disk 61.2%.', refs: [{ source_entity_id: 'src_paper' }], verdict: 'supported', as_of: '2026-12-25' }],
+    health: [{ id: 'r_health_owner_summary', claim: 'Owner guest summary: degraded.', refs: [{ source_entity_id: 'src_paper' }], verdict: 'partial', as_of: '2026-12-25' }],
+  };
+  const textures = fallbackChoirDeskV4Bundles().map((b) => ({
+    ...b,
+    origin: 'server',
+    tier,
+    bodyDoc: { ...b.bodyDoc, doc: { ...b.bodyDoc.doc, content: b.bodyDoc.doc.content.map((blk) => (blk.type === 'claims' ? { ...blk, rows: [...(blk.rows as unknown[]), ...(extra[b.id] ?? [])] } : blk)) } },
+  }));
+  return { schemaVersion: CHOIR_DESK_V4_SCHEMA, tier, measuredAt: '2026-12-25T12:00:00Z', stale: false, textures };
+}
+
+describe('F6 claims blocks and the owner fence', () => {
+  test('the owner tier shows every claim row, the owner diagnostics and their verdicts', () => {
+    const own = normalizeChoirDeskV4Response(claimsPayload('owner'), '', '', 'owner', AT)!;
+    expect(own.briefingClaims.map((c) => c.block)).toEqual(['cl_brief']);
+    expect(own.briefingClaims[0].rows.map((r) => r.id)).toEqual(['r_paper_status', 'r_owner_diag']);
+    expect(own.briefingClaims[0].rows[1]).toEqual({ id: 'r_owner_diag', claim: 'Owner diagnostics: disk 61.2%.', verdict: 'supported', asOf: '2026-12-25' });
+    expect(own.healthClaims[0].rows.map((r) => [r.id, r.verdict])).toEqual([['r_health_state', 'supported'], ['r_health_owner_summary', 'partial']]);
+    expect(own.archClaims).toEqual([]);
+  });
+
+  test('the public tier never carries an owner diagnostic claim or a non-supported row', () => {
+    // an owner payload on the public path is refused outright
+    expect(normalizeChoirDeskV4Response(claimsPayload('owner'), '', '', 'public', AT)).toBeNull();
+    // the same rows spoofed with tier "public" are refused by the owner markers
+    expect(normalizeChoirDeskV4Response(claimsPayload('public'), '', '', 'public', AT)).toBeNull();
+    // a non-supported row with no marker is dropped, the supported rows stay
+    const clean = normalizeChoirDeskV4Response(serverPayload('public'), '', '', 'public', AT)!;
+    expect(clean.briefingClaims[0].rows.map((r) => r.id)).toEqual(['r_paper_status']);
+    expect(clean.healthClaims[0].rows.map((r) => r.id)).toEqual(['r_health_state']);
+    expect(JSON.stringify(clean)).not.toContain('OWNER SECRET DIAGNOSTIC');
+    const off = fallbackChoirDeskV4View('');
+    expect(off.briefingClaims[0].rows.map((r) => r.id)).toEqual(['r_paper_status']);
+    expect(off.healthClaims[0].rows.map((r) => r.id)).toEqual(['r_health_state']);
+  });
+});

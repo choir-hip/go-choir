@@ -7,7 +7,7 @@ What: Added unauthenticated coarse `GET/HEAD /api/desk/choir/public-telemetry` i
 
 Why: The owner saw `Paper health: broken` on signed-out Choir Desk (`/exact/`) from the 2026-12-22 shipped snapshot (`4bb3d9ca5`) while live Paper was healthy (`LIVE PAPER HEALTH: OK`).
 
-Proof: Not proved live yet. Local verification: `go test -race ./internal/proxy`, `bun test choir-desk.test.ts choir-desk-telemetry.test.ts session-guard.test.ts`, `scripts/choir-desk-snapshot.py --selftest`, `bun exact.mjs contract build app.contract`, and `bun exact.mjs test web choir-desk.test.contract`.
+Proof: Live: `GET /api/desk/choir/public-telemetry` answers `200` `tier=public` with zero owner figures, `/api/desk/choir/telemetry` `401` unsigned (re-read 2026-12-26T05:15Z), and Chromium and WebKit `/exact/` smoke saw the stale-snapshot guard and the public/owner fence. The claim `20261225T0740Z` settled **false**: health read `degraded` (Paper disk warning), not `ok`, and the change landed with guest-runtime changes, not with zero Paper VM restart. The same degraded/unknown rule now also holds for the v4 textures route (lane `choir-desk-v4-polish`, not landed). Local verification: `go test -race ./internal/proxy`, `bun test choir-desk.test.ts choir-desk-telemetry.test.ts session-guard.test.ts`, `scripts/choir-desk-snapshot.py --selftest`, `bun exact.mjs contract build app.contract`, and `bun exact.mjs test web choir-desk.test.contract`.
 
 Replaced: Signed-out Choir Desk previously relied solely on the shipped snapshot with no stale-snapshot guard on `Paper health: broken`.
 

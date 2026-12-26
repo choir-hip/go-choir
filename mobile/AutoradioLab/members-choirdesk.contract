@@ -26,7 +26,8 @@ members Autoradio
   mutation chdHush as shape ChoirListen
   derive chdSpeaking = pending(chdSpeak)
   state chdSpokeRef = ""
-  derive chdListenNote = match chdSpeak { case some(r) => (chdSpokeRef == chdDocRef ? r.message : ""), case none => "" }
+  derive chdListenMsg = match chdSpeak { case some(r) => r.message, case none => "" }
+  derive chdListenNote = (chdSpokeRef == chdDocRef ? chdListenMsg : "")
   derive chdShown = pg.top == "choir-desk:"
   resource chd = choirDesk(chdFilter, chdTick) when chdShown as shape ChoirDeskView else empty()
   resource chdv4 = choirDeskV4(au.signedIn, chdTick, chdV4State) when chdShown as shape ChoirDeskV4View else empty()

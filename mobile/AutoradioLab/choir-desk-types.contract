@@ -1,7 +1,7 @@
 // The Choir Desk's data contract, `choir.desk.snapshot.v0` (docs/design/choir-desk-rlm-api-v0-2026-12-22.md): the shape a future desk RLM
 // serves and the shape choir-desk.ts answers. Numbers not measured are -1, text not known is "". A field is added here and nowhere else.
 
-use V4ChartView, V4GraphView, V4SceneView from "./texture-block-views.contract"
+use V4ChartView, V4ClaimsView, V4GraphView, V4SceneView from "./texture-block-views.contract"
 
 shape ChoirMeta
   generatedAt: string
@@ -196,47 +196,6 @@ shape ChoirKpi
   value: string
   tone: string
 
-shape ChoirGraphEdge
-  from: string
-  to: string
-  label: string
-
-shape ChoirGraphNode
-  id: string
-  label: string
-  detail: string
-  layer: number
-  tone: string
-
-shape ChoirGraphLayerNode
-  id: string
-  label: string
-  detail: string
-  layer: number
-  tone: string
-  outgoing: ChoirGraphEdge[]
-
-shape ChoirGraphLayer
-  index: number
-  nodes: ChoirGraphLayerNode[]
-
-// The declarative graph layout: layered nodes with outgoing edge badges and summary counts (choir-desk-graph.ts).
-shape ChoirGraphLayout
-  id: string
-  title: string
-  caption: string
-  layers: ChoirGraphLayer[]
-  nodeCount: number
-  edgeCount: number
-  hasCycle: bool
-
-shape ChoirGraph
-  id: string
-  title: string
-  caption: string
-  nodes: ChoirGraphNode[]
-  edges: ChoirGraphEdge[]
-
 // One `choir.telemetry.v0` reading as the Live tab reads it (choir-desk-telemetry.ts): live, last live read, shipped public snapshot or unavailable.
 shape ChoirTelemetrySource
   name: string
@@ -285,14 +244,13 @@ shape ChoirTelemetryView
   healthWord: string
   measureWord: string
 
-// What the page reads: the snapshot (its stations filtered), the pipeline graph, where it came from and the figures derived from it.
+// What the page reads: the snapshot (its stations filtered), where it came from and the figures derived from it.
 shape ChoirDeskView
   origin: string
   note: string
   kpis: ChoirKpi[]
   recentBrier: number
   snapshot: ChoirDeskSnapshot
-  pipelineGraph: ChoirGraphLayout
   textures: ChoirTextureRef[]
 
 // Validated choir.texture_doc.v4 bundles backing Choir Desk Overview, Live, and Architecture (choir-desk-v4.ts).
@@ -307,11 +265,14 @@ shape ChoirDeskV4View
   briefingScenes: V4SceneView[]
   briefingCharts: V4ChartView[]
   briefingGraphs: V4GraphView[]
+  briefingClaims: V4ClaimsView[]
   healthRef: string
   healthSpoken: string
   healthCharts: V4ChartView[]
   healthScenes: V4SceneView[]
+  healthClaims: V4ClaimsView[]
   archRef: string
   archSpoken: string
   archGraphs: V4GraphView[]
   archScenes: V4SceneView[]
+  archClaims: V4ClaimsView[]

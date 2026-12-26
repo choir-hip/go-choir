@@ -261,7 +261,7 @@ const failureView = (e: unknown, nowMs: number, snapshot: ChoirDeskSnapshot | nu
 };
 
 /** The fresh-reading clock: the later usable of the radio clock and the server's Date header, so a frozen radio clock does not misjudge freshness. */
-const laterNow = (clockMs: number, serverMs: number): number => {
+export const laterNow = (clockMs: number, serverMs: number): number => {
   const local = Number.isFinite(clockMs) && clockMs > 0 ? clockMs : 0;
   const server = Number.isFinite(serverMs) && serverMs > 0 ? serverMs : 0;
   return Math.max(local, server);

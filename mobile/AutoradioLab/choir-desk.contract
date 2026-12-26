@@ -8,7 +8,10 @@
 use Theme from "@choir/autoradio"
 use ChoirDeskView, ChoirDeskV4View, ChoirFront, ChoirStation, ChoirTelemetryView from "./choir-desk-types.contract"
 use PageScroll, Card, Btn, ChoiceWord, SectionHeader, PageHeader, StackVp, dyn from "./ui.contract"
-use ChartPanel, GraphPanel, ScenePanel from "./texture-block-views.contract"
+use ChartPanel, ClaimsPanel, GraphPanel, ScenePanel from "./texture-block-views.contract"
+
+// A v4 panel's header line: what it is, where it came from, whether it is stale and when it was measured.
+fn chdV4Meta(head: string, origin: string, tier: string, stale: bool, measuredAt: string, note: string): string = `${head} · ${origin} · ${tier}${stale ? " · stale" : ""}${measuredAt == "" ? "" : ` · ${measuredAt}`}${note == "" ? "" : ` · ${note}`}`
 
 fn chdToneWord(status: string): string = (status == "landed" or status == "addressed" or status == "ratified" or status == "deleted") ? "ok" : ((status == "building" or status == "open" or status == "still in tree") ? "warn" : "neutral")
 
@@ -119,6 +122,7 @@ component ChoirLiveView
     chdListenV4: action
     chdSpeaking: bool
     chdSpokeRef: string
+    chdListenMsg: string
   view
     column testId="choir-desk-live" width="100%" gap=12 min-width=0
       row width="100%" gap=8 align-items="center" flex-wrap="wrap"
@@ -130,12 +134,16 @@ component ChoirLiveView
         text cht.note testId="choir-desk-live-note" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.35 color=th.muted
       SectionHeader(label="Health")
       ChoirBlock(testId="choir-desk-live-health", name=`Paper health: ${cht.healthWord}`, tag=cht.measureWord, tone=cht.healthTone, body=cht.health.summary, note=(cht.measuredAt == "" ? "No measurement time" : `Measured at ${cht.measuredAt}`), half=false)
-      if chdv4.healthCharts.length > 0 or chdv4.healthScenes.length > 0
+      if chdv4.healthCharts.length > 0 or chdv4.healthScenes.length > 0 or chdv4.healthClaims.length > 0
         column testId="choir-desk-v4-health" width="100%" gap=10 min-width=0
-          row width="100%" gap=10 align-items="center"
-            text `Exact Texture v4 · ${chdv4.origin} · ${chdv4.tier}${chdv4.note == "" ? "" : ` · ${chdv4.note}`}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
+          row width="100%" gap=10 align-items="center" flex-wrap="wrap"
+            text chdV4Meta("Exact Texture v4", chdv4.origin, chdv4.tier, chdv4.stale, chdv4.measuredAt, chdv4.note) testId="choir-desk-v4-health-meta" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
             button press=chdListenV4(chdv4.healthRef, chdv4.healthSpoken) testId="choir-desk-v4-health-listen" appearance="none" aria-label="Listen to Paper Health Texture"
               Btn(label=((chdSpeaking and chdSpokeRef == chdv4.healthRef) ? "Stop" : "Listen"), primary=false, wide=false)
+            if chdSpokeRef == chdv4.healthRef and chdListenMsg != ""
+              text chdListenMsg testId="choir-desk-v4-health-listen-note" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width="100%"
+          for cl in chdv4.healthClaims key=cl.block
+            ClaimsPanel(cl=cl, idPrefix="choir-desk-v4")
           for cv in chdv4.healthCharts key=cv.block
             ChartPanel(cv=cv, idPrefix="choir-desk-v4", onSelect=chdV4Set)
           for sv in chdv4.healthScenes key=sv.block
@@ -180,18 +188,23 @@ component ChoirOverview
     chdListenV4: action
     chdSpeaking: bool
     chdSpokeRef: string
+    chdListenMsg: string
     chf: ChoirFront
     cht: ChoirTelemetryView
     openPage: action
   derive liveHealth = cht.origin == "live" and not cht.stale
   view
     column testId="choir-desk-overview" width="100%" gap=12 min-width=0
-      if chdv4.briefingScenes.length > 0 or chdv4.briefingCharts.length > 0 or chdv4.briefingGraphs.length > 0
+      if chdv4.briefingScenes.length > 0 or chdv4.briefingCharts.length > 0 or chdv4.briefingGraphs.length > 0 or chdv4.briefingClaims.length > 0
         column testId="choir-desk-v4-briefing" width="100%" gap=10 min-width=0
-          row width="100%" gap=10 align-items="center"
-            text `Briefing Texture v4 · ${chdv4.origin} · ${chdv4.tier}${chdv4.note == "" ? "" : ` · ${chdv4.note}`}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
+          row width="100%" gap=10 align-items="center" flex-wrap="wrap"
+            text chdV4Meta("Briefing Texture v4", chdv4.origin, chdv4.tier, chdv4.stale, chdv4.measuredAt, chdv4.note) testId="choir-desk-v4-briefing-meta" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
             button press=chdListenV4(chdv4.briefingRef, chdv4.briefingSpoken) testId="choir-desk-v4-briefing-listen" appearance="none" aria-label="Listen to Choir Desk Briefing Texture"
               Btn(label=((chdSpeaking and chdSpokeRef == chdv4.briefingRef) ? "Stop" : "Listen"), primary=false, wide=false)
+            if chdSpokeRef == chdv4.briefingRef and chdListenMsg != ""
+              text chdListenMsg testId="choir-desk-v4-briefing-listen-note" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width="100%"
+          for cl in chdv4.briefingClaims key=cl.block
+            ClaimsPanel(cl=cl, idPrefix="choir-desk-v4")
           for cv in chdv4.briefingCharts key=cv.block
             ChartPanel(cv=cv, idPrefix="choir-desk-v4", onSelect=chdV4Set)
           for gv in chdv4.briefingGraphs key=gv.block
@@ -337,15 +350,20 @@ component ChoirArchitectureView
     chdListenV4: action
     chdSpeaking: bool
     chdSpokeRef: string
+    chdListenMsg: string
   view
     column testId="choir-desk-architecture" width="100%" gap=12 min-width=0
       SectionHeader(label="Pipeline graph (Exact Texture v4)")
-      if chdv4.archGraphs.length > 0 or chdv4.archScenes.length > 0
+      if chdv4.archGraphs.length > 0 or chdv4.archScenes.length > 0 or chdv4.archClaims.length > 0
         column testId="choir-desk-v4-architecture" width="100%" gap=10 min-width=0
-          row width="100%" gap=10 align-items="center"
-            text `Exact Texture v4 · ${chdv4.origin} · ${chdv4.tier}${chdv4.note == "" ? "" : ` · ${chdv4.note}`}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
+          row width="100%" gap=10 align-items="center" flex-wrap="wrap"
+            text chdV4Meta("Exact Texture v4", chdv4.origin, chdv4.tier, chdv4.stale, chdv4.measuredAt, chdv4.note) testId="choir-desk-v4-architecture-meta" font-family=th.fontLabel font-size="-exact-caption1" color=th.muted flex=1 min-width=0
             button press=chdListenV4(chdv4.archRef, chdv4.archSpoken) testId="choir-desk-v4-architecture-listen" appearance="none" aria-label="Listen to Architecture Texture"
               Btn(label=((chdSpeaking and chdSpokeRef == chdv4.archRef) ? "Stop" : "Listen"), primary=false, wide=false)
+            if chdSpokeRef == chdv4.archRef and chdListenMsg != ""
+              text chdListenMsg testId="choir-desk-v4-architecture-listen-note" role="status" font-family=th.fontLabel font-size="-exact-footnote" color=th.muted width="100%"
+          for cl in chdv4.archClaims key=cl.block
+            ClaimsPanel(cl=cl, idPrefix="choir-desk-v4")
           for gv in chdv4.archGraphs key=gv.block
             GraphPanel(gv=gv, idPrefix="choir-desk-v4", onSelect=chdV4Set)
           for sv in chdv4.archScenes key=sv.block

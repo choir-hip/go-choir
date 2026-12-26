@@ -6,7 +6,6 @@ import shipped from './choir-desk-snapshot.json';
 import { getJSON } from './api.ts';
 import { clock } from './clock.ts';
 import { localPageWithoutAPI } from './origin.ts';
-import { layoutChoirGraph, pipelineGraphFromSnapshot, type ChoirGraphLayout } from './choir-desk-graph.ts';
 
 export const SCHEMA_VERSION = 'choir.desk.snapshot.v0';
 const SNAPSHOT_PATH = '/api/desk/choir/snapshot';
@@ -82,7 +81,7 @@ export type ChoirDocPreview = {
   notice: string;
 };
 export type ChoirTextureRef = { ref: string; kind: string; title: string; standing: string; role: string; transcludable: boolean; spokenText: string };
-export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; pipelineGraph: ChoirGraphLayout; textures: ChoirTextureRef[] };
+export type ChoirDeskView = { origin: string; note: string; kpis: ChoirKpi[]; recentBrier: number; snapshot: ChoirDeskSnapshot; textures: ChoirTextureRef[] };
 
 /** The document as a `choir.desk.snapshot.v0`, or null: another version or any wrong field rejects the whole of it. */
 export function normalizeSnapshot(raw: unknown): ChoirDeskSnapshot | null {
@@ -313,7 +312,6 @@ export async function choirDesk(filter: string, tick: number): Promise<ChoirDesk
     kpis: deskKpis(doc.paper, doc.meta.generatedAt, refNow),
     recentBrier: Math.round(meanBrier(doc.learning.calibration.recentClaims) * 10000) / 10000,
     snapshot: { ...doc, campaign: { ...doc.campaign, stations: filterStations(doc.campaign.stations, filter) } },
-    pipelineGraph: layoutChoirGraph(pipelineGraphFromSnapshot(doc)),
     textures: doc.docs.items.map(deskTextureRef),
   };
 }

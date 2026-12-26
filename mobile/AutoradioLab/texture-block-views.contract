@@ -153,6 +153,16 @@ shape V4SceneView
   cues: V4SceneCueView[]
   refIds: string[]
 
+shape V4ClaimRowView
+  id: string
+  claim: string
+  verdict: string
+  asOf: string
+
+shape V4ClaimsView
+  block: string
+  rows: V4ClaimRowView[]
+
 shape V4View
   charts: V4ChartView[]
   graphs: V4GraphView[]
@@ -535,7 +545,29 @@ component TransclusionView
         text `“${quote}”` font-family=th.fontText font-size=remv(size) line-height=lh color=th.fg
         RefPills(b=b, address=address, ids=ids)
 
-// Pure-prop v4 visualization panels shared by Reader (ChartView/GraphView/SceneView) and Choir Desk (choir-desk.contract).
+// Pure-prop v4 visualization panels shared by Reader (ChartView/GraphView/SceneView) and Choir Desk (choir-desk.contract). A panel's `children` sit
+// at its foot inside the card's padding (the reader's source pills).
+
+// The claim rows of one block, for Choir Desk: each row names its verdict; a row that is not `supported` is the owner's alone (D1: the public tier never holds one).
+component ClaimsPanel
+  inject
+    th: Theme
+  props
+    cl: V4ClaimsView
+    idPrefix: string
+  view
+    column width="100%" gap=12 testId=`${idPrefix}-claims-${cl.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
+      Ground(seed=cl.block, tone="card")
+      KindLabel(label="Claims", detail=`${cl.rows.length.toFixed(0)}`)
+      for r in cl.rows key=r.id
+        column width="100%" gap=4 testId=`${idPrefix}-claim-${cl.block}-${r.id}`
+          text r.claim font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
+          row width="100%" gap=10 align-items="center" flex-wrap="wrap"
+            text verdictLabel(r.verdict) font-family=th.fontLabel font-size="-exact-caption1" font-weight=600 letter-spacing=0.8 text-transform="uppercase" color=(r.verdict == "supported" ? th.success : (r.verdict == "partial" ? th.muted : th.danger))
+            text `as of ${r.asOf}` font-family=th.fontLabel font-size="-exact-caption1" color=th.muted font-variant-numeric="tabular-nums"
+            if r.verdict != "supported"
+              text "Owner view only" testId=`${idPrefix}-claim-owner-${r.id}` font-family=th.fontLabel font-size="-exact-caption1" color=th.accent2
+
 component ChartPanel
   inject
     th: Theme
@@ -543,6 +575,7 @@ component ChartPanel
     cv: V4ChartView
     idPrefix: string
     onSelect: action
+  slot
   view
     column width="100%" gap=8 testId=`${idPrefix}-chart-${cv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
       Ground(seed=cv.block, tone="card")
@@ -567,6 +600,7 @@ component ChartPanel
               Ground(seed=pt.key, tone="paper")
               text pt.label font-family=th.fontAction font-size="-exact-caption2" font-weight=600 color=(pt.selected or pt.focused ? th.accent : th.fg) font-variant-numeric="tabular-nums"
       text cv.selectedDetail testId=`${idPrefix}-chart-readout-${cv.block}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
+      children
 
 component GraphPanel
   inject
@@ -575,6 +609,7 @@ component GraphPanel
     gv: V4GraphView
     idPrefix: string
     onSelect: action
+  slot
   view
     column width="100%" gap=8 testId=`${idPrefix}-graph-${gv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
       Ground(seed=gv.block, tone="card")
@@ -594,6 +629,7 @@ component GraphPanel
       text gv.selectedDetail testId=`${idPrefix}-graph-readout-${gv.block}` font-family=th.fontLabel font-size="-exact-footnote" color=th.muted
       for ed in gv.edges key=ed.key
         text ed.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+      children
 
 component ScenePanel
   inject
@@ -602,6 +638,7 @@ component ScenePanel
     sv: V4SceneView
     idPrefix: string
     onSelect: action
+  slot
   view
     column width="100%" gap=8 testId=`${idPrefix}-scene-${sv.block}` box-sizing="border-box" padding=16 position="relative" z-index=0
       Ground(seed=sv.block, tone="card")
@@ -629,6 +666,7 @@ component ScenePanel
       text sv.spokenText testId=`${idPrefix}-scene-spoken-${sv.block}` font-family=th.fontText font-size="-exact-callout" line-height=1.45 color=th.fg
       for cue in sv.cues key=`sum-${cue.id}`
         text cue.summary font-family=th.fontLabel font-size="-exact-caption2" color=th.muted
+      children
 
 component ChartView
   inject
@@ -644,7 +682,7 @@ component ChartView
     column width="100%" gap=8
       for cv in views.slice(0, 1) key=cv.block
         ChartPanel(cv=cv, idPrefix="v4", onSelect=v4Set)
-        RefPills(b=b, address=address, ids=cv.refIds)
+          RefPills(b=b, address=address, ids=cv.refIds)
 
 component GraphView
   inject
@@ -660,7 +698,7 @@ component GraphView
     column width="100%" gap=8
       for gv in views.slice(0, 1) key=gv.block
         GraphPanel(gv=gv, idPrefix="v4", onSelect=v4Set)
-        RefPills(b=b, address=address, ids=gv.refIds)
+          RefPills(b=b, address=address, ids=gv.refIds)
 
 component SceneView
   inject
@@ -676,7 +714,7 @@ component SceneView
     column width="100%" gap=8
       for sv in views.slice(0, 1) key=sv.block
         ScenePanel(sv=sv, idPrefix="v4", onSelect=v4Set)
-        RefPills(b=b, address=address, ids=sv.refIds)
+          RefPills(b=b, address=address, ids=sv.refIds)
 
 // One typed block of the reader, by its kind. `size` and `lh` are the reader's reading size and line height.
 component V2Block
