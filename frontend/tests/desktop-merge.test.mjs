@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
   mergeDesktopConflict,
+  mergeLiveDesktop,
   fromServerState,
   toServerState,
   saveStatesEqual,
@@ -15,7 +16,6 @@ import {
   canRecoverPendingDesktopSave,
   canSendOutgoingDriverSave,
   clearConsumedPendingDesktopSaves,
-  clearPendingDesktopSavesForScope,
   isValidPendingDesktopSave,
   listPendingDesktopSaves,
   makePendingDesktopSave,
@@ -207,12 +207,12 @@ test('pending entries are owner+desktop scoped, mismatches removed, and old-tab 
     dirty: true, driving: true, restoreRecovery: null, restoreRecoverySaving: false,
   }), false);
   assert.equal(pendingEntryKey('user-a', 'primary', 'tab-1').includes(encodeURIComponent('user-b')), false);
-  // Account change clears all matching owner/desktop entries and leaves another owner's entry untouched.
+  // Account change keeps old-owner records isolated by owner+desktop key; another owner's entry is untouched.
   const entryB = pending('user-b', 'primary', 'tab-b', base.revision, base.state, local, 20);
   writePendingDesktopSave(storage, pendingEntryKey('user-b', 'primary', 'tab-b'), entryB);
-  assert.equal(clearPendingDesktopSavesForScope(storage, 'user-a', 'primary'), 1);
-  assert.equal(storage.getItem(keyA), null);
+  assert.equal(storage.getItem(keyA) !== null, true);
   assert.equal(listPendingDesktopSaves(storage, 'user-b', 'primary').length, 1);
+  assert.equal(listPendingDesktopSaves(storage, 'user-a', 'primary')[0].pending.ownerId, 'user-a');
   // Invalid pending snapshots are refused at every boundary.
   assert.equal(isValidPendingDesktopSave({ ...entryA, ownerId: '' }), false);
   assert.equal(isValidPendingDesktopSave({ ...entryA, base: { ...entryA.base, revision: '' } }), false);
@@ -298,11 +298,19 @@ test('source-checks: desktop pairing, pending guards, shared window application,
 
   // C1: live merge/conflict path is UI-preserving and never boot restore path.
   const liveMerge = shell.slice(shell.indexOf('function mergeRemoteStateIntoUi'), shell.indexOf('async function mergeRemoteDesktopSharedState'));
-  assert.ok(liveMerge.includes('mergeDesktopConflict('), 'live merge uses three-way merge');
+  assert.ok(liveMerge.includes('mergeLiveDesktop('), 'live merge uses three-way merge fallback helper');
   assert.ok(liveMerge.includes('applyMergedLive('), 'live merge preserves UI via applyMergedLive');
-  for (const forbidden of ['applyDesktopServerState', 'shouldEnterRestoreRecovery', 'takeCrashReport', 'setWindows([], \'\')']) {
+  for (const forbidden of ['applyDesktopServerState', 'shouldEnterRestoreRecovery', 'takeCrashReport', 'setWindows([], \'\')', 'recoveryTriggered']) {
     assert.equal(liveMerge.includes(forbidden), false, `live merge must not include ${forbidden}`);
   }
+  assert.equal(shell.includes('allowMergeDuringRecovery'), false, 'unused boot merge option removed');
+  const liveHandler = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('async function loadDesktopState'));
+  assert.ok(liveHandler.includes('if (restoreRecovery || restoreRecoverySaving || !bootRestoreCompleted) return;'));
+  assert.equal(liveHandler.includes('loadDesktopState('), false, 'live events never re-enter boot loadDesktopState');
+  assert.ok(liveHandler.includes('void mergeRemoteDesktopSharedState();'));
+  assert.ok(shell.includes('const baseState = desktopLocalDirty ? (paired ? paired.state : local) : local;'));
+  assert.ok(shell.includes('bootRestoreCompleted = true;'));
+  assert.ok(shell.includes('desktopLocalDirty ? (paired ? paired.state : local) : local'));
   assert.ok(shell.includes('restoreRecovery || restoreRecoverySaving'), 'recovery guards exist');
   assert.ok(shell.includes('desktop save refused during restore recovery'), 'save helper refuses during restore recovery');
   assert.ok(shell.includes('desktopLocalDirty'), 'explicit local dirty flag exists');
@@ -310,6 +318,7 @@ test('source-checks: desktop pairing, pending guards, shared window application,
   assert.ok(shell.includes('canSendOutgoingDriverSave('), 'sign-out capture uses explicit driving/dirty/recovery guard');
   assert.ok(shell.includes('acceptedDriverSaveRevision('), 'sign-out direct send clears only after accepted driver reply');
   assert.ok(shell.includes('remoteOwnerMatches('), 'remote owner verification helper used');
+  assert.ok(shell.includes('!fetchedRemoteOwnerMatches('), 'introduced remote owner mismatch branches');
   assert.ok(shell.includes('allowDuringRecoveryAction: allowRecoverySaving'), 'explicit recovery action conflict merge only');
   const outgoing = shell.slice(shell.indexOf('function flushOutgoingDesktopForSignOut'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
   assert.equal(outgoing.includes('clearPendingDesktopSavesForScope'), false, 'sign-out must not clear pending scope before send');
@@ -326,7 +335,10 @@ test('M2 owner matching and H1 outgoing sign-out save guards', () => {
   assert.equal(remoteOwnerMatches({ remoteOwnerId: '', boundOwnerId: 'alice', currentUserId: 'alice' }), true);
   assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: 'alice', currentUserId: 'bob' }), false);
   assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: 'alice', currentUserId: '' }), false);
-  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: '', currentUserId: 'bob' }), true);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'bob', boundOwnerId: '', currentUserId: 'bob' }), false);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: '', boundOwnerId: '', currentUserId: '' }), false);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'alice', boundOwnerId: 'alice', currentUserId: 'bob' }), false);
+  assert.equal(remoteOwnerMatches({ remoteOwnerId: 'alice', boundOwnerId: 'alice', currentUserId: '' }), false);
   const base = { revision: 'sha256:' + '1'.repeat(64), state: state([win('a')], 'a') };
   const local = state([win('a'), win('new')], 'new');
   const ok = {
@@ -382,4 +394,24 @@ test('C1/H2 large or recovery-looking remote states merge live without blanking 
     restoreRecovery: null,
     restoreRecoverySaving: false,
   }), false);
+});
+
+test('live merge missing base falls back to local and preserves remote windows; passive clean merge adopts remote geometry', () => {
+  const remote = state([win('remote-1', { geometry: { x: 30, y: 40, width: 320, height: 240 } }), win('remote-2')], 'remote-1');
+  // No paired base (failed boot fetch): empty/local UI must not treat remote windows as local closes.
+  const noBase = mergeLiveDesktop(null, state([], ''), remote);
+  assert.deepEqual(noBase.windows.map((w) => w.windowId).sort(), ['remote-1', 'remote-2']);
+  assert.equal(noBase.activeWindowId, 'remote-1');
+  // Passive clean tab: base=local=current clamped UI; remote geometry is adopted untouched and no local edit applied.
+  const clampedLocal = state([win('remote-1', { geometry: { x: 12, y: 12, width: 320, height: 240 } })], 'remote-1');
+  const passive = mergeLiveDesktop(clampedLocal, clampedLocal, remote);
+  assert.deepEqual(passive.windows.map((w) => w.windowId).sort(), ['remote-1', 'remote-2']);
+  assert.equal(passive.windows.find((w) => w.windowId === 'remote-1').x, 30);
+  // Dirty tab: paired base->local intent applies onto remote while remote-added windows survive.
+  const base = state([win('a')], 'a');
+  const localDirty = state([win('a', { geometry: { x: 55, y: 20, width: 500, height: 400 } }), win('local-new')], 'a');
+  const remoteWith = state([win('a'), win('remote-new')], 'a');
+  const dirty = mergeLiveDesktop(base, localDirty, remoteWith);
+  assert.deepEqual(dirty.windows.map((w) => w.windowId).sort(), ['a', 'local-new', 'remote-new']);
+  assert.equal(dirty.windows.find((w) => w.windowId === 'a').x, 55);
 });

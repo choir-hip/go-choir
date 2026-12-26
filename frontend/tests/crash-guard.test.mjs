@@ -71,6 +71,10 @@
 //      restored window with that id is held, and the id is pruned like any other.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+// Legacy desktop three-way merge/pending-save pure tests run in the same existing
+// Build Frontend Node step (`node --test tests/crash-guard.test.mjs`) without a
+// workflow/gate edit.
+import './desktop-merge.test.mjs';
 import {
   createCrashGuard,
   createProofClock,

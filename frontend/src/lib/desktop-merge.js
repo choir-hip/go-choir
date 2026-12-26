@@ -276,12 +276,11 @@ export function saveStatesEqual(left, right) {
   return stableJson(fromServerState(left)) === stableJson(fromServerState(right));
 }
 
-export function mergeStatesEqual(left, right) {
-  return stableJson(asMergeState(left)) === stableJson(asMergeState(right));
-}
-
-export function mergeStateToServerState(merged, extra = {}) {
-  return toServerState(asMergeState(merged), extra);
+/** Live merge helper: missing base falls back to local (never remote), so remote windows are always preserved. */
+export function mergeLiveDesktop(baseState, localState, remoteState) {
+  const local = localState || { windows: [], active_window_id: '' };
+  const base = baseState || local;
+  return mergeDesktopConflict(fromServerState(base), fromServerState(local), fromServerState(remoteState));
 }
 
 export function mergedWindowsToUi(merged, previousUiWindows = [], getIcon = () => undefined) {

@@ -38,7 +38,7 @@
   import { handoffToComputerSurfaceIfStale } from './computer-surface-handoff.js';
   import { createPromptSubmitter } from './prompt-submit';
   import { adoptDesktopState, desktopStateSnapshot, fetchDesktopState, forgetDesktopState, saveDesktopState } from './desktop.js';
-  import { fromServerState, mergeDesktopConflict, mergedWindowsToUi, saveStatesEqual, toServerState } from './desktop-merge.js';
+  import { mergeLiveDesktop, mergedWindowsToUi, saveStatesEqual, toServerState } from './desktop-merge.js';
   import {
     acceptedDriverSaveRevision,
     acceptedSaveAdoption,
@@ -291,6 +291,7 @@
     forgetDesktopState();
     boundOwnerId = '';
     desktopLocalDirty = false;
+    bootRestoreCompleted = false;
   }
 
   function enterPublicDesktop() {
@@ -426,6 +427,7 @@
     bootstrapStable = false;
     stateLoaded = false;
     desktopReady = false;
+    bootRestoreCompleted = false;
     bootLines = [];
     bootStartedAt = Date.now();
     bootPromptPlaceholder = 'Booting user computer...';
@@ -471,6 +473,7 @@
 
   let boundOwnerId = '';
   let desktopLocalDirty = false;
+  let bootRestoreCompleted = false;
   const desktopId = 'primary';
   function currentUserIdValue() {
     return typeof currentUser?.id === 'string' ? currentUser.id : '';
@@ -493,11 +496,6 @@
     } finally {
       applyingPersistedDesktopState = false;
     }
-  }
-
-  function shouldApplyRemoteDesktopStateUpdate() {
-    if (typeof document === 'undefined') return true;
-    return document.visibilityState === 'hidden' || !isDrivingSession();
   }
 
   function desktopLiveEventAffectsSharedState(message) {
@@ -620,29 +618,31 @@
   // the boot restore path (no crash report/restoreRecovery/setWindows([])).
   function mergeRemoteStateIntoUi(baseState, remoteState, localState = readDesktopStateForSave(), { allowDuringRecoveryAction = false } = {}) {
     if ((restoreRecovery || restoreRecoverySaving) && !allowDuringRecoveryAction) {
-      return { skipped: true, recoveryTriggered: false, merged: null, mergedSaveState: null };
+      return { skipped: true, merged: null, mergedSaveState: null };
     }
-    const merged = mergeDesktopConflict(
-      fromServerState(baseState),
-      fromServerState(localState),
-      fromServerState(remoteState),
-    );
+    const local = localState || baseState;
+    const merged = mergeLiveDesktop(baseState, local, remoteState);
     applyMergedLive(merged, remoteState);
     return {
       skipped: false,
-      recoveryTriggered: false,
       merged,
       mergedSaveState: toServerState(merged, { icon_positions: remoteState.icon_positions }),
     };
   }
 
   async function mergeRemoteDesktopSharedState() {
-    if (restoreRecovery || restoreRecoverySaving) return false;
+    if (restoreRecovery || restoreRecoverySaving || !bootRestoreCompleted) return false;
     try {
       const state = await fetchDesktopState();
       if (!state?.windows || !fetchedRemoteOwnerMatches(state)) return false;
-      const base = desktopStateSnapshot();
-      const applied = mergeRemoteStateIntoUi(base ? base.state : state, state, readDesktopStateForSave());
+      if (restoreRecovery || restoreRecoverySaving || !bootRestoreCompleted) return false;
+      const local = readDesktopStateForSave();
+      const paired = desktopStateSnapshot();
+      // Passive/clean tab: base=local=current UI so clamped mobile geometry is not
+      // re-applied as a local edit; remote is adopted through the UI-preserving path.
+      // Dirty tab: apply paired base->local intent onto remote; missing base falls back to local.
+      const baseState = desktopLocalDirty ? (paired ? paired.state : local) : local;
+      const applied = mergeRemoteStateIntoUi(baseState, state, local);
       return !applied.skipped;
     } catch (err) {
       if (err instanceof AuthRequiredError) {
@@ -671,11 +671,10 @@
     };
   }
 
-  // One window-application path for both remote and pending-merged state:
+  // Boot-restore-only window application (initial load + boot pending merge):
   // honours crash report/holds, lazy hydration, suspend, and restore recovery.
-  function applyDesktopServerState(state, pendingEntries = [], { allowMergeDuringRecovery = false } = {}) {
-    const canMerge = pendingEntries.length > 0
-      && (allowMergeDuringRecovery || (!restoreRecovery && !restoreRecoverySaving));
+  function applyDesktopServerState(state, pendingEntries = []) {
+    const canMerge = pendingEntries.length > 0 && !restoreRecovery && !restoreRecoverySaving;
     const merged = canMerge ? mergePendingDesktopSavesOntoRemote(pendingEntries, state) : null;
     const mergedSaveState = merged ? toServerState(merged, { icon_positions: state.icon_positions }) : state;
     const display = merged ? mergedSaveState : state;
@@ -783,20 +782,14 @@
   }
 
   function handleRemoteDesktopStateUpdate(message = {}) {
+    if (restoreRecovery || restoreRecoverySaving || !bootRestoreCompleted) return;
     const payload = liveEventPayload(message);
     observeRemoteDriverSession(payload.source_session_id || '');
     if (!desktopLiveEventAffectsSharedState(message)) return;
-    // Desktop layout is viewport- and interaction-sensitive. If the local session
-    // is actively driving or has pending un-persisted local mutations (e.g. saveTimer is armed),
-    // we must merge shared state rather than replacing local state, so local window
-    // modes (e.g. minimized), active focus, and pending interactions are preserved.
-    if (isDrivingSession() || saveTimer !== null) {
-      void mergeRemoteDesktopSharedState();
-    } else if (shouldApplyRemoteDesktopStateUpdate()) {
-      void loadDesktopState();
-    } else {
-      void mergeRemoteDesktopSharedState();
-    }
+    // After boot restore, live events NEVER re-enter the boot load/restore path:
+    // always apply through the UI-preserving three-way merge (passive clean tabs
+    // merge with base=local=current UI; dirty tabs merge base->local intent).
+    void mergeRemoteDesktopSharedState();
   }
 
   async function loadDesktopState() {
@@ -807,6 +800,7 @@
     }
     boundOwnerId = currentUserIdValue();
     desktopLocalDirty = false;
+    bootRestoreCompleted = false;
     // Armed before anything is fetched or mounted, and independent of the fetch.
     await armCrashGuard();
     let pendingRecoverySave = null;
@@ -825,6 +819,7 @@
         }) ? pendingEntries : [];
         const applied = applyDesktopServerState(state, recoverable);
         desktopLocalDirty = false;
+        bootRestoreCompleted = true;
         if (recoverable.length > 0 && !applied.recoveryTriggered) {
           if (pendingRecoveryDiffersFromRemote(recoverable, state)) {
             desktopLocalDirty = true;
@@ -1531,7 +1526,7 @@
             readDesktopStateForSave(),
             { allowDuringRecoveryAction: allowRecoverySaving },
           );
-          if (applied.skipped || applied.recoveryTriggered) throw err;
+          if (applied.skipped) throw err;
           writePendingRecordForRecovery(remoteState, applied.mergedSaveState);
         }
         if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving) throw err;

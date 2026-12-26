@@ -71,16 +71,6 @@ export function writePendingDesktopSave(storage, key, pending) {
   }
 }
 
-export function clearPendingDesktopSave(storage, key = DESKTOP_PENDING_KEY) {
-  try {
-    if (!storage || typeof storage.removeItem !== 'function') return false;
-    storage.removeItem(key);
-    return true;
-  } catch (_err) {
-    return false;
-  }
-}
-
 function storageKeys(storage) {
   const keys = [];
   try {
@@ -124,21 +114,6 @@ export function listPendingDesktopSaves(storage, ownerId, desktopId = 'primary',
   return out;
 }
 
-/** Clear every pending entry for an owner/desktop (account change / sign-out). */
-export function clearPendingDesktopSavesForScope(storage, ownerId, desktopId = 'primary') {
-  if (!storage || typeof ownerId !== 'string' || ownerId === '') return 0;
-  const prefix = pendingScopePrefix(ownerId, desktopId);
-  let cleared = 0;
-  for (const key of storageKeys(storage)) {
-    if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
-    try {
-      storage.removeItem(key);
-      cleared += 1;
-    } catch (_err) { /* ignore */ }
-  }
-  return cleared;
-}
-
 /** Clear only the exact consumed records (compare stored JSON; never a newer snapshot or another tab's edit). */
 export function clearConsumedPendingDesktopSaves(storage, consumed = []) {
   if (!storage || typeof storage.getItem !== 'function' || typeof storage.removeItem !== 'function') return 0;
@@ -176,13 +151,13 @@ export function shouldWritePendingDesktopSave({
   return !saveStatesEqual(base.state, local);
 }
 
-/** Verify a fetched remote owner_id against the bound owner and/or current user when both are present. */
+/** Verify a fetched remote owner_id: require a valid bound/current identity; missing remote owner is only trusted then. */
 export function remoteOwnerMatches({ remoteOwnerId, boundOwnerId, currentUserId }) {
+  if (typeof boundOwnerId !== 'string' || boundOwnerId === '') return false;
+  if (typeof currentUserId !== 'string' || currentUserId !== boundOwnerId) return false;
   const remote = typeof remoteOwnerId === 'string' ? remoteOwnerId.trim() : '';
   if (remote === '') return true;
-  if (typeof boundOwnerId === 'string' && boundOwnerId !== '' && remote !== boundOwnerId) return false;
-  if (typeof currentUserId === 'string' && currentUserId !== '' && remote !== currentUserId) return false;
-  return true;
+  return remote === boundOwnerId;
 }
 
 /** Sign-out/account-switch direct captured save is allowed only for a real dirty driving edit outside recovery. */
