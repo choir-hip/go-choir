@@ -1,0 +1,5 @@
+// Shared Exact desktop-sync recovery notice (desktop-sync.ts): active only for the verified/current owner's held ambiguous delta.
+shape DesktopSyncNotice
+  active: bool
+  message: string
+  scope: string

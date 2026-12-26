@@ -50,6 +50,7 @@ component Autoradio
   members "./members-ground.contract"          // the painted ground of every surface (ground.contract)
   members "./members-dock.contract"            // the App Dock's paints (app-dock.contract)
   members "./members-deskstage.contract"      // WIMP desk stage: wide-web windows, focus, tile and close (desk-stage.ts / desk-stage.contract)
+  members "./members-exactsync.contract"      // shared Exact desktop-sync recovery notice and explicit Discard/Reapply actions
   // ---- end of members ----
 
   // What child components may `inject`. Bare names of this component's states, derives, resources and actions.
@@ -202,6 +203,9 @@ component Autoradio
     v4Set
     v4Reset
     bannerOn
+    dss
+    desktopSyncDiscard
+    desktopSyncReapply
     openCites
     sheet
     sheetFor

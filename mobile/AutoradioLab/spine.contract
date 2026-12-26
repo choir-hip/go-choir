@@ -115,8 +115,8 @@ members Autoradio
   mutation pms as shape PageList refreshes pgs
   mutation pcs as shape PageList refreshes pgs
   // Contract-awaited per-account desktop-state sync (desktop-sync.ts): runs on Exact 2 native and Exact 3 Web with zero unawaited timers.
-  mutation dsyncPull as shape SettingsAck refreshes pgs
-  mutation dsyncPush as shape SettingsAck refreshes pgs
+  mutation dsyncPull as shape SettingsAck refreshes pgs, dss
+  mutation dsyncPush as shape SettingsAck refreshes pgs, dss
   derive dsyncPullTarget = `${acs.state}|${signedOutTick}|${hpg.visibilityState}|${hpg.hasFocus}`
   state dsyncPulledKey = ""
   action desktopSyncPullNow

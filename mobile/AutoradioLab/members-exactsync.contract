@@ -1,0 +1,17 @@
+// Lane members file (shared Exact desktop sync): the recovery notice for a held ambiguous desktop delta, and its explicit
+// Discard / Reapply actions. The notice is keyed on account/sign-out, pull revision, page top/count and a local refresh tick so
+// reload and post-pull reconciliation show it; actions refresh the notice and pages after the explicit API runs.
+use DesktopSyncNotice from "./desktop-sync-types.contract"
+use SettingsAck from "@choir/autoradio"
+
+members Autoradio
+  state dssTick = 0
+  action bumpDss
+    dssTick = dssTick + 1
+  resource dss = desktopSyncRecoveryView(`${signedOutTick}|${dsyncPullOkRev}|${pg.top}|${pg.count}|${dssTick}`) as shape DesktopSyncNotice else empty(active=false, message="", scope="")
+  mutation dssDiscard as shape SettingsAck refreshes dss, pgs then bumpDss
+  mutation dssReapply as shape SettingsAck refreshes dss, pgs then bumpDss
+  action desktopSyncDiscard
+    send dssDiscard = desktopSyncDiscardRun(acs.state)
+  action desktopSyncReapply
+    send dssReapply = desktopSyncReapplyRun(acs.state)

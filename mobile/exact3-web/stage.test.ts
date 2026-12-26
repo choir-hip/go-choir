@@ -58,6 +58,12 @@ test('one source per dispatcher entry, with browser adapters and real Contract s
     expect(read('pages.contract')).toContain('from "./choir-types.contract"');
     expect(read('members-deskstage.contract')).toContain('desktopSave(deskFrames');
     expect(read('members-deskstage.contract')).toContain('desktopLoad(vp.width');
+    expect(read('app.ts')).toContain('desktopSyncRecoveryView');
+    expect(read('app.ts')).toContain('desktopSyncDiscardRun');
+    expect(read('app.ts')).toContain('desktopSyncReapplyRun');
+    expect(read('members-exactsync.contract')).toContain('desktopSyncRecoveryView');
+    expect(read('signedout.contract')).toContain('desktop-sync-recovery');
+    expect(read('desktop-sync-types.contract')).toContain('shape DesktopSyncNotice');
     expect(read('pages.contract')).toContain('ReaderPage(address=visualAddress');
     expect(read('pages.ts')).toContain('savedDesk.focus');
     expect(read('choir-types.contract')).toContain('shape ReaderDoc');
@@ -166,9 +172,11 @@ test('a generation change discards gestures and reseeds focus without resize',()
     expect(src).toContain('desktopRemotePush');
     expect(src).toContain('desktopSyncPush(acs.state)');
     expect(src).toContain('deskWriteSeq');
-    expect(src).toContain('mutation deskRemoteWrite as shape SettingsAck refreshes pgs');
+    expect(src).toContain('mutation deskRemoteWrite as shape SettingsAck refreshes pgs, dss');
     expect(src).toContain('match deskRemoteWrite');
     expect(src).toContain('match dsyncPush');
+    expect(src).toContain('match dssDiscard');
+    expect(src).toContain('match dssReapply');
     expect(readFileSync(join(target,'pages.ts'),'utf8')).toContain('savedDesk.ownerDigest === localOwnerDigest');
     expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('desktopSyncDeltaSeq');
     expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('appliedToken:at');
