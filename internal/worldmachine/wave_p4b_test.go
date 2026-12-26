@@ -336,7 +336,8 @@ func TestWaveP4bDerivedCacheParityInvalidationAndImmutability(t *testing.T) { //
 		t.Fatal("heldOld snapshot saw later collision")
 	}
 
-	// 4. Parent forecast supersession refreshes ground (and scores), reusing sources.
+	// 4. Parent forecast supersession refreshes ground, reusing sources and scores
+	// (no score targets the new forecast; scores never read supersessions).
 	groundAfterCol := sCol.derived.ground
 	supEv, err := RecordParentGroundForecast(ctx, wm, ParentGroundForecastInput{
 		ForecastID:     "fc:parent-sup-p4b",
@@ -360,8 +361,8 @@ func TestWaveP4bDerivedCacheParityInvalidationAndImmutability(t *testing.T) { //
 	if sSup.derived.ground == groundAfterCol {
 		t.Fatal("parent supersession did not refresh derived.ground")
 	}
-	if sSup.derived.scores == scoresAfter1 {
-		t.Fatal("parent supersession did not refresh derived.scores")
+	if sSup.derived.scores != scoresAfter1 {
+		t.Fatal("parent supersession needlessly invalidated derived.scores")
 	}
 	if sSup.derived.sources != sourcesAfter2 {
 		t.Fatal("parent supersession needlessly invalidated derived.sources")

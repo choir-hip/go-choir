@@ -42,9 +42,17 @@ func latestValidatedScores(snap *Snapshot) []Event {
 }
 
 func computeLatestValidatedScores(snap *Snapshot) []Event {
+	events, _ := computeLatestValidatedScoresWithOrphans(snap)
+	return events
+}
+
+// computeLatestValidatedScoresWithOrphans also returns the ids that scores
+// point at and snap does not hold.
+func computeLatestValidatedScoresWithOrphans(snap *Snapshot) ([]Event, map[string]struct{}) {
 	if snap == nil {
-		return nil
+		return nil, nil
 	}
+	var orphans map[string]struct{}
 	latest := make(map[scoreDedupeKey]Event)
 	for _, ev := range snap.Events {
 		if ev.Envelope.BackingKind != BackingEvents || ev.Payload == nil || ev.Payload.Score == nil {
@@ -56,7 +64,14 @@ func computeLatestValidatedScores(snap *Snapshot) []Event {
 			continue
 		}
 		fc, ok := snap.Events[sc.ForecastEventID]
-		if !ok || (fc.Envelope.Stroke != StrokeForecast && fc.Envelope.Stroke != StrokeLesson) {
+		if !ok {
+			if orphans == nil {
+				orphans = make(map[string]struct{})
+			}
+			orphans[sc.ForecastEventID] = struct{}{}
+			continue
+		}
+		if fc.Envelope.Stroke != StrokeForecast && fc.Envelope.Stroke != StrokeLesson {
 			continue
 		}
 		if sc.Direction == ScoreSelf && scorer != fc.Envelope.AuthorEntityID {
@@ -81,7 +96,7 @@ func computeLatestValidatedScores(snap *Snapshot) []Event {
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Envelope.ID < out[j].Envelope.ID
 	})
-	return out
+	return out, orphans
 }
 
 // SelfVsExternalDifference computes the R37 self-vs-external difference signal

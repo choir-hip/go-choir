@@ -770,44 +770,11 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 	if wm == nil {
 		return Event{}, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
 	}
-	parentID := canonicalNewsroomDeskID(in.ParentDeskID)
-	if !IsNewsroomParentDesk(parentID) {
-		return Event{}, fmt.Errorf("%w: parent_desk_id %q must be %s or a beat desk (%s<slug>)", ErrInvalidInput, in.ParentDeskID, NewsroomFrontEntityID, NewsroomBeatPrefix)
+	g, err := prepareParentGroundForecast(in)
+	if err != nil {
+		return Event{}, err
 	}
-	joined := normalizeIDs(in.JoinedEntities)
-	if len(joined) == 0 {
-		return Event{}, fmt.Errorf("%w: parent ground forecast requires at least one joined entity", ErrInvalidInput)
-	}
-	for _, ent := range joined {
-		if IsOwnerPrivateLabel(ent) {
-			return Event{}, fmt.Errorf("%w: owner-private entity cannot be placed in a shared newsroom ground forecast", ErrInvalidInput)
-		}
-	}
-	if !validProb(in.Probability) {
-		return Event{}, fmt.Errorf("%w: probability must be in [0,1]", ErrInvalidInput)
-	}
-	if in.Horizon.IsZero() {
-		return Event{}, fmt.Errorf("%w: horizon is required", ErrInvalidInput)
-	}
-	createdAt := in.CreatedAt.UTC()
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
-	}
-	horizon := in.Horizon.UTC()
-	if !horizon.After(createdAt) {
-		return Event{}, fmt.Errorf("%w: horizon must be strictly after created_at", ErrInvalidInput)
-	}
-
-	// Ensure the parent desk exists in the newsroom tree.
-	var beats []NewsroomBeatSpec
-	if IsNewsroomBeat(parentID) {
-		beats = append(beats, NewsroomBeatSpec{
-			Slug:          NewsroomBeatSlug(parentID),
-			TopicEntities: joined,
-			TopicTags:     in.TopicTags,
-		})
-	}
-	if _, err := BootstrapNewsroomTree(ctx, wm, beats, createdAt); err != nil {
+	if _, err := BootstrapNewsroomTree(ctx, wm, g.beatSpecs(), g.createdAt); err != nil {
 		return Event{}, err
 	}
 
@@ -818,16 +785,258 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 	defer release()
 	// A dormant beat has no wake-eligible work and issues no new ground
 	// forecasts (K15 slice 3b); it re-warms through the lifecycle sweep first.
-	if IsNewsroomBeat(parentID) && BeatLifecycle(snap, parentID) == BeatLifecycleDormant {
-		return Event{}, fmt.Errorf("%w: dormant beat %s issues no new ground forecasts", ErrInvalidInput, parentID)
+	if IsNewsroomBeat(g.parentID) && BeatLifecycle(snap, g.parentID) == BeatLifecycleDormant {
+		return Event{}, g.dormantError()
 	}
-	// Carry active lineage lesson IDs onto the ground forecast (R28).
-	parentLessons := WorldModelLessons(snap, parentID)
-	lessonIDs := make([]string, 0, len(parentLessons))
-	for _, l := range parentLessons {
-		lessonIDs = append(lessonIDs, l.Event.Envelope.ID)
+	ev := g.event(parentLessonIDs(snap, g.parentID))
+	prior, hadPrior := snap.Events[ev.Envelope.ID]
+	release()
+	return callGroundForecast(ctx, wm, ev, prior, hadPrior)
+}
+
+// callGroundForecast writes one ground forecast; an id already stored with a
+// different body answers with the stored event (prior, when the caller saw it).
+func callGroundForecast(ctx context.Context, wm *Store, ev, prior Event, hadPrior bool) (Event, error) {
+	if err := wm.Call(ctx, ev); err != nil {
+		if errors.Is(err, ErrAlreadyExists) {
+			if hadPrior {
+				return prior, nil
+			}
+			freshSnap, freshRelease, snapErr := wm.AcquireSharedSnapshot(ctx)
+			defer freshRelease()
+			if snapErr == nil {
+				if existing, ok := freshSnap.Events[ev.Envelope.ID]; ok {
+					return existing, nil
+				}
+			}
+		}
+		return Event{}, err
+	}
+	return ev, nil
+}
+
+// ParentGroundForecastErrors is what RecordParentGroundForecasts returns when
+// some inputs were refused: one entry per input, nil where it succeeded.
+type ParentGroundForecastErrors []error
+
+func (e ParentGroundForecastErrors) Error() string {
+	return errors.Join(e...).Error()
+}
+
+// Unwrap lets errors.Is see every per-input error.
+func (e ParentGroundForecastErrors) Unwrap() []error {
+	var out []error
+	for _, err := range e {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	return out
+}
+
+// RecordParentGroundForecasts is RecordParentGroundForecast for many inputs:
+// the same events, written in one commit, so a held snapshot is copied once
+// and not once per forecast. The result has one event per input, zero where
+// that input was refused; refusals come back as ParentGroundForecastErrors
+// and leave the other inputs recorded. Any other error means nothing is known
+// to be written.
+func RecordParentGroundForecasts(ctx context.Context, wm *Store, inputs []ParentGroundForecastInput) ([]Event, error) {
+	if wm == nil {
+		return nil, fmt.Errorf("%w: nil worldmachine store", ErrInvalidInput)
+	}
+	if err := wm.checkReady(); err != nil {
+		return nil, err
+	}
+	out := make([]Event, len(inputs))
+	perInput := make(ParentGroundForecastErrors, len(inputs))
+	refused := false
+	refuse := func(i int, err error) { perInput[i], refused = err, true }
+
+	prepared := make([]*parentGroundForecast, len(inputs))
+	var desired []Entity
+	seenEntity := make(map[string]bool)
+	for i, in := range inputs {
+		g, err := prepareParentGroundForecast(in)
+		if err != nil {
+			refuse(i, err)
+			continue
+		}
+		// One input at a time, so each new beat keeps the first input that
+		// named it, as one-at-a-time calls would.
+		ents, err := desiredNewsroomEntities(g.beatSpecs(), g.createdAt)
+		if err != nil {
+			refuse(i, err)
+			continue
+		}
+		for _, ent := range ents {
+			if !seenEntity[ent.ID] {
+				seenEntity[ent.ID] = true
+				desired = append(desired, ent)
+			}
+		}
+		prepared[i] = &g
+	}
+	if len(desired) > 0 {
+		stored, err := storedNewsroomEntities(ctx, wm, desired)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := createMissingNewsroomEntities(ctx, wm, stored, desired); err != nil {
+			return nil, err
+		}
 	}
 
+	snap, release, err := wm.AcquireSharedSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	states := BeatLifecycles(snap)
+	lessons := make(map[string][]string)
+	var pending []Event
+	var pendingAt []int // input index of pending[k]
+	firstAt := make(map[string]int)
+	type repeat struct {
+		i, first int
+		ev       Event
+	}
+	var repeats []repeat // later inputs under an id already pending
+	for i, g := range prepared {
+		if g == nil {
+			continue
+		}
+		if IsNewsroomBeat(g.parentID) && states[g.parentID] == BeatLifecycleDormant {
+			refuse(i, g.dormantError())
+			continue
+		}
+		ids, ok := lessons[g.parentID]
+		if !ok {
+			ids = parentLessonIDs(snap, g.parentID)
+			lessons[g.parentID] = ids
+		}
+		ev := g.event(ids)
+		if prior, exists := snap.Events[ev.Envelope.ID]; exists {
+			out[i] = prior
+			continue
+		}
+		if first, dup := firstAt[ev.Envelope.ID]; dup {
+			repeats = append(repeats, repeat{i: i, first: first, ev: ev})
+			continue
+		}
+		firstAt[ev.Envelope.ID] = i
+		pending = append(pending, ev)
+		pendingAt = append(pendingAt, i)
+	}
+	release()
+
+	if err := wm.callBatch(ctx, pending); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		// Nothing of a refused batch is written. Write one at a time so only
+		// the conflicting or invalid event answers for itself.
+		for k, ev := range pending {
+			i := pendingAt[k]
+			got, err := callGroundForecast(ctx, wm, ev, Event{}, false)
+			if err != nil {
+				refuse(i, err)
+				continue
+			}
+			out[i] = got
+		}
+	} else {
+		for k, ev := range pending {
+			out[pendingAt[k]] = ev
+		}
+	}
+	for _, r := range repeats {
+		if perInput[r.first] == nil {
+			out[r.i] = out[r.first]
+			continue
+		}
+		// The first was refused, so this one answers for itself.
+		got, err := callGroundForecast(ctx, wm, r.ev, Event{}, false)
+		if err != nil {
+			refuse(r.i, err)
+			continue
+		}
+		out[r.i] = got
+	}
+	if refused {
+		return out, perInput
+	}
+	return out, nil
+}
+
+// parentGroundForecast is one validated ParentGroundForecastInput.
+type parentGroundForecast struct {
+	in                 ParentGroundForecastInput
+	parentID           string
+	joined             []string
+	createdAt, horizon time.Time
+}
+
+func prepareParentGroundForecast(in ParentGroundForecastInput) (parentGroundForecast, error) {
+	parentID := canonicalNewsroomDeskID(in.ParentDeskID)
+	if !IsNewsroomParentDesk(parentID) {
+		return parentGroundForecast{}, fmt.Errorf("%w: parent_desk_id %q must be %s or a beat desk (%s<slug>)", ErrInvalidInput, in.ParentDeskID, NewsroomFrontEntityID, NewsroomBeatPrefix)
+	}
+	joined := normalizeIDs(in.JoinedEntities)
+	if len(joined) == 0 {
+		return parentGroundForecast{}, fmt.Errorf("%w: parent ground forecast requires at least one joined entity", ErrInvalidInput)
+	}
+	for _, ent := range joined {
+		if IsOwnerPrivateLabel(ent) {
+			return parentGroundForecast{}, fmt.Errorf("%w: owner-private entity cannot be placed in a shared newsroom ground forecast", ErrInvalidInput)
+		}
+	}
+	if !validProb(in.Probability) {
+		return parentGroundForecast{}, fmt.Errorf("%w: probability must be in [0,1]", ErrInvalidInput)
+	}
+	if in.Horizon.IsZero() {
+		return parentGroundForecast{}, fmt.Errorf("%w: horizon is required", ErrInvalidInput)
+	}
+	createdAt := in.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	horizon := in.Horizon.UTC()
+	if !horizon.After(createdAt) {
+		return parentGroundForecast{}, fmt.Errorf("%w: horizon must be strictly after created_at", ErrInvalidInput)
+	}
+
+	return parentGroundForecast{in: in, parentID: parentID, joined: joined, createdAt: createdAt, horizon: horizon}, nil
+}
+
+// beatSpecs is what BootstrapNewsroomTree needs for the parent desk.
+func (g parentGroundForecast) beatSpecs() []NewsroomBeatSpec {
+	if !IsNewsroomBeat(g.parentID) {
+		return nil
+	}
+	return []NewsroomBeatSpec{{
+		Slug:          NewsroomBeatSlug(g.parentID),
+		TopicEntities: g.joined,
+		TopicTags:     g.in.TopicTags,
+	}}
+}
+
+func (g parentGroundForecast) dormantError() error {
+	return fmt.Errorf("%w: dormant beat %s issues no new ground forecasts", ErrInvalidInput, g.parentID)
+}
+
+// parentLessonIDs are the active lineage lesson IDs a ground forecast of
+// parentID carries (R28).
+func parentLessonIDs(snap *Snapshot, parentID string) []string {
+	lessons := WorldModelLessons(snap, parentID)
+	ids := make([]string, 0, len(lessons))
+	for _, l := range lessons {
+		ids = append(ids, l.Event.Envelope.ID)
+	}
+	return ids
+}
+
+func (g parentGroundForecast) event(lessonIDs []string) Event {
+	in, parentID, joined, createdAt, horizon := g.in, g.parentID, g.joined, g.createdAt, g.horizon
 	fcID := strings.TrimSpace(in.ForecastID)
 	if fcID == "" {
 		fcID = NewsroomGroundForecastEventID(parentID, joined, horizon)
@@ -847,7 +1056,7 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 	}
 	tags = normalizeIDs(tags)
 
-	ev := Event{
+	return Event{
 		Envelope: EventEnvelope{
 			ID:                fcID,
 			AuthorEntityID:    parentID,
@@ -860,7 +1069,7 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 			GraceBuffer:       in.GraceBuffer,
 			JoinedEntities:    joined,
 			SupersedesEventID: strings.TrimSpace(in.SupersedesID),
-			ParentLessonIDs:   lessonIDs,
+			ParentLessonIDs:   slices.Clone(lessonIDs),
 			TopicTags:         tags,
 			Vector:            in.Vector,
 		},
@@ -878,24 +1087,6 @@ func RecordParentGroundForecast(ctx context.Context, wm *Store, in ParentGroundF
 			},
 		},
 	}
-	prior, hadPrior := snap.Events[fcID]
-	release()
-	if err := wm.Call(ctx, ev); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			if hadPrior {
-				return prior, nil
-			}
-			freshSnap, freshRelease, snapErr := wm.AcquireSharedSnapshot(ctx)
-			defer freshRelease()
-			if snapErr == nil {
-				if existing, ok := freshSnap.Events[fcID]; ok {
-					return existing, nil
-				}
-			}
-		}
-		return Event{}, err
-	}
-	return ev, nil
 }
 
 // ComputeSurpriseMagnitude computes the deterministic surprise magnitude in
@@ -1141,15 +1332,20 @@ func (idx *newsroomIndex) lessonSources() sourceIndex {
 	return idx.sourcesByEntity
 }
 
+// newsroomBeatParentKey is the beatsByParent key of one beat entity.
+func newsroomBeatParentKey(id string, ent Entity) string {
+	if parent := strings.TrimSpace(ent.ParentEntityID); parent != "" {
+		return parent
+	}
+	return NewsroomBeatParentEntityID(id)
+}
+
 func (idx *newsroomIndex) indexEntities() {
 	snap := idx.snap
 	for id, ent := range snap.Entities {
 		switch {
 		case IsNewsroomBeat(id):
-			parent := strings.TrimSpace(ent.ParentEntityID)
-			if parent == "" {
-				parent = NewsroomBeatParentEntityID(id)
-			}
+			parent := newsroomBeatParentKey(id, ent)
 			idx.beatsByParent[parent] = append(idx.beatsByParent[parent], id)
 			entSet := make(map[string]struct{})
 			tagSet := make(map[string]struct{})
