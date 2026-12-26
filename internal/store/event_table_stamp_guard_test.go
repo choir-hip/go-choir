@@ -163,8 +163,8 @@ func listExportData(t *testing.T) []listedPackage {
 	return exportDataPkgs
 }
 
-// stampChecker type-checks sources against export data with one importer, so
-// computerevent's types have one identity everywhere.
+// stampChecker type-checks sources against export data using a per-worker
+// importer; checks compare package path and name.
 type stampChecker struct {
 	fset *token.FileSet
 	imp  types.Importer

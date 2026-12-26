@@ -190,8 +190,9 @@ func synthWAV(t *testing.T, path string, seconds, every float64) []float64 {
 		}
 	}
 	// When `every` divides a small integer number of seconds, the noise (period
-	// 1 s) and 1 kHz tone (16 samples/cycle) repeat identically after sec 0, so
-	// we synthesize one period once and tile it in bulk writes.
+	// 1 s) and 1 kHz tone (16 samples/cycle) keep the same cadence, period, and
+	// onset times after sec 0, so we synthesize one period once and tile it in
+	// bulk writes (per-sample float rounding can differ by up to ~25 int16 levels).
 	periodSec := int64(0)
 	for p := int64(1); p <= 10; p++ {
 		q := float64(p) / every

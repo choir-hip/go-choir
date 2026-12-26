@@ -4,22 +4,33 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"strings"
 	"testing"
 )
 
 // sqliteTableDigest is a SHA-256 over a table's rows in rowid order, a stand-in
-// for the Dolt table hash these tests used to compare. It streams the rows.
+// for the Dolt table hash these tests used to compare. It streams quote()d
+// values so NULL, empty TEXT, empty BLOB, and TEXT/BLOB byte collisions stay distinct.
 func sqliteTableDigest(t *testing.T, s *Store, table string) string {
 	t.Helper()
-	rows, err := s.db.Query("SELECT * FROM " + table + " ORDER BY rowid")
+	head, err := s.db.Query("SELECT * FROM " + table + " LIMIT 0")
+	if err != nil {
+		t.Fatalf("digest columns of %s: %v", table, err)
+	}
+	cols, err := head.Columns()
+	head.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := make([]string, len(cols))
+	for i, c := range cols {
+		quoted[i] = `quote("` + strings.ReplaceAll(c, `"`, `""`) + `")`
+	}
+	rows, err := s.db.Query("SELECT " + strings.Join(quoted, ", ") + " FROM " + table + " ORDER BY rowid")
 	if err != nil {
 		t.Fatalf("digest of %s: %v", table, err)
 	}
 	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		t.Fatal(err)
-	}
 	h := sha256.New()
 	vals := make([]sql.RawBytes, len(cols))
 	ptrs := make([]any, len(cols))

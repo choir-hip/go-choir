@@ -684,11 +684,6 @@ func TestCarryAfterThePassIsTheSameSourceOrNone(t *testing.T) {
 			t.Fatalf("batch seed run memory entries: %v", err)
 		}
 	}
-	// Validate the derived-key index once (as production does after boot) so
-	// the 500+ carry lookups use og_key_index instead of full-table JSON scans.
-	if err := h.store.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: 500}); err != nil {
-		t.Fatalf("validate derived keys: %v", err)
-	}
 	source := func(c kase, exclude string) string {
 		id, _, err := h.store.LatestActorRunMemoryEntries(ctx, "owner-1", "computer-1", c.agent, exclude)
 		if err != nil {
@@ -696,9 +691,29 @@ func TestCarryAfterThePassIsTheSameSourceOrNone(t *testing.T) {
 		}
 		return id
 	}
+	// Sample a representative 10-case subset on the unvalidated JSON-scan path
+	// (production uses it until background validation finishes), then check parity
+	// against the validated og_key_index path below.
+	unvalBefore := map[string][2]string{}
+	for _, c := range cases {
+		if len(c.runs) == 1 || (len(c.runs) == 2 && (strings.Contains(c.name, "mask=1 ") || strings.Contains(c.name, "mask=10 "))) {
+			unvalBefore[c.name] = [2]string{source(c, ""), source(c, c.runs[0])}
+		}
+	}
+	if len(unvalBefore) != 10 {
+		t.Fatalf("expected 10 unvalidated parity cases, got %d", len(unvalBefore))
+	}
+	// Validate the derived-key index once (as production does after boot) so
+	// the full 128-case sweep uses og_key_index instead of full-table JSON scans.
+	if err := h.store.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: 500}); err != nil {
+		t.Fatalf("validate derived keys: %v", err)
+	}
 	before := map[string][2]string{}
 	for _, c := range cases {
 		before[c.name] = [2]string{source(c, ""), source(c, c.runs[0])}
+		if want, ok := unvalBefore[c.name]; ok && before[c.name] != want {
+			t.Errorf("%s: validated index returned %v, unvalidated JSON scan returned %v", c.name, before[c.name], want)
+		}
 	}
 	for {
 		ops, err := h.store.RetireRunMemory(ctx, now)
