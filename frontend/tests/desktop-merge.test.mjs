@@ -577,6 +577,18 @@ test('T10 no-op/ABA/missing token: compare tokens not content; guards reject mis
     base: B0,
     local: state([win('a')], 'a'),
   }), false);
+  const outgoingArgs = {
+    stateLoaded: true,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+    driving: true,
+    dirty: true,
+    base: B0,
+    local: state([win('a'), win('new')], 'new'),
+  };
+  assert.equal(canSendOutgoingDriverSave({ ...outgoingArgs, conflict: true }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...outgoingArgs, unavailable: true }), false);
+  assert.equal(canSendOutgoingDriverSave({ ...outgoingArgs, allowUnload: true }), false);
   const shell = source('../src/lib/Desktop.svelte');
   assert.ok(shell.includes('validRevisionToken('), 'paired revision token validated');
   assert.ok(shell.includes('remoteOwnerMatches('), 'owner verification helper used');
@@ -672,4 +684,33 @@ test('source-checks: no pending engine, no auto conflict retry/merge, explicit d
   const recovered = shell.slice(shell.indexOf('async function persistRecoveredWindows'), shell.indexOf('async function handleClearRestoredWindows'));
   assert.equal(recovered.includes("setWindows([], '')"), false, 'recovery failure keeps recovery UI/status');
   assert.equal(recovered.includes('fetchDesktopState'), false, 'recovery failure never auto-refetches/merges');
+});
+
+test('pre-push fixes: sign-out blocks conflict/unavailable/discard, driver-lease is not a layout conflict, owner checked before save, notice CSS non-blocking', () => {
+  const shell = source('../src/lib/Desktop.svelte');
+  const outgoing = shell.slice(shell.indexOf('function flushOutgoingDesktopForSignOut'), shell.indexOf('function handleRemoteDesktopStateUpdate'));
+  assert.ok(outgoing.includes('currentUserMatchesBound()'), 'sign-out requires bound/current owner match');
+  assert.ok(outgoing.includes('conflict: layoutConflict'), 'sign-out blocked on layout conflict');
+  assert.ok(outgoing.includes('unavailable: layoutUnavailable'), 'sign-out blocked when layout unavailable');
+  assert.ok(outgoing.includes('allowUnload'), 'explicit discard suppresses sign-out send');
+
+  const layoutEvent = shell.slice(shell.indexOf('function desktopLiveEventAffectsLayout'), shell.indexOf('function currentActiveWindowIdSnapshot'));
+  assert.ok(layoutEvent.includes('desktop.window_placement.updated'));
+  assert.ok(layoutEvent.includes('desktop.app_instances.updated'));
+  assert.equal(layoutEvent.includes('desktop.driver_lease.updated'), false, 'driver lease is not a layout event');
+  const sharedEvent = shell.slice(shell.indexOf('function desktopLiveEventAffectsSharedState'), shell.indexOf('function desktopLiveEventAffectsLayout'));
+  assert.ok(sharedEvent.includes('desktop.driver_lease.updated'), 'driver lease still reaches handleRemote to observe driver session');
+  const live = shell.slice(shell.indexOf('function handleRemoteDesktopStateUpdate'), shell.indexOf('function retryBootRestore'));
+  assert.ok(live.includes('observeRemoteDriverSession('), 'driver session observed before layout check');
+  assert.ok(live.includes('desktopLiveEventAffectsLayout(message)'), 'only layout events mark conflict/fetch');
+  assert.equal(live.includes('desktopLiveEventAffectsSharedState(message)'), false);
+
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  assert.ok(saveFn.includes("boundOwnerId === '' || !currentUserMatchesBound()"), 'save verifies bound/current owner before sending');
+
+  const style = shell.slice(shell.indexOf('<style>'), shell.indexOf('</style>'));
+  assert.ok(style.includes('.desktop-layout-notice'));
+  assert.ok(style.includes('pointer-events: none'), 'notice container does not block app interactions');
+  assert.ok(style.includes('pointer-events: auto'), 'notice buttons remain clickable');
+  assert.ok(style.includes('.desktop-layout-discard-confirm'));
 });

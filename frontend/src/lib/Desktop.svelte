@@ -535,6 +535,12 @@
       kind === 'desktop.driver_lease.updated';
   }
 
+  function desktopLiveEventAffectsLayout(message) {
+    const kind = liveEventKind(message);
+    return kind === 'desktop.app_instances.updated' ||
+      kind === 'desktop.window_placement.updated';
+  }
+
   function currentActiveWindowIdSnapshot() {
     let current = '';
     activeWindowId.subscribe((id) => { current = id || ''; })();
@@ -680,7 +686,7 @@
     const owner = boundOwnerId;
     const base = desktopStateSnapshot();
     const local = readDesktopStateForSave();
-    const canSend = owner !== '' && canSendOutgoingDriverSave({
+    const canSend = owner !== '' && currentUserMatchesBound() && canSendOutgoingDriverSave({
       stateLoaded,
       restoreRecovery,
       restoreRecoverySaving,
@@ -688,6 +694,9 @@
       dirty: desktopLocalDirty,
       base,
       local,
+      conflict: layoutConflict,
+      unavailable: layoutUnavailable,
+      allowUnload,
     });
     layoutSaveEpoch += 1;
     forgetDesktopState();
@@ -708,7 +717,9 @@
   function handleRemoteDesktopStateUpdate(message = {}) {
     const payload = liveEventPayload(message);
     observeRemoteDriverSession(payload.source_session_id || '');
-    if (!desktopLiveEventAffectsSharedState(message)) return;
+    // Driver-lease events only observe the remote driver session; they are not
+    // layout changes and must not mark a dirty tab as conflicted or fetch.
+    if (!desktopLiveEventAffectsLayout(message)) return;
     if (restoreRecovery || restoreRecoverySaving) return;
     if (!bootRestoreCompleted) {
       // Failed/owner-mismatched boot: retry the boot restore path (crash guard
@@ -1442,6 +1453,9 @@
     if (layoutUnavailable) {
       setLayoutNotice('unavailable', 'Desktop saving is unavailable. Update or reload required.');
       throw new Error('desktop saving is unavailable');
+    }
+    if (boundOwnerId === '' || !currentUserMatchesBound()) {
+      throw new Error('desktop save owner does not match the bound account');
     }
     const base = desktopStateSnapshot();
     const revision = validRevisionToken(base?.revision);
@@ -2930,6 +2944,55 @@
   @keyframes boot-cursor-blink {
     0%, 45% { opacity: 1; }
     46%, 100% { opacity: 0; }
+  }
+
+  .desktop-layout-notice {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--choir-prompt-surface-bottom-offset, 64px) + 16px);
+    transform: translateX(-50%);
+    z-index: 60;
+    display: grid;
+    gap: 0.5rem;
+    max-width: min(32rem, calc(100vw - 24px));
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--choir-radius-panel, 18px);
+    background: var(--choir-surface-panel, #1f1f1f);
+    color: var(--choir-text-primary, #fff);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+  }
+
+  .desktop-layout-notice p {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.4;
+  }
+
+  .desktop-layout-notice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .desktop-layout-discard-confirm {
+    display: grid;
+    gap: 0.4rem;
+  }
+
+  .desktop-layout-notice button {
+    pointer-events: auto;
+    min-height: 2.1rem;
+    border: 0;
+    border-radius: var(--choir-radius-control-sm, 12px);
+    background: var(--choir-state-selected, #333);
+    color: var(--choir-text-accent, #fff);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 800;
+    padding: 0.4rem 0.65rem;
   }
 
   .desktop-recovery {

@@ -55,7 +55,8 @@ export function acceptedSaveAdoption({ capturedBase, currentBase, driver, expect
   return acceptedDriverSaveRevision({ driver, expectedRevision, reply });
 }
 
-/** Sign-out/account-switch direct captured save is allowed only for a real dirty driving edit outside recovery. */
+/** Sign-out/account-switch direct captured save is allowed only for a real dirty driving edit outside recovery,
+ * and never when layout is in conflict/unavailable or explicit discard/unload suppression is active. */
 export function canSendOutgoingDriverSave({
   stateLoaded,
   restoreRecovery,
@@ -64,8 +65,13 @@ export function canSendOutgoingDriverSave({
   dirty,
   base,
   local,
+  conflict,
+  unavailable,
+  allowUnload = false,
 }) {
+  if (allowUnload === true) return false;
   if (stateLoaded !== true || restoreRecovery || restoreRecoverySaving) return false;
+  if (conflict === true || unavailable === true) return false;
   if (driving !== true || dirty !== true) return false;
   if (!validPairedBase(base) || !validState(local)) return false;
   return !saveStatesEqual(base.state, local);
