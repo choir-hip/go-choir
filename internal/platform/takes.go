@@ -556,6 +556,16 @@ func (s *Service) PublishTake(ctx context.Context, in TakeIn) (*Take, error) {
 		t := existing.public()
 		return &t, nil
 	}
+	if responds != nil && strings.HasPrefix(strings.ToLower(responds.Route), "podcast:") {
+		target, e := s.podcastReviewTarget(ctx, responds.Route)
+		if errors.Is(e, errPodcastNotReadable) {
+			return nil, takeInvalid("unavailable podcast review target")
+		}
+		if e != nil {
+			return nil, e
+		}
+		responds = &target
+	}
 	mine, err := og.ListObjectsByMetadata(ctx, string(ogKindTake), "$.publisher_key", in.PublisherKey, takeScan)
 	if err != nil {
 		return nil, err

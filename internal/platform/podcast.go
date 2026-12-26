@@ -343,7 +343,11 @@ func (s *Service) putPodcastEpisode(ctx context.Context, og *ObjectGraphStore, e
 	if err != nil {
 		return err
 	}
-	return og.PutObject(corpusdWriter(ctx), obj)
+	if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
+		return err
+	}
+	s.showCatalog.recordEpisode(ep)
+	return nil
 }
 
 // RecordPodcastEpisodes upserts feed items. It returns how many it took and
@@ -2165,6 +2169,7 @@ func (s *Service) PutPodcastClips(ctx context.Context, in []PodcastClipIn) (int,
 		if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
 			return 0, err
 		}
+		s.showCatalog.recordClip(row, false)
 		writtenClipCanonicals = append(writtenClipCanonicals, obj.CanonicalID)
 		written++
 	}
@@ -2264,6 +2269,7 @@ func (s *Service) PrunePodcastClips(ctx context.Context, in []PodcastClipPruneIn
 			if err := og.PutObject(corpusdWriter(ctx), obj); err != nil {
 				return pruned, err
 			}
+			s.showCatalog.recordClip(row, true)
 			mutated = true
 			pruned++
 		}

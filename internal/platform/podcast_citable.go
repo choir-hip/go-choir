@@ -452,6 +452,10 @@ func (h *Handler) HandleInternalPublishedPodcast(w http.ResponseWriter, r *http.
 		return
 	}
 	q := r.URL.Query()
+	if q.Has("show_id") {
+		h.servePodcastShow(w, r)
+		return
+	}
 	parseFloat := func(key string) (*float64, bool) {
 		raw := strings.TrimSpace(q.Get(key))
 		if raw == "" {
