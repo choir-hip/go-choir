@@ -344,19 +344,46 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return fmt.Errorf("feed list %s: %w", path, err)
 	}
-	var seed []FeedSpec
+	var seed, blockedSeed []FeedSpec
 	for _, f := range list.Feeds {
-		seed = append(seed, FeedSpec{Show: f.Show, URL: f.URL})
+		spec := FeedSpec{Show: f.Show, URL: f.URL}
+		if hit, reason := isBlockedAIFeedURL(f.URL); hit {
+			log.Printf("skipping ai-generated podcast feed %q reason=%s", redactURLForLog(f.URL), reason)
+			blockedSeed = append(blockedSeed, spec)
+			continue
+		}
+		seed = append(seed, spec)
+	}
+	// Immediately unfeature any explicitly blocked AI feed present in the local
+	// seed (never unlisting feeds merely absent from local seed to avoid
+	// deploy-skew races between node-a and node-b).
+	if len(blockedSeed) > 0 {
+		unlistCtx, unlistCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if err := c.UnlistFeeds(unlistCtx, blockedSeed); err != nil {
+			log.Printf("could not unlist %d blocked ai-generated seed feeds: %v", len(blockedSeed), err)
+		}
+		unlistCancel()
 	}
 	// The operator's list is the public list: say so first, so its clips may be shown.
 	// In tiered mode, skip redundant PUT /feeds/listed when the same seed hash
 	// succeeded within tierListFeedsEvery.
 	now := r.nowTime()
+	// Keep polling metadata-only hits for corrections, but do not re-list
+	// them during the hourly seed refresh or after a schedule reload.
+	r.ensureScheduleLoaded()
+	var publish []FeedSpec
+	r.mu.Lock()
+	for _, f := range seed {
+		norm, _ := normalizeFeedURL(f.URL)
+		if !r.schedule[norm].SyntheticAI {
+			publish = append(publish, f)
+		}
+	}
+	r.mu.Unlock()
 	seedHash := ""
 	needList := true
 	if r.Tiered {
-		r.ensureScheduleLoaded()
-		seedHash = seedListHash(seed)
+		seedHash = seedListHash(publish)
 		r.mu.Lock()
 		if r.lastListedHash == seedHash && !r.lastListedAt.IsZero() && now.Sub(r.lastListedAt) < tierListFeedsEvery {
 			needList = false
@@ -364,7 +391,7 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 		r.mu.Unlock()
 	}
 	if needList {
-		if err := c.ListFeeds(ctx, seed); err != nil {
+		if err := c.ListFeeds(ctx, publish); err != nil {
 			log.Printf("the operator's feed list could not be published (it is still polled): %v", err)
 		} else if r.Tiered {
 			r.mu.Lock()
@@ -389,12 +416,25 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 		roster = got
 	}
 	var featuredRoster, subscribedRoster []OperatorFeed
+	var blockedRoster []FeedSpec
 	for _, f := range roster {
+		if hit, reason := isBlockedAIFeedURL(f.FeedURL); hit {
+			log.Printf("skipping ai-generated podcast feed %q reason=%s", redactURLForLog(f.FeedURL), reason)
+			blockedRoster = append(blockedRoster, FeedSpec{Show: f.Title, URL: f.FeedURL})
+			continue
+		}
 		if strings.EqualFold(strings.TrimSpace(f.Class), "featured") {
 			featuredRoster = append(featuredRoster, f)
 		} else {
 			subscribedRoster = append(subscribedRoster, f)
 		}
+	}
+	if len(blockedRoster) > 0 {
+		unlistCtx, unlistCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if err := c.UnlistFeeds(unlistCtx, blockedRoster); err != nil {
+			log.Printf("could not unlist %d blocked ai-generated roster feeds: %v", len(blockedRoster), err)
+		}
+		unlistCancel()
 	}
 	featured := mergeFeedSpecs(seed, featuredRoster)
 	featuredNorm := make(map[string]bool, len(featured))
@@ -417,8 +457,29 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 	var errs []error
 	usable, droppedTotal := 0, 0
 	if !r.Tiered {
+		var aiMu sync.Mutex
+		var aiDetected []FeedSpec
 		fetch := func(ctx context.Context, feedURL, show string) ([]Episode, error) {
-			return feedFetcher(ctx, httpc, feedURL, show)
+			eps, ferr := feedFetcher(ctx, httpc, feedURL, show)
+			if norm, err := normalizeFeedURL(feedURL); err == nil && (ferr == nil || IsSyntheticAIPodcastError(ferr)) {
+				r.mu.Lock()
+				if e, ok := r.schedule[norm]; ok || ferr != nil {
+					e.SyntheticAI = ferr != nil
+					r.schedule[norm] = e
+				}
+				r.mu.Unlock()
+			}
+			if ferr != nil {
+				var aiErr *SyntheticAIPodcastError
+				if errors.As(ferr, &aiErr) {
+					log.Printf("skipping ai-generated podcast feed %q reason=%s", redactURLForLog(feedURL), aiErr.Reason)
+					aiMu.Lock()
+					aiDetected = append(aiDetected, FeedSpec{Show: show, URL: feedURL})
+					aiMu.Unlock()
+				}
+				return nil, ferr
+			}
+			return eps, nil
 		}
 		runPhase := func(phaseCtx context.Context, feeds []FeedSpec, concurrency int, budget time.Duration, label string) {
 			if len(feeds) == 0 {
@@ -438,6 +499,17 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 				postCtx, postCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 30*time.Second)
 				recorded, fresh, skipped, postErr = c.PostEpisodes(postCtx, eps)
 				postCancel()
+			}
+			aiMu.Lock()
+			toUnlist := aiDetected
+			aiDetected = nil
+			aiMu.Unlock()
+			if len(toUnlist) > 0 {
+				unlistCtx, unlistCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 30*time.Second)
+				if uerr := c.UnlistFeeds(unlistCtx, toUnlist); uerr != nil {
+					log.Printf("could not unlist %d detected ai-generated feeds: %v", len(toUnlist), uerr)
+				}
+				unlistCancel()
 			}
 			log.Printf("intake %s: %d feeds (%d fetched), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server", label, len(feeds), fetched, recorded, fresh, dropped, skipped)
 			if ferr != nil && phaseCtx.Err() == nil {
@@ -508,6 +580,8 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 			attempted   bool
 			ok          bool
 			notModified bool
+			syntheticAI bool
+			aiReason    string
 			failed      bool
 			eps         []Episode
 			rawEps      []Episode
@@ -531,10 +605,23 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 					outcomes[i].attempted = true
 					res, ferr := feedFetcherCond(pctx, httpc, d.spec.URL, d.spec.Show, d.cond)
 					if ferr != nil {
+						var aiErr *SyntheticAIPodcastError
+						if errors.As(ferr, &aiErr) {
+							outcomes[i].syntheticAI = true
+							outcomes[i].aiReason = aiErr.Reason
+							log.Printf("skipping ai-generated podcast feed %q reason=%s", redactURLForLog(d.spec.URL), aiErr.Reason)
+							continue
+						}
 						if pctx.Err() == nil {
 							outcomes[i].failed = true
 							log.Printf("feed %q skipped: %s", redactURLForLog(d.spec.URL), redactFeedError(ferr, d.spec.URL))
 						}
+						continue
+					}
+					if res.SyntheticAI {
+						outcomes[i].syntheticAI = true
+						outcomes[i].aiReason = res.AIReason
+						log.Printf("skipping ai-generated podcast feed %q reason=%s", redactURLForLog(d.spec.URL), res.AIReason)
 						continue
 					}
 					if res.NotModified {
@@ -571,7 +658,9 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 		ferr := pctx.Err()
 
 		var all []Episode
-		dropped, fetched, notMod := 0, 0, 0
+		unlistFailed := false
+		var toUnlist []FeedSpec
+		dropped, fetched, notMod, aiSkipped := 0, 0, 0, 0
 		for i := range outcomes {
 			o := outcomes[i]
 			all = append(all, o.eps...)
@@ -582,10 +671,23 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 			if o.notModified {
 				notMod++
 			}
+			if o.syntheticAI {
+				aiSkipped++
+				toUnlist = append(toUnlist, due[i].spec)
+			}
 		}
 		droppedTotal += dropped
 		usable += len(all)
 		notModifiedTotal += notMod
+
+		if len(toUnlist) > 0 {
+			unlistCtx, unlistCancel := context.WithTimeout(context.WithoutCancel(phaseCtx), 30*time.Second)
+			if uerr := c.UnlistFeeds(unlistCtx, toUnlist); uerr != nil {
+				unlistFailed = true
+				log.Printf("could not unlist %d detected ai-generated feeds: %v", len(toUnlist), uerr)
+			}
+			unlistCancel()
+		}
 
 		recorded, fresh, skipped := 0, 0, 0
 		var postErr error
@@ -605,7 +707,19 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 			entry := r.schedule[d.norm]
 			entry.LastSeen = now
 			switch {
+			case o.syntheticAI:
+				entry.SyntheticAI = true
+				entry.ConsecutiveErrors = 0
+				entry.LastPolled = now
+				entry.ETag = ""
+				entry.LastModified = ""
+				entry.Tier = tierSlow
+				entry.NextDue = now.Add(tierForceRefreshAge)
+				if unlistFailed {
+					entry.NextDue = now
+				}
 			case o.ok:
+				entry.SyntheticAI = false
 				entry.Tier = classifyFeedTier(o.rawEps, now)
 				entry.ConsecutiveErrors = 0
 				entry.LastPolled = now
@@ -664,8 +778,8 @@ func (r *IntakeRunner) Run(ctx context.Context, c *Client, path string, perFeed 
 		}
 		r.mu.Unlock()
 
-		log.Printf("intake %s: %d/%d due (%d fetched, %d not_modified, tiers fast=%d regular=%d slow=%d), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server",
-			label, len(due), len(feeds), fetched, notMod, fastN, regN, slowN, recorded, fresh, dropped, skipped)
+		log.Printf("intake %s: %d/%d due (%d fetched, %d not_modified, %d ai_skipped, tiers fast=%d regular=%d slow=%d), episodes recorded: %d (new %d), %d dropped here, %d skipped by the server",
+			label, len(due), len(feeds), fetched, notMod, aiSkipped, fastN, regN, slowN, recorded, fresh, dropped, skipped)
 		if ferr != nil && phaseCtx.Err() == nil {
 			log.Printf("intake %s: %s time budget reached; posted completed feeds", label, budget)
 		}

@@ -30,6 +30,7 @@ const (
 )
 
 type feedScheduleEntry struct {
+	SyntheticAI       bool         `json:"synthetic_ai,omitempty"`
 	Tier              feedPollTier `json:"tier,omitempty"`
 	NextDue           time.Time    `json:"next_due,omitempty"`
 	LastPolled        time.Time    `json:"last_polled,omitempty"`

@@ -62,6 +62,13 @@ var tagRe = regexp.MustCompile(`<[^>]*>`)
 // multi-MB feed with thousands of items cannot make the worker hold all of
 // them. showHint names the show when the feed has no title.
 func ParseFeed(feedURL string, r io.Reader, showHint string, perFeed ...int) ([]Episode, error) {
+	eps, _, err := ParseFeedWithMeta(feedURL, r, showHint, perFeed...)
+	return eps, err
+}
+
+// ParseFeedWithMeta is ParseFeed plus channel-level RSS metadata collected
+// inside the same streaming xml.Decoder pass for DetectSyntheticAIPodcast.
+func ParseFeedWithMeta(feedURL string, r io.Reader, showHint string, perFeed ...int) ([]Episode, FeedChannelMeta, error) {
 	limit := feedParseDefaultMax
 	if len(perFeed) > 0 && perFeed[0] > 0 {
 		limit = perFeed[0]
@@ -69,6 +76,10 @@ func ParseFeed(feedURL string, r io.Reader, showHint string, perFeed ...int) ([]
 	type keptEpisode struct {
 		ep  Episode
 		pub time.Time
+	}
+	type rssOwner struct {
+		Name  string `xml:"name"`
+		Email string `xml:"email"`
 	}
 	kept := make([]keptEpisode, 0, min(limit, 32))
 	add := func(it rssItem) {
@@ -109,7 +120,20 @@ func ParseFeed(feedURL string, r io.Reader, showHint string, perFeed ...int) ([]
 	lr := &io.LimitedReader{R: r, N: maxFeedBytes}
 	dec := xml.NewDecoder(lr)
 	dec.Strict = false
-	var channelTitle string
+	var meta FeedChannelMeta
+	decodeText := func(target *string, t *xml.StartElement) (stop, hasErr bool, err error) {
+		var s string
+		if derr := dec.DecodeElement(&s, t); derr != nil {
+			if lr.N == 0 && len(kept) > 0 {
+				return true, false, nil
+			}
+			return false, true, fmt.Errorf("parse feed %s: %w", feedURL, derr)
+		}
+		if *target == "" {
+			*target = plainNotes(s)
+		}
+		return false, false, nil
+	}
 	depth := 0
 	channelOpen := false
 	channelLevel := 0
@@ -126,7 +150,7 @@ parseLoop:
 			if lr.N == 0 && len(kept) > 0 {
 				break
 			}
-			return nil, fmt.Errorf("parse feed %s: %w", feedURL, err)
+			return nil, meta, fmt.Errorf("parse feed %s: %w", feedURL, err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -148,10 +172,65 @@ parseLoop:
 						if lr.N == 0 && len(kept) > 0 {
 							break parseLoop
 						}
-						return nil, fmt.Errorf("parse feed %s: %w", feedURL, err)
+						return nil, meta, fmt.Errorf("parse feed %s: %w", feedURL, err)
 					}
-					if strings.TrimSpace(channelTitle) == "" {
-						channelTitle = title
+					if strings.TrimSpace(meta.Title) == "" {
+						meta.Title = strings.TrimSpace(title)
+					}
+					continue
+				case "generator":
+					if stop, bad, derr := decodeText(&meta.Generator, &t); stop {
+						break parseLoop
+					} else if bad {
+						return nil, meta, derr
+					}
+					continue
+				case "description":
+					if stop, bad, derr := decodeText(&meta.Description, &t); stop {
+						break parseLoop
+					} else if bad {
+						return nil, meta, derr
+					}
+					continue
+				case "summary":
+					if stop, bad, derr := decodeText(&meta.ItunesSummary, &t); stop {
+						break parseLoop
+					} else if bad {
+						return nil, meta, derr
+					}
+					continue
+				case "author":
+					if stop, bad, derr := decodeText(&meta.ItunesAuthor, &t); stop {
+						break parseLoop
+					} else if bad {
+						return nil, meta, derr
+					}
+					continue
+				case "link":
+					var link string
+					if err := dec.DecodeElement(&link, &t); err != nil {
+						if lr.N == 0 && len(kept) > 0 {
+							break parseLoop
+						}
+						return nil, meta, fmt.Errorf("parse feed %s: %w", feedURL, err)
+					}
+					if meta.Link == "" {
+						meta.Link = strings.TrimSpace(link)
+					}
+					continue
+				case "owner":
+					var ow rssOwner
+					if err := dec.DecodeElement(&ow, &t); err != nil {
+						if lr.N == 0 && len(kept) > 0 {
+							break parseLoop
+						}
+						return nil, meta, fmt.Errorf("parse feed %s: %w", feedURL, err)
+					}
+					if meta.ItunesOwnerName == "" {
+						meta.ItunesOwnerName = oneLine(ow.Name)
+					}
+					if meta.ItunesOwnerEmail == "" {
+						meta.ItunesOwnerEmail = strings.TrimSpace(ow.Email)
 					}
 					continue
 				case "item":
@@ -160,7 +239,7 @@ parseLoop:
 						if lr.N == 0 && len(kept) > 0 {
 							break parseLoop
 						}
-						return nil, fmt.Errorf("parse feed %s: %w", feedURL, err)
+						return nil, meta, fmt.Errorf("parse feed %s: %w", feedURL, err)
 					}
 					add(it)
 					continue
@@ -176,7 +255,7 @@ parseLoop:
 			}
 		}
 	}
-	show := strings.TrimSpace(channelTitle)
+	show := meta.Title
 	if showHint != "" {
 		show = showHint
 	}
@@ -186,7 +265,7 @@ parseLoop:
 		out[i] = kept[i].ep
 		out[i].Show = show
 	}
-	return out, nil
+	return out, meta, nil
 }
 
 var pubFormats = []string{time.RFC1123Z, time.RFC1123, time.RFC822Z, time.RFC822, "Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04:05 MST", time.RFC3339}
