@@ -87,6 +87,7 @@ component Autoradio
     askGate
     // ---- lane autoradio-joins ----
     shClips
+    latestPodClips
     hearClips
     clipNote
     clipDo

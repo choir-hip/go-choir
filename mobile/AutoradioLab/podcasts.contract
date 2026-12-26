@@ -93,12 +93,14 @@ component YtRecentItem
       button press=openPage(address, "YouTube video") testId=`youtube-recent-${videoId}` appearance="none" width="100%" aria-label=`Open YouTube video ${videoId}`
         LineRow(label=title, detail=detail, trailing="", chevron=true)
 
-// Latest: where to go on, then what is new, as separate labeled shelves (never blended): episodes begun, the newest videos of the YouTube channels subscribed to (once connected), the newest episodes of the shows
+// Latest: where to go on, then what is new, as separate labeled shelves (never blended): episodes begun, the newest videos of the YouTube channels subscribed to (once connected), public clips, the newest episodes of the shows
 // followed, and the videos opened from YouTube links. All, Podcasts and YouTube filter the shelves; a video plays in Autoradio on a tap and queues from its + button.
 component ShowsLatestTab
   inject
     th: Theme
     podLatest: ShowsLatestView
+    latestPodClips: ClipRows
+    clipNote: string
     ytRecents: ShowsRecentsView
     ytStatus: ShowsYtStatus
     ytLatest: ShowsYtList
@@ -143,6 +145,15 @@ component ShowsLatestTab
             if ytStatus.state != "connected"
               ShowsYouTubeAccount()
       if showsLatestFilter == "all" or showsLatestFilter == "podcasts"
+        if latestPodClips.rows.length > 0
+          Emerge(delay=30)
+            column gap=8 width="100%" testId="shows-latest-clips-section"
+              SectionHeader(label="Latest Clips")
+              PlainList(testId="shows-latest-clips")
+                for r in latestPodClips.rows key=r.clipID
+                  ClipRow(r=r, byStory=true, pad=16)
+              if clipNote != ""
+                ShowsNote(message=clipNote, testId="shows-latest-clips-note")
         if podLatest.recent.length > 0
           Emerge(delay=40)
             column gap=8 width="100%"
@@ -150,7 +161,7 @@ component ShowsLatestTab
               PlainList(testId="shows-recent-episodes")
                 for e in podLatest.recent key=e.key
                   PodEpisodeItem(ekey=e.key, address=e.address, title=e.title, detail=e.detail, trailing=e.progress, playable=e.playable)
-        if podLatest.status == "empty"
+        if podLatest.status == "empty" and latestPodClips.rows.length == 0
           Emerge(delay=40)
             EmptyState(message="Follow a podcast on the Podcasts tab and its newest episodes will be here.", detail="", testId="shows-latest-empty")
       if showsLatestFilter == "all" or showsLatestFilter == "youtube"

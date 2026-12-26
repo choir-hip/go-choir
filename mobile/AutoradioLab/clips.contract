@@ -1,6 +1,6 @@
-// A podcast clip as a row (lane autoradio-joins): the quote set as a quotation, where it is from, and Play, Add to queue and Open episode as text actions.
-// Used by the article page's "Hear it" and a show page's "Clips". No pill, no outline: accent text, hairline between rows (RowRule).
-// testIds: clip-<id>, clip-play-<id>, clip-queue-<id>, clip-open-<id>.
+// A podcast clip as a row (lane autoradio-joins): the quote set as a quotation, where it is from, and text actions for playback and navigation.
+// Used by the article page's "Hear it" and the Shows shelves "Clips" and "Latest Clips". No pill, no outline: accent text, hairline between rows (RowRule).
+// testIds: clip-<id>, clip-play-<id>, clip-queue-<id>, clip-open-<id>, clip-story-<id>.
 use Theme, HearItRow from "@choir/autoradio"
 
 component ClipRow
@@ -17,8 +17,8 @@ component ClipRow
       box position="absolute" left=pad top=6
         text "“" font-family=th.fontHead font-size="-exact-large-title" line-height=1 color=th.muted font-weight=700
       text `${r.quote}”` font-family=th.fontText font-size="-exact-body" line-height=1.45 color=th.fg line-clamp=(byStory ? 4 : 3) text-align="left"
-      text (byStory ? `${r.story} · ${r.show} · ${r.length}` : `${r.show} · ${r.episode} · ${r.length}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted line-clamp=1 text-align="left"
-      row gap=20 align-items="center"
+      text (byStory and r.story != "" ? `${r.story} · ${r.show} · ${r.length}` : `${r.show} · ${r.episode} · ${r.length}`) font-family=th.fontLabel font-size="-exact-footnote" color=th.muted line-clamp=1 text-align="left"
+      row gap=16 flex-wrap="wrap" align-items="center"
         button press=clipDo("play", r.clipID) testId=`clip-play-${r.clipID}` appearance="none" aria-label=`Play ${r.show}: ${r.quote}`
           row min-height=44 align-items="center"
             text (r.episodeOnly ? "Play episode" : "Play") font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.accent
@@ -28,3 +28,7 @@ component ClipRow
         button press=clipDo("open", r.clipID) testId=`clip-open-${r.clipID}` appearance="none" aria-label=`Open the episode of ${r.show}`
           row min-height=44 align-items="center"
             text "Open episode" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted
+        if byStory and r.story != ""
+          button press=clipDo("story", r.clipID) testId=`clip-story-${r.clipID}` appearance="none" aria-label=`Read the story for ${r.show}`
+            row min-height=44 align-items="center"
+              text "Read story" font-family=th.fontAction font-size="-exact-subheadline" font-weight=600 color=th.muted

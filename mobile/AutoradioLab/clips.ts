@@ -1,4 +1,4 @@
-// The clips pages: a show's "Clips" rows and what a clip row does (Play, Queue, Open episode). Replaces the Swift HearIt.rows(feed:), ClipActions and
+// The clips pages: Latest Clips, a show's clips and the row actions (Play, Queue, Open episode, Read story). Replaces the Swift HearIt.rows(feed:), ClipActions and
 // the Joins module. The clip set is the server's public `GET /api/platform/podcast-clips` (a show's own with `?feed=`).
 //
 // "Clips play from fingerprinted audio" (owner rule): MET. This file decides WHICH clip and whether the row can offer the clip at all
@@ -18,7 +18,7 @@
 
 import type { Result } from './app.contract.d.ts';
 import { accountGeneration, getJSON } from './api.ts';
-import { episodeAddress, feedKey, parseShow } from './podcast-model.ts';
+import { episodeAddress, feedKey, HOME, LEGACY_HOME, parseShow } from './podcast-model.ts';
 
 export const CLIPS_PATH = '/api/platform/podcast-clips';
 export const GONE = 'That clip is not available any more.';
@@ -81,7 +81,7 @@ export function lengthLabel(c: Clip): string {
 type Rows = Result<'showClips'>;
 type Ack = Result<'clipAct'>;
 
-export const STORY_MAX = 3, SHOW_MAX = 10;
+export const STORY_MAX = 3, SHOW_MAX = 10, LATEST_MAX = 12;
 
 const byID = new Map<string, Clip>();
 /** Clip ids a fetch of the whole set did not carry, per account generation: no re-fetch on every pump. */
@@ -215,6 +215,14 @@ export function row(c: Clip): Rows['rows'][number] {
   return { clipID: c.clipID, show: c.show, episode: c.episodeTitle, length: lengthLabel(c), quote: c.quote, story: c.storyTitle, episodeOnly: !usable(c.fingerprint) };
 }
 
+/** Shows → Latest shares the public set with story pages, including when no shows are followed. */
+export async function latestClips(address: string, tab: number, tick: number): Promise<Rows> {
+  tickOver(tick);
+  if ((address !== HOME && address !== LEGACY_HOME) || tab !== 0) return { rows: [] };
+  await ensureAll();
+  return { rows: [...byID.values()].sort((a, b) => a.rank - b.rank).slice(0, LATEST_MAX).map(row) };
+}
+
 /** The clips found for a show (a podcast show page's address): its own fetch once per session or retry; none for any other address. */
 export async function showClips(address: string, tick: number): Promise<Rows> {
   const feed = parseShow(address) ?? '';
@@ -256,7 +264,7 @@ async function find(id: string): Promise<Clip | null> {
 const NONE = { op: '', id: '', url: '', title: '', show: '', start: 0, clip: '', feed: '', record: '' };
 const ack = (message: string, extra: Partial<Ack> = {}): Ack => ({ status: 'ok', message, play: NONE, open: '', openTitle: '', ...extra });
 
-/** What a clip row's Play, Queue and Open episode do. Play and Queue answer `play.clip`: the page hands the clip's id and row to `radioPlayClip`
+/** What a clip row's Play, Queue, Open episode and Read story do. Play and Queue answer `play.clip`: the page hands the clip's id and row to `radioPlayClip`
  *  (clip-play.ts then makes the entry from the fingerprint bounds; the deck relocates it by fingerprint with the row handed in `clipRecord`). */
 export async function clipAct(op: string, id: string): Promise<Ack> {
   const c = await find(id);
@@ -264,6 +272,11 @@ export async function clipAct(op: string, id: string): Promise<Ack> {
   switch (op) {
     case 'play': return ack('', { play: { ...NONE, op: 'play', clip: c.clipID, feed: c.feedURL, record: JSON.stringify(c.raw) } });
     case 'queue': return ack('Added to the queue.', { play: { ...NONE, op: 'queue', clip: c.clipID, feed: c.feedURL, record: JSON.stringify(c.raw) } });
+    case 'story': {
+      const r = normalizeClipRoute(c.route);
+      if (r === '') return ack('');
+      return ack('', { open: 'pub:' + r, openTitle: c.storyTitle === '' ? 'Story' : c.storyTitle });
+    }
     case 'open': {
       if (c.feedURL === '') return ack('');
       const guid = c.episodeGUID !== '' ? c.episodeGUID : c.audioURL;           // no guid: the audio address is the id (the feed's own rule)

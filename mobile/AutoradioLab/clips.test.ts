@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as C from './clips.ts';
+import { allElements, ancestors } from './contract-rules.ts';
 import { parseEpisode } from './podcast-model.ts';
 import { nextGeneration } from './api.ts';
 
@@ -82,7 +83,7 @@ describe('C5 what a row does', () => {
     expect(q.play.op).toBe('queue'); expect(q.message).toBe('Added to the queue.');
   });
   test('a clip the phone does not have says so and does nothing, for every op', async () => {
-    for (const op of ['play', 'queue', 'open']) {
+    for (const op of ['play', 'queue', 'open', 'story']) {
       const a = await C.clipAct(op, 'gone');
       expect(a.message).toBe(C.GONE); expect(a.play.clip).toBe(''); expect(a.open).toBe('');
     }
@@ -395,5 +396,104 @@ describe('A-6 a show fetch does not reorder a story\'s clips', () => {
     handler = (u) => new Response(JSON.stringify(u.searchParams.has('feed') ? { clips: part } : body), { status: 200 });
     await C.showClips('podcast:show/' + encodeURIComponent(FEED), 0);
     expect((await C.storyClips('pub:a', 0)).rows.map((x) => x.clipID)).toEqual(before);
+  });
+});
+
+// Latest Clips failure list:
+// L1 A page outside Shows or a non-Latest tab fetches clips, or either home address fails to load them.
+// L2 The shelf loses server rank, exceeds twelve rows, duplicates a story request or ignores a refresh.
+// L3 A late response repopulates the cache after sign-out, or the new account keeps the old request.
+// L4 A story tap opens an invalid address, loses the title or breaks playback, queue or episode navigation.
+// L5 The string Shows tab misses numeric tab zero, the shelf leaks into YouTube, or an empty banner contradicts it.
+// L6 An untitled clip has a leading separator, actions overflow, or Read story appears on the story itself.
+describe('Latest Clips', () => {
+  test('L1 only the Latest tab of either Shows home requests the public set', async () => {
+    for (const address of ['', 'radio:', 'pub:/pub/texture/news', 'podcast:show/' + encodeURIComponent(FEED)]) {
+      expect(await C.latestClips(address, 0, 1)).toEqual({ rows: [] });
+    }
+    for (const address of ['shows:', 'podcasts:']) {
+      for (const tab of [-1, 1, 2, 3, 4]) expect(await C.latestClips(address, tab, 1)).toEqual({ rows: [] });
+    }
+    expect(calls).toHaveLength(0);
+    for (const address of ['shows:', 'podcasts:']) {
+      C.forget();
+      expect((await C.latestClips(address, 0, 1)).rows).toHaveLength(body.clips.length);
+      expect((await C.latestClips(address, 1, 1)).rows).toEqual([]);
+    }
+    expect(calls.map((url) => new URL(url).pathname + new URL(url).search)).toEqual(Array(2).fill('/api/platform/podcast-clips?limit=200'));
+  });
+
+  test('L2 a story and Latest share one request, then a new tick reorders the same ids by rank', async () => {
+    const clips = Array.from({ length: 15 }, (_, i) => ({ ...body.clips[0], clip_id: 'clip-' + (100 + i) }));
+    handler = () => Response.json({ clips });
+    const [latest, story] = await Promise.all([C.latestClips('shows:', 0, 0), C.storyClips('pub:a', 0)]);
+    expect(C.LATEST_MAX).toBe(12);
+    expect(latest.rows.map((r) => r.clipID)).toEqual(clips.slice(0, 12).map((c) => c.clip_id));
+    expect(story.rows).toEqual(latest.rows.slice(0, C.STORY_MAX));
+    expect(await C.latestClips('podcasts:', 0, 0)).toEqual(latest);
+    expect(calls).toHaveLength(1);
+    clips.reverse();
+    expect((await C.latestClips('shows:', 0, 1)).rows.map((r) => r.clipID)).toEqual(clips.slice(0, 12).map((c) => c.clip_id));
+    expect(calls).toHaveLength(2);
+  });
+
+  test('L3 sign-out discards an in-flight response and the next account fetches afresh', async () => {
+    const pending = C.latestClips('shows:', 0, 0);
+    nextGeneration(); C.forget();
+    expect((await pending).rows).toEqual([]);
+    expect(C.remembered()).toBe(0);
+    expect((await C.latestClips('shows:', 0, 0)).rows).toHaveLength(body.clips.length);
+    expect(calls).toHaveLength(2);
+  });
+
+  test('L4 Read story normalizes a published route and leaves the other row actions intact', async () => {
+    const linked = { ...body.clips[0], story: { route: '/pub/texture/news/v4', title: 'The news' } };
+    handler = () => Response.json({ clips: [linked] });
+    const { clipID } = (await C.latestClips('shows:', 0, 0)).rows[0];
+    expect(await C.clipAct('story', clipID)).toMatchObject({ open: 'pub:/pub/texture/news', openTitle: 'The news', play: { op: '' } });
+    for (const op of ['play', 'queue']) expect((await C.clipAct(op, clipID)).play).toMatchObject({ op, clip: clipID });
+    expect(parseEpisode((await C.clipAct('open', clipID)).open)?.id).toBe('guid-1');
+    C.rememberClip(C.parseClip({ ...linked, story: { route: 'pub:/pub/texture/news@v4' } })!);
+    expect((await C.clipAct('story', clipID)).openTitle).toBe('Story');
+    for (const route of ['', 'https://example.org', 'radio:', '/other']) {
+      C.rememberClip(C.parseClip({ ...linked, story: { route, title: 'Bad route' } })!);
+      expect(await C.clipAct('story', clipID)).toMatchObject({ open: '', openTitle: '', message: '', play: { op: '' } });
+    }
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('Latest Clips contracts', () => {
+  const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+  const elements = allElements();
+  function parents(file: string, match: string) {
+    const els = elements.find((es) => es[0]?.file === file)!;
+    const hits = els.filter((e) => e.text.includes(match));
+    expect(hits, match).toHaveLength(1);
+    return ancestors(els, els.indexOf(hits[0])).map((a) => a.text);
+  }
+
+  test('L5 Latest provides a dedicated All/Podcasts shelf and suppresses the empty prompt while clips exist', () => {
+    expect(source('members-joins.contract')).toContain('resource latestPodClips = latestClips(pg.top, showsTab, podTick) as shape ClipRows else empty()');
+    expect(source('app.contract')).toMatch(/^    latestPodClips$/m);
+    expect(source('app.ts')).toContain("latestClips: ([address, tab, tick]) => latestClips(address, tab === 'latest' ? 0 : -1, tick)");
+    const shelf = parents('podcasts.contract', 'ClipRow(r=r, byStory=true, pad=16)');
+    expect(shelf).toContain('component ShowsLatestTab');
+    expect(shelf).toContain('if showsLatestFilter == "all" or showsLatestFilter == "podcasts"');
+    expect(shelf).toContain('if latestPodClips.rows.length > 0');
+    expect(shelf).toContain('PlainList(testId="shows-latest-clips")');
+    expect(shelf).toContain('for r in latestPodClips.rows key=r.clipID');
+    const section = 'column gap=8 width="100%" testId="shows-latest-clips-section"';
+    expect(shelf).toContain(section);
+    expect(parents('podcasts.contract', 'SectionHeader(label="Latest Clips")')).toContain(section);
+    expect(parents('podcasts.contract', 'testId="shows-latest-clips-note"')).toContain('if clipNote != ""');
+    expect(parents('podcasts.contract', 'testId="shows-latest-empty"')).toContain('if podLatest.status == "empty" and latestPodClips.rows.length == 0');
+  });
+
+  test('L6 Read story is conditional, actions wrap, and untitled rows fall back to episode metadata', () => {
+    const actions = parents('clips.contract', 'button press=clipDo("story", r.clipID) testId=`clip-story-${r.clipID}`');
+    expect(actions).toContain('if byStory and r.story != ""');
+    expect(actions).toContain('row gap=16 flex-wrap="wrap" align-items="center"');
+    expect(source('clips.contract')).toContain('byStory and r.story != "" ? `${r.story} · ${r.show} · ${r.length}` : `${r.show} · ${r.episode} · ${r.length}`');
   });
 });

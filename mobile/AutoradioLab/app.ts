@@ -1,7 +1,7 @@
 import type { Answer, Sources, Storage, Store } from './app.contract.d.ts';
 import { paperFront } from './paper.ts';
 import { podcastEpisode, podcastHome, podcastLatest, podcastPlay, podcastPlayhead, podcastQueue, podcastShow, podcastSubscribe, podcastUnsubscribe } from './podcast.ts';
-import { clipAct, showClips, storyClips } from './clips.ts';
+import { clipAct, latestClips, showClips, storyClips } from './clips.ts';
 import { fileList, fileOpen, fileWindowInfo, fileResolve, fileMkdir, fileDelete, fileRename, fileUpload } from './files.ts';
 import { accountGeneration, adoptNative, apiOrigin, authedJSON, bindStore, cleanUnwantedWebSignIn, HTTPError, keyState, nativeLater, segment, signedOutStatus, isSignedOut, webSignInCleaning } from './api.ts';
 import { settingsAccount, aboutPage } from './settings.ts';
@@ -418,6 +418,8 @@ const sources: Sources = {
   podcastPlay: ([address, mode, id, clip, elapsed, duration], _store, storage) => podcastPlay(address, mode, { id, clip, start: 0, elapsed, duration }, storage),
   podcastQueue: ([address], _store, storage) => podcastQueue(address, storage),
   podcastPlayhead: ([id, clip, elapsed, duration], _store, storage) => podcastPlayhead({ id, clip, elapsed, duration }, storage),
+  // showsTab is a string id. Only Latest maps to index zero.
+  latestClips: ([address, tab, tick]) => latestClips(address, tab === 'latest' ? 0 : -1, tick),
   showClips: ([address, tick]) => showClips(address, tick),
   storyClips: ([address, tick]) => storyClips(address, tick),
   clipAct: ([op, id]) => clipAct(op, id),
