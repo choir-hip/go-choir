@@ -258,25 +258,44 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load worldmachine scope: %w", err)
 	}
-	snap := &Snapshot{
-		Entities:      make(map[string]Entity),
-		Sources:       make(map[string]Source),
-		Events:        make(map[string]Event),
-		Backings:      make(map[string]Backing),
-		Citations:     make(map[string]Citation),
-		Supersessions: make(map[string]string),
-		Settlements:   make(map[string]HorizonSettlement),
-		backingHashes: make(map[string]string),
-	}
+	var nEnt, nSrc, nEv, nBack, nCite, nSet int
 	for _, obj := range objs {
 		if obj.Tombstone {
 			continue
 		}
-		apply, _, err := decodeSnapshotObject(obj)
-		if err != nil {
+		switch obj.ObjectKind {
+		case KindEntity:
+			nEnt++
+		case KindSource:
+			nSrc++
+		case KindEvent:
+			nEv++
+		case KindBacking:
+			nBack++
+		case KindCitation:
+			nCite++
+		case KindSettlement:
+			nSet++
+		}
+	}
+	snap := &Snapshot{
+		Entities:      make(map[string]Entity, nEnt),
+		Sources:       make(map[string]Source, nSrc),
+		Events:        make(map[string]Event, nEv),
+		Backings:      make(map[string]Backing, nBack),
+		Citations:     make(map[string]Citation, nCite),
+		Supersessions: make(map[string]string),
+		Settlements:   make(map[string]HorizonSettlement, nSet),
+		backingHashes: make(map[string]string, nBack),
+	}
+	interner := newStringInterner(nEnt + nSrc + nEv)
+	for _, obj := range objs {
+		if obj.Tombstone {
+			continue
+		}
+		if err := decodeAndApplySnapshotObject(obj, snap, interner); err != nil {
 			return nil, err
 		}
-		apply(snap)
 	}
 	return snap, nil
 }
@@ -287,6 +306,7 @@ func isSnapshotKind(kind objectgraph.ObjectKind) bool {
 
 // snapshotOp is one decoded live world-machine object update for SnapshotCache.
 type snapshotOp struct {
+	reuse          func(*Snapshot)
 	apply          func(*Snapshot)
 	maps           snapshotMaps
 	eventID        string
@@ -298,48 +318,60 @@ type snapshotOp struct {
 
 // decodeSnapshotObject decodes one live world-machine object into the change
 // it makes to a Snapshot. loadSnapshot and SnapshotCache.ApplyObjects share
-// it, so a written-through snapshot matches a fresh load.
+// the same typed decoders, so a written-through snapshot matches a fresh load.
 func decodeSnapshotObject(obj objectgraph.Object) (func(*Snapshot), snapshotMaps, error) {
 	op, err := decodeSnapshotOp(obj)
 	return op.apply, op.maps, err
 }
 
 func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
+	return decodeSnapshotOpWithInterner(obj, nil)
+}
+
+func decodeSnapshotOpWithInterner(obj objectgraph.Object, p *stringInterner) (snapshotOp, error) {
 	switch obj.ObjectKind {
 	case KindEntity:
-		var e Entity
-		if err := json.Unmarshal(obj.Body, &e); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode entity %s: %w", obj.CanonicalID, err)
+		e, err := decodeEntity(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
 		}
 		return snapshotOp{
+			reuse:      func(snap *Snapshot) { reuseEntityFromSnapshot(&e, snap) },
 			apply:      func(snap *Snapshot) { snap.Entities[e.ID] = e },
 			maps:       mapEntities,
 			beatEntity: IsNewsroomBeat(e.ID) || IsNewsroomStory(e.ID),
 		}, nil
 	case KindSource:
-		var src Source
-		if err := json.Unmarshal(obj.Body, &src); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode source %s: %w", obj.CanonicalID, err)
-		}
-		return snapshotOp{apply: func(snap *Snapshot) { snap.Sources[src.ID] = src }, maps: mapSources, key: src.ID}, nil
-	case KindEvent:
-		var ev Event
-		if err := json.Unmarshal(obj.Body, &ev); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode event %s: %w", obj.CanonicalID, err)
+		src, err := decodeSource(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
 		}
 		return snapshotOp{
+			reuse: func(snap *Snapshot) { reuseSourceFromSnapshot(&src, snap) },
+			apply: func(snap *Snapshot) { snap.Sources[src.ID] = src },
+			maps:  mapSources,
+			key:   src.ID,
+		}, nil
+	case KindEvent:
+		ev, err := decodeEvent(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
+		}
+		return snapshotOp{
+			reuse:    func(snap *Snapshot) { reuseEventFromSnapshot(&ev, snap) },
 			apply:    func(snap *Snapshot) { snap.Events[ev.Envelope.ID] = ev },
 			maps:     mapEvents,
 			eventID:  ev.Envelope.ID,
 			newEvent: &ev,
 		}, nil
 	case KindBacking:
-		var b Backing
-		if err := json.Unmarshal(obj.Body, &b); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode backing %s: %w", obj.CanonicalID, err)
+		b, err := decodeBacking(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
 		}
 		hash := obj.ContentHash
 		return snapshotOp{
+			reuse: func(snap *Snapshot) { reuseBackingFromSnapshot(&b, snap) },
 			apply: func(snap *Snapshot) {
 				snap.Backings[b.SourceID] = b
 				snap.backingHashes[b.SourceID] = hash
@@ -348,9 +380,9 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 			key:  b.SourceID,
 		}, nil
 	case KindCitation:
-		var c Citation
-		if err := json.Unmarshal(obj.Body, &c); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode citation %s: %w", obj.CanonicalID, err)
+		c, err := decodeCitation(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
 		}
 		touched := mapCitations
 		groundTarget := ""
@@ -359,6 +391,7 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 			groundTarget = c.ToEventID
 		}
 		return snapshotOp{
+			reuse: func(snap *Snapshot) { reuseCitationFromSnapshot(&c, snap) },
 			apply: func(snap *Snapshot) {
 				if c.Kind == CiteSupersedes {
 					snap.Supersessions[c.ToEventID] = c.FromEventID
@@ -370,11 +403,12 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 			groundTargetID: groundTarget,
 		}, nil
 	case KindSettlement:
-		var st HorizonSettlement
-		if err := json.Unmarshal(obj.Body, &st); err != nil {
-			return snapshotOp{}, fmt.Errorf("decode settlement %s: %w", obj.CanonicalID, err)
+		st, err := decodeSettlement(obj, p)
+		if err != nil {
+			return snapshotOp{}, err
 		}
 		return snapshotOp{
+			reuse:          func(snap *Snapshot) { reuseSettlementFromSnapshot(&st, snap) },
 			apply:          func(snap *Snapshot) { snap.Settlements[st.ForecastEventID] = st },
 			maps:           mapSettlements,
 			groundTargetID: st.ForecastEventID,

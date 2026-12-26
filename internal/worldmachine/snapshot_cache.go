@@ -141,6 +141,10 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	}
 	// Decode everything first: a snapshot is never left half applied.
 	ops := make([]snapshotOp, 0, len(objs))
+	var interner *stringInterner
+	if len(objs) > 1 {
+		interner = newStringInterner(len(objs))
+	}
 	var touched snapshotMaps
 	var inv derivedInv
 	hasGroundTarget := false
@@ -148,7 +152,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		if obj.OwnerID != scope.OwnerID || obj.ComputerID != scope.ComputerID || !isSnapshotKind(obj.ObjectKind) {
 			continue
 		}
-		op, err := decodeSnapshotOp(obj)
+		op, err := decodeSnapshotOpWithInterner(obj, interner)
 		if obj.Tombstone || err != nil {
 			c.Invalidate(scope)
 			return
@@ -205,6 +209,11 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		if e.snap == nil {
 			c.invalidateLocked(scope)
 			return
+		}
+		for _, op := range ops {
+			if op.reuse != nil {
+				op.reuse(e.snap)
+			}
 		}
 		var addedCols []groundCollision
 		var addedDropped []bool
@@ -309,7 +318,16 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			return
 		}
 		for _, op := range ops {
-			e.pending = append(e.pending, op.apply)
+			if op.reuse != nil {
+				reuse := op.reuse
+				apply := op.apply
+				e.pending = append(e.pending, func(snap *Snapshot) {
+					reuse(snap)
+					apply(snap)
+				})
+			} else {
+				e.pending = append(e.pending, op.apply)
+			}
 		}
 	}
 }
