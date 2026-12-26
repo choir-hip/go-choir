@@ -420,6 +420,6 @@ export function decideSwitchCancelReconcile({
 export function shouldApplyLiveRemoteBase({ startedRevision, currentRevision } = {}) {
   const started = validRevisionToken(startedRevision);
   const current = validRevisionToken(currentRevision);
-  if (started === '' || current === '') return false;
+  if (started === '' || current === '') return started === '' && current === '';
   return started === current;
 }

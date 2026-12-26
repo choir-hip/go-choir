@@ -617,15 +617,10 @@ test('failed deliberate account switch cancels the fence and keeps edits made du
     await expect(page.locator('[data-window]')).toHaveCount(1, { timeout: 5000 });
     releaseSwitch.resolve();
     await switchHandled.promise;
-    // The edit must not be silently lost: dirty survives or the cancelled fence reconciles a save/PUT.
-    await expect.poll(async () => {
-      const dirty = await page.locator('[data-desktop]').getAttribute('data-desktop-dirty');
-      return dirty === 'true' || putBodies.length > 0;
-    }, { timeout: 5000 }).toBe(true);
+    // The edit must not be silently lost: the cancelled fence reconciles a conditional PUT.
+    await expect.poll(() => putBodies.length, { timeout: 5000 }).toBeGreaterThan(0);
     await expect(page.locator('[data-window]')).toHaveCount(1);
-    if (putBodies.length > 0) {
-      expect(putBodies[putBodies.length - 1].windows.length).toBeGreaterThan(0);
-    }
+    expect(putBodies[putBodies.length - 1].windows.length).toBeGreaterThan(0);
   } finally {
     releaseSwitch.resolve();
     switchHandled.resolve();
@@ -681,6 +676,14 @@ test('forced expiry during bounded logout wait cancels the deadline and offers n
     await putStarted.promise;
     await page.locator('[data-desk-menu-button]').click();
     await expect(page.locator('[data-prompt-surface-logout]')).toBeVisible();
+    await page.evaluate(() => {
+      window.__layoutChoiceSeen = false;
+      const check = () => { if (document.querySelector('[data-desktop-layout-choice]')) window.__layoutChoiceSeen = true; };
+      const observer = new MutationObserver(check);
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+      check();
+      window.__layoutChoiceObserver = observer;
+    });
     const clickedAt = Date.now();
     await page.locator('[data-prompt-surface-logout]').click();
     // Deliberate logout is now in its bounded wait for the outstanding save.
@@ -694,6 +697,7 @@ test('forced expiry during bounded logout wait cancels the deadline and offers n
     // The old bounded-wait deadline must not open a stale choice on the public/expired shell.
     await expect(page.locator('[data-desktop-layout-choice]')).toHaveCount(0);
     await expect(page.locator('[data-desktop-layout-confirm-logout]')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__layoutChoiceSeen)).toBe(false);
     expect(logoutCalls).toBe(0);
   } finally {
     releasePut.resolve();
@@ -776,6 +780,8 @@ test('stale live GET from an old base cannot overwrite an accepted save; next sa
     // Release the stale GET (old base R0 -> stale state/revision). It must be dropped and a
     // trailing refetch must not revert the accepted UI.
     releaseGet2.resolve();
+    // The stale GET result is dropped and triggers one trailing refetch (GET #3).
+    await expect.poll(() => getCount, { timeout: 5000 }).toBeGreaterThanOrEqual(3);
     await expect(page.locator('[data-window][data-window-id="w-settings"]')).toHaveAttribute('data-window-mode', 'maximized', { timeout: 4000 });
     await expect(page.locator('[data-window][data-window-id="w-settings"]')).not.toContainText('Stale');
     // The next local edit must save against the accepted base, not the stale GET's token.
@@ -786,6 +792,129 @@ test('stale live GET from an old base cannot overwrite an accepted save; next sa
     await expect(page.locator('[data-window][data-window-id="w-settings"]')).toHaveAttribute('data-window-mode', 'minimized');
   } finally {
     releaseGet2.resolve();
+    await context.close();
+  }
+});
+
+
+test('launcher footer sign-out hands over to the next account when /auth/accounts is empty', async ({ browser }) => {
+  const accounts = [
+    { user_id: 'user-1', email: 'x@example.com' },
+    { user_id: 'user-2', email: 'y@example.com' },
+  ];
+  let active = 'user-1';
+  const switchCalls = [];
+  const handleAuth = async (req, p, json) => {
+    if (p === '/auth/session') {
+      const user = accounts.find((a) => a.user_id === active);
+      await json({ authenticated: true, user: { id: user.user_id, email: user.email } });
+      return true;
+    }
+    if (p === '/auth/accounts') {
+      await json([]); // footer Sign out is the visible path
+      return true;
+    }
+    if (p === '/auth/logout') {
+      await json({ authenticated: false, next_user_id: 'user-2' });
+      return true;
+    }
+    if (p === '/auth/accounts/switch') {
+      const body = JSON.parse(req.postData() || '{}');
+      switchCalls.push(body.user_id);
+      if (body.user_id === 'user-2') {
+        active = 'user-2';
+        await json({ authenticated: true, active_user_id: 'user-2', user: { id: 'user-2', email: 'y@example.com' } });
+      } else {
+        await json({ error: 'that account is signed out', reason: 'member_signed_out' }, 403);
+      }
+      return true;
+    }
+    return false;
+  };
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      await json({ owner_id: 'user-1', windows: WINDOWS, active_window_id: 'w-settings', icon_positions: {}, revision: 'sha256:' + 'f'.repeat(64) });
+      return true;
+    }
+    await json({ revision: 'sha256:' + 'f'.repeat(64) });
+    return true;
+  };
+  const { context, page } = await openMock(browser, { handleAuth, handleApi });
+  try {
+    await readyMock(page);
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-sheet]')).toBeVisible();
+    await expect(page.locator('[data-prompt-surface-logout]')).toBeVisible();
+    await page.locator('[data-prompt-surface-logout]').click();
+    // The next-account handover must send the switch POST even though Desktop saw authenticated=false.
+    await expect.poll(() => switchCalls, { timeout: 10000 }).toEqual(['user-2']);
+    await expect(page.locator('.app-root')).toHaveAttribute('data-auth-state', 'signed_in', { timeout: 10000 });
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-prompt-surface-user]')).toContainText('y@example.com');
+  } finally {
+    await context.close();
+  }
+});
+
+test('confirmed discard switch failure keeps the conflict notice, dirty layout, and sends no automatic PUT', async ({ browser }) => {
+  let putCalls = 0;
+  const switchCalls = [];
+  const handleAuth = async (req, p, json) => {
+    if (p === '/auth/session') {
+      await json({ authenticated: true, user: { id: 'user-1', user_id: 'user-1', email: 'x@example.com', display_name: 'X' } });
+      return true;
+    }
+    if (p === '/auth/accounts') {
+      await json([
+        { user_id: 'user-1', email: 'x@example.com', active: true, signed_in: true },
+        { user_id: 'user-2', email: 'y@example.com', active: false, signed_in: true },
+      ]);
+      return true;
+    }
+    if (p === '/auth/accounts/switch') {
+      const body = JSON.parse(req.postData() || '{}');
+      switchCalls.push(body.user_id);
+      await json({ error: 'that account is signed out', reason: 'member_signed_out' }, 403);
+      return true;
+    }
+    return false;
+  };
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      await json({ owner_id: 'user-1', windows: WINDOWS, active_window_id: 'w-settings', icon_positions: {}, revision: 'sha256:' + '9'.repeat(64) });
+      return true;
+    }
+    putCalls += 1;
+    await json({ error: 'desktop state changed' }, 409);
+    return true;
+  };
+  const { context, page } = await openMock(browser, { handleAuth, handleApi });
+  try {
+    await readyMock(page);
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-sheet-app]').first()).toBeVisible();
+    await page.locator('[data-desk-sheet-app]').first().click();
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="conflict"]')).toBeVisible({ timeout: 10000 });
+    expect(putCalls).toBeGreaterThan(0);
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-accounts]')).toBeVisible();
+    await page.locator('[data-desk-account][data-active="false"] [data-desk-account-switch]').click();
+    const choice = page.locator('[data-desktop-layout-choice]');
+    await expect(choice).toBeVisible();
+    const putsAtConfirm = putCalls;
+    await page.locator('[data-desktop-layout-choice] [data-desktop-layout-confirm-switch]').click();
+    await expect.poll(() => switchCalls, { timeout: 5000 }).toEqual(['user-2']);
+    await expect(page.locator('[data-window]').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-desk-sheet]')).toHaveCount(0);
+    await page.waitForTimeout(800);
+    expect(putCalls).toBe(putsAtConfirm);
+    await expect(page.locator('[data-desktop]')).toHaveAttribute('data-desktop-dirty', 'true');
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="conflict"]')).toBeVisible();
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="unconfirmed"]')).toHaveCount(0);
+  } finally {
     await context.close();
   }
 });

@@ -811,7 +811,9 @@
     remoteLayoutEventDuringFence = false;
     if (discardRequested && desktopLocalDirty) {
       // Confirmed discard happens only on successful exit; a failed switch keeps
-      // the dirty layout visibly unsaved with no automatic PUT.
+      // the dirty layout visibly unsaved with no automatic PUT. Keep an existing
+      // conflict/unavailable notice rather than overwriting the real block.
+      if (layoutConflict || layoutUnavailable) return;
       layoutUnconfirmed = true;
       setLayoutNotice('unconfirmed', 'Account switch failed after discard. Unsaved desktop layout changes remain in this tab; retry or reload saved layout.');
       return;
@@ -2655,6 +2657,7 @@
     logout: () => handleLogout(),
     prepareAccountSwitch: async (options = {}) => {
       const sessionEpoch = layoutSessionEpoch;
+      const authAtEntry = authenticated;
       let discard = false;
       if (options?.deliberate === true) {
         const decision = await waitAndDecideDeliberateExit({
@@ -2666,7 +2669,7 @@
               ? 'A desktop layout save is still in progress and your latest layout may not be saved. Stay to keep this tab, or switch accounts and discard.'
               : 'Unsaved desktop layout changes cannot be saved. Stay to keep them, or switch accounts and discard them.',
           ),
-          isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated,
+          isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated === authAtEntry,
         });
         if (decision === 'aborted') throw new Error('Account switch cancelled: session changed');
         if (decision === 'stay') throw new Error('Account switch cancelled: unsaved desktop layout changes');
@@ -2679,7 +2682,7 @@
       if (!discard) {
         sendCapturedOutgoingLayoutBestEffort();
         await waitForLayoutSaveToSettle(layoutSaveSlot, { timeoutMs: 750 });
-        if (layoutSessionEpoch !== sessionEpoch || !authenticated) {
+        if (layoutSessionEpoch !== sessionEpoch || authenticated !== authAtEntry) {
           cancelLayoutSwitchPrepare(prepareId);
           throw new Error('Account switch cancelled: session changed');
         }

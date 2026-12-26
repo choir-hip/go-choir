@@ -846,7 +846,8 @@ test('F4 deliberate exit warning: predicate, logout confirm wiring, deliberate a
   assert.ok(settings.includes('options?.deliberate === true'), 'only deliberate account switch prompts');
   assert.ok(settings.includes('openLayoutExitChoice('), 'deliberate switch uses shell modal choice');
   assert.ok(settings.includes("'account-switch-confirm'"), 'account-switch copy/kind');
-  assert.ok(settings.includes('isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated'), 'generation guard passed');
+  assert.ok(settings.includes('const authAtEntry = authenticated'));
+  assert.ok(settings.includes('isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated === authAtEntry'), 'generation guard passed');
   assert.ok(settings.includes('throw new Error('), 'declined deliberate switch cancels before POST');
   const accounts = source('../src/lib/accounts.js');
   assert.ok(accounts.includes('prepareAccountSwitch({ deliberate: true })'));
@@ -1182,7 +1183,8 @@ test('B1 bounded wait, generation abort, timeout reason, and neutral copy', asyn
     assert.equal(opened, 0);
   }
   const shell = source('../src/lib/Desktop.svelte');
-  assert.ok(shell.includes('isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated'), 'logout/switch pass generation guard');
+  assert.ok(shell.includes('isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated === authAtEntry'), 'switch passes entry-auth generation guard');
+  assert.ok(shell.includes('isCurrent: () => layoutSessionEpoch === sessionEpoch && authenticated'), 'logout passes generation guard');
   assert.ok(shell.includes("reason === 'timeout'"), 'timeout copy selected separately');
   assert.ok(shell.includes('A desktop layout save is still in progress and your latest layout may not be saved'), 'neutral timeout copy');
   assert.ok(shell.includes('layoutSessionEpoch += 1'), 'session generation increments on teardown/reset');
@@ -1419,7 +1421,7 @@ test('stale live GET base check: exact token compare; missing token never matche
   assert.equal(shouldApplyLiveRemoteBase({ startedRevision: R0, currentRevision: R1 }), false);
   assert.equal(shouldApplyLiveRemoteBase({ startedRevision: R0, currentRevision: '' }), false);
   assert.equal(shouldApplyLiveRemoteBase({ startedRevision: '', currentRevision: R0 }), false);
-  assert.equal(shouldApplyLiveRemoteBase({ startedRevision: '', currentRevision: '' }), false);
+  assert.equal(shouldApplyLiveRemoteBase({ startedRevision: '', currentRevision: '' }), true, 'both missing revision (old server read-only) still applies live updates');
   assert.equal(shouldApplyLiveRemoteBase({ startedRevision: '  ' + R0 + ' ', currentRevision: R0 }), true);
   const shell = source('../src/lib/Desktop.svelte');
   const live = shell.slice(shell.indexOf('const remoteLayoutRefresh = createTrailingSingleFlight'), shell.indexOf('function mergeRemoteDesktopSharedState'));
@@ -1451,6 +1453,10 @@ test('pre-push Option A guards: schedule dirty before fence; load finally fence 
   assert.ok(prepare.includes('await waitForLayoutSaveToSettle(layoutSaveSlot, { timeoutMs: 750 })'));
   assert.ok(prepare.includes("if (decision === 'aborted') throw new Error('Account switch cancelled: session changed')"));
   assert.ok(prepare.includes('cancelLayoutSwitchPrepare(prepareId);\n          throw new Error'), 'generation change during captured wait cancels fence');
+  assert.ok(prepare.includes('const authAtEntry = authenticated'), 'entry auth captured for handover');
+  assert.ok(prepare.includes('layoutSessionEpoch !== sessionEpoch || authenticated !== authAtEntry'), 'post-wait checks entry auth (handover safe)');
+  const cancelFn = shell.slice(shell.indexOf('function cancelLayoutSwitchPrepare'), shell.indexOf('function markCapturedOutgoingFailure'));
+  assert.ok(cancelFn.includes('if (layoutConflict || layoutUnavailable) return;'), 'discardRequested keeps real conflict/unavailable notice');
   assert.ok(prepare.includes('cancel: () => cancelLayoutSwitchPrepare(prepareId, { discardRequested: discard })'));
   const logout = shell.slice(shell.indexOf('async function runLogout'), shell.indexOf('// The prompt bar'));
   assert.ok(logout.includes("if (decision === 'proceed')"));

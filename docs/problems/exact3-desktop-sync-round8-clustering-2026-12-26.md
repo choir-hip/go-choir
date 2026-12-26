@@ -349,23 +349,31 @@ Esc/backdrop cancel, focus return to opener, and phone full-screen sheet behavio
   legacy shell/compatibility path at cutover; requires root parity/rollback proof and is not
   available today.
 
-### Unresolved decisions needed from Lead before product edits
+### Lead answers to the unresolved decisions (approved before product edits)
 
-1. Approve Option A: replace the custom `layoutExitChoice` overlay/z-index/focus/resolver with the
-   existing `openModal`/`ModalHost` boundary and a small `LayoutExitChoice.svelte`, leaving notices
-   as a non-modal banner.
-2. Failed switch after confirmed discard: retain the dirty layout and reconcile/save with an
-   unconfirmed/conflict notice, or complete the discard? Current cancel path defers discard until
-   success; decide desired post-failure state and notice.
-3. Hung PUT/GET: keep the bounded UI wait (750ms) and no client fetch abort as an explicit residual,
-   or add a defensive abort/timeout? Do not invent model-call-style limits; decide and document.
-4. Prioritize C1 (`/` to Exact) versus more legacy exit/switch work. If C1 is close, Option C
-   dominates and Option A should not be built first.
-5. If modal/exit interaction needs `allowUnload` suppression or cross-tab cancel boundaries, approve
-   the smallest shell-services hook or document the residual instead of changing auth semantics.
+1. **Option A approved.** Reuse the existing shell modal (`openModal`/`ModalHost` + small
+   `LayoutExitChoice.svelte`) and remove the custom exit overlay/z-index/focus/resolver; notices stay
+   a non-modal banner.
+2. **Failed switch after confirmed discard:** retain same-owner edits visibly unsaved and reconcile
+   without automatic overwrite; discard only on successful exit. For confirmed-discard failure keep
+   dirty layout with unconfirmed notice and NO automatic PUT (existing conflict/unavailable notice
+   is preserved if that is the real block); normal failed switch retains dirty and reconciles a
+   safe conditional save/notice (server token prevents overwrite).
+3. **Hung PUT/GET:** keep bounded UI wait only (750ms), add no new network timeout; show unconfirmed
+   notice and explicit retry/reload recovery; document the hung-request residual honestly.
+4. **Exact root remains destination:** no premature cutover; continue the minimal legacy option
+   only as needed, with C1 still the end state.
+5. **Shell boundaries:** prefer existing shell cancellation/unload boundaries; add a minimal hook
+   only if proved necessary; no auth/session changes. `reconcileActiveAccount` involuntary reload
+   beforeunload remains a documented residual (no auth changes).
+6. **Reassessment implementation evidence:** Lead approved Option A and the decisions above; product
+   edits implemented Option A + dirty-before-fence + generation abort + stale-GET base check +
+   captured-send bounded wait + failed-switch/discard behavior; lane CI run `51963611146` was the
+   RED evidence on `cad5f2127c` (14 existing passed, 4 new E2E failed), final lane CI pending.
 
-No product files were touched in this commit; evidence is the new RED E2E coverage below pending
-lane CI.
+The reassessment commit `cad5f2127c` touched no product files; its new E2E coverage was RED in lane
+CI run `51963611146` (14 existing passed, 4 failed as product failures). Product edits followed in
+the next commit (see “Implementation after structural reassessment” and the clearance follow-up).
 
 
 ## Implementation after structural reassessment (new commit atop cad5f2127c)
@@ -378,4 +386,9 @@ Status: implemented; pending lane CI green. Evidence from lane CI run 5196361114
 - **Stale live GET:** `createTrailingSingleFlight` captures paired revision at GET start; `shouldApplyLiveRemoteBase` requires exact token equality (missing token never matches); stale result dropped and one trailing refetch triggered; no stale overwrite of accepted saves.
 - **Captured outgoing send:** awaits bounded `waitForLayoutSaveToSettle(..., 750)` before switch return/POST; generation change during wait cancels fence and throws cancelled; confirmed discard skips send/wait; failures classify like normal save (auth `authexpired`, 409 conflict, 400/428 unavailable, unknown unconfirmed) with guards.
 - **Other lows:** `loadDesktopState` finally preserves fence `allowUnload`; `retryBootRestore` and driver-input retry guard fence; `reconcileActiveAccount` involuntary reload beforeunload is documented residual (no auth changes); docs overstatements removed.
-- **Tests/docs:** four E2E tests updated for ModalHost backdrop z-index/elementFromPoint; local Node `desktop-merge.test.mjs` 27 pass/0 fail, `crash-guard.test.mjs` 61 pass/0 fail (34 crash-guard + 27 desktop), Bun Lab 240, staged R9 2, Bun order 102, node --check changed JS pass; lane CI pending not run locally. Residuals: unsaved legacy layout loss on abrupt kill/session loss/logout/switch when unsaved; oversized >60k UTF-8 non-keepalive; clean-live heavy windows without boot lazy hydration/suspend (crash holds preserved); cross-tab fence until reload; hung PUT/GET no client network timeout; reconcileActiveAccount beforeunload residual; missing revision read-only; classifier residual.
+- **Tests/docs:** only the first E2E test was updated for ModalHost backdrop z-index/elementFromPoint; additional coverage was later added for logout handover and discard-failure conflict preservation. Local Node `desktop-merge.test.mjs` 27 pass/0 fail, `crash-guard.test.mjs` 61 pass/0 fail (34 crash-guard + 27 desktop), Bun Lab 240, staged R9 2, Bun order 102, node --check changed JS pass; lane CI pending not run locally. Residuals: unsaved legacy layout loss on abrupt kill/session loss/logout/switch when unsaved; edits between captured send and reload on a successful switch are dropped and unload warning is suppressed; after choosing Stay focus may fall to body; a modal replaced by another modal resolves as Stay; oversized >60k UTF-8 non-keepalive; clean-live heavy windows without boot lazy hydration/suspend (crash holds preserved); cross-tab fence until reload; hung PUT/GET no client network timeout; reconcileActiveAccount beforeunload residual; missing revision read-only live updates allowed when both started/current tokens are missing; classifier residual.
+
+
+## Clearance follow-up: logout handover, discard conflict, missing-revision live updates, stronger E2E (new commit atop 75386df5b2)
+
+Status: implemented; final lane CI pending (not run locally). Fixes: deliberate `prepareAccountSwitch` captures `authAtEntry = authenticated` and `isCurrent`/post-wait compare `layoutSessionEpoch === sessionEpoch && authenticated === authAtEntry`, allowing App `handleLogout` next-account handover (`switchAccount` called after App set `signed_out`, including launcher footer with empty/failed `/auth/accounts`) while still aborting if auth changes/forced expiry/epoch increments during wait; `runLogout` keeps requiring `authenticated`. `cancelLayoutSwitchPrepare` with `discardRequested` keeps an existing `layoutConflict`/`layoutUnavailable` notice/flags and only sets unconfirmed when neither is the block, so a failed switch after discard with conflict dirty leaves layout visible dirty, conflict notice intact and no automatic PUT. `shouldApplyLiveRemoteBase` allows live apply when both started and current revision tokens are missing (old server read-only update), rejects one-empty, otherwise exact token compare. E2E coverage strengthened/added: failed-switch test requires a conditional PUT body (not dirty-only); forced-expiry installs a MutationObserver from before logout and asserts the exit choice was never inserted; stale-GET test waits for GET #3 trailing refetch before asserting UI/next base; new launcher-footer handover test (`/auth/accounts` empty, `/auth/logout` returns `next_user_id`, switch POST recorded/reloads next user); new confirmed-discard switch-failure test keeps conflict notice, dirty layout, and no automatic PUT. Docs record Lead decisions/residuals above. Local Node `desktop-merge.test.mjs` 27 pass/0 fail, `crash-guard.test.mjs` 61 pass/0 fail; E2E/new tests pending lane CI; no local Playwright/heavy run.
