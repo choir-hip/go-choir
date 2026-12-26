@@ -1633,8 +1633,9 @@ describe('Round 5 structural shifts 1-4', () => {
 
     // Let GET resolve (wipes untagged DESK_FRAMES_FILE and sets verifiedOwner = digestA), then release slow write.
     releaseGet();
-    await pullP;
+    await new Promise((r) => setTimeout(r, 10));
     releaseSlowWrite();
+    await pullP;
     const results = await Promise.all([firstCommit, queuedCommit]);
 
     expect(results).toEqual([false, false]);
@@ -2601,9 +2602,10 @@ describe('Round 6 blockers and NBs', () => {
       wrapped, 0, [{ address: 'radio:', x: 10, y: 10, w: 500, h: 400, z: 0 }], 'radio:', [], '', [], 'd1', ep1,
     );
     await started;
-    await wipeDeskFrames(wrapped);
+    const wipeP = wipeDeskFrames(wrapped);
     releaseFirst();
-    expect(await cacheP).toBe(false);
+    const [cacheOk] = await Promise.all([cacheP, wipeP]);
+    expect(cacheOk).toBe(false);
     expect(files.has(DESK_FRAMES_FILE)).toBe(false);
 
     // Part (b): slow saveDeskFrames must not unlink a newer saveDesktopCache after wipeDeskFrames bumps epoch.
@@ -2630,14 +2632,15 @@ describe('Round 6 blockers and NBs', () => {
     const oldEp = currentDeskWipeEpoch();
     const oldSave = saveDeskFrames(wrapped2, [{ address: 'radio:', x: 77, y: 77, w: 500, h: 400, z: 0 }], DESK, 'radio:', { expectedWipeEpoch: oldEp });
     await oldReady;
-    await wipeDeskFrames(wrapped2);
+    const wipeP2 = wipeDeskFrames(wrapped2);
     const newerEp = currentDeskWipeEpoch();
-    const newerCache = await (saveDesktopCache as (...args: unknown[]) => Promise<boolean>)(
+    const newerCache = (saveDesktopCache as (...args: unknown[]) => Promise<boolean>)(
       wrapped2, 0, [{ address: 'paper:front', x: 120, y: 80, w: 600, h: 460, z: 0 }], 'paper:front', [], '', [], 'd2', newerEp,
     );
-    expect(newerCache).toBe(true);
     releaseOld();
-    expect(await oldSave).toBe(false);
+    const [oldOk, , newerOk] = await Promise.all([oldSave, wipeP2, newerCache]);
+    expect(oldOk).toBe(false);
+    expect(newerOk).toBe(true);
     expect(files.has(DESK_FRAMES_FILE)).toBe(true);
     const kept = JSON.parse(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!));
     expect(kept.ownerDigest).toBe('d2');
@@ -2716,5 +2719,474 @@ describe('Round 6 blockers and NBs', () => {
     const restored = await desktopSession(storage).restore(DESK, false);
     expect(fetches).toBe(0);
     expect(restored.frames).toEqual([]);
+  });
+});
+
+describe('Round 7 blockers and NBs', () => {
+  test('R7-1B1 stale write + bumpDeskWipeEpoch() + failed newer write leaves no stale file', async () => {
+    const { bumpDeskWipeEpoch, currentDeskWipeEpoch } = await import('./desk-layout.ts');
+    const { storage, files } = memStorage();
+    // Seed an initial committed file at epoch 0 so Round-6 lastCommittedDesk bug triggers.
+    expect(await saveDeskFrames(storage, [{ address: 'radio:', x: 20, y: 20, w: 500, h: 400, z: 0 }], DESK, 'radio:')).toBe(true);
+    let releaseStale!: () => void;
+    let staleStarted!: () => void;
+    const staleGate = new Promise<void>((r) => { releaseStale = r; });
+    const staleReady = new Promise<void>((r) => { staleStarted = r; });
+    let writeNum = 0;
+    const wrapped = {
+      fs: {
+        readFile: storage.fs.readFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_FRAMES_FILE) {
+            writeNum += 1;
+            if (writeNum === 1) {
+              staleStarted();
+              await staleGate;
+              await storage.fs.atomicWriteFile(p, d);
+              return;
+            }
+            if (writeNum === 2) {
+              throw new Error('ENOSPC');
+            }
+          }
+          await storage.fs.atomicWriteFile(p, d);
+        },
+      },
+    } as never;
+
+    const ep0 = currentDeskWipeEpoch();
+    const staleP = saveDeskFrames(wrapped, [{ address: 'radio:', x: 77, y: 77, w: 500, h: 400, z: 0 }], DESK, 'radio:', { expectedWipeEpoch: ep0 });
+    await staleReady;
+    bumpDeskWipeEpoch();
+    const ep1 = currentDeskWipeEpoch();
+    const newerP = (saveDesktopCache as (...args: unknown[]) => Promise<boolean>)(
+      wrapped, 0, [{ address: 'paper:front', x: 120, y: 80, w: 600, h: 460, z: 0 }], 'paper:front', [], '', [], 'd2', ep1,
+    );
+    releaseStale();
+    expect(await Promise.all([staleP, newerP])).toEqual([false, false]);
+    expect(files.has(DESK_FRAMES_FILE)).toBe(false);
+  });
+
+  test('R7-1B2 wipeDeskFrames() during in-flight write never resurrects wiped bytes', async () => {
+    const { currentDeskWipeEpoch, wipeDeskFrames } = await import('./desk-layout.ts');
+    const { storage, files } = memStorage();
+    let removals = 0;
+    let releaseWrite!: () => void;
+    let writeStarted!: () => void;
+    const gate = new Promise<void>((r) => { releaseWrite = r; });
+    const ready = new Promise<void>((r) => { writeStarted = r; });
+    const wrapped = {
+      fs: {
+        readFile: storage.fs.readFile,
+        rm: async (p: string) => { removals++; await storage.fs.rm(p); },
+        stat: storage.fs.stat,
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_FRAMES_FILE) {
+            writeStarted();
+            await gate;
+          }
+          await storage.fs.atomicWriteFile(p, d);
+        },
+      },
+    } as never;
+
+    const ep0 = currentDeskWipeEpoch();
+    const writeP = saveDeskFrames(wrapped, [{ address: 'radio:', x: 99, y: 40, w: 500, h: 400, z: 0 }], DESK, 'radio:', { expectedWipeEpoch: ep0 });
+    await ready;
+    const wipeP = wipeDeskFrames(wrapped);
+    expect(currentDeskWipeEpoch()).toBe(ep0 + 1);
+    releaseWrite();
+    const [saved] = await Promise.all([writeP, wipeP]);
+    expect(saved).toBe(false);
+    expect(removals).toBe(1);
+    expect(files.has(DESK_FRAMES_FILE)).toBe(false);
+  });
+
+  test('R7-1B3 unfenced write starting before wipe never survives or stamps post-wipe epoch', async () => {
+    const { currentDeskWipeEpoch, wipeDeskFrames } = await import('./desk-layout.ts');
+    const { storage, files } = memStorage();
+    let releaseWrite!: () => void;
+    let writeStarted!: () => void;
+    const gate = new Promise<void>((r) => { releaseWrite = r; });
+    const ready = new Promise<void>((r) => { writeStarted = r; });
+    const wrapped = {
+      fs: {
+        readFile: storage.fs.readFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_FRAMES_FILE) {
+            writeStarted();
+            await gate;
+          }
+          await storage.fs.atomicWriteFile(p, d);
+        },
+      },
+    } as never;
+
+    const ep0 = currentDeskWipeEpoch();
+    const unfencedP = saveDeskFrames(wrapped, [{ address: 'radio:', x: 88, y: 55, w: 500, h: 400, z: 0 }], DESK, 'radio:');
+    await ready;
+    const wipeP = wipeDeskFrames(wrapped);
+    expect(currentDeskWipeEpoch()).toBe(ep0 + 1);
+    releaseWrite();
+    const [saved] = await Promise.all([unfencedP, wipeP]);
+    expect(saved).toBe(false);
+    expect(files.has(DESK_FRAMES_FILE)).toBe(false);
+  });
+
+  test('R7-2N3 wasUnverified bumps deskWipeEpoch even when DESK_FRAMES_FILE is absent', async () => {
+    const { currentDeskWipeEpoch } = await import('./desk-layout.ts');
+    bindSignedIn('choir_sk_test-r7-2n3', 'comp-r7-2n3');
+    const { storage, files } = memStorage();
+    expect(files.has(DESK_FRAMES_FILE)).toBe(false);
+    let releaseWrite!: () => void;
+    let writeStarted!: () => void;
+    const gate = new Promise<void>((r) => { releaseWrite = r; });
+    const ready = new Promise<void>((r) => { writeStarted = r; });
+    const wrapped = {
+      fs: {
+        readFile: storage.fs.readFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_FRAMES_FILE) {
+            writeStarted();
+            await gate;
+          }
+          await storage.fs.atomicWriteFile(p, d);
+        },
+      },
+    } as never;
+    globalThis.fetch = (async (u: string) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        return new Response(JSON.stringify({
+          owner_id: 'u-r7-2n3', desktop_id: 'primary', active_window_id: '', windows: [SVELTE_WINDOW],
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const ep0 = currentDeskWipeEpoch();
+    const preGetWrite = saveDeskFrames(wrapped, [{ address: 'radio:', x: 77, y: 77, w: 500, h: 400, z: 0 }], DESK, 'radio:');
+    await ready;
+    const pulled = await pullDesktopState(wrapped, { force: true });
+    expect(pulled?.remote.hasExact).toBe(false);
+    expect(currentDeskWipeEpoch()).toBeGreaterThan(ep0);
+    releaseWrite();
+    expect(await preGetWrite).toBe(false);
+    expect(files.has(DESK_FRAMES_FILE)).toBe(false);
+  });
+
+  test('R7-2B1 owner-tagged preBindOps preserve early and offline signed-in taps and respect N4 ordering', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+
+    const makeCookieFetch = (
+      userId: string,
+      getStatus: () => number,
+      getDesktop: () => { owner_id: string; desktop_id: string; active_window_id: string; windows: ServerWindowState[] },
+      setDesktop: (w: ServerWindowState[], a: string) => void,
+      onPut?: () => void,
+    ) => (async (u: string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname;
+      if (path === '/auth/session') {
+        const st = getStatus();
+        if (st !== 200) return new Response('{"error":"down"}', { status: st });
+        return new Response(JSON.stringify({ authenticated: true, user: { id: userId, email: `${userId}@example.com` } }), { status: 200 });
+      }
+      if (path === '/api/compute/status') {
+        return new Response(JSON.stringify({ computers: [{ computer_id: `comp-${userId}`, current: true }] }), { status: 200 });
+      }
+      if (path === DESKTOP_STATE_PATH) {
+        if (init?.method === 'PUT') {
+          onPut?.();
+          const body = JSON.parse(String(init.body));
+          setDesktop(body.windows, body.active_window_id);
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(getDesktop()), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    try {
+      // X1: tagged PAGES_FILE -> pagesView -> pagesOpen('early') before pull starts -> pull + push keeps and uploads early.
+      const ownerA = `web-cookie:${sha256('user:cookie-r7-x1')}`;
+      const stX1 = memStorage();
+      stX1.files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: ownerA,
+        pages: [
+          { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let deskX1 = {
+        owner_id: 'cookie-r7-x1', desktop_id: 'primary', active_window_id: 'paper:front',
+        windows: [
+          exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+          exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+        ],
+      };
+      globalThis.fetch = makeCookieFetch('cookie-r7-x1', () => 200, () => deskX1, (w, a) => { deskX1 = { ...deskX1, windows: w, active_window_id: a }; });
+
+      await P.pagesView(stX1.storage);
+      await P.pagesOpen(stX1.storage, 'pub:/pub/texture/early', 'Early');
+      const syncedX1 = await P.syncPagesFromServer(stX1.storage, { allowWebProbe: true });
+      expect(syncedX1.ok).toBe(true);
+      expect(syncedX1.pages.rows.map((r) => r.address)).toContain('pub:/pub/texture/early');
+      await P.syncPagesToServer(stX1.storage, { allowWebProbe: true });
+      expect(deskX1.windows.some((w) => w.window_id === 'pub:/pub/texture/early')).toBe(true);
+
+      // Foreign User B signing in instead drops User A's tagged early tap with 0 PUTs.
+      P.forget();
+      resetDesktopSyncForTest();
+      resetSeam();
+      const stX1B = memStorage();
+      stX1B.files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: ownerA,
+        pages: [
+          { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let putsB = 0;
+      let deskB = {
+        owner_id: 'cookie-r7-x1-b', desktop_id: 'primary', active_window_id: 'radio:',
+        windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+      };
+      globalThis.fetch = makeCookieFetch('cookie-r7-x1-b', () => 200, () => deskB, (w, a) => { deskB = { ...deskB, windows: w, active_window_id: a }; }, () => { putsB += 1; });
+      await P.pagesView(stX1B.storage);
+      await P.pagesOpen(stX1B.storage, 'pub:/pub/texture/early', 'Early');
+      const syncedB = await P.syncPagesFromServer(stX1B.storage, { allowWebProbe: true });
+      await P.syncPagesToServer(stX1B.storage, { allowWebProbe: true });
+      expect(putsB).toBe(0);
+      expect(syncedB.pages.rows.map((r) => r.address)).not.toContain('pub:/pub/texture/early');
+      expect(deskB.windows.some((w) => w.window_id === 'pub:/pub/texture/early')).toBe(false);
+
+      // X2: /auth/session 503 cold start on tagged cache -> open + close -> retry while still 503 -> recover -> both changes kept.
+      P.forget();
+      resetDesktopSyncForTest();
+      resetSeam();
+      const ownerX2 = `web-cookie:${sha256('user:cookie-r7-x2')}`;
+      const stX2 = memStorage();
+      stX2.files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: ownerX2,
+        pages: [
+          { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let authStatusX2 = 503;
+      let deskX2 = {
+        owner_id: 'cookie-r7-x2', desktop_id: 'primary', active_window_id: 'paper:front',
+        windows: [
+          exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+          exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+        ],
+      };
+      globalThis.fetch = makeCookieFetch('cookie-r7-x2', () => authStatusX2, () => deskX2, (w, a) => { deskX2 = { ...deskX2, windows: w, active_window_id: a }; });
+      expect((await P.syncPagesFromServer(stX2.storage, { allowWebProbe: true })).ok).toBe(false);
+      await P.pagesOpen(stX2.storage, 'pub:/pub/texture/offline-open', 'Offline Open');
+      await P.pagesClose(stX2.storage, 'paper:front');
+      expect((await P.syncPagesFromServer(stX2.storage, { allowWebProbe: true })).ok).toBe(false);
+      authStatusX2 = 200;
+      const recoveredX2 = await P.syncPagesFromServer(stX2.storage, { allowWebProbe: true });
+      expect(recoveredX2.ok).toBe(true);
+      await P.syncPagesToServer(stX2.storage, { allowWebProbe: true });
+      expect(deskX2.windows.some((w) => w.window_id === 'pub:/pub/texture/offline-open')).toBe(true);
+      expect(deskX2.windows.some((w) => w.window_id === 'paper:front')).toBe(false);
+
+      // N4: failed hydration on pull #1 + newer close while bound -> pull #2 keeps newer close on top of older preBindOps open.
+      P.forget();
+      resetDesktopSyncForTest();
+      resetSeam();
+      const ownerN4 = `web-cookie:${sha256('user:cookie-r7-n4')}`;
+      const stN4 = memStorage();
+      stN4.files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+        ownerDigest: ownerN4,
+        pages: [
+          { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+          { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+        ],
+        recency: ['paper:front', 'radio:'],
+      })));
+      let refuseDelta = true;
+      const wrappedN4 = {
+        fs: {
+          atomicWriteFile: stN4.storage.fs.atomicWriteFile,
+          rm: stN4.storage.fs.rm,
+          stat: stN4.storage.fs.stat,
+          readFile: async (p: string) => {
+            if (p === DELTA_FILE && refuseDelta) throw new Error('storage.readFile() called outside an answer: it was never run');
+            return stN4.storage.fs.readFile(p);
+          },
+        },
+      } as never;
+      let deskN4 = {
+        owner_id: 'cookie-r7-n4', desktop_id: 'primary', active_window_id: 'paper:front',
+        windows: [
+          exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+          exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+        ],
+      };
+      globalThis.fetch = makeCookieFetch('cookie-r7-n4', () => 200, () => deskN4, (w, a) => { deskN4 = { ...deskN4, windows: w, active_window_id: a }; });
+
+      await P.pagesView(wrappedN4);
+      await P.pagesOpen(wrappedN4, 'pub:/pub/texture/n4-story', 'N4 Story');
+      // Pull #1 binds currentSessionDigest then fails on refused delta read before replayPreBindOps.
+      expect((await P.syncPagesFromServer(wrappedN4, { allowWebProbe: true })).ok).toBe(false);
+      // Newer close runs while currentSessionDigest is bound.
+      await P.pagesClose(wrappedN4, 'pub:/pub/texture/n4-story');
+      refuseDelta = false;
+      const syncedN4 = await P.syncPagesFromServer(wrappedN4, { allowWebProbe: true });
+      expect(syncedN4.ok).toBe(true);
+      await P.syncPagesToServer(wrappedN4, { allowWebProbe: true });
+      expect(deskN4.windows.some((w) => w.window_id === 'pub:/pub/texture/n4-story')).toBe(false);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('R7-1B4 unverified offline drag never deletes or overwrites foreign, corrupt, or oversize DESK_SYNC_DELTA_FILE', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const ownerA = `web-cookie:${sha256('user:cookie-r7-1b4-a')}`;
+    const ownerB = `web-cookie:${sha256('user:cookie-r7-1b4-b')}`;
+    const { storage, files } = memStorage();
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      frames: [
+        { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+      ],
+      focus: 'paper:front',
+    })));
+    const foreignPayload = JSON.stringify({
+      ownerDigest: ownerB,
+      opened: [{ address: 'pub:/pub/texture/user-b-offline', kind: 'reader', title: 'User B', opener: 'radio:', pinned: false }],
+      closed: [],
+      pinned: [],
+      focused: 'pub:/pub/texture/user-b-offline',
+      frameOps: [],
+      stageFocus: null,
+      seq: 1,
+    });
+    files.set(DELTA_FILE, new TextEncoder().encode(foreignPayload));
+
+    const s = desktopSession(storage);
+    const commitT = s.commit as (st: Awaited<ReturnType<typeof s.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    const boot = await s.restore(DESK, false);
+    await commitT(boot, DESK, { appliedToken: 1 });
+    await commitT({ ...boot, frames: boot.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 333 } : f)) }, DESK, { appliedToken: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(files.has(DELTA_FILE)).toBe(true);
+    const afterForeign = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(afterForeign.ownerDigest).toBe(ownerB);
+    expect(afterForeign.opened.map((p: { address: string }) => p.address)).toEqual(['pub:/pub/texture/user-b-offline']);
+
+    // Corrupt delta file must not be deleted or overwritten while unverified.
+    resetDesktopSyncForTest();
+    files.set(DELTA_FILE, new TextEncoder().encode('{not-json'));
+    const s2 = desktopSession(storage);
+    const commit2 = s2.commit as (st: Awaited<ReturnType<typeof s2.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    const boot2 = await s2.restore(DESK, false);
+    await commit2(boot2, DESK, { appliedToken: 1 });
+    await commit2({ ...boot2, frames: boot2.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 355 } : f)) }, DESK, { appliedToken: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(new TextDecoder().decode(files.get(DELTA_FILE)!)).toBe('{not-json');
+
+    // Oversize delta file must not be deleted or overwritten while unverified.
+    resetDesktopSyncForTest();
+    const bigBytes = new Uint8Array(40 * 1024).fill(66);
+    files.set(DELTA_FILE, bigBytes);
+    const s3 = desktopSession(storage);
+    const commit3 = s3.commit as (st: Awaited<ReturnType<typeof s3.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    const boot3 = await s3.restore(DESK, false);
+    await commit3(boot3, DESK, { appliedToken: 1 });
+    await commit3({ ...boot3, frames: boot3.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 377 } : f)) }, DESK, { appliedToken: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(files.get(DELTA_FILE)?.byteLength).toBe(40 * 1024);
+  });
+
+  test('R7-1B5 stale loadedOwnerDigest from Account A cannot write or leak when currentSessionDigest is Account B', async () => {
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const ownerA = `web-cookie:${sha256('user:cookie-r7-1b5-a')}`;
+    const { storage, files } = memStorage();
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest: ownerA,
+      frames: [
+        { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+      ],
+      focus: 'paper:front',
+    })));
+    let releaseGetB!: () => void;
+    let getBStarted!: () => void;
+    const getBGate = new Promise<void>((r) => { releaseGetB = r; });
+    const getBReady = new Promise<void>((r) => { getBStarted = r; });
+    let holdGetB = true;
+    let serverDesktopB = {
+      owner_id: 'cookie-r7-1b5-b', desktop_id: 'primary', active_window_id: 'radio:',
+      windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname;
+      if (path === '/auth/session') {
+        return new Response(JSON.stringify({ authenticated: true, user: { id: 'cookie-r7-1b5-b', email: 'b@example.com' } }), { status: 200 });
+      }
+      if (path === '/api/compute/status') {
+        return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-r7-1b5-b', current: true }] }), { status: 200 });
+      }
+      if (path === DESKTOP_STATE_PATH) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktopB = { ...serverDesktopB, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        if (holdGetB) {
+          holdGetB = false;
+          getBStarted();
+          await getBGate;
+        }
+        return new Response(JSON.stringify(serverDesktopB), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    try {
+      const sA = desktopSession(storage);
+      const commitA = sA.commit as (st: Awaited<ReturnType<typeof sA.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+      const bootA = await sA.restore(DESK, false);
+      await commitA(bootA, DESK, { appliedToken: 1 });
+
+      // Account B starts pulling; GET is held so currentSessionDigest === ownerB and verifiedOwner === ''.
+      const pullB = P.syncPagesFromServer(storage, { allowWebProbe: true });
+      await getBReady;
+      await P.pagesOpen(storage, 'textures:', 'Textures');
+
+      const draggedA = { ...bootA, frames: bootA.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 444 } : f)) };
+      expect(await commitA(draggedA, DESK, { appliedToken: 1 })).toBe(false);
+      const diskBefore = JSON.parse(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!));
+      expect(diskBefore.frames.find((f: { address: string }) => f.address === 'paper:front')?.x).toBe(100);
+
+      releaseGetB();
+      const syncedB = await pullB;
+      expect(syncedB.ok).toBe(true);
+      await P.syncPagesToServer(storage, { allowWebProbe: true });
+      expect(serverDesktopB.windows.some((w) => w.window_id === 'textures:')).toBe(true);
+      expect(serverDesktopB.windows.some((w) => w.window_id === 'paper:front' && w.geometry.x === 444)).toBe(false);
+      expect(serverDesktopB.windows.some((w) => w.window_id === 'paper:front')).toBe(false);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
   });
 });

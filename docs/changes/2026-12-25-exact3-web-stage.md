@@ -7,7 +7,11 @@ What: Stage separate Web inputs from AutoradioLab, with named sources, browser f
 
 Why: The old launch path always focused Radio, the frame serializer had no production caller, and desktop state lived only per browser instead of per account across Web and Mobile. Web needs a persistent trusted module, the playing document without a new window or focus change, and per-account cross-device desktop persistence that preserves surviving Web window geometry and legacy Svelte windows when Mobile edits open pages (note: an already-signed-in user's untagged legacy local pages/frames are deleted, not merely kept unuploaded, when the account has no Exact windows on the server).
 
-Proof: Verified locally with:
+Round 7 review of `a8d0f1228` found that a delayed frame write could outlive a wipe, early taps on a tagged cache could disappear, and unverified edits could overwrite another account’s pending changes. Frame saves and wipes now share one queue. An epoch change retires an in-flight write before the next save. No saved copy of an earlier desktop is replayed. Early page edits carry the local owner tag and replay in order only for the matching session. A conflicting session or unreadable foreign delta blocks speculative writes.
+
+Proof: Round 7 local checks passed for all 195 targeted Lab tests, including 55 desktop sync cases, the 100-test Bun 1.4.2 order check and all 15 Web tests. The in-flight wipe test observed two deletes before the queue fix and one afterward.
+
+Earlier local proof for `a8d0f1228` follows.
 - Bun 1.4.5 `mobile/exact3-web/`: 15/15 pass (3 files, 94 expects, 1.55 s), including `wire.ts` owner-digest gating, `appliedToken:at`, `hasPendingDesktopDelta()`, `dsyncRev` max-rev parsing across `dsyncPull|dsyncPush|deskRemoteWrite`, and `deskRemoteWrite refreshes pgs`.
 - Bun 1.4.5 targeted Lab suite (8 files: `desktop-sync`, `web-stage`, `desk-layout`, `account`, `content`, `session-guard`, `sign-rule`, `radio-pulse-rule`): 187 pass, 1 skip, 0 fail (3,955 expects, 4.89 s), including `desktop-sync.test.ts` (48 tests covering D1–D10, TZ, B1–B8, S1–3, R4-A1..D3, R5-1A..R5-NBs, and Round 6 repros R6-2B1, R6-1B1, R6-2B2, R6-1B2, R6-NB1, R6-NB3, and R6-NB4). Full 3,662-test local Lab suite was not re-run for this surgical checkpoint (last green local full run was on the Round 5 diff: 3,662 pass, 0 fail, 4 skipped; lane CI runs the full suite).
 - Bun 1.4.2 `mobile/AutoradioLab/` order check (`account.test.ts content.test.ts web-stage.test.ts`): 100 pass, 0 fail (405 expects, 4.58 s).

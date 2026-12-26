@@ -151,6 +151,7 @@ type CommittedStageBaseline = {
 
 type BufferedPageOp = {
   gen: number;
+  tag: string;
   op: 'open' | 'close' | 'focus' | 'pin' | 'reopen';
   data: { page?: Page; address?: string; pinned?: boolean; openerFocus?: string };
 };
@@ -932,6 +933,7 @@ function ensureSignOutHook(): void {
     verifiedOwner = '';
     verifiedServerOwnerId = '';
     currentSessionDigest = '';
+    localCacheOwnerDigest = '';
   });
 }
 
@@ -964,6 +966,7 @@ function resetAccountMemory(): void {
 export function desktopSyncEpoch(): number { return syncEpoch; }
 export function desktopSyncDeltaSeq(): number { return pendingDelta.dirty && pendingDelta.ownerDigest !== '' ? pendingDelta.seq : 0; }
 export function syncedAccountDigest(): string { return pulled && pulled.gen === accountGeneration() && !sealingBlocked() ? pulled.digest : ''; }
+export function sessionOwnerDigest(): string { return !sealingBlocked() ? currentSessionDigest : ''; }
 export function verifiedOwnerDigest(): string { return !sealingBlocked() ? verifiedOwner : ''; }
 /** Confirm a local cache already tagged with the signed-in account's digest (e.g. offline cold start). */
 export function confirmVerifiedLocalOwner(digest: string): void {
@@ -980,6 +983,9 @@ export function activeOwnerDigest(): string {
 }
 export function noteLocalOwnerDigest(digest: string): void {
   if (typeof digest === 'string' && digest !== '') localCacheOwnerDigest = digest;
+}
+export function setLocalCacheOwnerDigest(digest: string): void {
+  localCacheOwnerDigest = typeof digest === 'string' ? digest : '';
 }
 export function hasPendingDesktopDelta(): boolean {
   const owner = verifiedOwner || currentSessionDigest;
@@ -1018,10 +1024,9 @@ async function hydratePersistedDeltaLocked(
   if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return { ok: false, refused: false };
   if (res.kind === 'error') return { ok: false, refused: res.refused };
   if (res.kind === 'oversize') {
-    if (removeMismatch) {
-      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-      deltaHydratedFor = ownerDigest;
-    }
+    if (!removeMismatch) return { ok: false, refused: false };
+    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+    deltaHydratedFor = ownerDigest;
     return { ok: true, refused: false };
   }
   if (res.kind === 'missing') {
@@ -1030,18 +1035,16 @@ async function hydratePersistedDeltaLocked(
   }
   let raw: unknown;
   try { raw = JSON.parse(res.text); } catch {
-    if (removeMismatch) {
-      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-      deltaHydratedFor = ownerDigest;
-    }
+    if (!removeMismatch) return { ok: false, refused: false };
+    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+    deltaHydratedFor = ownerDigest;
     return { ok: true, refused: false };
   }
   const loaded = decodeDelta(raw);
   if (!loaded || loaded.ownerDigest !== ownerDigest) {
-    if (removeMismatch) {
-      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-      deltaHydratedFor = ownerDigest;
-    }
+    if (!removeMismatch) return { ok: false, refused: false };
+    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+    deltaHydratedFor = ownerDigest;
     return { ok: true, refused: false };
   }
   deltaHydratedFor = ownerDigest;
@@ -1061,7 +1064,7 @@ function enqueueDeltaWrite(storage: Storage | undefined, gen: number): void {
     if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
     const owner = pendingDelta.ownerDigest || inFlightDelta?.ownerDigest || '';
     if (owner !== '' && deltaHydratedFor !== owner) {
-      const hyd = await hydratePersistedDeltaLocked(storage, owner, gen, run);
+      const hyd = await hydratePersistedDeltaLocked(storage, owner, gen, run, { removeMismatch: verifiedOwner === owner });
       if (!hyd.ok || sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return;
     }
     const snapshot = owner !== '' ? effectiveDeltaFor(owner) : null;
@@ -1281,11 +1284,13 @@ function applyPageOpToDelta(
 
 function replayPreBindOps(gen: number, storage: Storage | undefined, persistNow: boolean): void {
   if (preBindOps.length === 0) return;
+  const owner = verifiedOwner || currentSessionDigest;
+  if (owner === '') return;
   const queued = preBindOps;
   preBindOps = [];
-  const matching = queued.filter((e) => e.gen === gen);
+  const matching = queued.filter((e) => e.gen === gen && (e.tag === '' || e.tag === owner));
   if (matching.length === 0) return;
-  const d = ensureDeltaOwner();
+  const d = ensureDeltaOwner(owner);
   for (const e of matching) applyPageOpToDelta(d, e.op, e.data);
   bumpDeltaSeq(d);
   if (persistNow && d.ownerDigest !== '') enqueueDeltaWrite(storage, gen);
@@ -1304,15 +1309,25 @@ export function notePageOp(
   ensureSignOutHook();
   const owner = verifiedOwner || currentSessionDigest;
   if (owner === '') {
-    if (activePullCount > 0 && activePullGen === gen && !sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
-      preBindOps.push({
-        gen,
-        op,
-        data: { ...data, ...(data.page ? { page: { ...data.page } } : {}) },
-      });
+    if (!sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
+      let tag: string | null = null;
+      if (localCacheOwnerDigest !== '' && (currentSessionDigest === '' || currentSessionDigest === localCacheOwnerDigest)) {
+        tag = localCacheOwnerDigest;
+      } else if (activePullCount > 0 && activePullGen === gen) {
+        tag = '';
+      }
+      if (tag !== null) {
+        preBindOps.push({
+          gen,
+          tag,
+          op,
+          data: { ...data, ...(data.page ? { page: { ...data.page } } : {}) },
+        });
+      }
     }
     return;
   }
+  if (preBindOps.length > 0) replayPreBindOps(gen, storage, false);
   const d = ensureDeltaOwner();
   applyPageOpToDelta(d, op, data);
   bumpDeltaSeq(d);
@@ -1329,8 +1344,17 @@ export function noteWebStageChanged(
   opts: { appliedToken?: number; loadedOwnerDigest?: string } = {},
 ): { changed: boolean; passive: boolean } {
   if (sealingBlocked() || gen !== accountGeneration()) return { changed: false, passive: false };
-  const owner = verifiedOwner || (!sawSignedOut && !sawOwnerMismatch && opts.loadedOwnerDigest ? opts.loadedOwnerDigest : '');
+  const fallbackOwner = !sawSignedOut
+    && !sawOwnerMismatch
+    && opts.loadedOwnerDigest
+    && (currentSessionDigest === '' || currentSessionDigest === opts.loadedOwnerDigest)
+    ? opts.loadedOwnerDigest
+    : '';
+  const owner = verifiedOwner || fallbackOwner;
   if (owner === '') return { changed: false, passive: false };
+  if (preBindOps.length > 0 && (owner === verifiedOwner || owner === currentSessionDigest)) {
+    replayPreBindOps(gen, storage, false);
+  }
   const nextSnap = snapshotStage(stage);
 
   if (opts.appliedToken !== undefined) {
@@ -1428,7 +1452,6 @@ export async function pullDesktopState(
         return null;
       }
       if (auth.kind !== 'signedIn') {
-        preBindOps = [];
         return null;
       }
 
@@ -1572,7 +1595,7 @@ export async function pullDesktopState(
     if (putRunId === pullTrackRun) {
       activePullCount = Math.max(0, activePullCount - 1);
       if (activePullCount === 0 && !boundInPull && verifiedOwner === '' && currentSessionDigest === '') {
-        preBindOps = [];
+        preBindOps = preBindOps.filter((e) => e.tag !== '');
       }
     }
   }
@@ -1619,6 +1642,9 @@ export async function syncDesktopPush(
         const hyd = await hydratePersistedDelta(storage, authPre.digest, gen);
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
         if (!hyd.ok) return { ok: false, refused: hyd.refused };
+      }
+      if (preBindOps.length > 0 && (verifiedOwner === authPre.digest || currentSessionDigest === authPre.digest)) {
+        replayPreBindOps(gen, storage, verifiedOwner === authPre.digest);
       }
 
       let ok = true;

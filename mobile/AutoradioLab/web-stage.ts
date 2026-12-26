@@ -21,6 +21,7 @@ import {
   pullDesktopState,
   readAuthIdentity,
   seedDirectBaseline,
+  sessionOwnerDigest,
   verifiedOwnerDigest,
 } from './desktop-sync.ts';
 
@@ -113,7 +114,12 @@ export function desktopSession(storage: Storage | undefined) {
       const size = { ...viewport };
       // Capture provenance digest and wipe epoch synchronously BEFORE queuing onto `pending`.
       const writeEpoch = currentDeskWipeEpoch();
-      const ownerDigest = verifiedOwnerDigest() || loadedOwnerDigest;
+      const sess = sessionOwnerDigest();
+      if (loadedOwnerDigest !== '' && sess !== '' && sess !== loadedOwnerDigest) {
+        pending = pending.then(() => false, () => false);
+        return pending;
+      }
+      const ownerDigest = verifiedOwnerDigest() || (loadedOwnerDigest !== '' && (sess === '' || sess === loadedOwnerDigest) ? loadedOwnerDigest : '');
       // Record per-window delta synchronously before awaiting disk I/O (avoids the 300 ms deskWrite race).
       const change = current()
         ? noteWebStageChanged(

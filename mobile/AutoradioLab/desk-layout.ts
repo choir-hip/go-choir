@@ -252,36 +252,44 @@ export async function readJsonStrict(storage: Storage | undefined, path: string,
 }
 
 let deskWipeEpoch = 0;
-let deskWriteSeq = 0;
-let lastCommittedDesk: { seq: number; gen: number; wipeEpoch: number; bytes: Uint8Array } | null = null;
+let deskFileChain: Promise<unknown> = Promise.resolve();
 export function currentDeskWipeEpoch(): number { return deskWipeEpoch; }
-export function bumpDeskWipeEpoch(): void { deskWipeEpoch += 1; }
+// An epoch-only transition must also retire an atomic write already handed
+// to storage. Queue its wipe now, before any new-owner save can be queued.
+let writingDesk: Storage | undefined;
+export function bumpDeskWipeEpoch(): void {
+  invalidateDesk(writingDesk);
+}
+function invalidateDesk(storage: Storage | undefined): void {
+  deskWipeEpoch += 1;
+  writingDesk = undefined;
+  if (storage) {
+    deskFileChain = deskFileChain.then(async () => {
+      try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
+    });
+  }
+}
 
-async function writeDeskBytes(
+function writeDeskBytes(
   gen: number,
   storage: Storage,
   bytes: Uint8Array,
   expectedWipeEpoch?: number,
 ): Promise<boolean> {
-  const seq = ++deskWriteSeq;
-  const ok = await writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
-  if (expectedWipeEpoch !== undefined && expectedWipeEpoch !== deskWipeEpoch) {
-    if (
-      lastCommittedDesk
-      && lastCommittedDesk.wipeEpoch === deskWipeEpoch
-      && lastCommittedDesk.gen === accountGeneration()
-      && lastCommittedDesk.seq > seq
-    ) {
-      await writeCurrent(lastCommittedDesk.gen, storage, DESK_FRAMES_FILE, lastCommittedDesk.bytes);
-    } else if (seq === deskWriteSeq || !lastCommittedDesk) {
-      try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
-    }
-    return false;
+  const startWipeEpoch = expectedWipeEpoch ?? deskWipeEpoch;
+  if (gen !== accountGeneration() || startWipeEpoch !== deskWipeEpoch) {
+    return Promise.resolve(false);
   }
-  if (ok && gen === accountGeneration()) {
-    lastCommittedDesk = { seq, gen, wipeEpoch: deskWipeEpoch, bytes: bytes.slice() };
-  }
-  return ok;
+  const run = deskFileChain.then(async (): Promise<boolean> => {
+    if (gen !== accountGeneration() || startWipeEpoch !== deskWipeEpoch) return false;
+    writingDesk = storage;
+    try {
+      const ok = await writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+      return ok && gen === accountGeneration() && startWipeEpoch === deskWipeEpoch;
+    } finally { writingDesk = undefined; }
+  }, () => false);
+  deskFileChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 /** Validate stored frames entry by entry: drop malformed entries and duplicates, clamp to viewport, order by z, cap 16. */
@@ -393,7 +401,8 @@ export async function saveDeskFrames(
   extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[]; ownerDigest?: string; expectedWipeEpoch?: number },
 ): Promise<boolean> {
   if (!storage) return false;
-  if (extra?.expectedWipeEpoch !== undefined && extra.expectedWipeEpoch !== deskWipeEpoch) return false;
+  const startWipeEpoch = extra?.expectedWipeEpoch ?? deskWipeEpoch;
+  if (startWipeEpoch !== deskWipeEpoch) return false;
   const gen = accountGeneration();
   const list = validatedFrames({ frames }, viewport);
   const cleanExtra = extra ? {
@@ -406,7 +415,7 @@ export async function saveDeskFrames(
   let bytes = encodeFrames(list, focus, cleanExtra);
   while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus, cleanExtra ? { ownerDigest: cleanExtra.ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
-  return writeDeskBytes(gen, storage, bytes, extra?.expectedWipeEpoch);
+  return writeDeskBytes(gen, storage, bytes, startWipeEpoch);
 }
 
 /** Cache a remote desktop snapshot without prematurely clamping to a viewport (loadDesktop clamps on read). */
@@ -422,7 +431,8 @@ export async function saveDesktopCache(
   expectedWipeEpoch?: number,
 ): Promise<boolean> {
   if (!storage || gen !== accountGeneration()) return false;
-  if (expectedWipeEpoch !== undefined && expectedWipeEpoch !== deskWipeEpoch) return false;
+  const startWipeEpoch = expectedWipeEpoch ?? deskWipeEpoch;
+  if (startWipeEpoch !== deskWipeEpoch) return false;
   const deduped: DeskFrame[] = [];
   const seenAll = new Set<string>();
   for (const f of frames) {
@@ -453,15 +463,13 @@ export async function saveDesktopCache(
   let bytes = encodeFrames(cleanFrames, focus, cleanExtra);
   while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(cleanFrames.slice(cleanFrames.length - n)), focus, ownerDigest ? { ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
-  return writeDeskBytes(gen, storage, bytes, expectedWipeEpoch);
+  return writeDeskBytes(gen, storage, bytes, startWipeEpoch);
 }
 
 /** Sign-out (account.ts `desk-frames`): remove the saved frames; memory is the caller's. */
 export async function wipeDeskFrames(storage: Storage | undefined): Promise<void> {
-  deskWipeEpoch += 1;
-  lastCommittedDesk = null;
-  if (!storage) return;
-  try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
+  invalidateDesk(storage ?? writingDesk);
+  await deskFileChain;
 }
 
 // ---- URL route codec (G5) ----

@@ -12,9 +12,9 @@ import {
   cachedRemoteDesktop,
   desktopSyncEpoch,
   hasPendingDesktopDelta,
-  noteLocalOwnerDigest,
   notePageOp,
   pullDesktopState,
+  setLocalCacheOwnerDigest,
   syncDesktopPush,
   verifiedOwnerDigest,
   type ParsedRemoteDesktop,
@@ -166,7 +166,7 @@ async function load(storage: Storage | undefined): Promise<void> {
         const v = validated(stored);
         pages = v.pages; recency = v.recency;
         localOwnerDigest = v.ownerDigest;
-        noteLocalOwnerDigest(v.ownerDigest);
+        setLocalCacheOwnerDigest(v.ownerDigest);
         openLocked(radioPage());                                           // every launch lands on the radio
         if (!launchDeepLinkRead) {
           launchDeepLinkRead = true;
@@ -283,7 +283,7 @@ export async function syncPagesFromServer(
       notePageOp('open', { page }, pages, recency, gen, storage);
     }
     localOwnerDigest = res.digest;
-    noteLocalOwnerDigest(res.digest);
+    setLocalCacheOwnerDigest(res.digest);
     await Promise.all([save(storage, gen), mirror(gen)]);
   } else if (preOwner !== '' && preOwner === res.digest) {
     // Same-account tagged local desktop preserved when remote has no Exact windows yet (B3).
@@ -302,7 +302,7 @@ export async function syncPagesFromServer(
       notePageOp('open', { page }, pages, recency, gen, storage);
       changed = true;
     }
-    noteLocalOwnerDigest(res.digest);
+    setLocalCacheOwnerDigest(res.digest);
     if (changed) await Promise.all([save(storage, gen), mirror(gen)]);
   } else {
     // Untagged legacy or foreign signed-out cache: discard cleanly without uploading (B2/N3).
@@ -326,7 +326,7 @@ export async function syncPagesFromServer(
       notePageOp('open', { page }, pages, recency, gen, storage);
     }
     localOwnerDigest = res.digest;
-    noteLocalOwnerDigest(res.digest);
+    setLocalCacheOwnerDigest(res.digest);
     if (pages.length > 1) await save(storage, gen);
     await mirror(gen);
   }
@@ -358,7 +358,7 @@ export async function syncPagesToServer(
     if (updated && updated.remote.hasExact) {
       applyRemotePages(updated.remote);
       localOwnerDigest = updated.digest;
-      noteLocalOwnerDigest(updated.digest);
+      setLocalCacheOwnerDigest(updated.digest);
       await save(storage, gen);
     }
   }
@@ -443,5 +443,5 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; setLocalCacheOwnerDigest(''); launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
