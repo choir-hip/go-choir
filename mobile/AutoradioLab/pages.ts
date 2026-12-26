@@ -289,7 +289,9 @@ export async function syncPagesFromServer(
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       launchDeepLink = null;
-      openRoute(deep);
+      const { page, trimmed } = openRoute(deep);
+      for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
+      notePageOp('open', { page }, pages, recency, gen, storage);
       changed = true;
     }
     noteLocalOwnerDigest(res.digest);
@@ -351,7 +353,7 @@ export async function syncPagesToServer(
       await save(storage, gen);
     }
   }
-  return { ok, message: '' };
+  return { ok, message: ok ? String(desktopSyncEpoch()) : '' };
 }
 
 /** A page a native module asked to open (`pageRequest`: an episode opened from the playing bar): opened once per request id, then the new view. An id of 0 asks nothing. */

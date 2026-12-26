@@ -1,10 +1,10 @@
-  derive dsyncRev = match dsyncPull { case some(r) => r.ok ? r.message : "", case none => "" }
+  derive dsyncRev = `${match dsyncPull { case some(r) => r.ok ? r.message : "", case none => "" }}|${match dsyncPush { case some(r) => r.ok ? r.message : "", case none => "" }}|${match deskRemoteWrite { case some(r) => r.ok ? r.message : "", case none => "" }}`
   derive deskWriteSeq = match deskWrite { case some(r) => r.ok ? r.message : "", case none => "" }
   resource deskGeneration = desktopGeneration(radioTick, signedOutTick, acs.state, dsyncRev) when deskOn as shape number
   resource deskSaved = desktopLoad(vp.width, vp.height, acs.state, deskGeneration) when deskOn and pg.count > 0 and deskGeneration >= 0 as shape SavedDesktop else empty(generation=-1)
   state deskRestored = -1
   mutation deskWrite as shape SettingsAck
-  mutation deskRemoteWrite as shape SettingsAck
+  mutation deskRemoteWrite as shape SettingsAck refreshes pgs
   task desktopCommit when deskOn and deskRestored >= 0 and deskRestored == deskSaved.generation and deskRestored == deskGeneration and deskFrames.length > 0 and deskDragAddr == "" key=`${deskRestored}|${deskFocusAddr}|${deskMaxAddr}|${deskMinimized.join(",")}|${deskMaxSaved.map(f => `${f.address}:${f.x},${f.y},${f.w},${f.h}`).join(",")}|${deskFrames.map(f => `${f.address}:${f.x},${f.y},${f.w},${f.h},${f.z}`).join("\n")}`
     change(desktopCommitNow)
   action desktopCommitNow

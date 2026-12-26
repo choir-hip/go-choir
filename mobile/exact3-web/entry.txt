@@ -5,7 +5,7 @@ import { browserFiles } from './browser.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage } from './desk-stage.ts';
 import { accountGeneration, sealingBlocked } from './api.ts';
-import { desktopSyncDeltaSeq } from './desktop-sync.ts';
+import { desktopSyncDeltaSeq, verifiedOwnerDigest } from './desktop-sync.ts';
 import { readSheet } from './radio-page.ts';
 import { webDeckSnapshot } from './deck-web.ts';
 import { unavailable } from './platform.ts';
@@ -68,7 +68,8 @@ let generation = -1;
 let sessionToken = -1;
 const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:'',maxSaved:[],generation:-1});
 export function desktopGeneration(tick:number,signOut:string,account:string,syncRev='') {
-  return accountGeneration() * 1_000_000 + (parseInt(syncRev, 10) || 0) * 2 + (account === 'signedIn' ? 1 : 0);
+  const rev = String(syncRev || '').split('|').reduce((max, part) => Math.max(max, parseInt(part, 10) || 0), 0);
+  return accountGeneration() * 1_000_000 + rev * 2 + (account === 'signedIn' ? 1 : 0);
 }
 export async function desktopLoad(width:number,height:number,account:string,expected=desktopGeneration(0,'',account)) {
   const at = accountGeneration();
@@ -102,8 +103,11 @@ export async function desktopSave(
   maxSaved: ReturnType<typeof emptyDeskStage>['maxSaved'] = [],
 ) {
   if (sealingBlocked() || !session || at < 0 || at !== sessionToken || generation !== accountGeneration()) return {ok:false,message:"Account changed"};
-  const ok = await session.commit({...emptyDeskStage(),frames,floatFrames:frames,focus,minimized,maximized,maxSaved},{width,height});
-  return {ok,message:ok ? String(desktopSyncDeltaSeq()) : "Desktop could not be saved"};
+  if (verifiedOwnerDigest() !== '' && (at % 2) === 0) return {ok:false,message:"Account changed"};
+  const beforeSeq = desktopSyncDeltaSeq();
+  const ok = await session.commit({...emptyDeskStage(),frames,floatFrames:frames,focus,minimized,maximized,maxSaved},{width,height},{appliedToken:at});
+  const afterSeq = desktopSyncDeltaSeq();
+  return {ok,message:ok ? String(afterSeq !== beforeSeq ? afterSeq : 0) : "Desktop could not be saved"};
 }
 export function playbackVisual(sheet:string,airRoute:string,playing:boolean,width:number,segmentId:string,sentence:number,seconds:number) {
   if (!playing || !sheet) return '';

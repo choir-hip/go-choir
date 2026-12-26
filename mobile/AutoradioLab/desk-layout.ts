@@ -25,6 +25,7 @@
 
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, writeCurrent } from './api.ts';
+import { refusedHere } from './refused.ts';
 
 // ---- breakpoint and frame geometry ----
 
@@ -219,6 +220,41 @@ export const DESK_FRAMES_FILE = 'app:/data/desk-frames.json';
 export const DESK_FRAMES_MAX_BYTES = 16 * 1024;
 export const DESK_FRAMES_MAX_ADDRESS = 2048;
 
+export type StrictJsonRead =
+  | { kind: 'ok'; bytes: Uint8Array; text: string }
+  | { kind: 'missing' }
+  | { kind: 'error'; refused: boolean };
+
+function isMissingFileError(e: unknown): boolean {
+  if (refusedHere(e)) return false;
+  const obj = e as { code?: unknown; name?: unknown; message?: unknown } | null;
+  if (obj?.code === 'ENOENT' || obj?.name === 'NotFoundError') return true;
+  const msg = String(obj?.message ?? e ?? '');
+  return /\bENOENT\b|no such file|not\s*found|does not exist|\babsent\b/i.test(msg);
+}
+
+/** Strict file reader that distinguishes genuine missing files from refused/I/O errors (`answers-let-go.md`). */
+export async function readJsonStrict(storage: Storage | undefined, path: string, maxBytes: number): Promise<StrictJsonRead> {
+  if (!storage) return { kind: 'missing' };
+  let buf: ArrayBuffer;
+  try {
+    buf = await storage.fs.readFile(path);
+  } catch (e) {
+    if (isMissingFileError(e)) return { kind: 'missing' };
+    return { kind: 'error', refused: refusedHere(e) };
+  }
+  if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return { kind: 'missing' };
+  const bytes = new Uint8Array(buf);
+  if (bytes.byteLength === 0) return { kind: 'missing' };
+  if (bytes.byteLength > maxBytes) return { kind: 'error', refused: false };
+  return { kind: 'ok', bytes, text: new TextDecoder().decode(bytes) };
+}
+
+let deskWipeEpoch = 0;
+let deskWriteSeq = 0;
+export function currentDeskWipeEpoch(): number { return deskWipeEpoch; }
+export function bumpDeskWipeEpoch(): void { deskWipeEpoch += 1; }
+
 /** Validate stored frames entry by entry: drop malformed entries and duplicates, clamp to viewport, order by z, cap 16. */
 export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
   const entries = Array.isArray(raw)
@@ -271,18 +307,22 @@ export async function loadDeskFrames(storage: Storage | undefined, viewport: Vie
   return (await loadDesktop(storage, viewport)).frames;
 }
 
-export async function loadDesktop(storage: Storage | undefined, viewport: Viewport): Promise<LoadedDesktop> {
+export type StrictLoadedDesktop =
+  | { kind: 'ok'; data: LoadedDesktop }
+  | { kind: 'missing'; data: LoadedDesktop }
+  | { kind: 'error'; refused: boolean };
+
+/** Strict desktop cache loader: NEVER mistakes a refused or I/O read failure for an absent/untagged file. */
+export async function loadDesktopStrict(storage: Storage | undefined, viewport: Viewport): Promise<StrictLoadedDesktop> {
   const empty: LoadedDesktop = { frames: [], focus: '', minimized: [], maximized: '', maxSaved: [], ownerDigest: '' };
-  if (!storage) return empty;
+  if (!storage) return { kind: 'missing', data: empty };
   const gen = accountGeneration();
-  let buf: ArrayBuffer;
-  try { buf = await storage.fs.readFile(DESK_FRAMES_FILE); } catch { return empty; }
-  if (gen !== accountGeneration()) return empty;                                      // a sign-out moved the generation during the read
-  if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return empty;
-  const bytes = new Uint8Array(buf);
-  if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return empty;
+  const res = await readJsonStrict(storage, DESK_FRAMES_FILE, DESK_FRAMES_MAX_BYTES);
+  if (res.kind === 'missing') return { kind: 'missing', data: empty };
+  if (res.kind === 'error') return { kind: 'error', refused: res.refused };
+  if (gen !== accountGeneration()) return { kind: 'error', refused: false };
   let raw: unknown;
-  try { raw = JSON.parse(new TextDecoder().decode(bytes)); } catch { return empty; }
+  try { raw = JSON.parse(res.text); } catch { return { kind: 'ok', data: empty }; }
   const frames = validatedFrames(raw, viewport);
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const focus = obj.focus;
@@ -294,14 +334,23 @@ export async function loadDesktop(storage: Storage | undefined, viewport: Viewpo
   const maximized = rawMax !== '' && frames.some((f) => f.address === rawMax) && !minimized.includes(rawMax) ? rawMax : '';
   const maxSaved = maximized !== '' ? validatedFrames(obj.maxSaved, viewport).filter((f) => f.address === maximized) : [];
   return {
-    frames,
-    focus: typeof focus === 'string' && (focus === '' || frames.some((f) => f.address === focus))
-      ? focus : frames.at(-1)?.address ?? '',
-    minimized,
-    maximized,
-    maxSaved,
-    ownerDigest,
+    kind: 'ok',
+    data: {
+      frames,
+      focus: typeof focus === 'string' && (focus === '' || frames.some((f) => f.address === focus))
+        ? focus : frames.at(-1)?.address ?? '',
+      minimized,
+      maximized,
+      maxSaved,
+      ownerDigest,
+    },
   };
+}
+
+export async function loadDesktop(storage: Storage | undefined, viewport: Viewport): Promise<LoadedDesktop> {
+  const empty: LoadedDesktop = { frames: [], focus: '', minimized: [], maximized: '', maxSaved: [], ownerDigest: '' };
+  const res = await loadDesktopStrict(storage, viewport);
+  return res.kind === 'error' ? empty : res.data;
 }
 
 /** Write the desk frames (bounded to 16 KB, keeping the top windows when trimming). Returns false when absent, oversized or stale. */
@@ -310,9 +359,10 @@ export async function saveDeskFrames(
   frames: readonly DeskFrame[],
   viewport: Viewport,
   focus?: string,
-  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[]; ownerDigest?: string },
+  extra?: { minimized?: readonly string[]; maximized?: string; maxSaved?: readonly DeskFrame[]; ownerDigest?: string; expectedWipeEpoch?: number },
 ): Promise<boolean> {
   if (!storage) return false;
+  if (extra?.expectedWipeEpoch !== undefined && extra.expectedWipeEpoch !== deskWipeEpoch) return false;
   const gen = accountGeneration();
   const list = validatedFrames({ frames }, viewport);
   const cleanExtra = extra ? {
@@ -325,7 +375,13 @@ export async function saveDeskFrames(
   let bytes = encodeFrames(list, focus, cleanExtra);
   while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus, cleanExtra ? { ownerDigest: cleanExtra.ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
-  return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+  const seq = ++deskWriteSeq;
+  const ok = await writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+  if (extra?.expectedWipeEpoch !== undefined && extra.expectedWipeEpoch !== deskWipeEpoch) {
+    if (seq === deskWriteSeq) { try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ } }
+    return false;
+  }
+  return ok;
 }
 
 /** Cache a remote desktop snapshot without prematurely clamping to a viewport (loadDesktop clamps on read). */
@@ -375,6 +431,7 @@ export async function saveDesktopCache(
 
 /** Sign-out (account.ts `desk-frames`): remove the saved frames; memory is the caller's. */
 export async function wipeDeskFrames(storage: Storage | undefined): Promise<void> {
+  deskWipeEpoch += 1;
   if (!storage) return;
   try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
 }

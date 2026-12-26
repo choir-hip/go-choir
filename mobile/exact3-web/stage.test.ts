@@ -150,8 +150,14 @@ test('a generation change discards gestures and reseeds focus without resize',()
     expect(src).toContain('desktopRemotePush');
     expect(src).toContain('desktopSyncPush(acs.state)');
     expect(src).toContain('deskWriteSeq');
+    expect(src).toContain('mutation deskRemoteWrite as shape SettingsAck refreshes pgs');
+    expect(src).toContain('match deskRemoteWrite');
+    expect(src).toContain('match dsyncPush');
     expect(readFileSync(join(target,'pages.ts'),'utf8')).toContain('savedDesk.ownerDigest === localOwnerDigest');
     expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('desktopSyncDeltaSeq');
+    expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('appliedToken:at');
+    expect(readFileSync(join(target,'app.ts'),'utf8')).toContain("String(syncRev || '').split('|')");
+    expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('verifiedOwnerDigest()');
     const reset=src.split('action deskReconcileNow')[1].split('let base =')[0];
     for(const field of ['deskTiled = false','deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
       expect(reset).toContain(field);

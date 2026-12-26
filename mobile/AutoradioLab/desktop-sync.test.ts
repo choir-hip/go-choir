@@ -41,6 +41,9 @@ import {
   PLACEHOLDER_GEOMETRY,
   buildDesktopPayload,
   cachedRemoteDesktop,
+  confirmVerifiedLocalOwner,
+  desktopSyncDeltaSeq,
+  desktopSyncEpoch,
   hasPendingDesktopDelta,
   markAccountTransition,
   mergeDeltaOntoRemote,
@@ -1550,5 +1553,776 @@ describe('Round 4 structural invariants A-D', () => {
     expect(r1).toBeNull();
     expect(r2?.remote.hasExact).toBe(true);
     expect(calls).toBe(2);
+  });
+});
+
+describe('Round 5 structural shifts 1-4', () => {
+  test('R5-1A deferred commit during initial GET cannot stamp/save untagged x=77 after wipeDeskFrames', async () => {
+    const { storage, files } = memStorage();
+    let releaseSlowWrite!: () => void;
+    let slowWriteStarted!: () => void;
+    const slowGate = new Promise<void>((r) => { releaseSlowWrite = r; });
+    const startedWrite = new Promise<void>((r) => { slowWriteStarted = r; });
+    let holdNextWrite = false;
+    const wrappedStorage = {
+      fs: {
+        readFile: storage.fs.readFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_FRAMES_FILE && holdNextWrite) {
+            holdNextWrite = false;
+            slowWriteStarted();
+            await slowGate;
+          }
+          await storage.fs.atomicWriteFile(p, d);
+        },
+      },
+    } as never;
+
+    bindSignedOut();
+    await P.pagesOpen(wrappedStorage, 'pub:/pub/texture/private-signed-out', 'Private');
+    await saveDeskFrames(wrappedStorage, [
+      { address: 'radio:', x: 77, y: 40, w: 500, h: 400, z: 0 },
+      { address: 'pub:/pub/texture/private-signed-out', x: 120, y: 60, w: 520, h: 420, z: 1 },
+    ], DESK, 'pub:/pub/texture/private-signed-out');
+    // Re-arm slow write for the queued pre-GET commit.
+    holdNextWrite = true;
+
+    let releaseGet!: () => void;
+    let getStarted!: () => void;
+    const getGate = new Promise<void>((r) => { releaseGet = r; });
+    const startedGet = new Promise<void>((r) => { getStarted = r; });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+        getStarted();
+        await getGate;
+        return new Response(JSON.stringify({
+          owner_id: 'acct-a', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '',
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    // First slow commit holds web-stage's serialized `pending` queue.
+    const slowSess = desktopSession(wrappedStorage);
+    const firstCommit = slowSess.commit({
+      ...emptyDeskStage(),
+      frames: [{ address: 'radio:', x: 77, y: 40, w: 500, h: 400, z: 0 }],
+      focus: 'radio:',
+    }, DESK);
+    await startedWrite;
+
+    markAccountTransition();
+    const keyA = 'choir_sk_test-r5-1a';
+    const digestA = sha256(keyA);
+    bindSignedIn(keyA, 'comp-r5-1a');
+    const pullP = P.syncPagesFromServer(wrappedStorage);
+    await startedGet;
+
+    // Second commit queued behind firstCommit while GET is in flight (still untagged, verifiedOwner === '').
+    const queuedCommit = desktopSession(wrappedStorage).commit({
+      ...emptyDeskStage(),
+      frames: [
+        { address: 'radio:', x: 77, y: 40, w: 500, h: 400, z: 0 },
+        { address: 'pub:/pub/texture/private-signed-out', x: 120, y: 60, w: 520, h: 420, z: 1 },
+      ],
+      focus: 'radio:',
+    }, DESK);
+
+    // Let GET resolve (wipes untagged DESK_FRAMES_FILE and sets verifiedOwner = digestA), then release slow write.
+    releaseGet();
+    await pullP;
+    releaseSlowWrite();
+    const results = await Promise.all([firstCommit, queuedCommit]);
+
+    expect(results).toEqual([false, false]);
+    const raw = files.get(DESK_FRAMES_FILE);
+    if (raw) {
+      const parsed = JSON.parse(new TextDecoder().decode(raw));
+      expect(parsed.ownerDigest).not.toBe(digestA);
+      expect((parsed.frames ?? []).some((f: { address: string; x: number }) => f.address === 'radio:' && f.x === 77)).toBe(false);
+      expect((parsed.frames ?? []).some((f: { address: string }) => f.address === 'pub:/pub/texture/private-signed-out')).toBe(false);
+    }
+  });
+
+  test('R5-1B refused hydratePersistedDelta does not latch and recovers story-1 on 2nd pull', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const key = 'choir_sk_test-r5-1b';
+    const ownerDigest = sha256(key);
+    bindSignedIn(key, 'comp-r5-1b');
+    const { storage, files } = memStorage();
+    files.set(DELTA_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      opened: [{ address: 'pub:/pub/texture/story-1', kind: 'reader', title: 'Story 1', opener: 'radio:', pinned: false }],
+      closed: [],
+      pinned: [],
+      focused: 'pub:/pub/texture/story-1',
+      frameOps: [],
+      stageFocus: null,
+      seq: 1,
+    })));
+    let refuseDelta = true;
+    const wrapped = {
+      fs: {
+        atomicWriteFile: storage.fs.atomicWriteFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        readFile: async (p: string) => {
+          if (p === DELTA_FILE && refuseDelta) {
+            throw new Error('storage.readFile() called outside an answer: it was never run');
+          }
+          return storage.fs.readFile(p);
+        },
+      },
+    } as never;
+
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') return new Response('{"ok":true}', { status: 200 });
+        return new Response(JSON.stringify({
+          owner_id: 'u-1b', desktop_id: 'primary', active_window_id: 'radio:',
+          windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const first = await pullDesktopState(wrapped, { force: true });
+    expect(first).toBeNull();
+    refuseDelta = false;
+    const second = await pullDesktopState(wrapped, { force: true });
+    expect(second?.remote.pages.map((p) => p.address)).toContain('pub:/pub/texture/story-1');
+  });
+
+  test('R5-1C refused loadDesktop never calls wipeDeskFrames', async () => {
+    const key = 'choir_sk_test-r5-1c';
+    const ownerDigest = sha256(key);
+    bindSignedIn(key, 'comp-r5-1c');
+    const { storage, files } = memStorage();
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      frames: [{ address: 'paper:front', x: 150, y: 90, w: 600, h: 450, z: 0 }],
+      focus: 'paper:front',
+    })));
+    let rmCalls = 0;
+    const wrapped = {
+      fs: {
+        atomicWriteFile: storage.fs.atomicWriteFile,
+        stat: storage.fs.stat,
+        rm: async (p: string) => {
+          if (p === DESK_FRAMES_FILE) rmCalls++;
+          await storage.fs.rm(p);
+        },
+        readFile: async (p: string) => {
+          if (p === DESK_FRAMES_FILE) {
+            throw new Error('storage.readFile() called outside an answer: it was never run');
+          }
+          return storage.fs.readFile(p);
+        },
+      },
+    } as never;
+    globalThis.fetch = (async (u: string) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        return new Response(JSON.stringify({ owner_id: 'u-1c', desktop_id: 'primary', windows: [SVELTE_WINDOW], active_window_id: '' }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const pulled = await pullDesktopState(wrapped, { force: true });
+    expect(pulled).toBeNull();
+    expect(rmCalls).toBe(0);
+    expect(files.has(DESK_FRAMES_FILE)).toBe(true);
+  });
+
+  test('R5-1K tap before hydration merges persisted story-1 with story-2 and refuses overwrite on read error', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const key = 'choir_sk_test-r5-1k';
+    const ownerDigest = sha256(key);
+    bindSignedIn(key, 'comp-r5-1k');
+    const { storage, files } = memStorage();
+    let serverDesktop = {
+      owner_id: 'u-1k', desktop_id: 'primary', active_window_id: 'radio:',
+      windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const seedDelta = () => files.set(DELTA_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      opened: [{ address: 'pub:/pub/texture/story-1', kind: 'reader', title: 'Story 1', opener: 'radio:', pinned: false }],
+      closed: [],
+      pinned: [],
+      focused: 'pub:/pub/texture/story-1',
+      frameOps: [],
+      stageFocus: null,
+      seq: 1,
+    })));
+
+    // First verify refused read aborts overwrite so story-1 stays intact on disk.
+    seedDelta();
+    confirmVerifiedLocalOwner(ownerDigest);
+    const refusingStorage = {
+      fs: {
+        atomicWriteFile: storage.fs.atomicWriteFile,
+        rm: storage.fs.rm,
+        stat: storage.fs.stat,
+        readFile: async (p: string) => {
+          if (p === DELTA_FILE) throw new Error('storage.readFile() called outside an answer: it was never run');
+          return storage.fs.readFile(p);
+        },
+      },
+    } as never;
+    await P.pagesOpen(refusingStorage, 'pub:/pub/texture/story-2', 'Story 2');
+    await new Promise((r) => setTimeout(r, 20));
+    const afterRefused = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    expect(afterRefused.opened.map((p: { address: string }) => p.address)).toEqual(['pub:/pub/texture/story-1']);
+
+    // Now fresh restart with readable disk: tap before hydration merges story-1 + story-2.
+    P.forget();
+    resetDesktopSyncForTest();
+    seedDelta();
+    confirmVerifiedLocalOwner(ownerDigest);
+    await P.pagesOpen(storage, 'pub:/pub/texture/story-2', 'Story 2');
+    await new Promise((r) => setTimeout(r, 20));
+    const mergedDisk = JSON.parse(new TextDecoder().decode(files.get(DELTA_FILE)!));
+    const diskAddrs = mergedDisk.opened.map((p: { address: string }) => p.address).sort();
+    expect(diskAddrs).toEqual(['pub:/pub/texture/story-1', 'pub:/pub/texture/story-2']);
+    await P.syncPagesToServer(storage);
+    const serverIds = serverDesktop.windows.map((w) => w.window_id);
+    expect(serverIds).toContain('pub:/pub/texture/story-1');
+    expect(serverIds).toContain('pub:/pub/texture/story-2');
+  });
+
+  test('R5-2B1 narrow restore -> passive commit keeps unclamped disk -> widen -> focus preserves large-screen geometry', async () => {
+    bindSignedIn();
+    const { storage, files } = memStorage();
+    const puts: Array<{ windows: ServerWindowState[] }> = [];
+    let serverDesktop = {
+      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 100, y: 80, width: 1200, height: 700 }, 2),
+      ],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          puts.push(body);
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const small: Viewport = { width: 900, height: 600 };
+    const wide: Viewport = { width: 1600, height: 1000 };
+    await P.syncPagesFromServer(storage);
+    const session = desktopSession(storage);
+    const clamped = await session.restore(small);
+    expect(clamped.frames.find((f) => f.address === 'paper:front')).toMatchObject({ x: 12, y: 12, w: 876, h: 472 });
+
+    // Passive commit with appliedToken keeps unclamped server coords on disk (Seat 1 NB #2).
+    await (session.commit as (s: typeof clamped, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>)(clamped, small, { appliedToken: 3 });
+    const diskAfterPassive = JSON.parse(new TextDecoder().decode(files.get(DESK_FRAMES_FILE)!));
+    expect(diskAfterPassive.frames.find((f: { address: string }) => f.address === 'paper:front')).toMatchObject({ x: 100, y: 80, w: 1200, h: 700 });
+
+    // Widen viewport (restore runs without re-applying saved frames to UI) and focus radio:.
+    await session.restore(wide);
+    const focusedRadio = focusWindow(clamped, 'radio:');
+    await (session.commit as (s: typeof focusedRadio, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>)(focusedRadio, wide, { appliedToken: 3 });
+    await P.syncPagesToServer(storage);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry).toEqual({ x: 100, y: 80, width: 1200, height: 700 });
+    expect(puts.every((p) => {
+      const pf = p.windows.find((w) => w.window_id === 'paper:front');
+      return pf?.geometry.x === 100 && pf?.geometry.width === 1200;
+    })).toBe(true);
+  });
+
+  test('R5-2B2 Repro X2 (shrink+focus) and Repro X4 (push absorbs B -> bumps epoch + 10px resize + focus)', async () => {
+    bindSignedIn();
+    const { storage } = memStorage();
+    let serverDesktop = {
+      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 900, y: 80, width: 600, height: 460 }, 2),
+      ],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    const wide: Viewport = { width: 1600, height: 1000 };
+    const small: Viewport = { width: 900, height: 600 };
+    await P.syncPagesFromServer(storage);
+    const s1 = desktopSession(storage);
+    const commitT = s1.commit as (s: Awaited<ReturnType<typeof s1.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+
+    // X2: restore at 1600x1000, passive commit, Device B moves paper:front to (200, 50), shrink to 900x600, focus radio:.
+    const initial = await s1.restore(wide);
+    await commitT(initial, wide, { appliedToken: 1 });
+    serverDesktop = {
+      ...serverDesktop,
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 200, y: 50, width: 600, height: 460 }, 2),
+      ],
+    };
+    await s1.restore(small);
+    await commitT(focusWindow(initial, 'radio:'), small, { appliedToken: 1 });
+    await P.syncPagesToServer(storage);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry).toEqual({ x: 200, y: 50, width: 600, height: 460 });
+
+    // X4: reset, Device B moves paper:front to (200, 50), user drags radio: to (40, 40) and pushes.
+    P.forget();
+    resetDesktopSyncForTest();
+    serverDesktop = {
+      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 900, y: 80, width: 600, height: 460 }, 2),
+      ],
+    };
+    await P.syncPagesFromServer(storage);
+    const s2 = desktopSession(storage);
+    const commitT2 = s2.commit as (s: Awaited<ReturnType<typeof s2.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    const boot2 = await s2.restore(wide);
+    await commitT2(boot2, wide, { appliedToken: 1 });
+    serverDesktop = {
+      ...serverDesktop,
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 200, y: 50, width: 600, height: 460 }, 2),
+      ],
+    };
+    const epochBefore = desktopSyncEpoch();
+    const dragged = { ...boot2, frames: boot2.frames.map((f) => (f.address === 'radio:' ? { ...f, x: 40, y: 40 } : f)) };
+    await commitT2(dragged, wide, { appliedToken: 1 });
+    await P.syncPagesToServer(storage);
+    expect(desktopSyncEpoch()).toBeGreaterThan(epochBefore);
+
+    // (a) 10px resize + focus before UI reload does NOT revert B.
+    const almostWide: Viewport = { width: 1590, height: 1000 };
+    await s2.restore(almostWide);
+    await commitT2(focusWindow(dragged, 'radio:'), almostWide, { appliedToken: 1 });
+    await P.syncPagesToServer(storage);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry).toEqual({ x: 200, y: 50, width: 600, height: 460 });
+
+    // (b) Reload with new appliedToken displays Device B's (200, 50) and keeps it after passive commit + focus.
+    const reloaded = await s2.restore(almostWide);
+    expect(reloaded.frames.find((f) => f.address === 'paper:front')).toMatchObject({ x: 200, y: 50 });
+    await commitT2(reloaded, almostWide, { appliedToken: 2 });
+    await commitT2(focusWindow(reloaded, 'radio:'), almostWide, { appliedToken: 2 });
+    await P.syncPagesToServer(storage);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry).toEqual({ x: 200, y: 50, width: 600, height: 460 });
+  });
+
+  test('R5-2B3 three successive drags yield strictly monotonic desktopSyncDeltaSeq values', async () => {
+    bindSignedIn();
+    const { storage } = memStorage();
+    let serverDesktop = {
+      owner_id: 'u1', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+      ],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    await P.syncPagesFromServer(storage);
+    const s = desktopSession(storage);
+    const commitT = s.commit as (st: Awaited<ReturnType<typeof s.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    let cur = await s.restore(DESK);
+    await commitT(cur, DESK, { appliedToken: 1 });
+
+    const seqs: number[] = [];
+    for (const nextX of [150, 220, 310]) {
+      cur = { ...cur, frames: cur.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: nextX } : f)) };
+      await commitT(cur, DESK, { appliedToken: 1 });
+      seqs.push(desktopSyncDeltaSeq());
+      await P.syncPagesToServer(storage);
+    }
+    expect(seqs[0]).toBeGreaterThan(0);
+    expect(seqs[1]).toBeGreaterThan(seqs[0]);
+    expect(seqs[2]).toBeGreaterThan(seqs[1]);
+  });
+
+  test('R5-2B4 Web cookie offline cold-start drag with allowWebProbe=false on boot persists delta and pushes on recovery', async () => {
+    const DELTA_FILE = 'app:/data/desk-sync-delta.json';
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const ownerDigest = `web-cookie:${sha256('user:cookie-b4')}`;
+    const { storage, files } = memStorage();
+    let offline = true;
+    let serverDesktop = {
+      owner_id: 'cookie-b4', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+      ],
+    };
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'paper:front', title: 'Paper', opener: 'radio:', pinned: false },
+      ],
+      recency: ['paper:front', 'radio:'],
+    })));
+    files.set(DESK_FRAMES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      frames: [
+        { address: 'radio:', x: 12, y: 12, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 100, y: 80, w: 600, h: 460, z: 1 },
+      ],
+      focus: 'paper:front',
+    })));
+
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname;
+      if (path === '/auth/session') {
+        return new Response(JSON.stringify({ authenticated: true, user: { id: 'cookie-b4', email: 'b4@example.com' } }), { status: 200 });
+      }
+      if (path === '/api/compute/status') {
+        return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-web-b4', current: true }] }), { status: 200 });
+      }
+      if (path === DESKTOP_STATE_PATH) {
+        if (offline) return new Response('{"error":"down"}', { status: 503 });
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    try {
+      const s = desktopSession(storage);
+      const commitT = s.commit as (st: Awaited<ReturnType<typeof s.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+      // entry.txt boots with allowWebProbe=false.
+      const boot = await s.restore(DESK, false);
+      expect(boot.frames.find((f) => f.address === 'paper:front')?.x).toBe(100);
+      await commitT(boot, DESK, { appliedToken: 1 });
+
+      // Background pull resolves signedIn, then GET /api/desktop/state fails with 503.
+      const failedPull = await P.syncPagesFromServer(storage, { allowWebProbe: true });
+      expect(failedPull.ok).toBe(false);
+
+      // User drags paper:front to x=333 offline.
+      const dragged = { ...boot, frames: boot.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 333 } : f)) };
+      await commitT(dragged, DESK, { appliedToken: 1 });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(files.has(DELTA_FILE)).toBe(true);
+      expect((await s.restore(DESK, false)).frames.find((f) => f.address === 'paper:front')?.x).toBe(333);
+
+      // Network recovers -> pull auto-pushes x=333.
+      offline = false;
+      const recovered = await P.syncPagesFromServer(storage, { allowWebProbe: true });
+      expect(recovered.ok).toBe(true);
+      expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry.x).toBe(333);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('R5-2N1 signed-out geometry never uploads on focus-only after sign-in GET resolves before reload', async () => {
+    const { storage } = memStorage();
+    const puts: Array<{ windows: ServerWindowState[] }> = [];
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          puts.push(JSON.parse(String(init.body)));
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          owner_id: 'u-n1', desktop_id: 'primary', active_window_id: 'paper:front',
+          windows: [
+            exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+            exactWin('paper:front', { x: 200, y: 100, width: 640, height: 480 }, 2),
+          ],
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    bindSignedIn('choir_sk_test-r5-n1', 'comp-n1');
+    await P.syncPagesFromServer(storage);
+
+    // No restore() called on this session; commit signed-out frames with focus flipped to radio:.
+    const signedOutFrames = {
+      ...emptyDeskStage(),
+      frames: [
+        { address: 'radio:', x: 77, y: 40, w: 500, h: 400, z: 0 },
+        { address: 'paper:front', x: 50, y: 50, w: 320, h: 240, z: 1 },
+      ],
+      focus: 'radio:',
+    };
+    const s = desktopSession(storage);
+    await s.commit(signedOutFrames, DESK);
+    await P.syncPagesToServer(storage);
+    expect(puts).toHaveLength(0);
+  });
+
+  test('R5-2N2 early tap during /auth/session + initial GET survives while untagged file entries are discarded', async () => {
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const { storage, files } = memStorage();
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      pages: [
+        { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+        { address: 'settings:root', title: 'Untagged Old', opener: 'radio:', pinned: false },
+      ],
+      recency: ['settings:root', 'radio:'],
+    })));
+    let serverDesktop = {
+      owner_id: 'cookie-n2', desktop_id: 'primary', active_window_id: 'paper:front',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 120, y: 80, width: 640, height: 480 }, 2),
+      ],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      const path = new URL(String(u)).pathname;
+      if (path === '/auth/session') {
+        return new Response(JSON.stringify({ authenticated: true, user: { id: 'cookie-n2', email: 'n2@example.com' } }), { status: 200 });
+      }
+      if (path === '/api/compute/status') {
+        return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-web-n2', current: true }] }), { status: 200 });
+      }
+      if (path === DESKTOP_STATE_PATH) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    try {
+      await P.pagesView(storage);
+      await P.pagesOpen(storage, 'textures:', 'Textures');
+      const synced = await P.syncPagesFromServer(storage, { allowWebProbe: true });
+      expect(synced.ok).toBe(true);
+      expect(synced.pages.rows.map((r) => r.address)).toContain('textures:');
+      expect(synced.pages.rows.map((r) => r.address)).not.toContain('settings:root');
+      await P.syncPagesToServer(storage, { allowWebProbe: true });
+      expect(serverDesktop.windows.some((w) => w.window_id === 'textures:')).toBe(true);
+      expect(serverDesktop.windows.some((w) => w.window_id === 'settings:root')).toBe(false);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('R5-2N3 preOwner deep-link branch records open and trimmed close ops', async () => {
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/pub/texture/deep-31', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const key = 'choir_sk_test-r5-n3';
+    const ownerDigest = sha256(key);
+    bindSignedIn(key, 'comp-n3');
+    const { storage, files } = memStorage();
+    const pagesSeed = [
+      { address: 'radio:', title: 'Autoradio', opener: '', pinned: false },
+      ...Array.from({ length: 30 }, (_, i) => ({
+        address: `pub:/pub/texture/seed-${i + 1}`,
+        title: `Seed ${i + 1}`,
+        opener: 'radio:',
+        pinned: false,
+      })),
+    ];
+    files.set(P.PAGES_FILE, new TextEncoder().encode(JSON.stringify({
+      ownerDigest,
+      pages: pagesSeed,
+      recency: pagesSeed.slice().reverse().map((p) => p.address),
+    })));
+    let serverDesktop = {
+      owner_id: 'u-n3', desktop_id: 'primary', active_window_id: 'radio:',
+      windows: [SVELTE_WINDOW] as ServerWindowState[],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body));
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    try {
+      const synced = await P.syncPagesFromServer(storage, { allowWebProbe: true });
+      expect(synced.ok).toBe(true);
+      expect(synced.pages.rows.map((r) => r.address)).toContain('pub:/pub/texture/deep-31');
+      expect(synced.pages.rows.length).toBeLessThanOrEqual(P.LIMIT + 1);
+      await P.syncPagesToServer(storage, { allowWebProbe: true });
+      const ids = serverDesktop.windows.filter((w) => w.app_context?.exact_v === 1).map((w) => w.window_id);
+      expect(ids).toContain('pub:/pub/texture/deep-31');
+      expect(ids).not.toContain('pub:/pub/texture/seed-1');
+      expect(ids.length).toBeLessThanOrEqual(P.LIMIT + 1);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+  });
+
+  test('R5-NBs fail-closed owner_id, 30-page cap in mergeDeltaOntoRemote, and concurrent mid-PUT delta drain', async () => {
+    // NB #1: expectedOwnerId known + remote owner_id empty => fail closed.
+    const host = globalThis as { choirWeb?: unknown };
+    const prevWeb = host.choirWeb;
+    host.choirWeb = { href: () => 'https://choir.news/', replace: () => {}, push: () => {}, base: () => '/', onPop: () => {} };
+    const { storage } = memStorage();
+    globalThis.fetch = (async (u: string) => {
+      const path = new URL(String(u)).pathname;
+      if (path === '/auth/session') {
+        return new Response(JSON.stringify({ authenticated: true, user: { id: 'u-nb1', email: 'nb1@example.com' } }), { status: 200 });
+      }
+      if (path === '/api/compute/status') {
+        return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-nb1', current: true }] }), { status: 200 });
+      }
+      if (path === DESKTOP_STATE_PATH) {
+        return new Response(JSON.stringify({
+          owner_id: '', desktop_id: 'primary', active_window_id: 'radio:',
+          windows: [exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1)],
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+    try {
+      const pulled = await P.syncPagesFromServer(storage, { allowWebProbe: true });
+      expect(pulled.ok).toBe(false);
+    } finally {
+      host.choirWeb = prevWeb;
+    }
+
+    // NB #4: mergeDeltaOntoRemote caps merged Exact unpinned pages at LIMIT (30) + radio:.
+    const remote28 = parseServerDesktopState({
+      owner_id: 'u-nb4',
+      active_window_id: 'pub:/pub/texture/r-28',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        ...Array.from({ length: 28 }, (_, i) => exactWin(`pub:/pub/texture/r-${i + 1}`, { x: 100, y: 80, width: 600, height: 460 }, i + 2)),
+      ],
+    });
+    const opened6 = new Map(Array.from({ length: 6 }, (_, i) => [
+      `pub:/pub/texture/n-${i + 1}`,
+      { address: `pub:/pub/texture/n-${i + 1}`, kind: 'reader', title: `New ${i + 1}`, opener: 'radio:', pinned: false },
+    ]));
+    const mergedCap = mergeDeltaOntoRemote(remote28, {
+      ownerDigest: 'd-nb4',
+      opened: opened6,
+      closed: new Set(),
+      pinned: new Map(),
+      focused: 'pub:/pub/texture/n-6',
+      frameOps: new Map(),
+      stageFocus: null,
+      dirty: true,
+      seq: 1,
+    } as never);
+    const mergedIds = mergedCap.windows.map((w) => w.window_id);
+    expect(mergedIds.length).toBeLessThanOrEqual(P.LIMIT + 1);
+    expect(mergedIds).toContain('radio:');
+    expect(mergedIds).toContain('pub:/pub/texture/n-6');
+    expect(mergedIds).not.toContain('pub:/pub/texture/r-1');
+
+    // NB #5: concurrent edit during in-flight PUT drains ONLY the new delta (never replays applying.frameOps).
+    resetDesktopSyncForTest();
+    P.forget();
+    bindSignedIn('choir_sk_test-r5-nb5', 'comp-nb5');
+    const st5 = memStorage();
+    let putCount = 0;
+    let releasePut1!: () => void;
+    let put1Started!: () => void;
+    const put1Gate = new Promise<void>((r) => { releasePut1 = r; });
+    const put1Ready = new Promise<void>((r) => { put1Started = r; });
+    let serverDesktop = {
+      owner_id: 'u-nb5', desktop_id: 'primary', active_window_id: 'radio:',
+      windows: [
+        exactWin('radio:', { x: 12, y: 12, width: 500, height: 400 }, 1),
+        exactWin('paper:front', { x: 100, y: 80, width: 600, height: 460 }, 2),
+        exactWin('textures:', { x: 140, y: 90, width: 560, height: 420 }, 3),
+      ],
+    };
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (String(u).endsWith(DESKTOP_STATE_PATH)) {
+        if (init?.method === 'PUT') {
+          putCount++;
+          const body = JSON.parse(String(init.body));
+          if (putCount === 1) {
+            put1Started();
+            await put1Gate;
+            serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+            // Device B moves paper:front to x=777 right after PUT #1 lands (before PUT #2 GET).
+            serverDesktop = {
+              ...serverDesktop,
+              windows: serverDesktop.windows.map((w) => (w.window_id === 'paper:front' ? { ...w, geometry: { ...w.geometry, x: 777 } } : w)),
+            };
+            return new Response('{"ok":true}', { status: 200 });
+          }
+          serverDesktop = { ...serverDesktop, windows: body.windows, active_window_id: body.active_window_id };
+          return new Response('{"ok":true}', { status: 200 });
+        }
+        return new Response(JSON.stringify(serverDesktop), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    }) as never;
+
+    await P.syncPagesFromServer(st5.storage);
+    const s5 = desktopSession(st5.storage);
+    const commit5 = s5.commit as (st: Awaited<ReturnType<typeof s5.restore>>, v: Viewport, o?: { appliedToken?: number }) => Promise<boolean>;
+    const boot5 = await s5.restore(DESK);
+    await commit5(boot5, DESK, { appliedToken: 1 });
+    const moveA = { ...boot5, frames: boot5.frames.map((f) => (f.address === 'paper:front' ? { ...f, x: 300 } : f)) };
+    await commit5(moveA, DESK, { appliedToken: 1 });
+    const pushP = P.syncPagesToServer(st5.storage);
+    await put1Ready;
+
+    // Concurrent edit to window B while PUT #1 is in flight.
+    const moveB = { ...moveA, frames: moveA.frames.map((f) => (f.address === 'textures:' ? { ...f, x: 400 } : f)) };
+    await commit5(moveB, DESK, { appliedToken: 1 });
+    releasePut1();
+    await pushP;
+
+    expect(putCount).toBe(2);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'textures:')?.geometry.x).toBe(400);
+    expect(serverDesktop.windows.find((w) => w.window_id === 'paper:front')?.geometry.x).toBe(777);
   });
 });

@@ -1,6 +1,15 @@
 import type { Storage } from './app.contract.d.ts';
 import { accountGeneration, sealingBlocked } from './api.ts';
-import { DESK_BREAKPOINT, loadDesktop, parseDeskURL, saveDeskFrames, validatedFrames, type Viewport } from './desk-layout.ts';
+import {
+  DESK_BREAKPOINT,
+  currentDeskWipeEpoch,
+  loadDesktop,
+  parseDeskURL,
+  saveDeskFrames,
+  saveDesktopCache,
+  validatedFrames,
+  type Viewport,
+} from './desk-layout.ts';
 import { emptyDeskStage, type DeskStageState } from './desk-stage.ts';
 import {
   cachedRemoteDesktop,
@@ -11,7 +20,7 @@ import {
   overlayPendingFramesOnLocal,
   pullDesktopState,
   readAuthIdentity,
-  setStageBaseline,
+  seedDirectBaseline,
   verifiedOwnerDigest,
 } from './desktop-sync.ts';
 
@@ -50,7 +59,7 @@ export function desktopSession(storage: Storage | undefined) {
         const overlaid = overlayPendingDelta(cached.remote, cached.digest);
         const stage = remoteToStage(overlaid, viewport);
         loadedOwnerDigest = cached.digest;
-        setStageBaseline(stage, cached.digest, viewport, overlaid);
+        seedDirectBaseline(stage, cached.digest);
         return stage;
       }
       const auth = await readAuthIdentity({ allowWebProbe });
@@ -62,7 +71,7 @@ export function desktopSession(storage: Storage | undefined) {
           const overlaid = overlayPendingDelta(pulled.remote, pulled.digest);
           const stage = remoteToStage(overlaid, viewport);
           loadedOwnerDigest = pulled.digest;
-          setStageBaseline(stage, pulled.digest, viewport, overlaid);
+          seedDirectBaseline(stage, pulled.digest);
           return stage;
         }
         const saved = await loadDesktop(storage, viewport);
@@ -74,36 +83,58 @@ export function desktopSession(storage: Storage | undefined) {
           const overlaidLocal = overlayPendingFramesOnLocal(saved, auth.digest, viewport);
           const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
           loadedOwnerDigest = auth.digest;
-          setStageBaseline(stage, auth.digest, viewport);
+          seedDirectBaseline(stage, auth.digest);
           return stage;
         }
         loadedOwnerDigest = '';
-        setStageBaseline(emptyDeskStage(), auth.digest, viewport);
+        seedDirectBaseline(emptyDeskStage(), auth.digest);
         return emptyDeskStage();
       }
       const saved = await loadDesktop(storage, viewport);
       if (!current()) return emptyDeskStage();
       loadedOwnerDigest = saved.ownerDigest;
-      const stage = { ...emptyDeskStage(), ...saved, floatFrames: saved.frames };
-      setStageBaseline(stage, saved.ownerDigest, viewport);
+      const overlaidLocal = saved.ownerDigest !== ''
+        ? overlayPendingFramesOnLocal(saved, saved.ownerDigest, viewport)
+        : saved;
+      const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
+      seedDirectBaseline(stage, saved.ownerDigest);
       return stage;
     },
-    commit(state: DeskStageState, viewport: Viewport): Promise<boolean> {
+    commit(state: DeskStageState, viewport: Viewport, opts?: { appliedToken?: number }): Promise<boolean> {
       const frames = state.frames.map(frame => ({ ...frame }));
       const floatFrames = state.floatFrames.map(frame => ({ ...frame }));
       const minimized = state.minimized.slice();
       const maxSaved = state.maxSaved.map(frame => ({ ...frame }));
       const { focus, maximized, tiled } = state;
       const size = { ...viewport };
+      // Capture provenance digest and wipe epoch synchronously BEFORE queuing onto `pending`.
+      const writeEpoch = currentDeskWipeEpoch();
+      const ownerDigest = verifiedOwnerDigest() || loadedOwnerDigest;
       // Record per-window delta synchronously before awaiting disk I/O (avoids the 300 ms deskWrite race).
-      if (current()) {
-        noteWebStageChanged(storage, { frames, floatFrames, focus, tiled, minimized, maximized, maxSaved }, size, generation);
+      const change = current()
+        ? noteWebStageChanged(
+            storage,
+            { frames, floatFrames, focus, tiled, minimized, maximized, maxSaved },
+            size,
+            generation,
+            { appliedToken: opts?.appliedToken, loadedOwnerDigest },
+          )
+        : { changed: false, passive: false };
+      if (ownerDigest !== '' && !change.changed) {
+        // Passive commit for an owned cache: keep unclamped remote coordinates intact on disk.
+        pending = pending.then(() => current(), () => false);
+        return pending;
       }
       pending = pending.then(async () => {
-        if (!current()) return false;
-        // Provenance gate: NEVER stamp an unverified account digest onto untagged local frames.
-        const ownerDigest = verifiedOwnerDigest() || loadedOwnerDigest;
-        return saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest });
+        if (!current() || writeEpoch !== currentDeskWipeEpoch()) return false;
+        if (ownerDigest !== '') {
+          const cached = cachedRemoteDesktop();
+          if (cached && cached.digest === ownerDigest && cached.remote.hasExact) {
+            const overlaid = overlayPendingDelta(cached.remote, ownerDigest);
+            return saveDesktopCache(storage, generation, overlaid.frames, overlaid.focus, overlaid.minimized, overlaid.maximized, overlaid.maxSaved, ownerDigest);
+          }
+        }
+        return saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest, expectedWipeEpoch: writeEpoch });
       }).catch(() => false);
       return pending;
     },
