@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -392,7 +393,22 @@ func (e Event) EffectiveGrace() time.Duration {
 }
 
 func citationKey(fromID, toID string) string {
-	return fmt.Sprintf("%d:%s->%s", len(fromID), fromID, toID)
+	var lenBuf [20]byte
+	prefix := strconv.AppendInt(lenBuf[:0], int64(len(fromID)), 10)
+	total := len(prefix) + 1 + len(fromID) + 2 + len(toID)
+	var stack [256]byte
+	var buf []byte
+	if total <= len(stack) {
+		buf = stack[:0]
+	} else {
+		buf = make([]byte, 0, total)
+	}
+	buf = append(buf, prefix...)
+	buf = append(buf, ':')
+	buf = append(buf, fromID...)
+	buf = append(buf, '-', '>')
+	buf = append(buf, toID...)
+	return string(buf)
 }
 
 // supersessionSlotKey returns the single-slot logical key for the unique
