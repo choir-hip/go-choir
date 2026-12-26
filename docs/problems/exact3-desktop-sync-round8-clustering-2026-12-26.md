@@ -272,3 +272,97 @@ Option 1 is accepted and the previously open decisions are resolved as follows:
 - **Pre-push fixes:** confirm-discard logout/account switch suppresses outgoing send (aborts active save, clears single-flight slot, epoch advance, `allowUnload`), then skips `flushOutgoingDesktopForSignOut` send and clears paired state; ordinary saveable logout/account switch still best-effort captured send; accepted driver reply clears stale conflict/unconfirmed notice before the dirty/S2 branch so later edits keep dirty/reschedule cleanly; sign-out outgoing send is blocked on layout conflict/unavailable and explicit discard/`allowUnload` and relies on nonempty bound owner (not live `currentUser`, which App clears before `authenticated=false`); hidden keepalive failure/unknown reply marks `layoutUnconfirmed` with the unconfirmed notice and keeps dirty when epoch matches, not discarding, still authenticated/bound/dirty and paired base unchanged (silent on epoch mismatch, explicit discard, or base changed by another accepted save); `saveDesktopStateOnce` verifies bound/current owner before sending; `desktop.driver_lease.updated` only observes the remote driver session and returns without marking a dirty tab conflicted or fetching (only placement/instances layout events do); the non-modal notice/discard confirmation is fixed/positioned with `pointer-events: none` on the container and `pointer-events: auto` only on buttons.
 - **Pre-push clearance follow-up:** B1/Separate exit choice state (`createLayoutChoiceState`) from notice state; every resolver settles exactly once on Stay/confirm/cancel/replacement/teardown/forced expiry; Stay preserves underlying notice; other notices/replies cannot remove choice; deliberate logout/account switch bounded-waits active single-flight save (750ms injectable timer via `waitForLayoutSaveToSettle`/`waitAndDecideDeliberateExit`) then proceeds if clean/saveable or shows choice including on timeout (never hangs forever); pointerdown on choice button only renews lease and cannot destroy choice. B2 reversible switch fence instead of failure hook: `Desktop prepareAccountSwitch` sets `layoutSwitchPreparing`/`allowUnload`, keeps paired base/owner/dirty/live channel, captured outgoing direct save adopts accepted state+revision and clears dirty only if UI equals sent; returns `{ cancel }` through `shell-services`; accounts.js routes through `performAccountSwitchAction` which calls the idempotent `prepared?.cancel?.()` exactly once on switch/signout/next-user-switch/logout-all failures before rethrowing original AccountError; confirmed discard calls `suppressActiveLayoutSaveForDiscard` (abort/epoch/slot clear) before setting fence and skips outgoing PUT, deferring discard until success reload; fence blocks schedule/persist/save/flush/live apply and live events observe/ignore with a remote-event flag reconciled on cancel (clean -> trailing refetch, dirty -> conflict notice, idle dirty -> schedule); captured outgoing failure/nonaccepted marks unconfirmed even under fence `allowUnload` (epoch/auth/bound/dirty/same-base guarded) and accepted-with-S2-dirty schedules after fence clears; duplicate deliberate logout guarded by `logoutRunPromise`; failures cancel fence restoring saving/live with state intact. M2 clean live apply uses `createTrailingSingleFlight` (one GET in flight + one coalesced trailing refetch, sequential application order). M3 `desktop.js` keepalive threshold measures UTF-8 bytes (`TextEncoder`, fallback length) <60_000. Low: remove inFlight from blocked-exit predicate, unconfirmed blocks keepalive auto-send, `persistWindowSet` refuses in-flight before mutating windows, pointerdown-only failed-boot retry (no wheel/key flood), remote layout event during own save tracked and reconciled by clean trailing refetch or honest conflict for later S2 edits, unused Desktop imports removed. Docs contradictions marked superseded (keepalive/abort-resend rows, paused standing, no absolute 'never silently erased'). Tests first red before implementation; green: Node desktop 24 pass/0 fail, crash-guard 58 pass/0 fail (34+24), Lab 240, staged R9 2, Bun order 102, `node --check` changed JS pass.
 - **Residuals:** unsaved legacy layout edits can be lost on abrupt tab kill after warning, auth expiry/session loss, or deliberate logout/account switch when the captured save is refused/blocked/unsaved (no durable draft/offline legacy merge); oversized >60_000-byte UTF-8 layout payload falls back non-keepalive and stays dirty/warned; clean-live direct apply mounts newly remote-added heavy windows without boot lazy hydration/suspend (crash holds preserved); missing revision/old server is read-only/writes disabled (no token invented); cross-tab involuntary prepare leaves fence until reload (reload follows regardless); `ci-impact-classify` does not select `desktop-merge.test.mjs`-only changes (gate files unchanged in this lane); required lane CI on the final head is pending/not yet green; no local browser build/Playwright/Go run. Earlier Round 9 follow-up paragraphs above describe the now-removed pending/three-way engine; Option 1 supersedes them.
+
+## Structural reassessment: legacy exit/switch/UI lifecycle (2026-12-26, before further product edits)
+
+Status: written reassessment only. **No product edits were made in this commit**; only this
+assessment and failing E2E coverage in `frontend/tests/crash-guard.spec.js` were added. Evidence is
+pending lane CI (the new E2E tests are expected RED on `b20e6d7921`); no local Playwright/heavy
+build was run.
+
+### Actual UI lifecycle map
+
+- **App (`frontend/src/App.svelte`).** `authState` is `checking | signed_out | signed_in |
+  reconnecting`, `currentUser` is the user prop. `handleLogout` sets `authState = 'signed_out'` and
+  `currentUser = null` **before** POST `/auth/logout` and optional `switchAccount(next_user_id)`.
+  `handleAuthExpired` sets `signed_out`/`currentUser = null`/auth overlay synchronously and never
+  consults Desktop (forced expiry bypass). `onAccountSwitched` (cross-tab involuntary) calls
+  `prepareAccountSwitch()` with no options and then `window.location.reload()` regardless of the
+  result; window `focus` re-checks `/auth/session` when signed in and can transition to signed out
+  without any Desktop exit choice.
+- **Desktop shell-host boundary (`frontend/src/lib/Desktop.svelte`).** `bindShellHost` exposes
+  `logout -> handleLogout` and `prepareAccountSwitch(options)` for deliberate `accounts.js` calls
+  and involuntary cross-tab `shell-services` calls. Desktop mounts `<ModalHost />` once at the end
+  of the shell, mounts the launcher through `ShellSlot name="launcher"`, and currently renders its
+  own fixed `.desktop-layout-notice` / `.desktop-layout-choice` overlay (`z-index: 60`) inside the
+  desktop area with its own `layoutExitChoice`/`layoutChoiceState` resolver and focus handling.
+- **Launcher (`frontend/src/packages/launcher/Launcher.surface.svelte`).** The launcher is its own
+  `role="dialog" aria-modal="true"` surface with a fixed backdrop (`z-index: 9998`) and sheet
+  (`z-index: 9999`), Esc and backdrop close via `close(restoreFocus)`, `accountsBusy` guards, and
+  focus moved to the Close button on mount. Its footer Sign out calls `close(false)` then `logout()`
+  (launcher closes before Desktop `handleLogout`). With multiple accounts, the active account row's
+  Sign out calls `signoutAccount` and keeps the launcher open; Sign out of all accounts keeps it
+  open until reload; account switching keeps it open while `accountsBusy` is true; errors render in
+  `accountsError`. `close(false)` suppresses focus restore.
+- **shell-services / accounts plumbing (`frontend/src/lib/shell-services.ts`,
+  `frontend/src/lib/accounts.js`).** `shell-services.prepareAccountSwitch(options)` forwards to the
+  bound Desktop host and returns its optional reversible `{ cancel }` handle. `accounts.js`
+  `switchAccount`, active `signoutAccount` (including next-account switch) and `logoutAllAccounts`
+  call `prepareAccountSwitch({ deliberate: true })` through `performAccountSwitchAction`; failures
+  cancel the handle once before rethrowing the original `AccountError`. The involuntary cross-tab
+  path is App `onAccountSwitched -> shell-services.prepareAccountSwitch() -> Desktop
+  prepareAccountSwitch(undefined)` followed by reload; the forced expiry path is App
+  `handleAuthExpired` alone.
+- **Why the custom overlay keeps racing.** The custom choice/notice overlay lives at `z-index: 60`
+  while the launcher is `9999` and windows are ~100 (so it can be hidden behind the launcher),
+  implements no focus trap/autofocus/focus return, shares the Desktop reset/teardown lifecycle with
+  notices and pointer/key listeners, and entangles exit choice state with the single-flight save
+  fence and bounded-wait timeout. Timeout callbacks can reopen a choice after teardown/forced
+  expiry; Stay/notices/resolver interactions and duplicate logout calls have repeatedly produced
+  settle/visibility/focus races.
+
+### Existing shell modal mechanism (reusable)
+
+`frontend/src/lib/modal.ts` + `frontend/src/lib/ModalHost.svelte` already provide the shell's modal
+boundary and FilePicker uses it (`frontend/src/lib/file-picker.ts` via `openModal`). One modal at a
+time: `openModal(component, props, { label })` returns a Promise and cancels any previous modal
+(M1); no mounted host resolves `undefined` at once (M2); Esc/backdrop close resolves `undefined`
+(M3); an opener that left focus returns to body (M4). `registerModalHost()` keeps a host count and
+its disposer calls `closeModal(undefined)` so an unmounting host resolves the modal once.
+`ModalHost` draws a fixed backdrop at `z-index: 2147482000` (above every window, prompt bar and the
+launcher 9999), `role="dialog" aria-modal="true"`, `data-modal-autofocus`/focus trap, Tab cycling,
+Esc/backdrop cancel, focus return to opener, and phone full-screen sheet behavior.
+
+### Options
+
+- **A. Reuse the shell modal for the exit choice (recommended, smallest safe design).** Add a small
+  `LayoutExitChoice.svelte` opened with `openModal` from Desktop; Esc/backdrop/Stay resolves stay,
+  explicit Sign out/Switch and discard resolves discard, and unmount/teardown closes the modal
+  exactly once. Remove the custom choice overlay, its z-index, custom focus/tick code and the
+  notice-choice entanglement; keep notices as a non-modal banner. Keep single-flight saves and the
+  reversible switch fence, but mark dirty before the fence return, keep bounded wait plus a session
+  generation guard, and keep fence cancellation/reconcile explicit.
+- **B. Browser `window.confirm` (rejected).** No in-app lifecycle/accessibility control, wrong
+  layering, blocks the page, and cannot show distinct account-switch/logout copy or coordinate
+  focus/teardown cleanly.
+- **C. Retire legacy root when C1 is ready (end state decision).** Move `/` to Exact and delete the
+  legacy shell/compatibility path at cutover; requires root parity/rollback proof and is not
+  available today.
+
+### Unresolved decisions needed from Lead before product edits
+
+1. Approve Option A: replace the custom `layoutExitChoice` overlay/z-index/focus/resolver with the
+   existing `openModal`/`ModalHost` boundary and a small `LayoutExitChoice.svelte`, leaving notices
+   as a non-modal banner.
+2. Failed switch after confirmed discard: retain the dirty layout and reconcile/save with an
+   unconfirmed/conflict notice, or complete the discard? Current cancel path defers discard until
+   success; decide desired post-failure state and notice.
+3. Hung PUT/GET: keep the bounded UI wait (750ms) and no client fetch abort as an explicit residual,
+   or add a defensive abort/timeout? Do not invent model-call-style limits; decide and document.
+4. Prioritize C1 (`/` to Exact) versus more legacy exit/switch work. If C1 is close, Option C
+   dominates and Option A should not be built first.
+5. If modal/exit interaction needs `allowUnload` suppression or cross-tab cancel boundaries, approve
+   the smallest shell-services hook or document the residual instead of changing auth semantics.
+
+No product files were touched in this commit; evidence is the new RED E2E coverage below pending
+lane CI.

@@ -396,3 +396,390 @@ test('a held automatic open also holds a restored window that matches it', async
     stateWindows = WINDOWS;
   }
 });
+
+// ---------------------------------------------------------------------------
+// Legacy layout exit/switch/live-sync E2E coverage (RED on b20e6d7921; these
+// tests describe the target behavior from the structural reassessment).
+// Each test owns its routes/context and releases any held request in finally
+// so a red run fails quickly and never hangs CI.
+// ---------------------------------------------------------------------------
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+async function openMock(browser, { handleAuth, handleApi } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const json = (route, body, status = 200) => route.fulfill({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+    await context.route('**/auth/**', async (route) => {
+      const req = route.request();
+      const p = new URL(req.url()).pathname;
+      if (handleAuth) {
+        const handled = await handleAuth(req, p, (body, status) => json(route, body, status), route);
+        if (handled) return;
+      }
+      if (p === '/auth/session') return json(route, { authenticated: true, user: { id: 'user-1', user_id: 'user-1', email: 'x@example.com', display_name: 'X' } });
+      if (p === '/auth/accounts') return json(route, []);
+      if (p === '/auth/logout') return json(route, {});
+      return json(route, {});
+    });
+    await context.route('**/api/**', async (route) => {
+      const req = route.request();
+      const p = new URL(req.url()).pathname;
+      if (handleApi) {
+        const handled = await handleApi(req, p, (body, status) => json(route, body, status), route);
+        if (handled) return;
+      }
+      if (p === '/api/preferences/theme') return json(route, { theme: { schema_version: 2, id: 'aero-chrome-heart' } });
+      if (p === '/api/media/recents') return json(route, { items: [] });
+      if (p === '/api/shell/bootstrap') return json(route, { ok: true, computer_id: 'computer-demo' });
+      return json(route, { error: 'not mocked' }, 404);
+    });
+    const page = await context.newPage();
+    const live = { ws: null };
+    await page.routeWebSocket(/\/api\/ws/, (ws) => { live.ws = ws; ws.send(JSON.stringify({ type: 'connected' })); });
+    return { context, page, live };
+  } catch (err) {
+    await context.close();
+    throw err;
+  }
+}
+
+async function readyMock(page) {
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-desktop-ready="true"]').first().waitFor({ timeout: 30000 });
+}
+
+test('legacy exit choice renders above the open launcher; Stay keeps session; confirmed discard signs out', async ({ browser }) => {
+  let signedIn = true;
+  const revision = 'sha256:' + 'a'.repeat(64);
+  let putCalls = 0;
+  const handleAuth = async (req, p, json) => {
+    if (p === '/auth/session') {
+      await json(signedIn
+        ? { authenticated: true, user: { id: 'user-1', user_id: 'user-1', email: 'x@example.com', display_name: 'X' } }
+        : { authenticated: false });
+      return true;
+    }
+    if (p === '/auth/accounts') {
+      await json([
+        { user_id: 'user-1', email: 'x@example.com', active: signedIn, signed_in: signedIn },
+        { user_id: 'user-2', email: 'y@example.com', active: false, signed_in: true },
+      ]);
+      return true;
+    }
+    if (p === '/auth/accounts/signout') {
+      signedIn = false;
+      await json({ authenticated: false });
+      return true;
+    }
+    if (p === '/auth/logout') {
+      signedIn = false;
+      await json({});
+      return true;
+    }
+    return false;
+  };
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      await json({ owner_id: 'user-1', windows: WINDOWS, active_window_id: 'w-settings', icon_positions: {}, revision });
+      return true;
+    }
+    putCalls += 1;
+    await json({ error: 'desktop state changed' }, 409);
+    return true;
+  };
+  const { context, page } = await openMock(browser, { handleAuth, handleApi });
+  try {
+    await readyMock(page);
+    // Open a window from the launcher so the layout becomes dirty and the PUT conflicts (409).
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-sheet]')).toBeVisible();
+    const firstApp = page.locator('[data-desk-sheet-app]').first();
+    await expect(firstApp).toBeVisible();
+    await firstApp.click();
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="conflict"]')).toBeVisible({ timeout: 10000 });
+    expect(putCalls).toBeGreaterThan(0);
+
+    // Reopen the launcher (z-index 9999) and trigger the deliberate active-account sign-out action
+    // while blocked dirty; the launcher stays open, so the exit choice must render above it.
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-sheet]')).toBeVisible();
+    await expect(page.locator('[data-desk-accounts]')).toBeVisible();
+    await page.locator('[data-desk-account][data-active="true"] [data-desk-account-signout]').click();
+    const choice = page.locator('[data-desktop-layout-choice]');
+    const stay = page.locator('[data-desktop-layout-choice] [data-desktop-layout-stay]');
+    await expect(choice).toBeVisible();
+    await expect(page.locator('[data-desk-sheet]')).toBeVisible();
+    const top = await page.evaluate(() => {
+      const button = document.querySelector('[data-desktop-layout-choice] [data-desktop-layout-stay]');
+      const panel = button && button.closest('[data-desktop-layout-choice]');
+      if (!button || !panel) return { inside: false, z: '' };
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return { inside: Boolean(hit && hit.closest('[data-desktop-layout-choice]')), z: getComputedStyle(panel).zIndex };
+    });
+    expect(Number(top.z)).toBeGreaterThan(9999);
+    expect(top.inside).toBe(true);
+
+    await stay.click();
+    await expect(choice).toHaveCount(0);
+    await expect(page.locator('[data-desktop][data-authenticated="true"]')).toBeVisible();
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="conflict"]')).toBeVisible();
+
+    // Invoke again and confirm discard: the account sign-out proceeds and reloads signed out.
+    await page.locator('[data-desk-account][data-active="true"] [data-desk-account-signout]').click();
+    await expect(choice).toBeVisible();
+    await page.locator('[data-desktop-layout-choice] [data-desktop-layout-confirm-switch]').click();
+    await expect(page.locator('.app-root')).toHaveAttribute('data-auth-state', 'signed_out', { timeout: 10000 });
+    await expect(page.locator('[data-desktop][data-authenticated="true"]')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('failed deliberate account switch cancels the fence and keeps edits made during preparation', async ({ browser }) => {
+  let revision = 'sha256:' + 'b'.repeat(64);
+  let puts = 0;
+  const putBodies = [];
+  const switchStarted = deferred();
+  const releaseSwitch = deferred();
+  const switchHandled = deferred();
+  const handleAuth = async (req, p, json) => {
+    if (p === '/auth/session') {
+      await json({ authenticated: true, user: { id: 'user-1', user_id: 'user-1', email: 'x@example.com', display_name: 'X' } });
+      return true;
+    }
+    if (p === '/auth/accounts') {
+      await json([
+        { user_id: 'user-1', email: 'x@example.com', active: true, signed_in: true },
+        { user_id: 'user-2', email: 'y@example.com', active: false, signed_in: true },
+      ]);
+      return true;
+    }
+    if (p === '/auth/accounts/switch') {
+      switchStarted.resolve();
+      try {
+        await releaseSwitch.promise;
+        await json({ error: 'that account is signed out', reason: 'member_signed_out' }, 403);
+      } catch (_err) {
+        // Request/context closed during a red run.
+      }
+      switchHandled.resolve();
+      return true;
+    }
+    return false;
+  };
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      await json({ owner_id: 'user-1', windows: [], active_window_id: '', icon_positions: {}, revision });
+      return true;
+    }
+    const body = JSON.parse(req.postData() || '{}');
+    putBodies.push(body);
+    if (body.expected_revision !== revision) {
+      await json({ error: 'desktop state changed' }, 409);
+      return true;
+    }
+    puts += 1;
+    revision = 'sha256:' + String(puts).padStart(64, 'c');
+    await json({ revision });
+    return true;
+  };
+  const { context, page } = await openMock(browser, { handleAuth, handleApi });
+  try {
+    await readyMock(page);
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-desk-accounts]')).toBeVisible();
+    await page.locator('[data-desk-account][data-active="false"] [data-desk-account-switch]').click();
+    await switchStarted.promise;
+    // Close the launcher while the switch POST is pending; the reversible fence is active.
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-desk-sheet]')).toHaveCount(0);
+    // Layout edit made during the switch fence: open a window from the desktop icon.
+    await page.locator('[data-desktop-icon-id="settings"]').click();
+    await expect(page.locator('[data-window]')).toHaveCount(1, { timeout: 5000 });
+    releaseSwitch.resolve();
+    await switchHandled.promise;
+    // The edit must not be silently lost: dirty survives or the cancelled fence reconciles a save/PUT.
+    await expect.poll(async () => {
+      const dirty = await page.locator('[data-desktop]').getAttribute('data-desktop-dirty');
+      return dirty === 'true' || putBodies.length > 0;
+    }, { timeout: 5000 }).toBe(true);
+    await expect(page.locator('[data-window]')).toHaveCount(1);
+    if (putBodies.length > 0) {
+      expect(putBodies[putBodies.length - 1].windows.length).toBeGreaterThan(0);
+    }
+  } finally {
+    releaseSwitch.resolve();
+    switchHandled.resolve();
+    await Promise.resolve();
+    await context.close();
+  }
+});
+
+test('forced expiry during bounded logout wait cancels the deadline and offers no stale exit choice', async ({ browser }) => {
+  let sessionAuth = true;
+  let logoutCalls = 0;
+  const revision = 'sha256:' + 'd'.repeat(64);
+  const putStarted = deferred();
+  const releasePut = deferred();
+  const handleAuth = async (req, p, json) => {
+    if (p === '/auth/session') {
+      await json(sessionAuth
+        ? { authenticated: true, user: { id: 'user-1', user_id: 'user-1', email: 'x@example.com', display_name: 'X' } }
+        : { authenticated: false });
+      return true;
+    }
+    if (p === '/auth/accounts') {
+      await json([]);
+      return true;
+    }
+    if (p === '/auth/logout') {
+      logoutCalls += 1;
+      await json({});
+      return true;
+    }
+    return false;
+  };
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      await json({ owner_id: 'user-1', windows: WINDOWS, active_window_id: 'w-settings', icon_positions: {}, revision });
+      return true;
+    }
+    putStarted.resolve();
+    try {
+      await releasePut.promise;
+      await json({ revision: 'sha256:' + 'e'.repeat(64) });
+    } catch (_err) {
+      // Request/context closed during a red run.
+    }
+    return true;
+  };
+  const { context, page } = await openMock(browser, { handleAuth, handleApi });
+  try {
+    await readyMock(page);
+    // A layout edit starts a PUT that is held (hung network); the save stays outstanding.
+    await page.locator('[data-window][data-window-id="w-settings"] [data-window-minimize]').click();
+    await putStarted.promise;
+    await page.locator('[data-desk-menu-button]').click();
+    await expect(page.locator('[data-prompt-surface-logout]')).toBeVisible();
+    const clickedAt = Date.now();
+    await page.locator('[data-prompt-surface-logout]').click();
+    // Deliberate logout is now in its bounded wait for the outstanding save.
+    await page.waitForTimeout(100);
+    // Deterministic forced expiry/session loss while the bounded wait is pending.
+    sessionAuth = false;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('.app-root')).toHaveAttribute('data-auth-state', 'signed_out', { timeout: 10000 });
+    const remaining = Math.max(0, 1000 - (Date.now() - clickedAt));
+    if (remaining > 0) await page.waitForTimeout(remaining);
+    // The old bounded-wait deadline must not open a stale choice on the public/expired shell.
+    await expect(page.locator('[data-desktop-layout-choice]')).toHaveCount(0);
+    await expect(page.locator('[data-desktop-layout-confirm-logout]')).toHaveCount(0);
+    expect(logoutCalls).toBe(0);
+  } finally {
+    releasePut.resolve();
+    await context.close();
+  }
+});
+
+test('stale live GET from an old base cannot overwrite an accepted save; next save uses the accepted base', async ({ browser }) => {
+  const R0 = 'sha256:' + '0'.repeat(64);
+  const R_STALE = 'sha256:' + '2'.repeat(64);
+  const R_ACCEPTED = 'sha256:' + '1'.repeat(64);
+  const R_NEXT = 'sha256:' + '3'.repeat(64);
+  let currentRevision = R0;
+  let serverState = {
+    windows: WINDOWS.map((w) => ({ ...w })),
+    active_window_id: 'w-settings',
+  };
+  let getCount = 0;
+  const get2Started = deferred();
+  const releaseGet2 = deferred();
+  const putBodies = [];
+  const handleApi = async (req, p, json) => {
+    if (p !== '/api/desktop/state') return false;
+    if (req.method() === 'GET') {
+      getCount += 1;
+      if (getCount === 1) {
+        await json({ owner_id: 'user-1', ...serverState, icon_positions: {}, revision: currentRevision });
+        return true;
+      }
+      if (getCount === 2) {
+        get2Started.resolve();
+        try {
+          await releaseGet2.promise;
+          await json({
+            owner_id: 'user-1',
+            windows: WINDOWS.map((w) => ({ ...w, title: 'Stale' })),
+            active_window_id: 'w-settings',
+            icon_positions: {},
+            revision: R_STALE,
+          });
+        } catch (_err) {
+          // Request/context closed during a red run.
+        }
+        return true;
+      }
+      await json({ owner_id: 'user-1', ...serverState, icon_positions: {}, revision: currentRevision });
+      return true;
+    }
+    const body = JSON.parse(req.postData() || '{}');
+    putBodies.push(body);
+    if (body.expected_revision !== currentRevision) {
+      await json({ error: 'desktop state changed' }, 409);
+      return true;
+    }
+    currentRevision = currentRevision === R0 ? R_ACCEPTED : R_NEXT;
+    serverState = { windows: body.windows, active_window_id: body.active_window_id };
+    await json({ revision: currentRevision });
+    return true;
+  };
+  const { context, page, live } = await openMock(browser, { handleApi });
+  try {
+    await readyMock(page);
+    await expect(page.locator('[data-window][data-window-id="w-settings"]')).toBeVisible();
+    expect(getCount).toBe(1);
+    // A live layout event starts a GET which we hold (slow network).
+    await expect.poll(() => live.ws !== null).toBe(true);
+    live.ws.send(JSON.stringify({
+      type: 'event',
+      kind: 'desktop.window_placement.updated',
+      stream_seq: 1,
+      payload: { source_session_id: 'another-session' },
+    }));
+    await get2Started.promise;
+    // While the live GET is held, a local edit (maximize) is accepted by PUT with the new base.
+    await page.locator('[data-window][data-window-id="w-settings"] [data-window-maximize]').click();
+    await expect.poll(() => putBodies.length, { timeout: 5000 }).toBeGreaterThan(0);
+    expect(putBodies[0].expected_revision).toBe(R0);
+    await expect.poll(() => currentRevision, { timeout: 5000 }).toBe(R_ACCEPTED);
+    await expect(page.locator('[data-window][data-window-id="w-settings"]')).toHaveAttribute('data-window-mode', 'maximized');
+    // Release the stale GET (old base R0 -> stale state/revision). It must be dropped and a
+    // trailing refetch must not revert the accepted UI.
+    releaseGet2.resolve();
+    await expect(page.locator('[data-window][data-window-id="w-settings"]')).toHaveAttribute('data-window-mode', 'maximized', { timeout: 4000 });
+    await expect(page.locator('[data-window][data-window-id="w-settings"]')).not.toContainText('Stale');
+    // The next local edit must save against the accepted base, not the stale GET's token.
+    await page.locator('[data-window][data-window-id="w-settings"] [data-window-minimize]').click();
+    await expect.poll(() => putBodies.length, { timeout: 5000 }).toBeGreaterThan(1);
+    expect(putBodies[1].expected_revision).toBe(R_ACCEPTED);
+    await expect(page.locator('[data-desktop-layout-notice][data-desktop-layout-notice-kind="conflict"]')).toHaveCount(0);
+    await expect(page.locator('[data-window][data-window-id="w-settings"]')).toHaveAttribute('data-window-mode', 'minimized');
+  } finally {
+    releaseGet2.resolve();
+    await context.close();
+  }
+});
