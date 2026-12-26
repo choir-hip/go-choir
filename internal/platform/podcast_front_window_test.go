@@ -7,8 +7,8 @@ package platform
 //        PutPodcastClips rejects a clip for a story on page 2, or unfiltered
 //        ListPodcastClips omits that clip while returning page-1 clips.
 //   FW2. ListPodcastClips keeps paginating past stories older than
-//        PodcastClipsDefaultWindow (72h) or returns clips for stories outside
-//        the 72h window.
+//        PodcastClipsDefaultWindow (168h) or returns clips for stories outside
+//        the 168h window.
 //   FW3. Batched loadClipsForRoutes disagrees with storyClips on route order,
 //        stable-first / Support-desc order, podcastClipsPerStory cap (6),
 //        featured-feed filtering, or tombstoned clips / missing episodes.
@@ -64,6 +64,9 @@ func seedManyFrontStories(t *testing.T, f frontFixture, count int, baseTime time
 }
 
 func TestPodcastFrontWindowPaginationAcrossPages(t *testing.T) { // FW1, FW2, FW4
+	if PodcastClipsDefaultWindow != 168*time.Hour {
+		t.Fatal("expected seven days of clips")
+	}
 	f := newFrontFixture(t)
 	ctx := context.Background()
 	feedURL := "https://feeds.example.test/fw.xml"
@@ -79,14 +82,14 @@ func TestPodcastFrontWindowPaginationAcrossPages(t *testing.T) { // FW1, FW2, FW
 	seedTranscript(t, f, epID, 900, "the bridge reopened today", nil)
 
 	// 125 recent stories across 2 front pages (i=0 newest .. i=124 oldest),
-	// spaced 10 minutes apart so all 125 sit inside the 72h window.
+	// spaced 10 minutes apart so all 125 sit inside the 168h window.
 	now := time.Now().UTC().Truncate(time.Second)
 	routes := seedManyFrontStories(t, f, 125, now.Add(-time.Minute), 10*time.Minute)
 	page1Route := routes[2]
 	page2Route := routes[115]
 
-	// Add 10 older stories well past the 72h clip window.
-	oldBase := now.Add(-90 * time.Hour)
+	// Add 10 older stories well past the 168h clip window.
+	oldBase := now.Add(-192 * time.Hour)
 	oldRoutes := make([]string, 10)
 	for i := 0; i < 10; i++ {
 		doc := fmt.Sprintf("doc-fw-old-%02d", i)
@@ -95,7 +98,7 @@ func TestPodcastFrontWindowPaginationAcrossPages(t *testing.T) { // FW1, FW2, FW
 		oldRoutes[i] = resp.RoutePath
 	}
 
-	// FW1: PutPodcastClips accepts clips on page 1, page 2, and a 90h story (within 30d).
+	// FW1: PutPodcastClips accepts clips on page 1, page 2, and a 192h story (within 30d).
 	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{
 		{StoryRoute: page1Route, EpisodeID: epID, Start: 10, End: 40, Quote: "the bridge reopened", Support: 0.8},
 		{StoryRoute: page2Route, EpisodeID: epID, Start: 50, End: 80, Quote: "the bridge reopened", Support: 0.9},
@@ -104,7 +107,7 @@ func TestPodcastFrontWindowPaginationAcrossPages(t *testing.T) { // FW1, FW2, FW
 		t.Fatalf("PutPodcastClips across pages: n=%d err=%v, want 3, nil", n, err)
 	}
 
-	// FW1 + FW2: unfiltered ListPodcastClips returns page-1 and page-2 clips, omits the 90h clip.
+	// FW1 + FW2: unfiltered ListPodcastClips returns page-1 and page-2 clips, omits the 192h clip.
 	f.svc.podcastCache.reset()
 	got, err := f.svc.ListPodcastClips(ctx, nil, nil, 0)
 	if err != nil {
@@ -118,16 +121,16 @@ func TestPodcastFrontWindowPaginationAcrossPages(t *testing.T) { // FW1, FW2, FW
 		t.Fatalf("ListPodcastClips missing recent clips: page1=%v page2=%v (got %d clips)", found[page1Route], found[page2Route], len(got.Clips))
 	}
 	if found[oldRoutes[0]] {
-		t.Fatalf("ListPodcastClips leaked out-of-window (90h) clip %s", oldRoutes[0])
+		t.Fatalf("ListPodcastClips leaked out-of-window (192h) clip %s", oldRoutes[0])
 	}
 
-	// FW2: recentPodcastStories stops at the 72h boundary (125 seeded + 3 from newFrontFixture, excluding the 10 at 90h).
+	// FW2: recentPodcastStories stops at the 168h boundary (125 seeded + 3 from newFrontFixture, excluding the 10 at 192h).
 	inWindow, err := f.svc.recentPodcastStories(ctx, PodcastClipsDefaultWindow)
 	if err != nil {
 		t.Fatalf("recentPodcastStories: %v", err)
 	}
 	if len(inWindow) != 128 {
-		t.Fatalf("recentPodcastStories(72h) len=%d, want 128", len(inWindow))
+		t.Fatalf("recentPodcastStories(168h) len=%d, want 128", len(inWindow))
 	}
 
 	// FW4: opinion pieces and unknown routes are still rejected.
@@ -279,9 +282,9 @@ func TestPodcastFrontBatchEarlyExitScanCapAndNeedRoutes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// 45 recent stories (plus 3 from newFrontFixture = 48 inside 72h) and 25 old stories at 90h.
+	// 45 recent stories (plus 3 from newFrontFixture = 48 inside 168h) and 25 old stories at 192h.
 	recentRoutes := seedManyFrontStories(t, f, 45, now.Add(-time.Minute), 10*time.Minute)
-	oldBase := now.Add(-90 * time.Hour)
+	oldBase := now.Add(-192 * time.Hour)
 	for i := 0; i < 25; i++ {
 		doc := fmt.Sprintf("doc-fw-cap-old-%02d", i)
 		publishStoryRevision(t, f.svc, doc, 1, fmt.Sprintf("Cap Old %02d", i), "Old.", nil)
@@ -293,7 +296,7 @@ func TestPodcastFrontBatchEarlyExitScanCapAndNeedRoutes(t *testing.T) {
 		podcastFrontBatchSize, podcastRecentFrontScanMax = origBatch, origMax
 	}()
 
-	// 1. Multi-batch early exit at 72h cutoff.
+	// 1. Multi-batch early exit at 168h cutoff.
 	podcastFrontBatchSize = 20
 	podcastRecentFrontScanMax = 200
 	gotRoutes, err := f.svc.recentPodcastStoryRoutes(ctx, PodcastClipsDefaultWindow)

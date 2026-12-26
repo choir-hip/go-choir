@@ -25,13 +25,13 @@ const (
 	podcastReadCacheEntries  = 256
 	podcastReadLoadTimeout   = 30 * time.Second
 	// PodcastClipsDefaultWindow is how far back the unfiltered read looks.
-	PodcastClipsDefaultWindow = 72 * time.Hour
+	PodcastClipsDefaultWindow = 168 * time.Hour
 )
 
 // podcastReadCache holds recent answers of the public reads for a short time
 // and coalesces concurrent misses per key (singleflight). Explicit ?route=
 // requests bound work at 60 routes of at most podcastClipsPerStory (6) clips
-// each (or 100 popular feeds); the unfiltered 72-hour read scans lightweight
+// each (or 100 popular feeds); the unfiltered 168-hour read scans lightweight
 // publication metadata rows up to podcastRecentFrontScanMax and coalesces
 // concurrent refreshes here. A reset() bumps gen so an in-flight read started
 // before a write or delisting never writes a stale answer back. It holds at

@@ -68,7 +68,8 @@ var (
 	// frontPublicationBatch query reads.
 	podcastFrontBatchSize = 500
 	// podcastRecentFrontScanMax caps publication metadata rows scanned while
-	// locating stories inside the requested window (>7 days at ~650/day).
+	// locating stories inside the requested window. Seven days at ~650
+	// publications a day is ~4,550 rows, so a denser week is cut off (logged).
 	podcastRecentFrontScanMax = 5000
 )
 

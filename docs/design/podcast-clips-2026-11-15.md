@@ -112,7 +112,9 @@ next week probably". So `podcast-worker serve` is the long-running mode.
 
 - **What it does.** Every 30 minutes it polls the feed list and posts the new
   items; between polls it asks the platform for episodes without a transcript
-  (newest first, published within 72 hours), transcribes ONE at a time, posts
+  (newest first, published within 336 hours: `podcastworker.DefaultSince`, the
+  default of both commands' `--since-hours`; this is the queue's lookback, not
+  how much of an RSS feed is read), transcribes ONE at a time, posts
   the transcript, and loops at once. When nothing is pending it sleeps 30 s,
   doubling to 10 minutes, and starts over from 30 s when work appears.
 - **Restart and kill.** The platform's episode list is the queue: an episode
@@ -293,7 +295,7 @@ transcript inside its own times, on a featured feed, for a story on the front).
   over normalised tokens with a tolerant match for names, content-driven clips from the 24 s fingerprint floor and 45 s preferred substantive minimum up to 240 s on
   segment boundaries, a quote that is a prefix of what was said); keeps, for each
   story, the passages of episodes published from 48 hours before the story's last
-  update to 6 hours after it, at most one per episode, best first; and writes
+  update to 168 hours after it, at most one per episode, best first; and writes
   `{"generated_at", "candidates":[{story_route, story_version, story_title,
   story_dek, episode_id, show, episode_title, published, start, end, quote,
   passage, score}]}`.
@@ -324,6 +326,43 @@ change to the owner's gate: an owner decision. The old code is in git (restore i
 by reverting the commit that removed it, the one that adds this section), and
 `internal/podcastmatch` is kept for it.
 
+### 3.7 The week window and its bounds (2026-12-26)
+
+A story stays matchable for 168 hours after its last update. The automatic
+matcher and the candidates file take episodes published from 48 hours before
+that update to 168 hours after it. `serve`, `match` and `repair` run the same
+code in `internal/podcastworker`; "3.6 NOT BUILT" above is about the removed
+model judge, not this rule-based matcher.
+
+Coverage is bounded, not complete:
+
+- The matcher and repair pass read at most 2,000 front stories (20 pages). One
+  week held 1,822 live stories when the cap was approved.
+- The transcribed-episode listing answers at most 3,000, newest first. The
+  matcher asks back to 48 hours before its oldest story, up to 9 days, so a
+  denser span loses its oldest episodes.
+- The platform's front walk reads at most 5,000 publication rows.
+- The queue looks back 336 hours, but an episode older than 9 days cannot match
+  any story still in the window.
+
+Costs that grew with the window and are not measured:
+
+- Passage hints go in batches of 25 routes, and each batch walks the last 30
+  days of front publications, building every story it passes: 80 walks a run at
+  2,000 stories. One date window covers the whole run, so out-of-window passages
+  can take a story's hint slots and are then refused by the time rule.
+- A run reads held clips for every story (50 routes a request) and, after a
+  restart, every listed transcript one request at a time.
+- The unfiltered clips read loads the clips of every route in the week before it
+  applies `limit`, under a 30 s load timeout and a 30 s cache.
+- More stories compete under the margin rule; precision has not been measured
+  again against judged files.
+
+To measure after deploy: stories considered, passages scored, hints, accepted,
+requests and wall time per matcher run; the "hit safety cap" and truncated
+listing log lines; passage-hint and unfiltered-read latency and timeouts on
+corpusd; worker memory; transcription queue depth and lag.
+
 ## 4. What the phone receives (the exact shapes; do not change without the lead)
 
 ### 4.1 `GET /api/platform/podcast-clips`
@@ -331,8 +370,9 @@ by reverting the commit that removed it, the one that adds this section), and
 Public, no sign-in, no computer (like `/api/platform/publications/front`).
 Query: `route` (repeatable, at most 60; a story's bare route, `route.bare`
 of the front list) to ask for named stories; with no `route`, the clips of
-every story updated in the last 72 hours that has any (the front page in bulk, one
-request). `limit` (default 120, at most 200). `Cache-Control: public,
+every story updated in the last 168 hours that has any, newest story first, in one
+request. `limit` (default 180, at most 300) cuts the answer, so one read does
+not carry the whole week when it holds more clips; named routes reach the rest. `Cache-Control: public,
 max-age=60`. 400 on a bad query; 405 not GET.
 
 ```json

@@ -34,18 +34,17 @@ import (
 )
 
 // StoryWindow is how long a story stays matchable: the platform serves clips
-// for stories of the front updated within 72 hours (podcast_read.go).
-const StoryWindow = 72 * time.Hour
+// for stories of the front updated within 168 hours (podcast_read.go).
+const StoryWindow = 168 * time.Hour
 
 // defaultMatchStories is how many newest front stories Matcher.Run and
-// Repairer.Run request by default when no explicit count is set (~24-30h at
-// ~650 stories/day, covering the 3-24h podcast publication lag).
-const defaultMatchStories = 800
+// Repairer.Run request by default when no explicit count is set.
+const defaultMatchStories = 2000
 
 // matcherAlgoVersion is hashed into each story's episode-set digest so an
 // upgrade of the clip extractor or default matcher window/cap re-matches
 // recent transcripts once cleanly.
-const matcherAlgoVersion = "full-segment-v5"
+const matcherAlgoVersion = "full-segment-v6"
 
 const defaultPassageHintsPerStory = 16
 

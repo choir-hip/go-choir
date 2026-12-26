@@ -28,9 +28,9 @@ import (
 const (
 	gistRunes            = 700
 	episodesBeforeStory  = 48 * time.Hour
-	episodesAfterStory   = 48 * time.Hour
+	episodesAfterStory   = StoryWindow
 	candidateWindowsKept = 12
-	frontMaxPages        = 10
+	frontMaxPages        = (defaultMatchStories + 99) / 100
 )
 
 // FrontStory is a story of the paper's front list.
@@ -237,7 +237,7 @@ func gistOf(title, dek, body string) string {
 
 // BuildCandidates ranks the paper's recent stories against the stored
 // transcripts and returns, for each story, up to perStory passages from
-// episodes published within two days before it and six hours after its last
+// episodes published from 48 hours before to StoryWindow after its last
 // update, on segment boundaries, best first, at most one per episode.
 func BuildCandidates(ctx context.Context, c *Client, stories, perStory int, logf func(string, ...any)) (*CandidatesFile, error) {
 	if logf == nil {

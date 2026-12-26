@@ -97,7 +97,7 @@ type Params struct {
 
 // DefaultParams are the shipped thresholds.
 var DefaultParams = Params{
-	Before: 48 * time.Hour, After: 48 * time.Hour,
+	Before: 48 * time.Hour, After: 168 * time.Hour,
 	MinScore: 0.15, MinMargin: 0.5, MinEntities: 2, MinEntityShare: 0.3, MinNameShare: 0.4, MinTopic: 1, MinFocus: 0.4,
 	RareDF: 0.05, RareTermDF: 0.03, MaxOthers: 1, PerStory: 6, TopK: 24,
 }

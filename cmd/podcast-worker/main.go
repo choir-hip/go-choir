@@ -51,7 +51,7 @@ func main() {
 	keyFile := fs.String("api-key-file", "", "file holding an operator API key (never printed)")
 	feeds := fs.String("feeds", "config/podcast-feeds.json", "the feed list")
 	perFeed := fs.Int("per-feed", 3, "newest items of each feed to record")
-	sinceHours := fs.Int("since-hours", 72, "transcribe episodes published within this many hours")
+	sinceHours := fs.Int("since-hours", int(podcastworker.DefaultSince/time.Hour), "transcribe episodes published within this many hours")
 	maxEpisodes := fs.Int("max-episodes", 100, "most episodes to transcribe in one run")
 	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (0: all)")
 	ffmpeg := fs.String("ffmpeg", "ffmpeg", "ffmpeg binary")

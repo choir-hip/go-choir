@@ -52,7 +52,7 @@ func main() {
 	spool := fs.String("spool-dir", "", "the shared spool directory (a fixed-size filesystem)")
 	stateDir := fs.String("state-dir", "", "where the match state, the in-flight marker and the fingerprint tracks are kept")
 	perFeed := fs.Int("per-feed", 3, "newest items of each feed to record")
-	sinceHours := fs.Int("since-hours", 72, "transcribe episodes published within this many hours")
+	sinceHours := fs.Int("since-hours", int(podcastworker.DefaultSince/time.Hour), "transcribe episodes published within this many hours")
 	maxEpisodes := fs.Int("max-episodes", 150, "episodes asked for at each poll")
 	maxMinutes := fs.Int("max-minutes", 180, "transcribe at most this many minutes from the start of an episode (the spool bounds it, not tstt)")
 	jobs := fs.Int("jobs", 1, "episodes in flight at once (the decode side runs as many)")

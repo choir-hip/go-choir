@@ -4,9 +4,9 @@ package podcastmatch
 //
 //  1. DefaultParams caps stories at PerStory=3 instead of 6, refusing a valid
 //     4th-6th clip from distinct episodes with RuleCap (or accepting a 7th).
-//  2. DefaultParams sets After=6h instead of 48h, rejecting deep-analysis
-//     episodes published 24h-44h after a story update with RuleTime (or
-//     accepting an episode 52h after update).
+//  2. DefaultParams sets After below 168h, rejecting deep-analysis
+//     episodes published 24h-167h after a story update with RuleTime (or
+//     accepting an episode 169h after update).
 //  3. DefaultParams sets TopK=12 instead of 24.
 //  4. MatchSubjectsWithHints does not admit a valid hinted passage missed by
 //     BM25 TopK, duplicates an already-ranked BM25 window, or bypasses time,
@@ -50,8 +50,8 @@ func TestDefaultParamsDensityValues(t *testing.T) {
 	if DefaultParams.PerStory != 6 {
 		t.Fatalf("DefaultParams.PerStory = %d, want 6", DefaultParams.PerStory)
 	}
-	if DefaultParams.After != 48*time.Hour {
-		t.Fatalf("DefaultParams.After = %v, want 48h", DefaultParams.After)
+	if DefaultParams.Before != 48*time.Hour || DefaultParams.After != 168*time.Hour {
+		t.Fatalf("DefaultParams.After = %v, want 168h", DefaultParams.After)
 	}
 	if DefaultParams.TopK != 24 {
 		t.Fatalf("DefaultParams.TopK = %d, want 24", DefaultParams.TopK)
@@ -90,7 +90,7 @@ func TestDensityCapAcceptsSixRefusesSeventh(t *testing.T) {
 	}
 }
 
-func TestDensityAfterWindowAccepts44hRefuses52h(t *testing.T) {
+func TestDensityAfterWindowAccepts167hRefuses169h(t *testing.T) {
 	stories, eps, _ := fixture()
 	var keep []Episode
 	for _, e := range eps {
@@ -104,12 +104,12 @@ func TestDensityAfterWindowAccepts44hRefuses52h(t *testing.T) {
 			"Harborview operators told investigators forty passengers sustained injuries near the damaged pier.",
 			"Coast guard inspectors documented hydraulic leaks across the vessel rudder assembly.",
 			"Commuter boats redirected around Tessaly Bay while divers filmed underwater fractures."),
-		distinctFerryEpisodeWords("ferry-44h", "audio-44h", 44*time.Hour,
+		distinctFerryEpisodeWords("ferry-167h", "audio-167h", 167*time.Hour,
 			"Two days after the Marlin struck the pier in Tessaly Bay, unions demanded new checks.",
 			"Forty injured travellers were released from clinics while Harborview suspended evening routes.",
 			"Dockside mechanics examined steering cables aboard the vessel under coast guard oversight.",
 			"Local mayors urged federal regulators to overhaul harbor safety inspections nationwide."),
-		distinctFerryEpisodeWords("ferry-52h", "audio-52h", 52*time.Hour,
+		distinctFerryEpisodeWords("ferry-169h", "audio-169h", 169*time.Hour,
 			"A weekend wrap noted the Marlin ferry crash against the pier in Tessaly Bay.",
 			"Forty people had been hurt during the Harborview crossing after steering failed.",
 			"Coast guard analysts planned hearings on ferry maintenance logs next Tuesday.",
@@ -123,14 +123,14 @@ func TestDensityAfterWindowAccepts44hRefuses52h(t *testing.T) {
 	for _, a := range res.Accepted {
 		got[a.EpisodeKey] = true
 	}
-	if !got["ferry-24h"] || !got["ferry-44h"] {
-		t.Fatalf("expected 24h and 44h post-update episodes accepted, got %v (rejected=%v)", got, res.Rejected)
+	if !got["ferry-24h"] || !got["ferry-167h"] {
+		t.Fatalf("expected 24h and 167h post-update episodes accepted, got %v (rejected=%v)", got, res.Rejected)
 	}
-	if got["ferry-52h"] {
-		t.Fatalf("expected 52h post-update episode rejected by RuleTime, got %v", got)
+	if got["ferry-169h"] {
+		t.Fatalf("expected 169h post-update episode rejected by RuleTime, got %v", got)
 	}
 	if res.Rejected[RuleTime] == 0 {
-		t.Fatalf("expected RuleTime rejection for 52h episode, rejected=%v", res.Rejected)
+		t.Fatalf("expected RuleTime rejection for 169h episode, rejected=%v", res.Rejected)
 	}
 }
 
@@ -148,7 +148,7 @@ func TestMatchSubjectsWithHintsAdmitsMissedPassageAndKeepsGates(t *testing.T) {
 		"The Harborview vessel Marlin lost steering near the Tessaly Bay pier during the morning crossing.",
 		"Coast guard crews aided forty injured passengers on the ferry Marlin at Tessaly Bay.",
 		"Harborview confirmed the Marlin pier collision and coast guard steering review.")
-	hintedEp := distinctFerryEpisodeWords("ep-hinted", "audio-hinted", 30*time.Hour,
+	hintedEp := distinctFerryEpisodeWords("ep-hinted", "audio-hinted", 144*time.Hour,
 		"Yesterday's maritime panel examined why the Marlin struck a pier in Tessaly Bay.",
 		"Forty travellers suffered bruises when steering failed aboard the Harborview vessel.",
 		"Coast guard inspectors focused on pump maintenance schedules and crew logs.",
@@ -158,7 +158,7 @@ func TestMatchSubjectsWithHintsAdmitsMissedPassageAndKeepsGates(t *testing.T) {
 		"Harborview promised compensation for forty commuters injured along the battered pier.",
 		"Insurance underwriters priced higher premiums after coast guard examiners flagged steering wear.",
 		"Port managers rescheduled freight deliveries until divers clear concrete debris.")
-	oldEp := distinctFerryEpisodeWords("ep-hinted-old", "audio-hinted-old", 60*time.Hour,
+	oldEp := distinctFerryEpisodeWords("ep-hinted-old", "audio-hinted-old", 180*time.Hour,
 		"A late recap revisited the Marlin collision against the pier in Tessaly Bay.",
 		"Forty people were treated when Harborview lost steering on that morning route.",
 		"Coast guard investigators scheduled follow-up interviews with dock pilots.",

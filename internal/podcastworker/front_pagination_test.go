@@ -6,9 +6,9 @@ package podcastworker
 //        duplicates an overlapping route across pages, or exceeds limit (250).
 //   PW2. Client.Front fails on empty next_cursor (legacy server) or loops
 //        indefinitely when the server repeats the same next_cursor.
-//   PW3. Matcher.Run passes hardcoded 100 instead of limit (default 400 or
+//   PW3. Matcher.Run passes hardcoded 100 instead of limit (default 2000 or
 //        explicit m.Stories) to B.Front, or fails to match a story at index >100.
-//   PW4. Repairer.Run passes hardcoded 100 instead of defaultMatchStories (400)
+//   PW4. Repairer.Run passes hardcoded 100 instead of defaultMatchStories (2000)
 //        to B.Front.
 
 import (
@@ -250,5 +250,35 @@ func TestClientClipsRequestsLimit300And50Routes(t *testing.T) {
 	}
 	if seenLimit != "300" || seenRoutes != 50 {
 		t.Fatalf("Client.Clips query: limit=%q routes=%d, want '300' and 50", seenLimit, seenRoutes)
+	}
+}
+
+// Failures: ten pages truncate the front, stale defaults exclude late episodes,
+// or old fingerprints keep stories from being matched again.
+func TestMultiDayFront(t *testing.T) {
+	var cfg ServeConfig
+	cfg.defaults()
+	if cfg.Since != 336*time.Hour || StoryWindow != 168*time.Hour || episodesAfterStory != StoryWindow || episodesBeforeStory != 48*time.Hour || defaultMatchStories != 2000 || matcherAlgoVersion != "full-segment-v6" {
+		t.Error("multi-day defaults out of sync")
+	}
+	now := time.Now()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var start int
+		if c := r.URL.Query().Get("cursor"); c != "" {
+			if _, err := fmt.Sscan(c, &start); err != nil {
+				http.Error(w, "cursor", 400)
+				return
+			}
+		}
+		var stories []FrontStory
+		for i := start; i < start+100; i++ {
+			stories = append(stories, makeFrontStory(i, now))
+		}
+		json.NewEncoder(w).Encode(map[string]any{"stories": stories, "next_cursor": fmt.Sprint(start + 100)})
+	}))
+	defer srv.Close()
+	got, err := mustNewFrontClient(t, srv.URL).Front(context.Background(), 2000)
+	if err != nil || len(got) != 2000 || got[1999].Route.Bare != "/pub/texture/story-1999" {
+		t.Fatalf("front got %d, want through story 1999, err=%v", len(got), err)
 	}
 }
