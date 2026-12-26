@@ -1,5 +1,5 @@
 {
-  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Curated 2026-12-26 (Slice 4b): stripped _ga= tracking params from 1 post-952 entry and removed 52 spam/duplicate/off-beat post-952 entries (1760 -> 1708; first 952 entries unchanged). Expanded 2026-12-26 from 1708 to 2058 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=350, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
+  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Curated 2026-12-26 (Slice 4b): stripped _ga= tracking params from 1 post-952 entry and removed 52 spam/duplicate/off-beat post-952 entries (1760 -> 1708; first 952 entries unchanged). Expanded 2026-12-26 from 1708 to 2051 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=343 after removing 7 AI-voiced shows, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
   "feeds": [
     {
       "show": "Up First",
@@ -6878,10 +6878,6 @@
       "url": "https://podcast.xzis.me/hn-digest/feed.xml"
     },
     {
-      "show": "The DAIly — the Jump Daily AI podcast",
-      "url": "https://jumpdaily.news/podcast/feed.xml"
-    },
-    {
       "show": "WorldSnap – Geopolitics , Global Power Plays and International",
       "url": "https://media.rss.com/worldsnap-geopolitics/feed.xml"
     },
@@ -6904,10 +6900,6 @@
     {
       "show": "Drive with Tony Tardio",
       "url": "https://media.rss.com/drive-with-tony-tardio/feed.xml"
-    },
-    {
-      "show": "Liuwa Pod",
-      "url": "https://liuwa.co.zm/pod/feed.xml"
     },
     {
       "show": "What's Happening in Myanmar",
@@ -7198,10 +7190,6 @@
       "url": "https://pinecast.com/feed/techtalk-coast2coast"
     },
     {
-      "show": "Quickly Quantum",
-      "url": "https://feeds.transistor.fm/quickly-quantum-with-brian-lampert"
-    },
-    {
       "show": "IndieNewsNow LIVE! Clips",
       "url": "https://api.substack.com/feed/podcast/342960/s/98514.rss"
     },
@@ -7230,10 +7218,6 @@
       "url": "https://rss.buzzsprout.com/1171226.rss"
     },
     {
-      "show": "The AI Situation Report",
-      "url": "https://feeds.transistor.fm/the-ai-situation-report"
-    },
-    {
       "show": "Down in Alabama with Ike Morgan",
       "url": "https://feeds.megaphone.fm/downinalabama"
     },
@@ -7244,10 +7228,6 @@
     {
       "show": "The Daily Exponent",
       "url": "https://thedailyexponent.com/podcast.xml"
-    },
-    {
-      "show": "metacurate.io: daily AI tech brief",
-      "url": "https://www.metacurate.io/podcasts/daily/rss"
     },
     {
       "show": "Ship It Weekly - DevOps, SRE, Platform and Cloud Engineering News",
@@ -7630,10 +7610,6 @@
       "url": "https://feeds.megaphone.fm/FOXM9459947004"
     },
     {
-      "show": "India Markets Brief by toroIQ",
-      "url": "https://anchor.fm/s/1134915c4/podcast/rss"
-    },
-    {
       "show": "UpNext AI",
       "url": "https://feeds.transistor.fm/upnext-ai"
     },
@@ -7700,10 +7676,6 @@
     {
       "show": "JPost Headlines",
       "url": "https://www.spreaker.com/show/6677418/episodes/feed"
-    },
-    {
-      "show": "The AI Gist",
-      "url": "https://gist.kudinov.com/ai/feed.xml"
     },
     {
       "show": "Daybreak Drive-IN",

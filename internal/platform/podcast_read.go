@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -302,10 +303,16 @@ func (s *Service) ListPodcastClips(ctx context.Context, routes, feeds []string, 
 	var want []string
 	seen := map[string]bool{}
 	for _, r := range routes {
+		if strings.ContainsAny(r, "\x00\r\n") || !utf8.ValidString(r) {
+			continue
+		}
 		if n := normalizePublicationRoutePath(r); !seen[n] {
 			seen[n] = true
 			want = append(want, n)
 		}
+	}
+	if len(routes) > 0 && len(want) == 0 {
+		return &PodcastClipsResponse{GeneratedAt: time.Now().UTC(), Clips: []PodcastClip{}}, nil
 	}
 	cacheKey := "*"
 	if len(want) > 0 {
