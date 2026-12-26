@@ -114,3 +114,134 @@ Round 9 treats the three remaining blockers as one missing authoritative-boundar
 - **Post-clearance fixes (d1ff follow-up):** Live events never re-enter boot `loadDesktopState`: `bootRestoreCompleted` (reset on start/account/enterPublic) gates `handleRemoteDesktopStateUpdate`, which returns during `restoreRecovery`/`restoreRecoverySaving` or before first successful boot restore and otherwise always uses UI-preserving `mergeRemoteDesktopSharedState`. Passive clean tabs (`desktopLocalDirty === false`) merge with `base = local = current UI` so clamped mobile geometry is not re-applied as local edit, adopt remote base+revision, and keep dirty false; driving/dirty tabs merge paired base→local intent onto remote. Missing paired base falls back to an empty base (never remote or local) in `mergeLiveDesktop`/`mergeRemoteStateIntoUi`, so a failed boot fetch plus remote windows preserves those windows instead of treating them as closes and nonempty local-only windows remain local intent; source/pure tests cover this. `remoteOwnerMatches` is fail-closed: requires nonempty bound owner and `currentUserId === boundOwnerId`; missing remote `owner_id` is trusted only then; mismatch rejects in load/live/conflict/visible recovery (conflict retry after sign-out owner guard throws). Dead `allowMergeDuringRecovery` option/branch, always-false live `recoveryTriggered`, unused `clearPendingDesktopSavesForScope` helper, and unused remote-state apply branch removed. Node `frontend/tests/desktop-merge.test.mjs` runs in CI through the existing Build Frontend `node --test tests/crash-guard.test.mjs` step via a top-level import from `crash-guard.test.mjs` (no workflow/classifier/gate-file edit); `node --test frontend/tests/crash-guard.test.mjs` executes both existing crash-guard tests and all desktop-merge tests. **Heavy-window live-merge residual:** live merge applies merged windows through UI-preserving `applyMergedDesktopState` (preserves existing UI fields) and does not re-run boot lazy-hydration/suspend for newly remote-added heavy windows (≥8 heavy visible or >12 visible) or crash-report holds; those boot safety checks run only on initial restore, while crash-held existing windows retain their UI hold fields via the UI-preserving merge. Docs corrected: live-event merges use the UI-preserving path and defer during recovery; `applyDesktopServerState` is boot-restore-only.
 - **Post-clearance fixes (4dda follow-up):** Failed boot retry: `bootRestoreInFlight`/`bootRestoreRunId` single-flight `loadDesktopState`; `bootRestoreCompleted` stays false on non-auth fetch failure or owner mismatch; `handleRemoteDesktopStateUpdate` observes the live event, returns during `restoreRecovery`/`restoreRecoverySaving`, calls `retryBootRestore()` (boot path with crash guard/restore recovery) when boot is incomplete, otherwise merges; visibility visible retries boot first and `recoverPendingFromStorage` requires `bootRestoreCompleted` (no boot-gate bypass). Live merge serialization: `mergeRemoteDesktopSharedState` enqueues fetch+merge through `desktopSaveQueue` (`enqueueDesktopSave`) so it runs after accepted saves adopt the new base; never uses a pre-save base; passive clean tabs still use `base=local=current UI`; dirty tabs use paired base or empty base when missing. In-flight pending base: `inflightDesktopState` is set before each save request and cleared on resolution; effective pending base is the in-flight sent state with paired/last-accepted revision (paired base otherwise), so close-after-open and restore-after-minimize diff correctly and pagehide/keepalive stores that base; accepted saves refresh pending base revision when the base state matches. Sent-pending policy: pending records carry `sent`; dispatch marks the own record sent (exact raw update, only when base state matches sent base, refreshing revision); recovery partitions entries: remote equals local clears, sent + advanced remote revision drops stale local intent, sent + same revision applies local intent, unsent applies normally (prevents accepted-but-reply-lost open resurrection; M3 residual: network-failed sent request plus later other-device change drops the edit). Recovery consumption: boot stores `pendingRecoveryEntries` and clears them exact after an accepted recovery save (`persistRecoveredWindows`). Missing-base fallback corrected to an EMPTY base (never remote or local) so nonempty local-only windows survive with remote windows. Docs truth corrected: change entry now records server API/handler/store/shotsandbox/choir-shot changes and conditional contract/rollout/rollback/version-skew; current-architecture row added. Residuals documented: `ci-impact-classify` does not select `desktop-merge.test.mjs`-only changes (gate files unchanged in this lane); Desktop sequencing test depth is Node pure/source tests plus lane CI crash-guard browser spec, no local browser build; version skew new frontend vs old computer fails saves closed until computer refresh (rollout server first; server-only rollback accepts unconditional PUTs until re-upgrade). Node pure/source tests 18 pass/0 fail; `node --test tests/crash-guard.test.mjs` 52 pass/0 fail; Bun Lab 7 files 240 pass/0 fail (4,690 expects); staged R9 2 pass/0 fail (50 expects); Bun 1.4.2 order check 102 pass/0 fail; node --check changed JS pass; gates/trailers/security epoch pass.
 - **Post-clearance fixes (4db7 follow-up):** C1 restores live-event/409 conflict merge to UI-preserving `applyMergedDesktopState` via `mergeRemoteStateIntoUi`/`applyMergedLive` (no boot `applyDesktopServerState`/crash-report/restoreRecovery/setWindows([]) in live paths); live updates ignore/defer during `restoreRecovery`/`restoreRecoverySaving`; all automatic saves (schedule/persist/pagehide/hidden/onDestroy/signout) are refused or ignored during recovery, an explicit recovery action is the only save allowed with `allowRecoverySaving`, and conflict retries throw if recovery is active or merge reports skipped/recovery; `applyDesktopServerState` is used only by initial boot restore including boot pending merge. C2 `package-contracts` `expect_requests` matcher is async (`const matched = async () => ...`) for `until(fn.catch)`. H1 sign-out/account-switch captured send uses `canSendOutgoingDriverSave` (stateLoaded, not recovery, driving, dirty, nonempty base revision, real local diff), never sends during recovery/passive/untouched, and does not clear pending scope before send (clears only exact consumed own pending after accepted driver reply; old-owner records remain owner-scoped/isolated). H2 explicit `desktopLocalDirty` set only by real local mutations (scheduleSave/persistWindowSet, cleared when accepted save matches current UI and on boot/account reset); pending/keepalive guards require dirty+driving so normalized/clamped passive boot loads write no pending and send no keepalive/PUT. M2 fetched remote `owner_id` is checked against bound owner/current user in load, live merge, conflict retry, and visible recovery (mismatch rejected; old tab A cannot merge B identity). L `applyMergedDesktopState` is the live merge path again; dead code removed. Node pure/source tests now 16 pass/0 fail covering live-event never re-entering boot restore, passive clean base=local merge adopting remote geometry while staying clean, missing-base remote preservation, C1 live >12/heavy merge not blanking/recovery, H1 guards, H2 dirty/driving/no-pending, fail-closed M2 owner match, C2 async matcher source check, pending policy, visibility/recovery gates.
+
+## Legacy desktop sync structural reassessment (2026-12-26, pause after design BLOCK on bab0f3b0de)
+
+Standing: paused, reassessment written before any further implementation. Kind: happened. Settled-by:
+fresh non-author design clearance on `bab0f3b0de` (F1/F2 edit-loss findings) plus the Round 9 design
+and final code review findings. The lane head is `bab0f3b0de`; no further legacy edits have been made.
+
+### Why this is a structural problem, not another patch
+
+`Desktop.svelte` is now a **second desktop sync engine** living only for the root transition. The
+shared Exact engine (`desktop-sync.ts`/`pages.ts`/`web-stage.ts`) is operation/delta based and was
+accepted after Rounds 8–9 (ownership provenance, monotonic load/apply, durable owner-bound delta,
+conditional save). The legacy path instead persists full-state snapshots and tries to reconstruct
+whether a sent full-state request was accepted. Every new review finds another lost-edit or
+resurrection case because the information needed to make that decision is not available:
+
+- `B0` = last acknowledged base: `{revision R0, state B0}`.
+- `S1` = the full state sent by an in-flight request `Q1` with `expected_revision R0`
+  (autosave, conflict retry, or keepalive). `Q1` may be aborted, accepted, refused, or unknown.
+- `S2` = local state after edits made while `Q1` is in flight/unacknowledged (may equal `S1`).
+- `R` = remote state fetched later: `{revision RR, state R}`; `RR` may be missing on an old server.
+
+Server facts (B1, already reviewed): `GET` returns an opaque full-domain fingerprint token; `PUT`
+requires `expected_revision` (`428` missing, `400` malformed/empty, `409` mismatch); every accepted
+driver write advances a strict write timestamp and changes the token; a refused write has no
+canonical state/event/presence side effect. Replay is unconditional.
+
+The missing fact is request identity. The token is a fingerprint of the latest persisted domain, not
+an acknowledgement of `Q1`. Therefore, after a lost reply:
+
+- `RR == R0` with `R == B0` proves `Q1` did **not** land (strict timestamps make ABA impossible).
+- `RR != R0` proves only that *some* write advanced the domain. It does **not** prove `Q1` landed:
+  another device may have written while `Q1` was refused or never reached the server; or `Q1` may
+  have landed and another device may have written afterwards. **Never infer acceptance of `Q1`
+  from revision advance alone.**
+- A deferred pending record that keeps only `S1` as its base loses `S1`'s own edits if `Q1` never
+  landed (`S1` opened W, user moved another window to get `S2`, remote is still `B0`: diffing
+  `S1 -> S2` never adds W). Keeping only `B0` as base can re-add W after another device closed it
+  following an accepted `Q1`. Keeping both `B0` and `S1` helps but cannot resolve the ambiguous
+  case `RR != R0` where `R` is an unrelated write or a post-accept write.
+- A pagehide/keepalive flush cannot skip sending just because `S2 == S1` (the sent state is still
+  unacknowledged and a non-keepalive request dies with the page); and a pending record written
+  during the flight must distinguish unsent edits, sent state, and the last acknowledged base.
+- A failed boot fetch has no acknowledged base at all. Merging local edits from that state with an
+  unknown remote (empty base/union) is a heuristic, not a correctness argument: it can resurrect
+  windows closed remotely or overwrite remote fields; writing nothing loses local edits unless an
+  explicit draft is kept.
+
+### Required recovery cases (model B0, S1, S2, R separately; tests must assert no inference from RR)
+
+| Case | State at observation | What is knowable | Minimal safe legacy behavior (recommended) | What a second engine would still need |
+| --- | --- | --- | --- | --- |
+| T1 aborted / never sent, no other writer | `Q1: B0 -> S1`; `R = B0/R0`; `S2 = S1` or `S1` + edit | `RR == R0` proves refusal; `Q1` did not land | No auto-replay across loads. In-tab retry sends `S2` with `expected_revision R0`; if reload/draft shown, user explicitly applies or discards. | Base selection `B0 -> S2` is valid; still needs explicit draft/retry policy. |
+| T2 accepted but reply lost, no other writer | `R = S1/R1`; `S2 = S1` or edit after `S1` | Acceptance not proven by revision alone; content matches `S1` | Treat `R` as authoritative. If a local draft equals `R`, clear it; if `S2` differs, show draft/conflict notice, never auto-PUT/auto-merge. | Needs `S1` retained to apply `S1 -> S2`; cannot distinguish from T4 when `R != S1`. |
+| T3 accepted, reply lost, then unrelated remote write | `R = R2` (mix/other device), `RR = R2` | Ambiguous with T4; token only says domain advanced | Show remote `R2` + explicit unsaved-draft/conflict notice; require user choice (reload/discard or explicit apply with fresh token). Never infer accepted or rejected from `RR != R0`. | Needs server request id/ack (or op log) to distinguish accepted+superseded from refused+unrelated. |
+| T4 refused 409 due unrelated remote change, `Q1` did not land | `R = R1` unrelated, `RR = R1`; local `S1/S2` | Revision advanced but `Q1` failed; previous sent-policy would silently drop edits | Same explicit conflict/draft UX; keep local edits visible until user discards/applies; no automatic drop, no automatic merge. | Must not treat `RR != R0` as acceptance; without ack id it cannot safely auto-merge. |
+| T5 definite HTTP refusal (`400`/`409`/`428`) or missing revision/old server | HTTP response received; no revision from old binary; `R` may be unchanged/advanced | Refusal is definite; missing token means conditional save unavailable | Clear in-flight/sent state (keep dirty in-tab). `409` -> conflict notice; `400`/`428`/missing revision -> disable saving and show "update/reload required" (fail closed; read-only, no invented token). Never drop local state silently. | Same; missing token cannot be recovered client-side. |
+| T6 hide/pagehide while `S1` pending, no `S2` (`S2 == S1`) | Non-keepalive `Q1` in flight; page closing | User state exists only locally; page cannot wait for `Q1` reply | Abort older request and send best-effort keepalive PUT of `S1` (`S2`) with `expected_revision R0`; do not skip because `local == inflight`. Warn via `beforeunload` when dirty. On next load remote is authority; no auto-replay. | Must send keepalive; still T3 ambiguity if reply lost and another device writes. |
+| T7 hide/pagehide while `S1` pending and `S2` edit after `S1` | `Q1: B0 -> S1`, local `S2` | Keepalive must carry latest full state, not `S1` or skipped | Abort older request; send keepalive PUT of `S2` with `expected_revision R0` (server accepts latest full state or refuses 409); same draft/conflict policy on load. | Must store both `B0` and `S1`; still T3 ambiguity. |
+| T8 boot retry with local edits after failed initial GET | No `B0` yet; local `L` opened/closed windows while unverified; retry `GET` returns `R` (incl. crash-held window) | Remote base was unknown; no safe automatic merge base | Retry through the boot crash-guard/restore-recovery path so held windows render; apply `R` as authority. If local `L` diverged from the boot baseline, preserve it as an explicit draft/banner (never silently erase or auto-save); user chooses discard or explicit apply with fresh token. | Empty-base/union merge is a heuristic and can resurrect remotely closed windows; requires explicit UX or a server revision with operation history. |
+| T9 accepted reply lost, another device closes W opened by `Q1` | `Q1` opened W; `R` at `R2` lacks W; local `S2` still has W | Cannot know W was accepted then closed vs never accepted | Show remote `R` (W closed); if local draft has W, show explicit conflict/draft notice; never auto-resurrect W. | Needs request ack/op identity to know acceptance order. |
+| T10 accepted no-op / missing old-server revision | `R` has new token but same visible content; or `GET.revision` absent | No-op accepted still advances token; missing token is not a token | Compare tokens, not content, for stale detection; missing token disables saves and never counts as "advanced" or "same". | Same contract. |
+
+Required tests before any implementation is accepted: pure/source tests for T1–T10 clearly naming
+`B0`, `S1`, `S2`, `R` (no `RR != R0 => accepted` assertion anywhere), including T4 refusing a
+revision-advanced unrelated write without dropping local edits, T6/T7 keepalive payload/expected
+revision, T8 failed-boot local edit preservation and crash-held window, T5 missing-revision fail
+closed; plus lane CI crash-guard browser spec. If a durable automatic legacy merge is chosen, its
+tests must explicitly fail on the ambiguous T3/T4 pair unless a server acknowledgement is added.
+
+### Options compared
+
+1. **Minimal safe legacy compatibility for the root transition (recommended).**
+   - Keep B1 server conditional boundary (reviewed sound) and shared Exact B2/B3 sync engine as the
+     only real cross-device sync implementation.
+   - Make legacy `Desktop.svelte` a single-writer, server-authoritative client: serialized
+     full-state PUTs with paired `expected_revision`; successful reply adopts state+token; definite
+     `409` stops and shows an explicit reload/conflict notice; `400`/`428`/missing revision fails
+     closed with an update/reload notice; network/unload keeps dirty in-tab + `beforeunload` warning
+     and best-effort keepalive of latest state with paired token.
+   - Remove the legacy second sync engine: durable auto-replayed pending snapshots, sent-policy
+     inference, cross-load three-way auto-merge/recovery, and bounded automatic conflict retry
+     loops. If any reload persistence remains, keep it only as an explicit user-reviewed draft
+     (never auto-applied/auto-PUT), or omit it during transition; no silent loss/overwrite.
+   - Boot retry reuses the boot crash-guard/restore-recovery path; local edits while boot is
+     unverified stay explicit draft/unsaved, not auto-merged.
+   - Delete legacy desktop sync code when C1 moves `/` to Exact; no second engine survives cutover.
+   - Cost/risk: legacy users lose seamless offline auto-merge and unsaved edits on abrupt tab kill
+     are lost after a warning (bounded, explicit), not silently mis-merged. This is appropriate for
+     a transitional legacy shell.
+
+2. **Continue building a second legacy sync engine (rejected unless offline legacy durability is a
+   hard product requirement).**
+   - Must add a server-visible request id / idempotency receipt (or op log) so the server can answer
+     "was `Q1` accepted?" across lost replies and unrelated writes, plus pending records carrying
+     `B0`, `S1`, `S2`, owner/tab, explicit refusal/unknown outcome handling, boot draft handling,
+     and user-visible dropped-edit UX.
+   - That changes server/tape or adds a durable idempotency store, affects rollout/rollback/replay
+     and all clients, and duplicates Exact's engine. It is a new design, not an incremental patch.
+
+3. **Retire legacy root immediately (best end state if C1 is ready).**
+   - Move `/` to the Exact desktop and delete legacy `Desktop.svelte` sync entirely. This removes
+     the class rather than maintaining compatibility; currently blocked by remaining C1 cutover
+     gaps (D2–D9 etc.), so not assumed available for this lane.
+
+### Recommendation and unresolved decisions before implementation
+
+**Recommendation: Option 1.** Keep B1 and shared Exact B2/B3; replace the legacy second sync engine
+with minimal safe server-authoritative compatibility and explicit conflict/unsaved notices, then
+remove it at C1. Do not add another legacy incremental patch first, and do not add server
+idempotency unless the owner requires automatic durable merges in legacy before C1.
+
+Unresolved decisions needing Lead/owner confirmation:
+
+1. **Legacy reload durability:** zero durable draft (only in-tab dirty warning + best-effort
+   keepalive) versus an explicit user-review draft stored locally and never auto-applied. Default
+   recommendation: zero auto-replay; add explicit draft only if loss on reload during transition is
+   unacceptable.
+2. **Conflict UX:** explicit notice with Reload/Discard (default) versus an explicit "apply my
+   changes" action against a fresh token; no automatic three-way merge/retry loop.
+3. **Boot failure UX:** whether legacy editing is allowed while boot fetch is failing (preserved as
+   explicit draft) or legacy shows read-only/retry until first GET succeeds. Default recommendation:
+   retry + read-only/unsaved notice, avoiding local edits against an unknown base.
+4. **5xx handling:** treat only `400/409/428` and missing revision as definite refusal/write-disabled;
+   treat `5xx`/timeouts as unknown outcome (dirty + explicit retry/conflict notice) unless server
+   tests prove no write occurred before the error.
+5. **Scope confirmation:** confirm the legacy sync engine has never been deployed/released (lane
+   only), so removing durable pending/sent-recovery code needs no migration of stored pending
+   records. Existing lane commits remain in history; preserve current worktree state.
+6. **Cutover timing:** if `/` can move to Exact before this lane lands, Option 3 dominates; otherwise
+   proceed with Option 1 and delete legacy compatibility at C1.
