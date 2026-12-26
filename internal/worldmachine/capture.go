@@ -2376,6 +2376,15 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 	if truster == "" {
 		truster = CorpusEntityID
 	}
+	if truster == CorpusEntityID {
+		if d := snap.derivedFor(); d != nil {
+			return d.getCaptureTrust(snap)
+		}
+	}
+	return computeCaptureCompressionTrust(snap, truster)
+}
+
+func computeCaptureCompressionTrust(snap *Snapshot, truster string) CaptureCompressionTrustSummary {
 	isCorpus := truster == CorpusEntityID
 	out := CaptureCompressionTrustSummary{
 		TrusterEntityID:     truster,
@@ -2389,7 +2398,7 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 		return out
 	}
 
-	compressionEvents := make(map[string]Event)
+	compressionEvents := make(map[string]struct{})
 	for id, ev := range snap.Events {
 		if ev.Envelope.AuthorEntityID != CaptureDeskEntityID {
 			continue
@@ -2406,7 +2415,7 @@ func CaptureCompressionTrust(snap *Snapshot, trusterEntityID string) CaptureComp
 		if ev.Envelope.Stroke == StrokeForecast &&
 			ev.Payload != nil && ev.Payload.Claim != nil &&
 			ev.Payload.Claim.TargetKind == CaptureCompressionTargetKind {
-			compressionEvents[id] = ev
+			compressionEvents[id] = struct{}{}
 		}
 	}
 	out.CompressedCaptures = len(compressionEvents)

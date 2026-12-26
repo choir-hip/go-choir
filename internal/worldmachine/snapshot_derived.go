@@ -2,13 +2,15 @@ package worldmachine
 
 import (
 	"slices"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
 
 // derivedInv names which lazy derived sub-caches on a cached Snapshot must be
 // rebuilt after a write batch applies.
-type derivedInv uint8
+type derivedInv uint16
 
 const (
 	invScores derivedInv = 1 << iota
@@ -16,6 +18,11 @@ const (
 	invGround
 	invCollisions
 	invBeatLifecycle
+	invLessons
+	invSuperseded
+	invCaptureTrust
+	invBackings
+	invFrame
 )
 
 const maxCollisionLayerDepth = 64
@@ -35,6 +42,44 @@ type snapshotDerived struct {
 	collisions *collisionLayer
 
 	beatLifecycle *cachedBeatLifecycle
+	backings      *cachedBackingsByEvent
+	superseded    *cachedSupersededMap
+	lessons       *cachedLessonEvents
+	captureTrust  *cachedCaptureTrust
+	frame         *cachedStoryFrameIndex
+}
+
+type cachedBackingsByEvent struct {
+	once    sync.Once
+	byEvent map[string][]string
+}
+
+type cachedSupersededMap struct {
+	once sync.Once
+	set  map[string]bool
+}
+
+type cachedLessonEvents struct {
+	once   sync.Once
+	events []Event
+}
+
+type cachedCaptureTrust struct {
+	once    sync.Once
+	summary CaptureCompressionTrustSummary
+}
+
+type storyFrameIndex struct {
+	byStoryDoc      map[string][]string
+	byTopicalEntity map[string][]string
+	lateCitedBy     map[string][]Citation
+	lateFromIDs     map[string]struct{}
+}
+
+type cachedStoryFrameIndex struct {
+	once  sync.Once
+	ready atomic.Bool
+	index *storyFrameIndex
 }
 
 type cachedValidatedScores struct {
@@ -107,6 +152,11 @@ func newSnapshotDerived(owner *Snapshot) *snapshotDerived {
 		collisions: newCollisionLayer(),
 
 		beatLifecycle: &cachedBeatLifecycle{},
+		backings:      &cachedBackingsByEvent{},
+		superseded:    &cachedSupersededMap{},
+		lessons:       &cachedLessonEvents{},
+		captureTrust:  &cachedCaptureTrust{},
+		frame:         &cachedStoryFrameIndex{},
 	}
 }
 
@@ -163,6 +213,21 @@ func (d *snapshotDerived) refreshForCollisions(owner *Snapshot, inv derivedInv, 
 	}
 	if inv&invBeatLifecycle != 0 {
 		next.beatLifecycle = &cachedBeatLifecycle{}
+	}
+	if inv&invBackings != 0 {
+		next.backings = &cachedBackingsByEvent{}
+	}
+	if inv&invSuperseded != 0 {
+		next.superseded = &cachedSupersededMap{}
+	}
+	if inv&invLessons != 0 {
+		next.lessons = &cachedLessonEvents{}
+	}
+	if inv&(invScores|invCaptureTrust|invSuperseded) != 0 {
+		next.captureTrust = &cachedCaptureTrust{}
+	}
+	if inv&invFrame != 0 {
+		next.frame = &cachedStoryFrameIndex{}
 	}
 	if inv&invGround != 0 {
 		next.ground = &cachedGroundForecasts{}
@@ -242,6 +307,169 @@ func (d *snapshotDerived) getBeatLifecycle(snap *Snapshot) *beatLifecycleIndex {
 	return c.index
 }
 
+func (d *snapshotDerived) getBackingsByEvent(snap *Snapshot) map[string][]string {
+	c := d.backings
+	c.once.Do(func() {
+		c.byEvent = computeSortedBackingsByEvent(snap)
+	})
+	return c.byEvent
+}
+
+func (d *snapshotDerived) getSuperseded(snap *Snapshot) map[string]bool {
+	c := d.superseded
+	c.once.Do(func() {
+		c.set = buildSupersededMap(snap)
+	})
+	return c.set
+}
+
+func (d *snapshotDerived) getLessons(snap *Snapshot) []Event {
+	c := d.lessons
+	c.once.Do(func() {
+		c.events = computeLessonEvents(snap)
+	})
+	return c.events
+}
+
+func (d *snapshotDerived) getCaptureTrust(snap *Snapshot) CaptureCompressionTrustSummary {
+	c := d.captureTrust
+	c.once.Do(func() {
+		c.summary = computeCaptureCompressionTrust(snap, CorpusEntityID)
+	})
+	out := c.summary
+	out.CollisionCounts = copyMap(c.summary.CollisionCounts)
+	return out
+}
+
+func (d *snapshotDerived) getStoryFrame(snap *Snapshot) *storyFrameIndex {
+	c := d.frame
+	c.once.Do(func() {
+		c.index = computeStoryFrameIndex(snap, d.getBackingsByEvent(snap))
+		c.ready.Store(true)
+	})
+	return c.index
+}
+
+func (d *snapshotDerived) tryFrame() (*storyFrameIndex, bool) {
+	if d == nil || !d.frame.ready.Load() {
+		return nil, false
+	}
+	return d.frame.index, true
+}
+
+func isLateCitationKind(kind string) bool {
+	switch strings.TrimSpace(kind) {
+	case CiteTranscludes, CiteDefault, CitePrediction:
+		return true
+	default:
+		return false
+	}
+}
+
+func eventAffectsStoryFrame(ev Event) bool {
+	if IsOwnerPrivateEvent(ev) {
+		return false
+	}
+	if strings.HasPrefix(ev.Envelope.AuthorEntityID, NewsroomStoryPrefix) {
+		return true
+	}
+	for _, t := range ev.Envelope.TopicTags {
+		if strings.HasPrefix(strings.TrimSpace(t), prominenceDocTagPrefix) {
+			return true
+		}
+	}
+	for _, je := range ev.Envelope.JoinedEntities {
+		if strings.HasPrefix(je, prominenceDocTagPrefix) || strings.HasPrefix(je, NewsroomStoryPrefix) {
+			return true
+		}
+	}
+	if !ev.Envelope.Sealed && !IsCaptureCompressionEvent(ev) && !IsBeatStructuralEvent(ev) {
+		if ev.Envelope.BackingKind == BackingSources {
+			return true
+		}
+		for _, je := range ev.Envelope.JoinedEntities {
+			if isTopicalEntity(je) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func computeStoryFrameIndex(snap *Snapshot, backingsByEvent map[string][]string) *storyFrameIndex {
+	idx := &storyFrameIndex{
+		byStoryDoc:      make(map[string][]string),
+		byTopicalEntity: make(map[string][]string),
+		lateCitedBy:     make(map[string][]Citation),
+		lateFromIDs:     make(map[string]struct{}),
+	}
+	if snap == nil {
+		return idx
+	}
+	for key, ev := range snap.Events {
+		if IsOwnerPrivateEvent(ev) {
+			continue
+		}
+		var docKeys map[string]struct{}
+		addDocKey := func(k string) {
+			if docKeys == nil {
+				docKeys = make(map[string]struct{}, 2)
+			}
+			if _, dup := docKeys[k]; dup {
+				return
+			}
+			docKeys[k] = struct{}{}
+			idx.byStoryDoc[k] = append(idx.byStoryDoc[k], key)
+		}
+		if strings.HasPrefix(ev.Envelope.AuthorEntityID, NewsroomStoryPrefix) {
+			addDocKey(ev.Envelope.AuthorEntityID)
+		}
+		for _, t := range ev.Envelope.TopicTags {
+			if tt := strings.TrimSpace(t); strings.HasPrefix(tt, prominenceDocTagPrefix) {
+				addDocKey(tt)
+			}
+		}
+		for _, je := range ev.Envelope.JoinedEntities {
+			if strings.HasPrefix(je, prominenceDocTagPrefix) || strings.HasPrefix(je, NewsroomStoryPrefix) {
+				addDocKey(je)
+			}
+		}
+		if !ev.Envelope.Sealed && !IsCaptureCompressionEvent(ev) && !IsBeatStructuralEvent(ev) {
+			ents, _, _ := effectiveEventGeometryIndexed(snap, ev, backingsByEvent)
+			for _, e := range ents {
+				if isTopicalEntity(e) {
+					idx.byTopicalEntity[e] = append(idx.byTopicalEntity[e], key)
+				}
+			}
+		}
+	}
+	for _, c := range snap.Citations {
+		if !isLateCitationKind(c.Kind) {
+			continue
+		}
+		idx.lateFromIDs[c.FromEventID] = struct{}{}
+		fromEv, ok := snap.Events[c.FromEventID]
+		if !ok || IsOwnerPrivateEvent(fromEv) {
+			continue
+		}
+		idx.lateCitedBy[c.ToEventID] = append(idx.lateCitedBy[c.ToEventID], c)
+	}
+	for _, list := range idx.lateCitedBy {
+		if len(list) > 1 {
+			sort.Slice(list, func(i, j int) bool {
+				if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+					return list[i].CreatedAt.After(list[j].CreatedAt)
+				}
+				if list[i].FromEventID != list[j].FromEventID {
+					return list[i].FromEventID < list[j].FromEventID
+				}
+				return list[i].Kind < list[j].Kind
+			})
+		}
+	}
+	return idx
+}
+
 func (d *snapshotDerived) getSources(snap *Snapshot) sourceIndex {
 	c := d.sources
 	c.once.Do(func() {
@@ -303,6 +531,15 @@ func eventDerivedInv(ev Event) derivedInv {
 	if ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson ||
 		(ev.Payload != nil && ev.Payload.Score != nil) {
 		inv |= invScores
+	}
+	if ev.Envelope.Stroke == StrokeLesson {
+		inv |= invLessons
+	}
+	if ev.Envelope.AuthorEntityID == CaptureDeskEntityID {
+		inv |= invCaptureTrust
+	}
+	if strings.TrimSpace(ev.Envelope.SupersedesEventID) != "" {
+		inv |= invSuperseded | invCaptureTrust
 	}
 	if beatLifecycleEvent(ev) {
 		inv |= invBeatLifecycle

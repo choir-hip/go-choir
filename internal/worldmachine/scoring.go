@@ -332,7 +332,7 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 
 	// Deduplicate R92 superseded intermediate forecasts to head-of-chain only
 	// so revising a belief via supersession cannot inflate trust sample counts.
-	superseded := buildSupersededMap(snap)
+	superseded := getSupersededMap(snap)
 
 	// 2. Mechanical settled head-of-chain forecast outcomes authored by targetEntityID.
 	if trusterEntityID != targetEntityID {

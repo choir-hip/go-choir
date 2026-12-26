@@ -158,6 +158,9 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 				// Decided under mu, against what the snapshot holds.
 				evInv &^= invScores
 			}
+			if eventAffectsStoryFrame(*op.newEvent) {
+				evInv |= invFrame
+			}
 			inv |= evInv
 		}
 		if op.beatEntity {
@@ -172,6 +175,15 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	}
 	if touched&(mapSources|mapBackings) != 0 {
 		inv |= invSources
+	}
+	if touched&mapBackings != 0 {
+		inv |= invBackings
+	}
+	if touched&(mapSources|mapBackings|mapCitations) != 0 {
+		inv |= invFrame
+	}
+	if touched&mapSupersessions != 0 {
+		inv |= invSuperseded | invCaptureTrust
 	}
 
 	c.mu.Lock()
@@ -216,9 +228,19 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 				if checkPrev {
 					if prev, existed := e.snap.Events[op.eventID]; existed {
 						inv |= eventDerivedInv(prev)
+						if eventAffectsStoryFrame(prev) {
+							inv |= invFrame
+						}
 						if _, wasCol := toGroundCollision(prev); wasCol {
 							removedColIDs = append(removedColIDs, op.eventID)
 						}
+					}
+				}
+				if inv&invFrame == 0 {
+					if frame, ready := e.snap.derived.tryFrame(); !ready {
+						inv |= invFrame
+					} else if _, hit := frame.lateFromIDs[op.eventID]; hit {
+						inv |= invFrame
 					}
 				}
 				if gc, isCol := toGroundCollision(*op.newEvent); isCol {
@@ -252,6 +274,9 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 				}
 				if !existed || isParentGroundForecastEvent(target) {
 					inv |= invGround
+				}
+				if op.maps&mapSettlements != 0 && (!existed || target.Envelope.AuthorEntityID == CaptureDeskEntityID) {
+					inv |= invCaptureTrust
 				}
 			}
 		}

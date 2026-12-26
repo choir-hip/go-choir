@@ -39,11 +39,62 @@ func buildBackingsByEvent(snap snapReader) map[string][]string {
 	if snap == nil || snap.backingCount() == 0 {
 		return nil
 	}
+	if s, ok := snap.(*Snapshot); ok {
+		if d := s.derivedFor(); d != nil {
+			return d.getBackingsByEvent(s)
+		}
+	}
 	byEvent := make(map[string][]string)
 	snap.eachBacking(func(srcID string, b Backing) {
 		byEvent[b.EventID] = append(byEvent[b.EventID], srcID)
 	})
 	return byEvent
+}
+
+func computeSortedBackingsByEvent(snap *Snapshot) map[string][]string {
+	if snap == nil || len(snap.Backings) == 0 {
+		return nil
+	}
+	byEvent := make(map[string][]string)
+	for srcID, b := range snap.Backings {
+		byEvent[b.EventID] = append(byEvent[b.EventID], srcID)
+	}
+	for _, list := range byEvent {
+		if len(list) > 1 {
+			slices.Sort(list)
+		}
+	}
+	return byEvent
+}
+
+func getSupersededMap(snap *Snapshot) map[string]bool {
+	if d := snap.derivedFor(); d != nil {
+		return d.getSuperseded(snap)
+	}
+	return buildSupersededMap(snap)
+}
+
+func computeLessonEvents(snap *Snapshot) []Event {
+	if snap == nil {
+		return nil
+	}
+	var out []Event
+	for _, ev := range snap.Events {
+		if ev.Envelope.Stroke == StrokeLesson && ev.Payload != nil && ev.Payload.Lesson != nil {
+			out = append(out, ev)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Envelope.ID < out[j].Envelope.ID
+	})
+	return out
+}
+
+func getLessonEvents(snap *Snapshot) []Event {
+	if d := snap.derivedFor(); d != nil {
+		return d.getLessons(snap)
+	}
+	return computeLessonEvents(snap)
 }
 
 func outcomeEventViewIndexed(snap snapReader, eventID string, backingsByEvent map[string][]string) OutcomeView {
@@ -1239,13 +1290,15 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 		cur = parent
 	}
 
+	lessons := getLessonEvents(snap)
+	if len(lessons) == 0 {
+		return nil
+	}
+
 	// Collect authenticated retracted lesson IDs (only the lesson's scope desk
 	// or its ancestor may retract it).
 	retracted := make(map[string]bool)
-	for _, ev := range snap.Events {
-		if ev.Envelope.Stroke != StrokeLesson || ev.Payload == nil || ev.Payload.Lesson == nil {
-			continue
-		}
+	for _, ev := range lessons {
 		r := strings.TrimSpace(ev.Payload.Lesson.RetractsLessonID)
 		if r == "" {
 			continue
@@ -1264,10 +1317,9 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 	}
 
 	var out []ActiveLesson
-	for _, ev := range snap.Events {
-		if ev.Envelope.Stroke != StrokeLesson || ev.Payload == nil || ev.Payload.Lesson == nil {
-			continue
-		}
+	d := snap.derivedFor()
+	var sources sourceIndex
+	for _, ev := range lessons {
 		if retracted[ev.Envelope.ID] {
 			continue
 		}
@@ -1281,7 +1333,15 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 		if !lineage[scopeDesk] {
 			continue
 		}
-		chk, _ := CheckForecast(snap, ev.Envelope.ID)
+		var chk ForecastCheck
+		if d != nil {
+			if sources == nil {
+				sources = d.getSources(snap)
+			}
+			chk = checkForecastIndexed(snap, ev, sources)
+		} else {
+			chk, _ = CheckForecast(snap, ev.Envelope.ID)
+		}
 		out = append(out, ActiveLesson{
 			Event:     ev,
 			Inherited: scopeDesk != deskEntityID,
@@ -1289,8 +1349,5 @@ func WorldModelLessons(snap *Snapshot, deskEntityID string) []ActiveLesson {
 			Check:     chk,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].Event.Envelope.ID < out[j].Event.Envelope.ID
-	})
 	return out
 }
