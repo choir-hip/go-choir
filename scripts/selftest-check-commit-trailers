@@ -48,6 +48,38 @@ one "quoted in a fenced block" 0 $'subject\n\nThe wrong shape:\n\n```\nRing-Expe
 one "quoted in an indented block" 0 $'subject\n\nThe wrong shape:\n\n    Ring-Expedite: x\n\n'"$ok_block"
 one "a fence that never closes hides nothing" 1 $'subject\n\n```\n\nRing-Expedite: x\n\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
 
+# the subject paragraph: git reads no trailer in it
+one "no blank line after the subject, one paragraph" 1 $'subject\nRing-Expedite: x' 'not in the trailer block: Ring-Expedite: x'
+one "one paragraph, further down" 1 $'subject\nmore of the subject\nSigned-off-by: t <t@example.invalid>' 'Signed-off-by: t'
+one "glued onto the subject paragraph, with a body" 1 $'subject\nSecurity-Effect: gate change; why\n\nbody.\n\n'"$ok_block" \
+  'not in the trailer block: Security-Effect: gate change'
+one "glued onto the subject paragraph, no space" 1 $'subject\nRing-Expedite:nospace' 'Ring-Expedite:nospace'
+
+# the last paragraph: only its trailing block counts, whatever the same key holds there
+dup=$'subject\n\nRing-Expedite: above\nsome prose\nRing-Expedite: below\nSigned-off-by: t <t@example.invalid>'
+one "same key above prose and in the trailing block" 1 "$dup" 'not in the trailer block: Ring-Expedite: above'
+cases=$((cases + 1))
+out="$("$check" --base "$root" --head HEAD 2>&1 || true)"
+case "$out" in *'Ring-Expedite: below'*) echo "FAIL: the trailer in the trailing block is named: $out"; failures=$((failures + 1)) ;; esac
+one "continuation lines in the trailing block" 0 $'subject\n\nsome prose\nRing-Expedite: x\n  and more of it\nSigned-off-by: t <t@example.invalid>'
+one "a continued trailer above prose" 1 $'subject\n\nRing-Expedite: x\n  and more of it\nsome prose\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
+one "a cherry-pick line is part of the trailing block" 0 $'subject\n\nRing-Expedite: x\n(cherry picked from commit 0123456789abcdef0123456789abcdef01234567)\nSigned-off-by: t <t@example.invalid>'
+
+# an earlier paragraph: no space after the colon
+one "detached, no space after the colon" 1 $'subject\n\nbody.\n\nRing-Expedite:nospace\n\nSigned-off-by: t <t@example.invalid>' \
+  'not in the trailer block: Ring-Expedite:nospace'
+one "detached no-space line above another trailer-shaped line" 1 $'subject\n\nRing-Expedite:nospace\nFoo: bar\n\nSigned-off-by: t <t@example.invalid>' \
+  'Ring-Expedite:nospace'
+
+# fences as CommonMark reads them: the same character, at least as long, nothing after it
+one "three backticks do not close four" 1 $'subject\n\n````\n\nRing-Expedite: x\n\n```\n\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
+one "a four-backtick fence holds a three-backtick one" 0 $'subject\n\n````\n```\nRing-Expedite: x\n\nSigned-off-by: y\n```\n````\n\n'"$ok_block"
+one "a fence line with an info word does not close" 1 $'subject\n\n```\n\nRing-Expedite: x\n\n```notaclose\n\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
+one "a fence line with an info word inside a fence" 0 $'subject\n\n```\n```notaclose\nRing-Expedite: x\n\nSigned-off-by: y\n```\n\n'"$ok_block"
+one "a longer closing fence with trailing space" 0 $'subject\n\n~~~\nRing-Expedite: x\n\nSigned-off-by: y\n~~~~  \n\n'"$ok_block"
+one "backticks do not close tildes" 1 $'subject\n\n~~~\n\nRing-Expedite: x\n\n```\n\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
+one "a backtick in the info string opens no fence" 1 $'subject\n\n``` a`b\n\nRing-Expedite: x\n\n```\n\nSigned-off-by: t <t@example.invalid>' 'Ring-Expedite: x'
+
 # Several commits: every bad one is named, good ones are not.
 git reset -q --hard "$root"
 commit $'good one\n\n'"$ok_block"

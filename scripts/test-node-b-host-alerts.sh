@@ -160,6 +160,9 @@ if [ -z "${ALERT_TEST_CLAIMS:-}" ]; then
     grep -v '^@shard ' "$work/$i.out"
     read -r mark p f s r <<<"$(grep '^@shard ' "$work/$i.out" | tail -n 1)"
     if [ "${mark:-}" != "@shard" ]; then echo "FAIL: shard $i ended (status $status) without its report"; broken=1; continue; fi
+    for v in "$p" "$f" "$s" "$r"; do
+      case "$v" in ""|0?*|*[!0-9]*) echo "FAIL: shard $i reported [$p $f $s $r], not four counts"; broken=1; continue 2 ;; esac
+    done
     [ "$status" = 0 ] || [ "$f" != 0 ] || { echo "FAIL: shard $i exited $status with no failed check"; broken=1; }
     [ -z "$total" ] && total="$s"
     [ "$s" = "$total" ] || { echo "FAIL: shard $i saw $s sections, another saw $total"; broken=1; }
@@ -171,12 +174,14 @@ if [ -z "${ALERT_TEST_CLAIMS:-}" ]; then
   [ "$failed" -eq 0 ] && [ "$broken" -eq 0 ]
   exit
 fi
+[ -d "$ALERT_TEST_CLAIMS" ] || { echo "host alerts: ALERT_TEST_CLAIMS is not an existing directory: [$ALERT_TEST_CLAIMS] (unset it to run the suite)" >&2; exit 2; }
 sections=0; ran=0
 section() { sections=$((sections + 1)); mkdir "$ALERT_TEST_CLAIMS/$sections" 2>/dev/null && ran=$((ran + 1)); }
 pass=0; fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
 root="$(mktemp -d)"; trap 'rm -rf "$root"' EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM
 mkdir -p "$root/bin" "$root/state" "$root/sent" "$root/cwd"; touch "$root/cwd/aaa.service" "$root/cwd/bbb"
 echo 'X-Internal-Token: fake-test-credential' >"$root/header"
 

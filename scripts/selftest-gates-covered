@@ -221,6 +221,15 @@ done
 mkdir -p nix; echo y >nix/untracked.nix; FAKE_RUNS=$(runs completed success)
 FAKE_NJOB=1 gates --covered-by-lane-run; expect "a dirty tree under nix/: the nix checks run, the portable ones do not" "local-a local-b nix-a nix-b " "$ran"
 rm -rf nix; FAKE_RUNS=$(runs completed success)
+# the other trees a nix check reads void it too; a document none of them reads does not
+for f in skills/x/SKILL.md docs/system-map.md docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md docs/changes/2026-12-06-podcast-worker-service-unit.md; do
+  mkdir -p "$(dirname "$f")"; echo y >"$f"
+  FAKE_NJOB=1 gates --covered-by-lane-run; expect "an untracked $f: the nix checks run" "local-a local-b nix-a nix-b " "$ran"
+  rm -rf skills docs
+done
+mkdir -p docs; echo y >docs/other.md
+FAKE_NJOB=1 gates --covered-by-lane-run; expect "an untracked document no nix check reads: still covered" "local-a local-b " "$ran"
+rm -rf docs
 gates --covered-by-lane-run; expect "after dropping those commits: green again" "local-a local-b nix-a nix-b " "$ran"
 FAKE_NJOB=1 gates --covered-by-lane-run; expect "after dropping those commits: both green again" "local-a local-b " "$ran"
 

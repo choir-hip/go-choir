@@ -80,15 +80,14 @@ if [[ -z "$desk_segment" ]]; then
   exit 1
 fi
 for pattern in \
-  "if: needs.plan.outputs.go == 'true'" \
   'runs-on: ubuntu-24.04' \
   'fetch-depth: 0' \
   'LOCK_BASE: ${{ steps.lockbase.outputs.base }}' \
   'PR_BASE: ${{ github.event.pull_request.base.sha }}' \
   'PLAN_BASE: ${{ needs.plan.outputs.base }}' \
   'PUSH_BEFORE: ${{ github.event.before }}' \
+  'GITHUB_REF: ${{ github.ref }}' \
   'pull_request) base="$PR_BASE" ;;' \
-  'push) base="${PLAN_BASE:-$PUSH_BEFORE}" ;;' \
   'go run ./cmd/deskprotocol-lock --locks-only --root "$GITHUB_WORKSPACE" --base "$LOCK_BASE"' \
   'go run ./cmd/deskprotocol-lock --base "$LOCK_BASE"' \
   'internal/deskprotocol/lock" 2>/dev/null; then' \
@@ -107,10 +106,56 @@ if ! grep -F 'needs:' <<<"$desk_check_segment" | grep -Eq '[ ,\[]desk-protocol[]
   echo "check must need desk-protocol" >&2
   exit 1
 fi
-if ! grep -Fq 'require_go_lane desk-protocol "${{ needs.desk-protocol.result }}"' <<<"$desk_check_segment"; then
-  echo "check must require desk-protocol when the Go lane is selected" >&2
+if ! grep -Fq 'require_success "${{ needs.plan.outputs.go }}" desk-protocol "${{ needs.desk-protocol.result }}"' <<<"$desk_check_segment"; then
+  echo "check must require desk-protocol to succeed when the Go lane is selected" >&2
   exit 1
 fi
+# The lock history is judged against live staging, which a reused run never read, so a
+# reuse must neither skip the job nor let check accept it as skipped.
+if ! grep -qxF "    if: needs.plan.outputs.go == 'true'" <<<"$desk_segment"; then
+  echo "desk-protocol must run whenever the Go lane is selected, with no other condition" >&2
+  exit 1
+fi
+if grep -v '^ *#' <<<"$desk_segment" | grep -Fq 'needs.plan.outputs.reuse'; then
+  echo "desk-protocol must not read plan's reuse outputs" >&2
+  exit 1
+fi
+if grep -Eq '(require_go_lane|require_reusable_lane .*) desk-protocol ' <<<"$desk_check_segment"; then
+  echo "check must not accept a skipped desk-protocol" >&2
+  exit 1
+fi
+# Run the job's own base-picking script. Only a push to main may diff from the push's
+# before-SHA: on a lane or candidate a second push would hide an earlier commit's change
+# to a lock or to the checker.
+lockbase_script="$(sed -n '/id: lockbase$/,/^      - name:/p' <<<"$desk_segment" | sed -n '/^        run: |$/,$p' | sed -n 's/^          //p')"
+if [[ -z "$lockbase_script" ]]; then echo "desk-protocol has no lockbase script" >&2; exit 1; fi
+lockbase_tmp="$(mktemp -d)"
+printf '#!/bin/sh\nexit 0\n' >"$lockbase_tmp/git"; chmod +x "$lockbase_tmp/git"
+lockbase() { # event ref pr-base plan-base push-before
+  : >"$lockbase_tmp/out"
+  env PATH="$lockbase_tmp:$PATH" EVENT_NAME="$1" GITHUB_REF="$2" PR_BASE="$3" PLAN_BASE="$4" PUSH_BEFORE="$5" \
+    GITHUB_OUTPUT="$lockbase_tmp/out" bash -c "$lockbase_script" >/dev/null
+  sed -n 's/^base=//p' "$lockbase_tmp/out"
+}
+expect_lockbase() { # want event ref pr-base plan-base push-before
+  local want="$1" got; shift
+  got="$(lockbase "$@")"
+  if [[ "$got" != "$want" ]]; then
+    echo "desk-protocol lock-history base for [$*] is [$got], want [$want]" >&2
+    rm -rf "$lockbase_tmp"; exit 1
+  fi
+}
+zeros=0000000000000000000000000000000000000000
+expect_lockbase prbase pull_request refs/pull/1/merge prbase plan before
+expect_lockbase plan push refs/heads/main '' plan before
+expect_lockbase before push refs/heads/main '' '' before
+expect_lockbase origin/main push refs/heads/main '' '' "$zeros"
+for ref in refs/heads/lane/x refs/heads/land-verify/x refs/heads/mainline; do
+  expect_lockbase plan push "$ref" '' plan before
+  expect_lockbase origin/main push "$ref" '' '' before
+done
+expect_lockbase origin/main workflow_dispatch refs/heads/main '' plan before
+rm -rf "$lockbase_tmp"
 require "$ci" 'HIGH_RISK_RACE: ${{ steps.classify.outputs.high_risk_race }}'
 require "$ci" 'SAMPLED_RACE: ${{ steps.classify.outputs.sampled_race }}'
 require "$ci" 'RACE_SELECTED: ${{ needs.plan.outputs.race_selected }}'
@@ -141,10 +186,10 @@ require "$ci" 'case "${{ needs.plan.outputs.race_selected }}" in'
 require "$ci" 'sbom-semantic-fingerprint-test'
 
 # Prove once (docs/design/ci-prove-once-2026-10-24.md, red): no switch (the
-# CI_REUSE_GREEN_PR_RUN env was retired 2026-11-05), the Go lanes, the desk
-# lock and the Linux root proofs honor a reuse, the phone tests and the guest
-# floor job only when the reused run ran them, and check lets a job be skipped
-# only with plan's reuse outputs.
+# CI_REUSE_GREEN_PR_RUN env was retired 2026-11-05), the Go lanes and the
+# Linux root proofs honor a reuse, the phone tests and the guest floor job only
+# when the reused run ran them, the desk lock never does, and check lets a job be
+# skipped only with plan's reuse outputs.
 reject "$ci" "CI_REUSE_GREEN_PR_RUN"
 require "$ci" "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.classify.outputs.go == 'true'"
 require "$ci" 'reuse_pr_run: ${{ steps.reuse.outputs.reuse_pr_run }}'
@@ -155,13 +200,12 @@ require "$ci" 'require_go_lane go-test-runtime'
 require "$ci" 'require_go_lane go-test-scale'
 require "$ci" '[[ "$EVENT_NAME" == "pull_request" && "$GO_SELECTED" == "true" ]]'
 reuse_ifs="$(grep -c "if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''" "$ci" || true)"
-if [[ "$reuse_ifs" != 6 ]]; then
-  echo "exactly six jobs (vet-build, go-test, go-test-runtime, go-test-scale, linux-root-proofs, desk-protocol) may skip on a reuse of the Go lanes; found $reuse_ifs" >&2
+if [[ "$reuse_ifs" != 5 ]]; then
+  echo "exactly five jobs (vet-build, go-test, go-test-runtime, go-test-scale, linux-root-proofs) may skip on a reuse of the Go lanes; found $reuse_ifs" >&2
   exit 1
 fi
 require "$ci" 'REUSE_PR_RUN: ${{ needs.plan.outputs.reuse_pr_run }}'
 require "$ci" 'require_go_lane linux-root-proofs "'
-require "$ci" 'require_go_lane desk-protocol "'
 # the two jobs a reused run may not have run skip only on that run's own proof
 require "$ci" "if: needs.plan.outputs.mobile == 'true' && needs.plan.outputs.reuse_mobile != 'true'"
 require "$ci" "if: needs.plan.outputs.sbom == 'true' && needs.plan.outputs.reuse_sbom != 'true'"

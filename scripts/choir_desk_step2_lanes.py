@@ -113,6 +113,7 @@ JOBS = [
     (r"^(govulncheck|npm audit) \(report only\)$", "R", "report only"),
     (r"^(Build Differential SBOM Candidate|Accept Differential SBOMs|Publish Rolling Flake|Detect Staging Deploy Impact|"
      r"Prebuild Deploy Artifacts|Deploy to Staging)", "C", "main only; deploy and SBOM"),
+    (r"^Node A follows the deploy$", "C", "main only; follows the deploy"),
 ]
 JOBS = [(re.compile(p), c, w) for p, c, w in JOBS]
 

@@ -433,6 +433,30 @@ print(json.dumps(out))
         since = dict(docs, files=[{"filename": changed}])
         assert flags(from_ancestor(since, jobs=ran_both)) == want, changed
 
+    # A job of another commit proves nothing for the optional jobs.
+    def shad(sha, *extra):
+        out = both(*extra)
+        out["jobs"] = [dict(j, head_sha=sha) if j["name"] in (MOBILE, FLOOR) else j for j in out["jobs"]]
+        return out
+    ran = ((MOBILE, "success"), (FLOOR, "success"))
+    assert flags(scenario(jobs=shad(AFTER, *ran))) == ("true", "true")
+    assert flags(scenario(jobs=shad("c" * 40, *ran))) == ("false", "false"), "a job of another sha"
+    assert flags(from_ancestor(docs, jobs=shad(ANC, *ran))) == ("true", "true")
+    assert flags(from_ancestor(docs, jobs=shad(AFTER, *ran))) == ("false", "false"), "a job of a sha the run did not test"
+    other = both(*ran)
+    other["jobs"][0] = dict(other["jobs"][0], head_sha="c" * 40)
+    assert flags(scenario(jobs=other)) == ("false", "false"), "any job of another sha"
+
+    # The run's job list and each compare are read once: a second read could answer differently.
+    def asked_twice():
+        seen = [l for l in (d / "s.json.log").read_text().splitlines() if "/jobs" in l or "/compare/" in l]
+        assert any("/jobs" in l for l in seen), seen
+        return sorted({l for l in seen if seen.count(l) > 1})
+    for label, s in (("same commit", scenario(jobs=ran_both)), ("ancestor", from_ancestor(docs, jobs=ran_both)),
+                     ("docs-like", proven([lane_a3], jobs=ran_both))):
+        assert flags(s) == ("true", "true"), label
+        assert not asked_twice(), (label, asked_twice())
+
     # API failures at each call, garbage, a bad sha and a bad repo.
     for part in ("/runs?", "/compare/", "/jobs"):
         none("api failure " + part, scenario(fail=part))

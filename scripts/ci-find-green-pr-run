@@ -78,6 +78,17 @@ def gh_json(path):
         raise NoReuse("gh api %s returned unparseable output: %s" % (path, err))
 
 
+COMPARES = {}
+
+
+def compare(repo, base, head):
+    """One compare answer per pair of commits: it is read once, and every rule judges the same one."""
+    path = "repos/%s/compare/%s...%s" % (repo, base, head)
+    if path not in COMPARES:
+        COMPARES[path] = gh_json(path)
+    return COMPARES[path]
+
+
 SHA = re.compile(r"[0-9a-f]{40}")
 ANCESTORS = 50
 CANDIDATE_PREFIX = "land-verify/"
@@ -163,7 +174,7 @@ def decide(repo, after):
             raise NoReuse("run %s has no base sha" % run_id)
         # The run tested the merge of its head into its base. That merge has the
         # head's own tree only when the base is an ancestor of the head.
-        status = gh_json("repos/%s/compare/%s...%s" % (repo, base, tested)).get("status")
+        status = compare(repo, base, tested).get("status")
         if status not in ("ahead", "identical"):
             raise NoReuse("run %s tested a merge into %s; %s is %s it, so its tree may differ"
                           % (run_id, base[:9], tested[:9], status))
@@ -171,18 +182,18 @@ def decide(repo, after):
     # What changed from the tested commit to AFTER must be nothing the Go
     # lanes or the CI contract tests look at (the classifier decides, as it
     # does for a docs-only push today).
-    delta = "identical"
+    delta, names = "identical", []
     if tested != after:
         delta, names = changed_since(repo, tested, after)
         require_quiet(names, tested, after)
-    counts = require_jobs(repo, run_id)
+    counts, listed = require_jobs(repo, run_id)
     return run_id, "run %s %s tested %s (base %s, %s); change to %s is %s with no Go or CI path; jobs: %s" % (
-        run_id, run.get("html_url", ""), tested[:9], base, status, after[:9], delta, counts), tested
+        run_id, run.get("html_url", ""), tested[:9], base, status, after[:9], delta, counts), tested, listed, names
 
 
 def changed_since(repo, tested, after):
     """(status, every path changed from tested to after, renames by both names), or NoReuse."""
-    cmp = gh_json("repos/%s/compare/%s...%s" % (repo, tested, after))
+    cmp = compare(repo, tested, after)
     status = cmp.get("status")
     files = cmp.get("files")
     if status != "ahead" or not isinstance(files, list) or len(files) >= 300 or cmp.get("ahead_by", 0) > 250:
@@ -198,7 +209,8 @@ def changed_since(repo, tested, after):
 
 
 def require_jobs(repo, run_id):
-    """Every job the lanes `always` and `go` require ran and succeeded in the run, or NoReuse."""
+    """Every job the lanes `always` and `go` require ran and succeeded in the run, or NoReuse.
+    Returns (note, the run's job list)."""
     jobs = gh_json("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, run_id))
     listed = jobs.get("jobs")
     if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
@@ -211,7 +223,7 @@ def require_jobs(repo, run_id):
     problems = mod.check(rows, REUSE_LANES, [(j.get("name"), j.get("conclusion")) for j in listed if isinstance(j.get("name"), str)])
     if problems:
         raise NoReuse("run %s: %s" % (run_id, "; ".join(problems)))
-    return "%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES)
+    return "%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES), listed
 
 
 def classify_change(names, after):
@@ -236,20 +248,19 @@ def require_quiet(names, tested, after):
             raise NoReuse("the change from %s to %s touches Go or CI paths (%s=%s)" % (tested[:9], after[:9], key, plan.get(key)))
 
 
-def proven_optional(repo, run_id, tested, after):
-    """The OPTIONAL_JOBS outputs the run proves. Every doubt leaves one false: its job then runs on main."""
+def proven_optional(listed, tested, after, names):
+    """The OPTIONAL_JOBS outputs the run proves, from the job list require_jobs read and the paths changed
+    from tested to after. Every doubt leaves one false: its job then runs on main."""
     proven = dict.fromkeys(OPTIONAL_JOBS, False)
+    if any(j.get("head_sha") not in (None, tested) for j in listed):
+        return proven
     try:
-        plan = None if tested == after else classify_change(changed_since(repo, tested, after)[1], after)
-        jobs = gh_json("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, run_id))
-        listed = jobs.get("jobs")
-        if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
-            raise NoReuse("run %s job list is incomplete" % run_id)
-        for output, (key, name) in OPTIONAL_JOBS.items():
-            ran = [j.get("conclusion") for j in listed if j.get("name") == name]
-            proven[output] = ran == ["success"] and (plan is None or plan.get(key) == "false")
+        plan = None if tested == after else classify_change(names, after)
     except NoReuse:
-        return dict.fromkeys(OPTIONAL_JOBS, False)
+        return proven
+    for output, (key, name) in OPTIONAL_JOBS.items():
+        ran = [j.get("conclusion") for j in listed if j.get("name") == name]
+        proven[output] = ran == ["success"] and (plan is None or plan.get(key) == "false")
     return proven
 
 
@@ -258,7 +269,7 @@ def require_no_red(repo, tested, after):
     that cannot be read in full. The compare's commit list is the range, so merged side branches are in it."""
     shas = [after]
     if tested != after:
-        cmp = gh_json("repos/%s/compare/%s...%s" % (repo, tested, after))
+        cmp = compare(repo, tested, after)
         commits = cmp.get("commits")
         if cmp.get("status") != "ahead" or not isinstance(commits, list) or len(commits) != cmp.get("ahead_by"):
             raise NoReuse("cannot list the commits from %s to %s" % (tested[:9], after[:9]))
@@ -354,12 +365,12 @@ def decide_docs_like(repo, after):
                     and isinstance(run.get("id"), int)):
                 continue
             try:
-                counts = require_jobs(repo, run["id"])
+                counts, listed = require_jobs(repo, run["id"])
             except NoReuse as why:
                 passed_over.append(str(why))
                 continue
             return run["id"], "run %s %s tested %s (%s); every path changed to %s is docs-like; jobs: %s" % (
-                run["id"], run.get("html_url", ""), sha[:9], run["head_branch"], after[:9], counts), sha
+                run["id"], run.get("html_url", ""), sha[:9], run["head_branch"], after[:9], counts), sha, listed, names
     raise NoReuse("no fully green run of an ancestor%s" % ("".join("; " + p for p in passed_over[:2])))
 
 
@@ -370,15 +381,15 @@ def main(argv):
     repo, after = os.environ.get("GH_REPO", ""), os.environ.get("AFTER", "")
     try:
         try:
-            run_id, note, tested = decide(repo, after)
+            run_id, note, tested, listed, names = decide(repo, after)
         except NoReuse as first:
             try:
-                run_id, note, tested = decide_docs_like(repo, after)
+                run_id, note, tested, listed, names = decide_docs_like(repo, after)
             except NoReuse as second:
                 raise NoReuse("%s; docs-like rule: %s" % (first, second))
         require_no_red(repo, tested, after)
         lines = ["reuse_pr_run=%s" % run_id, "reuse_note=%s" % note]
-        lines += ["%s=%s" % (k, "true" if v else "false") for k, v in proven_optional(repo, run_id, tested, after).items()]
+        lines += ["%s=%s" % (k, "true" if v else "false") for k, v in proven_optional(listed, tested, after, names).items()]
     except NoReuse as why:
         lines = ["reuse_pr_run=", "reuse_note=not reused: %s" % why]
     except Exception as err:  # fail closed on anything unexpected

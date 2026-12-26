@@ -11,10 +11,12 @@
 # Checks every commit in <base>..<head> (default: ${GATES_BASE:-origin/main}..HEAD).
 #
 # A line is a finding when it starts at column 0 with one of those keys and either
+#   - it is in the first paragraph, after the subject line (git reads no trailer there); or
 #   - it is in an earlier paragraph, in the run of "Key: value" lines that ends it; or
-#   - it is in the last paragraph and git does not parse it as a trailer.
+#   - it is in the last paragraph, above a line of prose (only the trailing block of
+#     trailers and their continuations counts), or git does not parse it as a trailer.
 # To quote such a line in a message, indent it, put it in a ``` block, or keep it
-# inside a sentence's paragraph with prose after it.
+# inside a body paragraph with prose after it (not the last paragraph).
 set -euo pipefail
 
 base="${GATES_BASE:-origin/main}"; head=HEAD
@@ -40,13 +42,29 @@ for c in $commits; do
   lines="$(printf '%s\n\001\n%s\n' "$parsed" "$message" | awk '
     function key(s) { s = tolower(s); sub(/:.*/, "", s); return s }
     function watched(s) { return tolower(s) ~ /^(ring-expedite|security-effect|security-effect-reviewed-by|security-effect-covers|signed-off-by):/ }
+    # fences as CommonMark reads them: fence_open sets fchar and flen
+    function fence_open(s,   c, m) {
+      sub(/^ ? ? ?/, "", s)
+      c = substr(s, 1, 1)
+      if (c != "`" && c != "~") return 0
+      for (m = 1; substr(s, m + 1, 1) == c; m++) ;
+      if (m < 3 || (c == "`" && index(substr(s, m + 1), "`"))) return 0
+      fchar = c; flen = m
+      return 1
+    }
+    function fence_close(s,   m) {
+      sub(/^ ? ? ?/, "", s)
+      for (m = 0; substr(s, m + 1, 1) == fchar; m++) ;
+      return m >= flen && substr(s, m + 1) ~ /^[ \t\r]*$/
+    }
+    # a line git can read as part of a trailer block
+    function trailerish(s) { return s ~ /^([A-Za-z0-9][A-Za-z0-9-]*[ \t]*:|[ \t]|\(cherry picked from commit )/ }
     !msg { if ($0 == "\001") msg = 1; else if ($0 != "") have[key($0)] = 1; next }
     { line[++n] = $0 }
     END {
       # fenced blocks: only a fence that closes hides its lines
-      for (i = 1; i <= n; i++) if (line[i] ~ /^ ? ? ?(```|~~~)/) {
-        mark = line[i]; sub(/^ */, "", mark); mark = substr(mark, 1, 3)
-        for (j = i + 1; j <= n; j++) { t = line[j]; sub(/^ ? ? ?/, "", t); if (index(t, mark) == 1) break }
+      for (i = 1; i <= n; i++) if (fence_open(line[i])) {
+        for (j = i + 1; j <= n; j++) if (fence_close(line[j])) break
         if (j <= n) { for (k = i; k <= j; k++) fenced[k] = 1; i = j }
       }
       paras = 0
@@ -55,15 +73,21 @@ for c in $commits; do
         if (!open) { open = 1; first[++paras] = i }
         last[paras] = i
       }
+      # the subject paragraph, after the subject line itself
+      if (paras) for (i = first[1] + 1; i <= last[1]; i++)
+        if (!fenced[i] && watched(line[i])) print line[i]
       for (p = 2; p <= paras; p++) {
         if (p == paras) {
+          # above the last line that is no trailer, a key git parsed elsewhere proves nothing
+          for (edge = last[p]; edge >= first[p]; edge--)
+            if (fenced[edge] || !trailerish(line[edge])) break
           for (i = first[p]; i <= last[p]; i++)
-            if (!fenced[i] && watched(line[i]) && !(key(line[i]) in have)) print line[i]
+            if (!fenced[i] && watched(line[i]) && (i < edge || !(key(line[i]) in have))) print line[i]
           continue
         }
         # the run of trailer-shaped lines that ends the paragraph
         for (i = last[p]; i >= first[p]; i--) {
-          if (fenced[i] || line[i] !~ /^([A-Za-z0-9][A-Za-z0-9-]*:( |$)|[ \t])/) break
+          if (fenced[i] || (!watched(line[i]) && line[i] !~ /^([A-Za-z0-9][A-Za-z0-9-]*:( |$)|[ \t])/)) break
           if (watched(line[i])) print line[i]
         }
       }

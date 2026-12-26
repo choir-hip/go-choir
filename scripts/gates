@@ -410,10 +410,14 @@ gates_setup() {
     if gates_self_certifying "$f"; then gates_unnarrowed "this commit changes $f, which decides the verdict, so the lane run cannot stand for it"; return 0; fi
   done <<<"$files"
   # The run proved the COMMIT. The nix checks evaluate the working tree, so an uncommitted or untracked file under the
-  # paths below voids the nix coverage: nix/, flake.nix, flake.lock, scripts/, go.mod and go.sum, and nothing else (Go
-  # sources and the rest of the tree are not looked at; a landing is the commit, so an uncommitted file is not what lands). A failed `git status` is not "clean": its status is read, not only its text.
+  # paths below voids the nix coverage: nix/, flake.nix, flake.lock, scripts/, go.mod, go.sum, skills/ and the three
+  # documents a nix check opens (ci-impact-classify's nix_gates list), and nothing else (Go sources and the rest of the
+  # tree are not looked at; a landing is the commit, so an uncommitted file is not what lands). A failed `git status` is
+  # not "clean": its status is read, not only its text.
   if [ "$cov_nix" = 1 ]; then
-    if git status --porcelain -- nix flake.nix flake.lock scripts go.mod go.sum >"$gd/dirty.out" 2>"$gd/dirty.err" && [ ! -s "$gd/dirty.out" ]; then :
+    if git status --porcelain -- nix flake.nix flake.lock scripts go.mod go.sum skills docs/system-map.md \
+      docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md docs/changes/2026-12-06-podcast-worker-service-unit.md \
+      >"$gd/dirty.out" 2>"$gd/dirty.err" && [ ! -s "$gd/dirty.out" ]; then :
     else cov_nix=0; why_n="the working tree differs from the commit the run proved, or git status failed: $(head -n1 "$gd/dirty.out" "$gd/dirty.err" 2>/dev/null | grep -v '^==>' | head -n1 | cut -c1-120)"; fi
   fi
   [ "$cov_portable" = 1 ] || echo "gates: the portable checks run here: $why_p" >&2
