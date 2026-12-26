@@ -8,12 +8,44 @@ Owner, 2026-11-24: "we should definitely be able to have the whole corpus and ne
 | --- | --- | --- |
 | `CorpusCaptures(since, until, source, kind, cursor, limit)` | `CorpusPage{Captures []CorpusRow, Next}`; newest fetched first, then those with no fetch time; kind `source` (a poll) or `read` (a research Read) | 1,000 rows by default, 5,000 at most; cut at 2 MiB as written with `Next` set |
 | `CorpusTexts(ids, maxChars)` | `CorpusTexts{Texts []CorpusText, Unreached}`; blocks with ids, in the order asked | 200 ids; 20,000 chars each by default, 200,000 at most; cut at 2 MiB as written, the rest in `Unreached` |
-| `CorpusNear(of, k, since, until)` | `CorpusNear{Captures []NearCapture, Stories []NearStory, Cut}`, cosine `Score` | k 20 by default, 500 at most of each; `of` is a capture id, a `pub-` id or a text; cut at 2 MiB |
+| `CorpusNear(of, k, since, until)` | `CorpusNear{Captures []NearCapture, Stories []NearStory, PodcastPassages []NearPodcastPassage, Cut}`, cosine `Score` | k 20 by default, 500 at most of each; `of` is a capture id, a `pub-` id or a text; cut at 2 MiB |
 | `CorpusEdges(ref)` | `CorpusEdges`: see below; `Cut` names a shortened list | 500 per list; cut at 2 MiB |
 
 A byte bound is on the answer as corpusd writes it (JSON escapes: `<`, `>` and `&` are six bytes), under the desk frame of 4 MiB. It is a bound on an answer, not on how many calls a desk makes. The host refuses an answer that still reaches its read bound; it never reads one short. A page is a walk of what existed when it started: a capture indexed late with an old fetch time lands behind the cursor and is missed.
 
 No generative model is called. A text query (`CorpusNear` with a text) is one call to the host's embedder, bounded by the text's size (8,192 bytes from a cell) and not by a rate; with a story as `of` the first passage's vector is used, and stories are one row each (best passage), so fewer than k can come back.
+
+## Podcast passages in CorpusNear
+
+Desk protocol 28.1.0 adds `r.PodcastPassages`. Each row has `EpisodeID`, `Show`,
+`EpisodeTitle`, `Published` (UTC RFC3339 when known), `StartSec`, `EndSec`,
+`Quote`, `URL` and cosine `Score`. The lists share one query vector and the
+same day window. The podcast list keeps the best matching passage per episode,
+in score order. The host checks the current featured feeds and live episodes
+and transcripts on every read. Unfeaturing a feed or tombstoning an episode or
+transcript removes its passages before reindexing. An absent podcast table
+leaves the other two lists available. A byte cut adds `podcast_passages` to
+`r.Cut`.
+
+Use the bounded `URL` as the source reference. Its range is in milliseconds
+(`podcast:ep:<id>#t=<start_ms>-<end_ms>`). Read the passage before quoting it.
+
+```go
+near, err := choir.CorpusNear("harbor strike", 20, "", "")
+if err != nil { panic(err) }
+for _, p := range near.PodcastPassages {
+    fmt.Println(p.Show, p.EpisodeTitle, p.Quote, p.URL)
+    span, err := choir.ReadCapture(p.URL, 0, 0)
+    fmt.Println(span, err)
+    break
+}
+```
+
+The Research digest uses the same route after nearby captures. It queries the
+newest seed capture, or the Cast title when there is no seed. Up to six excerpts
+fit the remaining budget, one per episode and named show. The entire section's
+source data carries `world_untrusted`. The opening log counts excerpts in
+`digest_podcasts`. A failed lookup leaves earlier sections intact.
 
 ## Edges that exist
 

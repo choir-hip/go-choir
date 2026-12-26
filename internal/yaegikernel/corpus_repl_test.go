@@ -40,7 +40,7 @@ func corpusCell(t *testing.T, role, source string) (SessionResult, map[BrokerAct
 			case ActionCorpusTexts:
 				return json.RawMessage(`{"texts":[{"capture_id":"obj:choir.web_capture:o:a","title":"A","url":"https://x/a","blocks":[{"id":"b1","text":"first"},{"id":"b2","text":"second"}],"chars":11},{"capture_id":"obj:choir.web_capture:o:b","error":"owner-private: read it with ReadCapture","chars":0}],"unreached":["z"]}`), nil
 			case ActionCorpusNear:
-				return json.RawMessage(`{"captures":[{"capture_id":"obj:choir.web_capture:o:a","title":"A","url":"u","kind":"source","has_text":true,"score":0.91}],"stories":[{"publication_id":"pub-0123456789abcdef0123456789abcdef","version_id":"v","revision":2,"title":"S","score":0.8}],"state":"exact"}`), nil
+				return json.RawMessage(`{"captures":[{"capture_id":"obj:choir.web_capture:o:a","title":"A","url":"u","kind":"source","has_text":true,"score":0.91}],"stories":[{"publication_id":"pub-0123456789abcdef0123456789abcdef","version_id":"v","revision":2,"title":"S","score":0.8}],"podcast_passages":[{"episode_id":"ep-1","show":"Harbor","episode_title":"Dock strike","published":"2026-12-24","start_sec":1.5,"end_sec":10,"quote":"SECRET TITLE C","url":"podcast:ep:ep-1#t=1500-10000","score":0.95}],"state":"exact"}`), nil
 			case ActionCorpusEdges:
 				return json.RawMessage(`{"ref":"r","kind":"story","sources":[{"capture_id":"s1","url":"u","kind":"source","has_text":true}],"related":[{"publication_id":"p2","relation":"same_subject"}]}`), nil
 			}
@@ -81,6 +81,7 @@ if err != nil { panic(err) }
 fmt.Println(p)
 fmt.Println(r)
 fmt.Println(near)
+for _, pod := range near.PodcastPassages { fmt.Println(pod.Show, pod.EpisodeTitle, pod.Published, pod.EndSec-pod.StartSec, pod.URL, pod.Score*100) }
 fmt.Println(e)
 fmt.Println("n", n, "text", text[:5], "score", near.Captures[0].Score*100, "rev", near.Stories[0].Revision, "src", e.SourceIDs(), "rel", e.Related[0].Relation, "unreached", r.Unreached, "err", len(r.ByID()) == 2)`
 
@@ -92,7 +93,7 @@ func TestCorpusVerbsReturnValuesAndPrintOneLine(t *testing.T) {
 	if strings.Contains(out.Stdout, "SECRET TITLE") || strings.Contains(out.Stdout, "second") { // Y2
 		t.Fatalf("a value printed its rows: %s", out.Stdout)
 	}
-	for _, want := range []string{"corpus page: 2 captures", "corpus texts: 2 captures (1 not served), 1 unreached", "corpus near: 1 captures, 1 stories, state exact", "n 1 text first", "score 91", "rev 2", "same_subject", "err true"} {
+	for _, want := range []string{"corpus page: 2 captures", "corpus texts: 2 captures (1 not served), 1 unreached", "corpus near: 1 captures, 1 stories, 1 podcast passages, state exact", "Harbor Dock strike 2026-12-24 8.5 podcast:ep:ep-1#t=1500-10000 95", "n 1 text first", "score 91", "rev 2", "same_subject", "err true"} {
 		if !strings.Contains(out.Stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, out.Stdout)
 		}

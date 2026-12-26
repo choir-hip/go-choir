@@ -11,7 +11,7 @@ package platform
 //
 //   - page:  the computer's captures by time window and filters, newest first,
 //     as metadata rows, with a cursor;
-//   - near:  the nearest captures and the nearest published stories to a
+//   - near:  the nearest captures, public stories and featured podcast passages to a
 //     capture, a published story or a text, with the cosine similarity;
 //   - edges: the edges that exist between a capture, a published story and the
 //     versions and stories around it: cites_capture, has_version and
@@ -39,6 +39,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -54,7 +55,7 @@ const (
 	corpusPageMax     = 5000
 	corpusRowTitle    = 240
 	corpusRowURL      = 400
-	// corpusNearDefault and corpusNearMax are how many captures and stories a
+	// corpusNearDefault and corpusNearMax are how many of each kind a
 	// near answer holds. The vector search keeps its own bound (500).
 	corpusNearDefault = 20
 	corpusNearMax     = 500
@@ -328,7 +329,7 @@ func clipBytes(s string, n int) string {
 
 // CorpusNearRequest names one thing to be near: a capture of this computer
 // (CaptureID), a published story (StoryID, a publication id) or a text.
-// Exactly one is set. K is how many captures and how many stories to return.
+// Exactly one is set. K is how many of each kind to return.
 type CorpusNearRequest struct {
 	OwnerID    string `json:"owner_id"`
 	ComputerID string `json:"computer_id"`
@@ -358,17 +359,32 @@ type CorpusNearStory struct {
 	Score         float64 `json:"score"`
 }
 
-// CorpusNearResponse holds both lists, best first. Unavailable says why the
+// CorpusNearPodcastPassage is a featured transcript excerpt. URL is the bounded
+// podcast:ep: handle accepted by ReadCapture. Published is UTC RFC3339 when known.
+type CorpusNearPodcastPassage struct {
+	EpisodeID    string  `json:"episode_id"`
+	Show         string  `json:"show"`
+	EpisodeTitle string  `json:"episode_title"`
+	Published    string  `json:"published,omitempty"`
+	StartSec     float64 `json:"start_sec"`
+	EndSec       float64 `json:"end_sec"`
+	Quote        string  `json:"quote"`
+	URL          string  `json:"url"`
+	Score        float64 `json:"score"`
+}
+
+// CorpusNearResponse holds three lists, best first. Unavailable says why the
 // vectors could not answer (no embedder, tables not ready, or the named
 // capture or story has no vector); the lists are then empty. State is exact,
 // approximate or partial, as for every vector search.
 type CorpusNearResponse struct {
-	Captures    []CorpusNearCapture `json:"captures"`
-	Stories     []CorpusNearStory   `json:"stories"`
-	Cut         []string            `json:"cut,omitempty"`
-	State       string              `json:"state,omitempty"`
-	Partial     string              `json:"partial,omitempty"`
-	Unavailable string              `json:"unavailable,omitempty"`
+	Captures        []CorpusNearCapture        `json:"captures"`
+	Stories         []CorpusNearStory          `json:"stories"`
+	PodcastPassages []CorpusNearPodcastPassage `json:"podcast_passages,omitempty"`
+	Cut             []string                   `json:"cut,omitempty"`
+	State           string                     `json:"state,omitempty"`
+	Partial         string                     `json:"partial,omitempty"`
+	Unavailable     string                     `json:"unavailable,omitempty"`
 }
 
 // parseHalfvec reads pgvector's text form of a vector: "[0.1,0.2,...]".
@@ -432,12 +448,49 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 	}
+	// Normal readiness covers all vector tables. During an upgrade the two
+	// original lists can already be read while the podcast table is absent.
+	// Keep that narrower readiness local to this read, never the worker's.
+	reader := s
+	if !s.newTableSearchReady(ctx, &res.Unavailable) {
+		if res.Unavailable != "the vector tables do not exist yet" {
+			return res, ctx.Err()
+		}
+		var coreOnly bool
+		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('vec_story_passages') IS NOT NULL
+   AND to_regclass('vec_captures') IS NOT NULL AND to_regclass('vec_podcast_passages') IS NULL`).Scan(&coreOnly); err != nil {
+			return res, err
+		}
+		if !coreOnly {
+			return res, nil
+		}
+		reader = &Store{db: s.db, corpusDB: s.corpusDB, retrieval: s.retrieval}
+		reader.vec.ready.Store(true)
+		res.Unavailable = ""
+	}
 	vr := VectorSearchRequest{Since: since, Until: until, Owner: owner, Computer: computer,
 		StoryLimit: min(3*k+3, vectorSearchMaxLimit), CaptureLimit: min(k+1, vectorSearchMaxLimit)}
 	selfCapture, selfStory := "", ""
 	switch {
 	case text != "":
-		vr.Query = text
+		// SearchVectors consumes an explicit vector without embedding. Share
+		// the very same query embedding across all three lists.
+		emb := s.searchEmbedder()
+		if emb == nil {
+			res.Unavailable = "no embedder is configured"
+			return res, nil
+		}
+		done := s.retrievalTimer(retrievalVectorEmbed)
+		vs, err := emb.Embed(ctx, []string{embedder.QueryInput(text)})
+		done("query", 1, err)
+		if err != nil || len(vs) != 1 || len(vs[0]) != embedder.Dim {
+			res.Unavailable = "the embedder did not answer"
+			if err != nil {
+				res.Unavailable += ": " + err.Error()
+			}
+			return res, nil
+		}
+		vr.Vector = vs[0]
 	case capID != "":
 		selfCapture = capID
 		var lit string
@@ -487,13 +540,37 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 			return res, err
 		}
 	}
-	got, err := s.SearchVectors(ctx, vr)
+	got, err := reader.SearchVectors(ctx, vr)
 	if err != nil {
 		return res, err
 	}
 	if got.Unavailable != "" {
 		res.Unavailable = got.Unavailable
 		return res, nil
+	}
+	if reader == s {
+		podcasts, err := s.SearchVectorPodcastPassages(ctx, vr.Vector, min(k*3, vectorSearchMaxLimit), since, until)
+		if err != nil {
+			return res, err
+		}
+		// runVectorList isolates count, exact and index reads with SAVEPOINT
+		// vec_try. A rolled-back SQL error is reported in Partial, even when
+		// the index retry succeeds. Suppress only a missing podcast relation.
+		if podcasts.Partial != "" {
+			for _, failure := range strings.Split(podcasts.Partial, "; ") {
+				if !strings.Contains(failure, `relation "vec_podcast_passages" does not exist`) {
+					return res, fmt.Errorf("corpus near podcast passages: %s", podcasts.Partial)
+				}
+			}
+		} else {
+			if podcasts.Approximate {
+				got.Approximate = append(got.Approximate, "podcast_passages")
+			}
+			res.PodcastPassages, err = s.corpusPodcastPassages(ctx, podcasts.Hits, k)
+			if err != nil {
+				return res, err
+			}
+		}
 	}
 	res.State, res.Partial = vectorStateOf(got)
 
@@ -551,7 +628,33 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 	if res.Stories, cut = fitList(res.Stories, &used); cut {
 		res.Cut = append(res.Cut, "stories")
 	}
+	if res.PodcastPassages, cut = fitList(res.PodcastPassages, &used); cut {
+		res.Cut = append(res.Cut, "podcast_passages")
+	}
 	return res, nil
+}
+
+// Reuse the public reader's live featured-feed, episode, transcript and
+// text-hash checks. Reject spans the citation reader cannot open.
+func (s *Store) corpusPodcastPassages(ctx context.Context, hits []VectorPodcastPassageHit, k int) ([]CorpusNearPodcastPassage, error) {
+	if len(hits) == 0 {
+		return nil, ctx.Err()
+	}
+	svc := &Service{store: s}
+	og := NewObjectGraphStore(s)
+	featured, err := svc.featuredFeedSet(ctx, og)
+	if err != nil {
+		return nil, err
+	}
+	var out []CorpusNearPodcastPassage
+	for _, p := range svc.hydrateFeaturedPodcastPassages(ctx, og, featured, hits, k) {
+		if ref, ok := texturewrite.ParsePublishedPodcastRef(p.Handle); !ok || !ref.IsTranscriptSpan() {
+			continue
+		}
+		out = append(out, CorpusNearPodcastPassage{EpisodeID: p.EpisodeID, Show: p.Show, EpisodeTitle: p.EpisodeTitle, Published: p.PublishedAt,
+			StartSec: p.StartSec, EndSec: p.EndSec, Quote: p.Snippet, URL: p.Handle, Score: p.VectorScore})
+	}
+	return out, ctx.Err()
 }
 
 func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
@@ -34,10 +35,14 @@ import (
 //  3. a passage of each of the pages the story holds, up to 40 (newest fed first, the rest
 //     counted and named "N more"), and of the story it succeeds, the
 //     capture's own opening text: never a bare pointer when text exists;
-// and after it, the corpus brief (research_brief.go): the nearest stories and pages for
+//  4. nearby captures, by outlet;
+//  5. featured podcast passages, with timestamped references.
+//
+// Then the corpus brief (research_brief.go): the nearest stories and pages for
 // the Cast's threads, by the same ranked search management uses.
 //
-// No model call: the story's own material comes from the store and does not depend on
+// With no seed capture, corpusd embeds the title once for podcasts. The story's
+// own material comes from the store and does not depend on
 // corpusd; the capture passages are capture reads, each bounded, and a section that
 // cannot be built is left out and logged, never the whole digest. Every read is scoped to
 // the run's owner and computer (the store calls take both; the capture reader takes the
@@ -53,7 +58,8 @@ import (
 // Each section is framed by ITS OWN labels (frameDigestSection): the story's text is
 // this computer's own record (owner_private:document), earlier Reports carry the labels
 // their run was marked with (a Report that carries none is read as outside text), pages
-// and neighbours are outside text (world_untrusted, plus the capture's own labels).
+// and neighbours carry world_untrusted plus the capture's own labels. Podcast
+// passages carry world_untrusted.
 
 const (
 	// researchDigestMaxTokens bounds the digest (estimated, framed). With the brief's
@@ -89,6 +95,7 @@ const (
 	digestNeighbourLimit = 6
 	digestNeighbourPool  = 16
 	digestNeighbourKeep  = 10
+	digestPodcastKeep    = 6
 )
 
 // researchDigest is the built digest: its sections (each with the labels of what it
@@ -108,13 +115,13 @@ type researchDigest struct {
 	budget   int
 	// kinds counts the items by kind: story, reports, passages (a capture shown with
 	// text), pointers (a capture shown without: its read failed or ran out of time),
-	// predecessor.
+	// predecessor, neighbours and podcasts.
 	kinds map[string]int
 	// captures are the ids of the captures the digest names (the proof counts how many
 	// of them the run then read by capture id).
 	captures []string
 	// reads counts the capture reads and requests the corpusd requests of the build
-	// (the lead pages of each story, the neighbours): its cost, on the console line.
+	// (the lead pages of each story, the neighbours and podcasts): its cost, on the console line.
 	reads, requests int
 	mu              sync.Mutex
 	// more counts the neighbours not shown. Of them unread were past the read pool and
@@ -226,7 +233,7 @@ const (
 // digestLogFields is the suffix the brief's console line carries.
 func (d *researchDigest) digestLogFields() string {
 	if d == nil {
-		return " digest_tokens=0 digest_story=0 digest_reports=0 digest_passages=0 digest_pointers=0 digest_predecessor=0 digest_neighbours=0 digest_neighbours_more=0 digest_reads=0 digest_requests=0 digest_ms=0 digest_degraded=- digest_captures=-"
+		return " digest_tokens=0 digest_story=0 digest_reports=0 digest_passages=0 digest_pointers=0 digest_predecessor=0 digest_neighbours=0 digest_neighbours_more=0 digest_podcasts=0 digest_reads=0 digest_requests=0 digest_ms=0 digest_degraded=- digest_captures=-"
 	}
 	deg := "-"
 	if len(d.degraded) > 0 {
@@ -236,8 +243,8 @@ func (d *researchDigest) digestLogFields() string {
 	if len(d.captures) > 0 {
 		ids = strings.Join(d.captures, ",")
 	}
-	return fmt.Sprintf(" digest_tokens=%d digest_story=%d digest_reports=%d digest_passages=%d digest_pointers=%d digest_predecessor=%d digest_neighbours=%d digest_neighbours_more=%d digest_reads=%d digest_requests=%d digest_ms=%d digest_degraded=%s digest_captures=%s",
-		d.tokens, d.kinds["story"], d.kinds["reports"], d.kinds["passages"], d.kinds["pointers"], d.kinds["predecessor"], d.kinds["neighbours"], d.more, d.reads, d.requests, d.ms, deg, ids)
+	return fmt.Sprintf(" digest_tokens=%d digest_story=%d digest_reports=%d digest_passages=%d digest_pointers=%d digest_predecessor=%d digest_neighbours=%d digest_neighbours_more=%d digest_podcasts=%d digest_reads=%d digest_requests=%d digest_ms=%d digest_degraded=%s digest_captures=%s",
+		d.tokens, d.kinds["story"], d.kinds["reports"], d.kinds["passages"], d.kinds["pointers"], d.kinds["predecessor"], d.kinds["neighbours"], d.more, d.kinds["podcasts"], d.reads, d.requests, d.ms, deg, ids)
 }
 
 // digestReport is one earlier research Report of the story, as the digest shows it.
@@ -441,10 +448,10 @@ func digestBudget(prompt string) int {
 	return b
 }
 
-const digestIntro = "Research digest: what the paper already holds for this story, from its own graph. Each item names the id to read the whole of it with choir.ReadCapture(capture_id, 0, 0); no web fetch is needed to read what is listed here."
+const digestIntro = "Research digest: what the paper already holds for this story, from its own graph. Read a page or a podcast excerpt with choir.ReadCapture(capture_id or podcast:ep: reference, 0, 0). No web fetch is needed."
 
 // researchDigestOpening builds the digest of a research run on a story, or nil when the
-// run is no story's. It marks nothing and calls no model. The story's own sections come
+// run is no story's. It marks nothing and calls no generative model. The story's own sections come
 // from the conversation records (the Texture's Cast carries the story's text; earlier
 // Reports are records) and need no corpusd and no document read; the capture sections
 // read the corpus under one deadline, the brief's, and degrade alone. Each section is
@@ -551,6 +558,9 @@ func (rt *Runtime) researchDigestOpening(ctx context.Context, rec *types.RunReco
 
 	// 4. The vector neighbourhood: the captures nearest to the story's own, one hop.
 	rt.digestNeighbours(ctx, owner, computer, seeds, d)
+
+	// 5. First-hand speech from the public transcript corpus, under the same deadline.
+	rt.digestPodcastPassages(ctx, owner, computer, seeds, story, d)
 
 	d.ms = time.Since(start).Milliseconds()
 	if len(d.sections) == 0 {
@@ -856,6 +866,73 @@ func (rt *Runtime) digestNeighbours(ctx context.Context, owner, computer string,
 		return
 	}
 	sec.text = strings.TrimRight(nbText.String(), "\n")
+	d.add(sec)
+}
+
+// digestPodcastPassages makes one scoped near request. Prefer the newest
+// seed's stored vector. Only a story without a seed needs a title embedding.
+func (rt *Runtime) digestPodcastPassages(ctx context.Context, owner, computer string, seeds []string, story *types.CastStory, d *researchDigest) {
+	if rt.researchDeps == nil {
+		return
+	}
+	client, ok := rt.researchDeps.Captures.(researchtools.CorpusReplCaller)
+	if !ok {
+		return
+	}
+	q := map[string]any{"owner_id": owner, "computer_id": computer, "k": digestPodcastKeep * 3}
+	switch {
+	case len(seeds) > 0:
+		q["capture_id"] = seeds[0]
+	case story != nil && strings.TrimSpace(story.Title) != "":
+		q["text"] = clipRunes(story.Title, 200)
+	default:
+		return
+	}
+	sec := digestSection{labels: worldReadLabels, head: "[Podcast passages near this story] Read and cite the timestamped podcast:ep: reference for each excerpt."}
+	if !d.fits(sec, false) {
+		d.degraded = append(d.degraded, "podcasts_budget")
+		return
+	}
+	if ctx.Err() != nil {
+		d.degraded = append(d.degraded, "podcasts")
+		return
+	}
+	d.requests++
+	raw, err := client.CorpusCall(ctx, "near", q)
+	var near yaegikernel.CorpusNear
+	if err != nil || ctx.Err() != nil || json.Unmarshal(raw, &near) != nil || near.Unavailable != "" {
+		d.degraded = append(d.degraded, "podcasts")
+		return
+	}
+	seenEpisode, seenShow := map[string]bool{}, map[string]bool{}
+	for _, p := range near.PodcastPassages {
+		show := clipRunes(p.Show, 160)
+		key := strings.ToLower(show)
+		quote := clipRunes(p.Quote, digestPassageRunes)
+		ref, ok := texturewrite.ParsePublishedPodcastRef(p.URL)
+		if !ok || !ref.IsTranscriptSpan() || ref.EpisodeID != p.EpisodeID || quote == "" || seenEpisode[p.EpisodeID] || seenShow[key] {
+			continue
+		}
+		line := fmt.Sprintf("- %s — %s (%s, %.3f–%.3f s) %s: %s", show, clipRunes(p.EpisodeTitle, 200), clipRunes(p.Published, 40), ref.StartSec, ref.EndSec, ref.CanonicalURI(), quote)
+		cand := sec
+		if cand.text != "" {
+			cand.text += "\n"
+		}
+		cand.text += line
+		if !d.fits(cand, false) {
+			d.degraded = append(d.degraded, "podcasts_budget")
+			break
+		}
+		sec = cand
+		seenEpisode[p.EpisodeID] = true
+		if key != "" {
+			seenShow[key] = true
+		}
+		d.kinds["podcasts"]++
+		if d.kinds["podcasts"] == digestPodcastKeep {
+			break
+		}
+	}
 	d.add(sec)
 }
 
