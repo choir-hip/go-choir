@@ -113,7 +113,8 @@ func (s *Service) PodcastPassageHints(ctx context.Context, req PodcastPassageHin
 	if !s.store.newTableSearchReady(ctx, &res.Unavailable) {
 		return res, nil
 	}
-	stories, err := s.recentPodcastStories(ctx, 30*24*time.Hour)
+	// Only requested stories are built; the walk still reads metadata rows.
+	stories, err := s.recentPodcastStoriesFor(ctx, 30*24*time.Hour, seenRoute)
 	if err != nil {
 		return res, err
 	}
@@ -122,7 +123,7 @@ func (s *Service) PodcastPassageHints(ctx context.Context, req PodcastPassageHin
 	versions := make([]string, 0, len(requested))
 	seenVersion := make(map[string]bool, len(requested))
 	for _, st := range stories {
-		if !seenRoute[st.Route] || st.VersionID == "" {
+		if st.VersionID == "" {
 			continue
 		}
 		versionByRoute[st.Route] = st.VersionID
