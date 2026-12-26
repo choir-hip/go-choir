@@ -15,7 +15,12 @@ between them may hold a failed required job; a cancelled or superseded run
 without one does not count against it. Prints `reuse_pr_run=<id>` (empty when
 nothing is provable) and a `reuse_note=...` line, appended to the file named by
 argv[1] when given, otherwise to stdout. Every failure, ambiguity or doubt
-prints an empty id: the caller then runs the tests. Exits non-zero only on a
+prints an empty id: the caller then runs the tests.
+
+Two jobs a reusable run does not always run get a line of their own,
+`reuse_mobile` and `reuse_sbom`: true only when the named run ran that job and
+it succeeded, and the change from the tested commit to the pushed one selects
+nothing for it. Anything else is false and the job runs on main. Exits non-zero only on a
 usage error.
 
 Env: GH_REPO (owner/name), AFTER (the pushed commit), GH_BIN (default gh; a
@@ -31,6 +36,11 @@ WORKFLOW = "ci.yml"
 # The jobs a reusable run must have run come from the one table both this script and the lander read
 # (.github/ci-required-jobs, through scripts/ci-required-jobs): the lanes `always` and `go`.
 REUSE_LANES = {"always", "go"}
+# output -> (the classifier key that selects the job, the job's name)
+OPTIONAL_JOBS = {
+    "reuse_mobile": ("mobile", "Autoradio Shared-Code Tests"),
+    "reuse_sbom": ("sbom", "Guest Floor Digest Is Commit-Free"),
+}
 
 
 def required_jobs():
@@ -204,8 +214,8 @@ def require_jobs(repo, run_id):
     return "%d required jobs succeeded" % sum(1 for r in rows if r[0] in REUSE_LANES)
 
 
-def require_quiet(names, tested, after):
-    """NoReuse unless the classifier reports go, ci and high_risk_race false for the change."""
+def classify_change(names, after):
+    """The classifier's plan for the changed paths, or NoReuse."""
     classify = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "scripts", "ci-impact-classify")
     try:
         proc = subprocess.run([classify, "--sha", after], input="\n".join(names) + "\n",
@@ -215,10 +225,32 @@ def require_quiet(names, tested, after):
         raise NoReuse("classifier failed to run: %s" % err)
     if proc.returncode != 0:
         raise NoReuse("classifier failed: %s" % proc.stderr.strip()[:200])
-    plan = dict(l.split("=", 1) for l in proc.stdout.splitlines() if re.fullmatch(r"[a-z_]+=[a-z0-9-]*", l))
+    return dict(l.split("=", 1) for l in proc.stdout.splitlines() if re.fullmatch(r"[a-z_]+=[a-z0-9-]*", l))
+
+
+def require_quiet(names, tested, after):
+    """NoReuse unless the classifier reports go, ci and high_risk_race false for the change."""
+    plan = classify_change(names, after)
     for key in ("go", "ci", "high_risk_race"):
         if plan.get(key) != "false":
             raise NoReuse("the change from %s to %s touches Go or CI paths (%s=%s)" % (tested[:9], after[:9], key, plan.get(key)))
+
+
+def proven_optional(repo, run_id, tested, after):
+    """The OPTIONAL_JOBS outputs the run proves. Every doubt leaves one false: its job then runs on main."""
+    proven = dict.fromkeys(OPTIONAL_JOBS, False)
+    try:
+        plan = None if tested == after else classify_change(changed_since(repo, tested, after)[1], after)
+        jobs = gh_json("repos/%s/actions/runs/%s/jobs?filter=latest&per_page=100" % (repo, run_id))
+        listed = jobs.get("jobs")
+        if not isinstance(listed, list) or jobs.get("total_count") != len(listed):
+            raise NoReuse("run %s job list is incomplete" % run_id)
+        for output, (key, name) in OPTIONAL_JOBS.items():
+            ran = [j.get("conclusion") for j in listed if j.get("name") == name]
+            proven[output] = ran == ["success"] and (plan is None or plan.get(key) == "false")
+    except NoReuse:
+        return dict.fromkeys(OPTIONAL_JOBS, False)
+    return proven
 
 
 def require_no_red(repo, tested, after):
@@ -346,10 +378,13 @@ def main(argv):
                 raise NoReuse("%s; docs-like rule: %s" % (first, second))
         require_no_red(repo, tested, after)
         lines = ["reuse_pr_run=%s" % run_id, "reuse_note=%s" % note]
+        lines += ["%s=%s" % (k, "true" if v else "false") for k, v in proven_optional(repo, run_id, tested, after).items()]
     except NoReuse as why:
         lines = ["reuse_pr_run=", "reuse_note=not reused: %s" % why]
     except Exception as err:  # fail closed on anything unexpected
         lines = ["reuse_pr_run=", "reuse_note=not reused: unexpected %s: %s" % (type(err).__name__, err)]
+    if len(lines) == 2:
+        lines += ["%s=false" % k for k in OPTIONAL_JOBS]
     text = "\n".join(l.replace("\n", " ") for l in lines) + "\n"
     if len(argv) == 2:
         with open(argv[1], "a") as out:

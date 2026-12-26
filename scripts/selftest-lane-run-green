@@ -220,6 +220,15 @@ FAKE_NIX=1 FAKE_RUNPATH=none lrg "${N[@]}" c; expect "step-ok: a run with no wor
 FAKE_NIX=1 FAKE_RUNFAIL=1 lrg "${N[@]}" c; expect "step-ok: gh cannot read the run" 5 $rc
 FAKE_NIX=1 FAKE_RUNPATH=.github/workflows/ci.yml lrg "${N[@]}" c; expect "step-ok: the plain path form (no ref suffix) is ci.yml" 0 $rc
 
+# --step-ok given more than once: every pair must hold, wherever it stands on the line
+P=(--step-ok "Plan CI Lanes" "Test CI classifiers and differential SBOM reuse")
+FAKE_NIX=1 lrg "${P[@]}" "${N[@]}" c; expect "two --step-ok, both hold" 0 $rc
+FAKE_NIX=1 FAKE_STEP=failure lrg "${P[@]}" "${N[@]}" c; expect "two --step-ok, the first step failed" 4 $rc
+FAKE_NIX=1 FAKE_NIXSTEP=failure lrg "${P[@]}" "${N[@]}" c; expect "two --step-ok, the second step failed" 4 $rc
+FAKE_NIX=1 FAKE_NIXSTEP=failure lrg "${N[@]}" "${P[@]}" c; expect "two --step-ok, the failed pair first" 4 $rc
+lrg "${P[@]}" "${N[@]}" c; expect "two --step-ok, one job absent" 4 $rc
+FAKE_NIX=1 lrg "${N[@]}" --step-ok "Plan CI Lanes" "" c; expect "--step-ok with an empty step name is a usage error" 5 $rc
+
 # landed
 G checkout -q -b g origin/main; echo g >misc/touch-g; G add -A; G commit -q -m "lane g"; G push -q origin g:refs/heads/lane/g; G push -q origin g:main; G checkout -q main
 lrg g; expect "already on main" 1 $rc

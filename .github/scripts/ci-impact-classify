@@ -63,6 +63,7 @@ ci=false
 receipts_swap=false
 guest_unit=false
 mobile=false
+nix_gates=false
 
 # is_docs_like_path: docs, skill text and developer-side scripts need no CI
 # lane (owner, 2026-11-12); they ship with the next push that does run.
@@ -91,9 +92,35 @@ if [[ "${CI_FORCE_ALL:-false}" == "true" ]]; then
   receipts_swap=true
   guest_unit=true
   mobile=true
+  nix_gates=true
   explanations+=("manual/recovery run -> all CI lanes")
 else
+  # No path to judge is not proof that nothing nix reads changed.
+  if ((${#changed[@]} == 0)); then
+    mark nix_gates "no changed path to judge -> Nix evaluation gates"
+  fi
   for path in "${changed[@]}"; do
+    # The lane's Nix Evaluation Gates shards (scripts/gates' gate_tag nix checks).
+    # Fail-closed: every path runs them unless it is in the list of paths no
+    # such check reads. The first arm names what those checks read inside the
+    # otherwise unread trees: every *.go (test-home-role-eval greps them all),
+    # three documents the service-image and podcast-worker evals open, skill
+    # text (the flake's source filters take it) and the two programs that decide
+    # this verdict, with the workflow.
+    case "$path" in
+      *.go|docs/system-map.md|docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md|docs/changes/2026-12-06-podcast-worker-service-unit.md|skills/*|.github/workflows/ci.yml|.github/scripts/ci-impact-classify|.github/scripts/ci-docs-like-paths)
+        mark nix_gates "$path -> Nix evaluation gates"
+        ;;
+      docs/*|mobile/*|.github/*) ;;
+      */*)
+        mark nix_gates "$path -> Nix evaluation gates"
+        ;;
+      *.md) ;;
+      *)
+        mark nix_gates "$path -> Nix evaluation gates"
+        ;;
+    esac
+
     if ! is_docs_path "$path"; then
       non_docs=true
     fi
@@ -248,6 +275,7 @@ ci=${ci}
 receipts_swap=${receipts_swap}
 guest_unit=${guest_unit}
 mobile=${mobile}
+nix_gates=${nix_gates}
 sampled_race=${sampled_race}
 sample_bucket=${sample_bucket}
 EOF

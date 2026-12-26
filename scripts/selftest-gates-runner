@@ -241,6 +241,43 @@ run true'
 ( unset LAND_TIMING_LOG; export HOME=$H; drive 2 "" >/dev/null )
 expect "F11 a sourced run without LAND_TIMING_LOG writes nothing under HOME" "" "$(find "$H" -type f 2>/dev/null)"
 
+echo "shards"
+# S: the split of the nix checks. Heaviest first into the lightest shard: weights 9 5 4 3 3 over two shards are
+# {9, first 3} and {5,4, second 3} (ties go to the lower shard); an unweighted check counts 30. Every shard computes the same split, so together they run all once.
+body 'gate_tag nix w9
+run sh -c "echo ran-w9"
+gate_tag nix w3
+run sh -c "echo ran-w3a"
+gate_tag nix w5
+run sh -c "echo ran-w5"
+gate_tag serial
+gate_tag nix w4
+run sh -c "echo ran-w4"
+gate_tag nix w3
+run sh -c "echo ran-w3b"
+run sh -c "echo ran-portable"'
+shard() { local out; out=$(VERBOSE=1 drive 4 "" --nix-shard "$1" 2>&1); printf '%s\n' "$out" | grep -oE '^ran-[a-z0-9]+' | sort | tr '\n' ' '; }
+expect "S1 shard 0/2 takes the heaviest and the lightest" "ran-w3a ran-w9 " "$(shard 0/2)"
+expect "S1 shard 1/2 takes the rest, and no portable check" "ran-w3b ran-w4 ran-w5 " "$(shard 1/2)"
+expect "S2 the split is the same when run again" "ran-w3a ran-w9 " "$(shard 0/2)"
+expect "S3 one shard is every nix check" "ran-w3a ran-w3b ran-w4 ran-w5 ran-w9 " "$(shard 0/1)"
+body 'gate_tag nix
+run sh -c "echo ran-unweighted"
+gate_tag nix w31
+run sh -c "echo ran-w31"
+gate_tag nix w29
+run sh -c "echo ran-w29"'
+expect "S4 an unweighted check counts 30" "ran-unweighted " "$(shard 1/3)"
+out=$(drive 4 "" --nix-shard 3/4); rc=$?
+expect "S5 an empty shard fails" 1 "$rc"
+has "S5 and says so" "nix shard 3/4 is empty" "$out"
+body 'gate_tag nix w9
+run sh -c "exit 7"
+gate_tag nix w3
+run true'
+out=$(drive 4 "" --nix-shard 0/2); expect "S6 a failing check fails its shard" 1 "$?"
+out=$(drive 4 "" --nix-shard 1/2); expect "S6 and not the other shard" 0 "$?"
+
 echo "nix"
 # N1: a check whose script text calls nix (an evaluation, a build, a flake command, the nix-* tools,
 # a probe for nix) must carry gate_tag serial. Heuristic: the entry script of each run line only.

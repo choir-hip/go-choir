@@ -107,7 +107,7 @@ if ! grep -F 'needs:' <<<"$desk_check_segment" | grep -Eq '[ ,\[]desk-protocol[]
   echo "check must need desk-protocol" >&2
   exit 1
 fi
-if ! grep -Fq 'require_success "${{ needs.plan.outputs.go }}" desk-protocol "${{ needs.desk-protocol.result }}"' <<<"$desk_check_segment"; then
+if ! grep -Fq 'require_go_lane desk-protocol "${{ needs.desk-protocol.result }}"' <<<"$desk_check_segment"; then
   echo "check must require desk-protocol when the Go lane is selected" >&2
   exit 1
 fi
@@ -141,8 +141,10 @@ require "$ci" 'case "${{ needs.plan.outputs.race_selected }}" in'
 require "$ci" 'sbom-semantic-fingerprint-test'
 
 # Prove once (docs/design/ci-prove-once-2026-10-24.md, red): no switch (the
-# CI_REUSE_GREEN_PR_RUN env was retired 2026-11-05), only the four Go lanes
-# honor a reuse, and check lets a lane be skipped only with plan's reuse output.
+# CI_REUSE_GREEN_PR_RUN env was retired 2026-11-05), the Go lanes, the desk
+# lock and the Linux root proofs honor a reuse, the phone tests and the guest
+# floor job only when the reused run ran them, and check lets a job be skipped
+# only with plan's reuse outputs.
 reject "$ci" "CI_REUSE_GREEN_PR_RUN"
 require "$ci" "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.classify.outputs.go == 'true'"
 require "$ci" 'reuse_pr_run: ${{ steps.reuse.outputs.reuse_pr_run }}'
@@ -153,11 +155,39 @@ require "$ci" 'require_go_lane go-test-runtime'
 require "$ci" 'require_go_lane go-test-scale'
 require "$ci" '[[ "$EVENT_NAME" == "pull_request" && "$GO_SELECTED" == "true" ]]'
 reuse_ifs="$(grep -c "if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''" "$ci" || true)"
-if [[ "$reuse_ifs" != 4 ]]; then
-  echo "exactly the four Go lanes (vet-build, go-test, go-test-runtime, go-test-scale) may skip on a reuse; found $reuse_ifs" >&2
+if [[ "$reuse_ifs" != 6 ]]; then
+  echo "exactly six jobs (vet-build, go-test, go-test-runtime, go-test-scale, linux-root-proofs, desk-protocol) may skip on a reuse of the Go lanes; found $reuse_ifs" >&2
   exit 1
 fi
 require "$ci" 'REUSE_PR_RUN: ${{ needs.plan.outputs.reuse_pr_run }}'
+require "$ci" 'require_go_lane linux-root-proofs "'
+require "$ci" 'require_go_lane desk-protocol "'
+# the two jobs a reused run may not have run skip only on that run's own proof
+require "$ci" "if: needs.plan.outputs.mobile == 'true' && needs.plan.outputs.reuse_mobile != 'true'"
+require "$ci" "if: needs.plan.outputs.sbom == 'true' && needs.plan.outputs.reuse_sbom != 'true'"
+require "$ci" 'reuse_mobile: ${{ steps.reuse.outputs.reuse_mobile }}'
+require "$ci" 'reuse_sbom: ${{ steps.reuse.outputs.reuse_sbom }}'
+require "$ci" 'REUSE_MOBILE: ${{ needs.plan.outputs.reuse_mobile }}'
+require "$ci" 'REUSE_SBOM: ${{ needs.plan.outputs.reuse_sbom }}'
+require "$ci" 'require_reusable_lane "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}" "$REUSE_MOBILE"'
+require "$ci" 'require_reusable_lane "${{ needs.plan.outputs.sbom }}" guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}" "$REUSE_SBOM"'
+require "$ci" 'if [[ "$result" == "skipped" && "$proved" == "true" && -n "$REUSE_PR_RUN" && "$REUSE_PR_RUN" =~ ^[0-9]+$ ]]; then'
+if [[ "$(grep -c 'require_reusable_lane "' "$ci")" != 2 ]]; then
+  echo "exactly two jobs may be judged by require_reusable_lane" >&2
+  exit 1
+fi
+# Node A follows in its own job, after a deploy that happened; the home deploy job holds none of its secrets
+deploy_staging_segment="$(sed -n '/^  deploy-staging:/,/^  deploy-node-a:/p' "$ci")"
+node_a_segment="$(sed -n '/^  deploy-node-a:/,$p' "$ci")"
+case "$deploy_staging_segment" in *NODE_A_*) echo "CI workflow contract: deploy-staging must not reference NODE_A_*" >&2; exit 1 ;; esac
+for pattern in 'deployed: ${{ steps.did-deploy.outputs.deployed }}' 'id: did-deploy' 'echo "deployed=true" >> "$GITHUB_OUTPUT"'; do
+  case "$deploy_staging_segment" in *"$pattern"*) ;; *) echo "CI workflow contract: deploy-staging is missing: $pattern" >&2; exit 1 ;; esac
+done
+for pattern in 'environment: production' 'group: staging-deploy-node-a' 'cancel-in-progress: false' 'continue-on-error: true' \
+  'timeout-minutes: 25' 'needs: [deploy-staging, deploy-impact]' '"choir-follow@${NODE_A_HOST}" follow' 'if: always()' \
+  'rm -f ~/.ssh/node_a_follow_key ~/.ssh/node_a_known_hosts'; do
+  case "$node_a_segment" in *"$pattern"*) ;; *) echo "CI workflow contract: deploy-node-a is missing: $pattern" >&2; exit 1 ;; esac
+done
 
 require "$race" 'pull_request:'
 require "$race" '      - .github/workflows/race.yml'

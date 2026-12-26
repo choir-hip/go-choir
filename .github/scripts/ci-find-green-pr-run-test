@@ -81,6 +81,7 @@ print(json.dumps(out))
 ''')
     fake.chmod(0o755)
     cfg = d / "s.json"
+    optional = {}
 
     def run(s, after=AFTER, repo=REPO, script="scripts/ci-find-green-pr-run"):
         cfg.write_text(json.dumps(s))
@@ -93,6 +94,10 @@ print(json.dumps(out))
         assert r.returncode == 0, r.stderr
         lines = dict(l.split("=", 1) for l in out.read_text().splitlines())
         assert r.stdout == out.read_text(), "stdout and the output file differ"
+        optional.clear()
+        optional.update((k, lines[k]) for k in ("reuse_mobile", "reuse_sbom"))
+        if lines["reuse_pr_run"] == "":
+            assert set(optional.values()) == {"false"}, ("nothing reused, yet an optional job is skipped", optional)
         return lines["reuse_pr_run"], lines["reuse_note"]
 
     rid, note = run(scenario())
@@ -403,6 +408,30 @@ print(json.dumps(out))
             stub.write_text("#!/bin/sh\ncat >/dev/null\n" + "".join("echo %s=%s\n" % kv for kv in plan.items()))
             rid, note = run(proven([lane_a3]), script=copy + "/scripts/ci-find-green-pr-run")
             assert rid == "", (key, value, rid, note)
+
+    # The two jobs a reusable run does not always run are skipped on main only when the named run ran them and they
+    # succeeded, and the change since the tested commit selects nothing for them.
+    MOBILE, FLOOR = "Autoradio Shared-Code Tests", "Guest Floor Digest Is Commit-Free"
+    def both(*extra):
+        j = jobs() + [{"name": n, "conclusion": c} for n, c in extra]
+        return {"total_count": len(j), "jobs": j}
+    def flags(s, **kw):
+        rid, note = run(s, **kw)
+        assert rid != "", note
+        return optional["reuse_mobile"], optional["reuse_sbom"]
+    assert flags(scenario()) == ("false", "false"), "a run without the jobs proves neither"
+    assert flags(scenario(jobs=both((MOBILE, "success"), (FLOOR, "success")))) == ("true", "true")
+    assert flags(scenario(jobs=both((MOBILE, "success")))) == ("true", "false")
+    assert flags(scenario(jobs=both((FLOOR, "success")))) == ("false", "true")
+    for bad_conclusion in ("skipped", "cancelled", "neutral", None):
+        assert flags(scenario(jobs=both((MOBILE, bad_conclusion), (FLOOR, bad_conclusion)))) == ("false", "false"), bad_conclusion
+    assert flags(scenario(jobs=both((MOBILE, "success"), (MOBILE, "skipped")))) == ("false", "false"), "two jobs of one name"
+    ran_both = both((MOBILE, "success"), (FLOOR, "success"))
+    assert flags(from_ancestor(docs, jobs=ran_both)) == ("true", "true")
+    # a change since the tested commit that selects the job voids its proof, and not the other's
+    for changed, want in (("frontend/src/a.js", ("true", "false")), ("mobile/AutoradioLab/x.ts", ("false", "true"))):
+        since = dict(docs, files=[{"filename": changed}])
+        assert flags(from_ancestor(since, jobs=ran_both)) == want, changed
 
     # API failures at each call, garbage, a bad sha and a bad repo.
     for part in ("/runs?", "/compare/", "/jobs"):

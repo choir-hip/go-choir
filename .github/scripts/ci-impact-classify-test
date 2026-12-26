@@ -260,6 +260,31 @@ if ((go_checked < 10)); then
   exit 1
 fi
 
+# nix_gates is fail-closed: true unless every path is one no nix check reads.
+for path in nix/node-b.nix nix/podcast-worker.nix flake.nix flake.lock witness/flake.nix go.mod go.sum \
+  .github/workflows/ci.yml .github/scripts/ci-impact-classify .github/scripts/ci-docs-like-paths \
+  scripts/gates scripts/guest-content-digest scripts/test-guest-digest-closure-eval.sh scripts/test-service-image-eval.py \
+  scripts/test-state-paths-eval.py scripts/test-podcast-worker-eval.py scripts/test-host-module-eval.py \
+  scripts/test-s3-backup-eval.py scripts/test-home-instruction-eval.sh scripts/lib/choir_internal.sh scripts/fixtures/x \
+  cmd/vmctl/main.go internal/gateway/jev.go internal/computertiers/computer-tiers.json mobile/x.go skills/throughline/SKILL.md \
+  config/podcast-feeds.json frontend/src/app.css docs/system-map.md \
+  docs/problems/podcast-worker-decoders-share-the-key-2026-12-06.md docs/changes/2026-12-06-podcast-worker-service-unit.md \
+  some-new-top-level-file newdir/file; do
+  name="nix-$(printf '%s' "$path" | tr '/.' '--')"
+  assert_output "$name" "$path"$'\n' 'nix_gates=true'
+done
+assert_output nix-irrelevant $'docs/x.md\ndocs/calibration/claims/C1.md\nAGENTS.md\nREADME.md\nmobile/AutoradioLab/app.json\n.github/ci-required-jobs\n.github/scripts/ci-workflow-contract-test\n' \
+  'nix_gates=false'
+assert_output nix-one-of-many $'docs/x.md\nflake.lock\nmobile/y.ts\n' 'nix_gates=true'
+assert_output nix-nothing-changed '' 'nix_gates=true'
+
+# Every script the gates run under gate_tag nix selects the nix shards when it changes.
+nix_scripts="$(awk '/^gate_tag /{ if ($0 ~ /^gate_tag nix( |$)/) n = 1; next } /^run /{ if (n) for (i = 2; i <= NF; i++) if ($i ~ /^scripts\//) { print $i; break } n = 0 }' "$repo_root/scripts/gates" | sort -u)"
+(($(wc -l <<<"$nix_scripts") >= 14)) || { echo "nix-script check saw too few gate_tag nix scripts; the awk is broken" >&2; exit 1; }
+while IFS= read -r ref; do
+  assert_output "nix-gate-script" "$ref"$'\n' 'nix_gates=true'
+done <<<"$nix_scripts"
+
 sample_output="$tmpdir/sample.out"
 printf 'cmd/auth/main.go\n' | "$classifier" --sha 0000001400000000000000000000000000000000 "$sample_output" >/dev/null
 grep -qxF 'sample_bucket=0' "$sample_output"
@@ -267,7 +292,7 @@ grep -qxF 'sampled_race=true' "$sample_output"
 
 force_output="$tmpdir/force.out"
 printf '' | CI_FORCE_ALL=true "$classifier" --sha 1111111111111111111111111111111111111111 "$force_output" >/dev/null
-for expected in go=true frontend=true sbom=true flakehub=true high_risk_race=true ci=true guest_unit=true mobile=true; do
+for expected in go=true frontend=true sbom=true flakehub=true high_risk_race=true ci=true guest_unit=true mobile=true nix_gates=true; do
   grep -qxF "$expected" "$force_output"
 done
 

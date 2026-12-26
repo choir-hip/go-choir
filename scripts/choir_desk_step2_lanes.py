@@ -95,7 +95,7 @@ JOBS = [
     (r"^Plan CI Lanes$", "C", "CI planning; its .github/scripts/*-test run in the plan job"),
     (r"^Docs Truth Check$", "T", "scripts/doccheck, by hand"),
     (r"^Landing Gates$", "G", "scripts/gates --ci"),
-    (r"^Nix Evaluation Gates$", "G", "scripts/gates --nix (needs nix)"),
+    (r"^Nix Evaluation Gates( \(shard \d+/4\))?$", "G", "scripts/gates --nix (needs nix)"),
     (r"^Vocabulary Gates$", "G", "the checks of scripts/gates"),
     (r"^Heresy Detector$", "G", "scripts/check-heresies.sh, a run line of scripts/gates"),
     (r"^Desk Protocol Lock$", "G", "go run ./cmd/deskprotocol-lock, a run line of scripts/gates (the fuzz step is CI's)"),

@@ -72,6 +72,8 @@ jobs:
       actions: read
     outputs:
       reuse_pr_run: ${{ steps.reuse.outputs.reuse_pr_run }}
+      reuse_mobile: ${{ steps.reuse.outputs.reuse_mobile }}
+      reuse_sbom: ${{ steps.reuse.outputs.reuse_sbom }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
       non_docs: ${{ steps.classify.outputs.non_docs }}
       go: ${{ steps.classify.outputs.go }}
@@ -80,6 +82,7 @@ jobs:
       receipts_swap: ${{ steps.classify.outputs.receipts_swap }}
       guest_unit: ${{ steps.classify.outputs.guest_unit }}
       mobile: ${{ steps.classify.outputs.mobile }}
+      nix_gates: ${{ steps.classify.outputs.nix_gates }}
       flakehub: ${{ steps.classify.outputs.flakehub }}
       high_risk_race: ${{ steps.classify.outputs.high_risk_race }}
       ci: ${{ steps.classify.outputs.ci }}
@@ -492,7 +495,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: plan
-    if: needs.plan.outputs.go == 'true'
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -624,10 +627,12 @@ jobs:
       # The Go kernel imports only the standard packages and itself, names no
       # desk and no app, and exports exactly its RESPONSIBILITIES list
       # (docs/design/modular-architecture-plan-2026-11-04.md section 5.1, R1).
-      - name: Set up Go for the kernel gates
+      # One cached Go for every Go step of this job (go.mod's toolchain line).
+      - name: Set up Go for the kernel and guest floor gates
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version: '1.26.10'
+          go-version-file: go.mod
+          cache: true
 
       - name: Run kernel structural gates
         shell: bash
@@ -694,12 +699,6 @@ jobs:
       # package a floor command imports, or a floor change would not move the
       # floor digest (docs/design/density-d2-snapshots-survive-deploys-2026-10-26.md
       # 3.1, S1). Needs Go for `go list -deps`; runs on every non-docs change.
-      - name: Set up Go for the guest floor list
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
       - name: Check the guest floor list covers the floor binaries
         shell: bash
         run: |
@@ -860,16 +859,23 @@ jobs:
         run: scripts/gates --ci
 
   # The nix evaluation checks of scripts/gates (the ones tagged `nix`: they evaluate the flake and the guest closures,
-  # minutes each on the developer Mac, which is why a landing there stalled on them), run on the lane's push on a runner
-  # with nix. One step, nothing but `scripts/gates --nix`; scripts/gates is the single list of checks. A landing that
-  # finds this job and step green for exactly its commit (lane-run-green --step-ok) does not repeat them
+  # minutes each on the developer Mac, which is why a landing there stalled on them), run on the lane's push on runners
+  # with nix, in four shards of about equal measured time (scripts/gates --nix-shard; scripts/gates is the single list
+  # of checks). The jobs run only when the plan's fail-closed nix_gates says a path one of those checks reads changed.
+  # A landing that finds all four jobs and steps green for exactly its commit (lane-run-green --step-ok), or whose own
+  # classifier says nix_gates is false beside a green Landing Gates, does not repeat them
   # (docs/changes/2026-12-07-the-nix-evaluation-checks-run-in-a-lane-job.md). Lane pushes only: skipped on main, so it
   # can never gate a deploy, and no other job needs it. A skipped, cancelled or absent job never counts as covered.
   nix-evaluation-gates:
-    name: Nix Evaluation Gates
+    name: Nix Evaluation Gates (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    needs: plan
     timeout-minutes: 45
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/lane/') && needs.plan.outputs.nix_gates == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -880,9 +886,9 @@ jobs:
         with:
           determinate: false
 
-      - name: Run scripts/gates --nix
+      - name: Run scripts/gates --nix-shard ${{ matrix.shard }}/4
         shell: bash
-        run: scripts/gates --nix
+        run: scripts/gates --nix-shard ${{ matrix.shard }}/4
 
   # The guest floor digest must not move on a commit-only change (D2 S1; review
   # 318 Low): pure Nix evaluation of the guest under two commit stamps. Runs when
@@ -906,7 +912,7 @@ jobs:
     name: Guest Floor Digest Is Commit-Free
     runs-on: ubuntu-latest
     needs: plan
-    if: needs.plan.outputs.sbom == 'true'
+    if: needs.plan.outputs.sbom == 'true' && needs.plan.outputs.reuse_sbom != 'true'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -974,7 +980,7 @@ jobs:
     name: Autoradio Shared-Code Tests
     runs-on: ubuntu-latest
     needs: plan
-    if: needs.plan.outputs.mobile == 'true'
+    if: needs.plan.outputs.mobile == 'true' && needs.plan.outputs.reuse_mobile != 'true'
     timeout-minutes: 20
     permissions:
       contents: read
@@ -1034,6 +1040,8 @@ jobs:
         shell: bash
         env:
           REUSE_PR_RUN: ${{ needs.plan.outputs.reuse_pr_run }}
+          REUSE_MOBILE: ${{ needs.plan.outputs.reuse_mobile }}
+          REUSE_SBOM: ${{ needs.plan.outputs.reuse_sbom }}
         run: |
           set -euo pipefail
           require_success() {
@@ -1056,6 +1064,20 @@ jobs:
               return 0
             fi
             require_success "${{ needs.plan.outputs.go }}" "$name" "$result"
+          }
+          # A job the reused run does not always run may be skipped only when plan
+          # proved that run ran it and it succeeded. Otherwise, when selected,
+          # it must have succeeded here.
+          require_reusable_lane() {
+            local selected="$1"
+            local name="$2"
+            local result="$3"
+            local proved="$4"
+            if [[ "$result" == "skipped" && "$proved" == "true" && -n "$REUSE_PR_RUN" && "$REUSE_PR_RUN" =~ ^[0-9]+$ ]]; then
+              echo "$name skipped: it ran and succeeded in run $REUSE_PR_RUN"
+              return 0
+            fi
+            require_success "$selected" "$name" "$result"
           }
           require_if_run() {
             local name="$1"
@@ -1087,17 +1109,17 @@ jobs:
           require_go_lane go-test "${{ needs.go-test.result }}"
           require_go_lane go-test-runtime "${{ needs.go-test-runtime.result }}"
           require_go_lane go-test-scale "${{ needs.go-test-scale.result }}"
-          require_if_run linux-root-proofs "${{ needs.linux-root-proofs.result }}"
+          require_go_lane linux-root-proofs "${{ needs.linux-root-proofs.result }}"
           require_success "${{ needs.plan.outputs.non_docs }}" heresy-detector "${{ needs.heresy-detector.result }}"
           require_success "${{ needs.plan.outputs.non_docs }}" v1-inventory "${{ needs.v1-inventory.result }}"
-          require_if_run guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}"
+          require_reusable_lane "${{ needs.plan.outputs.sbom }}" guest-floor-commit-free "${{ needs.guest-floor-commit-free.result }}" "$REUSE_SBOM"
           require_success "${{ needs.plan.outputs.receipts_swap }}" receipts-index-swap "${{ needs.receipts-index-swap.result }}"
           require_success "${{ needs.plan.outputs.guest_unit }}" boot-prune-unit "${{ needs.boot-prune-unit.result }}"
-          require_success "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}"
+          require_reusable_lane "${{ needs.plan.outputs.mobile }}" autoradio-shared-tests "${{ needs.autoradio-shared-tests.result }}" "$REUSE_MOBILE"
           require_if_run build-frontend "${{ needs.build-frontend.result }}"
           require_if_run base-packages-listed "${{ needs.base-packages-listed.result }}"
           require_success "${{ needs.plan.outputs.frontend }}" package-modularity "${{ needs.package-modularity.result }}"
-          require_success "${{ needs.plan.outputs.go }}" desk-protocol "${{ needs.desk-protocol.result }}"
+          require_go_lane desk-protocol "${{ needs.desk-protocol.result }}"
           echo "All selected CI gates passed"
 
   sbom-candidate:
@@ -1433,7 +1455,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     needs: plan
-    if: needs.plan.outputs.go == 'true'
+    if: needs.plan.outputs.go == 'true' && needs.plan.outputs.reuse_pr_run == ''
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -1789,6 +1811,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      deployed: ${{ steps.did-deploy.outputs.deployed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -1857,16 +1881,41 @@ jobs:
           fi
           ssh -n go-choir-node-b "$request"
 
-      # Node A is a site: it runs computers on the guest release it holds, and
-      # home gives them a new release only once Node A boots home's. So after
-      # home is deployed, Node A is told to follow. Its key can do one thing
-      # and pass nothing (choir-follow's forced command in Node A's own
-      # configuration): Node A reads home's deployed commit itself, rebuilds
-      # on it, and switches only if the build differs. A failure here does
-      # not undo or fail the deploy to home: the step is marked and the
-      # computers on Node A stay on the release they run until it follows.
+      # Set only when the deploy step above ran and succeeded: a stale or failed
+      # deploy gives Node A nothing to follow.
+      - name: Record that staging was deployed
+        id: did-deploy
+        if: steps.stale-guard.outputs.stale != 'true'
+        run: echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Cleanup SSH
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
+
+  # Node A is a site: it runs computers on the guest release it holds, and
+  # home gives them a new release only once Node A boots home's. So after
+  # home is deployed, Node A is told to follow. Its key can do one thing
+  # and pass nothing (choir-follow's forced command in Node A's own
+  # configuration): Node A reads home's deployed commit itself, rebuilds
+  # on it, and switches only if the build differs. A failure here does
+  # not undo or fail the deploy to home: the job is marked and the
+  # computers on Node A stay on the release they run until it follows.
+  deploy-node-a:
+    name: Node A follows the deploy
+    environment: production
+    runs-on: ubuntu-latest
+    concurrency:
+      group: staging-deploy-node-a
+      cancel-in-progress: false
+    continue-on-error: true
+    timeout-minutes: 25
+    needs: [deploy-staging, deploy-impact]
+    # !cancelled() is what lets this job run at all: without a status function GitHub adds success(), which is false
+    # whenever any ancestor of deploy-staging was skipped (most main runs skip some lane).
+    if: "!cancelled() && github.ref == 'refs/heads/main' && needs.deploy-staging.result == 'success' && needs.deploy-staging.outputs.deployed == 'true'"
+    permissions: {}
+    steps:
       - name: Node A follows the deploy
-        continue-on-error: true
         timeout-minutes: 22
         env:
           DEPLOY_COMMIT: ${{ github.sha }}
@@ -1915,4 +1964,4 @@ jobs:
 
       - name: Cleanup SSH
         if: always()
-        run: rm -f ~/.ssh/deploy_key ~/.ssh/node_a_follow_key ~/.ssh/node_a_known_hosts
+        run: rm -f ~/.ssh/node_a_follow_key ~/.ssh/node_a_known_hosts

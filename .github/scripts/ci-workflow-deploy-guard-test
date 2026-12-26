@@ -65,6 +65,10 @@ cases = [
  ("the workflow-level permissions may write", "\npermissions:\n  contents: read\n\n", "\npermissions:\n  contents: write\n\n", "the workflow: permission contents: write is more than read"),
  ("the workflow-level permissions are write-all", "\npermissions:\n  contents: read\n\n", "\npermissions: write-all\n\n", "the workflow: permissions 'write-all'"),
  ("workflow-level secret", "  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n", "  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true\n  X: ${{ secrets.OVH_DEPLOY_SSH_KEY }}\n", "workflow-level settings use the secrets context"),
+ ("deploy-node-a loses the main ref", "if: \"!cancelled() && %s && " % M, "if: \"!cancelled() && ", "deploy-node-a: `if:` has no top-level conjunct"),
+ ("deploy-node-a follows a deploy that did not happen", " && needs.deploy-staging.outputs.deployed == 'true'\"", "\"", "deploy-node-a: `if:` has no top-level conjunct"),
+ ("deploy-node-a follows a failed deploy", "needs.deploy-staging.result == 'success' && needs.deploy-staging.outputs.deployed", "needs.deploy-staging.outputs.deployed", "deploy-node-a: `if:` has no top-level conjunct"),
+ ("deploy-node-a stops needing the deploy", "needs: [deploy-staging, deploy-impact]", "needs: [deploy-impact]", "deploy-node-a: needs"),
  ("a candidate job has its own concurrency", "  doccheck:\n", "  doccheck:\n    concurrency:\n      group: x\n      cancel-in-progress: true\n", "own concurrency"),
  # triggers
  ("workflow_run trigger", "  pull_request:\n", "  workflow_run:\n    workflows: [CI]\n    types: [completed]\n  pull_request:\n", "`on:` has triggers"),

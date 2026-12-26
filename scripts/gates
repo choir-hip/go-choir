@@ -15,13 +15,21 @@
 #                               only the checks tagged `nix` (the nix evaluation checks). Like --ci it REFUSES unless a full
 #                               fetch of origin main succeeds and HEAD contains it (test-state-paths-eval.py diffs against
 #                               origin/main), it fails when no check carries the tag, and it fails when a check SKIPS.
+#   scripts/gates --nix-shard <k>/<n>
+#                               --nix, but only shard k (0 to n-1) of the nix checks split n ways; the lane's job runs
+#                               four, one runner each. The split is the same everywhere: heaviest check first (the
+#                               `w<seconds>` tag on its gate_tag line, measured on the runner; 30 when absent), each into the
+#                               lightest shard so far. A shard with no check, and a check that skips, fail.
 #   scripts/gates --covered-by-lane-run
 #                               ask GitHub, through lane-run-green (the only authority; no file or argument stands
 #                               in for it), about the run of exactly HEAD on a lane push, twice and independently:
 #                               (a) did the "Landing Gates" job's step `Run scripts/gates --ci` conclude success on
-#                               its first attempt (then the portable checks are not repeated), (b) did the "Nix
-#                               Evaluation Gates" job's step `Run scripts/gates --nix` do so, the job itself
-#                               concluding success (then the nix checks are not repeated). The local-only checks
+#                               its first attempt (then the portable checks are not repeated), (b) for the nix checks:
+#                               the classifier beside this script says from origin/main...HEAD whether any path a nix
+#                               check reads changed (nix_gates). If true, did all four "Nix Evaluation Gates (shard
+#                               k/4)" jobs' `Run scripts/gates --nix-shard k/4` steps do so, each job itself concluding
+#                               success; if false, the green Landing Gates proof of (a) is enough and no nix check
+#                               runs. Any other answer from the classifier runs them here. The local-only checks
 #                               always run. A job that was skipped, cancelled or is absent proves nothing, so its
 #                               checks run here. When neither is proved, or the commit edits what decides the verdict
 #                               (self-certification, below), every check runs and the reason is said.
@@ -37,8 +45,9 @@
 #           in a comment above it (it needs the Mac, the land script, or has not run on the runner). A check
 #           that needs nix is not `local`: it is `nix` (below).
 #           An untagged check is portable: it runs on the runner under --ci and locally.
-#   nix     a NIX EVALUATION check: needs nix, so --ci does not run it; --nix (the lane's "Nix Evaluation
-#           Gates" job) runs it, and --covered-by-lane-run skips it only on that job's proof. Never with `local`.
+#   nix     a NIX EVALUATION check: needs nix, so --ci does not run it; --nix and --nix-shard (the lane's "Nix
+#           Evaluation Gates" jobs) run it, and --covered-by-lane-run skips it only on their proof, or when the
+#           classifier proves no path it reads changed. Never with `local`.
 #           selftest-gates-runner (N2) fails when a check that calls nix lacks this tag.
 #   serial  not run beside the others: it shares a fixed temp file or evaluates the nix
 #           flake; serial checks run one at a time, after every other check has finished
@@ -55,15 +64,22 @@ base=${GATES_BASE:-origin/main}
 f=0
 # a sourced run (the runner's selftest) passes no arguments here
 mode=all
-gates_usage() { echo "usage: scripts/gates [--ci | --nix | --covered-by-lane-run]" >&2; exit 2; }
+gates_usage() { echo "usage: scripts/gates [--ci | --nix | --nix-shard <k>/<n> | --covered-by-lane-run]" >&2; exit 2; }
+shard_k=""; shard_n=""
 case "${1:-}" in
   "") ;;
   --ci) mode=ci; [ $# = 1 ] || gates_usage ;;
   --nix) mode=nix; [ $# = 1 ] || gates_usage ;;
+  --nix-shard)
+    mode=nix
+    [ $# = 2 ] && [[ $2 =~ ^(0|[1-9][0-9]{0,2})/([1-9][0-9]{0,2})$ ]] || gates_usage
+    shard_k=${BASH_REMATCH[1]}; shard_n=${BASH_REMATCH[2]}
+    [ "$shard_k" -lt "$shard_n" ] || gates_usage ;;
   --covered-by-lane-run) mode=covered; [ $# = 1 ] || gates_usage ;;
   *) gates_usage ;;
 esac
-covered_n=0; local_n=0; nix_n=0; covered_nix_n=0
+covered_n=0; local_n=0; nix_n=0; covered_nix_n=0; cov_nix_by=""
+sharded_cmd=(); sharded_tags=(); NIX_SHARDS=4
 cov_portable=0; cov_nix=0   # --covered-by-lane-run: what the lane's run proved (set in gates_setup)
 jobs=${GATES_JOBS:-}
 case "$jobs" in ''|*[!0-9]*|0) jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
@@ -157,7 +173,7 @@ gates_launch() {
   pids[${#pids[@]}]=$!
 }
 run() {
-  local tags=$next_tags i
+  local tags=$next_tags
   next_tags=" "
   case "$mode" in
     ci) case "$tags" in *" local "*) local_n=$((local_n+1)); return 0 ;; *" nix "*) nix_n=$((nix_n+1)); return 0 ;; esac ;;
@@ -168,6 +184,15 @@ run() {
       *) if [ "$cov_portable" = 1 ]; then covered_n=$((covered_n+1)); return 0; fi ;;
     esac ;;
   esac
+  if [ -n "$shard_n" ]; then  # which shard takes it is decided in gates_finish, once every nix check is known
+    sharded_tags[${#sharded_tags[@]}]=$tags
+    sharded_cmd[${#sharded_cmd[@]}]=$(printf '%q ' "$@")
+    return 0
+  fi
+  gates_start "$tags" "$@"
+}
+gates_start() { # <tags> <command...>: record the check and run it, or queue it if serial
+  local tags=$1 i; shift
   i=${#names[@]}
   names[$i]=$(printf '%s' "$*" | tr '\t\r\n|' '    ' | cut -c1-70)
   display[$i]="$*"
@@ -176,6 +201,31 @@ run() {
   esac
   gates_throttle
   gates_launch "$i" "$@"
+}
+# gates_shard: run this shard's part of the collected nix checks. Every shard computes the same split from the same
+# list, so the n shards together run every check once.
+gates_shard() {
+  local i=0 n=${#sharded_cmd[@]} tags w s best order="" mine=" " loads=()
+  while [ "$i" -lt "$n" ]; do
+    w=30; tags=${sharded_tags[$i]}
+    [[ $tags =~ \ w([0-9]+)\  ]] && w=${BASH_REMATCH[1]}
+    order="$order$w $i"$'\n'; i=$((i+1))
+  done
+  for ((s = 0; s < shard_n; s++)); do loads[$s]=0; done
+  while read -r w i; do
+    [ -n "$i" ] || continue
+    best=0
+    for ((s = 1; s < shard_n; s++)); do [ "${loads[$s]}" -lt "${loads[$best]}" ] && best=$s; done
+    loads[$best]=$((loads[$best] + 10#$w))
+    [ "$best" = "$shard_k" ] && mine="$mine$i "
+  done <<<"$(printf '%s' "$order" | sort -k1,1nr -k2,2n)"
+  echo "gates: nix shard $shard_k/$shard_n: of $n nix checks, about ${loads[$shard_k]}s of measured time"
+  for ((i = 0; i < n; i++)); do
+    case "$mine" in *" $i "*) ;; *) continue ;; esac
+    eval "set -- ${sharded_cmd[$i]}"
+    echo "gates:   shard check: $*"
+    gates_start "${sharded_tags[$i]}" "$@"
+  done
 }
 gates_report() { # the ten slowest, the sum, one log line
   local i=0 n=${#names[@]} t0 t1 s total="" top="" sum
@@ -201,7 +251,9 @@ gates_report() { # the ten slowest, the sum, one log line
 gates_t0=$(date +%s)
 # the end of the checks: the serial group, the wait, the failures in file order, the verdict
 gates_finish() {
-  local k=0 i=0 n=${#names[@]} rc wst=()
+  local k=0 i=0 n rc wst=()
+  [ -z "$shard_n" ] || gates_shard
+  n=${#names[@]}
   # every background check has finished (gates_drain) and is waited for, once, before the first serial check starts
   gates_drain
   k=0
@@ -242,11 +294,15 @@ gates_finish() {
   done
   gates_report || true
   # a --nix run with no nix check ran nothing: a retag or a rename must not turn the job into a pass
-  if [ "$mode" = nix ] && [ "$n" = 0 ]; then echo "FAIL: --nix found no nix check (no run line is tagged \`gate_tag nix\`); the job would prove nothing"; f=1; fi
+  if [ "$mode" = nix ] && [ "$n" = 0 ]; then
+    if [ -n "$shard_n" ] && [ "${#sharded_cmd[@]}" -gt 0 ]; then echo "FAIL: nix shard $shard_k/$shard_n is empty (${#sharded_cmd[@]} nix checks); the job would prove nothing"
+    else echo "FAIL: --nix found no nix check (no run line is tagged \`gate_tag nix\`); the job would prove nothing"; fi
+    f=1
+  fi
   [ "$local_n" = 0 ] || echo "gates: --ci did not run $local_n local-only checks (the landing machine runs them)"
-  [ "$nix_n" = 0 ] || echo "gates: --ci did not run $nix_n nix checks (the lane's \"Nix Evaluation Gates\" job runs them, with --nix)"
+  [ "$nix_n" = 0 ] || echo "gates: --ci did not run $nix_n nix checks (the lane's \"Nix Evaluation Gates\" jobs run them, with --nix-shard)"
   [ "$covered_n" = 0 ] || echo "gates: $covered_n portable checks not repeated: the lane's own run made them (--covered-by-lane-run); the local-only checks ran"
-  [ "$covered_nix_n" = 0 ] || echo "gates: $covered_nix_n nix checks not repeated: the lane's \"Nix Evaluation Gates\" job made them (--covered-by-lane-run)"
+  [ "$covered_nix_n" = 0 ] || echo "gates: $covered_nix_n nix checks not repeated: $cov_nix_by (--covered-by-lane-run)"
   if [ "$f" = 0 ]; then echo "ALL GATES PASS"; else echo "GATES FAILED"; fi
   exit "$f"
 }
@@ -298,6 +354,17 @@ gates_docs_only_gap() {
   [ "$out" = "$sentinel" ] || return 1
   echo "gates: origin/main is $n commit(s) ahead of the base $(git rev-parse --short=10 "$mb") (origin/main $(git rev-parse --short=10 origin/main)): docs-only, no path the lane touches; not a reason to rebase"
 }
+# gates_nix_needed <head> <changed files>: the classifier's nix_gates for the commit, "true" or "false"; anything else
+# (no classifier beside this script, a failure, no line, two lines) prints nothing and the nix checks run here. The
+# classifier is the one beside this script, so a stage asks its own copy.
+gates_nix_needed() {
+  local cls=$gates_dir/../.github/scripts/ci-impact-classify out=$gd/nix-gates.out v
+  [ -f "$gates_dir/.stage-owner" ] && cls=$gates_dir/ci/ci-impact-classify
+  [ -x "$cls" ] || return 0
+  printf '%s\n' "$2" | CI_FORCE_ALL=false "$cls" --sha "$1" "$out" >/dev/null 2>&1 || return 0
+  v=$(sed -n 's/^nix_gates=//p' "$out")
+  case "$v" in true|false) printf '%s' "$v" ;; esac
+}
 gates_setup() {
   [ "$mode" != all ] || return 0
   local head helper why files f err why_p why_n
@@ -320,10 +387,25 @@ gates_setup() {
   # two independent questions to the one authority: what each proves covers only its own checks
   "$helper" --step-ok "Landing Gates" "Run scripts/gates --ci" "$head" >"$gd/lrg.out" 2>&1 && cov_portable=1
   why_p="no green lane run of $head with a first-attempt successful gates step ($(tail -n1 "$gd/lrg.out" | cut -c1-240))"
-  "$helper" --step-ok "Nix Evaluation Gates" "Run scripts/gates --nix" "$head" >"$gd/lrg-nix.out" 2>&1 && cov_nix=1
-  why_n="the lane run has no successful \"Nix Evaluation Gates\" job ($(tail -n1 "$gd/lrg-nix.out" | cut -c1-240))"
+  files=$(git diff --name-only --no-renames origin/main...HEAD 2>"$gd/diff.err") || { gates_unnarrowed "git cannot list what this commit changes ($(tail -n1 "$gd/diff.err"))"; return 0; }
+  case "$(gates_nix_needed "$head" "$files")" in
+    false)  # no nix check reads anything this commit changes: the lane ran no shard, and its green Landing Gates stands
+      cov_nix=$cov_portable
+      cov_nix_by="no path a nix check reads changed, and the lane's Landing Gates run is green"
+      why_n="nix_gates is false but there is no green Landing Gates proof"
+      echo "no nix check reads a changed path (nix_gates=false)" >"$gd/lrg-nix.out" ;;
+    true)
+      local k steps=()
+      for ((k = 0; k < NIX_SHARDS; k++)); do
+        steps+=(--step-ok "Nix Evaluation Gates (shard $k/$NIX_SHARDS)" "Run scripts/gates --nix-shard $k/$NIX_SHARDS")
+      done
+      "$helper" "${steps[@]}" "$head" >"$gd/lrg-nix.out" 2>&1 && cov_nix=1
+      cov_nix_by="the lane's $NIX_SHARDS \"Nix Evaluation Gates\" shard jobs made them"
+      why_n="the lane run does not have all $NIX_SHARDS \"Nix Evaluation Gates\" shards successful ($(tail -n1 "$gd/lrg-nix.out" | cut -c1-240))" ;;
+    *)
+      why_n="the classifier gave no nix_gates verdict for this commit" ;;
+  esac
   if [ "$cov_portable" = 0 ] && [ "$cov_nix" = 0 ]; then gates_unnarrowed "$why_p"; return 0; fi
-  files=$(git diff --name-only origin/main...HEAD 2>"$gd/diff.err") || { gates_unnarrowed "git cannot list what this commit changes ($(tail -n1 "$gd/diff.err"))"; return 0; }
   while IFS= read -r f; do
     if gates_self_certifying "$f"; then gates_unnarrowed "this commit changes $f, which decides the verdict, so the lane run cannot stand for it"; return 0; fi
   done <<<"$files"
@@ -466,7 +548,7 @@ run bash scripts/selftest-drive-backup-sync
 # calls nix and lacks the tag. They are serial: one nix evaluation at a time.
 # no host log entry outlives 30 days, with margin; the bound is computed from the settings (needs nix and python3)
 gate_tag serial
-gate_tag nix
+gate_tag nix w9
 run bash scripts/test-node-b-log-retention.sh
 # the log-age job on fixtures in its own temp directory: no nix, so it runs in the pool
 # local-only: one of its cases fails on the runner's user layout (seen 2026-12-06)
@@ -475,58 +557,58 @@ run bash scripts/test-node-b-log-age.sh
 # the boot prune is safe only while it is ordered before the daemon and the runtime
 # and cannot be re-run beside them; skips itself without nix or python3
 gate_tag serial
-gate_tag nix
+gate_tag nix w9
 run bash scripts/updater-prune-unit-nix-test.sh
 # what lets home move a computer to a site (the instruction key, no site endpoint in the
 # environment, a site's vmctl over the tunnel) on the evaluated systems; needs nix and python3
 gate_tag serial
-gate_tag nix
+gate_tag nix w49
 run python3 -I scripts/test-home-instruction-eval.sh
 # the podcast worker's unit (hardening values, flags, state layout, the key as a credential, a start that cannot fail
 # or stall a deploy) and that Node B and the guest system are unchanged by it; needs nix, go and python3
 # it evaluates the module in a minimal configuration and Node B and the guest, so it needs nix
 gate_tag serial
-gate_tag nix
+gate_tag nix w109
 run python3 -I scripts/test-podcast-worker-eval.py
 # what home's module does on a host that is not home, what a home must say, and the edge table
 # against the real Caddy text, on the evaluated systems; needs nix and python3, and fails (not
 # skips) without them
-gate_tag nix
+gate_tag nix w111
 gate_tag serial
 run python3 -I scripts/test-home-role-eval.py
 # both servers carry the same operator tools (nix/choir-site-tools.nix): Node B and a stand-in site
 # from choir-site.nix and the seam alone; home-only tools only on Node B; one PostgreSQL build in the
 # system path; no tool twice with two builds; needs nix and python3
-gate_tag nix
+gate_tag nix w14
 gate_tag serial
 run python3 -I scripts/test-site-tools-eval.py
 # the hardware profile (nix/choir-site-profile.nix): Node B's knobs equal its old literals and come
 # from its hardware lines; a site with no hardware is unchanged; stand-in Node C (4c/8t, 32 GiB,
 # 2x4 TB HDD) and Node D (32 cores, 512 GiB, NVMe) evaluate from their hardware lines alone; needs nix
-gate_tag nix
+gate_tag nix w19
 gate_tag serial
 run python3 -I scripts/test-site-profile-eval.py
 # nothing the guest content digest leaves out (service VM definitions, the host-only site
 # modules, node-b's own files) is read by a guest closure: the guest drvPaths hold with every
 # excluded file poisoned, and the test fails when a guest-imported path is excluded; needs nix
 gate_tag serial
-gate_tag nix
+gate_tag nix w147
 run python3 -I scripts/test-guest-digest-closure-eval.sh
 gate_tag serial
-gate_tag nix
+gate_tag nix w62
 run python3 -I scripts/test-guest-digest-closure-eval.sh --selftest
 # the service images: the image's drvPath equal across docs-only and unrelated changes (variants of HEAD) and across host nixpkgs, the host's service-releases surface stated absolutely; needs nix (minutes)
 gate_tag serial
 # it evaluates the nixosConfigurations and the service images with nix: the lane's Nix Evaluation Gates job runs it
-gate_tag nix
+gate_tag nix w263
 run python3 -I scripts/test-service-image-eval.py
 # every state path has one setting at its code default value and one place for it (absolute, about HEAD); the guest changes only through its declared inputs: Go, frontend, the guest nix files (the one base comparison, S5); needs nix
 gate_tag serial
-gate_tag nix
+gate_tag nix w29
 run python3 -I scripts/test-state-paths-eval.py
 # PostgreSQL standby and WAL archive (station P1): both roles on Node B and a stand-in Node A, as home and as site; needs nix
 gate_tag serial
-gate_tag nix
+gate_tag nix w9
 run python3 -I scripts/test-pg-replication-eval.py
 # the follow command (station B3), on fakes: the freeze, the nightly window, the lock, the
 # unreadable commit, the failed build and the failed switch
@@ -534,20 +616,20 @@ run bash scripts/test-choir-follow-home.sh
 # the host module and the home fact (station B3): both systems with nix/home.nix naming each host;
 # needs nix (minutes): the lane's Nix Evaluation Gates job runs it
 gate_tag serial
-gate_tag nix
+gate_tag nix w177
 run python3 -I scripts/test-host-module-eval.py
 # the witness machine's system (station C1, its own flake in witness/): what it has, what it has not, and that no input of the guest digests changed; needs nix
 gate_tag serial
-gate_tag nix
+gate_tag nix w9
 run python3 -I scripts/test-choir-witness-eval.py
 # restic on both servers, alike (station B1): the same S3 check unit, timer, wrapper and restic on Node B and a stand-in Node A, as home and as site; needs nix
-gate_tag nix
+gate_tag nix w9
 gate_tag serial
 run python3 -I scripts/test-s3-backup-eval.py
 # the site host disk alarm on both servers: the shared alarm, its site thresholds,
 # the tunnel-only status socket on Node A and the home poll unit that fails a unit
 # the host alert sweep mails; needs nix
-gate_tag nix
+gate_tag nix w9
 gate_tag serial
 run python3 -I scripts/test-site-disk-alarm-eval.py
 # The Jev entry-point gate CI's Vocabulary Gates job runs: a file that calls Jev

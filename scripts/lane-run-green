@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lane-run-green [--step-ok <job> <step>] [--exact] <lane-or-sha>
+# scripts/lane-run-green [--step-ok <job> <step>]... [--exact] <lane-or-sha>
 #
 # INVARIANT: any gh failure, partial data or doubt means "not green". This script exits 0 only on a positive,
 # complete proof; every other path exits non-zero, so a caller runs every check instead of skipping one.
@@ -25,9 +25,10 @@
 # --step-ok <job> <step>   after green, also require that step of that job to be `success` in the run (skipped,
 #                   failed and absent are exit 4), AND the run to be on its first attempt: a rerun means an earlier
 #                   attempt failed or was cancelled, and a shortcut built on a run that needed a retry is not taken.
-#                   The job must itself have concluded success. scripts/gates --covered-by-lane-run asks for the
-#                   "Landing Gates" job's `Run scripts/gates --ci` and, separately, the "Nix Evaluation Gates" job's
-#                   `Run scripts/gates --nix`; a run in which that job was skipped or is absent is exit 4.
+#                   The job must itself have concluded success. Given more than once, EVERY pair must hold.
+#                   scripts/gates --covered-by-lane-run asks for the "Landing Gates" job's `Run scripts/gates --ci`
+#                   and, separately, all four "Nix Evaluation Gates (shard k/4)" jobs' `Run scripts/gates
+#                   --nix-shard k/4`; a run in which a job was skipped or is absent is exit 4.
 # --exact           accepted and ignored (there is no relaxed mode any more).
 # <lane-or-sha> is tried as origin/lane/<arg>, origin/<arg>, then as given (origin first, so a stale local branch
 # of the same name never shadows the pushed lane), after fetching origin main and origin's lane branches.
@@ -35,12 +36,12 @@
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 gh=${LAND_ACTIONS_GH:-gh}
-usage="usage: scripts/lane-run-green [--step-ok <job> <step>] [--exact] <lane-or-sha>"
-stepjob=""; stepname=""
+usage="usage: scripts/lane-run-green [--step-ok <job> <step>]... [--exact] <lane-or-sha>"
+stepjobs=(); stepnames=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --exact) shift ;;
-    --step-ok) [ $# -ge 3 ] || { echo "$usage" >&2; exit 5; }; stepjob=$2; stepname=$3; shift 3 ;;
+    --step-ok) [ $# -ge 3 ] || { echo "$usage" >&2; exit 5; }; { [ -n "$2" ] && [ -n "$3" ]; } || { echo "$usage" >&2; exit 5; }; stepjobs+=("$2"); stepnames+=("$3"); shift 3 ;;
     -*) echo "$usage" >&2; exit 5 ;;
     *) break ;;
   esac
@@ -159,7 +160,7 @@ case "$rc" in
   1) echo "lane-run-green: not green: run $rid succeeded but is not green for landing: $why" >&2; exit 1 ;;
   *) unk "run $rid finished but the required jobs could not be decided: $why" ;;
 esac
-if [ -n "$stepjob" ]; then
+if [ "${#stepjobs[@]}" -gt 0 ]; then
   # The run must be of THE workflow, not of another file that happens to hold jobs and steps of the same names: a step
   # proof is taken only from .github/workflows/ci.yml (the run list below is also asked for that workflow by name, but the
   # run itself is read back and its path compared, so a listing that is wider than asked cannot stand in).
@@ -175,12 +176,15 @@ if not isinstance(p, str) or not p:
 print(p.split("@")[0])
 ') || unk "run $rid has no readable workflow path"
   [ "$wfpath" = .github/workflows/ci.yml ] || { echo "lane-run-green: green, but run $rid is of workflow $wfpath, not .github/workflows/ci.yml: a step proof is taken only from that workflow" >&2; exit 4; }
-  c=$(awk -F'\t' -v j="$stepjob" -v n="$stepname" '$1==j && $2==n {print $3; exit}' "$sf")
   [ "$attempt" = 1 ] || { echo "lane-run-green: green, but run $rid is attempt $attempt: an earlier attempt failed or was cancelled, and the shortcut takes only a first attempt" >&2; exit 4; }
-  [ "$c" = success ] || { echo "lane-run-green: green, but step '$stepname' of '$stepjob' is ${c:-absent}, not success, in run $rid" >&2; exit 4; }
-  # the job itself must have concluded success too: a cancelled or failed job can hold a step that finished green
-  jc=$(awk -F'\t' -v j="$stepjob" '$1==j {print $2; exit}' "$jf")
-  [ "$jc" = success ] || { echo "lane-run-green: green, but job '$stepjob' is ${jc:-absent}, not success, in run $rid" >&2; exit 4; }
+  for ((k = 0; k < ${#stepjobs[@]}; k++)); do
+    stepjob=${stepjobs[$k]}; stepname=${stepnames[$k]}
+    c=$(awk -F'\t' -v j="$stepjob" -v n="$stepname" '$1==j && $2==n {print $3; exit}' "$sf")
+    [ "$c" = success ] || { echo "lane-run-green: green, but step '$stepname' of '$stepjob' is ${c:-absent}, not success, in run $rid" >&2; exit 4; }
+    # the job itself must have concluded success too: a cancelled or failed job can hold a step that finished green
+    jc=$(awk -F'\t' -v j="$stepjob" '$1==j {print $2; exit}' "$jf")
+    [ "$jc" = success ] || { echo "lane-run-green: green, but job '$stepjob' is ${jc:-absent}, not success, in run $rid" >&2; exit 4; }
+  done
 fi
 echo "lane-run-green: green: run $rid on $rbranch finished with success and every required job ran, on a commit that contains origin/main ($(git rev-parse --short=10 "$base")): $url"
 exit 0

@@ -24,6 +24,8 @@ MAIN_ONLY = {
     "prebuild-staging": ({"plan", "deploy-impact"}, {"needs.deploy-impact.outputs.deploy_needed == 'true'"}),
     "deploy-staging": ({"check", "build-frontend", "deploy-impact"},
                        {"needs.deploy-impact.outputs.deploy_needed == 'true'", "needs.check.result == 'success'"}),
+    "deploy-node-a": ({"deploy-staging", "deploy-impact"},
+                      {"needs.deploy-staging.result == 'success'", "needs.deploy-staging.outputs.deployed == 'true'"}),
     "sbom-candidate": ({"plan"}, set()),
     "sbom": ({"check", "sbom-candidate"}, {"needs.check.result == 'success'", "needs.sbom-candidate.result == 'success'"}),
     "flakehub-publish": ({"check"}, {"needs.check.result == 'success'"}),
@@ -74,8 +76,8 @@ def check_concurrency():
     if conc.get("cancel-in-progress") != "${{ github.ref != 'refs/heads/main' }}":
         fail("top-level concurrency.cancel-in-progress is %r, want \"${{ github.ref != 'refs/heads/main' }}\"" % (conc.get("cancel-in-progress"),))
     for name, job in (doc.get("jobs") or {}).items():
-        if isinstance(job, dict) and "concurrency" in job and name not in ("prebuild-staging", "deploy-staging"):
-            fail("job %s has its own concurrency block; only the two main-only deploy jobs may" % name)
+        if isinstance(job, dict) and "concurrency" in job and name not in ("prebuild-staging", "deploy-staging", "deploy-node-a"):
+            fail("job %s has its own concurrency block; only the three main-only deploy jobs may" % name)
 
 
 # ------------------------------------------------------------ expressions
