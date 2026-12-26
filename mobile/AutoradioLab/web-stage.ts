@@ -54,7 +54,7 @@ export function desktopSession(storage: Storage | undefined) {
       // Always prefer the cached remote snapshot overlaid with pending delta (B4, B5).
       const cached = cachedRemoteDesktop();
       if (cached && cached.remote.hasExact) {
-        await hydratePersistedDelta(storage, cached.digest, generation);
+        await hydratePersistedDelta(storage, cached.digest, generation, { removeMismatch: allowWebProbe });
         if (!current()) return emptyDeskStage();
         const overlaid = overlayPendingDelta(cached.remote, cached.digest);
         const stage = remoteToStage(overlaid, viewport);
@@ -65,7 +65,7 @@ export function desktopSession(storage: Storage | undefined) {
       const auth = await readAuthIdentity({ allowWebProbe });
       if (!current()) return emptyDeskStage();
       if (auth.kind === 'signedIn') {
-        const pulled = await pullDesktopState(storage, { allowWebProbe });
+        const pulled = allowWebProbe ? await pullDesktopState(storage, { allowWebProbe }) : null;
         if (!current()) return emptyDeskStage();
         if (pulled && pulled.remote.hasExact) {
           const overlaid = overlayPendingDelta(pulled.remote, pulled.digest);
@@ -78,7 +78,7 @@ export function desktopSession(storage: Storage | undefined) {
         if (!current()) return emptyDeskStage();
         if (saved.ownerDigest === auth.digest) {
           confirmVerifiedLocalOwner(auth.digest);
-          await hydratePersistedDelta(storage, auth.digest, generation);
+          await hydratePersistedDelta(storage, auth.digest, generation, { removeMismatch: allowWebProbe });
           if (!current()) return emptyDeskStage();
           const overlaidLocal = overlayPendingFramesOnLocal(saved, auth.digest, viewport);
           const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
@@ -93,6 +93,10 @@ export function desktopSession(storage: Storage | undefined) {
       const saved = await loadDesktop(storage, viewport);
       if (!current()) return emptyDeskStage();
       loadedOwnerDigest = saved.ownerDigest;
+      if (saved.ownerDigest !== '') {
+        await hydratePersistedDelta(storage, saved.ownerDigest, generation, { removeMismatch: false });
+        if (!current()) return emptyDeskStage();
+      }
       const overlaidLocal = saved.ownerDigest !== ''
         ? overlayPendingFramesOnLocal(saved, saved.ownerDigest, viewport)
         : saved;
@@ -131,7 +135,7 @@ export function desktopSession(storage: Storage | undefined) {
           const cached = cachedRemoteDesktop();
           if (cached && cached.digest === ownerDigest && cached.remote.hasExact) {
             const overlaid = overlayPendingDelta(cached.remote, ownerDigest);
-            return saveDesktopCache(storage, generation, overlaid.frames, overlaid.focus, overlaid.minimized, overlaid.maximized, overlaid.maxSaved, ownerDigest);
+            return saveDesktopCache(storage, generation, overlaid.frames, overlaid.focus, overlaid.minimized, overlaid.maximized, overlaid.maxSaved, ownerDigest, writeEpoch);
           }
         }
         return saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved, ownerDigest, expectedWipeEpoch: writeEpoch });

@@ -223,6 +223,7 @@ export const DESK_FRAMES_MAX_ADDRESS = 2048;
 export type StrictJsonRead =
   | { kind: 'ok'; bytes: Uint8Array; text: string }
   | { kind: 'missing' }
+  | { kind: 'oversize' }
   | { kind: 'error'; refused: boolean };
 
 function isMissingFileError(e: unknown): boolean {
@@ -230,10 +231,10 @@ function isMissingFileError(e: unknown): boolean {
   const obj = e as { code?: unknown; name?: unknown; message?: unknown } | null;
   if (obj?.code === 'ENOENT' || obj?.name === 'NotFoundError') return true;
   const msg = String(obj?.message ?? e ?? '');
-  return /\bENOENT\b|no such file|not\s*found|does not exist|\babsent\b/i.test(msg);
+  return /\bENOENT\b|no such file|file not found|does not exist/i.test(msg);
 }
 
-/** Strict file reader that distinguishes genuine missing files from refused/I/O errors (`answers-let-go.md`). */
+/** Strict file reader that distinguishes genuine missing files, oversize files, and refused/I/O errors (`answers-let-go.md`). */
 export async function readJsonStrict(storage: Storage | undefined, path: string, maxBytes: number): Promise<StrictJsonRead> {
   if (!storage) return { kind: 'missing' };
   let buf: ArrayBuffer;
@@ -246,14 +247,42 @@ export async function readJsonStrict(storage: Storage | undefined, path: string,
   if (!buf || typeof (buf as { byteLength?: unknown }).byteLength !== 'number') return { kind: 'missing' };
   const bytes = new Uint8Array(buf);
   if (bytes.byteLength === 0) return { kind: 'missing' };
-  if (bytes.byteLength > maxBytes) return { kind: 'error', refused: false };
+  if (bytes.byteLength > maxBytes) return { kind: 'oversize' };
   return { kind: 'ok', bytes, text: new TextDecoder().decode(bytes) };
 }
 
 let deskWipeEpoch = 0;
 let deskWriteSeq = 0;
+let lastCommittedDesk: { seq: number; gen: number; wipeEpoch: number; bytes: Uint8Array } | null = null;
 export function currentDeskWipeEpoch(): number { return deskWipeEpoch; }
 export function bumpDeskWipeEpoch(): void { deskWipeEpoch += 1; }
+
+async function writeDeskBytes(
+  gen: number,
+  storage: Storage,
+  bytes: Uint8Array,
+  expectedWipeEpoch?: number,
+): Promise<boolean> {
+  const seq = ++deskWriteSeq;
+  const ok = await writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+  if (expectedWipeEpoch !== undefined && expectedWipeEpoch !== deskWipeEpoch) {
+    if (
+      lastCommittedDesk
+      && lastCommittedDesk.wipeEpoch === deskWipeEpoch
+      && lastCommittedDesk.gen === accountGeneration()
+      && lastCommittedDesk.seq > seq
+    ) {
+      await writeCurrent(lastCommittedDesk.gen, storage, DESK_FRAMES_FILE, lastCommittedDesk.bytes);
+    } else if (seq === deskWriteSeq || !lastCommittedDesk) {
+      try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
+    }
+    return false;
+  }
+  if (ok && gen === accountGeneration()) {
+    lastCommittedDesk = { seq, gen, wipeEpoch: deskWipeEpoch, bytes: bytes.slice() };
+  }
+  return ok;
+}
 
 /** Validate stored frames entry by entry: drop malformed entries and duplicates, clamp to viewport, order by z, cap 16. */
 export function validatedFrames(raw: unknown, viewport: Viewport): DeskFrame[] {
@@ -310,6 +339,7 @@ export async function loadDeskFrames(storage: Storage | undefined, viewport: Vie
 export type StrictLoadedDesktop =
   | { kind: 'ok'; data: LoadedDesktop }
   | { kind: 'missing'; data: LoadedDesktop }
+  | { kind: 'oversize'; data: LoadedDesktop }
   | { kind: 'error'; refused: boolean };
 
 /** Strict desktop cache loader: NEVER mistakes a refused or I/O read failure for an absent/untagged file. */
@@ -319,6 +349,7 @@ export async function loadDesktopStrict(storage: Storage | undefined, viewport: 
   const gen = accountGeneration();
   const res = await readJsonStrict(storage, DESK_FRAMES_FILE, DESK_FRAMES_MAX_BYTES);
   if (res.kind === 'missing') return { kind: 'missing', data: empty };
+  if (res.kind === 'oversize') return { kind: 'oversize', data: empty };
   if (res.kind === 'error') return { kind: 'error', refused: res.refused };
   if (gen !== accountGeneration()) return { kind: 'error', refused: false };
   let raw: unknown;
@@ -375,13 +406,7 @@ export async function saveDeskFrames(
   let bytes = encodeFrames(list, focus, cleanExtra);
   while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(list.slice(list.length - n)), focus, cleanExtra ? { ownerDigest: cleanExtra.ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
-  const seq = ++deskWriteSeq;
-  const ok = await writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
-  if (extra?.expectedWipeEpoch !== undefined && extra.expectedWipeEpoch !== deskWipeEpoch) {
-    if (seq === deskWriteSeq) { try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ } }
-    return false;
-  }
-  return ok;
+  return writeDeskBytes(gen, storage, bytes, extra?.expectedWipeEpoch);
 }
 
 /** Cache a remote desktop snapshot without prematurely clamping to a viewport (loadDesktop clamps on read). */
@@ -394,8 +419,10 @@ export async function saveDesktopCache(
   maximized: string,
   maxSaved: readonly DeskFrame[],
   ownerDigest = '',
+  expectedWipeEpoch?: number,
 ): Promise<boolean> {
   if (!storage || gen !== accountGeneration()) return false;
+  if (expectedWipeEpoch !== undefined && expectedWipeEpoch !== deskWipeEpoch) return false;
   const deduped: DeskFrame[] = [];
   const seenAll = new Set<string>();
   for (const f of frames) {
@@ -426,12 +453,13 @@ export async function saveDesktopCache(
   let bytes = encodeFrames(cleanFrames, focus, cleanExtra);
   while (n > 1 && bytes.byteLength > DESK_FRAMES_MAX_BYTES) { n -= 1; bytes = encodeFrames(reindex(cleanFrames.slice(cleanFrames.length - n)), focus, ownerDigest ? { ownerDigest } : undefined); }
   if (bytes.byteLength > DESK_FRAMES_MAX_BYTES) return false;
-  return writeCurrent(gen, storage, DESK_FRAMES_FILE, bytes);
+  return writeDeskBytes(gen, storage, bytes, expectedWipeEpoch);
 }
 
 /** Sign-out (account.ts `desk-frames`): remove the saved frames; memory is the caller's. */
 export async function wipeDeskFrames(storage: Storage | undefined): Promise<void> {
   deskWipeEpoch += 1;
+  lastCommittedDesk = null;
   if (!storage) return;
   try { await storage.fs.rm(DESK_FRAMES_FILE); } catch { /* absent */ }
 }

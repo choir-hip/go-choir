@@ -43,6 +43,7 @@ import {
   MAX_WINDOWS,
   bumpDeskWipeEpoch,
   clampFrame,
+  currentDeskWipeEpoch,
   loadDesktopStrict,
   maximizedFrameGeometry,
   readJsonStrict,
@@ -799,6 +800,14 @@ export function mergeDeltaOntoRemote(
   };
 }
 
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? 'null' : stableJson(v))).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).filter((k) => obj[k] !== undefined).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(obj[k])}`).join(',')}}`;
+}
+
 function payloadSignature(payload: { windows: readonly ServerWindowState[]; active_window_id: string }): string {
   const normalized = payload.windows.map((w) => {
     if (!isExactWindow(w)) return w;
@@ -813,7 +822,7 @@ function payloadSignature(payload: { windows: readonly ServerWindowState[]; acti
       app_context: w.app_context,
     };
   });
-  return JSON.stringify({ windows: normalized, active_window_id: payload.active_window_id });
+  return stableJson({ windows: normalized, active_window_id: payload.active_window_id });
 }
 
 function remoteSignature(remote: ParsedRemoteDesktop): string {
@@ -848,6 +857,8 @@ let nextDeltaSeq = 0;
 let pendingDelta: PendingDelta = emptyDelta('');
 let inFlightDelta: PendingDelta | null = null;
 let preBindOps: BufferedPageOp[] = [];
+let activePullCount = 0;
+let activePullGen = -1;
 let deltaHydratedFor = '';
 let deltaSaveChain: Promise<void> = Promise.resolve();
 let prevCommittedStage: CommittedStageBaseline | null = null;
@@ -913,6 +924,8 @@ function ensureSignOutHook(): void {
     pendingDelta = emptyDelta('');
     inFlightDelta = null;
     preBindOps = [];
+    activePullCount = 0;
+    activePullGen = -1;
     deltaHydratedFor = '';
     prevCommittedStage = null;
     directSeedBaseline = null;
@@ -936,6 +949,8 @@ function resetAccountMemory(): void {
   pendingDelta = emptyDelta('');
   inFlightDelta = null;
   preBindOps = [];
+  activePullCount = 0;
+  activePullGen = -1;
   deltaHydratedFor = '';
   prevCommittedStage = null;
   directSeedBaseline = null;
@@ -974,7 +989,7 @@ export function hasPendingDesktopDelta(): boolean {
 
 async function readPagesOwnerStrict(
   storage: Storage | undefined,
-): Promise<{ kind: 'ok'; ownerDigest: string } | { kind: 'missing' } | { kind: 'error'; refused: boolean }> {
+): Promise<{ kind: 'ok'; ownerDigest: string } | { kind: 'missing' } | { kind: 'oversize' } | { kind: 'error'; refused: boolean }> {
   const res = await readJsonStrict(storage, PAGES_FILE, PAGES_OWNER_MAX_BYTES);
   if (res.kind !== 'ok') return res;
   try {
@@ -992,7 +1007,9 @@ async function hydratePersistedDeltaLocked(
   ownerDigest: string,
   gen: number,
   run: number,
+  opts: { removeMismatch?: boolean } = {},
 ): Promise<{ ok: boolean; refused: boolean }> {
+  const removeMismatch = opts.removeMismatch !== false;
   if (!storage || ownerDigest === '' || sealingBlocked() || gen !== accountGeneration() || run !== putRunId) {
     return { ok: false, refused: false };
   }
@@ -1000,18 +1017,34 @@ async function hydratePersistedDeltaLocked(
   const res = await readJsonStrict(storage, DESK_SYNC_DELTA_FILE, DESK_SYNC_DELTA_MAX_BYTES);
   if (sealingBlocked() || gen !== accountGeneration() || run !== putRunId) return { ok: false, refused: false };
   if (res.kind === 'error') return { ok: false, refused: res.refused };
+  if (res.kind === 'oversize') {
+    if (removeMismatch) {
+      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+      deltaHydratedFor = ownerDigest;
+    }
+    return { ok: true, refused: false };
+  }
   if (res.kind === 'missing') {
-    deltaHydratedFor = ownerDigest;
+    if (removeMismatch) deltaHydratedFor = ownerDigest;
+    return { ok: true, refused: false };
+  }
+  let raw: unknown;
+  try { raw = JSON.parse(res.text); } catch {
+    if (removeMismatch) {
+      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+      deltaHydratedFor = ownerDigest;
+    }
+    return { ok: true, refused: false };
+  }
+  const loaded = decodeDelta(raw);
+  if (!loaded || loaded.ownerDigest !== ownerDigest) {
+    if (removeMismatch) {
+      try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
+      deltaHydratedFor = ownerDigest;
+    }
     return { ok: true, refused: false };
   }
   deltaHydratedFor = ownerDigest;
-  let raw: unknown;
-  try { raw = JSON.parse(res.text); } catch { return { ok: true, refused: false }; }
-  const loaded = decodeDelta(raw);
-  if (!loaded || loaded.ownerDigest !== ownerDigest) {
-    try { await storage.fs.rm(DESK_SYNC_DELTA_FILE); } catch { /* absent */ }
-    return { ok: true, refused: false };
-  }
   if (loaded.seq > nextDeltaSeq) nextDeltaSeq = loaded.seq;
   if (pendingDelta.ownerDigest !== ownerDigest || !pendingDelta.dirty) {
     pendingDelta = loaded;
@@ -1043,11 +1076,12 @@ function enqueueDeltaWrite(storage: Storage | undefined, gen: number): void {
   deltaSaveChain = deltaSaveChain.then(step, step);
 }
 
-/** Hydrate persisted owner-tagged `pendingDelta` once per owner digest; delete mismatched/foreign files. */
+/** Hydrate persisted owner-tagged `pendingDelta` once per owner digest; delete mismatched/foreign files unless disabled. */
 export async function hydratePersistedDelta(
   storage: Storage | undefined,
   ownerDigest: string,
   gen = accountGeneration(),
+  opts: { removeMismatch?: boolean } = {},
 ): Promise<{ ok: boolean; refused: boolean }> {
   if (!storage || ownerDigest === '' || sealingBlocked() || gen !== accountGeneration()) {
     return { ok: false, refused: false };
@@ -1056,7 +1090,7 @@ export async function hydratePersistedDelta(
   const run = putRunId;
   let result: { ok: boolean; refused: boolean } = { ok: false, refused: false };
   const step = async (): Promise<void> => {
-    result = await hydratePersistedDeltaLocked(storage, ownerDigest, gen, run);
+    result = await hydratePersistedDeltaLocked(storage, ownerDigest, gen, run, opts);
   };
   const mine = deltaSaveChain.then(step, step);
   deltaSaveChain = mine;
@@ -1096,9 +1130,9 @@ function ownerMatchesServer(auth: Extract<AuthIdentity, { kind: 'signedIn' }>, r
   return true;
 }
 
-function ensureDeltaOwner(): PendingDelta {
+function ensureDeltaOwner(ownerOverride?: string): PendingDelta {
   ensureSignOutHook();
-  const owner = verifiedOwner || currentSessionDigest;
+  const owner = ownerOverride || verifiedOwner || currentSessionDigest;
   if (pendingDelta.ownerDigest !== owner) {
     pendingDelta = emptyDelta(owner);
   }
@@ -1270,7 +1304,7 @@ export function notePageOp(
   ensureSignOutHook();
   const owner = verifiedOwner || currentSessionDigest;
   if (owner === '') {
-    if (!sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
+    if (activePullCount > 0 && activePullGen === gen && !sawSignedOut && !sawOwnerMismatch && preBindOps.length < MAX_PRE_BIND_OPS) {
       preBindOps.push({
         gen,
         op,
@@ -1295,22 +1329,10 @@ export function noteWebStageChanged(
   opts: { appliedToken?: number; loadedOwnerDigest?: string } = {},
 ): { changed: boolean; passive: boolean } {
   if (sealingBlocked() || gen !== accountGeneration()) return { changed: false, passive: false };
+  const owner = verifiedOwner || (!sawSignedOut && !sawOwnerMismatch && opts.loadedOwnerDigest ? opts.loadedOwnerDigest : '');
+  if (owner === '') return { changed: false, passive: false };
   const nextSnap = snapshotStage(stage);
 
-  // Case A: before verifiedOwner binds (e.g. Web cookie boot with allowWebProbe=false), record the UI baseline
-  // for the already-tagged local cache so a subsequent offline drag after 503 GET diffs cleanly.
-  if (verifiedOwner === '') {
-    if (opts.appliedToken !== undefined && opts.loadedOwnerDigest && opts.loadedOwnerDigest !== '') {
-      if (!prevCommittedStage || prevCommittedStage.ownerDigest !== opts.loadedOwnerDigest || prevCommittedStage.appliedToken !== opts.appliedToken) {
-        prevCommittedStage = { ownerDigest: opts.loadedOwnerDigest, appliedToken: opts.appliedToken, ...nextSnap };
-        return { changed: false, passive: true };
-      }
-    }
-    return { changed: false, passive: false };
-  }
-
-  // Case B: signed-in verified owner.
-  const owner = verifiedOwner;
   if (opts.appliedToken !== undefined) {
     if (!prevCommittedStage || prevCommittedStage.ownerDigest !== owner || prevCommittedStage.appliedToken !== opts.appliedToken) {
       prevCommittedStage = { ownerDigest: owner, appliedToken: opts.appliedToken, ...nextSnap };
@@ -1333,7 +1355,7 @@ export function noteWebStageChanged(
 
   const maxRect = maximizedFrameGeometry(viewport);
   const fillGeom = intGeometry(maxRect.x, maxRect.y, maxRect.w, maxRect.h);
-  const d = ensureDeltaOwner();
+  const d = ensureDeltaOwner(owner);
   let changed = false;
 
   for (const [addr, cur] of nextSnap.windows) {
@@ -1390,144 +1412,169 @@ export async function pullDesktopState(
 ): Promise<{ digest: string; remote: ParsedRemoteDesktop } | null> {
   ensureSignOutHook();
   const gen = accountGeneration();
+  const pullTrackRun = putRunId;
+  let boundInPull = false;
+  activePullCount += 1;
+  activePullGen = gen;
 
-  for (;;) {
-    const myRun = putRunId;
-    const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe === true });
-    if (gen !== accountGeneration() || sealingBlocked() || myRun !== putRunId) return null;
-    if (auth.kind === 'signedOut') {
-      sawSignedOut = true;
-      preBindOps = [];
-      return null;
-    }
-    if (auth.kind !== 'signedIn') return null;
+  try {
+    for (;;) {
+      const myRun = putRunId;
+      const auth = await readAuthIdentity({ allowWebProbe: opts.allowWebProbe === true });
+      if (gen !== accountGeneration() || sealingBlocked() || myRun !== putRunId) return null;
+      if (auth.kind === 'signedOut') {
+        sawSignedOut = true;
+        preBindOps = [];
+        return null;
+      }
+      if (auth.kind !== 'signedIn') {
+        preBindOps = [];
+        return null;
+      }
 
-    if (currentSessionDigest !== '' && currentSessionDigest !== auth.digest) {
-      resetAccountMemory();
-    }
-    const activeRun = putRunId;
-    if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest) {
-      return { digest: auth.digest, remote: pulled.remote };
-    }
-    if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun) {
-      const joined = await pullFlight.p;
-      if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
-      if (joined.ok) return { digest: joined.digest, remote: joined.remote };
-      if (joined.refused) continue;
-      return null;
-    }
-
-    // Bind `currentSessionDigest` for post-sign-in intentional page ops, but keep `verifiedOwner` empty until
-    // local tagged provenance matches OR initial GET resolves.
-    currentSessionDigest = auth.digest;
-    if (pendingDelta.ownerDigest !== auth.digest) {
-      pendingDelta = emptyDelta(auth.digest);
-      deltaHydratedFor = '';
-    }
-
-    let p!: Promise<PullOutcome>;
-    p = (async (): Promise<PullOutcome> => {
-      try {
-        // Offline Web cookie cold start: verify already-tagged local cache BEFORE GET so a 503 GET still enables offline drags.
-        if (verifiedOwner !== auth.digest) {
-          const preDesk = await loadDesktopStrict(storage, { width: 1440, height: 900 });
-          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-          if (preDesk.kind === 'error' && preDesk.refused) return { ok: false, refused: true };
-          const prePages = await readPagesOwnerStrict(storage);
-          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-          if (prePages.kind === 'error' && prePages.refused) return { ok: false, refused: true };
-          if ((preDesk.kind === 'ok' && preDesk.data.ownerDigest === auth.digest)
-            || (preDesk.kind === 'missing' && prePages.kind === 'ok' && prePages.ownerDigest === auth.digest)) {
-            confirmVerifiedLocalOwner(auth.digest);
-          }
+      if (currentSessionDigest !== '' && currentSessionDigest !== auth.digest) {
+        resetAccountMemory();
+      }
+      const activeRun = putRunId;
+      if (!opts.force && pulled && pulled.gen === gen && pulled.digest === auth.digest) {
+        boundInPull = true;
+        return { digest: auth.digest, remote: pulled.remote };
+      }
+      if (!opts.force && pullFlight && pullFlight.gen === gen && pullFlight.digest === auth.digest && pullFlight.runId === activeRun) {
+        const joined = await pullFlight.p;
+        if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return null;
+        if (joined.ok) {
+          boundInPull = true;
+          return { digest: joined.digest, remote: joined.remote };
         }
+        if (joined.refused) continue;
+        return null;
+      }
 
-        const hyd = await hydratePersistedDelta(storage, auth.digest, gen);
-        if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-        if (!hyd.ok) return { ok: false, refused: hyd.refused };
+      // Bind `currentSessionDigest` for post-sign-in intentional page ops, but keep `verifiedOwner` empty until
+      // local tagged provenance matches OR initial GET resolves.
+      currentSessionDigest = auth.digest;
+      boundInPull = true;
+      if (pendingDelta.ownerDigest !== auth.digest) {
+        pendingDelta = emptyDelta(auth.digest);
+        deltaHydratedFor = '';
+      }
 
-        replayPreBindOps(gen, storage, verifiedOwner === auth.digest);
-
-        const reply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
-        if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-        const parsed = parseServerDesktopState(reply.body);
-        if (!ownerMatchesServer(auth, parsed.ownerId)) {
-          resetAccountMemory();
-          sawOwnerMismatch = true;
-          return { ok: false, refused: false };
-        }
-        sawOwnerMismatch = false;
-        if (parsed.ownerId !== '') verifiedServerOwnerId = parsed.ownerId;
-
-        const localDeskStrict = await loadDesktopStrict(storage, { width: 1440, height: 900 });
-        if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-        if (localDeskStrict.kind === 'error') {
-          return { ok: false, refused: localDeskStrict.refused };
-        }
-        const untaggedOrForeignDesk = localDeskStrict.kind === 'ok' && localDeskStrict.data.ownerDigest !== auth.digest;
-        sawSignedOut = false;
-
-        let effectiveRemote = parsed;
-        if (parsed.hasExact) {
-          if (untaggedOrForeignDesk) bumpDeskWipeEpoch();
-          verifiedOwner = auth.digest;
-          if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
-            enqueueDeltaWrite(storage, gen);
+      let p!: Promise<PullOutcome>;
+      p = (async (): Promise<PullOutcome> => {
+        try {
+          // Offline Web cookie cold start: verify already-tagged local cache BEFORE GET so a 503 GET still enables offline drags.
+          if (verifiedOwner !== auth.digest) {
+            const preDesk = await loadDesktopStrict(storage, { width: 1440, height: 900 });
+            if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+            if (preDesk.kind === 'error' && preDesk.refused) return { ok: false, refused: true };
+            const prePages = await readPagesOwnerStrict(storage);
+            if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+            if (prePages.kind === 'error' && prePages.refused) return { ok: false, refused: true };
+            if ((preDesk.kind === 'ok' && preDesk.data.ownerDigest === auth.digest)
+              || (preDesk.kind === 'missing' && prePages.kind === 'ok' && prePages.ownerDigest === auth.digest)) {
+              confirmVerifiedLocalOwner(auth.digest);
+            }
           }
-          const eff = effectiveDeltaFor(auth.digest);
-          if (eff) {
-            const mergedPayload = mergeDeltaOntoRemote(parsed, eff);
-            effectiveRemote = parseServerDesktopState({
-              owner_id: parsed.ownerId,
-              windows: mergedPayload.windows,
-              active_window_id: mergedPayload.active_window_id,
-            });
-          }
-          passthrough = effectiveRemote.passthrough.map(cloneWindow);
-          byAddress = new Map([...effectiveRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
-          pulled = { gen, digest: auth.digest, remote: effectiveRemote };
-          lastSyncedSig = remoteSignature(parsed);
-          const effSig = remoteSignature(effectiveRemote);
-          // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
-          await saveDesktopCache(storage, gen, effectiveRemote.frames, effectiveRemote.focus, effectiveRemote.minimized, effectiveRemote.maximized, effectiveRemote.maxSaved, auth.digest);
+
+          const hyd = await hydratePersistedDelta(storage, auth.digest, gen);
           if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
-          localCacheOwnerDigest = auth.digest;
-          if (effSig !== lastAppliedSig) {
-            lastAppliedSig = effSig;
-            syncEpoch += 1;
+          if (!hyd.ok) return { ok: false, refused: hyd.refused };
+
+          replayPreBindOps(gen, storage, verifiedOwner === auth.digest);
+
+          const reply = await authedJSON(DESKTOP_STATE_PATH, { method: 'GET' });
+          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+          const parsed = parseServerDesktopState(reply.body);
+          if (!ownerMatchesServer(auth, parsed.ownerId)) {
+            resetAccountMemory();
+            sawOwnerMismatch = true;
+            return { ok: false, refused: false };
           }
-        } else {
-          passthrough = parsed.passthrough.map(cloneWindow);
-          byAddress.clear();
-          pulled = { gen, digest: auth.digest, remote: parsed };
-          lastSyncedSig = remoteSignature(parsed);
-          if (untaggedOrForeignDesk) {
-            await wipeDeskFrames(storage);
+          sawOwnerMismatch = false;
+          if (parsed.ownerId !== '') verifiedServerOwnerId = parsed.ownerId;
+
+          const localDeskStrict = await loadDesktopStrict(storage, { width: 1440, height: 900 });
+          if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+          if (localDeskStrict.kind === 'error') {
+            return { ok: false, refused: localDeskStrict.refused };
+          }
+          const untaggedOrForeignDesk = localDeskStrict.kind === 'oversize'
+            || (localDeskStrict.kind === 'ok' && localDeskStrict.data.ownerDigest !== auth.digest);
+          const wasUnverified = verifiedOwner === '';
+          sawSignedOut = false;
+
+          let effectiveRemote = parsed;
+          if (parsed.hasExact) {
+            if (untaggedOrForeignDesk || wasUnverified) bumpDeskWipeEpoch();
+            verifiedOwner = auth.digest;
+            if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
+              enqueueDeltaWrite(storage, gen);
+            }
+            const eff = effectiveDeltaFor(auth.digest);
+            if (eff) {
+              const mergedPayload = mergeDeltaOntoRemote(parsed, eff);
+              effectiveRemote = parseServerDesktopState({
+                owner_id: parsed.ownerId,
+                windows: mergedPayload.windows,
+                active_window_id: mergedPayload.active_window_id,
+              });
+            }
+            passthrough = effectiveRemote.passthrough.map(cloneWindow);
+            byAddress = new Map([...effectiveRemote.byAddress.entries()].map(([k, v]) => [k, cloneWindow(v)]));
+            pulled = { gen, digest: auth.digest, remote: effectiveRemote };
+            lastSyncedSig = remoteSignature(parsed);
+            const effSig = remoteSignature(effectiveRemote);
+            const cacheEpoch = currentDeskWipeEpoch();
+            // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
+            await saveDesktopCache(storage, gen, effectiveRemote.frames, effectiveRemote.focus, effectiveRemote.minimized, effectiveRemote.maximized, effectiveRemote.maxSaved, auth.digest, cacheEpoch);
             if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
             localCacheOwnerDigest = auth.digest;
+            if (effSig !== lastAppliedSig) {
+              lastAppliedSig = effSig;
+              syncEpoch += 1;
+            }
           } else {
-            localCacheOwnerDigest = localDeskStrict.kind === 'ok' ? localDeskStrict.data.ownerDigest : auth.digest;
+            passthrough = parsed.passthrough.map(cloneWindow);
+            byAddress.clear();
+            pulled = { gen, digest: auth.digest, remote: parsed };
+            lastSyncedSig = remoteSignature(parsed);
+            if (untaggedOrForeignDesk) {
+              await wipeDeskFrames(storage);
+              if (gen !== accountGeneration() || sealingBlocked() || activeRun !== putRunId) return { ok: false, refused: false };
+              localCacheOwnerDigest = auth.digest;
+            } else {
+              if (wasUnverified) bumpDeskWipeEpoch();
+              localCacheOwnerDigest = localDeskStrict.kind === 'ok' ? localDeskStrict.data.ownerDigest : auth.digest;
+            }
+            verifiedOwner = auth.digest;
+            if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
+              enqueueDeltaWrite(storage, gen);
+            }
+            if (lastAppliedSig !== lastSyncedSig) {
+              lastAppliedSig = lastSyncedSig;
+              syncEpoch += 1;
+            }
           }
-          verifiedOwner = auth.digest;
-          if (pendingDelta.dirty && pendingDelta.ownerDigest === auth.digest) {
-            enqueueDeltaWrite(storage, gen);
-          }
-          if (lastAppliedSig !== lastSyncedSig) {
-            lastAppliedSig = lastSyncedSig;
-            syncEpoch += 1;
-          }
+          return { ok: true, digest: auth.digest, remote: effectiveRemote };
+        } catch (e) {
+          return { ok: false, refused: refusedHere(e) };
+        } finally {
+          if (pullFlight?.p === p) pullFlight = null;
         }
-        return { ok: true, digest: auth.digest, remote: effectiveRemote };
-      } catch (e) {
-        return { ok: false, refused: refusedHere(e) };
-      } finally {
-        if (pullFlight?.p === p) pullFlight = null;
+      })();
+      pullFlight = { gen, digest: auth.digest, runId: activeRun, p };
+      const outcome = await p;
+      if (outcome.ok) return { digest: outcome.digest, remote: outcome.remote };
+      return null;
+    }
+  } finally {
+    if (putRunId === pullTrackRun) {
+      activePullCount = Math.max(0, activePullCount - 1);
+      if (activePullCount === 0 && !boundInPull && verifiedOwner === '' && currentSessionDigest === '') {
+        preBindOps = [];
       }
-    })();
-    pullFlight = { gen, digest: auth.digest, runId: activeRun, p };
-    const outcome = await p;
-    if (outcome.ok) return { digest: outcome.digest, remote: outcome.remote };
-    return null;
+    }
   }
 }
 
@@ -1662,8 +1709,9 @@ export async function syncDesktopPush(
         lastAppliedSig = nextSig;
         localCacheOwnerDigest = auth.digest;
         if (absorbedRemote) syncEpoch += 1;
+        const cacheEpoch = currentDeskWipeEpoch();
         // Always overwrite DESK_FRAMES_FILE even when framed list becomes empty.
-        await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest);
+        await saveDesktopCache(storage, gen, updatedRemote.frames, updatedRemote.focus, updatedRemote.minimized, updatedRemote.maximized, updatedRemote.maxSaved, auth.digest, cacheEpoch);
         if (sealingBlocked() || gen !== accountGeneration() || myRun !== putRunId) return { ok: false, refused: false };
         // Persist ONLY any newer edits that arrived mid-PUT (or delete file if empty).
         enqueueDeltaWrite(storage, gen);

@@ -89,6 +89,7 @@ let loading: Promise<void> | null = null;
 let epoch = 0;                       // bumped by a wipe: a read that began before it belongs to the old account and is dropped
 let localOwnerDigest = '';           // account digest persisted in PAGES_FILE ('' = untagged/signed-out)
 let launchDeepLink: string | null = null;
+let launchDeepLinkTrimmed: string[] = [];
 let launchDeepLinkRead = false;
 
 const radioPage = (): Page => ({ address: RADIO, kind: 'radio', title: 'Autoradio', opener: '', pinned: false });
@@ -171,7 +172,10 @@ async function load(storage: Storage | undefined): Promise<void> {
           launchDeepLinkRead = true;
           launchDeepLink = launchRoute();                                  // on the web, unless the address names a page (web-route.ts)
         }
-        if (launchDeepLink !== null) openRoute(launchDeepLink);
+        if (launchDeepLink !== null) {
+          const { trimmed } = openRoute(launchDeepLink);
+          launchDeepLinkTrimmed = trimmed;
+        }
         loaded = true;
       })().finally(() => { if (loading === p) loading = null; });
       loading = p;
@@ -245,7 +249,7 @@ export async function pagesView(storage: Storage | undefined): Promise<PageList>
   const named = loaded ? takePoppedRoute() : null;
   if (named !== null && gen === accountGeneration()) {
     const addr = canonical(named);
-    if (launchDeepLink !== null && canonical(launchDeepLink) !== addr) launchDeepLink = null;
+    if (launchDeepLink !== null && canonical(launchDeepLink) !== addr) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
     const { page, trimmed } = openRoute(addr);
     for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
     notePageOp('open', { page }, pages, recency, gen, storage);
@@ -273,6 +277,7 @@ export async function syncPagesFromServer(
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       launchDeepLink = null;
+      launchDeepLinkTrimmed = [];
       const { page, trimmed } = openRoute(deep);
       for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
       notePageOp('open', { page }, pages, recency, gen, storage);
@@ -288,7 +293,10 @@ export async function syncPagesFromServer(
     let changed = false;
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
+      const loadTrimmed = launchDeepLinkTrimmed;
       launchDeepLink = null;
+      launchDeepLinkTrimmed = [];
+      for (const gone of loadTrimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
       const { page, trimmed } = openRoute(deep);
       for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
       notePageOp('open', { page }, pages, recency, gen, storage);
@@ -312,6 +320,7 @@ export async function syncPagesFromServer(
     if (launchDeepLink !== null) {
       const deep = launchDeepLink;
       launchDeepLink = null;
+      launchDeepLinkTrimmed = [];
       const { page, trimmed } = openRoute(deep);
       for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
       notePageOp('open', { page }, pages, recency, gen, storage);
@@ -368,7 +377,7 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   await load(storage);
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
-  if (launchDeepLink !== null && canonical(launchDeepLink) !== address) launchDeepLink = null;
+  if (launchDeepLink !== null && canonical(launchDeepLink) !== address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   const { page: opened, trimmed } = openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
   for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
   notePageOp('open', { page: opened }, pages, recency, gen, storage);
@@ -383,7 +392,7 @@ export async function pagesFocus(storage: Storage | undefined, rawAddress: strin
   const gen = accountGeneration(); await load(storage);
   if (gen !== accountGeneration()) return view();
   const address = canonical(rawAddress);
-  if (launchDeepLink !== null && canonical(launchDeepLink) !== address) launchDeepLink = null;
+  if (launchDeepLink !== null && canonical(launchDeepLink) !== address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   if (pages.some((x) => x.address === address)) {
     focusLocked(address);
     notePageOp('focus', { address }, pages, recency, gen, storage);
@@ -395,7 +404,7 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
   const gen = accountGeneration(); await load(storage);
   if (gen !== accountGeneration()) return view();
   const address = canonical(rawAddress);
-  if (launchDeepLink !== null && canonical(launchDeepLink) === address) launchDeepLink = null;
+  if (launchDeepLink !== null && canonical(launchDeepLink) === address) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   const p = pages.find((x) => x.address === address);
   if (address !== RADIO && p) {
     const wasFront = recency[0] === address;
@@ -414,7 +423,7 @@ export async function pagesReopen(storage: Storage | undefined): Promise<PageLis
   if (gen !== accountGeneration()) return view();
   const p = lastClosed; lastClosed = null;
   if (!p) return view();
-  if (launchDeepLink !== null && canonical(launchDeepLink) !== canonical(p.address)) launchDeepLink = null;
+  if (launchDeepLink !== null && canonical(launchDeepLink) !== canonical(p.address)) { launchDeepLink = null; launchDeepLinkTrimmed = []; }
   const { page: reopened, trimmed } = openLocked({ ...p });                // the opener it had is kept (the Swift reopen does the same)
   for (const gone of trimmed) notePageOp('close', { address: gone }, pages, recency, gen, storage);
   notePageOp('reopen', { page: reopened }, pages, recency, gen, storage);
@@ -434,5 +443,5 @@ export async function pagesPin(storage: Storage | undefined, rawAddress: string)
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; launchDeepLink = null; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; localOwnerDigest = ''; launchDeepLink = null; launchDeepLinkTrimmed = []; launchDeepLinkRead = false; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }
