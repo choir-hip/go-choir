@@ -1,6 +1,6 @@
 # Texture source-set retirement pins every candidate revision in memory (2026-12-25)
 
-Standing: built | kind: happened | settled-by: live Paper health and RSS after deploy through StartTelemetryRetirement, claim 20261225T1715Z-texture-retire-load-rows-under-150mb (1108Z settled false, 1255Z settled false, 1340Z settled true).
+Standing: built | kind: happened | settled-by: live Paper health and RSS after deploy through StartTelemetryRetirement, claim 20261225T1715Z-texture-retire-load-rows-under-150mb (1108Z settled false, 1255Z settled false, 1340Z settled true, 1715Z settled true).
 
 Mutation class: red.
 
@@ -137,3 +137,29 @@ If a single document itself holds millions of `source_ref` rows, even compact
 summaries (`96 B` + `idArena`) scale linearly with that single document's row
 count; if a single revision body itself exceeds hundreds of megabytes,
 streaming still holds that one revision during prepare and stamp.
+
+### Wave P4a live proof (2026-12-26T05:05Z, `9c0afd2a4634`)
+
+Captured mid-drain at `boot+68m` (`2026-12-26T05:05:24Z`,
+`boot68-9c0afd2a4-pass3-heap.pb.gz`) while goroutine `307605` was actively
+inside `(*Store).retireTextureSourceSetsPass`
+(`texture_source_set_retire.go:2467`) removing ref rows (`05:05:21Z..05:05:24Z`)
+after draining `41,314+` ref rows across `113+` ops / `428+` revisions earlier
+in the boot (`04:11:18Z..04:38:16Z`):
+
+- `alloc_space` (`101,222.75 MB` total): `textureSourceSetRetireLoadRows`
+  `1,558.00 MB` cum / `126.34 MB` flat; `textureSourceSetRetirePrepare`
+  `8,169.30 MB` cum / `112.36 MB` flat; `textureSourceSetRetireLoadEntities`
+  `641.63 MB` cum / `127.51 MB` flat.
+- `inuse_space`: `0.00 MB` (`no matches found`) for
+  `textureSourceSetRetireLoadRows`, `textureSourceSetRetirePrepare`, and
+  `textureSourceSetRetireLoadEntities` (down from `2,172.62 MB` / `12.26M`
+  objects on `81875c352` at `boot+57m`).
+- Memory & health: active `autoputer` RSS `2.38 GiB` (`procmem 2,496,264 KiB`)
+  / `2.39 GiB` (`scripts/check-live-paper-health`), `MemAvailable 4.81 GiB`,
+  boot peak `hwm_kib` flat at `3,265,736 KiB` (`3.11 GiB`, down `1.58 GiB` from
+  `4.69 GiB`), `0` kernel OOM kills, `disk 80.8%`, `newest story 2.3 min`,
+  `302` routing progress lines / `57` intake polls, `0` open alerts
+  (`LIVE PAPER HEALTH: OK`).
+- Claim `20261225T1715Z-texture-retire-load-rows-under-150mb` (`p: 0.75`)
+  settled `true` (Brier `0.0625`).
