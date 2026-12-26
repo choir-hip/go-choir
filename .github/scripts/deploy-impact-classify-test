@@ -696,10 +696,14 @@ assert_contains "$pg_test_output" "deploy_needed=false"
 
 # The gate runner, its selftest and its lists run on a developer's machine and in CI only. The guard looks for a
 # path or a quoted name (nix/services/builder.nix names the runner in a comment).
-gates_output="$(run_classifier "scripts/gates" "scripts/selftest-gates-runner" "scripts/gates-ci-exemptions.txt" "scripts/gates-self-certifying.txt")"
+gates_output="$(run_classifier "scripts/gates" "scripts/selftest-gates-runner" "scripts/selftest-gates-covered" "scripts/selftest-lane-run-green" "scripts/ci-find-green-pr-run" "scripts/check-commit-trailers" "scripts/selftest-check-commit-trailers" "scripts/gates-ci-exemptions.txt" "scripts/gates-self-certifying.txt")"
 assert_contains "$gates_output" "deploy_needed=false"
 assert_contains "$gates_output" "scripts/gates -> ignored (CI/local/operator tooling"
-if gates_readers="$(cd "$ROOT" && grep -rnE '[./"]scripts/(gates|selftest-gates-runner|gates-ci-exemptions\.txt|gates-self-certifying\.txt)([^[:alnum:]_-]|$)|[/"](gates|selftest-gates-runner|gates-ci-exemptions\.txt|gates-self-certifying\.txt)"' flake.nix nix witness)"; then
+for tool in scripts/ci-find-green-pr-run scripts/check-commit-trailers scripts/selftest-check-commit-trailers scripts/selftest-gates-covered scripts/selftest-lane-run-green; do
+  assert_contains "$gates_output" "$tool -> ignored (CI/local/operator tooling"
+done
+assert_not_contains "$gates_output" "unknown deployed path"
+if gates_readers="$(cd "$ROOT" && grep -rnE '[./"]scripts/(gates|selftest-gates-runner|selftest-gates-covered|selftest-lane-run-green|ci-find-green-pr-run|check-commit-trailers|selftest-check-commit-trailers|gates-ci-exemptions\.txt|gates-self-certifying\.txt)([^[:alnum:]_-]|$)|[/"](gates|selftest-gates-runner|selftest-gates-covered|selftest-lane-run-green|ci-find-green-pr-run|check-commit-trailers|selftest-check-commit-trailers|gates-ci-exemptions\.txt|gates-self-certifying\.txt)"' flake.nix nix witness)"; then
   printf 'a deployed build names the gate runner, which deploy-impact-classify ignores:\n%s\n' "$gates_readers" >&2
   exit 1
 fi
