@@ -32,11 +32,20 @@ import { audio, paperStory, readAloud, book, webPage, filesAudio } from './runsh
 import { buildWelcomeBackLine } from './radio-runtime.ts';
 import { AUTOPLAY_AFTER_PAUSE_MS, decodePlace, encodePlace, type ListenPlace } from './listen-place.ts';
 import { clipRecordFor, ensureClipRecord, forget as forgetClips } from './clips.ts';
+import { StretchDecoder, entryFrom } from './programme-model.ts';
+import { episodeAddress } from './podcast-model.ts';
 import { resetTelemetryForTest, telemetryEvents } from './telemetry.ts';
 
 const story = (id: string, o: Partial<Entry> = {}): Entry => ({ id, kind: 'story', placed_by: 'desk', state: 'ahead', title: `T ${id}`, text: `Words of ${id}.`, est_seconds: 10, revision: 0, ...o });
 const transition = (id: string, after: string, before: string): Entry => ({ id, kind: 'transition', placed_by: 'desk', state: 'ahead', title: '', text: 'And now.', est_seconds: 3, revision: 0, between: { after, before } });
 const placeOp = (e: Entry, cause = 'extend'): Op => ({ op_id: 'o-' + e.id, by: 'desk', op: 'place', at: 'end', entry: e, reason: cause, base_version: 0 });
+/** A podcast clip the server attached, as it arrives: through the stretch decoder into the entry the writer places. */
+const EPISODE_ADDRESS = episodeAddress('https://feeds.example.com/bd.xml', 'ep-7', { enclosure: 'https://example.com/ep.mp3', start: 10, title: 'EU-India talks', show: 'Business Daily' });
+const deskClip = (): Entry => {
+  const clip = { clip_id: 'clip-0000000000e1', story_ref: 'pub:a@v2', seconds: 85, audio_url: 'https://example.com/ep.mp3', start: 10, end: 95, show: 'Business Daily', relocatable: true, feed_url: 'https://feeds.example.com/bd.xml', episode_guid: 'ep-7' };
+  const [ev] = new StretchDecoder().feed(JSON.stringify({ stretch_id: 'st', segment_id: 'st.s1', kind: 'podcast_clip', title: 'EU-India talks', text: 'From Business Daily, the envoy.', clip }) + '\n');
+  return entryFrom((ev as { segment: Parameters<typeof entryFrom>[0] }).segment, { clip: () => undefined, take: () => undefined })!;
+};
 
 /** A deck as the native one behaves for what shared code can see: one item playing, a held list, a numbered journal; an item that ends plays the next held one by itself. */
 class FakeDeck implements DeckPort {
@@ -792,6 +801,28 @@ describe('podcast clip lead-in transitions', () => {
 });
 
 
+describe('the episode of a desk clip on air', () => {
+  test('nothing to open before it airs (its lead-in transition included); the address while it plays, is paused, and after Keep listening', async () => {
+    const clip = deskClip();
+    rt.play(story('a', { placed_by: 'listener' }));
+    for (const e of [transition('t', 'a', clip.id), clip]) rt.director.applyFromDesk(placeOp(e), 'extend');
+    await idle(); await rt.pump(); await idle();
+    expect(rt.view()).toMatchObject({ canOpenEpisode: false, episodeAddress: '' });
+    deck.end(); await rt.pump(); await idle();                                     // the spoken lead-in
+    expect(rt.store.onAir()?.id).toBe('t');
+    expect(rt.view()).toMatchObject({ canOpenEpisode: false, episodeAddress: '' });
+    deck.end(); await rt.pump(); await idle();
+    expect(rt.store.onAir()?.id).toBe(clip.id);
+    expect(rt.view()).toMatchObject({ playing: true, clip: true, canOpenEpisode: true, episodeAddress: EPISODE_ADDRESS });
+    expect(await rt.toggle()).toBe('paused'); await rt.peek();
+    expect(rt.view()).toMatchObject({ paused: true, canOpenEpisode: true, episodeAddress: EPISODE_ADDRESS });
+    expect(await rt.toggle()).toBe('resumed'); await rt.peek();
+    await rt.keepEnd();
+    expect(rt.view()).toMatchObject({ clip: false, canOpenEpisode: true, episodeAddress: EPISODE_ADDRESS });
+  });
+});
+
+
 // ---- W: the relaunch after a pause, and the welcome-back line
 
 describe('autoplay on launch and the welcome-back line', () => {
@@ -852,6 +883,16 @@ describe('autoplay on launch and the welcome-back line', () => {
       await b.restore(); await idle();
       expect((d.held[0] ?? d.played.find((i) => i.id === id))?.seconds).toBe(want);
     }
+  });
+
+  test('W3 the episode can be opened while the welcome-back line leads into the clip, from the sheet read back', async () => {
+    const clip = deskClip();
+    rt.play(clip); await idle(); await rt.pump(); await idle();
+    savePlace(placeOf(clip.id, { pausedAt: NOW_MS - 6 * MIN }));
+    const d = new FakeDeck(); const b = launchOn(d);
+    await b.restore(); await idle(); await b.pump(); await idle();
+    expect(welcomeIn(d)).toBeDefined(); expect(d.item).toBe(welcomeIn(d)!.id);
+    expect(b.view()).toMatchObject({ canOpenEpisode: true, episodeAddress: EPISODE_ADDRESS });
   });
 
   test('W3 skipping during the welcome-back line goes on into the clip, which is never skipped', async () => {

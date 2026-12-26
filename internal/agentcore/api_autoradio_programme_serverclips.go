@@ -47,6 +47,8 @@ const (
 	// calls. An answer cut by it does not parse and the programme goes without
 	// clips.
 	programmeClipBody = 4 << 20
+	// programmeClipGUIDMax is the phone's URL bound: an item's guid is often a URL.
+	programmeClipGUIDMax = 2048
 )
 
 // capClipRoutes keeps the first programmeClipRoutesMax routes.
@@ -70,6 +72,8 @@ type platformClipsAnswer struct {
 		Show         string                `json:"show"`
 		EpisodeTitle string                `json:"episode_title"`
 		Published    string                `json:"published"`
+		FeedURL      string                `json:"feed_url"`
+		EpisodeGUID  string                `json:"episode_guid"`
 		AudioURL     string                `json:"audio_url"`
 		Start        float64               `json:"start"`
 		End          float64               `json:"end"`
@@ -240,6 +244,12 @@ func (rt *Runtime) withServerClips(ctx context.Context, req programmeRequest) (p
 			ClipID: a.ClipID, Show: clipText(a.Show, programmeClipLineMax), EpisodeTitle: clipText(a.EpisodeTitle, programmeClipLineMax), Published: a.Published, Seconds: a.End - a.Start, Quote: clipText(a.Quote, programmeClipQuoteMax),
 			AudioURL: a.AudioURL, Start: a.Start, End: a.End, StoryTitle: a.Story.Title, Route: clipRouteKey(a.Story.Route), Version: a.Story.Version, Relocatable: true,
 		}
+		// The episode's identity, so the phone can open its page. A feed address
+		// it could not fetch is left out; the clip still plays.
+		if clipAudioPlayable(a.FeedURL) {
+			k.FeedURL = strings.TrimSpace(a.FeedURL)
+		}
+		k.EpisodeGUID = clipText(a.EpisodeGUID, programmeClipGUIDMax)
 		if _, err := time.Parse(time.RFC3339, k.Published); err != nil {
 			k.Published = "" // left out, as the phone does
 		}

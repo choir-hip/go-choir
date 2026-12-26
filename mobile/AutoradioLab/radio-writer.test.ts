@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Writer, ASK_DEADLINE_MS, DRY_FLOOR_MS, FRONT_CHECK_MS, fromFront, shapeText, candidateBody, requestBody, phoneOpening, clipBody, clipsByRoute, type WriterDeps } from './radio-writer.ts';
 import { parseClips, type Clip } from './clips.ts';
+import { episodeKey } from './podcast-model.ts';
 import { kindLabel } from './radio-model.ts';
 import { readFileSync } from 'node:fs';
 import { RadioRuntime } from './radio-runtime.ts';
@@ -359,7 +360,7 @@ describe('podcast clips in the deck', () => {
       expect(JSON.stringify(sent?.clips)).not.toContain('fingerprint');
       const e = rt.store.ahead().find((x) => x.kind === 'clip');
       expect(e).toBeDefined();
-      expect(e!.source).toMatchObject({ ref: 'clip:' + cid, label: clips[0].show, clip_id: cid, url: clips[0].audioURL, start: clips[0].start, end: clips[0].end });
+      expect(e!.source).toMatchObject({ ref: 'clip:' + cid + '#' + episodeKey(clips[0].feedURL, clips[0].episodeGUID), label: clips[0].show, clip_id: cid, url: clips[0].audioURL, start: clips[0].start, end: clips[0].end });
       expect(kindLabel(e!)).toBe('Podcast');
     });
     test('K5 a clip the request did not carry is no entry; no clip source asks with no clips', async () => {

@@ -28,7 +28,13 @@ package agentcore
 //       phone needs (audio_url, start, end, show, episode_title, story_title,
 //       route, version, relocatable), or a replay loses them;
 //   S11. a clip without a usable fingerprint or an http(s) audio address is
-//       attached (the phone would drop every podcast_clip line naming it).
+//       attached (the phone would drop every podcast_clip line naming it);
+//   S12. the episode's identity (feed_url, episode_guid) is dropped between the
+//       paper's answer, the segment event, the stored record and a replay, so
+//       the phone cannot open the episode (owner report 2026-12-26);
+//   S13. a feed address that is not a playable http(s) URL is passed on, or
+//       costs the listener the clip; a guid is passed on with control
+//       characters or past 2048 bytes; a clip with neither sends empty keys.
 
 import (
 	"bytes"
@@ -369,7 +375,9 @@ func TestS9_ClipsGoToClipLessCandidatesOfTheirOwnVersion(t *testing.T) {
 }
 
 func TestS10_TheSegmentCarriesPlaybackDetailsAndReplayKeepsThem(t *testing.T) {
-	p := newClipProxy(t, clipReply(platformClip(srvClipA, "/harbour-1", 10, 66.5)))
+	withEpisode := platformClip(srvClipA, "/harbour-1", 10, 66.5)
+	withEpisode["feed_url"], withEpisode["episode_guid"] = "https://x.example/feed.xml", "tag:x.example,2026:ep/1"
+	p := newClipProxy(t, clipReply(withEpisode))
 	rt, _ := radioRuntime(t, linesScript(
 		titled("First", nil),
 		progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it.", "p_heard": 0.7, "caused_by": "importance"})),
@@ -391,6 +399,7 @@ func TestS10_TheSegmentCarriesPlaybackDetailsAndReplayKeepsThem(t *testing.T) {
 		"audio_url": "https://x.example/a.mp3", "start": 10.0, "end": 66.5,
 		"show": "Test Show", "episode_title": "Episode one", "story_title": "t",
 		"route": "harbour-1", "version": 1.0, "relocatable": true,
+		"feed_url": "https://x.example/feed.xml", "episode_guid": "tag:x.example,2026:ep/1",
 	}
 	for k, v := range want {
 		if clip[k] != v {
@@ -399,6 +408,9 @@ func TestS10_TheSegmentCarriesPlaybackDetailsAndReplayKeepsThem(t *testing.T) {
 	}
 	// A replay reads the details back from the segment record too.
 	_, again := progRun(t, rt, progBody())
+	if p.count() != 1 {
+		t.Fatalf("S10: %d lookups after the replay, want 1 (the replay must answer from the records)", p.count())
+	}
 	var replayed map[string]any
 	for _, s := range segmentEvents(again) {
 		if s["kind"] == "podcast_clip" {
@@ -437,5 +449,61 @@ func TestS11_NoClipWithoutAUsableFingerprintOrAudioIsAttached(t *testing.T) {
 	}
 	if !strings.Contains(input, "clip: "+srvClipB) {
 		t.Errorf("S11: the playable clip %s is missing from the model input", srvClipB)
+	}
+}
+
+func TestS13_AnUnusableEpisodeIdentityNeverCostsTheClip(t *testing.T) {
+	longGUID := strings.Repeat("g", 3000)
+	cases := map[string]struct {
+		feed, guid         any
+		wantFeed, wantGUID any // nil: the key is absent
+	}{
+		"neither":         {nil, nil, nil, nil},
+		"file feed":       {"file:///tmp/feed.xml", "g-1", nil, "g-1"},
+		"no host":         {"https:///feed.xml", "g-1", nil, "g-1"},
+		"spaced feed":     {"https://x.example/a b.xml", "g-1", nil, "g-1"},
+		"long feed":       {"https://x.example/" + strings.Repeat("a", 2040), "g-1", nil, "g-1"},
+		"padded":          {"  https://x.example/feed.xml \n", "  g-1 \n", "https://x.example/feed.xml", "g-1"},
+		"control in guid": {"https://x.example/feed.xml", "g\x00-\n1", "https://x.example/feed.xml", "g- 1"},
+		"long guid":       {"https://x.example/feed.xml", longGUID, "https://x.example/feed.xml", longGUID[:2048]},
+		"longest both":    {"https://x.example/" + strings.Repeat("a", 2030), longGUID, "https://x.example/" + strings.Repeat("a", 2030), longGUID[:2048]},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			clip := platformClip(srvClipA, "/harbour-1", 10, 66.5)
+			if c.feed != nil {
+				clip["feed_url"] = c.feed
+			}
+			if c.guid != nil {
+				clip["episode_guid"] = c.guid
+			}
+			p := newClipProxy(t, clipReply(clip))
+			rt, _ := radioRuntime(t, linesScript(
+				titled("First", nil),
+				progLine(m2(map[string]any{"kind": "podcast_clip", "title": "Test Show on the harbour", "clip": srvClipA, "text": "Here is how Test Show put it.", "p_heard": 0.7, "caused_by": "importance"})),
+			))
+			rt.cfg.CorpusdURL = p.srv.URL
+			for _, pass := range []string{"live", "replay"} {
+				_, evs := progRun(t, rt, progBody())
+				var got map[string]any
+				for _, s := range segmentEvents(evs) {
+					if s["kind"] == "podcast_clip" {
+						got, _ = s["clip"].(map[string]any)
+					}
+				}
+				if got == nil || got["audio_url"] != "https://x.example/a.mp3" {
+					t.Fatalf("S13 %s %s: the clip was lost: %v", name, pass, got)
+				}
+				for key, want := range map[string]any{"feed_url": c.wantFeed, "episode_guid": c.wantGUID} {
+					v, has := got[key]
+					if has != (want != nil) || v != want {
+						t.Errorf("S13 %s %s: clip[%q] = %.80q (present %v), want %.80q", name, pass, key, v, has, want)
+					}
+				}
+			}
+			if p.count() != 1 {
+				t.Errorf("S13 %s: %d lookups, want 1", name, p.count())
+			}
+		})
 	}
 }
