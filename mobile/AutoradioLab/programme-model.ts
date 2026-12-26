@@ -336,7 +336,11 @@ export function entryFrom(s: Incoming, look: Lookups): Entry | undefined {
     const tk = s.take_id ? look.take(s.take_id) : undefined;
     if (!tk) return undefined;
     const cs = [...(e.cites ?? [])];
-    if (tk.responds_to && !cs.some((c) => c.ref.startsWith('pub:' + tk.responds_to!.route))) cs.push({ ref: 'pub:' + tk.responds_to.route, role: 'mentioned', label: label(tk.responds_to.title) });
+    if (tk.responds_to) {
+      const { route, title } = tk.responds_to;
+      const ref = route.startsWith('podcast:show:') || route.startsWith('podcast:ep:') ? route : 'pub:' + route;
+      if (!cs.some(c => c.ref === ref || c.ref.startsWith(ref + '@'))) cs.push({ ref, role: 'mentioned', label: label(title) });
+    }
     if (cs.length) e.cites = cs; else delete e.cites;
     e.source = { ref: 'take:' + tk.take_id, label: tk.publisher };
     e.est_seconds += tk.duration;
