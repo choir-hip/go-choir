@@ -5,7 +5,7 @@ import { browserFiles } from './browser.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage } from './desk-stage.ts';
 import { accountGeneration } from './api.ts';
-import { decodeSheet } from './runsheet-model.ts';
+import { readSheet } from './radio-page.ts';
 import { webDeckSnapshot } from './deck-web.ts';
 import { unavailable } from './platform.ts';
 
@@ -68,7 +68,7 @@ export async function desktopSave(frames: ReturnType<typeof emptyDeskStage>['fra
 export function playbackVisual(sheet:string,airRoute:string,playing:boolean,width:number,segmentId:string,sentence:number,seconds:number) {
   if (!playing || !sheet) return '';
   try {
-    const entry = decodeSheet(JSON.parse(sheet)).entries.find(e=>e.state==='on_air' && e.id===segmentId);
+    const entry = readSheet(sheet).entries.find(e=>e.state==='on_air' && e.id===segmentId);
     if (!entry) return '';
     const visual = directVisual({segmentId,kind:entry.kind,airRoute,playing,sentence,timeMs:seconds*1000},width);
     return visual ? 'pub:'+visual.route : '';

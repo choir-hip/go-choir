@@ -12,6 +12,7 @@ export function wire(target:string) {
     }
     writeFileSync(path,src);
   }
+  rewrite('radio-page.ts', [['function readSheet(', 'export function readSheet(']]);
   rewrite('pages.ts',[
     ["export const RADIO =",`import {loadDesktop, DESK_BREAKPOINT} from './desk-layout.ts';
 export const RADIO =`],
@@ -40,6 +41,9 @@ export const RADIO =`],
     ['showFile(src, title=name)','saveFile("original", src, name)'],
   ]);
   rewrite('members-deskstage.contract',[
+    // Tiling changes geometry only. Reuse the same frame's rank by value.
+    ['deskRanked(deskTileFrames(frames.map(f => f.address), vw, vh).map(t => DeskFrame(t, z=deskZOf(frames, t.address))))',
+     'frames.map((f, i) => DeskFrame(deskTileFrame(f.address, i, frames.length, vw, vh), z=f.z))'],
     ['members Autoradio',`use ReaderDoc, SettingsAck from "./choir-types.contract"
 use TextureBlocks from "./texture-blocks.contract"
 use ScnView, V4View from "./texture-block-views.contract"

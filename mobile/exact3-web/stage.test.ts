@@ -35,6 +35,9 @@ test('one source per dispatcher entry, with browser adapters and real Contract s
     expect(read('app.ts')).toContain('import.meta.storage.fs');
     expect(read('app.ts')).toContain('export async function desktopSave');
     expect(read('app.ts')).toContain('export function playbackVisual');
+    // A playback tick must reuse Radio's decoded sheet, potentially a megabyte.
+    expect(read('app.ts')).toContain('readSheet(sheet).entries');
+    expect(read('radio-page.ts')).toContain('export function readSheet(');
     expect(read('domain.ts')).not.toContain("from '@exact/passkeys'");
     expect(read('pages.contract')).toContain('from "./choir-types.contract"');
     expect(read('members-deskstage.contract')).toContain('desktopSave(deskFrames');
@@ -104,4 +107,24 @@ test('two separately loaded browser bundles share only committed files', async()
     expect(restored.frames).toEqual([frame]);
     expect(restored.focus).toBe('radio:');
   } finally {delete host.choirTestFiles;rmSync(dir,{recursive:true});}
+});
+
+// Failure list: size requests scan all keys per key, or tiling re-ranks
+// already dense z values by filtering the frame set for every window.
+test('Web size and tile handlers keep list scans out of per-item callbacks',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'choir-steps-'));
+  try {
+    const target=join(dir,'app');
+    stage(target);
+    const read=(name:string)=>readFileSync(join(target,name+'.contract'),'utf8');
+    const ground=read('members-ground');
+    expect(ground).toContain('keys.filter(o => groundOf(o, seed)).slice(0 - 5)');
+    expect(ground).toContain('keys.filter(k => groundOf(k, seed) == false or keep.includes(k))');
+    const tile=read('members-deskstage').match(/fn deskTileOpen[^\n]+\n +(.+)/)?.[1];
+    expect(tile).toBe('frames.map((f, i) => DeskFrame(deskTileFrame(f.address, i, frames.length, vw, vh), z=f.z))');
+    for (const source of [ground,read('ground'),read('members-deskstage')]) {
+      for (const handler of source.matchAll(/^  action (?:sized|groundAsk|deskTile)\b.*(?:\n    .*)*/gm))
+        expect(handler[0]).not.toMatch(/\.(?:map|filter)\(.*=>.*\.filter\(/);
+    }
+  } finally {rmSync(dir,{recursive:true});}
 });

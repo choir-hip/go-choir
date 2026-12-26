@@ -106,3 +106,12 @@ Wave R1b fixes both layers without touching `paper.ts`:
   3. Exact 3 runtime invariant: an evaluation overrun should fail the offending
      action/resource cleanly with error/retry rather than poisoning the whole
      app permanently.
+
+### Exact 3 staged Web input, December 26
+
+The staged tile helper still looked up each address by scanning the frame
+set and then ranked it again. The input already carries dense z ranks and
+tiling preserves order. Carry each frame's z into its new rectangle during
+one map. The stage test fixes that projection and the two by-value ground
+passes in place. This guards these specific paths only. Recovery after an
+injected evaluator overrun and the deployed two-engine sweep remain open.
