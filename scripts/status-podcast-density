@@ -185,20 +185,20 @@ out["passages"] = {"eligible": eligible_n, "embedded": embedded_n, "coverage_pct
 LIVE_72H = """
 WITH clips AS MATERIALIZED (
   SELECT canonical_id, metadata::jsonb AS m FROM og_objects
-  WHERE object_kind = 'choir.podcast_clip' AND NOT tombstone AND created_at > now() - interval '72 hours'
+  WHERE object_kind = 'choir.podcast_clip' AND owner_id = 'platform' AND NOT tombstone AND created_at > now() - interval '72 hours'
     AND pg_input_is_valid(metadata, 'jsonb')
 ), transcripts AS MATERIALIZED (
   SELECT metadata::jsonb->>'episode_id' AS episode_id,
          replace(canonical_id, 'obj:choir.podcast_transcript:', 'obj:choir.podcast_episode:') AS episode_canonical
-  FROM og_objects WHERE object_kind = 'choir.podcast_transcript' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
+  FROM og_objects WHERE object_kind = 'choir.podcast_transcript' AND owner_id = 'platform' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
 ), joined AS (
   SELECT c.canonical_id, c.m->>'episode_id' AS episode_id, c.m->>'story_route' AS route,
          ep.metadata::jsonb->>'feed_norm' AS feed,
-         (ep.metadata::jsonb->>'published')::timestamptz AS published
+         CASE WHEN pg_input_is_valid(ep.metadata::jsonb->>'published', 'timestamptz') THEN (ep.metadata::jsonb->>'published')::timestamptz END AS published
   FROM clips c
   JOIN transcripts t ON t.episode_id = c.m->>'episode_id'
   JOIN og_objects ep ON ep.canonical_id = t.episode_canonical
-   AND ep.object_kind = 'choir.podcast_episode' AND NOT ep.tombstone
+   AND ep.object_kind = 'choir.podcast_episode' AND ep.owner_id = 'platform' AND NOT ep.tombstone
    AND pg_input_is_valid(ep.metadata, 'jsonb')
 ), stories AS MATERIALIZED (
   SELECT '/' || trim(both '/' from metadata::jsonb->>'route_path') AS route, min(created_at) AS first_at
@@ -221,7 +221,7 @@ if has_clip_table and has_clip_table[0] and has_clip_table[0][0] == "t":
 SELECT count(DISTINCT v.clip_id) FROM vec_podcast_clips v
 WHERE v.embedding IS NOT NULL
   AND EXISTS (SELECT 1 FROM og_objects c WHERE c.canonical_id = v.clip_id
-              AND c.object_kind = 'choir.podcast_clip' AND NOT c.tombstone);
+              AND c.object_kind = 'choir.podcast_clip' AND c.owner_id = 'platform' AND NOT c.tombstone);
 """)
     vec_n = int(got[0][0]) if got and got[0] else 0
 out["clip_vectors"] = {"eligible": clips_n, "embedded": vec_n,
@@ -283,17 +283,26 @@ def airtime(sse):
     }
 
 
+def _trim_utf8_bytes(value, limit):
+    text = " ".join(str(value or "").split())
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        return text
+    return raw[:limit].decode("utf-8", "ignore").rstrip()
+
+
 def programme_candidates(stories):
     out = []
     for st in stories:
         if not isinstance(st, dict):
             continue
         route = str((st.get("route") or {}).get("bare") or "")
-        title = " ".join(str(st.get("title") or "").split())[:200]
-        if not route or not title:
+        title = _trim_utf8_bytes(st.get("title"), 200)
+        dek = _trim_utf8_bytes(st.get("dek"), 500)
+        if not route or not title or not dek:
             continue
         cand = {"route": route, "version": int(st.get("latest_revision") or 1), "title": title,
-                "dek": " ".join(str(st.get("dek") or "").split())[:500]}
+                "dek": dek}
         if st.get("updated_at"):
             cand["updated_at"] = str(st["updated_at"])
         out.append(cand)

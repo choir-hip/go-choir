@@ -1268,12 +1268,34 @@ import runpy, sys
 m = runpy.run_path(sys.argv[1])
 got = m["run_programme"]("http://choir.example.test", [])
 assert got["status"] == "unavailable" and "https" in got["reason"], got
-got = m["run_programme"]("https://127.0.0.1:1", [{"route": {"bare": "/s/a"}, "title": "T", "latest_revision": 1}])
+got = m["run_programme"]("https://127.0.0.1:1", [{"route": {"bare": "/s/a"}, "title": "T", "dek": "D", "latest_revision": 1}])
 assert got["status"] == "unavailable", got
 print(got)
 print("ok")
 PY
 check "PD9 plain http is refused and the key is never printed" 'grep -q "^ok$" "$root/out" && ! grep -q sentinel "$root/out"'
+env -u BASH_ENV python3 - "$podcastdensity" >"$root/out" 2>&1 <<'PY'
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+cands = m["programme_candidates"]([
+    {"route": {"bare": "/s/empty"}, "title": "No Dek", "dek": ""},
+    {"route": {"bare": "/s/space"}, "title": "Blank Dek", "dek": "   \t\n  "},
+    {"route": {"bare": "/s/valid"}, "title": "é" * 101, "dek": "🚀" * 200, "latest_revision": 2},
+])
+assert [c["route"] for c in cands] == ["/s/valid"], cands
+t = cands[0]["title"].encode("utf-8")
+d = cands[0]["dek"].encode("utf-8")
+assert 0 < len(t) <= 200 and t.decode("utf-8") == cands[0]["title"], (len(t), cands[0]["title"])
+assert 0 < len(d) <= 500 and d.decode("utf-8") == cands[0]["dek"], (len(d), cands[0]["dek"])
+db = m["DB_REMOTE_SCRIPT"]
+assert "pg_input_is_valid(ep.metadata::jsonb->>'published', 'timestamptz')" in db
+live = db.split('LIVE_72H = """', 1)[1].split('"""', 1)[0]
+assert live.count("owner_id = 'platform'") >= 3, live
+cv = db.split("vec_podcast_clips v", 1)[1].split('""")', 1)[0]
+assert "c.owner_id = 'platform'" in cv, cv
+print("ok")
+PY
+check "PD11 programme_candidates drops empty dek, trims UTF-8 bytes, and LIVE_72H/clip_vectors guard cast and owner" 'grep -q "^ok$" "$root/out"'
 
 echo "status-scripts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
