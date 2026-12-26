@@ -18,7 +18,7 @@
 
 import type { Result } from './app.contract.d.ts';
 import { accountGeneration, getJSON } from './api.ts';
-import { episodeAddress, feedKey, parseShow } from './podcast-model.ts';
+import { episodeAddress, feedKey, parseShow, webURL } from './podcast-model.ts';
 
 export const CLIPS_PATH = '/api/platform/podcast-clips';
 export const GONE = 'That clip is not available any more.';
@@ -54,16 +54,16 @@ export function usable(fp: Fingerprint | null): boolean {
 
 export function parseClip(o: unknown): Clip | null {
   if (!obj(o)) return null;
-  const id = str(o.clip_id), audio = str(o.audio_url);
+  const id = str(o.clip_id), audio = webURL(str(o.audio_url));
   const start = o.start, end = o.end;
-  if (id === '' || !/^https?:\/\/[^\s/]+/i.test(audio) || typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return null;
+  if (id === '' || audio === '' || typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return null;
   const story = obj(o.story) ? o.story : {};
   const f = obj(o.fingerprint) ? o.fingerprint : null;
   const fingerprint: Fingerprint | null = f && typeof f.head === 'string' && typeof f.tail === 'string'
     ? { version: num(f.version), head: f.head, tail: f.tail, start: num(f.start), end: num(f.end), bitrateKbps: num(f.bitrate_kbps), seekable: f.seekable_by_bitrate === true } : null;
   return {
     clipID: id, route: str(story.route).replace(/^\//, ''), storyTitle: str(story.title), show: str(o.show), episodeTitle: str(o.episode_title), episodeGUID: str(o.episode_guid),
-    feedURL: str(o.feed_url), audioURL: audio, start, end, quote: str(o.quote), fingerprint, raw: o, rank: 0,
+    feedURL: webURL(str(o.feed_url)), audioURL: audio, start, end, quote: str(o.quote), fingerprint, raw: o, rank: 0,
   };
 }
 
