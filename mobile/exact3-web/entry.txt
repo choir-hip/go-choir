@@ -4,7 +4,7 @@ import { answer } from './domain.ts';
 import { browserFiles } from './browser.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage } from './desk-stage.ts';
-import { accountGeneration } from './api.ts';
+import { accountGeneration, sealingBlocked } from './api.ts';
 import { readSheet } from './radio-page.ts';
 import { webDeckSnapshot } from './deck-web.ts';
 import { unavailable } from './platform.ts';
@@ -33,9 +33,12 @@ const storage = {fs:{...fs,
   },
   async readFile(path:string) {
     if (!path.startsWith('app:/tmp/picked/')) return fs.readFile(path);
-    const file=pickedFile(path);
+    const gen = accountGeneration();
+    const file = pickedFile(path);
     picked.delete(path);
-    return file.arrayBuffer();
+    const bytes = await file.arrayBuffer();
+    if (gen !== accountGeneration()) throw new DOMException('Selection expired','NotFoundError');
+    return bytes;
   },
   async rm(path:string) {
     if (path==='app:/tmp/picked') {picked.clear();return;}
@@ -61,20 +64,42 @@ function call<S extends keyof Sources>(name:S, args:Args<S>) {
 }
 let session: ReturnType<typeof desktopSession> | undefined;
 let generation = -1;
-export function desktopGeneration(tick:number,signOut:string,account:string) { return accountGeneration(); }
-export async function desktopLoad(width:number,height:number,account:string,expected=accountGeneration()) {
-  if (expected !== accountGeneration()) return {frames:[],focus:'',generation:-1};
-  if (generation !== accountGeneration() || !session) {
-    generation = accountGeneration();
+let sessionToken = -1;
+const emptySaved = () => ({frames:[],focus:'',minimized:[],maximized:'',maxSaved:[],generation:-1});
+export function desktopGeneration(tick:number,signOut:string,account:string) {
+  return accountGeneration() * 2 + (account === 'signedIn' ? 1 : 0);
+}
+export async function desktopLoad(width:number,height:number,account:string,expected=desktopGeneration(0,'',account)) {
+  if (sealingBlocked() || expected !== desktopGeneration(0,'',account)) return emptySaved();
+  const at = accountGeneration();
+  if (generation !== at || !session) {
+    generation = at;
     session = desktopSession(storage);
   }
-  const at = generation;
-  const {frames,focus} = await session.restore({width,height});
-  return at === accountGeneration() ? {frames,focus,generation:at} : {frames:[],focus:'',generation:-1};
+  const restored = await session.restore({width,height}, account === 'signedIn');
+  if (sealingBlocked() || at !== accountGeneration()) return emptySaved();
+  sessionToken = expected;
+  return {
+    frames: restored.frames,
+    focus: restored.focus,
+    minimized: restored.minimized,
+    maximized: restored.maximized,
+    maxSaved: restored.maxSaved,
+    generation: expected,
+  };
 }
-export async function desktopSave(frames: ReturnType<typeof emptyDeskStage>['frames'], focus:string,width:number,height:number,at:number) {
-  if (!session || at !== generation || at !== accountGeneration()) return {ok:false,message:"Account changed"};
-  const ok = await session.commit({...emptyDeskStage(),frames,focus},{width,height});
+export async function desktopSave(
+  frames: ReturnType<typeof emptyDeskStage>['frames'],
+  focus:string,
+  width:number,
+  height:number,
+  at:number,
+  minimized:string[] = [],
+  maximized = '',
+  maxSaved: ReturnType<typeof emptyDeskStage>['maxSaved'] = [],
+) {
+  if (sealingBlocked() || !session || at < 0 || at !== sessionToken || generation !== accountGeneration()) return {ok:false,message:"Account changed"};
+  const ok = await session.commit({...emptyDeskStage(),frames,floatFrames:frames,focus,minimized,maximized,maxSaved},{width,height});
   return {ok,message:ok ? "" : "Desktop could not be saved"};
 }
 export function playbackVisual(sheet:string,airRoute:string,playing:boolean,width:number,segmentId:string,sentence:number,seconds:number) {

@@ -7,6 +7,7 @@ import { accountGeneration, nativeLater, writeCurrent } from './api.ts';
 import { note as noteRecent } from './recent-pages.ts';
 import { canonicalShows } from './shows-youtube-model.ts';
 import { forgetShownRoute, launchRoute, onWeb, ROUTE_TOPIC, showRoute, takePoppedRoute } from './web-route.ts';
+import { notePagesChanged, pullDesktopState, pullIfAuthChanged, syncedAccountDigest, type ParsedRemoteDesktop } from './desktop-sync.ts';
 
 export const PAGES_FILE = 'app:/data/open-pages-shared.json';
 export const RADIO = 'radio:';
@@ -74,6 +75,7 @@ let lastClosed: Page | null = null;
 let loaded = false;
 let loading: Promise<void> | null = null;
 let epoch = 0;                       // bumped by a wipe: a read that began before it belongs to the old account and is dropped
+let loadedDigest = '';               // account digest whose remote state was last applied ('' when signed out / offline)
 
 const radioPage = (): Page => ({ address: RADIO, kind: 'radio', title: 'Autoradio', opener: '', pinned: false });
 function focusLocked(address: string): void { recency = [address, ...recency.filter((a) => a !== address)]; }
@@ -121,18 +123,48 @@ function openRoute(rawAddress: string): void {
   openLocked({ address, kind: kindOf(address), title: defaultTitle(address), opener: recency[0] ?? '', pinned: false });
 }
 
+function applyRemotePages(remote: ParsedRemoteDesktop): void {
+  if (remote.hasExact) {
+    pages = remote.pages.map((p) => ({ ...p }));
+    recency = remote.recency.slice();
+    if (!pages.some((p) => p.address === RADIO)) {
+      pages.push(radioPage());
+      recency.push(RADIO);
+    }
+  } else {
+    pages = [radioPage()];
+    recency = [RADIO];
+  }
+}
+
 /** One read at a time (single flight): a second caller during the read waits for it. A wipe during the read drops its result and the caller reads again. */
-async function load(storage: Storage | undefined): Promise<void> {
+async function load(storage: Storage | undefined, allowWebProbe = false): Promise<void> {
   for (let tries = 0; !loaded && tries < 3; tries++) {
     if (!loading) {
       const mine = epoch;
+      const gen = accountGeneration();
       const p: Promise<void> = (async () => {
         let stored: unknown = null;
         if (storage) { try { stored = JSON.parse(new TextDecoder().decode(await storage.fs.readFile(PAGES_FILE))); } catch { /* none kept yet, or damaged: the radio alone */ } }
         if (mine !== epoch) return;                                        // wiped while reading: this is the old account's file
-        const v = validated(stored);
-        pages = v.pages; recency = v.recency;
-        openLocked(radioPage());                                           // every launch lands on the radio
+        const remote = await pullDesktopState(storage, allowWebProbe);
+        if (mine !== epoch) return;
+        if (remote !== null) {
+          loadedDigest = syncedAccountDigest();
+          if (remote.hasExact) {
+            applyRemotePages(remote);
+            await save(storage, gen);
+          } else {
+            const v = validated(stored);
+            pages = v.pages; recency = v.recency;
+            openLocked(radioPage());
+          }
+        } else {
+          loadedDigest = '';
+          const v = validated(stored);
+          pages = v.pages; recency = v.recency;
+          openLocked(radioPage());                                         // every launch lands on the radio
+        }
         const named = launchRoute();                                       // on the web, unless the address names a page (web-route.ts)
         if (named !== null) openRoute(named);
         loaded = true;
@@ -195,14 +227,25 @@ async function mirror(gen: number): Promise<void> {
 let mirrored = false;
 
 /** Read the set. The first read of a launch also hands the voice its facts. */
-export async function pagesView(storage: Storage | undefined): Promise<PageList> {
+export async function pagesView(storage: Storage | undefined, opts: { allowWebProbe?: boolean } = {}): Promise<PageList> {
   const gen = accountGeneration();
+  const allowWebProbe = opts.allowWebProbe === true;
   // On the web the file is read on every ask, so the runtime watches it and a `popstate` can ask again (web-route.ts ROUTE_TOPIC).
   if (onWeb() && storage) { try { await storage.fs.readFile(ROUTE_TOPIC); } catch { /* none kept yet */ } }
-  await load(storage);
+  await load(storage, allowWebProbe);
+  if (loaded && gen === accountGeneration()) {
+    const mine = epoch;
+    const synced = await pullIfAuthChanged(storage, loadedDigest, allowWebProbe);
+    if (synced && mine === epoch && gen === accountGeneration()) {
+      loadedDigest = synced.digest;
+      applyRemotePages(synced.remote);
+      if (synced.remote.hasExact) await save(storage, gen);
+    }
+  }
   const named = loaded ? takePoppedRoute() : null;
   if (named !== null && gen === accountGeneration()) {
     openRoute(named);
+    notePagesChanged(storage, pages, recency, gen);
     await Promise.all([save(storage, gen), mirror(gen)]);
   }
   if (!mirrored && gen === accountGeneration()) { mirrored = true; await mirror(gen); }
@@ -222,6 +265,7 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
   if (gen !== accountGeneration()) return view();                          // a sign-out began while the set loaded: nothing of this open is kept
   const address = canonical(rawAddress);
   openLocked({ address, kind: kindOf(address), title: title !== '' ? title : defaultTitle(address), opener: recency[0] ?? '', pinned: false });
+  notePagesChanged(storage, pages, recency, gen);
   // Start storage persistence (moved to Exact's background storage queue on reply, LLP 1097) and the best-effort native voice mirror synchronously inside this answer,
   // returning the new PageList without awaiting disk I/O. Only storage writes join `bgStorage` so `wipePages` can never hang on a wedged native mirror.
   const storageWork = Promise.all([save(storage, gen), noteRecent(storage, 'open', address)]).then(() => undefined, () => undefined);
@@ -231,13 +275,18 @@ export async function pagesOpen(storage: Storage | undefined, rawAddress: string
 }
 export async function pagesFocus(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
   const gen = accountGeneration(); await load(storage);
+  if (gen !== accountGeneration()) return view();
   const address = canonical(rawAddress);
-  if (pages.some((x) => x.address === address)) focusLocked(address);
+  if (pages.some((x) => x.address === address)) {
+    focusLocked(address);
+    notePagesChanged(storage, pages, recency, gen);
+  }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 /** Close a page. When it was in front, its opener (if still open) comes forward, else the next most recent. */
 export async function pagesClose(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
   const gen = accountGeneration(); await load(storage);
+  if (gen !== accountGeneration()) return view();
   const address = canonical(rawAddress);
   const p = pages.find((x) => x.address === address);
   if (address !== RADIO && p) {
@@ -245,27 +294,35 @@ export async function pagesClose(storage: Storage | undefined, rawAddress: strin
     pages = pages.filter((x) => x.address !== address); recency = recency.filter((a) => a !== address);
     lastClosed = p;
     if (wasFront && p.opener !== '' && pages.some((x) => x.address === p.opener)) focusLocked(p.opener);
+    notePagesChanged(storage, pages, recency, gen);
     await Promise.all([noteRecent(storage, 'close', address), save(storage, gen), mirror(gen)]);
     return view();
   }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 export async function pagesReopen(storage: Storage | undefined): Promise<PageList> {
+  const gen = accountGeneration();
   await load(storage);
+  if (gen !== accountGeneration()) return view();
   const p = lastClosed; lastClosed = null;
   if (!p) return view();
-  const gen = accountGeneration();
   openLocked({ ...p });                                                    // the opener it had is kept (the Swift reopen does the same)
+  notePagesChanged(storage, pages, recency, gen);
   await Promise.all([save(storage, gen), mirror(gen)]);
   return view();
 }
 export async function pagesPin(storage: Storage | undefined, rawAddress: string): Promise<PageList> {
   const gen = accountGeneration(); await load(storage);
+  if (gen !== accountGeneration()) return view();
   const address = canonical(rawAddress);
-  const p = pages.find((x) => x.address === address); if (p) p.pinned = !p.pinned;
+  const p = pages.find((x) => x.address === address);
+  if (p) {
+    p.pinned = !p.pinned;
+    notePagesChanged(storage, pages, recency, gen);
+  }
   await Promise.all([save(storage, gen), mirror(gen)]); return view();
 }
 
 /** Sign-out and tests: only the radio stays; the file is removed by the account wipe. */
-export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
+export function forget(): void { pages = []; recency = []; lastClosed = null; loaded = false; loading = null; loadedDigest = ''; epoch += 1; mirrored = false; lastRequest = 0; saveQueued = null; forgetShownRoute(); }
 export async function wipePages(storage: Storage | undefined): Promise<void> { forget(); await flushPages(); if (!storage) return; try { await storage.fs.rm(PAGES_FILE); } catch { /* absent */ } }

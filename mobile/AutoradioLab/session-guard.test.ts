@@ -17,6 +17,7 @@ const ALLOWED: Record<string, string> = {
   'consent.ts': 'deskMode only chooses a mode and says no words: present is the desk, a read that threw is the desk, absent or an unreadable key (no error) is listening only (the paper plays, nothing goes to a model)',
   'content-run.ts': 'a SignedOutError that is unreadable makes the sync offline with the unreadable words (asked again); only none and refused are signedout',
   'content.ts': 'a comment and a re-export of SignedOutError only; no catch',
+  'desktop-sync.ts': 'reads keyState() only to gate signed-in /api/desktop/state sync: locked/unknown/unreadable are treated as offline (zero requests, local cache kept, never wipes and says no words)',
   'files.ts': 'failure words read e.reason: locked and unknown get WORDS.locked and WORDS.unknown',
   'mail-model.ts': 'the SignedOutError branch reads the reason: locked and unknown get WORDS.locked and WORDS.unknown',
   'mail.ts': 'only THROWS a SignedOutError (a sign-out while reading); it catches none',

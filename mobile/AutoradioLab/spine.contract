@@ -60,7 +60,7 @@ members Autoradio
   // once per request id and gives the new view; the set is read again after it.
   resource preq = pageRequest() as shape PageRequest else empty()
   resource preqd = pageRequested(preq.id, preq.address, preq.title) as shape PageList else empty()
-  resource pgs = pagesView(signedOutTick, preqd.top) as shape PageList else empty()
+  resource pgs = pagesView(`${signedOutTick}|${au.signedIn}`, preqd.top) as shape PageList else empty()
   derive pg = pgs
   // The themes are shared code (themes.ts, both platforms). The system's scheme and Reduce Motion are Exact's own facts (`vp`, members-stack.contract); until the first answer lands, firstTheme: the whole bundled default theme (every field; themes.test.ts P1 keeps it in step), resolved for vp.prefersReducedMotion.
   resource thLoaded = theme(vp.prefersColorScheme, vp.prefersReducedMotion) as shape Theme else empty()

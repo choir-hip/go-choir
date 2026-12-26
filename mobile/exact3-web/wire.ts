@@ -23,7 +23,7 @@ export function visualSentence(rawDeck: unknown, rawAir: unknown): number {
   rewrite('pages.ts',[
     ["export const RADIO =",`import {loadDesktop, DESK_BREAKPOINT} from './desk-layout.ts';
 export const RADIO =`],
-    ['        const named = launchRoute();',`        if (onWeb() && globalThis.innerWidth >= DESK_BREAKPOINT) {
+    ['        const named = launchRoute();',`        if (!syncedAccountDigest() && onWeb() && globalThis.innerWidth >= DESK_BREAKPOINT) {
           const savedDesk = await loadDesktop(storage,{width:globalThis.innerWidth,height:globalThis.innerHeight});
           if (mine !== epoch) return;
           for (const frame of savedDesk.frames) {
@@ -61,6 +61,9 @@ shape SavedDesktop
   generation: number
   frames: DeskFrame[]
   focus: string
+  minimized: string[]
+  maximized: string
+  maxSaved: DeskFrame[]
 
 members Autoradio`],
     ['  task deskSync when deskOn key=`',readFileSync(join(import.meta.dir,'desktop.txt'),'utf8')+
@@ -74,10 +77,18 @@ members Autoradio`],
       deskDragAddr = ""
       deskRestored = deskSaved.generation
       let base = deskReconcileFrames(deskSaved.frames, deskOpenAddrs, vp.width, vp.height)
-      let want = deskOpenAddrs.includes(deskSaved.focus) ? deskSaved.focus : (deskOpenAddrs.includes(pg.top) ? pg.top : deskTopAddress(base))
+      let mins = deskSaved.minimized.filter(a => deskOpenAddrs.includes(a) and a != pg.top)
+      let maxAddr = deskSaved.maximized != "" and deskOpenAddrs.includes(deskSaved.maximized) and mins.includes(deskSaved.maximized) == false ? deskSaved.maximized : ""
+      let savedMax = maxAddr != "" ? deskSaved.maxSaved.filter(f => f.address == maxAddr) : []
+      let want = deskOpenAddrs.includes(pg.top) ? pg.top : (deskOpenAddrs.includes(deskSaved.focus) ? deskSaved.focus : deskTopAddress(base))
       let raised = want != "" and deskTopAddress(base) != want ? deskRaiseFrames(base, want) : base
+      let filled = maxAddr != "" ? deskFilledFrames(raised, maxAddr, vp.width, vp.height) : raised
+      let frames = want != "" and deskTopAddress(filled) != want ? deskRaiseFrames(filled, want) : filled
       deskFloatFrames = raised
-      deskFrames = raised
+      deskMinimized = mins
+      deskMaxAddr = maxAddr
+      deskMaxSaved = savedMax
+      deskFrames = frames
       deskFocusAddr = want
       deskTopSeen = pg.top
     else

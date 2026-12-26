@@ -150,7 +150,8 @@ test('a generation change discards gestures and reseeds focus without resize',()
     const reset=src.split('action deskReconcileNow')[1].split('let base =')[0];
     for(const field of ['deskTiled = false','deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
       expect(reset).toContain(field);
-    expect(src).toContain('deskSaved.focus');
+    // A named launch (pg.top) must beat the cached desktop's previous focus.
+    expect(src).toContain('let want = deskOpenAddrs.includes(pg.top) ? pg.top : (deskOpenAddrs.includes(deskSaved.focus) ? deskSaved.focus : deskTopAddress(base))');
     const restore=src.split('  action deskRestore(address: string)')[1].split('  action deskClose')[0];
     expect(restore).not.toContain('if pg.top != address');
     expect(restore).toContain('focusShownPage(address)');
@@ -163,20 +164,72 @@ test('picked files support stat and removal, stale restore and download are disc
   try {
     const target=join(dir,'app'); stage(target);
     const path=join(target,'app.ts');
-    await Bun.write(path,readFileSync(path,'utf8')+"\nexport {storage}; export {nextGeneration} from './api.ts';\n");
+    await Bun.write(path,readFileSync(path,'utf8')+"\nexport {storage}; export {nextGeneration,beginSignOut,abortSignOut} from './api.ts';\n");
     const result=await Bun.build({entrypoints:[path],target:'browser',define:{'import.meta.storage.fs':'globalThis.reviewFiles','import.meta.env.API_BASE_URL':'""','import.meta.env.APP_ID':'""'}});
     let change=()=>{};
     host.reviewFiles={async readFile(){change();return new ArrayBuffer(8);}};
     const out=join(dir,'review.mjs');await Bun.write(out,result.outputs[0]);
     const app=await import(out);
-    change=app.nextGeneration;
-    const restored=await app.desktopLoad(1440,900,'signedout');
-    const saved=await app.saveFile('app:/data/a','a').then(()=>true,()=>false);
-    expect({generation:restored.generation,saved}).toEqual({generation:-1,saved:true});
+    let createdLinks=0;
+    const prevDocument=host.document;
+    host.document={createElement(){createdLinks++;return {click(){}};}};
+    try {
+      change=app.nextGeneration;
+      const restored=await app.desktopLoad(1440,900,'signedout');
+      const saved=await app.saveFile('app:/data/a','a').then(()=>true,()=>false);
+      expect({generation:restored.generation,saved,createdLinks}).toEqual({generation:-1,saved:true,createdLinks:0});
+    } finally {host.document=prevDocument;}
+    change=()=>{};
+    const [late]=app.pickFiles([{name:'late',arrayBuffer:async()=>{app.nextGeneration();return new ArrayBuffer(3);}}]);
+    await expect(app.storage.fs.readFile(late.path)).rejects.toThrow();
+    await app.beginSignOut();
+    try {
+      const state=await app.desktopLoad(1440,900,'signedout');
+      expect(state.generation).toBe(-1);
+      expect((await app.desktopSave([],'',1440,900,state.generation)).ok).toBe(false);
+    } finally {app.abortSignOut();}
     const [picked]=app.pickFiles([new File(['abc'],'a',{lastModified:123})]);
     expect(await app.storage.fs.stat(picked.path)).toEqual({size:3,modifiedMs:123});
     await app.storage.fs.rm(picked.path);
     await expect(app.storage.fs.readFile(picked.path)).rejects.toThrow();
 
   } finally {delete host.reviewFiles;rmSync(dir,{recursive:true});}
+});
+
+test('a deep-link launch route beats the saved desktop focus while keeping saved windows open',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'choir-deeplink-'));
+  const files = new Map<string,ArrayBuffer>();
+  const host=globalThis as any;
+  const prevWeb=host.choirWeb, prevW=host.innerWidth, prevH=host.innerHeight;
+  host.choirDeepFiles={
+    async readFile(key:string){const v=files.get(key); if (!v) throw new DOMException('File does not exist','NotFoundError'); return v;},
+    async atomicWriteFile(key:string,bytes:Uint8Array){files.set(key,bytes.slice().buffer);},
+    async readdir(){return [];}, async rm(key:string){files.delete(key);},
+  };
+  try {
+    const target=join(dir,'app'); stage(target);
+    const result=await Bun.build({entrypoints:[join(target,'app.ts')],target:'browser',
+      define:{'import.meta.storage.fs':'globalThis.choirDeepFiles','import.meta.env.API_BASE_URL':'""','import.meta.env.APP_ID':'""'}});
+    async function load(name:string) { const p=join(dir,name); await Bun.write(p,result.outputs[0]); return import(p); }
+    host.innerWidth=1440; host.innerHeight=900;
+    host.choirWeb={href:()=>'http://127.0.0.1:4173/',replace:()=>{},push:()=>{},base:()=>'/',onPop:()=>{}};
+    const first=await load('a.mjs');
+    const init=await first.desktopLoad(1440,900,'signedout');
+    const saved=await first.desktopSave([
+      {address:'radio:',x:12,y:12,w:500,h:400,z:0},
+      {address:'paper:front',x:80,y:60,w:600,h:500,z:1},
+    ],'paper:front',1440,900,init.generation);
+    expect(saved.ok).toBe(true);
+    // Launch a fresh bundle at a deep-linked story URL while saved focus is paper:front.
+    host.choirWeb={href:()=>'http://127.0.0.1:4173/pub/texture/deep-story',replace:()=>{},push:()=>{},base:()=>'/',onPop:()=>{}};
+    const second=await load('b.mjs');
+    const pg=await second.pagesView('','');
+    expect(pg.top).toBe('pub:/pub/texture/deep-story');
+    expect(pg.rows.map((r:any)=>r.address)).toContain('paper:front');
+    expect(pg.rows.map((r:any)=>r.address)).toContain('radio:');
+  } finally {
+    delete host.choirDeepFiles;
+    host.choirWeb=prevWeb; host.innerWidth=prevW; host.innerHeight=prevH;
+    rmSync(dir,{recursive:true});
+  }
 });

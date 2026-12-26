@@ -19,7 +19,10 @@ async function sweep(engine) {
     let reported=false;
     page.on('pageerror',err=>failures.push(err.message));
     page.on('crash',()=>failures.push('page crashed'));
-    page.on('console',msg=>{if(poison.test(msg.text())) failures.push(msg.text());});
+    page.on('console',msg=>{
+      const text=msg.text();
+      if (poison.test(text) || (msg.type()==='error' && /Exact|Commit|Uncaught|TypeError|ReferenceError|RangeError|SyntaxError/i.test(text))) failures.push(text);
+    });
     const id = key=>page.getByTestId(key);
     const frame = a=>id('desk-window-'+a);
     async function health() {

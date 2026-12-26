@@ -1,26 +1,55 @@
 import type { Storage } from './app.contract.d.ts';
-import { accountGeneration } from './api.ts';
-import { DESK_BREAKPOINT, loadDesktop, parseDeskURL, saveDeskFrames, type Viewport } from './desk-layout.ts';
+import { accountGeneration, sealingBlocked } from './api.ts';
+import { DESK_BREAKPOINT, loadDesktop, parseDeskURL, saveDeskFrames, validatedFrames, type Viewport } from './desk-layout.ts';
 import { emptyDeskStage, type DeskStageState } from './desk-stage.ts';
+import { noteWebStageChanged, pullDesktopState } from './desktop-sync.ts';
 
 // Bind once after account settlement. A retired session cannot adopt a new generation.
 // Serialize across sessions so a stale write's cleanup precedes the new account's save.
 let pending = Promise.resolve(false);
 export function desktopSession(storage: Storage | undefined) {
   const generation = accountGeneration();
-  const current = () => generation === accountGeneration();
+  const current = () => !sealingBlocked() && generation === accountGeneration();
   return {
-    async restore(viewport: Viewport): Promise<DeskStageState> {
+    async restore(viewport: Viewport, allowWebProbe = false): Promise<DeskStageState> {
       await pending;
       if (!current()) return emptyDeskStage();
+      const remote = await pullDesktopState(storage, allowWebProbe);
+      if (!current()) return emptyDeskStage();
+      if (remote && remote.hasExact) {
+        const frames = validatedFrames(remote.frames, viewport);
+        const present = new Set(frames.map((f) => f.address));
+        const minimized = remote.minimized.filter((a) => present.has(a));
+        const maximized = remote.maximized !== '' && present.has(remote.maximized) && !minimized.includes(remote.maximized) ? remote.maximized : '';
+        const maxSaved = maximized !== '' ? validatedFrames(remote.maxSaved, viewport).filter((f) => f.address === maximized) : [];
+        return {
+          ...emptyDeskStage(),
+          frames,
+          floatFrames: frames,
+          focus: remote.focus,
+          minimized,
+          maximized,
+          maxSaved,
+        };
+      }
       const saved = await loadDesktop(storage, viewport);
-      return current() ? { ...emptyDeskStage(), ...saved } : emptyDeskStage();
+      return current() ? { ...emptyDeskStage(), ...saved, floatFrames: saved.frames } : emptyDeskStage();
     },
     commit(state: DeskStageState, viewport: Viewport): Promise<boolean> {
       const frames = state.frames.map(frame => ({ ...frame }));
-      const { focus } = state;
+      const floatFrames = state.floatFrames.map(frame => ({ ...frame }));
+      const minimized = state.minimized.slice();
+      const maxSaved = state.maxSaved.map(frame => ({ ...frame }));
+      const { focus, maximized, tiled } = state;
       const size = { ...viewport };
-      pending = pending.then(() => current() && saveDeskFrames(storage, frames, size, focus)).catch(() => false);
+      pending = pending.then(async () => {
+        if (!current()) return false;
+        const ok = await saveDeskFrames(storage, frames, size, focus, { minimized, maximized, maxSaved });
+        if (ok && current()) {
+          noteWebStageChanged(storage, { frames, floatFrames, focus, tiled, minimized, maximized, maxSaved }, generation);
+        }
+        return ok;
+      }).catch(() => false);
       return pending;
     },
   };

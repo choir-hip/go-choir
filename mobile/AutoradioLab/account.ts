@@ -39,6 +39,7 @@ import { forgetNotebook } from './notebook-run.ts';
 import { resetReaderForTest as forgetReader } from './reader.ts';
 import { wipePages, PAGES_FILE } from './pages.ts';
 import { wipeDeskFrames, DESK_FRAMES_FILE } from './desk-layout.ts';
+import { wipeDesktopSync } from './desktop-sync.ts';
 import { wipeTold, TOLD_FILE } from './cards.ts';
 import { wipeRecent, RECENT_FILE } from './recent-pages.ts';
 import { wipeSteer, STEER_FILE } from './steer.ts';
@@ -109,6 +110,7 @@ export const WIPES: Wipe[] = [
   { name: 'radio-taste', run: (s) => wipeTaste(s) },                                                           // local seen-route ledger and listening taste model (radio-taste.ts)
   { name: 'pages', run: (s) => wipePages(s) },                                                                  // the deck's open set (pages.ts): only the radio stays
   { name: 'desk-frames', run: (s) => wipeDeskFrames(s) },                                                       // the desk's window geometry (desk-layout.ts)
+  { name: 'desktop-sync', run: async () => wipeDesktopSync() },                                                 // remote desktop snapshot, passthrough Svelte windows, pending PUTs (desktop-sync.ts)
   { name: 'told-paper', run: (s) => wipeTold(s) },                                                                 // what the listener told the paper (cards.ts)
   { name: 'recent-pages', run: (s) => wipeRecent(s) },                                                           // the launcher's recent pages (recent-pages.ts)
   { name: 'steer', run: (s) => wipeSteer(s) },                                                                   // the waiting more / less taps (steer.ts)

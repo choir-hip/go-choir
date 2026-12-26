@@ -101,8 +101,11 @@ describe('W2 to W5 the stores', () => {
     const rmd: string[] = [];
     const reader = { available: true, later: async (r: { op: string }) => (r.op === 'session' ? { found: true, value: 'k-not-real-0001', computerId: 'c' } : { ok: true }) };
     bindNative(reader as never);
+    const prevFetch = globalThis.fetch;
     globalThis.fetch = (async () => { nextGeneration(); const r = new Response('', { status: 200 }); Object.defineProperty(r, 'exactBodyTo', { value: { path: 'app:/cache/files/h/a.mp3', bytes: 5 } }); return r; }) as never;
-    await expect(api.authedToFile('/api/files/a.mp3', 'app:/cache/files/h/a.mp3', { fs: { rm: async (p: string) => { rmd.push(p); } } } as never)).rejects.toBeInstanceOf(api.SignedOutError);
-    expect(rmd).toEqual(['app:/cache/files/h/a.mp3']);
+    try {
+      await expect(api.authedToFile('/api/files/a.mp3', 'app:/cache/files/h/a.mp3', { fs: { rm: async (p: string) => { rmd.push(p); } } } as never)).rejects.toBeInstanceOf(api.SignedOutError);
+      expect(rmd).toEqual(['app:/cache/files/h/a.mp3']);
+    } finally { globalThis.fetch = prevFetch; }
   });
 });
