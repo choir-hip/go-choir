@@ -1222,5 +1222,58 @@ check "PD4 text prints episodes/transcripts/clips 24h/7d and coverage" 'grep -q 
 env -u BASH_ENV python3 "$podcastdensity" --fixture "$root/missing-density.json" >"$root/out" 2>&1; rc=$?
 check "PD5 an unreadable fixture exits 2" '[ "$rc" = 2 ]'
 
+# status-podcast-density airtime and clip density (slice 4a). Failure list,
+# written before the code:
+#  PD6 max clips per story, stories over 3 clips or distinct stories wrong
+#  PD7 a programme run happens without --programme, or its share is not
+#      clip seconds over (speech + clip + take) seconds
+#  PD8 a refused (401), unreachable or segment-less programme crashes, changes
+#      the exit code, or is not reported "unavailable" with its reason
+#  PD9 the key is printed, or is sent to a plain-http base URL that is not local
+#  PD10 --host output misses 72h live clips/shows, episodes after story > 6h or
+#      vec_podcast_clips coverage
+python3 - "$root/podcast-density.json" "$root/podcast-airtime.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+clips = d["clips"]["clips"]
+for i, c in enumerate(clips):
+    c["story"]["route"] = "/s/a" if i < 5 else ("/s/b" if i < 7 else "/s/c%d" % i)
+def seg(body):
+    return "event: segment\ndata: " + json.dumps(body) + "\n\n"
+sse = ": autoradio\n\n" + seg({"kind": "opening", "est_seconds": 30}) \
+    + seg({"kind": "podcast_clip", "est_seconds": 10, "clip": {"seconds": 60}}) \
+    + seg({"kind": "take", "est_seconds": 5, "take": {"seconds": 15}}) \
+    + "event: done\ndata: {}\n\n"
+d["programme"] = {"status": 200, "sse": sse}
+d["db"].update({"clips_72h_live": 30, "shows_72h": 12, "episodes_after_story_gt6h": 4,
+                "clip_vectors": {"eligible": 40, "embedded": 30, "coverage_pct": 75.0}})
+json.dump(d, open(sys.argv[2], "w"))
+PY
+runair() { env -u BASH_ENV -u CHOIR_API_KEY python3 "$podcastdensity" --fixture "$root/podcast-airtime.json" "$@" >"$root/out" 2>&1; echo $? >"$root/rc"; }
+runair --json
+check "PD6 clip density: max 5 per story, 1 story over 3, 5 distinct stories; PD7 no programme without the flag" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert (d[\"max_clips_per_story\"],d[\"stories_with_gt3_clips\"],d[\"distinct_stories\"])==(5,1,5) and \"programme\" not in d, d" "$root/out"'
+runair --programme --json
+check "PD7 share is 60/(45+60+15)=0.5" 'python3 -c "import json,sys; p=json.load(open(sys.argv[1]))[\"programme\"]; assert (p[\"podcast_sec\"],p[\"total_programme_sec\"],p[\"podcast_share_of_airtime\"],p[\"segments\"])==(60,120,0.5,3), p" "$root/out"'
+runair --programme
+check "PD7 text names the share and target" 'grep -q "podcast_share_of_airtime: 0.50 (target ~0.50)" "$root/out"'
+runair --host node-b
+check "PD10 72h clips, shows, late episodes and clip vector coverage" 'grep -q "clips 72h live: 30 from 12 shows" "$root/out" && grep -q "episodes after story >6h: 4" "$root/out" && grep -q "vec_podcast_clips coverage: 30/40 clips (75.0%)" "$root/out"'
+for body in '{"status": 401}' '{"status": 200, "sse": ": autoradio\n\n"}' '{"error": "refused"}'; do
+  python3 -c "import json,sys; d=json.load(open(sys.argv[1])); d['programme']=json.loads(sys.argv[2]); json.dump(d,open(sys.argv[1],'w'))" "$root/podcast-airtime.json" "$body"
+  runair --programme
+  check "PD8 $body is unavailable with a reason, exit 0" '[ "$(cat "$root/rc")" = 0 ] && grep -q "programme: unavailable (" "$root/out"'
+done
+env -u BASH_ENV CHOIR_API_KEY=choir_sk_sentinel python3 - "$podcastdensity" >"$root/out" 2>&1 <<'PY'
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+got = m["run_programme"]("http://choir.example.test", [])
+assert got["status"] == "unavailable" and "https" in got["reason"], got
+got = m["run_programme"]("https://127.0.0.1:1", [{"route": {"bare": "/s/a"}, "title": "T", "latest_revision": 1}])
+assert got["status"] == "unavailable", got
+print(got)
+print("ok")
+PY
+check "PD9 plain http is refused and the key is never printed" 'grep -q "^ok$" "$root/out" && ! grep -q sentinel "$root/out"'
+
 echo "status-scripts: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

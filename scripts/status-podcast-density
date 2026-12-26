@@ -10,15 +10,23 @@ transcripts and clips and vec_podcast_passages coverage over ssh using a
 read-only Postgres transaction. --fixture FILE drives compute and probe
 classification from a JSON fixture with no network (tests use it).
 
+--programme additionally asks the Autoradio desk for one programme stretch and
+reports podcast_share_of_airtime (clip seconds over speech + clip + take
+seconds). It is NOT read-only: it is one real model call on the computer of the
+key in $CHOIR_API_KEY, and that computer records the stretch and its forecasts.
+
   status-podcast-density [--base-url URL] [--limit N] [--host HOST]
-                         [--fixture FILE] [--json]
+                         [--programme] [--fixture FILE] [--json]
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 
 DEFAULT_BASE_URL = "https://choir.news"
 DEFAULT_LIMIT = 300
@@ -173,6 +181,51 @@ WHERE v.embedding IS NOT NULL
 coverage = round(100.0 * embedded_n / eligible_n, 1) if eligible_n else 0.0
 out = dict(counts)
 out["passages"] = {"eligible": eligible_n, "embedded": embedded_n, "coverage_pct": coverage}
+
+LIVE_72H = """
+WITH clips AS MATERIALIZED (
+  SELECT canonical_id, metadata::jsonb AS m FROM og_objects
+  WHERE object_kind = 'choir.podcast_clip' AND NOT tombstone AND created_at > now() - interval '72 hours'
+    AND pg_input_is_valid(metadata, 'jsonb')
+), transcripts AS MATERIALIZED (
+  SELECT metadata::jsonb->>'episode_id' AS episode_id,
+         replace(canonical_id, 'obj:choir.podcast_transcript:', 'obj:choir.podcast_episode:') AS episode_canonical
+  FROM og_objects WHERE object_kind = 'choir.podcast_transcript' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
+), joined AS (
+  SELECT c.canonical_id, c.m->>'episode_id' AS episode_id, c.m->>'story_route' AS route,
+         ep.metadata::jsonb->>'feed_norm' AS feed,
+         (ep.metadata::jsonb->>'published')::timestamptz AS published
+  FROM clips c
+  JOIN transcripts t ON t.episode_id = c.m->>'episode_id'
+  JOIN og_objects ep ON ep.canonical_id = t.episode_canonical
+   AND ep.object_kind = 'choir.podcast_episode' AND NOT ep.tombstone
+   AND pg_input_is_valid(ep.metadata, 'jsonb')
+), stories AS MATERIALIZED (
+  SELECT '/' || trim(both '/' from metadata::jsonb->>'route_path') AS route, min(created_at) AS first_at
+  FROM og_objects WHERE object_kind = 'choir.publication' AND NOT tombstone AND pg_input_is_valid(metadata, 'jsonb')
+  GROUP BY 1
+)
+SELECT count(*), count(DISTINCT j.feed),
+       count(DISTINCT j.episode_id) FILTER (WHERE j.published > s.first_at + interval '6 hours')
+FROM joined j LEFT JOIN stories s ON s.route = '/' || trim(both '/' from j.route);
+"""
+live = psql_rows(LIVE_72H)
+row = live[0] if live else ["0", "0", "0"]
+out["clips_72h_live"], out["shows_72h"], out["episodes_after_story_gt6h"] = (int(v) for v in row[:3])
+
+clips_n = counts["clips"]["total"]
+vec_n = 0
+has_clip_table = psql_rows("SELECT to_regclass('vec_podcast_clips') IS NOT NULL;")
+if has_clip_table and has_clip_table[0] and has_clip_table[0][0] == "t":
+    got = psql_rows("""
+SELECT count(DISTINCT v.clip_id) FROM vec_podcast_clips v
+WHERE v.embedding IS NOT NULL
+  AND EXISTS (SELECT 1 FROM og_objects c WHERE c.canonical_id = v.clip_id
+              AND c.object_kind = 'choir.podcast_clip' AND NOT c.tombstone);
+""")
+    vec_n = int(got[0][0]) if got and got[0] else 0
+out["clip_vectors"] = {"eligible": clips_n, "embedded": vec_n,
+                       "coverage_pct": round(100.0 * vec_n / clips_n, 1) if clips_n else 0.0}
 print(json.dumps(out))
 '''
 
@@ -188,6 +241,118 @@ def fetch_db(host):
     if not lines:
         raise RuntimeError("ssh %s returned no database answer" % host)
     return json.loads(lines[-1])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the key elsewhere; refuse it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def unavailable(reason):
+    return {"status": "unavailable", "reason": reason}
+
+
+def airtime(sse):
+    """Speech, clip and take seconds of one programme stream."""
+    speech = clip = take = 0.0
+    segments = 0
+    for block in sse.split("\n\n"):
+        lines = block.split("\n")
+        if "event: segment" not in lines:
+            continue
+        for line in lines:
+            if not line.startswith("data: "):
+                continue
+            try:
+                seg = json.loads(line[6:])
+                speech += float(seg.get("est_seconds") or 0)
+                clip += float((seg.get("clip") or {}).get("seconds") or 0)
+                take += float((seg.get("take") or {}).get("seconds") or 0)
+                segments += 1
+            except (ValueError, TypeError, AttributeError):
+                pass
+    total = speech + clip + take
+    if not segments or total <= 0:
+        return unavailable("the stream carried no segment with any airtime")
+    return {
+        "status": "ok", "segments": segments, "podcast_sec": round(clip, 1),
+        "total_programme_sec": round(total, 1),
+        "podcast_share_of_airtime": round(clip / total, 3),
+    }
+
+
+def programme_candidates(stories):
+    out = []
+    for st in stories:
+        if not isinstance(st, dict):
+            continue
+        route = str((st.get("route") or {}).get("bare") or "")
+        title = " ".join(str(st.get("title") or "").split())[:200]
+        if not route or not title:
+            continue
+        cand = {"route": route, "version": int(st.get("latest_revision") or 1), "title": title,
+                "dek": " ".join(str(st.get("dek") or "").split())[:500]}
+        if st.get("updated_at"):
+            cand["updated_at"] = str(st["updated_at"])
+        out.append(cand)
+    return out[:40]
+
+
+def run_programme(base_url, stories=None):
+    """One programme stretch with no clips on the candidates, so the desk
+    attaches the paper's own. Never prints or returns the key."""
+    key = os.environ.get("CHOIR_API_KEY", "").strip()
+    if not key:
+        return unavailable("no CHOIR_API_KEY")
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme != "https" and parsed.hostname not in ("localhost", "127.0.0.1"):
+        return unavailable("the key is only sent over https")
+    base = base_url.rstrip("/")
+    try:
+        if stories is None:
+            req = urllib.request.Request(base + "/api/platform/publications/front?limit=30",
+                                         headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                stories = json.loads(resp.read(8 << 20)).get("stories", [])
+        candidates = programme_candidates(stories)
+        if not candidates:
+            return unavailable("no front story to offer")
+        body = json.dumps({"request_id": "density-" + uuid.uuid4().hex[:24], "cause": "extend",
+                           "candidates": candidates}).encode()
+        req = urllib.request.Request(base + "/api/autoradio/programme", data=body, method="POST", headers={
+            "User-Agent": USER_AGENT, "Content-Type": "application/json", "Authorization": "Bearer " + key})
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=180) as resp:
+            return airtime(resp.read(4 << 20).decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        return unavailable("HTTP %d" % exc.code)
+    except Exception as exc:
+        return unavailable(type(exc).__name__)
+
+
+def fixture_programme(rec):
+    if not isinstance(rec, dict):
+        return unavailable("fixture has no programme section")
+    if "error" in rec:
+        return unavailable(str(rec["error"]))
+    if rec.get("status") != 200:
+        return unavailable("HTTP %s" % rec.get("status"))
+    return airtime(str(rec.get("sse") or ""))
+
+
+def clip_density(clips):
+    per_story = {}
+    for clip in clips:
+        if isinstance(clip, dict):
+            route = str((clip.get("story") or {}).get("route") or "")
+            if route:
+                per_story[route] = per_story.get(route, 0) + 1
+    return {
+        "distinct_stories": len(per_story),
+        "max_clips_per_story": max(per_story.values(), default=0),
+        "stories_with_gt3_clips": sum(1 for n in per_story.values() if n > 3),
+    }
 
 
 def evaluate(clips, fixture_probes=None):
@@ -234,6 +399,7 @@ def evaluate(clips, fixture_probes=None):
     dead_clips.sort(key=lambda x: (x["status"], x["clip_id"]))
     playable_pct = round(100.0 * playable / total, 1) if total else 0.0
     return {
+        **clip_density(clips),
         "total_clips": total,
         "distinct_shows": len(shows),
         "clip_minutes": round(minutes, 1),
@@ -264,6 +430,15 @@ def render(data, base_url, host=None):
             dead["clip_id"], dead["status"], dead["show"], dead["episode_title"], dead["audio_url"]))
     lines.append("  other: %d, errors: %d" % (data["other_clips"], data["error_clips"]))
     lines.append("  urls probed: %d" % data["urls_probed"])
+    lines.append("  stories: %d with clips, max %d clips per story, %d with more than 3" % (
+        data["distinct_stories"], data["max_clips_per_story"], data["stories_with_gt3_clips"]))
+    prog = data.get("programme")
+    if prog:
+        if prog["status"] != "ok":
+            lines.append("  programme: unavailable (%s)" % prog["reason"])
+        else:
+            lines.append("  podcast_share_of_airtime: %.2f (target ~0.50) \u2014 %.0fs of %.0fs, %d segments" % (
+                prog["podcast_share_of_airtime"], prog["podcast_sec"], prog["total_programme_sec"], prog["segments"]))
     db = data.get("db")
     if db:
         lines.append("  db (%s): %s, %s, %s" % (
@@ -276,6 +451,15 @@ def render(data, base_url, host=None):
         lines.append("  vec_podcast_passages coverage: %d/%d episodes (%.1f%%)" % (
             int(passages.get("embedded", 0)), int(passages.get("eligible", 0)),
             float(passages.get("coverage_pct", 0.0))))
+        if "clips_72h_live" in db:
+            lines.append("  clips 72h live: %d from %d shows, episodes after story >6h: %d" % (
+                int(db["clips_72h_live"]), int(db.get("shows_72h", 0)),
+                int(db.get("episodes_after_story_gt6h", 0))))
+        vectors = db.get("clip_vectors")
+        if vectors:
+            lines.append("  vec_podcast_clips coverage: %d/%d clips (%.1f%%)" % (
+                int(vectors.get("embedded", 0)), int(vectors.get("eligible", 0)),
+                float(vectors.get("coverage_pct", 0.0))))
     return "\n".join(lines)
 
 
@@ -292,7 +476,7 @@ def load_fixture(path):
     probes = data.get("probes", {})
     if not isinstance(probes, dict):
         raise ValueError("fixture probes is not an object")
-    return clips, probes, data.get("db")
+    return clips, probes, data.get("db"), data.get("programme")
 
 
 def main(argv=None):
@@ -302,13 +486,15 @@ def main(argv=None):
     ap.add_argument("--host", default="")
     ap.add_argument("--fixture", default="")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--programme", action="store_true",
+                    help="one real programme call with $CHOIR_API_KEY (costs a model call)")
     args = ap.parse_args(argv)
 
     fixture_probes = None
-    fixture_db = None
+    fixture_db = fixture_prog = None
     if args.fixture:
         try:
-            clips, fixture_probes, fixture_db = load_fixture(args.fixture)
+            clips, fixture_probes, fixture_db, fixture_prog = load_fixture(args.fixture)
         except Exception as exc:
             sys.stderr.write("status-podcast-density: fixture %s: %s\n" % (args.fixture, exc))
             return 2
@@ -333,6 +519,9 @@ def main(argv=None):
                 sys.stderr.write("status-podcast-density: %s\n" % exc)
                 return 1
         data["db"] = db
+
+    if args.programme:
+        data["programme"] = fixture_programme(fixture_prog) if args.fixture else run_programme(args.base_url)
 
     if args.json:
         print(json.dumps(data, indent=2, sort_keys=True))

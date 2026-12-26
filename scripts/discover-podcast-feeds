@@ -70,7 +70,16 @@ PRIVATE_NETS = [
     )
 ]
 
-CHART_COUNTRIES = ("us", "gb", "ca", "au", "ie", "nz", "sg", "in", "za")
+CHART_COUNTRIES = (
+    "us", "gb", "ca", "au", "ie", "nz", "sg", "in", "za",
+    "ph", "hk", "ng", "ke", "gh", "jm", "tt",
+)
+# Legacy iTunes per-genre top charts (limit 200) for the editorial genres, on
+# the largest English storefronts: News, Business, Science, Technology,
+# Government, History, Society & Culture, Education, Health & Fitness.
+GENRE_CHART_IDS = (1489, 1321, 1533, 1318, 1511, 1487, 1324, 1304, 1512)
+GENRE_CHART_COUNTRIES = ("us", "gb", "ca", "au", "ie", "nz", "in", "za", "sg")
+SEARCH_DELAY = 3.2  # seconds between iTunes Search calls (~20/min, Apple's documented rate)
 ALLOWED_CHART_GENRES = {
     "News",
     "Daily News",
@@ -124,9 +133,71 @@ SEARCH_PLAN = [
     ("za", ["africa news", "south africa news"]),
 ]
 
+EXTRA_SEARCH_PLAN = [
+    ("us", [
+        "investigative reporting", "court cases", "legal analysis", "constitution law", "antitrust",
+        "intelligence and espionage", "war studies", "diplomacy", "international relations", "sanctions",
+        "economic history", "central banks", "venture capital", "private equity", "real estate market",
+        "supply chain", "manufacturing", "agriculture news", "oil and gas", "power grid",
+        "electric vehicles", "water policy", "wildfire climate", "conservation", "ocean science",
+        "physics", "neuroscience", "mathematics", "astronomy", "chemistry",
+        "psychology research", "health policy", "drug development", "cancer research", "tech policy",
+        "data privacy", "open source software", "robotics", "quantum computing", "media criticism",
+        "education policy", "criminal justice", "immigration policy", "tax policy", "veterans",
+        "public media interview", "npr news station", "community radio news", "roundtable discussion", "news panel",
+        "Texas politics", "California news", "New York news", "Florida politics", "Chicago news",
+        "Boston news", "Seattle news", "Denver news", "Atlanta news", "Philadelphia news",
+        "Ohio statehouse", "Michigan politics", "Pennsylvania politics", "Georgia politics", "Arizona news",
+        "Washington state politics", "Oregon news", "Minnesota news", "Wisconsin politics", "North Carolina politics",
+        "Virginia politics", "Nevada news", "Colorado politics", "Alaska news", "Hawaii news",
+    ]),
+    ("gb", [
+        "parliament", "Scotland politics", "Wales news", "Northern Ireland news", "London news",
+        "uk law", "uk business", "defence", "energy", "investigative",
+        "climate change", "health service", "Manchester news", "economy explained", "foreign affairs",
+    ]),
+    ("ca", ["Ontario politics", "Alberta news", "British Columbia news", "Quebec english news", "Canadian business", "Canadian law", "Canada science"]),
+    ("au", ["Victoria news", "New South Wales politics", "Queensland news", "Western Australia news", "Australian economy", "Australian law", "climate australia", "australian science"]),
+    ("ie", ["Irish business", "Irish law", "Dublin news", "Irish history"]),
+    ("nz", ["New Zealand politics", "New Zealand business", "Auckland news"]),
+    ("sg", ["Singapore news", "Asia business", "ASEAN policy"]),
+    ("in", ["India politics", "India defence", "India technology", "India law", "UPSC current affairs english"]),
+    ("za", ["South African politics", "South Africa business", "Cape Town news"]),
+    ("ph", ["Philippines news english", "Philippine politics"]),
+    ("hk", ["Hong Kong news", "China business"]),
+    ("ng", ["Nigeria news", "Nigerian politics", "West Africa business"]),
+    ("ke", ["Kenya news", "East Africa politics"]),
+    ("gh", ["Ghana news", "Ghana politics"]),
+    ("jm", ["Jamaica news", "Caribbean news"]),
+    ("tt", ["Trinidad news", "Caribbean politics"]),
+    ("de", ["german news english", "europe politics english"]),
+    ("fr", ["france news english", "europe policy english"]),
+    ("nl", ["netherlands news english", "europe tech english"]),
+    ("se", ["nordic news english", "sweden english"]),
+    ("jp", ["japan news english", "japan business english"]),
+    ("kr", ["korea news english", "korea politics english"]),
+]
+
 PLAYLIST_PREFIXES = (b"#extm3u", b"ffconcat", b"[playlist]", b"<asx")
 SPAM_HOSTS = ("feeds.fexingo.com",)
 SPAM_TITLE_SUBSTRINGS = ("the daily news now!", "with fexingo:")
+# Primary genres that carry no news or specialist reporting. Apple lists them
+# beside an allowed parent genre ("Alternative Health" sits under "Health &
+# Fitness"), so the allow list alone lets them in.
+OFF_BEAT_GENRES = {
+    "Alternative Health", "Basketball", "Christianity", "Comedy", "Comedy Interviews", "Courses",
+    "Drama", "Film Reviews", "Fitness", "Football", "How To", "Kids & Family", "Language Learning",
+    "Mental Health", "Music Interviews", "Nutrition", "Performing Arts", "Personal Journals",
+    "Relationships", "Religion & Spirituality", "Self-Improvement", "Sexuality", "Soccer",
+    "Sports News", "True Crime", "TV & Film", "TV Reviews", "Visual Arts", "Wilderness",
+}
+# Ambient audio, re-uploads and machine-made weather bulletins seen in the
+# 2026-12-26 sweep.
+OFF_BEAT_TITLE_RE = re.compile(
+    r"\bsleep|rain sounds|thunder|\bwhite noise|\bbrown noise|\basmr\b|hypnosis|meditation|affirmation"
+    r"|abraham hicks|national weather service|forecast by warn|old time radio",
+    re.I,
+)
 _tag_re = re.compile(r"<[^>]*>")
 _dns_cache: dict[str, tuple[bool, str]] = {}
 _dns_lock = threading.Lock()
@@ -443,7 +514,10 @@ def verify_feed(candidate: dict, now: dt.datetime) -> dict:
     }
 
 
-def fetch_json(url: str, timeout: int = 20, retries: int = 2) -> dict | None:
+RATE_LIMIT_BACKOFF = 20.0
+
+
+def fetch_json(url: str, timeout: int = 20, retries: int = 3) -> dict | None:
     for attempt in range(retries + 1):
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
@@ -451,8 +525,8 @@ def fetch_json(url: str, timeout: int = 20, retries: int = 2) -> dict | None:
                 if resp.status == 200:
                     return json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
-            if exc.code == 429 and attempt < retries:
-                time.sleep(2.0 * (attempt + 1))
+            if exc.code in (403, 429) and attempt < retries:
+                time.sleep(RATE_LIMIT_BACKOFF * (attempt + 1))
                 continue
             print(f"warn: directory fetch {exc.code} for {url[:90]}", file=sys.stderr)
             return None
@@ -486,13 +560,44 @@ def is_allowed_discovered_feed(show: str, feed_url: str, genre: str, genres: set
     low = (show or "").lower()
     if any(sub in low for sub in SPAM_TITLE_SUBSTRINGS):
         return False, "spam template title"
+    if OFF_BEAT_TITLE_RE.search(show or ""):
+        return False, "off-beat title"
+    if genre in OFF_BEAT_GENRES:
+        return False, f"off-beat genre: {genre}"
     gset = genres or set()
     if genre not in ALLOWED_CHART_GENRES and not (gset & ALLOWED_CHART_GENRES):
         return False, f"disallowed genre: {genre or 'none'}"
     return True, ""
 
 
-def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) -> tuple[list[dict], dict]:
+def search_plan() -> list[tuple[str, list[str]]]:
+    """SEARCH_PLAN then EXTRA_SEARCH_PLAN, merged per storefront, no repeats."""
+    merged: dict[str, list[str]] = {}
+    for cc, terms in (*SEARCH_PLAN, *EXTRA_SEARCH_PLAN):
+        have = merged.setdefault(cc, [])
+        for term in terms:
+            if term not in have:
+                have.append(term)
+    return list(merged.items())
+
+
+def genre_chart_ids(data: dict | None) -> list[str]:
+    """Podcast ids from a legacy iTunes toppodcasts JSON answer."""
+    feed = data.get("feed") if isinstance(data, dict) else None
+    entries = feed.get("entry") if isinstance(feed, dict) else None
+    if isinstance(entries, dict):
+        entries = [entries]
+    out = []
+    for entry in entries or []:
+        ident = entry.get("id") if isinstance(entry, dict) else None
+        attrs = ident.get("attributes") if isinstance(ident, dict) else None
+        pid = str((attrs or {}).get("im:id") or "").strip()
+        if pid.isdigit():
+            out.append(pid)
+    return out
+
+
+def discover_candidates(existing_norms: set[str], max_candidates: int = 20000) -> tuple[list[dict], dict]:
     seen_norms = set(existing_norms)
     seen_aliases = {alias_feed_key(n) for n in existing_norms}
     candidates: list[dict] = []
@@ -534,6 +639,15 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) ->
             seen_ids.add(pid)
             chart_ids.append(pid)
         time.sleep(0.25)
+    for cc in GENRE_CHART_COUNTRIES:
+        for genre_id in GENRE_CHART_IDS:
+            url = f"https://itunes.apple.com/{cc}/rss/toppodcasts/limit=200/genre={genre_id}/json"
+            data = fetch_json(url, timeout=20, retries=2)
+            for pid in genre_chart_ids(data):
+                if pid not in seen_ids:
+                    seen_ids.add(pid)
+                    chart_ids.append(pid)
+            time.sleep(0.5)
     stats["chart_ids"] = len(chart_ids)
     for start in range(0, len(chart_ids), 100):
         chunk = chart_ids[start : start + 100]
@@ -545,10 +659,10 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) ->
                 genres = set(item.get("genres") or [])
                 add_item(str(item.get("collectionName") or ""), str(item.get("feedUrl") or ""), "apple-chart", genre, genres)
                 stats["chart_hits"] += 1
-        time.sleep(0.35)
+        time.sleep(SEARCH_DELAY)
 
     # 2. iTunes Search API across English categories and storefronts.
-    for cc, terms in SEARCH_PLAN:
+    for cc, terms in search_plan():
         for term in terms:
             if len(candidates) >= max_candidates:
                 return candidates, stats
@@ -559,7 +673,7 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) ->
                 "country": cc,
                 "term": term,
             })
-            data = fetch_json(f"https://itunes.apple.com/search?{q}", timeout=20, retries=2)
+            data = fetch_json(f"https://itunes.apple.com/search?{q}", timeout=20)
             stats["search_calls"] += 1
             if data:
                 for item in data.get("results", []):
@@ -567,7 +681,9 @@ def discover_candidates(existing_norms: set[str], max_candidates: int = 2200) ->
                     genres = set(item.get("genres") or [])
                     add_item(str(item.get("collectionName") or ""), str(item.get("feedUrl") or ""), f"itunes:{cc}:{term}", genre, genres)
                     stats["search_hits"] += 1
-            time.sleep(0.35)
+            else:
+                stats["search_failed"] = stats.get("search_failed", 0) + 1
+            time.sleep(SEARCH_DELAY)
     return candidates, stats
 
 
@@ -639,6 +755,53 @@ def atomic_write_json(path: str, data: dict) -> None:
 
 
 class _SelfTests(unittest.TestCase):
+    # Slice 4a failure list: D1 the broadened plan repeats a (storefront, term)
+    # and burns rate limit; D2 a genre-chart answer (one entry, a list, or junk)
+    # raises or yields non-numeric ids; D3 Apple's 403 rate-limit answer is
+    # dropped on the first try instead of backed off.
+    def test_search_plan_has_no_repeats_and_is_broader(self):
+        plan = search_plan()
+        pairs = [(cc, t) for cc, terms in plan for t in terms]
+        self.assertEqual(len(pairs), len(set(pairs)))
+        self.assertEqual(len(plan), len({cc for cc, _ in plan}))
+        for cc in ("us", "gb", "ph", "hk", "ng", "ke", "gh", "jm", "tt", "de", "fr", "nl", "se", "jp", "kr"):
+            self.assertIn(cc, dict(plan))
+
+    # D4 ambient, re-upload, weather-bot and off-beat-genre shows get in through
+    # an allowed parent genre, or the filter drops ordinary reporting.
+    def test_off_beat_shows_are_refused(self):
+        url, parent = "https://example.com/f.xml", {"Health & Fitness", "News"}
+        for show, genre in (
+            ("Rain Sounds - 10 Hours", "Health & Fitness"), ("Boring History for Sleep", "History"),
+            ("National Weather Service - Fulton", "News"), ("Abraham Hicks Daily", "News"),
+            ("Ordinary Show", "Alternative Health"), ("Ordinary Show", "Sexuality"),
+        ):
+            self.assertFalse(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, genre))
+        for show, genre in (("Inside Politics", "Politics"), ("Talking Headways", "Government"), ("Saving Lives", "Medicine")):
+            self.assertTrue(is_allowed_discovered_feed(show, url, genre, parent)[0], (show, genre))
+
+    def test_genre_chart_ids(self):
+        entry = {"id": {"attributes": {"im:id": "123"}}}
+        self.assertEqual(genre_chart_ids({"feed": {"entry": [entry, {"id": {}}, "x"]}}), ["123"])
+        self.assertEqual(genre_chart_ids({"feed": {"entry": entry}}), ["123"])
+        for junk in (None, {}, {"feed": None}, {"feed": {"entry": None}}, []):
+            self.assertEqual(genre_chart_ids(junk), [])
+
+    def test_fetch_json_backs_off_on_403(self):
+        calls, sleeps = [], []
+        real_open, real_sleep = urllib.request.urlopen, time.sleep
+
+        def refuse(req, timeout=0):
+            calls.append(1)
+            raise urllib.error.HTTPError(req.full_url, 403, "rate", {}, None)
+
+        urllib.request.urlopen, time.sleep = refuse, sleeps.append
+        try:
+            self.assertIsNone(fetch_json("https://itunes.apple.com/search?term=x", retries=2))
+        finally:
+            urllib.request.urlopen, time.sleep = real_open, real_sleep
+        self.assertEqual((len(calls), sleeps), (3, [RATE_LIMIT_BACKOFF, RATE_LIMIT_BACKOFF * 2]))
+
     def test_url_and_ip_guards(self):
         for bad in (
             "",
@@ -740,8 +903,8 @@ class _SelfTests(unittest.TestCase):
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--feeds", default="config/podcast-feeds.json")
-    ap.add_argument("--target-add", type=int, default=600)
-    ap.add_argument("--max-candidates", type=int, default=2600)
+    ap.add_argument("--target-add", type=int, default=1100)
+    ap.add_argument("--max-candidates", type=int, default=20000)
     ap.add_argument("--workers", type=int, default=24)
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--report", default="")

@@ -1463,11 +1463,42 @@ type podcastStory struct {
 	VersionID string
 }
 
-// recentPodcastStoryRoutes scans lightweight choir.publication metadata rows
-// (no version, manifest, hero, or entity queries) inside window, stopping once
-// og_objects.updated_at falls before the cutoff or podcastRecentFrontScanMax
-// rows are scanned.
+// latestVersionIsPublic is the front list's access rule (frontRow) without the
+// rest of the row: false for a publication with no version, a version that is
+// gone, or a latest version whose policy keeps it off public routes.
+func (s *Service) latestVersionIsPublic(ctx context.Context, og *ObjectGraphStore, publicationCanonicalID string) (bool, error) {
+	versions, err := publishedVersions(ctx, og, publicationCanonicalID)
+	if err != nil {
+		return false, fmt.Errorf("corpusd podcast front: list versions of %s: %w", publicationCanonicalID, err)
+	}
+	if len(versions) == 0 {
+		return false, nil
+	}
+	latest := versions[len(versions)-1]
+	versionObj, err := og.GetObject(ctx, latest.CanonicalID)
+	if err != nil {
+		if isNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("corpusd podcast front: get v%d of %s: %w", latest.Revision, publicationCanonicalID, err)
+	}
+	manifest, err := s.frontManifest(ctx, og, versionObj.CanonicalID)
+	if err != nil {
+		return false, err
+	}
+	return publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy), nil
+}
+
+// recentPodcastStoryRoutes scans choir.publication metadata rows inside window,
+// stopping once og_objects.updated_at falls before the cutoff or
+// podcastRecentFrontScanMax rows are scanned. Each story row inside the window
+// costs a version and manifest read for the access check (no hero or entity
+// queries).
 func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Duration) ([]string, error) {
+	og, err := s.podcastStore()
+	if err != nil {
+		return nil, err
+	}
 	cutoff := time.Now().Add(-window)
 	batchSize := podcastFrontBatchSize
 	if batchSize < 1 {
@@ -1520,6 +1551,13 @@ func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Dura
 			}
 			route := normalizePublicationRoutePath(meta.RoutePath)
 			if route == "" || seen[route] {
+				continue
+			}
+			public, err := s.latestVersionIsPublic(ctx, og, pub.CanonicalID)
+			if err != nil {
+				return nil, err
+			}
+			if !public {
 				continue
 			}
 			seen[route] = true
@@ -1627,7 +1665,11 @@ func (s *Service) recentPodcastStoriesFor(ctx context.Context, window time.Durat
 		}
 	}
 	if !done && scanned >= scanMax {
-		log.Printf("corpusd: podcast front story scan hit safety cap of %d rows before %s cutoff (found %d/%d requested routes)", scanMax, window, foundNeed, len(needRoutes))
+		if needRoutes == nil {
+			log.Printf("corpusd: podcast front story walk hit safety cap of %d rows before %s cutoff (%d stories kept)", scanMax, window, len(out))
+		} else {
+			log.Printf("corpusd: podcast front story scan hit safety cap of %d rows before %s cutoff (found %d/%d requested routes)", scanMax, window, foundNeed, len(needRoutes))
+		}
 	}
 	return out, nil
 }

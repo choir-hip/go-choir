@@ -1,5 +1,5 @@
 {
-  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
+  "_note": "Public podcast feed URLs the operator's podcast worker polls (cmd/podcast-worker --feeds). Feed URLs are facts, not content. Edit this list to change what the paper's stories are matched against. Found through the public Apple podcast directory; the original 61 feeds were checked 2026-11-16: each feed had at least 3 episodes in the last 14 days, the newest within 7 days, and its enclosure answered a byte-range request. Expanded 2026-12-17 from 61 to 216 by live verification through the Apple podcast directory: every added feed answered HTTP 200 after redirects with RSS XML and audio-enclosure items, its newest episode was within 30 days with at least 2 episodes in the previous 60 days, its feed and newest enclosure URL passed the public named-host/port/no-credentials rules, and all feeds are deduplicated by normalized URL. Shows that insert ads dynamically (NPR, NYT, Vox, Marketplace) serve a different file on each download, so a clip is valid only for the file that was transcribed. Expanded 2026-12-17 (Phase 2) from 216 to 500 live-verified active editorial feeds across global news, tech/AI, cybersecurity, science, medicine/biotech, economics/markets/finance, law/courts, geopolitics/defense, energy/climate, history, and long-form interviews, preserving all 216 existing entries in order with zero normalized URL duplicates. Expanded 2026-12-25 from 500 to 952 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=284, regular=165, slow=3; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates). Expanded 2026-12-26 from 952 to 1760 live-verified active English HTTPS feeds via scripts/discover-podcast-feeds (fast=808, regular=0, slow=0; genre-filtered, template-spam filtered, HTTP 200 RSS XML, >=2 episodes in 60d, newest <=30d, public URL/IP guard on redirects and newest enclosure Range check, preserving all prior entries in order with zero normalized or www.-alias duplicates).",
   "feeds": [
     {
       "show": "Up First",
@@ -3808,6 +3808,3238 @@
     {
       "show": "Public Health Group Chat",
       "url": "https://rss.buzzsprout.com/2588939.rss"
+    },
+    {
+      "show": "PBS Eons",
+      "url": "https://feeds.megaphone.fm/pbs-eons"
+    },
+    {
+      "show": "SOLAS Intel · 24-Hour Briefing",
+      "url": "https://podcast.solasintel.com/feed.xml"
+    },
+    {
+      "show": "Agricultural Robotics",
+      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/agricultural-robotics/feed.xml"
+    },
+    {
+      "show": "Food Service Robotics",
+      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/food-service-robotics/feed.xml"
+    },
+    {
+      "show": "Arvin Ash",
+      "url": "https://feeds.megaphone.fm/arvin-ash"
+    },
+    {
+      "show": "Economics Explained",
+      "url": "https://feeds.megaphone.fm/economics-explained"
+    },
+    {
+      "show": "Low Carb Down Under",
+      "url": "https://feeds.megaphone.fm/low-carb-down-under"
+    },
+    {
+      "show": "Wes Roth",
+      "url": "https://feeds.megaphone.fm/wes-roth"
+    },
+    {
+      "show": "Headline News",
+      "url": "https://cgtn-radio-data.cgtn.com/rss/programother/159"
+    },
+    {
+      "show": "The Alex Hormozi’s Podcast",
+      "url": "https://feed.podbean.com/alexhormozi/feed.xml"
+    },
+    {
+      "show": "The Dr. Ramani’s Podcast",
+      "url": "https://feed.podbean.com/doctorramani/feed.xml"
+    },
+    {
+      "show": "Doctor Ramani’s Podcast",
+      "url": "https://feed.podbean.com/mnbg87vgfd/feed.xml"
+    },
+    {
+      "show": "AAA NEWS (English)",
+      "url": "https://blog.okado.online/feed/podcast/en/"
+    },
+    {
+      "show": "ByteByteGo: System Design Explained",
+      "url": "https://feeds.megaphone.fm/bytebytego-017413bf"
+    },
+    {
+      "show": "Just Have a Think",
+      "url": "https://feeds.megaphone.fm/just-have-a-think"
+    },
+    {
+      "show": "MinuteEarth",
+      "url": "https://feeds.megaphone.fm/minuteearth"
+    },
+    {
+      "show": "WTBR-FM Highlights",
+      "url": "https://wtbrfm.com/feed/podcast/"
+    },
+    {
+      "show": "Aerial Survey Robotics",
+      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/aerial-survey-robotics/feed.xml"
+    },
+    {
+      "show": "Adventures into Chemistry",
+      "url": "https://anchor.fm/s/1029585a0/podcast/rss"
+    },
+    {
+      "show": "Chai with Pabrai",
+      "url": "https://rss.libsyn.com/shows/239768/destinations/1788746.xml"
+    },
+    {
+      "show": "The Hawaii Weather Podcast",
+      "url": "https://media.rss.com/hawaii-weather-podcast/feed.xml"
+    },
+    {
+      "show": "Jordan B Peterson",
+      "url": "https://feed.podbean.com/jordanbpeterson/feed.xml"
+    },
+    {
+      "show": "The Chris Williamson’s Podcast",
+      "url": "https://feed.podbean.com/ChrisWilliamsonOfficial/feed.xml"
+    },
+    {
+      "show": "Mark Tilbury",
+      "url": "https://feeds.megaphone.fm/PODAGEN7694342670"
+    },
+    {
+      "show": "The Electric Viking",
+      "url": "https://anchor.fm/s/fb887204/podcast/rss"
+    },
+    {
+      "show": "KUOW Newscast",
+      "url": "https://www.omnycontent.com/d/playlist/fa64d43e-1285-4f73-948e-aeae00546c65/0abf1428-0375-48de-acf2-b101000c9050/e5269e84-ba39-409e-bce1-b2270169c7e7/podcast.rss"
+    },
+    {
+      "show": "AM 1575 News - News In English from France & More (Also on air in Milan, Italy)",
+      "url": "https://media.rss.com/am-1575-news-francia24-news-in-english-podcast-also-on-air-in-milan-italy/feed.xml"
+    },
+    {
+      "show": "AI for Beginners (700 episodes)",
+      "url": "https://feeds.acast.com/public/shows/6aaaab7c4cef87591d3bc527"
+    },
+    {
+      "show": "The Tom Woods Show",
+      "url": "https://tomwoodsshow.libsyn.com/rss"
+    },
+    {
+      "show": "The John Batchelor Show",
+      "url": "https://www.spreaker.com/show/7297166/episodes/feed"
+    },
+    {
+      "show": "The Alaska Weather Podcast",
+      "url": "https://media.rss.com/alaska-weather-podcast/feed.xml"
+    },
+    {
+      "show": "ABC News",
+      "url": "https://feeds.acast.com/public/shows/6b0a52871318d7444cd66152"
+    },
+    {
+      "show": "Unsupervised Learning",
+      "url": "https://www.omnycontent.com/d/playlist/070af456-729b-4a0f-9c09-a6c100397b59/3b159371-276d-429e-ae86-a6c1003b01c4/7b61d4e1-bd3d-4d3f-97c2-a6c1003b01c9/podcast.rss"
+    },
+    {
+      "show": "Your News Now",
+      "url": "https://www.omnycontent.com/d/playlist/fa326977-3de5-4283-9b8b-af3500c58607/5ae2b6eb-1671-471d-b43d-af460017a16c/6c741d55-6cdb-444f-9786-af460017a176/podcast.rss"
+    },
+    {
+      "show": "7 Good Minutes",
+      "url": "https://rss.pdrl.fm/14d51a/www.spreaker.com/show/5701156/episodes/feed"
+    },
+    {
+      "show": "Ancient Mysteries",
+      "url": "https://anchor.fm/s/1081df188/podcast/rss"
+    },
+    {
+      "show": "The Level Up Podcast w/ Paul Alex",
+      "url": "https://rss.pdrl.fm/0c37ea/feeds.megaphone.fm/ARML5552075612"
+    },
+    {
+      "show": "The Oregon Weather Podcast",
+      "url": "https://media.rss.com/oregon-weather-podcast/feed.xml"
+    },
+    {
+      "show": "The Economic Times Headlines",
+      "url": "https://www.omnycontent.com/d/playlist/60b2e926-e5f8-4b90-a465-aef901163001/2d728e07-ac9a-4cc7-86db-b1ca008d6e52/35924d6e-9f53-43af-afb4-b1ca00b7dc33/podcast.rss"
+    },
+    {
+      "show": "The History of China",
+      "url": "https://rss.pdrl.fm/9b1303/feeds.megaphone.fm/ARML5229575461"
+    },
+    {
+      "show": "The Nevada Weather Podcast",
+      "url": "https://media.rss.com/nevada-weather-podcast/feed.xml"
+    },
+    {
+      "show": "Robotics Capital",
+      "url": "https://lukasiewiczzachary-svg.github.io/robot-radio-feed/shows/robotics-capital/feed.xml"
+    },
+    {
+      "show": "News Manşet - International (English)",
+      "url": "https://newsmanset.com/podcast/channel/52920824-1eec-4612-a0cf-7d51ce6e0ab8/apple.xml"
+    },
+    {
+      "show": "Neural Nexus — Investigative AI & Tech Documentaries",
+      "url": "https://anchor.fm/s/1196c2b6c/podcast/rss"
+    },
+    {
+      "show": "Believe: Paranormal & UFO News Podcast",
+      "url": "https://feeds.acast.com/public/shows/a7563ab0-cc6d-5cf0-9e46-c7db8197ca5b"
+    },
+    {
+      "show": "A Family History Of...",
+      "url": "https://feeds.acast.com/public/shows/69cbc36516bd65d0698e579b"
+    },
+    {
+      "show": "Tech Guide",
+      "url": "https://feeds.megaphone.fm/IYHAY9646130564"
+    },
+    {
+      "show": "The California Report Magazine",
+      "url": "https://feeds.megaphone.fm/KQINC7690695903"
+    },
+    {
+      "show": "Learn About Islam",
+      "url": "https://feeds.redcircle.com/f28a4c34-5b86-4dba-9a36-d710831ef68a"
+    },
+    {
+      "show": "Parliaments, Courts and AI",
+      "url": "https://kimkj.com/podcast/law-ai-en/feed.xml"
+    },
+    {
+      "show": "The Arizona Weather Podcast",
+      "url": "https://media.rss.com/arizona-weather-podcast/feed.xml"
+    },
+    {
+      "show": "Inside China Business: China Business and Supply Chains",
+      "url": "https://feeds.megaphone.fm/inside-china-business-8ab994b6"
+    },
+    {
+      "show": "MarketBeat | Stock Market News & Analysis",
+      "url": "https://rss2.flightcast.com/mszqtq21r1gtemvzffej00uf.xml"
+    },
+    {
+      "show": "Chicago Tonight",
+      "url": "https://wfmt-rss.streamguys1.com/wttw/chicagotonight-apple-podcasts.xml"
+    },
+    {
+      "show": "Inner Light",
+      "url": "https://www.spreaker.com/show/6597720/episodes/feed"
+    },
+    {
+      "show": "What about it!?: Weekly Space and Science News",
+      "url": "https://feeds.megaphone.fm/what-about-it"
+    },
+    {
+      "show": "CP Newswatch: Canada's Top Stories",
+      "url": "https://feeds.libsyn.com/498233/rss"
+    },
+    {
+      "show": "TODAY",
+      "url": "https://podcastfeeds.nbcnews.com/pur1aAR9"
+    },
+    {
+      "show": "Kudlow",
+      "url": "https://feeds.megaphone.fm/FOXM1491832298"
+    },
+    {
+      "show": "ABC Entertainment Update",
+      "url": "https://feeds.megaphone.fm/ESP2016172459"
+    },
+    {
+      "show": "AI at Work Daily",
+      "url": "https://anchor.fm/s/11bd0da4c/podcast/rss"
+    },
+    {
+      "show": "Brian Entin Investigates",
+      "url": "https://feeds.speakeasystudio.ai/feeds/pkOqe7SpE1Yyg3EB/feed.xml"
+    },
+    {
+      "show": "Europe News Today | 2 Min News | The Daily News Now",
+      "url": "https://feeds.fastcast.ai/europe-news-today-2-min-news.xml"
+    },
+    {
+      "show": "Life and Technology with Charlie Brown",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/ef0a9d6b-b36b-44fd-be93-a6d600468ac0/43518f69-7a6c-42ef-8d81-a6d600471128/podcast.rss"
+    },
+    {
+      "show": "Health Report",
+      "url": "https://www.abc.net.au/feeds/2887248/podcast.xml"
+    },
+    {
+      "show": "Kennedy Saves the World",
+      "url": "https://feeds.megaphone.fm/FOXM9748295414"
+    },
+    {
+      "show": "Korea JoongAng Daily - Daily News from Korea",
+      "url": "https://audio.beyondwords.io/f/43989/133687"
+    },
+    {
+      "show": "Security Weekly News (Audio)",
+      "url": "https://rss.libsyn.com/shows/81240/destinations/376644.xml"
+    },
+    {
+      "show": "The Mary Trump Podcast",
+      "url": "https://anchor.fm/s/11652af00/podcast/rss"
+    },
+    {
+      "show": "Lights Out Physics",
+      "url": "https://anchor.fm/s/1166c6f94/podcast/rss"
+    },
+    {
+      "show": "WBEZ News",
+      "url": "https://wbez-rss.streamguys1.com/wbez-features/wbez-features.xml"
+    },
+    {
+      "show": "News Commentary from Europe",
+      "url": "https://anchor.fm/s/fc867624/podcast/rss"
+    },
+    {
+      "show": "The Keith Edwards Show",
+      "url": "https://anchor.fm/s/1028cd6f8/podcast/rss"
+    },
+    {
+      "show": "Tech Deep Dive - AI News Today",
+      "url": "https://s3.us-east-1.amazonaws.com/technewsyt-podcast-media/feed/podcast.xml"
+    },
+    {
+      "show": "The Soul of Enterprise: Business in the Transformation Economy by THRESHOLD",
+      "url": "https://rss.libsyn.com/shows/587985/destinations/5104630.xml"
+    },
+    {
+      "show": "Sinister Earth",
+      "url": "https://www.spreaker.com/show/7740697/episodes/feed"
+    },
+    {
+      "show": "On Point with Meghna Chakrabarti",
+      "url": "https://rss.wbur.org/onpoint/podcast"
+    },
+    {
+      "show": "Sidebar with Katie Phang",
+      "url": "https://rss.amperwave.net/v2/feed/audacynetwork/5537203662b07a9b9672f6283a43aa54"
+    },
+    {
+      "show": "Singapore Weather Daily",
+      "url": "https://feeds.captivate.fm/singapore-weather-daily/"
+    },
+    {
+      "show": "The Delegates Lounge",
+      "url": "https://rss.buzzsprout.com/2396989.rss"
+    },
+    {
+      "show": "The Milk Business",
+      "url": "https://feeds.transistor.fm/the-milk-business"
+    },
+    {
+      "show": "Australia Overnight",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/2e45d9f4-79f0-4b33-9e0d-a6d6003a8d2a/3169489c-4844-49d5-9420-a6d6003ae347/podcast.rss"
+    },
+    {
+      "show": "Rear Vision — How History Shaped Today",
+      "url": "https://www.abc.net.au/feeds/2890034/podcast.xml"
+    },
+    {
+      "show": "U51 Cyber and AI Security Botcast",
+      "url": "https://u51.org/feed.xml"
+    },
+    {
+      "show": "The People Profiles",
+      "url": "https://anchor.fm/s/f2d5afa0/podcast/rss"
+    },
+    {
+      "show": "Disclosure: UAP & Alien Files",
+      "url": "https://www.spreaker.com/show/6833730/episodes/feed"
+    },
+    {
+      "show": "Apple Bitz XL w/ Brian Tong",
+      "url": "https://feeds.megaphone.fm/SBP1988018657"
+    },
+    {
+      "show": "SBS News Headlines",
+      "url": "https://sbs-ondemand.streamguys1.com/sbs-news-update/"
+    },
+    {
+      "show": "Australia Wide",
+      "url": "https://www.abc.net.au/feeds/9261864/podcast.xml"
+    },
+    {
+      "show": "Grout",
+      "url": "https://www.omnycontent.com/d/playlist/3ea926be-9be7-482a-8ac3-a44f016e43d1/7c60d8ec-eef4-44df-a685-b4fe0041160b/46bcaf0f-2c54-46fd-a3d9-b4fe00411a5f/podcast.rss"
+    },
+    {
+      "show": "1A",
+      "url": "https://feeds.npr.org/510316/podcast.xml"
+    },
+    {
+      "show": "Number of The Day",
+      "url": "https://feeds.megaphone.fm/numberoftheday"
+    },
+    {
+      "show": "Aussie FIRE | Financial Independence Retire Early",
+      "url": "https://feeds.acast.com/public/shows/6758fc81bd3c99689c479ed3"
+    },
+    {
+      "show": "Eli the Computer Guy",
+      "url": "https://anchor.fm/s/111fbe8cc/podcast/rss"
+    },
+    {
+      "show": "Kinsey Schofield Unfiltered",
+      "url": "https://feeds.megaphone.fm/RSV9534883726"
+    },
+    {
+      "show": "Nocturnal Tales: Mystery Audiobooks and Crime Stories",
+      "url": "https://anchor.fm/s/10caa1704/podcast/rss"
+    },
+    {
+      "show": "Rev Left Radio",
+      "url": "https://rss.libsyn.com/shows/95194/destinations/485908.xml"
+    },
+    {
+      "show": "The Express Truth Show",
+      "url": "https://anchor.fm/s/80e28e4/podcast/rss"
+    },
+    {
+      "show": "A Beginner's Guide to AI",
+      "url": "https://feeds.acast.com/public/shows/6953b9ead0c0aeaf12bcbd70"
+    },
+    {
+      "show": "Weather Forecast from Met Éireann",
+      "url": "https://audioboom.com/channels/5003380.rss"
+    },
+    {
+      "show": "Arab News",
+      "url": "https://feed.podbean.com/arabnews/feed.xml"
+    },
+    {
+      "show": "NewsCard Australia Daily News",
+      "url": "https://feeds.transistor.fm/australia-daily-news-summary-by-newscard"
+    },
+    {
+      "show": "Calm Down with Erin and Charissa",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/ab244692-de96-4ecd-a44e-ae2e01440363/d987c916-be49-47ea-934c-ae2e0144036d/podcast.rss"
+    },
+    {
+      "show": "Danny Jones Podcast",
+      "url": "https://rss.pdrl.fm/0fcac1/feeds.megaphone.fm/QCD2752074976"
+    },
+    {
+      "show": "DataTalks.Club",
+      "url": "https://anchor.fm/s/41286f68/podcast/rss"
+    },
+    {
+      "show": "Focus on Africa",
+      "url": "https://podcasts.files.bbci.co.uk/p00gbjvb.rss"
+    },
+    {
+      "show": "Frequent Miler on the Air",
+      "url": "https://feeds.captivate.fm/frequent-miler-on-the/"
+    },
+    {
+      "show": "Fronts",
+      "url": "https://feeds.megaphone.fm/warfronts"
+    },
+    {
+      "show": "Good Weekend Talks",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/938e5ca5-7771-4bc2-852a-ab8300272ea4/5249b1b2-6224-4d5a-b1d1-ab8300272f0a/podcast.rss"
+    },
+    {
+      "show": "Simon Dixon Hard Talk",
+      "url": "https://app.kajabi.com/podcasts/2147638027/feed"
+    },
+    {
+      "show": "The Contrarians with Adam and Adir",
+      "url": "https://feeds.megaphone.fm/DOYAT9227885276"
+    },
+    {
+      "show": "Unleashed",
+      "url": "https://www.omnycontent.com/d/playlist/3ea926be-9be7-482a-8ac3-a44f016e43d1/0dcc3a7a-affa-4f23-8243-b3b501742f5a/61e25ede-2350-47ce-91f5-b3b50174346d/podcast.rss"
+    },
+    {
+      "show": "Virginia Insider",
+      "url": "https://media.rss.com/virginia-insider/feed.xml"
+    },
+    {
+      "show": "The Geopolitical Blueprint",
+      "url": "https://feeds.acast.com/public/shows/6aaacb0cfce2f88226d25643"
+    },
+    {
+      "show": "The 90 Second Naturalist",
+      "url": "https://cpr-rss.streamguys1.com/Podcasts/the90secondnaturalist-apple-podcasts.xml"
+    },
+    {
+      "show": "Total Disclosure Podcast",
+      "url": "https://www.spreaker.com/show/5975113/episodes/feed"
+    },
+    {
+      "show": "Here & Now Anytime",
+      "url": "https://feeds.npr.org/510051/podcast.xml"
+    },
+    {
+      "show": "The Cārvāka Podcast",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:208848919/sounds.rss"
+    },
+    {
+      "show": "History of the Peloponnesian War",
+      "url": "https://www.spreaker.com/show/6728101/episodes/feed"
+    },
+    {
+      "show": "Constitution of the United States of America, 1787",
+      "url": "https://www.spreaker.com/show/6727913/episodes/feed"
+    },
+    {
+      "show": "Economic Consequences of the Peace",
+      "url": "https://www.spreaker.com/show/6874230/episodes/feed"
+    },
+    {
+      "show": "Irish Nuns at Ypres- An Episode of the War",
+      "url": "https://www.spreaker.com/show/6841388/episodes/feed"
+    },
+    {
+      "show": "On an Irish Jaunting-Car through Donegal and Connemara",
+      "url": "https://www.spreaker.com/show/6900611/episodes/feed"
+    },
+    {
+      "show": "Relativity: The Special & General Theory",
+      "url": "https://www.spreaker.com/show/5533863/episodes/feed"
+    },
+    {
+      "show": "Report of the Airship ''Hindenburg'' Accident Investigation",
+      "url": "https://www.spreaker.com/show/7168223/episodes/feed"
+    },
+    {
+      "show": "Science - History of the Universe Vol. 8: Mathematics",
+      "url": "https://www.spreaker.com/show/7092737/episodes/feed"
+    },
+    {
+      "show": "Story of Ancient Irish Civilisation",
+      "url": "https://www.spreaker.com/show/6747809/episodes/feed"
+    },
+    {
+      "show": "Tales Of The Royal Irish Constabulary",
+      "url": "https://www.spreaker.com/show/6669140/episodes/feed"
+    },
+    {
+      "show": "Texas Standard",
+      "url": "https://kutkutx.studio/category/texas-standard/feed"
+    },
+    {
+      "show": "Trumpet Daily",
+      "url": "https://kpcg.fm/shows/trumpet-daily.rss"
+    },
+    {
+      "show": "WTFinance",
+      "url": "https://anchor.fm/s/104c447d0/podcast/rss"
+    },
+    {
+      "show": "Military Retirement Podcast",
+      "url": "https://anchor.fm/s/c45efb18/podcast/rss"
+    },
+    {
+      "show": "Philadelphia All Local",
+      "url": "https://rss.amperwave.net/v2/feed/audacy/41cb0c825854019ba29153ca8e577330"
+    },
+    {
+      "show": "English for Africa",
+      "url": "https://www.vaticannews.va/en/podcast/english-for-africa.podcast.xml"
+    },
+    {
+      "show": "The Irish Politics Newsletter",
+      "url": "https://anchor.fm/s/111a75e9c/podcast/rss"
+    },
+    {
+      "show": "My Bigfoot Sighting",
+      "url": "https://www.spreaker.com/show/5101987/episodes/feed"
+    },
+    {
+      "show": "ABC NEWS",
+      "url": "https://anchor.fm/s/11a00c858/podcast/rss"
+    },
+    {
+      "show": "Short Account of the History of Mathematics",
+      "url": "https://www.spreaker.com/show/6900437/episodes/feed"
+    },
+    {
+      "show": "The Cosmos",
+      "url": "https://www.spreaker.com/show/5961729/episodes/feed"
+    },
+    {
+      "show": "The Art of War by Sun Tzu",
+      "url": "https://www.spreaker.com/show/5780689/episodes/feed"
+    },
+    {
+      "show": "Green Noise",
+      "url": "https://www.spreaker.com/show/6550907/episodes/feed"
+    },
+    {
+      "show": "Financially Incorrect",
+      "url": "https://anchor.fm/s/dcfaf4d8/podcast/rss"
+    },
+    {
+      "show": "Keeping It Real: Conversations with Jillian Michaels",
+      "url": "https://feeds.speakeasystudio.ai/feeds/YUYoUqHhqy4vqXTG/feed.xml?1785784371"
+    },
+    {
+      "show": "What If: Science, Theory, and Possibilities",
+      "url": "https://feeds.megaphone.fm/what-if-science-theories-possibilities"
+    },
+    {
+      "show": "Late Night Linux Family All Episodes",
+      "url": "https://latenightlinux.com/feed/all"
+    },
+    {
+      "show": "Encrypted Ambition: Where Ambition Meets Encryption - Inside The Minds Of Disruptors.",
+      "url": "https://petronella.ai/podcast/encrypted-ambition/feed.xml"
+    },
+    {
+      "show": "CREEK DEVIL",
+      "url": "https://feed.podbean.com/williamjevning/feed.xml"
+    },
+    {
+      "show": "Todd N Tyler Radio Empire",
+      "url": "https://rss.art19.com/todd-n-tyler-radio-empire-podcast"
+    },
+    {
+      "show": "The Partially Examined Life Philosophy Podcast",
+      "url": "https://rss.libsyn.com/shows/19421/destinations/16399.xml"
+    },
+    {
+      "show": "ACEP Frontline",
+      "url": "https://feeds.captivate.fm/acep-frontline/"
+    },
+    {
+      "show": "Co-Extrusion",
+      "url": "https://api.riverside.fm/hosting/NoiLwnAV.rss"
+    },
+    {
+      "show": "On Point",
+      "url": "https://anchor.fm/s/6a9959d4/podcast/rss"
+    },
+    {
+      "show": "The Benjamin Anthony Show from the MirYam Institute",
+      "url": "https://rss.buzzsprout.com/801428.rss"
+    },
+    {
+      "show": "The Future of Everything",
+      "url": "https://feeds.simplecast.com/Y8_HoeNW"
+    },
+    {
+      "show": "Grits and Eggs Podcast",
+      "url": "https://feeds.megaphone.fm/EKMEE6661096938"
+    },
+    {
+      "show": "India News Today",
+      "url": "https://tiwarishashank.github.io/india-news-now/feed.xml"
+    },
+    {
+      "show": "Robot Comparisons — Deep Research on Robotics, Humanoids & Automation",
+      "url": "https://rss.buzzsprout.com/2613039.rss"
+    },
+    {
+      "show": "Canada Immigration News",
+      "url": "https://rss.beehiiv.com/ai_podcasts/lpiXaFzMCT.xml"
+    },
+    {
+      "show": "Seattle Daily Cast",
+      "url": "https://cppshane.com/dailycast/rss/seattle.xml"
+    },
+    {
+      "show": "Hawaii Travel Daily: News for Hawaii Travelers",
+      "url": "https://anchor.fm/s/117e6a128/podcast/rss"
+    },
+    {
+      "show": "Native America Calling",
+      "url": "https://www.nativeamericacalling.com/feed/podcast/"
+    },
+    {
+      "show": "Cloudcast 180: Philadelphia",
+      "url": "https://www.spreaker.com/show/7042935/episodes/feed"
+    },
+    {
+      "show": "Aspergers And Autism Podcast [The Aspie World] AuDHD",
+      "url": "https://anchor.fm/s/7a0065c/podcast/rss"
+    },
+    {
+      "show": "Essential Guide to Writing a Novel",
+      "url": "https://rss.buzzsprout.com/1947997.rss"
+    },
+    {
+      "show": "News",
+      "url": "https://www.rti.org.tw/en/programpodcasturl?id=1426"
+    },
+    {
+      "show": "Portland, Oregon, startup news - Silicon Florist",
+      "url": "https://anchor.fm/s/eae9d2d0/podcast/rss"
+    },
+    {
+      "show": "Victoria Daily",
+      "url": "https://feeds.transistor.fm/victoria-daily"
+    },
+    {
+      "show": "Certified: The CISSP Audio Course",
+      "url": "https://feeds.transistor.fm/certified-the-cissp-prepcast"
+    },
+    {
+      "show": "DeepSleep Science",
+      "url": "https://www.spreaker.com/show/7308176/episodes/feed"
+    },
+    {
+      "show": "How Royalties Work: Oil, Gas & Mineral Rights Explained",
+      "url": "https://anchor.fm/s/11bb3d370/podcast/rss"
+    },
+    {
+      "show": "Don't Worry About the Vase Podcast",
+      "url": "https://api.substack.com/feed/podcast/2809465.rss"
+    },
+    {
+      "show": "Highlands Bunker",
+      "url": "https://media.rss.com/highlandsbunker/feed.xml"
+    },
+    {
+      "show": "Subliminal Jihad",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:865700995/sounds.rss"
+    },
+    {
+      "show": "All Classes",
+      "url": "https://portal.theyeshiva.net/api/itunes/podcasts/33"
+    },
+    {
+      "show": "AquaDiary: Water Mysteries, Science & News",
+      "url": "https://anchor.fm/s/10f8a8594/podcast/rss"
+    },
+    {
+      "show": "Barron's Streetwise",
+      "url": "https://video-api.shdsvc.dowjones.io/api/podcasts/streetwise/feed"
+    },
+    {
+      "show": "Conservation Stories",
+      "url": "https://feeds.castos.com/9qq0r"
+    },
+    {
+      "show": "Daily DefSec Brief",
+      "url": "https://api.riverside.com/hosting/oUoHi93O.rss"
+    },
+    {
+      "show": "Divulgence Podcast",
+      "url": "https://rss.buzzsprout.com/1851697.rss"
+    },
+    {
+      "show": "Four Fs Podcast: Leadership, Entrepreneurship, & Reinvention | Stories From Founders|Veterans|Execs",
+      "url": "https://anchor.fm/s/10667bdd8/podcast/rss"
+    },
+    {
+      "show": "Harry's Farm | Farming, Agriculture & Farm Life",
+      "url": "https://feeds.megaphone.fm/PFBV6991332398"
+    },
+    {
+      "show": "Jackson Unpacked",
+      "url": "https://publicfeeds.net/f/9699/feed-rss.xml"
+    },
+    {
+      "show": "KHOL Newscast",
+      "url": "https://publicfeeds.net/f/10488/feed-rss.xml"
+    },
+    {
+      "show": "The Capitol Forum",
+      "url": "https://publicfeeds.net/f/16065/feed-rss.xml"
+    },
+    {
+      "show": "Turing Post",
+      "url": "https://rss.beehiiv.com/podcasts/01a1fd7d-bc69-7218-b92b-15451433ee97.xml"
+    },
+    {
+      "show": "Rustacean Station",
+      "url": "https://rustacean-station.org/podcast.rss"
+    },
+    {
+      "show": "No Lines Left For Diplomacy",
+      "url": "https://media.rss.com/no4u/feed.xml"
+    },
+    {
+      "show": "The Automated Daily - Hacker News Edition",
+      "url": "https://theautomateddaily.com/hackernews/feed.xml"
+    },
+    {
+      "show": "The Automated Daily - Space News Edition",
+      "url": "https://theautomateddaily.com/space/feed.xml"
+    },
+    {
+      "show": "Evan Finds a Friend",
+      "url": "https://www.spreaker.com/show/7399686/episodes/feed"
+    },
+    {
+      "show": "The Last Mughals: Gossip from the Red Fort",
+      "url": "https://podcasts.ai999x.com/feeds/TW-I-12.xml"
+    },
+    {
+      "show": "Giants Library — Non-Fiction Book Reviews & Synthesis",
+      "url": "https://giants.best/rss.xml"
+    },
+    {
+      "show": "Morning Somewhere",
+      "url": "https://anchor.fm/s/fd4a2e70/podcast/rss"
+    },
+    {
+      "show": "Philosophy, Programs, and Prompts",
+      "url": "https://anchor.fm/s/11521f410/podcast/rss"
+    },
+    {
+      "show": "Moose on The Loose",
+      "url": "https://feeds.libsyn.com/437910/rss?_ga=2.72548624.2029135712.1663948408-1342872848.1643399287"
+    },
+    {
+      "show": "Mint Techcetra",
+      "url": "https://feeds.megaphone.fm/HTMEDIALTD6851690404"
+    },
+    {
+      "show": "Grid Alpha: Daily Power Market Briefing (ERCOT, PJM, CAISO)",
+      "url": "https://feed.gridalpha.us/podcast-en.rss"
+    },
+    {
+      "show": "Space & Discovery",
+      "url": "https://www.spreaker.com/show/7627256/episodes/feed"
+    },
+    {
+      "show": "Africa Hit Radio News Podcast",
+      "url": "https://africahitradio.com/feed/podcast/"
+    },
+    {
+      "show": "Sunday with Miriam",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/e295836d-63bf-430b-9f83-b2ac016796d6/43e71ca3-fae4-42e2-acc7-b2ac016796e0/podcast.rss"
+    },
+    {
+      "show": "California Today in 8 Minutes",
+      "url": "https://anchor.fm/s/11b1131d8/podcast/rss"
+    },
+    {
+      "show": "Cleared Hot - Powered By BRCC",
+      "url": "https://rss.pdrl.fm/9cf902/feeds.captivate.fm/clearedhot/"
+    },
+    {
+      "show": "FitnessFAQs Podcast",
+      "url": "https://anchor.fm/s/102dac3cc/podcast/rss"
+    },
+    {
+      "show": "Hawaii Today in 8 Minutes",
+      "url": "https://anchor.fm/s/11b536af8/podcast/rss"
+    },
+    {
+      "show": "History of Japan",
+      "url": "https://rss.libsyn.com/shows/43266/destinations/135800.xml"
+    },
+    {
+      "show": "PoliticsJOE Podcast",
+      "url": "https://feeds.acast.com/public/shows/642d7a0cfe7063001135a38f"
+    },
+    {
+      "show": "Restaurant Technology Guys: The Podcast for Multi-Unit Restaurant Operators",
+      "url": "https://api.riverside.fm/hosting/mMIUQRyf.rss"
+    },
+    {
+      "show": "TechCrunch Daily Crunch",
+      "url": "https://feeds.megaphone.fm/techcrunch-daily-crunch"
+    },
+    {
+      "show": "Rabbit Hole Brief: AI News",
+      "url": "https://app.rabbitholebrief.com/feed/365d851e2bc63bd6fdf09cc6568b823d911b9e26f9f833bb.xml"
+    },
+    {
+      "show": "Quiet Riot",
+      "url": "https://feeds.megaphone.fm/quietriot"
+    },
+    {
+      "show": "The Jack Mallers Show",
+      "url": "https://anchor.fm/s/e29097f4/podcast/rss"
+    },
+    {
+      "show": "News Without Trump",
+      "url": "https://anchor.fm/s/10ea594fc/podcast/rss"
+    },
+    {
+      "show": "GovLove - A Podcast About Local Government",
+      "url": "https://rss.libsyn.com/shows/105324/destinations/565967.xml"
+    },
+    {
+      "show": "Animals on Trial: Medieval Court Cases",
+      "url": "https://podcasts.ai999x.com/feeds/TW-P-10.xml"
+    },
+    {
+      "show": "Peak Prosperity",
+      "url": "https://feeds.blubrry.com/feeds/1469494.xml"
+    },
+    {
+      "show": "特斯拉每日新闻",
+      "url": "https://tcb-podcasts.s3.ca-central-1.amazonaws.com/tesla_daily_news_cn.rss"
+    },
+    {
+      "show": "People vs Algorithms",
+      "url": "https://api.substack.com/feed/podcast/526437/s/215779.rss"
+    },
+    {
+      "show": "Frankly Philadelphia: Daily Philly News",
+      "url": "https://posts.projectbh.dev/feed/frankly-philadelphia?r=2"
+    },
+    {
+      "show": "Ash on Peachtree: Daily Atlanta News",
+      "url": "https://posts.projectbh.dev/feed/ash-on-peachtree?r=2"
+    },
+    {
+      "show": "Spotlight English",
+      "url": "https://www.spreaker.com/show/4065149/episodes/feed"
+    },
+    {
+      "show": "New York City Daily Cast",
+      "url": "https://cppshane.com/dailycast/rss/new-york-city.xml"
+    },
+    {
+      "show": "AI Brief",
+      "url": "https://anchor.fm/s/ff46c8c8/podcast/rss"
+    },
+    {
+      "show": "Breach Please",
+      "url": "https://feeds.captivate.fm/breach-please/"
+    },
+    {
+      "show": "Chicago Weather Daily",
+      "url": "https://feeds.captivate.fm/chicago-weather-daily/"
+    },
+    {
+      "show": "Food News",
+      "url": "https://feeds.megaphone.fm/house-of-carbs"
+    },
+    {
+      "show": "George Kamel",
+      "url": "https://feeds.megaphone.fm/georgekamel"
+    },
+    {
+      "show": "Insight Myanmar",
+      "url": "https://feeds.captivate.fm/insightmyanmar/"
+    },
+    {
+      "show": "The Deprogram",
+      "url": "https://rss.buzzsprout.com/1890340.rss"
+    },
+    {
+      "show": "The Koerner Office - Business Ideas and Deep Dives with Chris Koerner",
+      "url": "https://anchor.fm/s/10796c924/podcast/rss"
+    },
+    {
+      "show": "The Peter Zeihan Podcast Series",
+      "url": "https://media.rss.com/zeihan/feed.xml"
+    },
+    {
+      "show": "The Prairie Farm Podcast",
+      "url": "https://feed.podbean.com/theprairiefarmpodcast/feed.xml"
+    },
+    {
+      "show": "Value Research",
+      "url": "https://feed.podbean.com/valueresearch/feed.xml"
+    },
+    {
+      "show": "We're Obsessed",
+      "url": "https://feeds.megaphone.fm/were-obsessed"
+    },
+    {
+      "show": "First Principles",
+      "url": "https://podcast.pengzhang.synology.me/fp/rss.xml"
+    },
+    {
+      "show": "WCVB Boston: NewsCenter 5 EyeOpener",
+      "url": "https://feeds.megaphone.fm/eyeopener"
+    },
+    {
+      "show": "Endless Thread",
+      "url": "https://rss.wbur.org/endlessthread/podcast"
+    },
+    {
+      "show": "Watergate Report Senate Committee Findings, Vol. 1",
+      "url": "https://www.spreaker.com/show/6874235/episodes/feed"
+    },
+    {
+      "show": "The Podcast of the Lotus Eaters",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:896213575/sounds.rss"
+    },
+    {
+      "show": "Mahabharata",
+      "url": "https://www.spreaker.com/show/6928677/episodes/feed"
+    },
+    {
+      "show": "Our Solar System",
+      "url": "https://www.spreaker.com/show/5782248/episodes/feed"
+    },
+    {
+      "show": "Chat GPT Podcast",
+      "url": "https://www.spreaker.com/show/5771043/episodes/feed"
+    },
+    {
+      "show": "Latin America Crew",
+      "url": "https://feeds.morningcrew.net/latin-america-crew.xml"
+    },
+    {
+      "show": "Chasing Clarity: Health & Fitness Podcast",
+      "url": "https://anchor.fm/s/90f841e4/podcast/rss"
+    },
+    {
+      "show": "Climate Connections",
+      "url": "https://climateconnections.libsyn.com/rss"
+    },
+    {
+      "show": "Cycling Demystified - The Art, Craft & People Behind Bike Fit",
+      "url": "https://anchor.fm/s/e60327e4/podcast/rss"
+    },
+    {
+      "show": "Eye On The Night Sky",
+      "url": "https://podcasts.vpr.net/eye-on-the-night-sky"
+    },
+    {
+      "show": "It's Me, Tinx",
+      "url": "https://feeds.simplecast.com/nytqLrhe"
+    },
+    {
+      "show": "Jimmy Akin's Mysterious World",
+      "url": "https://feeds.sqpn.com/mysterious"
+    },
+    {
+      "show": "Moose on the Loose",
+      "url": "https://anchor.fm/s/10340ed50/podcast/rss"
+    },
+    {
+      "show": "New York Weather Daily",
+      "url": "https://feeds.captivate.fm/new-york-weather-daily/"
+    },
+    {
+      "show": "Open to Debate",
+      "url": "https://feeds.megaphone.fm/PNP1207584390"
+    },
+    {
+      "show": "Philadelphia Weather Daily",
+      "url": "https://feeds.captivate.fm/philadelphia-weather/"
+    },
+    {
+      "show": "Rapid Response",
+      "url": "https://rss.art19.com/masters-of-scale-rapid-response"
+    },
+    {
+      "show": "Shaun Newman Podcast",
+      "url": "https://anchor.fm/s/935aecc/podcast/rss"
+    },
+    {
+      "show": "The Canadian Real Estate Investor",
+      "url": "https://www.omnycontent.com/d/playlist/d75d2ff4-a4dd-4a19-bcb1-ad35013dfc83/1d7b066c-9af2-431a-bea7-aecd01493da3/69cdac4f-3b2e-45b4-ae6f-aecd0152873d/podcast.rss"
+    },
+    {
+      "show": "The Sam Sanders Show",
+      "url": "https://feed.cdnstream1.com/zjb/feed/download/ac/28/59/ac28594c-e1d0-4231-8728-61865cdc80e8.xml"
+    },
+    {
+      "show": "The Wirecutter Show",
+      "url": "https://feeds.simplecast.com/tI57z_LN"
+    },
+    {
+      "show": "This Guy Sucked",
+      "url": "https://rss.introcast.io/1800530353/rss.art19.com/this-guy-sucked"
+    },
+    {
+      "show": "Danny Houlihan‘s Irish Experience",
+      "url": "https://feed.podbean.com/dannyhoulihanirishexperience/feed.xml"
+    },
+    {
+      "show": "The Best of Breakfast with Bongani Bingwa",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/2f79c727-4b1f-4cbb-8014-a6f300c285b8/23859ba1-48bc-482d-b1e2-a86300dc45eb/podcast.rss"
+    },
+    {
+      "show": "Sunday Roast",
+      "url": "https://media.rss.com/thesundayroast/feed.xml"
+    },
+    {
+      "show": "Learn AI with Digital Madhav",
+      "url": "https://anchor.fm/s/118f155b8/podcast/rss"
+    },
+    {
+      "show": "Good Morning Cape Town with Lester Kiewit",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/96657c11-6f9c-4072-b934-aca600f4a5df/98da1b04-350b-4b47-bbb9-aca600f5f0a2/podcast.rss"
+    },
+    {
+      "show": "Tech Trends",
+      "url": "https://feeds.megaphone.fm/ESP5171990933"
+    },
+    {
+      "show": "The Headlines",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/eeee8fd6-609d-46f5-9b42-ad98002e0ae4/79d0d98c-a634-4cdd-a3d1-ad980034d7b7/podcast.rss"
+    },
+    {
+      "show": "Q with Tom Power",
+      "url": "https://www.cbc.ca/podcasting/includes/qpodcast.xml"
+    },
+    {
+      "show": "Jensen Huang Investigation Watch",
+      "url": "https://www.lanternpodcasts.com/topfive/podcast/jensen-huang-investigation-watch/feed.xml"
+    },
+    {
+      "show": "Yale Leads",
+      "url": "https://yalepodcasts.blubrry.net/category/yale-leads/feed/podcast/"
+    },
+    {
+      "show": "AI News for Builders, by Lantern",
+      "url": "https://www.lanternpodcasts.com/topfive/podcast/ai-daily-briefing/feed.xml"
+    },
+    {
+      "show": "History Is Sexy",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:383459492/sounds.rss"
+    },
+    {
+      "show": "Bedtime Astronomy",
+      "url": "https://www.spreaker.com/show/6097902/episodes/feed"
+    },
+    {
+      "show": "The Quark Side - Quantum Physics Podcast",
+      "url": "https://www.spreaker.com/show/6866878/episodes/feed"
+    },
+    {
+      "show": "Barely Famous",
+      "url": "https://rss.pdrl.fm/3503ba/rss.art19.com/barely-famous"
+    },
+    {
+      "show": "Blood Work",
+      "url": "https://feed.podbean.com/bloodwork/feed.xml"
+    },
+    {
+      "show": "Cappy Army",
+      "url": "https://feeds.speakeasystudio.ai/feeds/tS9JEs7uHevq4x9U/feed.xml?1783353951"
+    },
+    {
+      "show": "Ghosteas",
+      "url": "https://feeds.megaphone.fm/ADL1882996825"
+    },
+    {
+      "show": "MichMash Politics",
+      "url": "https://feed.cdnstream1.com/zjb/feed/download/ef/4b/76/ef4b76e1-2e59-4341-9d79-ea0e72ac4eb9.xml"
+    },
+    {
+      "show": "Off Air with Jane & Fi",
+      "url": "https://feeds.acast.com/public/shows/633c203337c97b00125ed1f3"
+    },
+    {
+      "show": "The History of Everything",
+      "url": "https://anchor.fm/s/11bca1388/podcast/rss"
+    },
+    {
+      "show": "Space News and Weather Today – Auroras, Rocket Launches & Night Sky Viewing",
+      "url": "https://www.spreaker.com/show/6007838/episodes/feed"
+    },
+    {
+      "show": "The Rest is Retirement",
+      "url": "https://feeds.captivate.fm/the-rest-is-retirement/"
+    },
+    {
+      "show": "Dinky~Tehc And The Nature of Love (#Spiritual~finance X #Business~Music X #Philanthropy~energy)",
+      "url": "https://anchor.fm/s/9499e0b4/podcast/rss"
+    },
+    {
+      "show": "Blavity Daily Briefing",
+      "url": "https://media.rss.com/blavity-daily-briefing/feed.xml"
+    },
+    {
+      "show": "History of the World podcast",
+      "url": "https://anchor.fm/s/24a03a74/podcast/rss"
+    },
+    {
+      "show": "Lehto Files",
+      "url": "https://www.spreaker.com/show/5990774/episodes/feed"
+    },
+    {
+      "show": "THE SAVAGE NATION",
+      "url": "https://rss.libsyn.com/shows/543657/destinations/4686552.xml"
+    },
+    {
+      "show": "Fun Facts Daily",
+      "url": "https://rss.pdrl.fm/16f982/feeds.megaphone.fm/ARML3789803370"
+    },
+    {
+      "show": "History Dispatches",
+      "url": "https://rss.pdrl.fm/ccb7c9/feeds.megaphone.fm/ARML6613457202"
+    },
+    {
+      "show": "Conspiracy Theories, Cults, & Crimes",
+      "url": "https://rss.amperwave.net/v2/feed/audacynetwork/conspiracy-theories-cults-crimes"
+    },
+    {
+      "show": "The Hot Tub Podcast",
+      "url": "https://www.spreaker.com/show/6574315/episodes/feed"
+    },
+    {
+      "show": "The Art Bell Archive",
+      "url": "https://artbellarchive.org/podcast.xml"
+    },
+    {
+      "show": "Behind The Knife: The Surgery Podcast",
+      "url": "https://audioboom.com/channels/5046960.rss"
+    },
+    {
+      "show": "California Ag Today",
+      "url": "https://www.aginfo.net/rss-feed-podcast.php/program/32"
+    },
+    {
+      "show": "Christmas Past",
+      "url": "https://rss.buzzsprout.com/2299135.rss"
+    },
+    {
+      "show": "Falling Asleep with the Universe",
+      "url": "https://anchor.fm/s/10db42b08/podcast/rss"
+    },
+    {
+      "show": "Line on Agriculture",
+      "url": "https://www.aginfo.net/rss-feed-podcast.php/program/2"
+    },
+    {
+      "show": "Macroaggressions",
+      "url": "https://rss.pdrl.fm/5b4797/feeds.blubrry.com/feeds/3956294.xml"
+    },
+    {
+      "show": "So Supernatural",
+      "url": "https://feeds.simplecast.com/kC8PV5p6"
+    },
+    {
+      "show": "Tesla Shorts Time",
+      "url": "https://nerranetwork.com/podcast.rss"
+    },
+    {
+      "show": "The BrainFood Show",
+      "url": "https://feeds.megaphone.fm/brainfood"
+    },
+    {
+      "show": "The Jason Rantz Show",
+      "url": "https://feed.cdnstream1.com/zjb/feed/download/0b/41/f8/0b41f802-f71d-4f71-b722-b1227575dea5.xml"
+    },
+    {
+      "show": "The Powers That Be: Daily",
+      "url": "https://rss.amperwave.net/v2/feed/audacynetwork/powers-that-be"
+    },
+    {
+      "show": "Trashy Royals",
+      "url": "https://feeds.megaphone.fm/ADV5314035727"
+    },
+    {
+      "show": "Vibe Check",
+      "url": "https://feeds.simplecast.com/tA_4bn2c"
+    },
+    {
+      "show": "What Next: TBD | Tech, power, and the future",
+      "url": "https://my.slate.com/podcasts/feeds/what-next-tbd/"
+    },
+    {
+      "show": "Fourth Reich Archaeology",
+      "url": "https://anchor.fm/s/f94a82ac/podcast/rss"
+    },
+    {
+      "show": "Hacker News Daily",
+      "url": "https://feed.huisheng.fm/feeds/cf-0fa5c88a-hacker-news-daily-bhmh/feed.xml"
+    },
+    {
+      "show": "Tech Talk with Jess Kelly",
+      "url": "https://rss.podplaystudio.com/2743.xml"
+    },
+    {
+      "show": "Finance Simplified by CA Rachana Ranade",
+      "url": "https://feeds.megaphone.fm/ISP4592549549"
+    },
+    {
+      "show": "UK Headline News",
+      "url": "https://ukheadlinenews.co.uk/feed.xml"
+    },
+    {
+      "show": "Dividend Talk",
+      "url": "https://anchor.fm/s/2755d9a4/podcast/rss"
+    },
+    {
+      "show": "ai0.news — Daily AI News",
+      "url": "https://ai0.news/podcast.xml"
+    },
+    {
+      "show": "AI News in 5 Minutes | Daily Artificial Intelligence News Podcast",
+      "url": "https://ainews.q-sci.org/feed.xml"
+    },
+    {
+      "show": "Constant Wonder",
+      "url": "https://www.byuradio.org/rss/showpodcastfeed/d91712ba-f2d5-4181-a92b-dadf49c7e52b"
+    },
+    {
+      "show": "Euronews Tech Talks",
+      "url": "https://feeds.acast.com/public/shows/6486cf282b317a001151a613"
+    },
+    {
+      "show": "Family Twist: A Podcast Exploring DNA Surprises and Family Secrets",
+      "url": "https://rss.buzzsprout.com/2562911.rss"
+    },
+    {
+      "show": "Holly Willoughby Together with Voy",
+      "url": "https://feeds.megaphone.fm/NSR4691463570"
+    },
+    {
+      "show": "Watching the Wheels",
+      "url": "https://anchor.fm/s/11587c038/podcast/rss"
+    },
+    {
+      "show": "Download This Show",
+      "url": "https://www.abc.net.au/feeds/12801214/podcast.xml"
+    },
+    {
+      "show": "The European Skeptics Podcast - The ESP",
+      "url": "https://feeds.acast.com/public/shows/6545f21ec9f8f800112ac643"
+    },
+    {
+      "show": "Chicago All Local",
+      "url": "https://rss.amperwave.net/v2/feed/audacy/0f21733f21dc7857f92c6687b85cbf46"
+    },
+    {
+      "show": "Thoughtforms Life",
+      "url": "https://feeds.transistor.fm/thoughtforms-life"
+    },
+    {
+      "show": "Country Life",
+      "url": "https://www.rnz.co.nz/podcasts/acast/countrylife.rss"
+    },
+    {
+      "show": "NewsCard UK Daily News",
+      "url": "https://feeds.transistor.fm/newscard-uk-daily-news"
+    },
+    {
+      "show": "Hastings, Minnesota | Weather + On This Date",
+      "url": "https://hastingsnowmn.squarespace.com/weather?format=rss"
+    },
+    {
+      "show": "The Echo Chamber from Tortoise Shack",
+      "url": "https://tortoiseshack.ie/feed/echochamber/"
+    },
+    {
+      "show": "Beyond The Ring",
+      "url": "https://anchor.fm/s/fc2b2aa8/podcast/rss"
+    },
+    {
+      "show": "Chopper's Political Podcast | GB News",
+      "url": "https://feeds.acast.com/public/shows/65f2f03e54a27c00160e744f"
+    },
+    {
+      "show": "De-Influenced with Dani + Jordan",
+      "url": "https://feeds.megaphone.fm/DEARMEDIALLC7919185747"
+    },
+    {
+      "show": "James O'Brien Daily",
+      "url": "https://feeds.captivate.fm/james-obrien-daily/"
+    },
+    {
+      "show": "Mark Leonard's World in 30 Minutes",
+      "url": "https://feeds.acast.com/public/shows/65b12b49ff5af10016347961"
+    },
+    {
+      "show": "Past Present Future",
+      "url": "https://feeds.megaphone.fm/ARML2708405200"
+    },
+    {
+      "show": "Rex Factor",
+      "url": "https://feeds.megaphone.fm/GLT5291067453"
+    },
+    {
+      "show": "The Key of David",
+      "url": "https://kpcg.fm/shows/the-key-of-david.rss"
+    },
+    {
+      "show": "The Obvious Podcast",
+      "url": "https://rss.buzzsprout.com/2400178.rss"
+    },
+    {
+      "show": "The Spread: Daily Oil & Gas Briefing",
+      "url": "https://jaimeam.github.io/the-spread/feed.xml"
+    },
+    {
+      "show": "Manufacturing today a futurism and modern b2b manufacturing industry news daily digest",
+      "url": "https://media.rss.com/manufacturing-today-a-futurism-and-modern-b2b-manufacturing-industry-news-daily-digest/feed.xml"
+    },
+    {
+      "show": "Searched",
+      "url": "https://feeds.megaphone.fm/ESP9797828521"
+    },
+    {
+      "show": "Sunny Mornings Boston",
+      "url": "https://media.rss.com/sunny-mornings-boston/feed.xml"
+    },
+    {
+      "show": "The Planning Desk: Supply Chain Planning & Design News",
+      "url": "https://theplanningdesk.github.io/podcast/feed.xml"
+    },
+    {
+      "show": "The Bowery Boys: New York City History",
+      "url": "https://feeds.simplecast.com/mkeh0Frc"
+    },
+    {
+      "show": "History Today",
+      "url": "https://feeds.megaphone.fm/this-day-in-history"
+    },
+    {
+      "show": "Battles of the First World War Podcast",
+      "url": "https://rss.pdrl.fm/c17ca3/feeds.libsyn.com/82713/rss/?redirect=false"
+    },
+    {
+      "show": "Bright Side Home Theater",
+      "url": "https://serve.podhome.fm/rss/54b02f4b-221c-5d30-a548-f9aa23ae099d"
+    },
+    {
+      "show": "Haunted American History",
+      "url": "https://feeds.simplecast.com/SnddebOi"
+    },
+    {
+      "show": "ID:IOTS - Infectious Disease Insight Of Two Specialists",
+      "url": "https://rss.buzzsprout.com/1782416.rss"
+    },
+    {
+      "show": "London Weather Daily",
+      "url": "https://feeds.captivate.fm/london-weather-daily/"
+    },
+    {
+      "show": "Nigeria Daily",
+      "url": "https://rss.buzzsprout.com/1822052.rss"
+    },
+    {
+      "show": "Planet America Fireside Chat",
+      "url": "https://www.abc.net.au/feeds/107208282/podcast.xml"
+    },
+    {
+      "show": "Rossifari Podcast - Zoos, Aquariums, and Animal Conservation",
+      "url": "https://feeds.simplecast.com/Z5w2BYFk"
+    },
+    {
+      "show": "TED Tech",
+      "url": "https://feeds.acast.com/public/shows/67585c62102e6d4448d44969"
+    },
+    {
+      "show": "The Shawn Ryan Show",
+      "url": "https://rss.pdrl.fm/ac69ac/feeds.megaphone.fm/WWO7410387571"
+    },
+    {
+      "show": "UAP Unidentified Alien Podcast",
+      "url": "https://rss.pdrl.fm/59663c/rss.art19.com/uap-unidentified-alien-podcast"
+    },
+    {
+      "show": "Curiosity Chronicle",
+      "url": "https://feeds.transistor.fm/the-curiosity-chronicle-d386f1e7-8f95-4fd3-9267-43615d7a439e"
+    },
+    {
+      "show": "Radiological Technology News",
+      "url": "https://anchor.fm/s/113fe6500/podcast/rss"
+    },
+    {
+      "show": "Manx.News",
+      "url": "https://feed.podbean.com/energyfmIOM/feed.xml"
+    },
+    {
+      "show": "CTV National News",
+      "url": "https://www.omnycontent.com/d/playlist/4809bc8a-e41a-405c-93da-a8cf011df2f4/252e708a-67da-4e4a-b25a-ab9700e6b024/1c2cd0cf-021c-4e91-b3f3-ab9700e96f8a/podcast.rss"
+    },
+    {
+      "show": "AI News Daily - Your Daily AI Briefing in 5 Minutes",
+      "url": "https://ai-news-daily.podigee.io/feed/mp3"
+    },
+    {
+      "show": "Pacific Beach Surf Report",
+      "url": "https://media.rss.com/pacific-beach-surf-report/feed.xml"
+    },
+    {
+      "show": "The Southern Africa Brief",
+      "url": "https://nameladevelopmentinstitute.github.io/southern-africa-brief/feed.xml"
+    },
+    {
+      "show": "Afternoons with Michael McLaren",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/724bd4e0-e0d5-46e8-b354-ab410003cf76/5cea5a46-795f-419c-880b-ab410006820a/podcast.rss"
+    },
+    {
+      "show": "What's Old is News",
+      "url": "https://media.rss.com/whatsoldisnews/feed.xml"
+    },
+    {
+      "show": "When Shift Happens Podcast",
+      "url": "https://anchor.fm/s/e0b6a644/podcast/rss"
+    },
+    {
+      "show": "Wonders of Relativity",
+      "url": "https://anchor.fm/s/102956534/podcast/rss"
+    },
+    {
+      "show": "New Thinking Allowed Audio Podcast",
+      "url": "https://feed.podbean.com/jmishlove/feed.xml"
+    },
+    {
+      "show": "Community Crossroads with Mark and Rob",
+      "url": "https://www.spreaker.com/show/2680176/episodes/feed"
+    },
+    {
+      "show": "iNTO THE FRAY RADIO - Encounters with the Paranormal",
+      "url": "https://www.spreaker.com/show/6867663/episodes/feed"
+    },
+    {
+      "show": "The Plodcast",
+      "url": "https://feeds.megaphone.fm/GLT4385385584"
+    },
+    {
+      "show": "India Market Open",
+      "url": "https://in-market-open.restlessmoney.com/feed.xml"
+    },
+    {
+      "show": "The Adnan Belushi Conversation",
+      "url": "https://feeds.megaphone.fm/SLENC3769178371"
+    },
+    {
+      "show": "3AW Breakfast with Ross and Russel",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/68e08bf6-6ad9-4ad3-9bb5-a5f500230d87/d6795841-35fd-49d3-a645-a5f500230d91/podcast.rss"
+    },
+    {
+      "show": "CTV News Toronto at Six Podcast",
+      "url": "https://www.omnycontent.com/d/playlist/4809bc8a-e41a-405c-93da-a8cf011df2f4/255d7264-ef1d-430d-9d06-ab170155aae0/0deb6c24-18ae-4df3-8135-ab170156a5ec/podcast.rss"
+    },
+    {
+      "show": "Global National with Dawna Friesen",
+      "url": "https://feeds.megaphone.fm/CORU9124156119"
+    },
+    {
+      "show": "Liberty Lounge Podcast",
+      "url": "https://anchor.fm/s/699da9cc/podcast/rss"
+    },
+    {
+      "show": "UFO Chronicles Podcast",
+      "url": "https://www.spreaker.com/show/3395068/episodes/feed"
+    },
+    {
+      "show": "Ancient Warfare Podcast",
+      "url": "https://rss.libsyn.com/shows/91136/destinations/454542.xml"
+    },
+    {
+      "show": "Garlic & Pearls",
+      "url": "https://feeds.acast.com/public/shows/66da22690ef29103a1a44682"
+    },
+    {
+      "show": "History Time",
+      "url": "https://anchor.fm/s/11ba18260/podcast/rss"
+    },
+    {
+      "show": "The Astrocast: Astronomy & Astrophotography",
+      "url": "https://rss.buzzsprout.com/2299708.rss"
+    },
+    {
+      "show": "THE BIGFOOT PROJECT",
+      "url": "https://anchor.fm/s/111df0a2c/podcast/rss"
+    },
+    {
+      "show": "Where Politics Meets History",
+      "url": "https://feeds.captivate.fm/where-politics-meets-history/"
+    },
+    {
+      "show": "ThursdAI - The top AI news from the past week",
+      "url": "https://api.substack.com/feed/podcast/1801228.rss"
+    },
+    {
+      "show": "Alaska News Nightly - Alaska Public Media",
+      "url": "https://alaskapublic-rss.streamguys1.com/alaskanewsnightly/alaska-news-nightly-alaska-public-media-apple-podcasts.xml"
+    },
+    {
+      "show": "The BelTel",
+      "url": "https://feeds.acast.com/public/shows/65670352d7b5d40012be7324"
+    },
+    {
+      "show": "Podcast episodes – The Secret History of Western Esotericism Podcast (SHWEP)",
+      "url": "https://shwep.net/podcast/feed/"
+    },
+    {
+      "show": "Dr Ed Weir Show",
+      "url": "https://feed.podbean.com/eddiealw/feed.xml"
+    },
+    {
+      "show": "Dogman Encounters Radio",
+      "url": "https://www.spreaker.com/show/5009193/episodes/feed"
+    },
+    {
+      "show": "Barangay Love Stories",
+      "url": "https://feeds.acast.com/public/shows/6ae2af6c660738d6f934d1fa"
+    },
+    {
+      "show": "Death Panel",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:545327328/sounds.rss"
+    },
+    {
+      "show": "Ghost Tales by the Fireside - True Ghost Stories Podcast",
+      "url": "https://rss.art19.com/ghost-tales-by-the-fireside-true-ghost-stories-podcast"
+    },
+    {
+      "show": "Hacker Public Radio",
+      "url": "https://hackerpublicradio.org/hpr_rss.php"
+    },
+    {
+      "show": "History Undone",
+      "url": "https://feeds.acast.com/public/shows/history-undone"
+    },
+    {
+      "show": "Instant Genius",
+      "url": "https://feeds.megaphone.fm/GLT7732401960"
+    },
+    {
+      "show": "Robotics News Minute",
+      "url": "https://automatedpodcasts.com/podcast_rss/01a11f34-596d-74d2-b03f-fb599f78ea31"
+    },
+    {
+      "show": "The Andrew Neil Report",
+      "url": "https://feeds.acast.com/public/shows/6a1efcddd610a774038f30aa"
+    },
+    {
+      "show": "The Denver Gazette",
+      "url": "https://feeds.transistor.fm/the-denver-gazette"
+    },
+    {
+      "show": "Willy Willy Harry Stee...",
+      "url": "https://feeds.acast.com/public/shows/643708c2cf22560011db18ed"
+    },
+    {
+      "show": "Waddle & Silvy",
+      "url": "https://rss.amperwave.net/v2/feed/good-karma/waddle_silvy_itunes/itunes_akrgV"
+    },
+    {
+      "show": "World Insight with Tian Wei",
+      "url": "https://cgtn-radio-data.cgtn.com/rss/programother/151"
+    },
+    {
+      "show": "Washington Today",
+      "url": "https://feeds.megaphone.fm/cspanwashingtontoday"
+    },
+    {
+      "show": "Mornings with Mark Levy",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/e6754990-b39d-4eeb-93c6-a6d4004a2a0b/4d82225b-db34-4036-bb82-a6d4008b620f/podcast.rss"
+    },
+    {
+      "show": "The Hugh Hewitt Show: Highly Concentrated",
+      "url": "https://www.omnycontent.com/d/playlist/5e27a451-e6e6-4c51-aa03-a7370003783c/32413cd1-5c42-4309-8dd3-a8400005b231/f78a8a7c-86bf-4bdf-8b40-a8400005b231/podcast.rss"
+    },
+    {
+      "show": "L.A. Marzulli Insights",
+      "url": "https://feeds.transistor.fm/la-marzulli-insights"
+    },
+    {
+      "show": "Dialogues in Holocaust Studies and the Second World War",
+      "url": "https://rss.buzzsprout.com/2553426.rss"
+    },
+    {
+      "show": "PeerView Neuroscience & Psychiatry CME/CNE/CPE Audio Podcast",
+      "url": "https://c.peerview.com/podcast/xml/neurology_audio.xml"
+    },
+    {
+      "show": "The Howie Carr Radio Network",
+      "url": "https://rss.art19.com/the-howie-carr-radio-network"
+    },
+    {
+      "show": "Hackers Podcast",
+      "url": "https://neverrain.org/xtdata/feed/podcast/"
+    },
+    {
+      "show": "How to Take Over the World",
+      "url": "https://feeds.megaphone.fm/ATHLLC5883700320"
+    },
+    {
+      "show": "In Bed With The Right",
+      "url": "https://media.rss.com/inbedwiththeright/feed.xml"
+    },
+    {
+      "show": "Emergency Medicine Cases",
+      "url": "https://feeds.podcastmirror.com/emergency-medicine-cases"
+    },
+    {
+      "show": "Lesbian Supper Club",
+      "url": "https://anchor.fm/s/ed1beffc/podcast/rss"
+    },
+    {
+      "show": "The Real Estate Marketing Podcast",
+      "url": "https://podcast.therempodcast.com/@rem/feed.xml"
+    },
+    {
+      "show": "The Jeff and Bill Show",
+      "url": "https://www.omnycontent.com/d/playlist/5e27a451-e6e6-4c51-aa03-a7370003783c/c32ee858-a2a2-45cb-bb73-b10a00ee068e/fca33a15-0ae0-46b8-93c2-b10a00ee4eba/podcast.rss"
+    },
+    {
+      "show": "Podcasts – RealAgriculture",
+      "url": "https://www.realagriculture.com/category/podcasts/feed/rss.xml"
+    },
+    {
+      "show": "RealAg Radio – RealAgriculture",
+      "url": "https://www.realagriculture.com/category/podcasts/realag-radio/feed/rss.xml"
+    },
+    {
+      "show": "Hammer and Chisel Performance Podcast",
+      "url": "https://anchor.fm/s/fff8758c/podcast/rss"
+    },
+    {
+      "show": "Radio National Presents",
+      "url": "https://www.abc.net.au/feeds/9602350/podcast.xml"
+    },
+    {
+      "show": "Power & Politics",
+      "url": "https://www.cbc.ca/podcasting/includes/cbcpowerandpolitics.xml"
+    },
+    {
+      "show": "Viva Frei - Recovering Former Litigator! From Law to Politics & Beyond",
+      "url": "https://anchor.fm/s/113668de8/podcast/rss"
+    },
+    {
+      "show": "Scott Carney Investigates",
+      "url": "https://feeds.megaphone.fm/MOSI6784071954"
+    },
+    {
+      "show": "LVL Up Movement",
+      "url": "https://rss.buzzsprout.com/2498995.rss"
+    },
+    {
+      "show": "Lyndal & Crammy on 96.5 Wave FM",
+      "url": "https://www.omnycontent.com/d/playlist/fa326977-3de5-4283-9b8b-af3500c58607/7e352b16-58bd-43e8-bcba-b2dc002c797a/f9dd2d88-5250-420e-9385-b2dc002c7f07/podcast.rss"
+    },
+    {
+      "show": "Paul's Security Weekly (Audio)",
+      "url": "https://rss.libsyn.com/shows/82835/destinations/388575.xml"
+    },
+    {
+      "show": "The Hard Or Soft Show",
+      "url": "https://www.spreaker.com/show/5053856/episodes/feed"
+    },
+    {
+      "show": "London Real News with Brian Rose",
+      "url": "https://anchor.fm/s/ea39b288/podcast/rss"
+    },
+    {
+      "show": "AI Article Readings",
+      "url": "https://api.substack.com/feed/podcast/2280890/s/104910.rss"
+    },
+    {
+      "show": "Australia Overnight",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/8a41f416-1f78-4661-a896-a740008c4060/e5703448-0960-4fbd-b1f2-a740008c406e/podcast.rss"
+    },
+    {
+      "show": "The Sneak Diss Sneaker Podcast",
+      "url": "https://feeds.simplecast.com/p3BDjxmb"
+    },
+    {
+      "show": "Geopolitical Cousins",
+      "url": "https://feeds.captivate.fm/geopolitical-cousins/"
+    },
+    {
+      "show": "Jewish History with Rabbi Dr. Dovid Katz",
+      "url": "https://anchor.fm/s/38c2aa0/podcast/rss"
+    },
+    {
+      "show": "The Deep Dive Radio Show and Nick's Nerd News",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:319209113/sounds.rss"
+    },
+    {
+      "show": "Calm Money Coach",
+      "url": "https://anchor.fm/s/10ee7ecf8/podcast/rss"
+    },
+    {
+      "show": "The Days of Noah",
+      "url": "https://feeds.simplecast.com/rLwdXRgF"
+    },
+    {
+      "show": "Gladio Free Europe",
+      "url": "https://anchor.fm/s/4d855a8c/podcast/rss"
+    },
+    {
+      "show": "SemiAnalysis Weekly",
+      "url": "https://anchor.fm/s/10fbee758/podcast/rss"
+    },
+    {
+      "show": "See You In Court",
+      "url": "https://feed.podbean.com/seeyouincourt/feed.xml"
+    },
+    {
+      "show": "Collect Cash",
+      "url": "https://anchor.fm/s/51a1885c/podcast/rss"
+    },
+    {
+      "show": "The Conversation",
+      "url": "https://www.hawaiipublicradio.org/podcast/the-conversation/rss.xml"
+    },
+    {
+      "show": "Bitcoin Today Recast",
+      "url": "https://anchor.fm/s/1030dc984/podcast/rss"
+    },
+    {
+      "show": "Don't Shoot The Messenger",
+      "url": "https://feeds.megaphone.fm/NTETP8163361832"
+    },
+    {
+      "show": "The Mick Clifford Podcast",
+      "url": "https://feeds.acast.com/public/shows/61b74e13c77fb70012df9539"
+    },
+    {
+      "show": "UNEMPLOYABLE",
+      "url": "https://anchor.fm/s/109fe29dc/podcast/rss"
+    },
+    {
+      "show": "Sask Ag Today on GX94",
+      "url": "https://post.futurimedia.com/cjgx/playlist/rss/8.xml"
+    },
+    {
+      "show": "Extraordinary Life Stories",
+      "url": "https://anchor.fm/s/fae17aa8/podcast/rss"
+    },
+    {
+      "show": "News Bites Scotland",
+      "url": "https://feeds.acast.com/public/shows/697faa1e3dc163046e51eb50"
+    },
+    {
+      "show": "Agriculture Today",
+      "url": "https://www.rrfn.com/feed/agriculture-today-podcast"
+    },
+    {
+      "show": "Wendy Bell Radio Podcast",
+      "url": "https://www.spreaker.com/show/7672766/episodes/feed"
+    },
+    {
+      "show": "Klein/Ally Show: The Podcast",
+      "url": "https://rss.amperwave.net/v2/feed/audacy/48713e44829dfd9b3d3c3222084d9feb"
+    },
+    {
+      "show": "The Solo Bureau",
+      "url": "https://feeds.acast.com/public/shows/6a8e7775d96ec0ba18b93c6e"
+    },
+    {
+      "show": "The Vassy Kapelos Show",
+      "url": "https://www.omnycontent.com/d/playlist/4809bc8a-e41a-405c-93da-a8cf011df2f4/608f8168-c28b-48f4-9f0d-af69015e2405/23a027eb-7f66-4a75-9719-af690160493f/podcast.rss"
+    },
+    {
+      "show": "Joe Lonsdale: American Optimist",
+      "url": "https://api.substack.com/feed/podcast/1231981.rss"
+    },
+    {
+      "show": "Big Cat Conversations",
+      "url": "https://rss.buzzsprout.com/523069.rss"
+    },
+    {
+      "show": "Truecopy THINK - Malayalam Podcasts",
+      "url": "https://anchor.fm/s/fd484df8/podcast/rss"
+    },
+    {
+      "show": "Dark Histories",
+      "url": "https://rss.pdrl.fm/df6afb/feeds.megaphone.fm/ARML6519154570"
+    },
+    {
+      "show": "News in Pacific Languages",
+      "url": "https://www.rnz.co.nz/acast/pacificlangaugesnews.rss"
+    },
+    {
+      "show": "Property Investing Insights with Right Property Group",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:262737277/sounds.rss"
+    },
+    {
+      "show": "Elephants in Rooms",
+      "url": "https://podcastb10cbe.podigee.io/feed/mp3"
+    },
+    {
+      "show": "Let's Talk Money with Monika Halan",
+      "url": "https://anchor.fm/s/eb5bdc90/podcast/rss"
+    },
+    {
+      "show": "Spy Craft",
+      "url": "https://www.spreaker.com/show/4620758/episodes/feed"
+    },
+    {
+      "show": "WNHH Community Radio",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:166468054/sounds.rss"
+    },
+    {
+      "show": "Forensic Psychology",
+      "url": "https://www.spreaker.com/show/4141752/episodes/feed"
+    },
+    {
+      "show": "Stories of Special Forces Operators",
+      "url": "https://www.spreaker.com/show/4960351/episodes/feed"
+    },
+    {
+      "show": "Alberta at Noon",
+      "url": "https://www.cbc.ca/podcasting/includes/calgwildrose.xml"
+    },
+    {
+      "show": "Pensacola Expert Panel",
+      "url": "https://feeds.castos.com/8j42"
+    },
+    {
+      "show": "Talk Georgia",
+      "url": "https://anchor.fm/s/1049ef6b0/podcast/rss"
+    },
+    {
+      "show": "Inside Politics",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/562f6523-038e-46d4-8249-b12b005f063d/f0d81cb1-6f19-4e3e-8cdb-b12b00610619/podcast.rss"
+    },
+    {
+      "show": "The Dozen with Liam Tuffs",
+      "url": "https://anchor.fm/s/1018ed6c0/podcast/rss"
+    },
+    {
+      "show": "The Tech Report",
+      "url": "https://feeds.acast.com/public/shows/6981ee67d77e5e94dcca521a"
+    },
+    {
+      "show": "The Winston Marshall Show",
+      "url": "https://anchor.fm/s/111987828/podcast/rss"
+    },
+    {
+      "show": "Uncomfortable Conversations with Josh Szeps",
+      "url": "https://rss2.flightcast.com/xyn5mjsinppqgkzd8sabx4uz.xml"
+    },
+    {
+      "show": "IDN Podcast -Broadcasting news and current events",
+      "url": "https://media.rss.com/infographicsdailynews/feed.xml"
+    },
+    {
+      "show": "Bharatvaarta",
+      "url": "https://feeds.megaphone.fm/ISP3702207916"
+    },
+    {
+      "show": "The Kyle Seraphin Show",
+      "url": "https://anchor.fm/s/ff015f40/podcast/rss"
+    },
+    {
+      "show": "Bad Faith",
+      "url": "https://badfaith.libsyn.com/rss"
+    },
+    {
+      "show": "UnDisciplined",
+      "url": "https://www.upr.org/podcasts/103321/rss.xml"
+    },
+    {
+      "show": "Machine Learning Street Talk (MLST)",
+      "url": "https://anchor.fm/s/1e4a0eac/podcast/rss"
+    },
+    {
+      "show": "Aarhus Ugentlig Weekly",
+      "url": "https://media.rss.com/aarhus-ugentlig-weekly/feed.xml"
+    },
+    {
+      "show": "She Matters",
+      "url": "https://feeds.acast.com/public/shows/68dca316d5c8a1f9b332dcbd"
+    },
+    {
+      "show": "The Business",
+      "url": "https://feeds.acast.com/public/shows/db63e563-1a27-4446-8f4a-06473a5b69a2"
+    },
+    {
+      "show": "Living Myth",
+      "url": "https://rss.libsyn.com/shows/89389/destinations/441422.xml"
+    },
+    {
+      "show": "Best Stocks Now with Bill Gunderson",
+      "url": "https://feed.podbean.com/pwstreet/feed.xml"
+    },
+    {
+      "show": "Thoughtful Money with Adam Taggart",
+      "url": "https://anchor.fm/s/eca7b164/podcast/rss"
+    },
+    {
+      "show": "Drive with John Perlman",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/59b71d75-c9fc-4e28-bb9d-a6f300c4e1ba/69dc011d-9c74-4be4-93a7-ac2700cefb00/podcast.rss"
+    },
+    {
+      "show": "Afternoon Drive with John Maytham",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/e2113905-04ff-472c-9fff-a6cd00b63b20/cab9ce5d-42b6-4239-9177-a6cd00b6d1ff/podcast.rss"
+    },
+    {
+      "show": "Glenn Diesen - Greater Eurasia Podcast",
+      "url": "https://anchor.fm/s/fa789f4c/podcast/rss"
+    },
+    {
+      "show": "Commotion with Elamin Abdelmahmoud",
+      "url": "https://www.cbc.ca/podcasting/includes/commotion.xml"
+    },
+    {
+      "show": "Trading Secrets",
+      "url": "https://rss.pdrl.fm/faf341/feeds.megaphone.fm/tradingsecrets"
+    },
+    {
+      "show": "Safety Third",
+      "url": "https://feeds.redcircle.com/c6d2e869-22ae-4e68-b88e-e1957d070d3a"
+    },
+    {
+      "show": "Movies and Booze on Moncrieff",
+      "url": "https://rss.podplaystudio.com/2757.xml"
+    },
+    {
+      "show": "Wisdom From North - with Jannecke",
+      "url": "https://feeds.acast.com/public/shows/6352457f7d66e80011cda56b"
+    },
+    {
+      "show": "The Georgia Politics Podcast",
+      "url": "https://georgiapolitics.libsyn.com/rss"
+    },
+    {
+      "show": "Americano",
+      "url": "https://access.acast.com/rss/68358f38e1abc4be6b02e111/default"
+    },
+    {
+      "show": "Alaska Morning News",
+      "url": "https://alaskapublic-rss.streamguys1.com/alaskamorningnews/alaska-morning-news-apple-podcasts.xml"
+    },
+    {
+      "show": "Fixate Today, Gone Tomorrow",
+      "url": "https://feeds.zencastr.com/f/UXZylWWj.rss"
+    },
+    {
+      "show": "Zero Knowledge",
+      "url": "https://feeds.captivate.fm/zeroknowledge/"
+    },
+    {
+      "show": "Canadian IP voices",
+      "url": "https://feeds.simplecast.com/Zd3oeWec"
+    },
+    {
+      "show": "Ham Radio 2.0",
+      "url": "https://www.spreaker.com/show/2042782/episodes/feed"
+    },
+    {
+      "show": "The Short Coat: An Inside Look at Getting Into and Getting Through Medical School",
+      "url": "https://theshortcoat.com/feed/podcast/"
+    },
+    {
+      "show": "Scott Slade's Georgia",
+      "url": "https://rss-cmg.streamguys1.com/atlanta/atl750/scott-slades-georgia.xml"
+    },
+    {
+      "show": "Hang Out with Sean Hannity",
+      "url": "https://feeds.megaphone.fm/FOXM2742726179"
+    },
+    {
+      "show": "JFK The Enduring Secret",
+      "url": "https://rss.buzzsprout.com/1622491.rss"
+    },
+    {
+      "show": "The Standup with ThePrimeagen",
+      "url": "https://rss2.flightcast.com/pmgqiszts7kfhopzaq8el6yw.xml"
+    },
+    {
+      "show": "Switched On",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/01a10738-3608-4dec-883c-ae3c00026b36/6d114f63-833d-4b78-bbf5-ae3c00026b44/podcast.rss"
+    },
+    {
+      "show": "The Art of the Brand",
+      "url": "https://anchor.fm/s/df8a58ec/podcast/rss"
+    },
+    {
+      "show": "Rabbit Hole Recap",
+      "url": "https://feeds.fountain.fm/0EAzqUaM4qqanDr1qNuK"
+    },
+    {
+      "show": "The Nietzsche Podcast",
+      "url": "https://anchor.fm/s/471f49a0/podcast/rss"
+    },
+    {
+      "show": "The Jamie Sea Show",
+      "url": "https://feeds.redcircle.com/7ddd6f9f-b8cf-46cc-b050-0bff6e594dd2"
+    },
+    {
+      "show": "The Fourcast",
+      "url": "https://anchor.fm/s/1056b19ac/podcast/rss"
+    },
+    {
+      "show": "In Research Of",
+      "url": "https://rss.libsyn.com/shows/204836/destinations/1467629.xml"
+    },
+    {
+      "show": "Saving Lives In Slow Motion",
+      "url": "https://feeds.acast.com/public/shows/60b20104ffcfab00117e6199"
+    },
+    {
+      "show": "West of Centre",
+      "url": "https://www.cbc.ca/podcasting/includes/westofcentre.xml"
+    },
+    {
+      "show": "Commune with Jeff Krasno",
+      "url": "https://feeds.megaphone.fm/SHM3644470618"
+    },
+    {
+      "show": "Typology",
+      "url": "https://rss.libsyn.com/shows/100478/destinations/528815.xml"
+    },
+    {
+      "show": "Artificial Intelligence Podcast: ChatGPT, Claude, Midjourney and all other AI Tools",
+      "url": "https://api.riverside.com/hosting/OxGqCI0L.rss"
+    },
+    {
+      "show": "Cameron Hanes - Keep Hammering Collective",
+      "url": "https://feeds.megaphone.fm/KHC3864819137"
+    },
+    {
+      "show": "Modern CTO",
+      "url": "https://feeds.megaphone.fm/LDB8042666505"
+    },
+    {
+      "show": "Onramp Bitcoin Media",
+      "url": "https://anchor.fm/s/e01a5d48/podcast/rss"
+    },
+    {
+      "show": "Chicago News Weekly (Behind the Cover)",
+      "url": "https://www.spreaker.com/show/6765229/episodes/feed"
+    },
+    {
+      "show": "Voice of California Agriculture",
+      "url": "https://anchor.fm/s/f3b4a7b4/podcast/rss"
+    },
+    {
+      "show": "Doom Debates!",
+      "url": "https://api.substack.com/feed/podcast/1777870.rss"
+    },
+    {
+      "show": "Prabh Nair",
+      "url": "https://anchor.fm/s/4dbb0ab0/podcast/rss"
+    },
+    {
+      "show": "News at One",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/cf2936ab-cba6-49c9-88bc-b2ac0167701a/50ff19f8-e6fb-45e8-b8fe-b2ac01677024/podcast.rss"
+    },
+    {
+      "show": "Shifting Focus with John Bunn",
+      "url": "https://rss.libsyn.com/shows/133664/destinations/820262.xml"
+    },
+    {
+      "show": "Money & Macro Talks",
+      "url": "https://anchor.fm/s/b3b74f7c/podcast/rss"
+    },
+    {
+      "show": "Iain Dale - The Whole Show",
+      "url": "https://feeds.captivate.fm/iain-dale-the-whole/"
+    },
+    {
+      "show": "The Beyond Tomorrow Podcast with Julian Issa",
+      "url": "https://feeds.simplecast.com/ZoLt89LZ"
+    },
+    {
+      "show": "DefenceReport: Wires Brief",
+      "url": "https://feeds.acast.com/public/shows/6a43a968c2fe1c7f491b8606"
+    },
+    {
+      "show": "Afternoons with Relebogile Mabotja",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/cb74bf4e-c361-4a7e-b2a3-adff01458e89/dcebc008-5b30-4149-8248-adff0146dae3/podcast.rss"
+    },
+    {
+      "show": "Infinite Loops",
+      "url": "https://rss.libsyn.com/shows/226841/destinations/1666472.xml"
+    },
+    {
+      "show": "Energy Empire",
+      "url": "https://anchor.fm/s/10f8b78f0/podcast/rss"
+    },
+    {
+      "show": "everybody has a secret",
+      "url": "https://feeds.megaphone.fm/ASEMS8895807375"
+    },
+    {
+      "show": "SASQUATCH THEORY",
+      "url": "https://www.spreaker.com/show/6232466/episodes/feed"
+    },
+    {
+      "show": "Alcohol-Free Lifestyle",
+      "url": "https://rss.libsyn.com/shows/274292/destinations/5070460.xml"
+    },
+    {
+      "show": "High Scrollers",
+      "url": "https://www.omnycontent.com/d/playlist/2fb3740d-3436-44af-8cc0-a91900716aa5/546343eb-d73c-4d57-b16e-b05f00183a62/d6da12ce-bbc4-45f4-8d0d-b05f0018ace6/podcast.rss"
+    },
+    {
+      "show": "More Than Speculation | The Chill Crypto Convo",
+      "url": "https://anchor.fm/s/f8d7082c/podcast/rss"
+    },
+    {
+      "show": "Supernatural Confessions",
+      "url": "https://feeds.acast.com/public/shows/69d4da06bfb0dc501b2ef5c2"
+    },
+    {
+      "show": "UAP Files Podcast",
+      "url": "https://anchor.fm/s/e3a2d760/podcast/rss"
+    },
+    {
+      "show": "UK Business Journal",
+      "url": "https://feed.podbean.com/ukbusinessjournal/feed.xml"
+    },
+    {
+      "show": "The Neil Prendeville Show | Cork's RedFM",
+      "url": "https://rss.podplaystudio.com/2850.xml"
+    },
+    {
+      "show": "Trent Loos Podcast",
+      "url": "https://anchor.fm/s/159d2078/podcast/rss"
+    },
+    {
+      "show": "Palace Confidential",
+      "url": "https://feeds.acast.com/public/shows/6846a555f47b55b37a18bff2"
+    },
+    {
+      "show": "Above Asking, Content Marketing and Real Estate Branding Strategy for Real Estate Agents",
+      "url": "https://feeds.captivate.fm/above-asking/"
+    },
+    {
+      "show": "Breaking Down: Collapse",
+      "url": "https://feeds.acast.com/public/shows/64e11b3fcc399200115010f0"
+    },
+    {
+      "show": "Dale Elliott Podcast",
+      "url": "https://media.rss.com/daleelliottjr/feed.xml"
+    },
+    {
+      "show": "Dr. Chapa’s OBGYN Clinical Pearls",
+      "url": "https://anchor.fm/s/2e36780/podcast/rss"
+    },
+    {
+      "show": "Elevate with Robert Glazer",
+      "url": "https://rss.introcast.io/1454045560/feeds.megaphone.fm/YAP1389722176"
+    },
+    {
+      "show": "Fast Talk",
+      "url": "https://feeds.megaphone.fm/FL6957223658"
+    },
+    {
+      "show": "FidelityConnects",
+      "url": "https://feed.podbean.com/fidelitycanada/feed.xml"
+    },
+    {
+      "show": "Focus Check",
+      "url": "https://feeds.acast.com/public/shows/6b0d43b140016c653711f1d0"
+    },
+    {
+      "show": "Green Signals",
+      "url": "https://anchor.fm/s/e87fffec/podcast/rss"
+    },
+    {
+      "show": "Hey Jonas!",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/e1bf9c31-b143-4cab-9326-b435011facc4/207c15f2-8abc-4ee3-af74-b435011fb18c/podcast.rss"
+    },
+    {
+      "show": "How Haunted? Podcast | Horrible Histories, Real Life Ghost Stories, and Paranormal Investigations from Some of the Most Haunt",
+      "url": "https://feeds.megaphone.fm/SGMKL4246817726"
+    },
+    {
+      "show": "In The Loop",
+      "url": "https://feeds.simplecast.com/aWFZJL9m"
+    },
+    {
+      "show": "Neuroscience of Coaching",
+      "url": "https://feeds.transistor.fm/neuroscience-of-coaching"
+    },
+    {
+      "show": "The Metabolism and Menopause Podcast",
+      "url": "https://anchor.fm/s/d58e5514/podcast/rss"
+    },
+    {
+      "show": "The Mineral Rights Podcast: Mineral Rights | Royalties | Oil and Gas | Matt Sands",
+      "url": "https://rss.libsyn.com/shows/124677/destinations/739926.xml"
+    },
+    {
+      "show": "The Burros of Berea Podcast",
+      "url": "https://media.rss.com/burrosofberea/feed.xml"
+    },
+    {
+      "show": "Oliver Callan",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/c71911cc-87ae-4e9e-a306-b2ac016796f4/3b0a131e-8a63-410a-b7fd-b2ac016796fd/podcast.rss"
+    },
+    {
+      "show": "Interprofessional Critical Care Network (ICCN) Podcast",
+      "url": "https://api.substack.com/feed/podcast/8374510.rss"
+    },
+    {
+      "show": "That's Absurd Please Elaborate",
+      "url": "https://rss.art19.com/thats-absurd-please-elaborate"
+    },
+    {
+      "show": "The Neon Show",
+      "url": "https://rss.buzzsprout.com/1601695.rss"
+    },
+    {
+      "show": "Best of LinkedIn: Smart Build & Manufacturing",
+      "url": "https://frenus-manufacturing.podigee.io/feed/mp3"
+    },
+    {
+      "show": "Perspectives",
+      "url": "https://www.northernpublicradio.org/perspectives/rss.xml"
+    },
+    {
+      "show": "The Midday Report with Mandy Wiener",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/fe8d1a9a-a053-424d-9f40-a57500d5394b/18146681-7843-46cf-9a9c-a57500d59fe7/podcast.rss"
+    },
+    {
+      "show": "Climate Curious",
+      "url": "https://feeds.acast.com/public/shows/66a7865521900db7d7f9ae06"
+    },
+    {
+      "show": "This is Money Podcast",
+      "url": "https://feeds.acast.com/public/shows/69a5aa3811f5657dedfff2bd"
+    },
+    {
+      "show": "Daily Maverick",
+      "url": "https://feeds.simplecast.com/v9bQiEYF"
+    },
+    {
+      "show": "🇨🇦 The Swine it Podcast Show Canada",
+      "url": "https://feeds.redcircle.com/0094e833-c4cf-4555-9dcd-94084b6cdfb8"
+    },
+    {
+      "show": "Critical Thinking - Bug Bounty Podcast",
+      "url": "https://feeds.cohostpodcasting.com/y3zHW5ae"
+    },
+    {
+      "show": "Embracing Marketing Mistakes",
+      "url": "https://rss.buzzsprout.com/2206375.rss"
+    },
+    {
+      "show": "Kitces and Carl - Real Talk for Real Financial Advisors",
+      "url": "https://rss.libsyn.com/shows/193334/destinations/1362281.xml"
+    },
+    {
+      "show": "Late Night Live",
+      "url": "https://www.abc.net.au/feeds/2890646/podcast.xml"
+    },
+    {
+      "show": "Late Night Live - Separate stories podcast",
+      "url": "https://www.abc.net.au/feeds/2890652/podcast.xml"
+    },
+    {
+      "show": "Money And Wealth With John Hope Bryant",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/2b9e5b3d-5b65-45fd-b3cb-b07501367030/34f4051e-85fe-4cdb-890c-b0750136f10a/podcast.rss"
+    },
+    {
+      "show": "Nightlife",
+      "url": "https://www.abc.net.au/feeds/7642312/podcast.xml"
+    },
+    {
+      "show": "Peptide of The Week",
+      "url": "https://anchor.fm/s/1058fab64/podcast/rss"
+    },
+    {
+      "show": "Smart Money Happy Hour with Rachel Cruze and George Kamel",
+      "url": "https://feeds.megaphone.fm/smartmoneyhappyhour"
+    },
+    {
+      "show": "Texas Minute",
+      "url": "https://feeds.transistor.fm/texas-minute"
+    },
+    {
+      "show": "The Everyday Millionaire (TEDM) and The MindShui Way Podcast",
+      "url": "https://feed.podbean.com/theeverydaymillionaire/feed.xml"
+    },
+    {
+      "show": "The Master of Demon Gorge: A Chinese History Podcast",
+      "url": "https://rss.buzzsprout.com/1788225.rss"
+    },
+    {
+      "show": "The Paikin Podcast",
+      "url": "https://feeds.simplecast.com/OWgXNYyZ"
+    },
+    {
+      "show": "The Peak Daily",
+      "url": "https://feeds.transistor.fm/the-peak-daily"
+    },
+    {
+      "show": "The Science of Happiness",
+      "url": "https://rss.pdrl.fm/0f808e/feeds.feedburner.com/TheScienceOfHappiness"
+    },
+    {
+      "show": "The Think Media Podcast",
+      "url": "https://rss.buzzsprout.com/391945.rss"
+    },
+    {
+      "show": "Tudors Dynasty & Beyond",
+      "url": "https://anchor.fm/s/8c62fbb0/podcast/rss"
+    },
+    {
+      "show": "We Ride at Dawn (ish)",
+      "url": "https://feeds.megaphone.fm/DEARMEDIALLC5553558393"
+    },
+    {
+      "show": "Destination Terror",
+      "url": "https://feeds.megaphone.fm/destinationterror"
+    },
+    {
+      "show": "Family Secrets",
+      "url": "https://feeds.megaphone.fm/LEME7319238199"
+    },
+    {
+      "show": "The Intercept Briefing",
+      "url": "https://feeds.acast.com/public/shows/f5b64019-68c3-57d4-b70b-043e63e5cbf6"
+    },
+    {
+      "show": "The Next Big Idea",
+      "url": "https://feeds.megaphone.fm/LI1683199352"
+    },
+    {
+      "show": "Skeptics with a K",
+      "url": "https://rss.libsyn.com/shows/21374/destinations/5567023.xml"
+    },
+    {
+      "show": "Investigative Table Podcast",
+      "url": "https://podcast.zenomedia.com/api/public/podcasts/agxzfnplbm8tc3RhdHNyKwsSCkF1dGhFbnRpdHkYgICQnqLn9wgMCxIHUG9kY2FzdBiAgNCftNnhCgyiAQdsaWJyYXJ5/rss"
+    },
+    {
+      "show": "The Dose",
+      "url": "https://www.cbc.ca/podcasting/includes/thedose.xml"
+    },
+    {
+      "show": "We Regret To Inform You: The Rejection Podcast",
+      "url": "https://feeds.acast.com/public/shows/579f9a74-5b9f-4508-b687-15873dad6d11"
+    },
+    {
+      "show": "Marty in the Morning",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/7dc1bacc-e33f-4f48-ad1f-b2b400fad08a/be0b18ca-31e6-43dc-81d5-b2b400fad09f/podcast.rss"
+    },
+    {
+      "show": "A Little Bit Culty",
+      "url": "https://rss.pdrl.fm/894de1/feeds.acast.com/public/shows/6ae8baec375d48fb430b9032"
+    },
+    {
+      "show": "Aaron Mahnke's Cabinet of Curiosities",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/e062c374-9a39-42fa-888f-ae2c007b3c85/f0f95fe5-d5de-4abe-ada4-ae2c007b3c8e/podcast.rss"
+    },
+    {
+      "show": "Bendy Bodies with Dr. Linda Bluestein",
+      "url": "https://feeds.megaphone.fm/bendybodies"
+    },
+    {
+      "show": "BJD Talks",
+      "url": "https://rss.buzzsprout.com/2615997.rss"
+    },
+    {
+      "show": "CitiesSpeak With Clarence Anthony",
+      "url": "https://rss.buzzsprout.com/1962410.rss"
+    },
+    {
+      "show": "CitizenCast",
+      "url": "https://rss.libsyn.com/shows/113103/destinations/634490.xml"
+    },
+    {
+      "show": "Clock It with Symone & Eugene",
+      "url": "https://feeds.simplecast.com/umlz4Xxx"
+    },
+    {
+      "show": "DecaMillionaire Decoded",
+      "url": "https://rss.libsyn.com/shows/112015/destinations/624348.xml"
+    },
+    {
+      "show": "Extend Podcast with Darshan Shah, MD",
+      "url": "https://rss.libsyn.com/shows/551312/destinations/4758622.xml"
+    },
+    {
+      "show": "Hacker And The Fed",
+      "url": "https://feeds.megaphone.fm/CON9079456418"
+    },
+    {
+      "show": "HEAL with Kelly",
+      "url": "https://feeds.megaphone.fm/healpodcast"
+    },
+    {
+      "show": "Herpetological Highlights",
+      "url": "https://feed.podbean.com/herphighlights/feed.xml"
+    },
+    {
+      "show": "NZ Business Podcast - Paul Spain",
+      "url": "https://feeds.captivate.fm/nz-business/"
+    },
+    {
+      "show": "Philly Mag Today",
+      "url": "https://rss.libsyn.com/shows/600305/destinations/5223085.xml"
+    },
+    {
+      "show": "Private Equity Experience",
+      "url": "https://rss.buzzsprout.com/2415714.rss"
+    },
+    {
+      "show": "REAL AF with Andy Frisella",
+      "url": "https://rss.libsyn.com/shows/67940/destinations/278377.xml"
+    },
+    {
+      "show": "Ridiculous Crime",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/0b4bcc39-7ba2-453f-aaac-ae510011dd80/3a4c50f5-ff69-4807-aa26-ae510011dd8e/podcast.rss"
+    },
+    {
+      "show": "Shipwrecks and Sea Dogs",
+      "url": "https://rss.introcast.io/1640165188/feeds.megaphone.fm/RVS9175208713"
+    },
+    {
+      "show": "SignalsAZ.com - Arizona News Podcast",
+      "url": "https://rss.buzzsprout.com/1660648.rss"
+    },
+    {
+      "show": "The Oprah Podcast",
+      "url": "https://rss.art19.com/the-oprah-podcast"
+    },
+    {
+      "show": "The Thrifty Traveler Podcast",
+      "url": "https://feeds.simplecast.com/MFk8PVUG"
+    },
+    {
+      "show": "To The Contrary with Charlie Sykes",
+      "url": "https://feeds.acast.com/public/shows/67a407e5340a5590cd2953ad"
+    },
+    {
+      "show": "Trooper's Crime Desk | True Crime & Investigation",
+      "url": "https://api.riverside.com/hosting/RAyojzdR.rss"
+    },
+    {
+      "show": "The Clement Manyathela Show",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/366c625b-e6db-4376-8e27-a6f300c8de6f/4b2990fe-a25d-4dca-afbf-a6f300cfc2ae/podcast.rss"
+    },
+    {
+      "show": "Engineering Matters",
+      "url": "https://engineeringmatters.reby.media/feed/podcast/"
+    },
+    {
+      "show": "Dave Explains the Economy in Plain English",
+      "url": "https://feeds.transistor.fm/dave-explains-the-economy-in-plain-english"
+    },
+    {
+      "show": "Power Women with Victoria Schneps",
+      "url": "https://podcasts.schnepsmedia.com/podcast/power-women/feed/"
+    },
+    {
+      "show": "Talking Headways: A Streetsblog Podcast",
+      "url": "https://rss.libsyn.com/shows/49347/destinations/170891.xml"
+    },
+    {
+      "show": "The Sentient Code: AI and Robotics",
+      "url": "https://www.spreaker.com/show/6883480/episodes/feed"
+    },
+    {
+      "show": "APTN News Brief",
+      "url": "https://rss.libsyn.com/shows/319877/destinations/2586419.xml"
+    },
+    {
+      "show": "Coffee Convos with Kail Lowry and Lindsie Chrisley",
+      "url": "https://rss.pdrl.fm/50dbd8/rss.art19.com/coffee-convos"
+    },
+    {
+      "show": "Dying of Embarrassment",
+      "url": "https://feeds.megaphone.fm/YAP4294764338"
+    },
+    {
+      "show": "She's Just Getting Started: Starting a business, pursuing your passion, make money doing what you love❤️",
+      "url": "https://rss.buzzsprout.com/549886.rss"
+    },
+    {
+      "show": "The FIT4Privacy Podcast | Exploring ISO Standards AI Privacy | Grow Skills Store",
+      "url": "https://anchor.fm/s/19df7d48/podcast/rss"
+    },
+    {
+      "show": "The McKinsey Podcast",
+      "url": "https://www.omnycontent.com/d/playlist/708664bd-6843-4623-8066-aede00ce0c8a/3f6f52af-fba1-496d-b11b-af040139456a/bfe0b44a-082f-495a-952a-af0401394590/podcast.rss"
+    },
+    {
+      "show": "The Safeguarding and Domestic Abuse Sector Podcast",
+      "url": "https://rss.libsyn.com/shows/325733/destinations/2649980.xml"
+    },
+    {
+      "show": "ECR Traffic",
+      "url": "https://iono.fm/rss/chan/3101"
+    },
+    {
+      "show": "The Inside Story Podcast",
+      "url": "https://www.omnycontent.com/d/playlist/9c074afa-3313-47e8-b802-a9f900789975/223113c5-ff31-4f9a-b650-ada90106df0f/7c994764-510f-469f-80a3-ada901076c74/podcast.rss"
+    },
+    {
+      "show": "The Follio Property Podcast",
+      "url": "https://rss2.flightcast.com/jwhqdtms5tn863yz1neoe778.xml"
+    },
+    {
+      "show": "KVNF Regional Newscast",
+      "url": "https://www.kvnf.org/podcast/kvnf-regional-newscast/rss.xml"
+    },
+    {
+      "show": "RETIRED FEED - Right to Life Radio",
+      "url": "https://rss.libsyn.com/shows/37093/destinations/98430.xml"
+    },
+    {
+      "show": "Right to Life Radio",
+      "url": "https://feeds.rtlca.org/right-to-life-radio/rtlr.xml"
+    },
+    {
+      "show": "Morning Ireland",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/4bdb5f54-2ef5-4158-b209-b2ac0167b41c/fe02628d-ab87-4607-a20e-b2ac0167b428/podcast.rss"
+    },
+    {
+      "show": "30 Minutes to President's Club | No-Nonsense Sales",
+      "url": "https://feeds.megaphone.fm/30mpc"
+    },
+    {
+      "show": "Airline Weekly Lounge",
+      "url": "https://feeds.megaphone.fm/SKIFT6592675012"
+    },
+    {
+      "show": "Cruise News Today",
+      "url": "https://cruiseradionews.libsyn.com/rss"
+    },
+    {
+      "show": "Cruise Radio: Weekly Cruise News & Travel Tips",
+      "url": "https://rss.libsyn.com/shows/45478/destinations/148309.xml"
+    },
+    {
+      "show": "Done & Dunne",
+      "url": "https://feeds.megaphone.fm/donedunne"
+    },
+    {
+      "show": "Eckhart Tolle: Essential Teachings",
+      "url": "https://feeds.acast.com/public/shows/69ca848bc28a24a07fd159ec"
+    },
+    {
+      "show": "Faith Adjacent",
+      "url": "https://rss.art19.com/faith-adjacent"
+    },
+    {
+      "show": "Good Guys",
+      "url": "https://feeds.megaphone.fm/DEARMEDIALLC8184076413"
+    },
+    {
+      "show": "Happier in Hollywood",
+      "url": "https://feeds.megaphone.fm/LEME3032179732"
+    },
+    {
+      "show": "Literally! With Rob Lowe",
+      "url": "https://feeds.simplecast.com/_SOsoLHg"
+    },
+    {
+      "show": "Mysteries at the Museum",
+      "url": "https://rss.introcast.io/1630446849/feeds.acast.com/public/shows/64f0c4510cd0a20011a2c067"
+    },
+    {
+      "show": "Pitchfork Politics",
+      "url": "https://feeds.megaphone.fm/pitchforkpolitics"
+    },
+    {
+      "show": "Public Health Entrepreneurs",
+      "url": "https://rss.libsyn.com/shows/520258/destinations/4466853.xml"
+    },
+    {
+      "show": "Say More",
+      "url": "https://feeds.megaphone.fm/TPG4149271018"
+    },
+    {
+      "show": "Southern Gothic",
+      "url": "https://feeds.megaphone.fm/ARML5182692989"
+    },
+    {
+      "show": "Tech Won't Save Us",
+      "url": "https://rss.buzzsprout.com/1004689.rss"
+    },
+    {
+      "show": "The Science of Birds",
+      "url": "https://rss.buzzsprout.com/937816.rss"
+    },
+    {
+      "show": "The WARC Podcast",
+      "url": "https://feeds.simplecast.com/qd8sj_Xf"
+    },
+    {
+      "show": "This Is Actually Happening",
+      "url": "https://rss.art19.com/this-is-actually-happening-podcast"
+    },
+    {
+      "show": "Trashy Divorces",
+      "url": "https://feeds.megaphone.fm/trashydivorces"
+    },
+    {
+      "show": "The Hard Yarns Podcast",
+      "url": "https://anchor.fm/s/9756a08/podcast/rss"
+    },
+    {
+      "show": "Bitesize Business Breakfast Podcast",
+      "url": "https://feeds.simplecast.com/tcFVyDap"
+    },
+    {
+      "show": "God's Eye View",
+      "url": "https://www.spreaker.com/show/6550315/episodes/feed"
+    },
+    {
+      "show": "I've Had It",
+      "url": "https://feeds.megaphone.fm/QCD4689752698"
+    },
+    {
+      "show": "Stormont Sources",
+      "url": "https://feeds.acast.com/public/shows/67a0e00da78c5e076777bb77"
+    },
+    {
+      "show": "Digital Diplomacy",
+      "url": "https://feed.podbean.com/esenermis/feed.xml"
+    },
+    {
+      "show": "The Joe Walker Podcast",
+      "url": "https://rss2.flightcast.com/s5p6huzb5ir6j0mrlapnqzay.xml"
+    },
+    {
+      "show": "Drive with James Willis",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/627698af-6f84-4e21-b888-abc300496f3a/e8c4d339-01d7-4985-9abc-abc3004ce986/podcast.rss"
+    },
+    {
+      "show": "Drive with Jacqui Felgate",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/5235223a-d62e-4d2b-bbcf-a6270046437b/172804f0-cae6-48f8-9759-a62700464380/podcast.rss"
+    },
+    {
+      "show": "BC Today",
+      "url": "https://www.cbc.ca/podcasting/includes/bcalmanac.xml"
+    },
+    {
+      "show": "Gypsy Tales",
+      "url": "https://rss.art19.com/gypsy-tales"
+    },
+    {
+      "show": "Second Nature",
+      "url": "https://rss.buzzsprout.com/2251696.rss"
+    },
+    {
+      "show": "Sliced Bread",
+      "url": "https://podcasts.files.bbci.co.uk/p0my6g8q.rss"
+    },
+    {
+      "show": "The Pulse",
+      "url": "https://publicfeeds.net/f/12369/thepulse.xml"
+    },
+    {
+      "show": "World & Pacific News",
+      "url": "https://www.rnz.co.nz/acast/worldandpacificnews.rss"
+    },
+    {
+      "show": "LiSTNR Central Queensland Local News",
+      "url": "https://www.omnycontent.com/d/playlist/566281f8-200e-4c9f-8378-a4870055423b/8e8fb249-644b-4f26-9473-abf90032c10e/fcf81dba-40c2-4f86-af51-ae750016767c/podcast.rss"
+    },
+    {
+      "show": "Both Sides Now",
+      "url": "https://feeds.acast.com/public/shows/6a21eb3b1ddbe06b3a037619"
+    },
+    {
+      "show": "The Duran Podcast",
+      "url": "https://anchor.fm/s/fc3f6c34/podcast/rss"
+    },
+    {
+      "show": "Ali the Agent | Real Estate Agent Business & Marketing",
+      "url": "https://feeds.transistor.fm/ali-the-agent-real-estate-agent-business-marketing"
+    },
+    {
+      "show": "PM",
+      "url": "https://www.abc.net.au/feeds/8547424/podcast.xml"
+    },
+    {
+      "show": "3AW Mornings with Tom Elliott",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/206b9d1f-4f93-4a3e-a705-a62100147207/ff9646ab-566d-4f4a-ad17-a6210014720b/podcast.rss"
+    },
+    {
+      "show": "Chain Reaction by ACS",
+      "url": "https://rss.buzzsprout.com/2599310.rss"
+    },
+    {
+      "show": "How Leaders Lead with David Novak",
+      "url": "https://feeds.megaphone.fm/howleaderslead"
+    },
+    {
+      "show": "Personal Finance with Ravi Sharma | Australian Finance & Property Podcast",
+      "url": "https://anchor.fm/s/f99357fc/podcast/rss"
+    },
+    {
+      "show": "Ramble with Joe McGucken",
+      "url": "https://www.omnycontent.com/d/playlist/c7d3b33c-f943-4afb-8665-b0b200e579f7/5d57f375-4f50-4e80-a389-b46600fd7f2f/9ee800c5-47b9-4d2c-a49a-b46600fd83bb/podcast.rss"
+    },
+    {
+      "show": "Relocated South African | Emigration stories",
+      "url": "https://anchor.fm/s/102eaa3dc/podcast/rss"
+    },
+    {
+      "show": "Retirement Planning Education, with Andy Panko",
+      "url": "https://rss.buzzsprout.com/1919219.rss"
+    },
+    {
+      "show": "Squiggly Careers",
+      "url": "https://feeds.megaphone.fm/APL9013254409"
+    },
+    {
+      "show": "StarDate",
+      "url": "https://stardate.org/feed/podcast/"
+    },
+    {
+      "show": "The Canadian Money Roadmap",
+      "url": "https://rss.buzzsprout.com/1146131.rss"
+    },
+    {
+      "show": "The Complete History of Science",
+      "url": "https://rss.buzzsprout.com/1916377.rss"
+    },
+    {
+      "show": "The Cone of Shame Veterinary Podcast",
+      "url": "https://feeds.captivate.fm/the-cone-of-shame/"
+    },
+    {
+      "show": "The Dan Buettner Podcast",
+      "url": "https://feeds.megaphone.fm/LEME8170808443"
+    },
+    {
+      "show": "The Irish History Boys",
+      "url": "https://feeds.acast.com/public/shows/67d013401842c480a158c6f3"
+    },
+    {
+      "show": "The Resilient Retail Game Plan - retail insights, retail trends and best practices",
+      "url": "https://feeds.captivate.fm/the-resilient-retail-game-plan/"
+    },
+    {
+      "show": "The Tillage Edge",
+      "url": "https://feeds.transistor.fm/the-tillage-edge"
+    },
+    {
+      "show": "The Vault with Financielle",
+      "url": "https://anchor.fm/s/10e2828c8/podcast/rss"
+    },
+    {
+      "show": "The Wild West Extravaganza",
+      "url": "https://rss.pdrl.fm/f3a8ed/feeds.megaphone.fm/RVS2806063932"
+    },
+    {
+      "show": "Ghost Encounters Unsolved",
+      "url": "https://anchor.fm/s/d9216810/podcast/rss"
+    },
+    {
+      "show": "SBS On the Money",
+      "url": "https://sbs-ondemand.streamguys1.com/sbs-money/"
+    },
+    {
+      "show": "America At Night with McGraw Milhaven",
+      "url": "https://rss.pdrl.fm/1345aa/feeds.megaphone.fm/WWO1622483320"
+    },
+    {
+      "show": "Overnights with Phil O'Neil",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/4cdcf93f-3dc8-4f32-99cc-a6d60038afb6/04ecac0f-c7b0-4d51-9926-a6d600393af7/podcast.rss"
+    },
+    {
+      "show": "Podcasts from the studios of Radio 1RPH",
+      "url": "https://radio1rph.libsyn.com/rss"
+    },
+    {
+      "show": "Hashtag Trending",
+      "url": "https://hashtagtrending.libsyn.com/rss"
+    },
+    {
+      "show": "Forbidden History",
+      "url": "https://feeds.megaphone.fm/AUDD7892645108"
+    },
+    {
+      "show": "Head in the Clouds",
+      "url": "https://feeds.acast.com/public/shows/6acf740465f99a36eb7b69b5"
+    },
+    {
+      "show": "History of the Germans from the Middle Ages to Reunification",
+      "url": "https://feeds.transistor.fm/history-of-the-germans-from-the-middle-ages-to-reunification"
+    },
+    {
+      "show": "Instant Classics",
+      "url": "https://feeds.megaphone.fm/IMP2568764140"
+    },
+    {
+      "show": "LIGHTSPEED MAGAZINE - Science Fiction and Fantasy Story Podcast (Sci-Fi | Audiobook | Short Stories)",
+      "url": "https://feeds.megaphone.fm/SBP7078874085"
+    },
+    {
+      "show": "Maxwell Leadership Executive Podcast",
+      "url": "https://feeds.libsyn.com/445572/rss"
+    },
+    {
+      "show": "Pottering with Tom Allen",
+      "url": "https://feeds.megaphone.fm/NSR7948227179"
+    },
+    {
+      "show": "Reshaping Workflows with Dell Pro Precision and NVIDIA RTX PRO GPUs",
+      "url": "https://feeds.simplecast.com/7_9d7yco"
+    },
+    {
+      "show": "The Making Money Simple Podcast",
+      "url": "https://anchor.fm/s/38d44ecc/podcast/rss"
+    },
+    {
+      "show": "The Mishal Husain Show",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/d4afad24-707c-42c5-afc3-b36200ef6fe2/16eda0d4-f4e8-48ea-8fbb-b36200ef73d1/podcast.rss"
+    },
+    {
+      "show": "The SupplyChainBrain Podcast",
+      "url": "https://rss.buzzsprout.com/115068.rss"
+    },
+    {
+      "show": "Triple Click",
+      "url": "https://feeds.simplecast.com/6WD3bDj7"
+    },
+    {
+      "show": "Wild Tales | Nature Podcast",
+      "url": "https://audioboom.com/channels/4957126.rss"
+    },
+    {
+      "show": "Influencer Updates AU",
+      "url": "https://anchor.fm/s/100eb47a8/podcast/rss"
+    },
+    {
+      "show": "Diary of a UK Stock Investor",
+      "url": "https://rss.libsyn.com/shows/400361/destinations/3303407.xml"
+    },
+    {
+      "show": "AI Inside",
+      "url": "https://rss.introcast.io/1726128797/feeds.megaphone.fm/aiinsideshow"
+    },
+    {
+      "show": "The Paranormal UFO Consciousness Podcast",
+      "url": "https://anchor.fm/s/519ba4f0/podcast/rss"
+    },
+    {
+      "show": "The Last Word with Lawrence O’Donnell",
+      "url": "https://feeds.simplecast.com/lQR7LFLn"
+    },
+    {
+      "show": "Covering the Cost",
+      "url": "https://feed.cdnstream1.com/zjb/feed/download/e2/3e/ab/e23eabe7-b1d7-4591-ac03-603147aa0ee8.xml"
+    },
+    {
+      "show": "Early Breakfast with Africa Melane",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/259a8360-cee7-442b-87fd-aca300f6b899/31fee67a-d142-4a6c-8a04-aca300f7e8b3/podcast.rss"
+    },
+    {
+      "show": "Lost Women of Science",
+      "url": "https://feed.lostwomenofscience.org"
+    },
+    {
+      "show": "Unscrew the News",
+      "url": "https://api.substack.com/feed/podcast/1950481.rss"
+    },
+    {
+      "show": "SBS News in Easy English",
+      "url": "https://sbs-ondemand.streamguys1.com/sbs-news-easy-english/"
+    },
+    {
+      "show": "Straight Talk Southeast Asia",
+      "url": "https://www.spreaker.com/show/5783676/episodes/feed"
+    },
+    {
+      "show": "That Real Blind Tech Show",
+      "url": "https://rss.libsyn.com/shows/288437/destinations/2246831.xml"
+    },
+    {
+      "show": "WFYI News Now",
+      "url": "https://wfyi-rss.streamguys1.com/NEWSNOW/wfyi-news-now.xml"
+    },
+    {
+      "show": "American History Hit",
+      "url": "https://access.acast.com/rss/62c7fb2a7acf3900129dffa7"
+    },
+    {
+      "show": "Mammalwatching",
+      "url": "https://rss.buzzsprout.com/1774210.rss"
+    },
+    {
+      "show": "Sentimental Garbage",
+      "url": "https://feeds.acast.com/public/shows/edd6bde5-221e-4c07-bde8-2a0241ccc6e0"
+    },
+    {
+      "show": "The Talking Sense Podcast",
+      "url": "https://anchor.fm/s/10801ee70/podcast/rss"
+    },
+    {
+      "show": "Why Are You More Successful Than Me? with Richard Bacon",
+      "url": "https://feeds.megaphone.fm/waymstm"
+    },
+    {
+      "show": "Robert Sapolsky | Father-Offspring Interviews",
+      "url": "https://anchor.fm/s/1029ca3e4/podcast/rss"
+    },
+    {
+      "show": "Weekends with Luke Grant",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/317aaded-6649-4b6e-b646-a61e000d9c45/1c26196a-dc01-442b-a78c-a6dc017c42f3/podcast.rss"
+    },
+    {
+      "show": "Breakaway: Investigative AI Documentaries",
+      "url": "https://feeds.redcircle.com/6a06d783-996e-4699-ae0c-f77b66a150f0"
+    },
+    {
+      "show": "The Weeknight",
+      "url": "https://feeds.simplecast.com/KCk0kJtW"
+    },
+    {
+      "show": "Addressing Gettysburg",
+      "url": "https://rss.pdrl.fm/e672ba/feeds.libsyn.com/187553/rss/?redirect=false"
+    },
+    {
+      "show": "The Georgia Show",
+      "url": "https://feeds.castos.com/ow7x5"
+    },
+    {
+      "show": "Florida’s Voice with Drew Steele",
+      "url": "https://feed.podbean.com/Drewsteele/feed.xml"
+    },
+    {
+      "show": "Keyword News",
+      "url": "https://anchor.fm/s/5e1628a4/podcast/rss"
+    },
+    {
+      "show": "A Little Bit Extra",
+      "url": "https://feeds.megaphone.fm/MEDIAWORKSRADIOLIMITED4318694943"
+    },
+    {
+      "show": "Battleground",
+      "url": "https://feeds.acast.com/public/shows/6a22b52017f169d6433fb960"
+    },
+    {
+      "show": "Maven Money Personal Finance Podcast",
+      "url": "https://rss.libsyn.com/shows/100081/destinations/525719.xml"
+    },
+    {
+      "show": "The Week Unwrapped - with Olly Mann",
+      "url": "https://feeds.captivate.fm/the-week-unwrapped-wi/"
+    },
+    {
+      "show": "The Kevin Roberts Show with Larry O’Connor",
+      "url": "https://www.omnycontent.com/d/playlist/5e27a451-e6e6-4c51-aa03-a7370003783c/3d449655-28cf-43f1-8e49-b48700fedbb0/0d1eaa70-bbd0-4d30-adb6-b48700fedfdd/podcast.rss"
+    },
+    {
+      "show": "Fourth Estate",
+      "url": "https://feeds.megaphone.fm/EFRMF6053448231"
+    },
+    {
+      "show": "The Homecoming Podcast with Dr. Thema",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:558688389/sounds.rss"
+    },
+    {
+      "show": "The Jay Martin Show",
+      "url": "https://feeds.megaphone.fm/TPG1345737126"
+    },
+    {
+      "show": "White Wine Question Time",
+      "url": "https://feeds.acast.com/public/shows/acaaaf98-69c1-4a94-b843-5ea7e3892f66"
+    },
+    {
+      "show": "Transparent Venture Capital by Tribe Global Ventures",
+      "url": "https://feed.podbean.com/tribeglobalventures/feed.xml"
+    },
+    {
+      "show": "Real Health with Karl Henry",
+      "url": "https://www.omnycontent.com/d/playlist/fdd7ab40-270d-4a1e-a257-acd200da1324/cfbb7b4d-1c20-43b7-bf57-ae720077f2f2/48bca3cb-bfe2-408d-b483-ae720077f300/podcast.rss"
+    },
+    {
+      "show": "KOTO Community Radio News",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:187800186/sounds.rss"
+    },
+    {
+      "show": "Chill & Prosper with Denise Duffield-Thomas",
+      "url": "https://feed.podbean.com/denisedt/feed.xml"
+    },
+    {
+      "show": "Part Of The Problem",
+      "url": "https://rss.art19.com/part-of-the-problem"
+    },
+    {
+      "show": "Scene + Herd: Podcasts from Beef + Lamb New Zealand",
+      "url": "https://feed.podbean.com/beeflambnz/feed.xml"
+    },
+    {
+      "show": "The Trawl",
+      "url": "https://feeds.acast.com/public/shows/68a837db718453410e2b6f06"
+    },
+    {
+      "show": "The World, the Universe and Us",
+      "url": "https://feeds.megaphone.fm/ARML6831509338"
+    },
+    {
+      "show": "Victorian Country Hour",
+      "url": "https://www.abc.net.au/feeds/9637076/podcast.xml"
+    },
+    {
+      "show": "KTKE - Community Spotlight",
+      "url": "https://feeds.captivate.fm/truckeetahoeradio/"
+    },
+    {
+      "show": "Public Interest",
+      "url": "https://anchor.fm/s/111730250/podcast/rss"
+    },
+    {
+      "show": "Hillbilly Horror Stories Paranormal Podcast",
+      "url": "https://www.spreaker.com/show/6180443/episodes/feed"
+    },
+    {
+      "show": "trading places",
+      "url": "https://anchor.fm/s/1089ba538/podcast/rss"
+    },
+    {
+      "show": "The Hockey Show",
+      "url": "https://rss.amperwave.net/v2/feed/good-karma/the_hockey_show"
+    },
+    {
+      "show": "Srimad Bhagavad Gita",
+      "url": "https://anchor.fm/s/10c696e48/podcast/rss"
+    },
+    {
+      "show": "The Lunduke Journal of Technology",
+      "url": "https://api.substack.com/feed/podcast/462466.rss"
+    },
+    {
+      "show": "Lurie Breaks It Down",
+      "url": "https://feeds.simplecast.com/jbGBfsyi"
+    },
+    {
+      "show": "The Pharma Closeout | Daily Pharmaceutical and Biotech News in 15 Minutes",
+      "url": "https://anchor.fm/s/10fa4a190/podcast/rss"
+    },
+    {
+      "show": "The Royals",
+      "url": "https://feeds.acast.com/public/shows/662f8689e9f4880011c29f68"
+    },
+    {
+      "show": "Megalithic Marvels",
+      "url": "https://anchor.fm/s/12aabc40/podcast/rss"
+    },
+    {
+      "show": "Ben Fordham Live on 2GB Breakfast",
+      "url": "https://www.omnycontent.com/d/playlist/88b564ea-a9a6-4751-910a-a5d800019396/642954e3-8b20-4240-b2f6-a6d501829706/65b6999e-3a26-402f-900b-a6d6016391f3/podcast.rss"
+    },
+    {
+      "show": "Get Birding",
+      "url": "https://feeds.acast.com/public/shows/600802b85eb82004470de793"
+    },
+    {
+      "show": "Historic Royal Palaces Podcast",
+      "url": "https://rss.libsyn.com/shows/34927/destinations/85340.xml"
+    },
+    {
+      "show": "MAN ALIVE with Dr Jeff Foster | Men's Health Podcast",
+      "url": "https://anchor.fm/s/108f95084/podcast/rss"
+    },
+    {
+      "show": "Natalie Cassidy's 'Life with Nat'",
+      "url": "https://feeds.acast.com/public/shows/69f21c2dc5dd1a1717e62afd"
+    },
+    {
+      "show": "Pratt on Texas",
+      "url": "https://prattontexas.podomatic.com/rss2.xml"
+    },
+    {
+      "show": "The Simon Says Podcast",
+      "url": "https://anchor.fm/s/37b97c74/podcast/rss"
+    },
+    {
+      "show": "The Two Matts",
+      "url": "https://feeds.acast.com/public/shows/648c40140701dc00113b4626"
+    },
+    {
+      "show": "Times Tech",
+      "url": "https://feeds.acast.com/public/shows/8cf4cec7-5a0f-49c5-8ec9-36941b5c6b6e"
+    },
+    {
+      "show": "Political History of Australia",
+      "url": "https://feeds.acast.com/public/shows/68ba7d874629f1c6be8691fc"
+    },
+    {
+      "show": "Financial Sense Newshour",
+      "url": "https://www.financialsense.com/media/podcast/feed"
+    },
+    {
+      "show": "Denoised",
+      "url": "https://rss.beehiiv.com/podcasts/019d6822-066b-7f50-a578-e4adaf2297ac.xml"
+    },
+    {
+      "show": "The Saad Truth with Dr. Saad",
+      "url": "https://feed.podbean.com/thesaadtruthwithdrsaad/feed.xml"
+    },
+    {
+      "show": "First Coast Military Life",
+      "url": "https://rss-cmg.streamguys1.com/jacksonville/jac1045/first-coast-military-life.xml"
+    },
+    {
+      "show": "SEA of Startups",
+      "url": "https://api.substack.com/feed/podcast/922535.rss"
+    },
+    {
+      "show": "Show Archives – Armed American Radio |",
+      "url": "https://www.ArmedAmericanRadio.org/feed/podcast/"
+    },
+    {
+      "show": "The Chicago Style Podcast x Megan Thuy",
+      "url": "https://api.riverside.com/hosting/cTNExjJo.rss"
+    },
+    {
+      "show": "Closer To Truth",
+      "url": "https://feed.podbean.com/closertotruth/feed.xml"
+    },
+    {
+      "show": "Deep Dive",
+      "url": "https://www.omnycontent.com/d/playlist/7740012e-e1bd-4f85-81c4-a7f50047134a/053184de-200a-4a53-a80c-ab6e006ab608/22e00ef9-7730-4062-8cd4-ab6e006ab624/podcast.rss"
+    },
+    {
+      "show": "Discover PumaPodcast",
+      "url": "https://feeds.acast.com/public/shows/637457d6453ad7001093b485"
+    },
+    {
+      "show": "Factor This",
+      "url": "https://rss.buzzsprout.com/1977342.rss"
+    },
+    {
+      "show": "Philippine Stock Market Weekly",
+      "url": "https://anchor.fm/s/27e54864/podcast/rss"
+    },
+    {
+      "show": "The Lars Larson Show Pacific Northwest Podcast",
+      "url": "https://rss.amperwave.net/v2/feed/alpha-corporate/kxl-fm-The_Lars_Larson_Show_Pacific_Northwest_Podcast"
+    },
+    {
+      "show": "The Home Stretch",
+      "url": "https://www.rnz.co.nz/acast/ninetonoon.rss"
+    },
+    {
+      "show": "Wisconsin's Midday News",
+      "url": "https://rss.amperwave.net/v2/feed/good-karma/wtmj-wisconsins_midday_news/itunes_akrgV"
+    },
+    {
+      "show": "Power Lunch",
+      "url": "https://feeds.simplecast.com/_qvRgwME"
+    },
+    {
+      "show": "DSR's Words Matter",
+      "url": "https://feeds.megaphone.fm/TRGM2789420791"
+    },
+    {
+      "show": "Oregon On The Record",
+      "url": "https://www.klcc.org/podcast/oregon-on-the-record/rss.xml"
+    },
+    {
+      "show": "MOATS with George Galloway",
+      "url": "https://feed.podbean.com/moatswithgeorgegalloway/feed.xml"
+    },
+    {
+      "show": "FRONTRUNNER",
+      "url": "https://media.rss.com/frontrunnershow/feed.xml"
+    },
+    {
+      "show": "FRDH Podcast with Michael Goldfarb",
+      "url": "https://feeds.soundcloud.com/users/soundcloud:users:19003481/sounds.rss"
+    },
+    {
+      "show": "The Aubrey Masango Show",
+      "url": "https://www.omnycontent.com/d/playlist/5dcefa8e-00a9-4595-8ce1-a4ab0080f142/90b09b72-897b-438b-8d78-aca600d844f2/10f2541e-22bb-49b9-a0df-aca600da0756/podcast.rss"
+    },
+    {
+      "show": "Cross Question with Iain Dale",
+      "url": "https://feeds.captivate.fm/cross-question-with-iain/"
+    },
+    {
+      "show": "Hangin' With The 'Boys",
+      "url": "https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/90d9d2ae-237d-4b9f-85b4-aeac01489ce1/d0b71267-5d6a-4ede-846f-aeac01489cea/podcast.rss"
+    },
+    {
+      "show": "The Manufacturing Marketer",
+      "url": "https://feeds.resonaterecordings.com/the-manufacturing-marketer"
+    },
+    {
+      "show": "Breaking Badly",
+      "url": "https://anchor.fm/s/118f9e6b0/podcast/rss"
+    },
+    {
+      "show": "Beauty by the Beaker",
+      "url": "https://anchor.fm/s/108412e3c/podcast/rss"
+    },
+    {
+      "show": "Change Agents with Andy Stumpf",
+      "url": "https://feeds.megaphone.fm/IRD8819642917"
     }
   ]
 }
