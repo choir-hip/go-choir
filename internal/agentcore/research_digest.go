@@ -869,8 +869,9 @@ func (rt *Runtime) digestNeighbours(ctx context.Context, owner, computer string,
 	d.add(sec)
 }
 
-// digestPodcastPassages makes one scoped near request. Prefer the newest
-// seed's stored vector. Only a story without a seed needs a title embedding.
+// digestPodcastPassages asks for the passages alone. It prefers the newest
+// seed's stored vector. A story with no seed, or whose seed has no vector, asks
+// by its title, which corpusd embeds: at most one embedding per digest.
 func (rt *Runtime) digestPodcastPassages(ctx context.Context, owner, computer string, seeds []string, story *types.CastStory, d *researchDigest) {
 	if rt.researchDeps == nil {
 		return
@@ -879,12 +880,16 @@ func (rt *Runtime) digestPodcastPassages(ctx context.Context, owner, computer st
 	if !ok {
 		return
 	}
-	q := map[string]any{"owner_id": owner, "computer_id": computer, "k": digestPodcastKeep * 3}
+	q := map[string]any{"owner_id": owner, "computer_id": computer, "k": digestPodcastKeep * 3, "podcast_only": true}
+	var title string
+	if story != nil {
+		title = clipRunes(strings.TrimSpace(story.Title), 200)
+	}
 	switch {
 	case len(seeds) > 0:
 		q["capture_id"] = seeds[0]
-	case story != nil && strings.TrimSpace(story.Title) != "":
-		q["text"] = clipRunes(story.Title, 200)
+	case title != "":
+		q["text"] = title
 	default:
 		return
 	}
@@ -897,12 +902,23 @@ func (rt *Runtime) digestPodcastPassages(ctx context.Context, owner, computer st
 		d.degraded = append(d.degraded, "podcasts")
 		return
 	}
-	d.requests++
-	raw, err := client.CorpusCall(ctx, "near", q)
-	var near yaegikernel.CorpusNear
-	if err != nil || ctx.Err() != nil || json.Unmarshal(raw, &near) != nil || near.Unavailable != "" {
+	ask := func() (near yaegikernel.CorpusNear, ok bool) {
+		d.requests++
+		raw, err := client.CorpusCall(ctx, "near", q)
+		return near, err == nil && ctx.Err() == nil && json.Unmarshal(raw, &near) == nil
+	}
+	near, ok := ask()
+	if ok && title != "" && q["capture_id"] != nil && strings.Contains(near.Unavailable, "no vector") {
+		delete(q, "capture_id")
+		q["text"] = title
+		near, ok = ask()
+	}
+	if !ok || near.Unavailable != "" {
 		d.degraded = append(d.degraded, "podcasts")
 		return
+	}
+	if strings.Contains(near.Partial, "podcast_passages: ") {
+		d.degraded = append(d.degraded, "podcasts_partial")
 	}
 	seenEpisode, seenShow := map[string]bool{}, map[string]bool{}
 	for _, p := range near.PodcastPassages {

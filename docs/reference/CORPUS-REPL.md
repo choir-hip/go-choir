@@ -23,9 +23,18 @@ Desk protocol 28.1.0 adds `r.PodcastPassages`. Each row has `EpisodeID`, `Show`,
 same day window. The podcast list keeps the best matching passage per episode,
 in score order. The host checks the current featured feeds and live episodes
 and transcripts on every read. Unfeaturing a feed or tombstoning an episode or
-transcript removes its passages before reindexing. An absent podcast table
-leaves the other two lists available. A byte cut adds `podcast_passages` to
-`r.Cut`.
+transcript removes its passages before reindexing. A byte cut adds
+`podcast_passages` to `r.Cut`.
+
+The passage list fails alone. An absent table, a failed or partial search, an
+unreadable featured-feed list, a failed episode or transcript read or a spent
+deadline leaves captures and stories as they are, sets `r.State` to `partial`
+and adds a `podcast_passages: ` reason to `r.Partial`. Passages listed beside a
+reason passed every visibility check. An empty list with no reason means no
+public passage matched.
+
+The route also takes `podcast_only`, which skips the capture and story
+searches. The digest uses it; no cell verb does.
 
 Use the bounded `URL` as the source reference. Its range is in milliseconds
 (`podcast:ep:<id>#t=<start_ms>-<end_ms>`). Read the passage before quoting it.
@@ -42,7 +51,9 @@ for _, p := range near.PodcastPassages {
 ```
 
 The Research digest uses the same route after nearby captures. It queries the
-newest seed capture, or the Cast title when there is no seed. Up to six excerpts
+newest seed capture, or the Cast title when there is no seed or the seed has no
+vector (at most one embedding). A partial list is logged in `digest_degraded`
+as `podcasts_partial`. Up to six excerpts
 fit the remaining budget, one per episode and named show. The entire section's
 source data carries `world_untrusted`. The opening log counts excerpts in
 `digest_podcasts`. A failed lookup leaves earlier sections intact.

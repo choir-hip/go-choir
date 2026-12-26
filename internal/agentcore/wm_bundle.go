@@ -1830,11 +1830,12 @@ func observeEgressOutcome(action yaegikernel.BrokerAction, out json.RawMessage, 
 		}
 	case yaegikernel.ActionCorpusNear:
 		var r struct {
-			Captures []json.RawMessage `json:"captures"`
-			Stories  []json.RawMessage `json:"stories"`
+			Captures        []json.RawMessage `json:"captures"`
+			Stories         []json.RawMessage `json:"stories"`
+			PodcastPassages []json.RawMessage `json:"podcast_passages"`
 		}
 		if json.Unmarshal(out, &r) == nil {
-			count = len(r.Captures) + len(r.Stories)
+			count = len(r.Captures) + len(r.Stories) + len(r.PodcastPassages)
 			found = count > 0
 		}
 	case yaegikernel.ActionCorpusEdges:

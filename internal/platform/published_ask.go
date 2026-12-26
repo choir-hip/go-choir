@@ -429,8 +429,18 @@ func (s *Service) hydrateFeaturedPodcastClips(ctx context.Context, og *ObjectGra
 }
 
 func (s *Service) hydrateFeaturedPodcastPassages(ctx context.Context, og *ObjectGraphStore, featured map[string]bool, hits []VectorPodcastPassageHit, limit int) []AskedPodcastPassage {
-	if len(hits) == 0 || len(featured) == 0 || limit <= 0 || ctx.Err() != nil {
-		return nil
+	out, _ := s.readFeaturedPodcastPassages(ctx, og, featured, hits, limit)
+	return out
+}
+
+// readFeaturedPodcastPassages is hydrateFeaturedPodcastPassages for a caller
+// that must tell a failed read from a list with nothing public in it.
+func (s *Service) readFeaturedPodcastPassages(ctx context.Context, og *ObjectGraphStore, featured map[string]bool, hits []VectorPodcastPassageHit, limit int) ([]AskedPodcastPassage, error) {
+	if len(hits) == 0 || len(featured) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	ids := make([]string, 0, len(hits)*2)
 	seenID := make(map[string]bool, len(hits)*2)
@@ -448,17 +458,23 @@ func (s *Service) hydrateFeaturedPodcastPassages(ctx context.Context, og *Object
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	objs, err := og.GetObjects(ctx, ids)
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	var out []AskedPodcastPassage
 	seenEp := make(map[string]bool, limit)
 	for _, h := range hits {
 		if len(out) >= limit {
 			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if h.EpisodeID == "" || seenEp[h.EpisodeID] {
 			continue
@@ -528,7 +544,10 @@ func (s *Service) hydrateFeaturedPodcastPassages(ctx context.Context, og *Object
 			VectorScore:  h.Score,
 		})
 	}
-	return out
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // askScore combines reciprocal rank fusion over the keyword and vector halves

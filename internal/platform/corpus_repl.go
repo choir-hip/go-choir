@@ -339,6 +339,9 @@ type CorpusNearRequest struct {
 	K          int    `json:"k,omitempty"`
 	Since      string `json:"since,omitempty"`
 	Until      string `json:"until,omitempty"`
+	// PodcastOnly asks for the podcast passages alone: the capture and story
+	// lists are not searched and come back empty.
+	PodcastOnly bool `json:"podcast_only,omitempty"`
 }
 
 // CorpusNearCapture is a near capture, with its metadata and the cosine
@@ -376,7 +379,9 @@ type CorpusNearPodcastPassage struct {
 // CorpusNearResponse holds three lists, best first. Unavailable says why the
 // vectors could not answer (no embedder, tables not ready, or the named
 // capture or story has no vector); the lists are then empty. State is exact,
-// approximate or partial, as for every vector search.
+// approximate or partial, as for every vector search. A podcast passage list
+// that could not be read whole leaves the other two answered, with State
+// partial and a "podcast_passages: " reason in Partial.
 type CorpusNearResponse struct {
 	Captures        []CorpusNearCapture        `json:"captures"`
 	Stories         []CorpusNearStory          `json:"stories"`
@@ -540,39 +545,16 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 			return res, err
 		}
 	}
-	got, err := reader.SearchVectors(ctx, vr)
-	if err != nil {
-		return res, err
-	}
-	if got.Unavailable != "" {
-		res.Unavailable = got.Unavailable
-		return res, nil
-	}
-	if reader == s {
-		podcasts, err := s.SearchVectorPodcastPassages(ctx, vr.Vector, min(k*3, vectorSearchMaxLimit), since, until)
-		if err != nil {
+	var got VectorSearchResult
+	if !req.PodcastOnly {
+		if got, err = reader.SearchVectors(ctx, vr); err != nil {
 			return res, err
 		}
-		// runVectorList isolates count, exact and index reads with SAVEPOINT
-		// vec_try. A rolled-back SQL error is reported in Partial, even when
-		// the index retry succeeds. Suppress only a missing podcast relation.
-		if podcasts.Partial != "" {
-			for _, failure := range strings.Split(podcasts.Partial, "; ") {
-				if !strings.Contains(failure, `relation "vec_podcast_passages" does not exist`) {
-					return res, fmt.Errorf("corpus near podcast passages: %s", podcasts.Partial)
-				}
-			}
-		} else {
-			if podcasts.Approximate {
-				got.Approximate = append(got.Approximate, "podcast_passages")
-			}
-			res.PodcastPassages, err = s.corpusPodcastPassages(ctx, podcasts.Hits, k)
-			if err != nil {
-				return res, err
-			}
+		if got.Unavailable != "" {
+			res.Unavailable = got.Unavailable
+			return res, nil
 		}
 	}
-	res.State, res.Partial = vectorStateOf(got)
 
 	var ids []string
 	score := map[string]float64{}
@@ -620,6 +602,21 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 		done[h.PublicationID] = true
 		res.Stories = append(res.Stories, CorpusNearStory{PublicationID: h.PublicationID, VersionID: h.VersionID, Revision: st.Revision, Title: st.Title, Day: h.Day, Score: h.Score})
 	}
+	// The passages are read last and fail alone: by now the other two lists
+	// are answered, so nothing here, a spent deadline included, can lose them.
+	var partialPassages string
+	if reader != s {
+		partialPassages = corpusNoPodcastTable
+	} else {
+		var approximate bool
+		res.PodcastPassages, approximate, partialPassages = s.corpusPodcastNear(ctx, vr.Vector, since, until, k)
+		if approximate {
+			got.Approximate = append(got.Approximate, "podcast_passages")
+		}
+	}
+	got.Partial = joinPartial(got.Partial, "podcast_passages", partialPassages)
+	res.State, res.Partial = vectorStateOf(got)
+
 	used := corpusAnswerSlack
 	var cut bool
 	if res.Captures, cut = fitList(res.Captures, &used); cut {
@@ -634,27 +631,106 @@ func (s *Store) CorpusNear(ctx context.Context, req CorpusNearRequest) (CorpusNe
 	return res, nil
 }
 
-// Reuse the public reader's live featured-feed, episode, transcript and
-// text-hash checks. Reject spans the citation reader cannot open.
-func (s *Store) corpusPodcastPassages(ctx context.Context, hits []VectorPodcastPassageHit, k int) ([]CorpusNearPodcastPassage, error) {
-	if len(hits) == 0 {
-		return nil, ctx.Err()
+const corpusNoPodcastTable = "the podcast passage table does not exist yet"
+
+// corpusPodcastNear reads the passage list. partial, when set, says why the
+// list is incomplete; a passage is listed only after its visibility checks ran.
+// Hydration reasons are fixed text: a store error is logged, not answered.
+func (s *Store) corpusPodcastNear(ctx context.Context, vector []float32, since, until time.Time, k int) (out []CorpusNearPodcastPassage, approximate bool, partial string) {
+	failed := func(why string, err error) string {
+		log.Printf("corpusd corpus_repl op=near podcast_passages: %s: %v", why, err)
+		if ctx.Err() != nil {
+			return why + ": " + ctx.Err().Error()
+		}
+		return why
 	}
+	found, err := s.SearchVectorPodcastPassages(ctx, vector, min(k*3, vectorSearchMaxLimit), since, until)
+	if err != nil {
+		return nil, false, failed("the passage search failed", err)
+	}
+	if found.Unavailable != "" {
+		return nil, false, found.Unavailable
+	}
+	// runVectorList isolates count, exact and index reads with SAVEPOINT
+	// vec_try: a failed read is reported in Partial, and hits may remain.
+	const missingTable = `relation "vec_podcast_passages" does not exist`
+	if found.Partial != "" {
+		var kept []string
+		missing := false
+		for _, failure := range strings.Split(found.Partial, "; ") {
+			if failure == "" {
+				continue
+			}
+			if strings.Contains(failure, missingTable) {
+				missing = true
+				continue
+			}
+			kept = append(kept, failure)
+		}
+		if missing {
+			kept = append(kept, corpusNoPodcastTable)
+		}
+		partial = strings.Join(kept, "; ")
+	}
+	out, why, err := s.corpusPodcastPassages(ctx, found.Hits, k)
+	if err != nil {
+		why = failed(why, err)
+		partial = joinSentence(partial, why)
+	}
+	return out, found.Approximate, partial
+}
+
+// Reuse the public reader's live featured-feed, episode, transcript and
+// text-hash checks. Reject spans the citation reader cannot open. Transcripts
+// are large, so episodes are read best first, only as many as are still
+// wanted. On an error what was already checked is returned, with why.
+func (s *Store) corpusPodcastPassages(ctx context.Context, hits []VectorPodcastPassageHit, k int) (out []CorpusNearPodcastPassage, why string, err error) {
+	if len(hits) == 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, "the passage read did not finish", err
+		}
+		return nil, "", nil
+	}
+	defer func() { sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score }) }()
 	svc := &Service{store: s}
 	og := NewObjectGraphStore(s)
 	featured, err := svc.featuredFeedSet(ctx, og)
 	if err != nil {
-		return nil, err
+		return nil, "the featured feeds could not be read", err
 	}
-	var out []CorpusNearPodcastPassage
-	for _, p := range svc.hydrateFeaturedPodcastPassages(ctx, og, featured, hits, k) {
-		if ref, ok := texturewrite.ParsePublishedPodcastRef(p.Handle); !ok || !ref.IsTranscriptSpan() {
-			continue
+	const unread = "the episodes and transcripts could not be read"
+	read := map[string]bool{}
+	for len(out) < k && len(featured) > 0 {
+		batch := map[string]bool{}
+		var next []VectorPodcastPassageHit
+		for _, h := range hits {
+			if !batch[h.EpisodeID] {
+				if read[h.EpisodeID] || len(batch) == k-len(out) {
+					continue
+				}
+				batch[h.EpisodeID], read[h.EpisodeID] = true, true
+			}
+			next = append(next, h)
 		}
-		out = append(out, CorpusNearPodcastPassage{EpisodeID: p.EpisodeID, Show: p.Show, EpisodeTitle: p.EpisodeTitle, Published: p.PublishedAt,
-			StartSec: p.StartSec, EndSec: p.EndSec, Quote: p.Snippet, URL: p.Handle, Score: p.VectorScore})
+		if len(next) == 0 {
+			break
+		}
+		passages, err := svc.readFeaturedPodcastPassages(ctx, og, featured, next, len(batch))
+		if err != nil {
+			return out, unread, err
+		}
+		for _, p := range passages {
+			if ref, ok := texturewrite.ParsePublishedPodcastRef(p.Handle); !ok || !ref.IsTranscriptSpan() {
+				continue
+			}
+			out = append(out, CorpusNearPodcastPassage{EpisodeID: p.EpisodeID, Show: p.Show, EpisodeTitle: p.EpisodeTitle, Published: p.PublishedAt,
+				StartSec: p.StartSec, EndSec: p.EndSec, Quote: p.Snippet, URL: p.Handle, Score: p.VectorScore})
+		}
 	}
-	return out, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return out, "the passage read did not finish", err
+	}
+	return out, "", nil
 }
 
 func isNoRows(err error) bool { return errors.Is(err, sql.ErrNoRows) }
