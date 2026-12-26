@@ -299,7 +299,9 @@ func TestP5_FairRotationPreventsStarvationAndSubscribedCannotJump(t *testing.T) 
 func TestP6_PriorityCacheTTLandResetAndZeroFrontGraceful(t *testing.T) {
 	f := newFrontFixture(t)
 	ctx := context.Background()
-	clock := time.Date(2026, 12, 25, 22, 0, 0, 0, time.UTC)
+	// The fixture stamps stories at real now-1h; base the clock on real now so the +72h window
+	// still excludes them regardless of the wall date (a fixed 2026-12-25 clock expired on 2026-12-26).
+	clock := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
 	f.svc.podcastClaimClock = func() time.Time { return clock }
 	f.svc.podcastPriority.reset()
 
