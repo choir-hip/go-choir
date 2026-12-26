@@ -139,7 +139,7 @@ if [ -n "${CATALOG_KEYS_ONLY:-}" ]; then catalog_keys; exit 0; fi
 
 # The suite is a list of independent sections (each starts from a reset host), and it runs them in parallel: the
 # outer run starts ALERT_TEST_SHARDS copies of this file (default: the CPU count, at most 8), each with its own
-# temporary host, and each copy takes the next section no other copy has taken (mkdir is the claim). The run
+# temporary host, and each copy takes the next section no other copy has taken (Bash set -C / O_CREAT|O_EXCL is the claim; avoid mkdir because Ubuntu 26.04 uutils coreutils 0.8.0 exits 0 on EEXIST under contention, uutils/coreutils#13970). The run
 # fails unless every copy reported, every copy saw the same number of sections and every section ran exactly once.
 # A new section is wrapped in "if section; then ... fi"; anything two sections share goes above the first one.
 if [ -z "${ALERT_TEST_CLAIMS:-}" ]; then
@@ -176,7 +176,14 @@ if [ -z "${ALERT_TEST_CLAIMS:-}" ]; then
 fi
 [ -d "$ALERT_TEST_CLAIMS" ] || { echo "host alerts: ALERT_TEST_CLAIMS is not an existing directory: [$ALERT_TEST_CLAIMS] (unset it to run the suite)" >&2; exit 2; }
 sections=0; ran=0
-section() { sections=$((sections + 1)); mkdir "$ALERT_TEST_CLAIMS/$sections" 2>/dev/null && ran=$((ran + 1)); }
+section() {
+  local claimed=1
+  sections=$((sections + 1))
+  set -C
+  { : >"$ALERT_TEST_CLAIMS/$sections"; } 2>/dev/null && claimed=0
+  set +C
+  [ "$claimed" -eq 0 ] && ran=$((ran + 1))
+}
 pass=0; fail=0
 ok() { pass=$((pass + 1)); }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
