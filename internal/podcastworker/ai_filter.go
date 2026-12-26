@@ -83,7 +83,7 @@ var blockedAIFeedHosts = []string{
 	"jumpdaily.news",
 	"liuwa.co.zm",
 	"metacurate.io",
-	// Earlier Slice 4b/5 synthetic spam hosts mirrored from scripts/discover-podcast-feeds.
+	// Earlier Slice 4b/5 synthetic spam hosts mirrored from the operator-run podcast discovery script.
 	"feeds.fastcast.ai",
 	"static.dailyaibyai.news",
 	"audio.agora-intelligence.com",
