@@ -16,13 +16,19 @@ import {
   canSendKeepalive,
   canSendOutgoingDriverSave,
   classifySaveError,
+  createLayoutSaveSlot,
   remoteOwnerMatches,
+  retryBootAction,
   samePairedBase,
   shouldClearDirtyAfterAck,
+  shouldIgnoreBootLayoutSave,
   shouldMarkKeepaliveUnconfirmed,
   shouldWarnBeforeUnload,
+  shouldWarnOnDeliberateExit,
   validRevisionToken,
 } from '../src/lib/desktop-layout-sync.js';
+import { saveDesktopState } from '../src/lib/desktop.js';
+import { renewDriverLease } from '../src/lib/live-events.js';
 
 function win(id, extra = {}) {
   return {
@@ -50,6 +56,13 @@ const R2 = 'sha256:' + '2'.repeat(64);
 
 function source(rel) {
   return readFileSync(new URL(rel, import.meta.url), 'utf8');
+}
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
 }
 
 test('pure conversion round-trips server state and keeps UI fields', () => {
@@ -93,7 +106,6 @@ test('T1 unchanged token at observation does not prove an in-flight request cann
     dirty: false,
     inFlight: false,
     conflict: false,
-    unavailable: false,
     restoreRecovery: null,
     restoreRecoverySaving: false,
     ownerMatches: true,
@@ -118,9 +130,6 @@ test('T1 unchanged token at observation does not prove an in-flight request cann
     conflict: false,
     unavailable: false,
     allowUnload: true,
-    inFlight: true,
-    localState: S1,
-    sentState: S1,
   }), false);
   const layout = source('../src/lib/desktop-layout-sync.js');
   assert.equal(/remoteRevision\s*[!=]==/.test(layout), false, 'no helper infers success from remote revision equality/inequality');
@@ -170,7 +179,6 @@ test('T3 accepted reply lost plus unrelated remote write: unconfirmed/conflict n
     dirty: false,
     inFlight: false,
     conflict: false,
-    unavailable: false,
     restoreRecovery: null,
     restoreRecoverySaving: false,
     ownerMatches: true,
@@ -197,7 +205,7 @@ test('T3 accepted reply lost plus unrelated remote write: unconfirmed/conflict n
   assert.equal(live.includes('mergeRemoteDesktopSharedState();'), true, 'clean live path calls mergeRemoteDesktopSharedState');
   const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
   assert.ok(mergeFn.includes('canApplyCleanLiveRemote('), 'clean live remote apply guard used');
-  assert.ok(mergeFn.includes('enqueueDesktopSave(async () =>'), 'live remote apply serialized through queue');
+  assert.ok(mergeFn.includes('layoutSaveSlot.inFlight()'), 'clean live remote apply checks single-flight slot');
   assert.equal(mergeFn.includes('mergeDesktopConflict'), false);
   assert.equal(mergeFn.includes('mergeLiveDesktop'), false);
 });
@@ -241,7 +249,7 @@ test('T4 refused 409 unrelated remote change: conflict notice, dirty visible, no
   }), true);
   const shell = source('../src/lib/Desktop.svelte');
   const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
-  assert.ok(saveFn.includes("kind === 'conflict'"), '409 conflict branch exists');
+  assert.ok(saveFn.includes("kindErr === 'conflict'"), '409 conflict branch exists');
   assert.equal(saveFn.includes('fetchDesktopState'), false, 'conflict branch never auto-refetches/merges');
   assert.equal(saveFn.includes('for (let attempt'), false, 'no bounded auto retry loop');
   assert.ok(shell.includes('data-desktop-layout-confirm-discard'), 'explicit discard confirmation marker exists');
@@ -307,14 +315,14 @@ test('T5 definite 400/409/428 and missing revision/old server: fail closed; 5xx/
     allowUnload: false,
   }), false);
   const shell = source('../src/lib/Desktop.svelte');
-  assert.ok(shell.includes("kind === 'refused'"), '400/428 refusal branch exists');
-  assert.ok(shell.includes("kind === 'unknown'"), '5xx/timeout unknown branch exists');
+  assert.ok(shell.includes("kindErr === 'refused'"), '400/428 refusal branch exists');
+  assert.ok(shell.includes("kindErr === 'unknown'"), '5xx/timeout unknown branch exists');
   assert.ok(shell.includes('data-desktop-layout-notice'), 'non-modal notice exists');
   assert.ok(shell.includes('data-desktop-layout-retry'), 'explicit retry control exists');
   assert.ok(shell.includes('data-desktop-layout-reload'), 'explicit reload control exists');
 });
 
-test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends latest state with paired token', () => {
+test('T6 hide/pagehide keepalive guard and single-flight: no S2 sends one keepalive, S2 coalesces, failure marks unconfirmed without clearing dirty', () => {
   const B0 = base(R0);
   const S1 = state([win('a'), win('w')], 'w');
   const args = {
@@ -331,11 +339,8 @@ test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends 
     conflict: false,
     unavailable: false,
     allowUnload: false,
-    inFlight: true,
-    localState: S1,
-    sentState: S1,
   };
-  assert.equal(canSendKeepalive(args), true, 'keepalive not skipped because local equals in-flight sent state');
+  assert.equal(canSendKeepalive(args), true);
   assert.equal(canSendKeepalive({ ...args, driving: false }), false);
   assert.equal(canSendKeepalive({ ...args, dirty: false }), false);
   assert.equal(canSendKeepalive({ ...args, boundOwnerId: '', currentUserId: 'u' }), false);
@@ -343,7 +348,9 @@ test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends 
   assert.equal(canSendKeepalive({ ...args, restoreRecovery: { reason: 'many' } }), false);
   assert.equal(canSendKeepalive({ ...args, restoreRecoverySaving: true }), false);
   assert.equal(canSendKeepalive({ ...args, writesEnabled: false }), false);
+  assert.equal(canSendKeepalive({ ...args, conflict: true }), false);
   assert.equal(canSendKeepalive({ ...args, unavailable: true }), false);
+  assert.equal(canSendKeepalive({ ...args, allowUnload: true }), false);
   const unconfirmedArgs = {
     epochMatches: true,
     allowUnload: false,
@@ -361,49 +368,56 @@ test('T6 hide/pagehide while S1 pending with no S2: keepalive allowed and sends 
   assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, currentUserId: 'other' }), false);
   assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, dirty: false }), false);
   assert.equal(shouldMarkKeepaliveUnconfirmed({ ...unconfirmedArgs, baseUnchanged: false }), false);
-  const shell = source('../src/lib/Desktop.svelte');
-  const keepalive = shell.slice(shell.indexOf('function flushPendingKeepaliveNow'), shell.indexOf('function handlePageHide'));
-  assert.ok(keepalive.includes('canSendKeepalive('), 'keepalive uses pure guard');
-  assert.ok(keepalive.includes('readDesktopStateForSave()'), 'keepalive sends latest full local state');
-  assert.ok(keepalive.includes('expectedRevision: revision'), 'keepalive sends paired revision token');
-  assert.ok(keepalive.includes('acceptedSaveAdoption('), 'keepalive reply adopts only with unchanged captured base');
-  assert.ok(keepalive.includes('shouldClearDirtyAfterAck('), 'keepalive clears dirty only when UI equals sent state');
-  assert.ok(keepalive.includes('markKeepaliveUnconfirmed(epoch, base)'), 'keepalive failure/unknown marks unconfirmed');
-  assert.equal((keepalive.match(/markKeepaliveUnconfirmed\(epoch, base\)/g) || []).length >= 2, true, 'both accepted-null and catch paths mark unconfirmed');
-  const markFn = shell.slice(shell.indexOf('function markKeepaliveUnconfirmed'), shell.indexOf('function flushPendingKeepaliveNow'));
-  assert.ok(markFn.includes('shouldMarkKeepaliveUnconfirmed('));
-  assert.ok(markFn.includes('layoutUnconfirmed = true'));
-  assert.ok(markFn.includes("setLayoutNotice('unconfirmed'"));
-  assert.equal(markFn.includes('desktopLocalDirty = false'), false, 'unconfirmed keepalive failure keeps dirty');
-  assert.ok(shell.includes('flushPendingKeepaliveNow({ abortActive: true })'), 'pagehide aborts active save');
-  assert.ok(shell.includes('flushPendingKeepaliveNow({ abortActive: false })'), 'hidden does not abort active save');
+  // Hidden with no outstanding save starts ONE keepalive-capable request; later edit coalesces.
+  const slot = createLayoutSaveSlot();
+  const d1 = deferred();
+  let sends = 0;
+  const first = slot.begin({ kind: 'keepalive', base: B0, state: S1, promise: d1.promise });
+  sends += 1;
+  assert.ok(first);
+  assert.equal(slot.inFlight(), true);
+  assert.equal(slot.begin({ kind: 'normal', base: B0, state: S1, promise: deferred().promise }), null, 'second PUT never starts while one is outstanding');
+  assert.equal(sends, 1);
+  // Unknown/5xx reply: no success adoption, dirty retained, unconfirmed decision true, no second request.
+  const unknown = { status: 500 };
+  assert.equal(classifySaveError(unknown), 'unknown');
+  d1.reject(unknown);
+  return d1.promise.catch(() => undefined).then(async () => {
+    await Promise.resolve();
+    assert.equal(slot.inFlight(), false);
+    assert.equal(shouldMarkKeepaliveUnconfirmed({
+      epochMatches: true,
+      allowUnload: false,
+      authenticated: true,
+      boundOwnerId: 'u',
+      currentUserId: 'u',
+      dirty: true,
+      baseUnchanged: true,
+    }), true);
+    assert.equal(shouldClearDirtyAfterAck({ sentState: S1, currentState: S1 }), true, 'dirty only clears on real accepted reply');
+  });
 });
 
-test('T7 hide/pagehide while S1 pending and S2 edit: keepalive sends S2; matching S1 ACK never clears S2 dirty', () => {
+test('T7 single-flight S1 outstanding + S2 edit + hide/pagehide: one request, S1 200 adopts R1, coalesced next save sends S2 with R1; matching ACK never clears S2', async () => {
   const B0 = base(R0);
   const S1 = state([win('a'), win('w')], 'w');
   const S2 = state([win('a'), win('w', { geometry: { x: 88, y: 20, width: 500, height: 400 } })], 'w');
-  assert.equal(canSendKeepalive({
-    authenticated: true,
-    stateLoaded: true,
-    boundOwnerId: 'u',
-    currentUserId: 'u',
-    driving: true,
-    dirty: true,
-    restoreRecovery: null,
-    restoreRecoverySaving: false,
-    pairedBase: B0,
-    writesEnabled: true,
-    conflict: false,
-    unavailable: false,
-    allowUnload: false,
-    inFlight: true,
-    localState: S2,
-    sentState: S1,
-  }), true);
-  assert.equal(shouldClearDirtyAfterAck({ sentState: S1, currentState: S2 }), false);
-  assert.equal(shouldClearDirtyAfterAck({ sentState: S2, currentState: S2 }), true);
-  // A matching ACK for S1 adopts S1+R1 as paired base but leaves S2 dirty.
+  const slot = createLayoutSaveSlot();
+  const sends = [];
+  const d1 = deferred();
+  sends.push({ kind: 'normal', base: B0, state: S1 });
+  const entry1 = slot.begin({ kind: 'normal', base: B0, state: S1, promise: d1.promise });
+  assert.ok(entry1);
+  // Later edit S2 and hide/pagehide while S1 outstanding: no second request, no abort, S2 coalesced dirty.
+  assert.equal(slot.begin({ kind: 'keepalive', base: B0, state: S2, promise: deferred().promise }), null);
+  assert.equal(sends.length, 1);
+  assert.equal(slot.inFlight(), true);
+  // S1 accepted 200 R1 -> adopt sent S1 + R1; current UI S2 differs => dirty retained.
+  d1.resolve({ revision: R1 });
+  await d1.promise;
+  await Promise.resolve();
+  assert.equal(slot.inFlight(), false);
+  const adoptedBase = { revision: R1, state: S1 };
   const accepted = acceptedSaveAdoption({
     capturedBase: B0,
     currentBase: B0,
@@ -413,11 +427,19 @@ test('T7 hide/pagehide while S1 pending and S2 edit: keepalive sends S2; matchin
   });
   assert.equal(accepted, R1);
   assert.equal(shouldClearDirtyAfterAck({ sentState: S1, currentState: S2 }), false);
-  const shell = source('../src/lib/Desktop.svelte');
-  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
-  assert.ok(saveFn.includes('adoptDesktopState(localState, acceptedRevision)'), 'accepted reply pairs SENT state with new revision');
-  assert.ok(saveFn.includes('shouldClearDirtyAfterAck({ sentState: localState, currentState:'), 'dirty clears only when current UI equals sent state');
-  assert.ok(saveFn.includes('scheduleSave();'), 'later edits schedule next save against new base');
+  assert.equal(shouldClearDirtyAfterAck({ sentState: S2, currentState: S2 }), true);
+  // ONE coalesced next save sends S2 with the new base R1.
+  const d2 = deferred();
+  sends.push({ kind: 'normal', base: adoptedBase, state: S2 });
+  const entry2 = slot.begin({ kind: 'normal', base: adoptedBase, state: S2, promise: d2.promise });
+  assert.ok(entry2);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[1].base.revision, R1);
+  assert.equal(sends[1].state, S2);
+  d2.resolve({ revision: R2 });
+  await d2.promise;
+  await Promise.resolve();
+  assert.equal(slot.inFlight(), false);
 });
 
 test('T8 failed first load retry with local edits: guarded retry, no writes before paired state, local dirty preserved, crash guard preserved', () => {
@@ -504,7 +526,8 @@ test('T8 failed first load retry with local edits: guarded retry, no writes befo
   assert.ok(loadFn.includes('layoutConflict = true'), 'success with local dirty keeps local UI and blocks writes');
   assert.ok(loadFn.includes('adoptDesktopState(state, revision)'), 'success with local dirty adopts remote base/revision');
   const retryFn = shell.slice(shell.indexOf('function retryBootRestore'), shell.indexOf('async function loadDesktopState'));
-  assert.ok(retryFn.includes('canRetryBoot('), 'retryBootRestore guarded by canRetryBoot');
+  assert.ok(retryFn.includes('retryBootAction('), 'retryBootRestore guarded by retryBootAction');
+  assert.ok(retryFn.includes('bootLoadReady'), 'retryBootRestore uses bootLoadReady startup gate');
   const visibility = shell.slice(shell.indexOf('function handleVisibilityChange'), shell.indexOf('function handlePageShow'));
   assert.ok(visibility.includes('void retryBootRestore();'), 'visible retries failed boot');
   const input = shell.slice(shell.indexOf('function handleLocalDriverInput'), shell.indexOf('const DRIVER_INPUT_EVENTS'));
@@ -704,6 +727,10 @@ test('source-checks: no pending engine, no auto conflict retry/merge, explicit d
   assert.ok(confirm.includes('allowUnload = true'), 'discard suppresses unload warning/keepalive');
   assert.ok(confirm.includes('void loadDesktopState();'), 'discard reloads saved layout via boot path');
   assert.ok(confirm.includes('activeDesktopSaveAbort?.abort()'), 'discard aborts active save');
+  // F2: notice panel renders only for notice kinds, never ordinary dirty.
+  assert.ok(shell.includes('{#if layoutNoticeKind}'));
+  assert.equal(shell.includes('{#if layoutNoticeKind || desktopLocalDirty}'), false, 'ordinary dirty has no unsaved panel');
+  assert.ok(shell.includes('data-desktop-dirty'));
 
   // Recovery actions keep recovery UI/status on failure and never auto-retry/merge.
   const recovered = shell.slice(shell.indexOf('async function persistRecoveredWindows'), shell.indexOf('async function handleClearRestoredWindows'));
@@ -743,4 +770,166 @@ test('pre-push fixes: sign-out blocks conflict/unavailable/discard, driver-lease
   assert.ok(style.includes('pointer-events: none'), 'notice container does not block app interactions');
   assert.ok(style.includes('pointer-events: auto'), 'notice buttons remain clickable');
   assert.ok(style.includes('.desktop-layout-discard-confirm'));
+});
+
+
+test('F3 explicit save result and conflict guard: false result throws/does not dismiss; recovery refuses conflict/unavailable even allowRecoverySaving', () => {
+  const shell = source('../src/lib/Desktop.svelte');
+  const persistSet = shell.slice(shell.indexOf('async function persistWindowSet'), shell.indexOf('async function persistRecoveredWindows'));
+  assert.ok(persistSet.includes('const saved = await saveDesktopStateOnce('), 'persistWindowSet captures save result');
+  assert.ok(persistSet.includes('if (saved !== true) throw'), 'persistWindowSet throws unless result === true');
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  const blockedIdx = saveFn.indexOf('if (layoutConflict || layoutUnavailable)');
+  const recoveryIdx = saveFn.indexOf('if ((restoreRecovery || restoreRecoverySaving) && !allowRecoverySaving)');
+  assert.ok(blockedIdx >= 0, 'conflict/unavailable guard present');
+  assert.ok(recoveryIdx >= 0, 'recovery option present');
+  assert.ok(blockedIdx < recoveryIdx, 'conflict/unavailable guard runs before recovery bypass');
+  const recovered = shell.slice(shell.indexOf('async function persistRecoveredWindows'), shell.indexOf('async function handleClearRestoredWindows'));
+  assert.ok(recovered.includes('restoreRecoveryStatus = err?.message'), 'recovery failure keeps UI/status');
+  assert.equal(recovered.includes("setWindows([], '')"), false, 'recovery failure does not overwrite/clear windows');
+  assert.equal(recovered.includes('showToast('), false, 'recovery failure does not toast success/clear');
+});
+
+test('F4 deliberate exit warning: predicate, logout confirm wiring, deliberate account switch cancel, involuntary expiry unprompted', async () => {
+  const baseArgs = { dirty: true, unconfirmed: false, conflict: false, unavailable: false, bootFailed: false, inFlight: false, hasValidPairedBase: true };
+  assert.equal(shouldWarnOnDeliberateExit(baseArgs), false);
+  for (const patch of [{ unconfirmed: true }, { conflict: true }, { unavailable: true }, { bootFailed: true }, { inFlight: true }, { hasValidPairedBase: false }]) {
+    assert.equal(shouldWarnOnDeliberateExit({ ...baseArgs, ...patch }), true, `blocked dirty exit needs warning: ${JSON.stringify(patch)}`);
+  }
+  assert.equal(shouldWarnOnDeliberateExit({ ...baseArgs, dirty: false, conflict: true }), false);
+  const shell = source('../src/lib/Desktop.svelte');
+  assert.ok(shell.includes('data-desktop-layout-stay'));
+  assert.ok(shell.includes('data-desktop-layout-confirm-logout'));
+  assert.ok(shell.includes('data-desktop-layout-confirm-switch'));
+  const logout = shell.slice(shell.indexOf('function handleLogout()'), shell.indexOf('// The prompt bar'));
+  assert.ok(logout.includes('hasBlockedDirtyLayout()'), 'logout checks blocked dirty layout');
+  const blocked = shell.slice(shell.indexOf('function hasBlockedDirtyLayout'), shell.indexOf('function askLayoutChoice'));
+  assert.ok(blocked.includes('shouldWarnOnDeliberateExit('), 'blocked dirty layout predicate used');
+  assert.ok(logout.includes("setLayoutNotice('logout-confirm'"), 'logout shows layout-only confirm notice');
+  assert.ok(logout.includes('flushOutgoingDesktopForSignOut()'), 'ordinary logout performs captured outgoing send');
+  assert.ok(logout.includes('closeLiveChannel()'));
+  assert.ok(logout.includes("dispatch('logout')"));
+  const confirmLogout = shell.slice(shell.indexOf('function handleLayoutConfirmLogout'), shell.indexOf('function handleLayoutStay') > shell.indexOf('function handleLayoutConfirmLogout') ? shell.indexOf('function handleLayoutStay') : shell.indexOf('function handleLocalDriverInput'));
+  assert.ok(confirmLogout.includes('flushOutgoingDesktopForSignOut()'));
+  assert.ok(confirmLogout.includes('closeLiveChannel()'));
+  assert.ok(confirmLogout.includes("dispatch('logout')"));
+  const settings = shell.slice(shell.indexOf('prepareAccountSwitch: async'), shell.indexOf('submitPrompt: (text, options)'));
+  assert.ok(settings.includes('options?.deliberate === true'), 'only deliberate account switch prompts');
+  assert.ok(settings.includes("askLayoutChoice('account-switch-confirm'"), 'deliberate switch uses in-app choice notice');
+  assert.ok(settings.includes('throw new Error('), 'declined deliberate switch cancels before POST');
+  const accounts = source('../src/lib/accounts.js');
+  assert.ok(accounts.includes('prepareAccountSwitch({ deliberate: true })'));
+  const switchSlice = accounts.slice(accounts.indexOf('export async function switchAccount'), accounts.indexOf('export async function signoutAccount'));
+  assert.ok(switchSlice.indexOf('prepareAccountSwitch({ deliberate: true })') < switchSlice.indexOf("postJSON('/auth/accounts/switch'"), 'cancel throws before switch POST');
+  const shellServices = source('../src/lib/shell-services.ts');
+  assert.ok(shellServices.includes('prepareAccountSwitch(options: { deliberate?: boolean } = {})'));
+  assert.ok(shellServices.includes('host().prepareAccountSwitch?.(options)'));
+  const app = source('../src/App.svelte');
+  const expired = app.slice(app.indexOf('function handleAuthExpired()'), app.indexOf('function isNoChoice'));
+  assert.ok(expired.includes("authState = 'signed_out'"));
+  assert.equal(expired.includes('prepareAccountSwitch'), false, 'forced expiry does not prompt/delay');
+  assert.equal(expired.includes('layout'), false, 'forced expiry has no layout confirmation');
+});
+
+test('F6 desktop.js behavior: default driver is isDrivingSession, explicit true/false honored, keepalive threshold below/above 60k', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ revision: R1 }) };
+  };
+  try {
+    const small = state([win('a')], 'a');
+    // Non-driving (no lease yet): default driver false; explicit true honored.
+    await saveDesktopState(small, { expectedRevision: R0, keepalive: true });
+    let body = JSON.parse(calls.at(-1).options.body);
+    assert.equal(body.driver, false);
+    assert.equal(calls.at(-1).options.headers['X-Choir-Driver'], 'false');
+    assert.equal(body.expected_revision, R0);
+    assert.equal(calls.at(-1).options.keepalive, true, 'small payload keepalive true');
+    await saveDesktopState(small, { expectedRevision: R0, driver: true });
+    body = JSON.parse(calls.at(-1).options.body);
+    assert.equal(body.driver, true);
+    assert.equal(calls.at(-1).options.headers['X-Choir-Driver'], 'true');
+    // Driving lease: default driver true; explicit false honored.
+    renewDriverLease();
+    await saveDesktopState(small, { expectedRevision: R0 });
+    body = JSON.parse(calls.at(-1).options.body);
+    assert.equal(body.driver, true);
+    assert.equal(calls.at(-1).options.headers['X-Choir-Driver'], 'true');
+    await saveDesktopState(small, { expectedRevision: R0, driver: false });
+    body = JSON.parse(calls.at(-1).options.body);
+    assert.equal(body.driver, false);
+    assert.equal(calls.at(-1).options.headers['X-Choir-Driver'], 'false');
+    // Payload threshold: keepalive true only when body.length < 60_000.
+    const big = state([win('a', { title: 'x'.repeat(61000) })], 'a');
+    await saveDesktopState(big, { expectedRevision: R0, keepalive: true });
+    assert.equal(calls.at(-1).options.keepalive, false, 'oversized payload falls back to non-keepalive');
+    await saveDesktopState(small, { expectedRevision: R0, keepalive: false });
+    assert.equal(calls.at(-1).options.keepalive, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const desktopSource = source('../src/lib/desktop.js');
+  assert.ok(desktopSource.includes('driver: isDrivingSession()'), 'computer-live-sync source contract kept');
+  assert.ok(desktopSource.includes('const defaults = { driver: isDrivingSession() };'));
+  assert.ok(desktopSource.includes('options.driver === undefined ? defaults.driver : options.driver === true'));
+});
+
+test('low fixes: bootstrap-failure retry reruns startup/handoff when bootLoadReady false; focus-only failed-boot save ignored', () => {
+  const args = {
+    authenticated: true,
+    authenticatedStartupRunning: false,
+    bootRestoreInFlight: false,
+    bootRestoreCompleted: false,
+    bootLoadReady: false,
+    restoreRecovery: null,
+    restoreRecoverySaving: false,
+  };
+  assert.equal(retryBootAction(args), 'start');
+  assert.equal(retryBootAction({ ...args, bootLoadReady: true }), 'load');
+  assert.equal(retryBootAction({ ...args, authenticatedStartupRunning: true }), 'ignore');
+  assert.equal(retryBootAction({ ...args, bootRestoreInFlight: true }), 'ignore');
+  assert.equal(retryBootAction({ ...args, bootRestoreCompleted: true }), 'ignore');
+  assert.equal(retryBootAction({ ...args, authenticated: false }), 'ignore');
+  assert.equal(retryBootAction({ ...args, restoreRecovery: { reason: 'many' } }), 'ignore');
+  const baseline = state([win('a')], 'a');
+  const focusOnly = state([win('a')], 'b');
+  const moved = state([win('a', { geometry: { x: 99, y: 20, width: 500, height: 400 } })], 'a');
+  const opened = state([win('a'), win('b')], 'b');
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: true, bootRestoreCompleted: false, baseline, current: focusOnly }), true);
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: true, bootRestoreCompleted: false, baseline, current: moved }), false);
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: true, bootRestoreCompleted: false, baseline, current: opened }), false);
+  const iconMoved = { ...baseline, icon_positions: { settings: { x: 99, y: 99 } } };
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: true, bootRestoreCompleted: false, baseline, current: iconMoved }), false);
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: false, bootRestoreCompleted: false, baseline, current: focusOnly }), false);
+  assert.equal(shouldIgnoreBootLayoutSave({ layoutBootFailed: true, bootRestoreCompleted: true, baseline, current: focusOnly }), false);
+  const shell = source('../src/lib/Desktop.svelte');
+  assert.ok(shell.includes('bootLoadReady'));
+  assert.ok(shell.includes('shouldIgnoreBootLayoutSave('));
+  const docs = source('../../docs/changes/2026-12-25-exact3-web-stage.md');
+  assert.ok(docs.includes('lazy hydration') || docs.includes('lazy-hydration'));
+  assert.ok(docs.includes('auth expiry') || docs.includes('session loss'));
+});
+
+test('source integration: single-flight slot shared by normal/keepalive/recovery, no abort on pagehide/hidden, keepalive-capable saves, panel only for notices', () => {
+  const shell = source('../src/lib/Desktop.svelte');
+  const saveFn = shell.slice(shell.indexOf('async function saveDesktopStateOnce'), shell.indexOf('async function persistDesktopState'));
+  assert.ok(saveFn.includes('layoutSaveSlot.inFlight()'), 'single-flight slot guard in save');
+  assert.ok(saveFn.includes('layoutSaveSlot.begin('), 'single-flight slot begins request');
+  assert.ok(saveFn.includes('keepalive: true'), 'all layout saves keepalive-capable (desktop.js enforces threshold)');
+  const keepalive = shell.slice(shell.indexOf('function flushPendingKeepaliveNow'), shell.indexOf('function handlePageHide'));
+  assert.ok(keepalive.includes('canSendKeepalive('));
+  assert.ok(keepalive.includes('layoutSaveSlot.inFlight()'), 'keepalive joins single-flight (skips second PUT)');
+  assert.ok(keepalive.includes("saveDesktopStateOnce({ kind: 'keepalive'"), 'keepalive uses shared single-flight save path');
+  assert.equal(keepalive.includes('abort('), false, 'keepalive does not abort outstanding save');
+  assert.ok(shell.includes('flushPendingKeepaliveNow();'), 'pagehide/hidden/destroy call keepalive');
+  assert.equal(shell.includes('abortActive: true'), false, 'pagehide no longer aborts active save');
+  assert.equal(shell.includes('enqueueDesktopSave'), false, 'save queue replaced by single-flight slot');
+  assert.ok(shell.includes('{#if layoutNoticeKind}'));
+  assert.equal(shell.includes('{#if layoutNoticeKind || desktopLocalDirty}'), false);
+  const mergeFn = shell.slice(shell.indexOf('function mergeRemoteDesktopSharedState'), shell.indexOf('function windowUiFromServer'));
+  assert.ok(mergeFn.includes('canApplyCleanLiveRemote('));
+  assert.ok(mergeFn.includes('layoutSaveSlot.inFlight()'));
+  assert.equal(mergeFn.includes('enqueueDesktopSave'), false);
 });

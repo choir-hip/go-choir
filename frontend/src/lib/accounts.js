@@ -29,9 +29,9 @@ import { lastUserId, setLastUserId, scopedKey } from './user-scope.js';
 // auth.js imports this module, and much imports auth.js; a static import of
 // shell-services here would pull the package registry into every one of them
 // (it broke the settings contract tests), so the shell is loaded on use.
-async function prepareAccountSwitch() {
+async function prepareAccountSwitch(options = {}) {
   const shell = await import('./shell-services');
-  await shell.prepareAccountSwitch();
+  await shell.prepareAccountSwitch(options);
 }
 
 const RETURNING_KEY = 'choir.auth.returning';
@@ -169,7 +169,7 @@ function reload() {
  * 'member_signed_out' when that account's session is dead).
  */
 export async function switchAccount(userId) {
-  await prepareAccountSwitch();
+  await prepareAccountSwitch({ deliberate: true });
   const data = await postJSON('/auth/accounts/switch', { user_id: userId });
   setLastUserId(data?.user?.id || userId);
   announceSwitch(userId);
@@ -180,7 +180,7 @@ export async function switchAccount(userId) {
 export async function signoutAccount(userId) {
   const accounts = await listAccounts().catch(() => []);
   const wasActive = accounts.find((a) => a.user_id === userId)?.active === true;
-  if (wasActive) await prepareAccountSwitch();
+  if (wasActive) await prepareAccountSwitch({ deliberate: true });
   const data = await postJSON('/auth/accounts/signout', { user_id: userId });
   if (wasActive) {
     if (data.next_user_id) {
@@ -197,7 +197,7 @@ export async function signoutAccount(userId) {
 
 /** Sign out of every account on this browser (other devices stay signed in). */
 export async function logoutAllAccounts() {
-  await prepareAccountSwitch();
+  await prepareAccountSwitch({ deliberate: true });
   await postJSON('/auth/accounts/logout-all', {});
   announceSwitch('');
   reload();

@@ -114,7 +114,8 @@ export async function saveDesktopState(state, options = {}) {
     throw new Error('expectedRevision is required');
   }
   const expectedRevision = options.expectedRevision;
-  const driver = options.driver === true || (options.driver === undefined && isDrivingSession());
+  const defaults = { driver: isDrivingSession() };
+  const driver = options.driver === undefined ? defaults.driver : options.driver === true;
   const windows = state.windows;
   const activeWindowId = state.active_window_id || '';
   const body = JSON.stringify({

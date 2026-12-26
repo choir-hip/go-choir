@@ -132,6 +132,15 @@ export function saveStatesEqual(left, right) {
   return stableJson(fromServerState(left)) === stableJson(fromServerState(right));
 }
 
+/** Window/icon layout equality ignoring active focus; used to ignore focus-only changes during failed boot. */
+export function sameWindowLayout(left, right) {
+  const layout = (value) => stableJson({
+    windows: fromServerState(value).windows,
+    icon_positions: (value && value.icon_positions) || {},
+  });
+  return layout(left) === layout(right);
+}
+
 export function mergedWindowsToUi(merged, previousUiWindows = [], getIcon = () => undefined) {
   const previous = new Map((previousUiWindows || []).map((win) => [win.windowId, win]));
   const mergeState = asMergeState(merged);

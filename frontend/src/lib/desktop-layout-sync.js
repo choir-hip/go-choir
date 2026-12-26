@@ -3,7 +3,7 @@
 // pending engine, no three-way auto-merge, and no inference of acceptance from
 // remote revision equality/inequality. Runs under Node tests and the browser.
 
-import { saveStatesEqual } from './desktop-merge.js';
+import { saveStatesEqual, sameWindowLayout } from './desktop-merge.js';
 
 function validState(value) {
   return !!value && typeof value === 'object' && Array.isArray(value.windows);
@@ -210,4 +210,75 @@ export function shouldMarkKeepaliveUnconfirmed({
 export function shouldClearDirtyAfterAck({ sentState, currentState } = {}) {
   if (!validState(sentState) || !validState(currentState)) return false;
   return saveStatesEqual(sentState, currentState);
+}
+
+
+/** One single-flight layout save slot shared by normal/explicit/keepalive/recovery saves.
+ * Never starts a second request while one is outstanding; callers coalesce later edits in memory. */
+export function createLayoutSaveSlot() {
+  let active = null;
+  return {
+    inFlight() { return active !== null; },
+    active() { return active; },
+    begin({ kind, base, state, promise } = {}) {
+      if (active !== null) return null;
+      const entry = { kind: kind || 'normal', base, state, promise, settled: false };
+      active = entry;
+      Promise.resolve(promise).then(
+        () => { entry.settled = true; if (active === entry) active = null; },
+        () => { entry.settled = true; if (active === entry) active = null; },
+      );
+      return entry;
+    },
+    clear() { active = null; },
+  };
+}
+
+/** Bootstrap-failure retry action: rerun startup/handoff until bootLoadReady, then retry boot load. */
+export function retryBootAction({
+  authenticated,
+  authenticatedStartupRunning,
+  bootRestoreInFlight,
+  bootRestoreCompleted,
+  bootLoadReady,
+  restoreRecovery,
+  restoreRecoverySaving,
+} = {}) {
+  if (!canRetryBoot({
+    authenticated,
+    authenticatedStartupRunning,
+    bootRestoreInFlight,
+    bootRestoreCompleted,
+    restoreRecovery,
+    restoreRecoverySaving,
+  })) return 'ignore';
+  return bootLoadReady === true ? 'load' : 'start';
+}
+
+/** While a first boot fetch has failed, focus-only changes (same windows) must not mark dirty/save. */
+export function shouldIgnoreBootLayoutSave({
+  layoutBootFailed,
+  bootRestoreCompleted,
+  baseline,
+  current,
+} = {}) {
+  if (layoutBootFailed !== true || bootRestoreCompleted === true) return false;
+  if (!baseline || !current) return false;
+  return sameWindowLayout(baseline, current);
+}
+
+/** Deliberate logout/account-switch warning only for dirty layout that cannot be saved/confirmed. */
+export function shouldWarnOnDeliberateExit({
+  dirty,
+  unconfirmed,
+  conflict,
+  unavailable,
+  bootFailed,
+  inFlight,
+  hasValidPairedBase,
+} = {}) {
+  if (dirty !== true) return false;
+  if (unconfirmed === true || conflict === true || unavailable === true) return true;
+  if (bootFailed === true || inFlight === true || hasValidPairedBase !== true) return true;
+  return false;
 }
