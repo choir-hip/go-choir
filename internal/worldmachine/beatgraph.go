@@ -128,21 +128,19 @@ func BeatLifecycle(snap *Snapshot, beatID string) BeatLifecycleState {
 	if _, ok := snap.Entities[canon]; !ok {
 		return ""
 	}
-	idx := buildNewsroomIndex(snap)
-	return idx.beatLifecycleFor(canon)
+	return beatLifecycleIndexFor(snap).stateFor(canon)
 }
 
 // BeatLifecycles returns, for every newsroom beat ID in snap, what
-// BeatLifecycle returns for it, from at most one index build. A caller that
-// reads more than one beat uses this: BeatLifecycle builds the whole index on
-// each call. As there, an ID that is not in canonical form is answered by its
-// canonical entity, and is "" when snap has none.
+// BeatLifecycle returns for it, from at most one index lookup. As there, an ID
+// that is not in canonical form is answered by its canonical entity, and is ""
+// when snap has none. The map is the caller's own.
 func BeatLifecycles(snap *Snapshot) map[string]BeatLifecycleState {
 	out := make(map[string]BeatLifecycleState)
 	if snap == nil {
 		return out
 	}
-	var idx *newsroomIndex
+	var idx *beatLifecycleIndex
 	for id := range snap.Entities {
 		if !IsNewsroomBeat(id) {
 			continue
@@ -153,11 +151,77 @@ func BeatLifecycles(snap *Snapshot) map[string]BeatLifecycleState {
 			continue
 		}
 		if idx == nil {
-			idx = buildNewsroomIndex(snap)
+			idx = beatLifecycleIndexFor(snap)
 		}
-		out[id] = idx.beatLifecycleFor(canon)
+		out[id] = idx.stateFor(canon)
 	}
 	return out
+}
+
+// beatLifecycleIndex is the lifecycle state of every beat in a snapshot. It is
+// read-only once built: a cached snapshot shares it among concurrent readers.
+type beatLifecycleIndex struct {
+	states map[string]BeatLifecycleState
+	latest map[string]beatLifecycleRecord // latest legitimate lifecycle event
+}
+
+// stateFor answers for a canonical beat ID that has an entity.
+func (l *beatLifecycleIndex) stateFor(canon string) BeatLifecycleState {
+	if state, ok := l.states[canon]; ok {
+		return state
+	}
+	return BeatLifecycleSeed
+}
+
+// beatLifecycleIndexFor returns snap's cached lifecycle index, or builds one
+// for a snapshot that has no derived cache.
+func beatLifecycleIndexFor(snap *Snapshot) *beatLifecycleIndex {
+	if d := snap.derivedFor(); d != nil {
+		return d.getBeatLifecycle(snap)
+	}
+	return computeBeatLifecycleIndex(snap)
+}
+
+// computeBeatLifecycleIndex derives lifecycle states from beat and story
+// entities and the lifecycle, promotion and beat forecast events, through the
+// same code as buildBeatGraphIndex. A write to anything else it reads must
+// set invBeatLifecycle (see beatLifecycleEvent and snapshotOp.beatEntity).
+func computeBeatLifecycleIndex(snap *Snapshot) *beatLifecycleIndex {
+	idx := &newsroomIndex{
+		snap:            snap,
+		beatsByParent:   make(map[string][]string),
+		storiesByParent: make(map[string][]string),
+	}
+	var beatIDs []string
+	for id, ent := range snap.Entities {
+		switch {
+		case IsNewsroomBeat(id):
+			parent := newsroomBeatParentKey(id, ent)
+			idx.beatsByParent[parent] = append(idx.beatsByParent[parent], id)
+			beatIDs = append(beatIDs, id)
+		case IsNewsroomStory(id):
+			parent := strings.TrimSpace(ent.ParentEntityID)
+			idx.storiesByParent[parent] = append(idx.storiesByParent[parent], id)
+		}
+	}
+	for p := range idx.beatsByParent {
+		sort.Strings(idx.beatsByParent[p])
+	}
+	sort.Strings(beatIDs)
+	idx.deriveBeatLifecycles(beatIDs)
+	return &beatLifecycleIndex{states: idx.beatLifecycle, latest: idx.beatLifecycleLatest}
+}
+
+// beatLifecycleEvent reports whether writing or removing ev can change a beat
+// lifecycle state.
+func beatLifecycleEvent(ev Event) bool {
+	if _, _, ok := parseBeatLifecycleEvent(ev); ok {
+		return true
+	}
+	if parseBeatPromotionEvent(ev) != "" {
+		return true
+	}
+	return ev.Envelope.Stroke == StrokeForecast && IsNewsroomBeat(ev.Envelope.AuthorEntityID)
 }
 
 // beatLifecycleFor returns the precomputed lifecycle state for canon.
@@ -184,11 +248,6 @@ func (idx *newsroomIndex) buildBeatGraphIndex() {
 		return
 	}
 	idx.subtreeTopics = make(map[string]beatTopicSet)
-	idx.beatLifecycleLatest = make(map[string]beatLifecycleRecord)
-	idx.beatLifecycle = make(map[string]BeatLifecycleState)
-	idx.beatSubtreeStories = make(map[string]int)
-	idx.beatSubtreeForecasts = make(map[string]int)
-	idx.beatSubtreePromotion = make(map[string]bool)
 	idx.beatFoldedStories = make(map[string]int)
 	idx.beatFoldedStoryIDs = make(map[string][]string)
 
@@ -238,6 +297,71 @@ func (idx *newsroomIndex) buildBeatGraphIndex() {
 	for _, beatID := range beatIDs {
 		computeSubtreeTopics(beatID)
 	}
+
+	// 2-4. Lifecycle records, subtree aggregates and lifecycle states.
+	idx.deriveBeatLifecycles(beatIDs)
+	directStories := make(map[string]int, len(beatIDs))
+	for _, beatID := range beatIDs {
+		directStories[beatID] = len(idx.storiesByParent[beatID])
+	}
+
+	// 5. Folded story counts: stories attached under a dormant beat (including
+	//    itself when dormant) belong to its subtree's folded count.
+	foldedState := make(map[string]uint8, len(beatIDs))
+	var computeFolded func(string) int
+	computeFolded = func(beatID string) int {
+		switch foldedState[beatID] {
+		case 2:
+			return idx.beatFoldedStories[beatID]
+		case 1:
+			return 0
+		}
+		foldedState[beatID] = 1
+		n := 0
+		if idx.beatLifecycle[beatID] == BeatLifecycleDormant {
+			n += directStories[beatID]
+		}
+		for _, childID := range idx.beatsByParent[beatID] {
+			n += computeFolded(childID)
+		}
+		foldedState[beatID] = 2
+		idx.beatFoldedStories[beatID] = n
+		return n
+	}
+	for _, beatID := range beatIDs {
+		computeFolded(beatID)
+	}
+
+	// 6. Folded story IDs: each dormant beat's own stories are listed under its
+	//    nearest live ancestor (or the front). Stories never move.
+	for _, beatID := range beatIDs {
+		if idx.beatLifecycle[beatID] != BeatLifecycleDormant || len(idx.storiesByParent[beatID]) == 0 {
+			continue
+		}
+		target := idx.beatParentID(beatID)
+		visited := map[string]bool{beatID: true}
+		for IsNewsroomBeat(target) && idx.beatLifecycle[target] == BeatLifecycleDormant && !visited[target] {
+			visited[target] = true
+			target = idx.beatParentID(target)
+		}
+		if target == "" {
+			target = NewsroomFrontEntityID
+		}
+		idx.beatFoldedStoryIDs[target] = append(idx.beatFoldedStoryIDs[target], idx.storiesByParent[beatID]...)
+	}
+	for target := range idx.beatFoldedStoryIDs {
+		sort.Strings(idx.beatFoldedStoryIDs[target])
+	}
+}
+
+// deriveBeatLifecycles fills the lifecycle records, subtree aggregates and
+// states of beatIDs (sorted) from snap, beatsByParent and storiesByParent.
+func (idx *newsroomIndex) deriveBeatLifecycles(beatIDs []string) {
+	idx.beatLifecycleLatest = make(map[string]beatLifecycleRecord)
+	idx.beatLifecycle = make(map[string]BeatLifecycleState)
+	idx.beatSubtreeStories = make(map[string]int)
+	idx.beatSubtreeForecasts = make(map[string]int)
+	idx.beatSubtreePromotion = make(map[string]bool)
 
 	// 2. Scan events once for lifecycle events, promotion events and beat
 	//    forecasts. Owner-private and compression events are excluded.
@@ -320,54 +444,6 @@ func (idx *newsroomIndex) buildBeatGraphIndex() {
 		} else {
 			idx.beatLifecycle[beatID] = BeatLifecycleSeed
 		}
-	}
-
-	// 5. Folded story counts: stories attached under a dormant beat (including
-	//    itself when dormant) belong to its subtree's folded count.
-	foldedState := make(map[string]uint8, len(beatIDs))
-	var computeFolded func(string) int
-	computeFolded = func(beatID string) int {
-		switch foldedState[beatID] {
-		case 2:
-			return idx.beatFoldedStories[beatID]
-		case 1:
-			return 0
-		}
-		foldedState[beatID] = 1
-		n := 0
-		if idx.beatLifecycle[beatID] == BeatLifecycleDormant {
-			n += directStories[beatID]
-		}
-		for _, childID := range idx.beatsByParent[beatID] {
-			n += computeFolded(childID)
-		}
-		foldedState[beatID] = 2
-		idx.beatFoldedStories[beatID] = n
-		return n
-	}
-	for _, beatID := range beatIDs {
-		computeFolded(beatID)
-	}
-
-	// 6. Folded story IDs: each dormant beat's own stories are listed under its
-	//    nearest live ancestor (or the front). Stories never move.
-	for _, beatID := range beatIDs {
-		if idx.beatLifecycle[beatID] != BeatLifecycleDormant || len(idx.storiesByParent[beatID]) == 0 {
-			continue
-		}
-		target := idx.beatParentID(beatID)
-		visited := map[string]bool{beatID: true}
-		for IsNewsroomBeat(target) && idx.beatLifecycle[target] == BeatLifecycleDormant && !visited[target] {
-			visited[target] = true
-			target = idx.beatParentID(target)
-		}
-		if target == "" {
-			target = NewsroomFrontEntityID
-		}
-		idx.beatFoldedStoryIDs[target] = append(idx.beatFoldedStoryIDs[target], idx.storiesByParent[beatID]...)
-	}
-	for target := range idx.beatFoldedStoryIDs {
-		sort.Strings(idx.beatFoldedStoryIDs[target])
 	}
 }
 
@@ -552,7 +628,7 @@ func ResolveBeatForSnapshot(snap *Snapshot, entities, tags []string) (beatID, sl
 	if snap == nil {
 		return NewsroomOffbeatsEntityID, ""
 	}
-	return ResolveBeat(buildNewsroomIndex(snap), entities, tags)
+	return ResolveBeat(buildRoutingIndex(snap), entities, tags)
 }
 
 // matchDeepestBeatSubtree descends from parentID to the deepest child whose
@@ -951,7 +1027,7 @@ func RecordBeatValueForecast(ctx context.Context, wm *Store, in BeatValueForecas
 		at = time.Now().UTC()
 	}
 	opts := in.Options.normalized(DefaultBeatValueProbability)
-	idx := buildNewsroomIndex(snap)
+	idx := buildRoutingIndex(snap)
 	joined := []string{beatID}
 	for e := range idx.subtreeTopics[beatID].entities {
 		if isNewsroomTopicEntity(e) {
@@ -1073,7 +1149,7 @@ func BeatValueCheck(snap *Snapshot, forecastID string, now time.Time) (BeatValue
 		// counts, evaluated no later than the horizon, so a delayed sweep can
 		// neither credit pre-forecast prominence nor post-horizon prominence.
 		wsnap, wnow := beatValueWindowSnapshot(snap, fc, now)
-		idx := buildNewsroomIndex(wsnap)
+		idx := buildRoutingIndex(wsnap)
 		for _, storyID := range idx.subtreeStoryIDs(res.BeatID) {
 			if sc := StoryProminenceScore(wsnap, NewsroomStoryDocID(storyID), wnow); sc.HasProminence && sc.Score > res.BestProminence {
 				res.BestProminence = sc.Score
@@ -1154,14 +1230,14 @@ func RecordBeatSeed(ctx context.Context, wm *Store, beatID string, at time.Time)
 		return err
 	}
 	defer release()
-	idx := buildNewsroomIndex(snap)
 	if _, ok := snap.Entities[beatID]; !ok || !IsNewsroomBeat(beatID) {
 		return fmt.Errorf("%w: beat %s is not registered", ErrInvalidInput, beatID)
 	}
-	if rec, ok := idx.beatLifecycleLatest[beatID]; ok && rec.state != "" {
+	idx := beatLifecycleIndexFor(snap)
+	if rec, ok := idx.latest[beatID]; ok && rec.state != "" {
 		return nil
 	}
-	if idx.beatLifecycleFor(beatID) != BeatLifecycleSeed {
+	if idx.stateFor(beatID) != BeatLifecycleSeed {
 		return nil
 	}
 	release()
@@ -1283,7 +1359,7 @@ func DetectBeatSplits(snap *Snapshot, now time.Time, opts BeatSplitOptions) []Be
 	if snap == nil {
 		return nil
 	}
-	return detectBeatSplitsIndexed(buildNewsroomIndex(snap), now, opts)
+	return detectBeatSplitsIndexed(buildRoutingIndex(snap), now, opts)
 }
 
 func detectBeatSplitsIndexed(idx *newsroomIndex, now time.Time, opts BeatSplitOptions) []BeatSplitProposal {
@@ -1682,7 +1758,7 @@ func DetectDormantBeats(snap *Snapshot, now time.Time, opts BeatLifecycleOptions
 	if snap == nil {
 		return nil
 	}
-	return detectDormantIndexed(buildNewsroomIndex(snap), now, opts)
+	return detectDormantIndexed(buildRoutingIndex(snap), now, opts)
 }
 
 func detectDormantIndexed(idx *newsroomIndex, now time.Time, opts BeatLifecycleOptions) []BeatLifecycleTransition {
@@ -1737,7 +1813,7 @@ func DetectRewarmBeats(snap *Snapshot, now time.Time, opts BeatLifecycleOptions)
 	if snap == nil {
 		return nil
 	}
-	return detectRewarmIndexed(buildNewsroomIndex(snap), now, opts)
+	return detectRewarmIndexed(buildRoutingIndex(snap), now, opts)
 }
 
 func detectRewarmIndexed(idx *newsroomIndex, now time.Time, opts BeatLifecycleOptions) []BeatLifecycleTransition {
@@ -1838,7 +1914,7 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 	if _, ok := snap.Entities[NewsroomFrontEntityID]; !ok {
 		return res, nil
 	}
-	idx := buildNewsroomIndex(snap)
+	idx := buildRoutingIndex(snap)
 	fail := func(what string, err error) {
 		if !errors.Is(err, context.Canceled) {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", what, err))

@@ -420,22 +420,30 @@ func (rt *Runtime) ensureNewsroomGroundForecasts(ctx context.Context, ownerID, c
 	prior := newsroomGroundPriorProbability(snap)
 	release()
 	started := time.Now()
-	recorded, topics := 0, 0
-	var slowest time.Duration
+	inputs := make([]worldmachine.ParentGroundForecastInput, 0, len(pieces))
 	for _, piece := range pieces {
-		if ctx.Err() != nil {
-			break
-		}
-		pieceStarted := time.Now()
-		if err := rt.recordNewsroomGroundPrior(ctx, ownerID, computerID, piece, prior, at); err != nil {
-			if !errors.Is(err, worldmachine.ErrInvalidInput) {
-				log.Printf("worldmachine: newsroom ground prior %s: %v", piece.parentID, err)
+		inputs = append(inputs, newsroomGroundPriorInput(piece, prior, at))
+	}
+	// One commit for every piece: one snapshot copy and one lifecycle index,
+	// whatever the number of pieces.
+	events, err := worldmachine.RecordParentGroundForecasts(wmCtx, wm, inputs)
+	var refused worldmachine.ParentGroundForecastErrors
+	if err != nil && !errors.As(err, &refused) {
+		log.Printf("worldmachine: newsroom ground priors owner=%s: %v", ownerID, err)
+	}
+	slowest := time.Since(started)
+	recorded, topics := 0, 0
+	for i, piece := range pieces {
+		if i < len(refused) && refused[i] != nil {
+			if !errors.Is(refused[i], worldmachine.ErrInvalidInput) {
+				log.Printf("worldmachine: newsroom ground prior %s: %v", piece.parentID, refused[i])
 			}
 			continue
 		}
-		slowest = max(slowest, time.Since(pieceStarted))
-		recorded++
-		topics += len(piece.entities)
+		if i < len(events) {
+			recorded++
+			topics += len(piece.entities)
+		}
 	}
 	log.Printf("worldmachine: newsroom ground priors owner=%s front_covered=%d front_pieces=%d beat_pieces=%d recorded=%d topics=%d took_ms=%d slowest_ms=%d",
 		ownerID, len(covered[worldmachine.NewsroomFrontEntityID]), frontPieces, len(pieces)-frontPieces, recorded, topics,
@@ -512,10 +520,17 @@ func newsroomGroundCoverage(snap *worldmachine.Snapshot, at time.Time) map[strin
 	return out
 }
 
-// recordNewsroomGroundPrior records one piece. CreatedAt is the time the
-// forecast is made: a source that arrived earlier the same day must not meet it.
+// recordNewsroomGroundPrior records one piece.
 func (rt *Runtime) recordNewsroomGroundPrior(ctx context.Context, ownerID, computerID string, piece newsroomGroundForecastDesk, probability float64, at time.Time) error {
-	_, err := rt.RecordNewsroomGroundForecast(ctx, ownerID, computerID, worldmachine.ParentGroundForecastInput{
+	_, err := rt.RecordNewsroomGroundForecast(ctx, ownerID, computerID, newsroomGroundPriorInput(piece, probability, at))
+	return err
+}
+
+// newsroomGroundPriorInput is one piece as a ground forecast. CreatedAt is the
+// time the forecast is made: a source that arrived earlier the same day must
+// not meet it.
+func newsroomGroundPriorInput(piece newsroomGroundForecastDesk, probability float64, at time.Time) worldmachine.ParentGroundForecastInput {
+	return worldmachine.ParentGroundForecastInput{
 		ParentDeskID:   piece.parentID,
 		JoinedEntities: piece.entities,
 		TopicTags:      piece.tags,
@@ -523,8 +538,7 @@ func (rt *Runtime) recordNewsroomGroundPrior(ctx context.Context, ownerID, compu
 		Horizon:        newsroomGroundPriorHorizon(at),
 		CreatedAt:      at,
 		Summary:        "historical prior p=" + strconv.FormatFloat(probability, 'f', 2, 64) + " for " + piece.parentID,
-	})
-	return err
+	}
 }
 
 // EnsureCorpusEntity idempotently registers the canonical corpus:choir entity

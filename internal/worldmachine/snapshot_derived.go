@@ -15,6 +15,7 @@ const (
 	invSources
 	invGround
 	invCollisions
+	invBeatLifecycle
 )
 
 const maxCollisionLayerDepth = 64
@@ -32,11 +33,22 @@ type snapshotDerived struct {
 	sources    *cachedSourcesByEntity
 	ground     *cachedGroundForecasts
 	collisions *collisionLayer
+
+	beatLifecycle *cachedBeatLifecycle
 }
 
 type cachedValidatedScores struct {
 	once   sync.Once
+	ready  atomic.Bool
 	events []Event
+	// orphanTargets are the event ids some score points at that the snapshot
+	// did not hold: a new forecast or lesson under one changes events.
+	orphanTargets map[string]struct{}
+}
+
+type cachedBeatLifecycle struct {
+	once  sync.Once
+	index *beatLifecycleIndex
 }
 
 type cachedSourcesByEntity struct {
@@ -93,6 +105,8 @@ func newSnapshotDerived(owner *Snapshot) *snapshotDerived {
 		sources:    &cachedSourcesByEntity{},
 		ground:     &cachedGroundForecasts{},
 		collisions: newCollisionLayer(),
+
+		beatLifecycle: &cachedBeatLifecycle{},
 	}
 }
 
@@ -147,6 +161,9 @@ func (d *snapshotDerived) refreshForCollisions(owner *Snapshot, inv derivedInv, 
 	if inv&invSources != 0 {
 		next.sources = &cachedSourcesByEntity{}
 	}
+	if inv&invBeatLifecycle != 0 {
+		next.beatLifecycle = &cachedBeatLifecycle{}
+	}
 	if inv&invGround != 0 {
 		next.ground = &cachedGroundForecasts{}
 		next.collisions = newCollisionLayer()
@@ -200,9 +217,29 @@ func (d *snapshotDerived) refreshForCollisions(owner *Snapshot, inv derivedInv, 
 func (d *snapshotDerived) getScores(snap *Snapshot) []Event {
 	c := d.scores
 	c.once.Do(func() {
-		c.events = computeLatestValidatedScores(snap)
+		c.events, c.orphanTargets = computeLatestValidatedScoresWithOrphans(snap)
+		c.ready.Store(true)
 	})
 	return c.events
+}
+
+// scoresUnaffectedBy reports whether adding a new scoreless forecast or lesson
+// under eventID leaves the built score view right. A view not yet built could
+// still be filled from an older snapshot, so it never counts as unaffected.
+func (d *snapshotDerived) scoresUnaffectedBy(eventID string) bool {
+	if d == nil || !d.scores.ready.Load() {
+		return false
+	}
+	_, orphan := d.scores.orphanTargets[eventID]
+	return !orphan
+}
+
+func (d *snapshotDerived) getBeatLifecycle(snap *Snapshot) *beatLifecycleIndex {
+	c := d.beatLifecycle
+	c.once.Do(func() {
+		c.index = computeBeatLifecycleIndex(snap)
+	})
+	return c.index
 }
 
 func (d *snapshotDerived) getSources(snap *Snapshot) sourceIndex {
@@ -267,6 +304,9 @@ func eventDerivedInv(ev Event) derivedInv {
 		(ev.Payload != nil && ev.Payload.Score != nil) {
 		inv |= invScores
 	}
+	if beatLifecycleEvent(ev) {
+		inv |= invBeatLifecycle
+	}
 	if _, ok := toGroundCollision(ev); ok {
 		inv |= invCollisions
 	}
@@ -276,6 +316,13 @@ func eventDerivedInv(ev Event) derivedInv {
 		inv |= invGround
 	}
 	return inv
+}
+
+// isScorelessClaimEvent reports whether ev can matter to the score view only
+// as the target of another event's score.
+func isScorelessClaimEvent(ev Event) bool {
+	return (ev.Envelope.Stroke == StrokeForecast || ev.Envelope.Stroke == StrokeLesson) &&
+		(ev.Payload == nil || ev.Payload.Score == nil)
 }
 
 func computeGroundForecasts(snap *Snapshot) groundForecastIndex {

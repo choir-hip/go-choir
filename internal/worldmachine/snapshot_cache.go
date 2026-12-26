@@ -153,7 +153,15 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		ops = append(ops, op)
 		touched |= op.maps
 		if op.newEvent != nil {
-			inv |= eventDerivedInv(*op.newEvent)
+			evInv := eventDerivedInv(*op.newEvent)
+			if isScorelessClaimEvent(*op.newEvent) {
+				// Decided under mu, against what the snapshot holds.
+				evInv &^= invScores
+			}
+			inv |= evInv
+		}
+		if op.beatEntity {
+			inv |= invBeatLifecycle
 		}
 		if op.groundTargetID != "" {
 			hasGroundTarget = true
@@ -187,6 +195,12 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		var batchEvents map[string]Event
 		var seenPrevEvent map[string]struct{}
 		for _, op := range ops {
+			if op.newEvent != nil && isScorelessClaimEvent(*op.newEvent) {
+				// e.snap still holds the state before this batch.
+				if _, existed := e.snap.Events[op.eventID]; existed || !e.snap.derived.scoresUnaffectedBy(op.eventID) {
+					inv |= invScores
+				}
+			}
 			if op.newEvent != nil {
 				checkPrev := true
 				if len(ops) > 1 {
