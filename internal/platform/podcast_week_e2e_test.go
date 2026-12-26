@@ -5,8 +5,9 @@ package platform
 //   WK1. Matcher.Run, over the real platform routes, drops a story updated 160h
 //        ago or an episode published 159h after it;
 //   WK2. the unfiltered clips read omits that clip;
-//   WK3. a story updated 169h ago is matched, or the unfiltered read serves its
-//        clip (the clip itself is stored: the named-route read shows it).
+//   WK3. a story updated 169h ago is matched (the named-route read, before any
+//        direct write, shows a clip), or the unfiltered read serves its clip
+//        (stored by a direct write: the named-route read then shows it).
 
 import (
 	"context"
@@ -116,13 +117,6 @@ func TestPodcastWeekWindowThroughMatcherAndUnfilteredRead(t *testing.T) {
 		t.Fatalf("WK1: nothing written for the 160h story: %+v", rep)
 	}
 
-	// A clip for the 169h story, written directly: the store takes it (30 days).
-	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{{
-		StoryRoute: outside, EpisodeID: bridgeEp, Start: 56, End: 90, Quote: "Valdoria has banned night freight", Support: 0.9,
-	}}); err != nil || n != 1 {
-		t.Fatalf("WK3 setup: n=%d err=%v", n, err)
-	}
-
 	read := func(query string) map[string]bool {
 		t.Helper()
 		res, err := http.Get(srv.URL + "/api/platform/podcast-clips?" + query)
@@ -130,6 +124,9 @@ func TestPodcastWeekWindowThroughMatcherAndUnfilteredRead(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatalf("clips read %q: status %d", query, res.StatusCode)
+		}
 		var ans PodcastClipsResponse
 		if err := json.NewDecoder(res.Body).Decode(&ans); err != nil {
 			t.Fatal(err)
@@ -140,6 +137,20 @@ func TestPodcastWeekWindowThroughMatcherAndUnfilteredRead(t *testing.T) {
 		}
 		return got
 	}
+	// The named route skips the unfiltered window, so an empty answer here means
+	// the matcher stored nothing for the 169h story. The write below resets the
+	// read cache.
+	if read("route=" + outside)[outside] {
+		t.Fatalf("WK3: the matcher wrote a clip for the 169h story")
+	}
+
+	// A clip for the 169h story, written directly: the store takes it (30 days).
+	if n, err := f.svc.PutPodcastClips(ctx, []PodcastClipIn{{
+		StoryRoute: outside, EpisodeID: bridgeEp, Start: 56, End: 90, Quote: "Valdoria has banned night freight", Support: 0.9,
+	}}); err != nil || n != 1 {
+		t.Fatalf("WK3 setup: n=%d err=%v", n, err)
+	}
+
 	unfiltered := read("limit=300")
 	if !unfiltered[inside] {
 		t.Fatalf("WK2: unfiltered read omits the 160h story: %v", unfiltered)
