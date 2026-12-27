@@ -8,7 +8,7 @@ import (
 const (
 	// DefaultCapBytes is the platform default mutable data image size (8 GiB).
 	DefaultCapBytes = 8192 * 1024 * 1024
-	// WarningUsedBytes warns when guest persistent usage crosses ~7 GiB.
+	// WarningUsedBytes is the threshold for default, smaller and unknown capacities.
 	WarningUsedBytes = 7 * 1024 * 1024 * 1024
 	// CriticalAvailBytes warns when free space drops below 512 MiB.
 	CriticalAvailBytes = 512 * 1024 * 1024

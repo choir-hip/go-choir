@@ -27,7 +27,12 @@ func TestExpandedDiskWarning(t *testing.T) {
 			if guest.Warning != tc.warning || guest.Critical != tc.critical {
 				t.Errorf("guest %+v", guest)
 			}
-			if host := StatusFromHostImage(tc.used, tc.total); host.Warning != tc.warning || tc.total != 0 && host.Critical != tc.critical {
+			// With no measured total the host substitutes the default capacity.
+			wantHostCritical := tc.critical
+			if tc.total == 0 {
+				wantHostCritical = true // 7 GiB of the default 8 GiB
+			}
+			if host := StatusFromHostImage(tc.used, tc.total); host.Warning != tc.warning || host.Critical != wantHostCritical {
 				t.Errorf("host %+v", host)
 			}
 		})
