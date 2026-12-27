@@ -347,7 +347,8 @@ class DeckMediaEngine(
         val uri = Uri.parse(raw)
         return when (uri.scheme?.lowercase(Locale.ROOT)) {
             "https", "http" -> if (uri.host.isNullOrEmpty()) null else uri
-            "file" -> uri
+            // A located clip and a followed episode URL are local files the deck wrote: open exactly that file.
+            "file" -> uri.path?.takeIf { it.isNotEmpty() }?.let { Uri.fromFile(File(it)) }
             else -> null
         }
     }

@@ -15,7 +15,7 @@ dependencies {
 sourceSets {
     main {
         kotlin.setSrcDirs(listOf("../../mobile/exact-package/android"))
-        kotlin.include("DeckContract.kt", "DeckEngine.kt", "DeckJournal.kt", "DeckState.kt", "DeckController.kt")
+        kotlin.include("DeckContract.kt", "DeckEngine.kt", "DeckJournal.kt", "DeckState.kt", "DeckController.kt", "ClipFingerprint.kt", "ClipLocator.kt")
     }
     test {
         kotlin.setSrcDirs(listOf("kotlin"))

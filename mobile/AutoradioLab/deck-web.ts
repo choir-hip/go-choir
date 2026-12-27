@@ -16,6 +16,8 @@ import { createWebAudioOutput, createWebMesmLoader, MesmTtsPlayer, prefetchMesmV
 import { DEFAULT_VOICE_ID, VOICES, currentVoicePreference, isDataSaverConnection, pickSegmentVoice, resolveVoice, webHostSlow } from './voice-choice.ts';
 import { recordVoiceSegment, resetVoiceRotation } from './telemetry.ts';
 import { currentWebSpeed, snapWebSpeed } from './web-speed.ts';
+import { isRelocatableClip, parsePodcastClip, type ClipFingerprintRecord, type PodcastClip } from './clip-fingerprint.ts';
+import { createClipLocator, type ClipLocation, type ClipLocating, type LocatedClip } from './clip-locator.ts';
 
 /** What the deck needs of a speech player: MesmTtsPlayer is one, a test passes a fake. */
 export type SpeechPlayer = {
@@ -74,6 +76,10 @@ export type WebDeckDeps = {
   now?: () => number;
   /** Whether browser audio may start now (a user gesture unlocked the shared AudioContext). Default: true off a browser host, else the shared context is running. */
   audioReady?: () => boolean;
+  /** Locator for podcast clips (default: the shared browser locator over ranged fetch and Web Audio decode). */
+  locator?: ClipLocating;
+  /** Object URL maker for a located clip's bytes (default URL.createObjectURL(Blob)); tests pass a map. */
+  objectURL?: (bytes: Uint8Array, mime: string) => { url: string; revoke: () => void };
 };
 
 export type WebDeck = DeckPort & {
@@ -236,7 +242,16 @@ function defaultPlayer(): SpeechPlayer {
   return new MesmTtsPlayer({ load: createWebMesmLoader(), open: () => createWebAudioOutput() });
 }
 
+function defaultObjectURL(bytes: Uint8Array, mime: string): { url: string; revoke: () => void } {
+  const U = typeof URL !== 'undefined' ? URL : undefined;
+  if (!U || typeof U.createObjectURL !== 'function' || typeof Blob !== 'function') throw new Error('object URLs are unavailable');
+  const url = U.createObjectURL(new Blob([bytes], { type: mime }));
+  return { url, revoke: () => { try { U.revokeObjectURL(url); } catch { /* gone */ } } };
+}
+
 const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : '');
+
+type Prefetch = { clip: PodcastClip; controller: AbortController; promise: Promise<ClipLocation> };
 
 type Current = {
   item: DeckItem;
@@ -260,6 +275,22 @@ type Current = {
   end: number;
   /** Audio: where playback began (media seconds). */
   startAt: number;
+  /** A podcast clip located by fingerprint (cut bytes, never the raw episode timestamps). */
+  clip?: {
+    clip: PodcastClip;
+    record: ClipFingerprintRecord;
+    phase: 'locating' | 'clip';
+    located?: LocatedClip;
+    kept: boolean;
+  };
+  /** Revokes the located clip's object URL when the media ends, is skipped or is wiped. */
+  revokeURL?: () => void;
+  /** Fingerprint episode length: position and duration on a located clip are episode-time, as on iOS. */
+  episodeDuration?: number;
+  /** A seek asked while the clip was still locating (episode seconds). */
+  pendingSeek?: number;
+  /** The seconds to report if the Keep-listening handoff cannot start the full episode. */
+  continuationSeconds?: number;
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
   cleanup?: () => void;
@@ -300,6 +331,10 @@ class WebDeckImpl implements WebDeck {
   private readonly prefetch: (voiceId: string) => unknown;
   private readonly createAudio: (url: string) => WebAudioElement | null;
   private readonly audioReady: () => boolean;
+  private readonly locator: ClipLocating;
+  private readonly objectURL: (bytes: Uint8Array, mime: string) => { url: string; revoke: () => void };
+  /** Deduplicated in-flight clip locations by clip id, prefetched while the preceding item plays. */
+  private prefetches = new Map<string, Prefetch>();
   private curSpeed: number;
   /** Natural rotation state: the last voice used and the next cast index (both reset on wipe). */
   private lastSpokenVoice = '';
@@ -322,6 +357,8 @@ class WebDeckImpl implements WebDeck {
     this.prefetch = deps.prefetch ?? ((id) => prefetchMesmVoice(id));
     this.createAudio = deps.createAudio ?? defaultCreateAudio;
     this.audioReady = deps.audioReady ?? defaultAudioReady;
+    this.locator = deps.locator ?? createClipLocator();
+    this.objectURL = deps.objectURL ?? defaultObjectURL;
     this.curSpeed = snapWebSpeed((deps.speed ?? currentWebSpeed)());
   }
 
@@ -367,6 +404,15 @@ class WebDeckImpl implements WebDeck {
       if (cur.speech) cur.elapsed = Math.max(cur.elapsed, cur.speech.progress().at * cur.duration);
       return cur.elapsed;
     }
+    if (cur.clip?.phase === 'locating') return cur.elapsed;
+    if (cur.clip?.phase === 'clip') {
+      if (cur.audio) {
+        const local = Number(cur.audio.currentTime);
+        if (Number.isFinite(local) && local >= 0) return cur.clip.record.start + local;
+      }
+      const extra = cur.since !== null ? Math.max(0, (this.now() - cur.since) / 1000) * this.curSpeed : 0;
+      return cur.elapsed + extra;
+    }
     if (cur.audio) {
       const t = Number(cur.audio.currentTime);
       if (Number.isFinite(t) && t >= 0) return t;
@@ -377,6 +423,7 @@ class WebDeckImpl implements WebDeck {
 
   private durationOf(cur: Current): number {
     if (cur.kind === 'speech') return cur.duration;
+    if (cur.episodeDuration !== undefined && cur.episodeDuration > 0) return cur.episodeDuration;
     if (cur.end > 0) return cur.end;
     const d = cur.audio ? Number(cur.audio.duration) : 0;
     return Number.isFinite(d) && d > 0 ? d : 0;
@@ -467,6 +514,11 @@ class WebDeckImpl implements WebDeck {
     if (this.current !== cur || cur.kind !== 'audio' || !cur.audio) return;
     const el = cur.audio;
     const t = Number(el.currentTime);
+    if (cur.clip?.phase === 'clip') {
+      const loc = cur.clip.located;
+      if (el.ended === true || (loc && Number.isFinite(t) && t >= loc.seconds - 0.05)) this.finishClipEnd(cur);
+      return;
+    }
     const dur = this.durationOf(cur);
     if (el.ended === true) { this.endCurrent('finished', { rendered: true, seconds: dur > 0 ? dur : (Number.isFinite(t) ? t : 0) }, true); return; }
     if (cur.end > 0 && Number.isFinite(t) && t >= cur.end) { this.endCurrent('finished', { rendered: true, seconds: cur.end }, true); return; }
@@ -538,6 +590,8 @@ class WebDeckImpl implements WebDeck {
       try { cur.audio.pause(); } catch { /* gone */ }
       try { cur.audio.src = ''; } catch { /* gone */ }
     }
+    if (cur.revokeURL) { try { cur.revokeURL(); } catch { /* gone */ } cur.revokeURL = undefined; }
+    if (cur.clip) this.dropPrefetch(cur.clip.clip.clipID);
     cur.since = null;
   }
 
@@ -729,6 +783,7 @@ class WebDeckImpl implements WebDeck {
   }
 
   private startAudio(cur: Current): void {
+    if (cur.item.clipRecord !== '') { this.startClip(cur); return; }
     let el: WebAudioElement | null = null;
     try { el = this.createAudio(cur.item.url); } catch { el = null; }
     if (!el) {
@@ -781,6 +836,228 @@ class WebDeckImpl implements WebDeck {
     }
   }
 
+  // ---- Fingerprint-matched podcast clips ----
+
+  private prefetchFor(clip: PodcastClip): Prefetch {
+    const existing = this.prefetches.get(clip.clipID);
+    if (existing) return existing;
+    const controller = new AbortController();
+    let started: Promise<ClipLocation>;
+    try { started = this.locator.locate(clip, controller.signal); }
+    catch (e) { started = Promise.resolve({ refused: `locator error: ${reasonOf(e) || 'failed'}` }); }
+    const promise = started.then((r) => r, (e) => ({ refused: `locator error: ${reasonOf(e) || 'failed'}` }));
+    const entry = { clip, controller, promise };
+    this.prefetches.set(clip.clipID, entry);
+    return entry;
+  }
+
+  private prefetchClipItem(item: DeckItem): void {
+    if (item.kind !== 'audio' || item.clipRecord === '') return;
+    const clip = parsePodcastClip(item.clipRecord);
+    if (!clip || !isRelocatableClip(clip)) return;
+    this.prefetchFor(clip);
+  }
+
+  private dropPrefetch(clipID: string, only?: Prefetch): void {
+    const entry = this.prefetches.get(clipID);
+    if (!entry || (only && entry !== only)) return;
+    this.prefetches.delete(clipID);
+    try { entry.controller.abort(); } catch { /* gone */ }
+    try { this.locator.discard(entry.clip); } catch { /* gone */ }
+  }
+
+  /** Drop prefetches for clips that are neither on air nor still held. */
+  private prunePrefetch(): void {
+    const keep = new Set<string>();
+    const cur = this.current;
+    if (cur?.clip) keep.add(cur.clip.clip.clipID);
+    for (const h of this.held) {
+      if (h.kind !== 'audio' || h.clipRecord === '') continue;
+      const c = parsePodcastClip(h.clipRecord);
+      if (c) keep.add(c.clipID);
+    }
+    for (const [id, entry] of [...this.prefetches]) {
+      if (keep.has(id)) continue;
+      this.prefetches.delete(id);
+      try { entry.controller.abort(); } catch { /* gone */ }
+      try { this.locator.discard(entry.clip); } catch { /* gone */ }
+    }
+  }
+
+  private startClip(cur: Current): void {
+    const parsed = parsePodcastClip(cur.item.clipRecord);
+    if (!parsed || !isRelocatableClip(parsed)) {
+      this.endCurrent('failed', { rendered: false, seconds: 0, reason: 'clip fingerprint unusable' }, true);
+      return;
+    }
+    const rec = parsed.fingerprint as ClipFingerprintRecord;
+    cur.episodeDuration = rec.fileSeconds > 0 ? rec.fileSeconds : undefined;
+    cur.clip = { clip: parsed, record: rec, phase: 'locating', kept: false };
+    const token = cur.token;
+    const task = this.prefetchFor(parsed);
+    task.promise.then((result) => this.clipLocated(cur, token, task, result));
+  }
+
+  private clipLocated(cur: Current, token: number, task: Prefetch, result: ClipLocation): void {
+    if (this.current !== cur || cur.token !== token || !cur.clip) return;
+    if ('refused' in result) {
+      this.dropPrefetch(task.clip.clipID, task);
+      this.endCurrent('failed', { rendered: false, seconds: 0, reason: `clip locate failed: ${result.refused}` }, true);
+      return;
+    }
+    if (this.prefetches.get(task.clip.clipID) === task) this.prefetches.delete(task.clip.clipID);
+    const loc = result.located;
+    const rec = cur.clip.record;
+    cur.clip.phase = 'clip';
+    cur.clip.located = loc;
+    cur.episodeDuration = rec.fileSeconds > 0 ? rec.fileSeconds : rec.start + loc.seconds;
+    this.emit('system', cur, { command: `clip-located offset_s=${loc.offsetSeconds.toFixed(2)}` });
+    const base = rec.start;
+    const target = cur.pendingSeek !== undefined ? cur.pendingSeek : cur.item.seconds;
+    let localStart = 0;
+    if (target > base) localStart = cur.pendingSeek !== undefined ? target - base : Math.min(Math.max(0, loc.seconds - 0.5), target - base);
+    localStart = clamp(localStart, 0, loc.seconds);
+    cur.pendingSeek = undefined;
+    cur.startAt = localStart;
+    cur.end = 0;
+    cur.elapsed = base + localStart;
+    let obj: { url: string; revoke: () => void };
+    try { obj = this.objectURL(loc.bytes, loc.mime); }
+    catch { this.endCurrent('failed', { rendered: false, seconds: 0, reason: 'the audio could not play' }, true); return; }
+    cur.revokeURL = obj.revoke;
+    cur.since = deckRunning(this.why) ? this.now() : null;
+    this.attachClipAudio(cur, obj.url, localStart, deckRunning(this.why) && this.audioReady());
+  }
+
+  /** Play the located cut file (the browser's local file), never the raw episode URL or its worker timestamps. */
+  private attachClipAudio(cur: Current, url: string, startSeconds: number, autoplay: boolean): void {
+    let el: WebAudioElement | null = null;
+    try { el = this.createAudio(url); } catch { el = null; }
+    if (!el) { this.endCurrent('failed', { rendered: false, seconds: 0, reason: 'the audio could not play' }, true); return; }
+    cur.audio = el;
+    try { el.preload = 'auto'; el.src = url; } catch { /* a fake may not keep it */ }
+    applyAudioSpeed(el, this.curSpeed);
+    const token = cur.token;
+    const live = (): boolean => this.current === cur && cur.token === token && cur.audio === el;
+    const cleanups: (() => void)[] = [];
+    const on = (type: string, fn: () => void): void => { cleanups.push(listen(el as WebAudioElement, type, () => { if (!live()) return; fn(); })); };
+    on('playing', () => { const c = this.current; if (c) this.markSounding(c); });
+    on('ended', () => { const c = this.current; if (c) this.finishClipEnd(c); });
+    on('error', () => { const c = this.current; if (c) this.audioFailed(c); });
+    on('timeupdate', () => { const c = this.current; if (c) this.checkAudioEnd(c); });
+    on('loadedmetadata', () => {
+      const c = this.current;
+      if (!c) return;
+      if (el) applyAudioSpeed(el, this.curSpeed);
+      try { if (c.startAt > 0 && el && Number(el.currentTime) === 0) el.currentTime = c.startAt; } catch { /* ignored */ }
+    });
+    cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
+    try { if (startSeconds > 0) el.currentTime = startSeconds; } catch { /* not seekable yet */ }
+    if (!autoplay) return;
+    let playing: Promise<void> | void;
+    try { playing = el.play(); } catch (e) { if (live()) this.audioFailed(cur, e); return; }
+    if (playing && typeof (playing as Promise<void>).then === 'function') {
+      (playing as Promise<void>).then(
+        () => { const c = this.current; if (live() && c) this.markSounding(c); },
+        (e) => { if (live()) this.audioFailed(cur, e); },
+      );
+    } else {
+      this.markSounding(cur);
+    }
+  }
+
+  /** The local cut clip reached its end: finish it, or on Keep listening continue the full episode at the measured end. */
+  private finishClipEnd(cur: Current): void {
+    if (this.current !== cur) return;
+    const clip = cur.clip;
+    if (!clip || clip.phase !== 'clip') return;
+    if (clip.kept) { this.startContinuation(cur); return; }
+    const loc = clip.located;
+    const local = Number(cur.audio?.currentTime);
+    const played = Number.isFinite(local) && local > 0 ? Math.min(local, loc?.seconds ?? local) : (loc?.seconds ?? 0);
+    this.endCurrent('finished', { rendered: true, seconds: clip.record.start + played }, true);
+  }
+
+  private startContinuation(cur: Current): void {
+    const active = cur.clip;
+    if (!active || active.phase !== 'clip' || !active.located) return;
+    const rec = active.record, loc = active.located, clip = active.clip;
+    try { cur.cleanup?.(); } catch { /* gone */ }
+    cur.cleanup = undefined;
+    try { cur.audio?.pause(); } catch { /* gone */ }
+    try { if (cur.audio) cur.audio.src = ''; } catch { /* gone */ }
+    cur.audio = undefined;
+    if (cur.revokeURL) { try { cur.revokeURL(); } catch { /* gone */ } cur.revokeURL = undefined; }
+    cur.clip = undefined;
+    cur.item = { ...cur.item, clipRecord: '' };
+    cur.continuationSeconds = rec.start + loc.seconds;
+    cur.episodeDuration = undefined;
+    cur.end = 0;
+    cur.startAt = loc.clipEndInEpisode;
+    cur.elapsed = loc.clipEndInEpisode;
+    const urls: string[] = [];
+    if (loc.resolvedURL) urls.push(loc.resolvedURL);
+    if (clip.audioURL && !urls.includes(clip.audioURL)) urls.push(clip.audioURL);
+    if (urls.length === 0 && cur.item.url) urls.push(cur.item.url);
+    this.startContinuationAttempt(cur, urls, 0, loc.clipEndInEpisode);
+  }
+
+  private startContinuationAttempt(cur: Current, urls: string[], index: number, startSeconds: number): void {
+    if (this.current !== cur) return;
+    const advanceOrFinish = (): void => {
+      if (this.current !== cur) return;
+      if (index + 1 < urls.length) { this.startContinuationAttempt(cur, urls, index + 1, startSeconds); return; }
+      this.endCurrent('finished', { rendered: true, seconds: cur.continuationSeconds ?? cur.elapsed }, true);
+    };
+    try { cur.cleanup?.(); } catch { /* gone */ }
+    cur.cleanup = undefined;
+    if (cur.audio) {
+      try { cur.audio.pause(); } catch { /* gone */ }
+      try { cur.audio.src = ''; } catch { /* gone */ }
+      cur.audio = undefined;
+    }
+    const url = urls[index];
+    let el: WebAudioElement | null = null;
+    try { el = this.createAudio(url); } catch { el = null; }
+    if (!el) { advanceOrFinish(); return; }
+    cur.audio = el;
+    try { el.preload = 'auto'; el.src = url; } catch { /* a fake may not keep it */ }
+    applyAudioSpeed(el, this.curSpeed);
+    const token = cur.token;
+    const live = (): boolean => this.current === cur && cur.token === token && cur.audio === el;
+    const cleanups: (() => void)[] = [];
+    const on = (type: string, fn: () => void): void => { cleanups.push(listen(el as WebAudioElement, type, () => { if (!live()) return; fn(); })); };
+    on('playing', () => { const c = this.current; if (c) this.markSounding(c); });
+    on('ended', () => {
+      const c = this.current;
+      if (!c) return;
+      const t = Number(el?.currentTime);
+      this.endCurrent('finished', { rendered: true, seconds: c.end > 0 ? c.end : (Number.isFinite(t) && t > 0 ? t : this.durationOf(c)) }, true);
+    });
+    on('error', () => advanceOrFinish());
+    on('timeupdate', () => { const c = this.current; if (c) this.checkAudioEnd(c); });
+    on('loadedmetadata', () => {
+      const c = this.current;
+      if (!c) return;
+      if (el) applyAudioSpeed(el, this.curSpeed);
+      try { if (startSeconds > 0 && el && Number(el.currentTime) === 0) el.currentTime = startSeconds; } catch { /* ignored */ }
+    });
+    cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
+    cur.elapsed = startSeconds;
+    cur.since = deckRunning(this.why) ? this.now() : null;
+    try { if (startSeconds > 0) el.currentTime = startSeconds; } catch { /* not seekable yet */ }
+    let playing: Promise<void> | void;
+    try { playing = el.play(); } catch (e) { void e; advanceOrFinish(); return; }
+    if (playing && typeof (playing as Promise<void>).then === 'function') {
+      (playing as Promise<void>).then(
+        () => { const c = this.current; if (live() && c) this.markSounding(c); },
+        (e) => { if ((e as { name?: unknown } | null)?.name === 'AbortError') return; if (live()) advanceOrFinish(); },
+      );
+    } else {
+      this.markSounding(cur);
+    }
+  }
+
   /** End the current item (journal line, engine stopped, current cleared), and optionally play on through held items. */
   private endCurrent(end: DeckEnd, o: { rendered?: boolean; seconds?: number; reason?: string }, advance: boolean): void {
     const cur = this.current;
@@ -798,6 +1075,7 @@ class WebDeckImpl implements WebDeck {
     this.lastHeard = end === 'finished' && rendered;
     this.silentRun = rendered ? 0 : this.silentRun + 1;
     this.why = 'empty';
+    this.prunePrefetch();
     if (advance) this.advance();
   }
 
@@ -840,6 +1118,9 @@ class WebDeckImpl implements WebDeck {
     if (at !== undefined && at >= 0 && at < this.held.length) this.held.splice(at);
     if (this.held.length < DECK_HELD_MAX) this.held.push(item);
     if (this.current && this.current.kind === 'speech' && this.current.voiceId) this.prefetchNextHeld();
+    // Prefetch a held clip's location while the preceding item plays (one fetch per clip id; pruned when it leaves the list).
+    if (this.held.some((h) => h.id === item.id)) this.prefetchClipItem(item);
+    this.prunePrefetch();
     return Promise.resolve(this.snapshot());
   }
 
@@ -881,15 +1162,18 @@ class WebDeckImpl implements WebDeck {
               try { cur.speech?.resume(); } catch { /* gone */ }
             }
           }
-          else {
+          else if (cur.audio) {
             try {
-              const p = cur.audio?.play();
+              const p = cur.audio.play();
               if (p && typeof (p as Promise<void>).then === 'function') (p as Promise<void>).then(
                 () => { if (this.current === cur) this.markSounding(cur); },
                 (e) => this.audioFailed(cur, e),
               );
               else this.markSounding(cur);
             } catch (e) { this.audioFailed(cur, e); }
+          } else {
+            // A clip still locating: stay starting; when it lands deckRunning(why) is true so it starts at once.
+            cur.since = this.now();
           }
           this.emit('remote', cur, { command: 'play', seconds: this.elapsedOf(cur) });
         }
@@ -901,6 +1185,7 @@ class WebDeckImpl implements WebDeck {
           try { cur.speech?.cancelLoad?.(); } catch { /* gone */ }
         }
         this.held = [];
+        this.prunePrefetch();
         this.why = 'stopped';
         break;
       }
@@ -919,6 +1204,20 @@ class WebDeckImpl implements WebDeck {
         const target = Math.max(0, op === 'seekTo' ? v : this.elapsedOf(cur) + v);
         const dur = this.durationOf(cur);
         const t = dur > 0 ? Math.min(target, dur) : target;
+        if (cur.clip?.phase === 'clip' && cur.audio) {
+          const base = cur.clip.record.start;
+          const local = clamp(t - base, 0, cur.clip.located?.seconds ?? 0);
+          try { cur.audio.currentTime = local; } catch { /* not seekable */ }
+          cur.elapsed = base + local;
+          if (cur.since !== null) cur.since = this.now();
+          break;
+        }
+        if (cur.clip?.phase === 'locating' && !cur.audio) {
+          cur.pendingSeek = t;
+          cur.elapsed = t;
+          if (cur.since !== null) cur.since = this.now();
+          break;
+        }
         try { if (cur.audio) cur.audio.currentTime = t; } catch { /* not seekable */ }
         cur.elapsed = t;
         if (cur.since !== null) cur.since = this.now();
@@ -927,10 +1226,19 @@ class WebDeckImpl implements WebDeck {
       case 'trim': {
         const n = Math.max(0, Math.floor(v));
         if (this.held.length > n) this.held.splice(n);
+        this.prunePrefetch();
         break;
       }
       case 'clearEnd': {
-        if (cur && cur.kind === 'audio') cur.end = 0;
+        if (cur && cur.kind === 'audio') {
+          if (cur.clip?.phase === 'clip') {
+            // Keep listening: let the local cut play out, then continue the full episode at its measured end.
+            cur.clip.kept = true;
+            cur.item = { ...cur.item, clipRecord: '' };
+          } else if (!cur.clip) {
+            cur.end = 0;
+          }
+        }
         break;
       }
       default: break;
@@ -950,6 +1258,9 @@ class WebDeckImpl implements WebDeck {
   wipe(): Promise<DeckState> {
     this.token += 1;
     if (this.current) this.stopMedia(this.current);
+    for (const entry of this.prefetches.values()) { try { entry.controller.abort(); } catch { /* gone */ } }
+    this.prefetches.clear();
+    try { this.locator.wipe(); } catch { /* gone */ }
     try { this.speech?.cancelLoad?.(); } catch { /* gone */ }
     try { this.speech?.stop(); } catch { /* gone */ }
     this.curSpeed = 1;

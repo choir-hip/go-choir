@@ -226,13 +226,13 @@ class DeckJournal(val storage: File? = null) {
         } finally { if (tmp.exists()) tmp.delete() }
     }
 
-    private sealed interface J
-    private data class JObject(val fields: Map<String, J>) : J
-    private data class JArray(val items: List<J>) : J
-    private data class JString(val value: String) : J
-    private data class JNumber(val value: Double) : J
-    private data class JBool(val value: Boolean) : J
-    private data object JNull : J
+    internal sealed interface J
+    internal data class JObject(val fields: Map<String, J>) : J
+    internal data class JArray(val items: List<J>) : J
+    internal data class JString(val value: String) : J
+    internal data class JNumber(val value: Double) : J
+    internal data class JBool(val value: Boolean) : J
+    internal data object JNull : J
 
     private fun JObject.number(key: String): Double? = (this[key] as? JNumber)?.value
     private fun JObject.string(key: String): String? = (this[key] as? JString)?.value
@@ -258,7 +258,7 @@ class DeckJournal(val storage: File? = null) {
         }
     }
 
-    private class JsonParser(private val text: String) {
+    internal class JsonParser(private val text: String) {
         private var at = 0
         fun parse(): J { val value = value(); space(); if (at != text.length) fail("trailing"); return value }
         private fun value(): J {

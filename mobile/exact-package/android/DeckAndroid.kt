@@ -40,9 +40,17 @@ object DeckAndroid {
         val engine = DeckMediaEngine(context,
             remote = { command, seconds -> scope.launch { if (seconds == null) deck.remoteCommand(command) else deck.remoteSeek(seconds) } },
             focusRegained = { scope.launch { deck.systemMayResume() } })
+        val locator = ClipLocator(
+            fetcher = HttpUrlClipFetcher(),
+            decoder = AndroidClipDecoder(),
+            container = Mp3Container,
+            directory = File(context.cache, "autoradio-clips"),
+            log = { message -> android.util.Log.i("choir.deck", message) },
+        )
         deck = DeckController(DeckJournal(File(context.data, "deck-journal.json")), engine, scheduler, scope,
             isForeground = { context.visible },
-            log = { message -> android.util.Log.i("choir.deck", message) })
+            log = { message -> android.util.Log.i("choir.deck", message) },
+            locator = locator)
         return Controller(context).also { holder ->
             holder.deck = deck
             holder.published = deck.revision
