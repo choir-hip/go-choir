@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-30T15:00Z
 evidence_source: Port Live 18 physical iPhone PNGs and engine delivery traces
-status: open
+status: settled
+settled: 2026-12-27T15:37Z
+outcome: true
+evidence: Port Live 18 processes 14894, 14907 and 14908 passed all 18 engine deliveries and captures in docs/evidence/exact3-port-texture.md.
+brier: 0.1225
 ---
 
 On three joint launches with the immediate host, exchange the buffered

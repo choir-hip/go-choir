@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main a932454106
+  source_ref: origin/main dd92b6d4ac
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C32
-    calibration_claim: 20261227T1529Z-exact3-iphone-immediate-size
-    claim: Running each posted size immediately on its native view turn prevents the observed joint loss.
-    test: Compare seven physical launches against the Port Live 15 engine and pixel controls.
+    id: K26-C33
+    calibration_claim: 20261227T1535Z-exact3-iphone-resize-swap
+    claim: Both mounted iPhone modules can grow and shrink together as inner content changes.
+    test: Swap programs under a diagnostic header and restore both originals in three processes.
     edge: missing_oracle
-    delta_o: All fourteen measurements were accepted with full height and label ink. Both joint orders passed.
-    scope_if_supported: Instrumented iPhone host with two buffered widgets and no provider queue.
+    delta_o: All eighteen deliveries and captures passed including swapped totals and restored heights.
+    scope_if_supported: Immediate diagnostic iPhone host with stable outer modules and buffered inner replacements.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A host turn can refresh the next target without waiting for an exact layout height.
-    main_uncertainty: Can immediate processing safely tolerate replacement and constrained layouts?
-    next_observation: Observe generation, nonce and size order when a widget changes during delivery.
+    believed_state: Inner replacements preserve both allocations under immediate size delivery.
+    main_uncertainty: Can a pending measurement for a removed outer node affect its successor?
+    next_observation: Trace old and replacement mount identities across Contract removal and delivery.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Stress immediate delivery with changing content and constraints before proposing a host correction.
+  next_action: Exercise outer Contract replacement with a pending measurement and verify stale refusal.
 receipts: []
 ---
 

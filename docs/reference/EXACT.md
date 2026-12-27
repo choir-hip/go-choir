@@ -1141,3 +1141,8 @@ native-view turn. All fourteen engine deliveries succeeded on iPhone,
 including both joint orders. This requires a diagnostic host change.
 The public provider receives no per-size verdict. Reentrancy, replacement
 and constrained layout remain open. Keep the shipping pin unchanged.
+
+[Port Live 18](../evidence/exact3-port-texture.md#port-live-18--repeated-joint-changes-on-iphone)
+also passed joint growth and shrinkage with swapped inner X3WD trees.
+The outer Exact module nodes survived. Treat replacement of a Contract
+node during a queued measurement as a separate lifecycle test.

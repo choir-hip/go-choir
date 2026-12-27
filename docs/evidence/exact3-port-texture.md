@@ -1901,3 +1901,32 @@ reenter scene application, invalidate a mount or add main-thread cost.
 Test replacement during delivery, constrained height, repeated changes,
 detachment and unrelated inputs before proposing an upstream correction.
 Do not infer constrained-device or release parity from this buffered pair.
+
+## Port Live 18 — repeated joint changes on iPhone
+
+Use the Port Live 17 executable with the immediate size turn. Replace
+only the test renderer. In each view retain the initial fixture, install
+a new tree with the opposite X3WD program and a 44 point native diagnostic
+header, then remove the header and restore the first tree. Measure each
+tree at the allocated width and include the header when present. Capture
+each phase after one second. The delay separates observations, not posts
+between siblings. Both modules keep their original identities.
+
+Physical processes 14894, 14907 and 14908 each submitted six measurements.
+All 18 engine results were Accepted. All 18 subtree captures matched the
+following geometry at 390 points wide and 3× scale. Compare text from
+the view hierarchy with nonempty alpha in each expected label rectangle.
+
+| Phase | Article / comparison | Height each | Top positions |
+| --- | --- | --- | --- |
+| Initial | 360 / 270 | 336 pt | 123 / 471 |
+| Revised | 270 / 360 | 380 pt | 123 / 515 |
+| Restored | 360 / 270 | 336 pt | 123 / 471 |
+
+Process 14894 delivered nodes 4 and 5 alternately at matching target and
+scene revisions 1 through 6, generation 1. The previous static joint
+control fails the new six-delivery check with two records. This proves
+growth and shrinkage with replacement of an inner tree under stable
+outer views. It does not prove a change of outer generation, reentrant
+removal, layout under an imposed maximum, network ordering or production
+packaging. Test actual Contract removal while a report is pending next.
