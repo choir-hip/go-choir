@@ -1213,6 +1213,7 @@ function pruneHeldByDelta(owner: string, newer: PendingDelta): boolean {
   if (owner === '' || !heldDelta || heldDelta.ownerDigest !== owner || !heldDelta.dirty) return false;
   const changed = supersedeHeldByNewerDelta(heldDelta, newer);
   if (changed && !heldDelta.dirty) heldDelta = null;
+  else if (changed && heldDelta) heldDelta.seq = ++nextDeltaSeq;
   return changed;
 }
 
@@ -1616,8 +1617,11 @@ async function hydratePersistedDeltaLocked(
     restored.held = true;
     for (const addr of restored.closed) persistedCloses.add(addr);
     if (heldDelta && heldDelta.ownerDigest === ownerDigest && heldDelta.dirty) {
-      heldDelta = mergeDeltas(heldDelta, restored);
-      heldDelta.held = true;
+      // preservedHeld is the complete held snapshot written after a failed/stale held-file write and
+      // carries a newer seq for supersession deletions; it must replace stale file contents, not union
+      // with them (which would resurrect ops the user already superseded). Keep a genuinely newer disk
+      // held delta from a later successful write.
+      if (restored.seq >= heldDelta.seq) heldDelta = restored;
     } else {
       heldDelta = restored;
     }
@@ -1627,8 +1631,9 @@ async function hydratePersistedDeltaLocked(
 
   // A newer persisted live edit made before hydration supersedes matching older held ops (per operation).
   if (heldDelta && heldDelta.ownerDigest === ownerDigest && pendingDelta.dirty && pendingDelta.ownerDigest === ownerDigest) {
-    supersedeHeldByNewerDelta(heldDelta, pendingDelta);
-    if (!heldDelta.dirty) heldDelta = null;
+    const changed = supersedeHeldByNewerDelta(heldDelta, pendingDelta);
+    if (changed && !heldDelta.dirty) heldDelta = null;
+    else if (changed && heldDelta) heldDelta.seq = ++nextDeltaSeq;
   }
 
   // If hydration loaded a stored close after live pending already recorded an open of that page
@@ -2448,6 +2453,7 @@ function quarantineInflight(record: InflightRecord, sent: PendingDelta): void {
     supersedeHeldByNewerDelta(heldDelta, pendingDelta);
     if (!heldDelta.dirty) heldDelta = null;
   }
+  if (heldDelta && heldDelta.dirty) heldDelta.seq = ++nextDeltaSeq;
   clearInflight();
 }
 

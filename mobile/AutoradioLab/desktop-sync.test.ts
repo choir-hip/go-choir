@@ -6416,6 +6416,77 @@ describe('Shared Exact desktop sync: absorbed X, discard-only-held, and frameOps
     expect((await desktopSyncRecoveryView(storage)).active).toBe(true);
   });
 
+  test('preservedHeld fallback replaces stale held file after a supersession deletion instead of resurrecting it', async () => {
+    bindSignedIn('choir_sk_test-held-fallback-superseded', 'comp-held-fallback-superseded');
+    const files = new Map<string, Uint8Array>();
+    let failHeld = false;
+    const storage = {
+      fs: {
+        readFile: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return b.slice().buffer; },
+        atomicWriteFile: async (p: string, d: Uint8Array) => {
+          if (p === DESK_SYNC_HELD_FILE && failHeld) throw new Error('quota');
+          files.set(p, d.slice());
+        },
+        rm: async (p: string) => { files.delete(p); },
+        stat: async (p: string) => { const b = files.get(p); if (!b) throw new Error('ENOENT'); return { size: b.byteLength, modifiedMs: 0 }; },
+      },
+    } as never;
+    let serverRevision = tok(1);
+    let nextRevision = 2;
+    let rejectFirstPut = true;
+    const serverDesktop: Record<string, any> = desktop({ owner_id: 'u-held-fallback-superseded' });
+    globalThis.fetch = (async (u: string, init?: RequestInit) => {
+      if (!String(u).endsWith(DESKTOP_STATE_PATH)) return new Response('{}', { status: 404 });
+      if (init?.method === 'PUT') {
+        if (rejectFirstPut) {
+          rejectFirstPut = false;
+          return new Response('{}', { status: 413 });
+        }
+        const body = JSON.parse(String(init.body));
+        if (body.expected_revision !== serverRevision) return new Response('{}', { status: 409 });
+        serverDesktop.windows = body.windows; serverDesktop.active_window_id = body.active_window_id;
+        serverRevision = tok(nextRevision++);
+        return new Response(JSON.stringify({ ok: true, revision: serverRevision }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ...serverDesktop, revision: serverRevision }), { status: 200 });
+    }) as never;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await P.pagesOpen(storage, 'mailbox:inbox', 'W');
+    await P.pagesOpen(storage, 'notebook:', 'N');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(false); // 413 -> held W+N
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    const heldOpen = () => JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_HELD_FILE)!)).opened
+      .map((p: { address: string }) => p.address).sort();
+    expect(heldOpen()).toEqual(['mailbox:inbox', 'notebook:']);
+    failHeld = true;
+    // Newer live open+close supersedes held open N in memory while the held file stays stale W+N.
+    await P.pagesOpen(storage, 'notebook:', 'N');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    await P.pagesClose(storage, 'notebook:');
+    await P.flushPages();
+    await flushDesktopDeltaWrites();
+    expect((await P.syncPagesToServer(storage, { allowWebProbe: false })).ok).toBe(true);
+    await flushDesktopDeltaWrites();
+    const rec = JSON.parse(new TextDecoder().decode(files.get(DESK_SYNC_RECOVERY_FILE)!));
+    expect(rec.preservedHeld.opened.map((p: { address: string }) => p.address)).toEqual(['mailbox:inbox']);
+    expect(heldOpen()).toEqual(['mailbox:inbox', 'notebook:']); // stale disk file (write failed)
+    P.forget();
+    resetDesktopSyncForTest();
+    bindSignedIn('choir_sk_test-held-fallback-superseded', 'comp-held-fallback-superseded');
+    failHeld = false;
+    await P.syncPagesFromServer(storage, { allowWebProbe: false, force: true });
+    await flushDesktopDeltaWrites();
+    expect(desktopHasAmbiguousDelta()).toBe(true);
+    expect(await P.reapplyDesktopRecovery(storage, { allowWebProbe: false })).toBe(true);
+    await flushDesktopDeltaWrites();
+    expect((serverDesktop.windows as any[]).some((w) => w.window_id === 'mailbox:inbox')).toBe(true);
+    expect((serverDesktop.windows as any[]).some((w) => w.window_id === 'notebook:')).toBe(false);
+  });
+
   test('empty-delta fence recovery survives reload and rejects a late timed-out open after W was closed', async () => {
     bindSignedIn('choir_sk_test-empty-fence-reload', 'comp-empty-fence-reload');
     const { storage, files } = memStorage();
