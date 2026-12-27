@@ -66,3 +66,12 @@ At 004b6bddc9 the fixture passed directly but failed Bash syntax checking at
 line 17. The landing runner invokes every GitHub test with Bash. Keep Python
 fixtures behind a Bash entry point and exercise that invocation in gates.
 The complete fallback landing suite remains unverified.
+
+### Fixture side effects
+
+On a clean archive of 86c2ab8015, the CI glob passed because Bash parses
+only its first argument as a script. After the fixture imported the version
+reporter, the new __pycache__ directory sorted first under C collation and
+the same command exited 126. This reproduced locally across commands.
+The plan job does not itself run this fixture. Prevent bytecode writes in
+the wrapper. The existing glob still provides incomplete syntax coverage.
