@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 8a7a36b1d7
+  source_ref: origin/main 3db3a2e319
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C18
-    calibration_claim: 20261227T1151Z-exact3-cell-migration
-    claim: The native host migrates days across reordered fields for the same logical message.
-    test: Insert a new first cell, remount, check both values and change message identity.
+    id: K26-C19
+    calibration_claim: 20261227T1155Z-exact3-append-focus
+    claim: A pure append can preserve Android input focus while the original slider follows the new field.
+    test: Keep matching children attached and drive the original slider after rejection and retry.
     edge: missing_oracle
-    delta_o: Days moved to index one at 630. Replaying index zero overwrote Other. Truncation and retry left B interactive.
-    scope_if_supported: Local pinned host FFI with two arenas. Native view handlers after cell reordering remain open.
+    delta_o: Both phones followed index one. The Moto append change kept focus through 810 with Other 11.
+    scope_if_supported: Diagnostic renderers with embedded frames. The added row was missing from the Android accessibility dump.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The live host preserves compatible named cells. A stale index can corrupt another field silently.
-    main_uncertainty: Do reused phone controls follow the new binding after refusal and cell reordering?
-    next_observation: Inspect both fields after input on the original phone slider, with no application replay.
+    believed_state: Event routing survived. Reused controls and correct values do not establish that all content is reachable.
+    main_uncertainty: Can the shared app accommodate a growing Texture without clipping the last row or breaking focus?
+    next_observation: Measure content height and reachable bounds on the two-view fixture before and after a revision.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Combine cell reorder and refusal in the native fixture and continue the Autoradio 1 baseline.
+  next_action: Check host sizing and produce the M1 stock and binding matrix alongside the Autoradio 1 baseline.
 receipts: []
 ---
 

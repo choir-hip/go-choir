@@ -77,6 +77,11 @@ by name and scalar kind. Never replay an old numeric index across revisions.
 It overwrote a newly inserted field while leaving the displayed total correct.
 Cold restore and Web need their own checks.
 
+[Both phones followed the shifted binding](../evidence/exact3-port-texture.md#reordered-fields-on-both-phones)
+after rejection and retry. On Android an appended child cost input focus
+even though the slider object survived. The isolated append diff retained
+focus. Inspect attachment, focus, new field visibility and values separately.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

@@ -1365,3 +1365,69 @@ fn main() { unsafe {
  exact_sdui_host_destroy(h);
 }}
 ```
+
+### Reordered fields on both phones
+
+Keep the labelled A slider reference from the same-bridge experiment.
+Replace B with shift.bin from the migration check. Mount on the same
+message with no input replay, request the full scene, submit the first
+36 bytes of shift.bin with their own hash, drive the original slider to
+eight, repeat the refused mount and drive it to nine. Use a separate
+comparison at 270. The inputs here are embedded, with the isolated
+label change above. The shifted slider intentionally has no label.
+
+| Physical process | A, shifted B, refusal, retry | Other after insertion | Input focus |
+|---|---|---|---|
+| Port Live 8, PID 14525, UIControl events | 840 → 630 → 720 → 810 | 11 throughout | Initial request declined |
+| Moto PID 11555, accessibility progress actions | 840 → 630 → 720 → 810 | 11 throughout | True before, false from remount |
+| Moto PID 12243, same actions and append change below | 840 → 630 → 720 → 810 | 11 throughout | True at every sample, one attach and no detach logged for each slider |
+
+All retained the original object and the comparison at 270. Other was
+read from the native view hierarchy. It was absent from the Moto UI
+Automator dump, so visible fit and accessibility of that row are open.
+The final Moto dump did confirm 810 and 270. No screen-reader focus
+claim. Unsigned IPA SHA-256
+`afcd5ff78dd0eac41e07852552c35f03be66042ab42574a89ee04bf5ca665809`.
+Initial and append test APKs respectively
+`6fdaccf2978c5b9ad3d3401a46bf063fddb35392e36d128a7683583aee4259a5`
+and `5099ec4d617a0fe95e21db060fd07c4a685857289736996c9e9ce480f4a00688`.
+
+**Refusal code.** Both phones and a repeat in the Rust FFI returned -3
+then -6. The 36-byte prefix (hash prefix 709028bee2fcc9fb) declares two
+cells and ends exactly after Other. The second item charge in
+sdui/wire/src/codec.rs requests one with zero bytes remaining.
+engine/wire/src/budget.rs caps the item count by remaining bytes, yielding
+budget exceeded. The earlier one-cell prefix returned -4. Both refused the
+bad update and quarantined its retry. Inspect the actual prefix before
+diagnosing a device discrepancy.
+
+**Focus problem and diagnostic diff.** The Android child reconciliation
+path removes every child when the key list changes. For a pure append,
+keep the prefix only if every key and actual child reference matches.
+The comparison run also added attach logging. No additional focus request
+was issued. Reordering, deletion, scrolling and accessibility focus still
+need tests. This isolated change is relative to the label experiment.
+It is absent from the pin and the shipping app.
+
+```diff
+--- a/sdui/android/ExactSduiTreeView.java
++++ b/sdui/android/ExactSduiTreeView.java
+@@ -411,7 +411,15 @@
+         if (prev != null && Arrays.equals(prev, nextKeys)) return;
+         childOrderByParent.put(parentKey, nextKeys);
+-        container.removeAllViews();
++        int keep = 0;
++        if (prev != null && n > prev.length && container.getChildCount() == prev.length) {
++            while (keep < prev.length && prev[keep].equals(nextKeys[keep])
++                    && container.getChildAt(keep) == viewsByNode.get(children.get(keep).nodeIdx)) {
++                keep++;
++            }
++            if (keep != prev.length) keep = 0;
++        }
++        if (keep == 0) container.removeAllViews();
+         int marginPx = dp(6);
+-        for (int i = 0; i < n; i++) {
++        for (int i = keep; i < n; i++) {
+             View child = viewsByNode.get(children.get(i).nodeIdx);
+             if (child == null) continue;
+```
