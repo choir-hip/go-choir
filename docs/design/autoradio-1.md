@@ -262,6 +262,8 @@ user can exit full screen and return to the same passage.
 
 Labels, captions, units and computed totals that a reader must read belong in shared Exact text around a bounded plot, not only in the X3WD widget. On the physical iPhone and Moto, shared named-font text followed the reader's text size and reflowed while the 280 by 336 plot slots stayed bounded ([Port Flow](../evidence/exact3-port-texture.md#port-flow--effective-trait-and-shared-labels-around-bounded-plots)). The pinned X3WD renderer kept its internal caption and value at 11 and 22 points under a local accessibility XXXL override. Widget-emitted totals can update shared text. Before M3, add explicit accessible names and scalable text to the chosen chart binding and verify VoiceOver and TalkBack traversal, not just view frames. Do not treat a local trait override as a device-wide text test.
 
+The integrated carrier kept the same shared Refresh/status pattern across two bounded plots and a real HTTP revision cycle on both phones ([Port Carrier](../evidence/exact3-port-texture.md#port-carrier--one-integrated-release-journey-on-both-phones)): a corrected revision mounted at the reader's saved days, a truncated frame was rejected without breaking interaction, and offline relaunch restored the saved revision and days. Treat accepted bytes, days and the revision's own sheet/control identity as one saved unit; never replace a usable revision with an unverified candidate.
+
 Open an article beside a comparison. Set different inputs in each. While
 the first control has focus, publish an extra result above the comparison.
 The reader should see the new result and still be able to scroll to the

@@ -2156,3 +2156,159 @@ The next move is one integrated, reproducible release carrier that fetches
 or loads the real shared Texture and runs the whole fetch/offline/edit/
 revision journey in a single fresh build on both phones, rather than more
 isolated layout probes.
+
+### Port Carrier — one integrated release journey on both phones
+
+**What was built.** One shared app.contract
+(`cf8d06a904b1b3b31ffcf85f9cc3a1a74fae726d012e882dbe766414c1683dff`)
+and module.contract
+(`34fd909e75653225200512b159e57834dd783a869942f8f76895438fea6ddde7`)
+on both platforms. The contract has title, body, caption, a shared
+`Refresh article` button, shared article/correction totals and status texts
+around two 280 by 336 `item-entry` slots. The module contract adds a
+`refreshTick` prop and a `status` event. The shared Texture sources were
+`port-original.jsonl` (`9ca4dd92...`) and `port-correction.jsonl`
+(`b97607d3...`) compiled once with `exact-sdui-server`:
+article A 215 bytes `08f88f22...`, corrected article B 239 bytes
+`27ca467b...` (label `Original days` retained), comparison 241 bytes
+`6f215988...` (label `Correction days`), and the bad frame is the first 36
+bytes of B, `c8e9ec5e...`. A local HTTP fixture served `/article` and
+`/comparison` from those files; no Choir account or production service was
+involved.
+
+Both providers stage a fetched frame in a fresh bridge/tree at the reader's
+current days before replacing the visible tree, save the accepted bytes and
+days atomically (`Application Support` on iPhone, `AtomicFile` on Moto),
+compute the content hash from the received bytes, reject failed mounts
+without touching the active tree, emit the KPI total and status to shared
+state, and restore the saved revision before an auto refresh on launch. The
+iPhone provider drove the shared button and slider through a test control
+file (`sendActions`/UIControl events, not finger touches); Moto used real
+adb swipes and taps.
+
+**iPhone run.** Port Carrier 1.0.3 build 26, one binary throughout;
+framework SHA-256
+`3eeabdde17756e153db1c2d98947e5157c06fdc42300c731d02e4c24c48f973f`,
+unsigned IPA SHA-256
+`e270c6912dea261594a3e06adc328873e708cebc07e89155577e127c749d4218`.
+It was installed over the existing `news.choir.k26live` test app (retaining
+its local-network permission), with the carrier snapshot cleared through
+`CARRIER_RESET=1`; PID 15195 until the planned termination and PID 15210
+after relaunch.
+
+1. Fresh launch fetched `/article` 215 bytes and `/comparison` 241 bytes;
+   accepted totals 360 and 270; shared texts `Original: 360 containers
+   waiting`, `Correction: 270 containers waiting`, statuses `Live 215B · 3
+   days` and `Live 241B · 3 days`; slider names `Original days` and
+   `Correction days`. Capture `ios-1-initial.png` `a1e891ed...`.
+2. Server stopped; control `move:7` changed the article slider, saved
+   `days=7 bytes=215 label=rev 215B 08f88f22`, chart points 7 -> 3,
+   internal total 840 and shared `Original: 840 containers waiting`; status
+   `Edited 7 days · saved`. No request reached the server. Capture
+   `ios-2-offline-edit.png` `a66cbe38...`.
+3. Server restarted serving article B 239 bytes; control `refresh` found
+   `SceneButton` `Refresh article` and sent its action. Shared state
+   propagated `refreshTick 0->1`; both providers fetched; article mounted B
+   at 7 days total 630, shared `Original: 630 containers waiting`, status
+   `Live 239B · 7 days`, slider name stayed `Original days`; comparison
+   stayed 270. Capture `ios-3-B.png` `8a74081f...`.
+4. Server served the 36-byte bad frame; refresh tick 1->2; candidate mount
+   returned `rc=-4`; rejected and kept revision `rev 239B 27ca467b`,
+   total 630, shared 630; status `Rejected rc -4 · kept revision`. Capture
+   `ios-4-bad.png` `f00c59e0...`.
+5. `move:8` after refusal saved days 8 on the retained B frame, total 720,
+   shared `Original: 720 containers waiting`, status `Edited 8 days ·
+   saved`. Capture `ios-5-after-reject.png` `a5b9b144...`.
+6. Terminated; server stopped; relaunched PID 15210. Restored `label=rev
+   239B 27ca467b bytes=239 days=8 total=720`; shared 720 and correction
+   270; auto refresh timed out (`-1001`) and status became `Offline · no
+   new revision`. Capture `ios-6-restart.png` `434eb10f...`.
+7. Offline `move:9` saved days 9 on the restored B frame, total 810,
+   shared `Original: 810 containers waiting`, status `Edited 9 days ·
+   saved`. Capture `ios-7-restart-move.png` `7d947c9f...`.
+
+**Moto run.** Release hybrid APK SHA-256
+`d9740492414612a3e79886e0c696b6a39132ea934b33bd8e1f5661d7d52868a5`,
+fresh install as `news.choir.k26carrier` with cleared app data; server
+reached through `adb reverse tcp:18950 tcp:18950`; PID 21765 until
+force-stop, PID 22414 after relaunch. Real touches via `input swipe/tap`.
+
+1. Fresh launch fetched 215/241 bytes; shared hierarchy and pixels showed
+   title/body/caption, `Refresh article`, `Original: 360 containers
+   waiting`, `Live 215B · 3 days`, `Containers waiting: 360`, slider name
+   `Original days`, chart view [68,1169][993,2048]. Capture
+   `moto-1-initial.png` `c2d58403...`.
+2. Reverse removed; real slider swipe (145,984 to 277,984) changed to days
+   7; provider saved `days=7 bytes=215`, KPI 840, shared `Original: 840
+   containers waiting`, status `Edited 7 days · saved`. No request reached
+   the server. Capture `moto-2-offline-edit.png` `5dd152a9...`.
+3. Reverse restored, article B 239 bytes served; real tap on `Refresh
+   article` at (540,835) produced tick 0->1; `/article` 239 and
+   `/comparison` 241 fetched; article accepted at 7 days total 630, shared
+   630, status `Live 239B · 7 days`, slider name `Original days`. Capture
+   `moto-3-B.png` `3d976caf...`.
+4. Bad 36-byte frame served; tap Refresh tick 1->2; `/article` 36 bytes
+   mount `rc=-4`, rejected; kept `rev 239B 27ca467b` total 630; status
+   `Rejected rc -4 · kept revision`. Capture `moto-4-bad.png` `3d976caf...`
+   (pixels identical because the status sits below the fold; hierarchy
+   differs). 
+5. Real swipe (277,984 to 310,984) after refusal saved days 8 on B, KPI
+   720, shared `Original: 720 containers waiting`, status `Edited 8 days
+   · saved`. Capture `moto-5-after-reject.png` `42899252...`.
+6. Home and resume returned PID 21765 with same 720 state, no init or
+   restore log; capture `moto-6-home.png` matches `moto-5-after-reject.png`.
+7. Reverse removed, process force-stopped, relaunched PID 22414. Restored
+   article `rev 239B 27ca467b bytes=239 days=8 total=720` and comparison
+   `rev 241B 6f215988 days=3 total=270`; auto fetch failed
+   `ECONNREFUSED` -> status `Offline · no new revision`; hierarchy showed
+   `Original: 720 containers waiting`, `Containers waiting: 720`, slider
+   names, and after a margin scroll `Correction: 270 containers waiting`
+   and status `Offline · no new revision`. Capture
+   `moto-7-restart.png` `2b14667b...`.
+8. Offline swipe (310,984 to 343,984) saved days 9 on B, KPI 810, shared
+   `Original: 810 containers waiting`, status `Edited 9 days · saved`.
+   Capture `moto-8-restart-edit.png` `996a7bcf...`.
+
+The Moto server log recorded exactly the six online requests: initial
+article+comparison, B refresh article+comparison, bad refresh
+article+comparison; none during offline edits, Home/resume or offline
+relaunch.
+
+**Failures and corrections during the run.**
+
+- The first iPhone carrier build served the 241-byte comparison frame as
+  article revision B. Its slider accessible name changed to `Correction
+  days`, exposing that the fixtures were not distinct. A separate 239-byte
+  article B frame was compiled from the correction source with the
+  `Original days` label; the final build 26 run above uses it and preserves
+  the name.
+- The first Android Kotlin carrier failed compilation because a constructor
+  parameter named `events` shadowed the superclass member; removed and
+  rebuilt. The first Android launch was made while the local server process
+  had exited and showed the correct Offline state; the journey above was
+  then run from a cleared app data state with the server alive.
+- The Moto screen slept between steps in an early attempt; waking and a
+  vertical swipe on an exposed SeekBar inadvertently set a correction
+  value. The recorded run used app-data clear, a fresh launch and margin
+  scrolls; no device setting was changed.
+
+**Limits.** This is still a diagnostic app-owned widget provider with the
+isolated slider-label renderer diffs absent from the pin. Frames came from
+a local fixture server over LAN/reverse TCP, not a real Choir computer or
+authenticated API. The iPhone controls were programmatic shared control
+events (no finger touches) and the app was upgraded over an existing test
+install rather than a fresh container; Moto used real touches and a fresh
+install. VoiceOver/TalkBack traversal, cancellation, account switching,
+lock-screen playback and formal accessibility acceptance remain open.
+The iPhone snapshot file used protected atomic writes; the Android store
+used AtomicFile. The claim is integration of the shared contract,
+transport, revision rejection, offline persistence and restart on both
+physical phones, not store readiness.
+
+**Implication.** The same shared Exact contract can carry one article
+revision workflow around bounded plots on both platforms. Keep shared
+refresh/status and computed totals in Exact state, keep accepted bytes and
+reader days cached per widget, reject candidates before activation, and
+carry the actual revision's label with its bytes. Next, use this carrier
+for the M2 authoring/inbox experiments and close the named M1 residuals
+rather than building more standalone probes.

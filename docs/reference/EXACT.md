@@ -1178,3 +1178,17 @@ with both totals. Put accessible labels, units and computed totals in the
 shared contract around the plot; a widget event can carry its computed
 value into shared state. Keep the renderer's X3WD accessibility-name and
 dynamic-type gaps on the binding decision, not hidden in shared layout.
+
+[Port Carrier](../evidence/exact3-port-texture.md#port-carrier--one-integrated-release-journey-on-both-phones)
+then ran one shared contract, shared compiled X3WD bytes and two bounded
+plots over local HTTP on both phones in a single binary. Shared Refresh
+state and status events drove a corrected revision into the mounted
+widget at the reader's saved days, a truncated frame was refused while the
+approved revision stayed interactive, and an offline force-stop/relaunch
+restored the saved revision and days from atomic local storage. Keep a
+fresh candidate bridge before swapping the visible tree; hash the received
+bytes; save bytes, days and the revision's own control label; and keep
+shared totals/status in Exact state. The local fixture and diagnostic
+providers are still not a Choir-authenticated production carrier; real
+finger touch on iPhone, screen-reader traversal and the shipping binding
+remain to verify.

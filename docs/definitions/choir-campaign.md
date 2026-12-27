@@ -306,17 +306,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main f5ec8907c1
+  source_ref: origin/main cd1108d372
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C40
-    calibration_claim: 20261227T1642Z-exact3-iphone-root-trait-flow
-    claim: A local root-view accessible trait override scales shared Exact labels and flows them around bounded plots while X3WD internal labels stay fixed.
-    test: Compare effective trait, positive scaling control, shared label frames and scroll extent at default and XXXL on iPhone; check Moto hierarchy and swipe.
+    id: K26-C42
+    calibration_claim: 20261227T1701Z-exact3-moto-carrier-journey
+    claim: One shared Exact carrier fetches, edits offline, refreshes to a corrected revision, rejects a truncated frame and restores after restart on both phones.
+    test: One build per phone with shared contract and shared compiled X3WD frames over HTTP; compare logs, hierarchy and captures across the six-step journey.
     edge: missing_oracle
-    delta_o: Shared fonts grew 26/15/11 to 58/53/43 points and content height 940 to 2045 while slots stayed 280x336; X3WD labels stayed 11/22. Window override and reading the traitOverrides getter crashed. Moto swipe exposed the full lower plot and emitted totals updated shared text to 840.
-    scope_if_supported: Stock outer host with diagnostic inner providers and embedded frames; local app-local override only, no device settings, iPhone scroll programmatic.
+    delta_o: iPhone PIDs 15195/15210 and Moto PIDs 21765/22414 followed 360/270 to offline 840, B 630, reject rc -4 kept 630, 720, offline restore 720, then 810; Moto used real swipes/taps, iPhone programmatic shared controls.
+    scope_if_supported: Shared contract, local module provider with diagnostic slider-label diffs, local HTTP fixture; no Choir account. iPhone finger touch, fresh container and screen readers open.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -326,11 +326,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Shared Exact named-font labels and totals scale and flow around bounded plot slots on both phones; X3WD internal labels stay fixed at 11/22 points at the pin. The iPhone base category is Small and reading traitOverrides crashes.
-    main_uncertainty: Can one reproducible carrier build run the full fetch, offline edit, revision rejection and reopen journey with real shared Texture bytes and accessible names on both phones?
-    next_observation: Build one fresh carrier from the shared contract and Texture source, install it on both phones and inspect pixels, hierarchy, state and accessibility after each step.
-  blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. The integrated M1 journey, VoiceOver/TalkBack traversal, Play readiness and parity are open.
-  next_action: Build the integrated reproducible release carrier with real shared Texture, run the full M1 journey once per phone, then close remaining M1 gaps.
+    believed_state: A shared Exact contract with named-font labels, shared refresh state and widget-emitted totals carries a real revision cycle around bounded plots on both physical phones, with saved bytes/days restored offline and rejected frames kept away from the live view.
+    main_uncertainty: Can an authored article or inbox Texture edit fork, approve or reject updates without losing a draft, focus or the shared player on the same carrier?
+    next_observation: Author an article layout/data edit and an inbox layout edit on disposable fixtures; inspect fork ownership, approval/rejection, draft survival and focus on both phones.
+  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch, fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth and release packaging remain open.
+  next_action: Start M2 on this carrier with one authored article fork/approval experiment and one inbox layout edit that must preserve its draft; track M1 residuals separately.
 receipts: []
 ---
 
