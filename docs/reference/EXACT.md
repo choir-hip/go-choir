@@ -899,8 +899,8 @@ copy of an earlier static output; no browser has loaded a relocated build yet.
 The route is code only: with no build installed `/exact3/` is 404. During
 relocation only `/exact3/`'s `frame-src` meta adds `'self'`, `https:` and
 `blob:` and its preview module allows non-isolated HTTPS source pages and local
-app-file blob URLs (resolved by generation-fenced/revoked `choirPreviewUrl` in the app entry for PDF/mail
-documents; stale async mounts drop if the source changes, and failed reads
+app-file blob URLs (resolved by generation-fenced/revoked `choirPreviewUrl` in the app entry for PDF documents (and a mail-original
+HTML blob if present; Web mail sealing is native-only); stale async mounts drop if the source changes, and failed reads
 unmount the old frame), while isolated `allow-same-origin` frames keep exact-origin
 membership and reject the page origin. Local app-file PDF blob frames omit the
 iframe sandbox (the same `.pdf` suffix before `#page=` chooses the
