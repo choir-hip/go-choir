@@ -282,7 +282,7 @@ in
     };
     vendorHash = lib.mkOption {
       type = lib.types.str;
-      default = "sha256-3HRkiT/D+zv/QZj3yFXWvwRF71ytOiDQOze1dMz116w=";
+      default = "sha256-6OxWiITkSFX7TOkeVuhl3kFrWlamUjJbCdNhURz29Z4=";
       description = "buildGoModule's vendor hash for cmd/siterelay's dependencies.";
     };
     databasePeer = {
