@@ -197,3 +197,14 @@ describe('choirAuthState and the action of every state: "could not read" is not 
     resetSeam(); resetHost(); expect((await accountState('', '', 'none')).action).toBe('');
   });
 });
+
+// Failure list: dismissal leaks through sign-in and later cookie loss,
+// or hides a locked/refused notice. Pin the shared account contract wiring.
+test('invitation dismissal ends at observed sign-in and explicit account transitions', async () => {
+  const source = await Bun.file(import.meta.dir + '/account.contract').text();
+  expect(source).toContain('acs.state != "signedOut" or not hiddenInvitation');
+  for (const action of ['finishAuth', 'signOut', 'resetInvitation']) {
+    expect(source).toContain('action ' + action + '\n    hiddenInvitation = false');
+  }
+  expect(source).toContain('when hiddenInvitation and acs.state == "signedIn" key=acs.state\n    after(1, resetInvitation)');
+});

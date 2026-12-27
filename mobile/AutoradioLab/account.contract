@@ -45,6 +45,11 @@ members Autoradio
   // sheet, the launcher, the bar's field or any keyboard (exactViewport: the one general keyboard fact), the content controls, the reader's aim row or a web layer.
   // Session-only. Each sign-out starts with the invitation visible.
   state hiddenInvitation = false
+  // Another tab can sign in without running finishAuth here.
+  action resetInvitation
+    hiddenInvitation = false
+  task observeInvitationSession when hiddenInvitation and acs.state == "signedIn" key=acs.state
+    after(1, resetInvitation)
   action dismissInvitation
     hiddenInvitation = true
   derive accountNoticeOn = acs.message != "" and (acs.state != "signedOut" or not hiddenInvitation)
@@ -156,6 +161,7 @@ members Autoradio
     sivTick = sivTick + 1
   // A finished sign-in puts the screen away by itself (the paper is then signed in).
   action finishAuth
+    hiddenInvitation = false
     authOpen = false
     namePass = ""
     authEmail = ""
