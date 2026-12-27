@@ -1134,3 +1134,10 @@ A constrained view may never acknowledge its requested height.
 
 A synthetic Swift replay confirmed that a constrained first height blocks
 the second fit until detach. Do not adopt that queue for general layouts.
+
+[Port Live 17](../evidence/exact3-port-texture.md#port-live-17--process-each-posted-size-on-its-native-view-turn)
+processed each posted UIKit size immediately inside the existing queued
+native-view turn. All fourteen engine deliveries succeeded on iPhone,
+including both joint orders. This requires a diagnostic host change.
+The public provider receives no per-size verdict. Reentrancy, replacement
+and constrained layout remain open. Keep the shipping pin unchanged.

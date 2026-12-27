@@ -1853,3 +1853,51 @@ detach and never again. This isolates a dependency in the provider logic.
 It does not show that UIKit encounters this constraint in the current app.
 Do not serialize unrelated widgets behind an exact height match. Look for
 a host delivery result tied to mount identity and scene revision.
+
+## Port Live 17 — process each posted size on its native view turn
+
+Physical iPhone, 2026-12-27. Repeat the seven Port Live 15 launches with
+its buffered frames, diagnostic Rust verdict trace and original independent
+providers. Remove the Port Live 16 layout queue. On the scratch copy of
+Exact f120c7b3c7 in apple/native-views/NativeViewHost.swift, inside the
+existing queued measure closure, change only the UIKit submission.
+
+```diff
+- let accepted = owner.nativeInput(target, .intrinsicsize, value: value, reportError: false)
++ let accepted = owner.postNativeInput(target, .intrinsicsize, value: value, reportError: false)
++ if accepted { owner.runPosted(shown: true, immediately: true) }
+```
+
+Keep the nonce, view identity, current generation, target and stale
+revision checks. The diagnostic executable SHA-256 before signing was
+c184af7cfec8549f36486313f39dd35e4d768e41e782f495b8e25efee76e6849.
+The only installed change was to the Port Live test bundle.
+
+| Arrival | Process | Node 4 target/scene | Node 5 target/scene |
+| --- | --- | --- | --- |
+| Joint | 14883 | 1/1 | 2/2 |
+| Article first | 14885 | 1/1 | 2/2 |
+| Comparison first | 14886 | 2/2 | 1/1 |
+| Before attachment | 14887 | 1/1 | 1/1 |
+| Joint | 14888 | 1/1 | 2/2 |
+| Joint | 14889 | 2/2 | 1/1 |
+| Joint | 14890 | 2/2 | 1/1 |
+
+All 14 engine verdicts were Accepted. Each launch had exactly two size
+submissions. The two attached views were 1170 × 1008 pixels at y 123 and
+471 points. Both title and KPI regions (360 and 270) had ink. In process
+14883 both requests began on scene 1. The first turn advanced the scene
+before the second target was obtained. Both joint orders succeeded.
+The identical geometry check failed on the Port Live 15 joint control
+with a 1170 × 3 second view.
+
+NativeInput.swift returns queue status. ApplierTake.swift runs the posted
+work asynchronously by default. Its optional completion reports turn
+state, not an individual engine verdict. NativeMount.swift exposes a
+void size callback. The public provider cannot infer delivery from it.
+
+This is a diagnostic host edit, not stock support. Immediate work can
+reenter scene application, invalidate a mount or add main-thread cost.
+Test replacement during delivery, constrained height, repeated changes,
+detachment and unrelated inputs before proposing an upstream correction.
+Do not infer constrained-device or release parity from this buffered pair.

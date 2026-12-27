@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main ef2a762fb
-  deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
+  source_ref: origin/main a932454106
+  deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C31
-    calibration_claim: 20261227T1455Z-exact3-constrained-fit
-    claim: A constrained first layout can starve the second until detach.
-    test: Replay twenty layout callbacks at height 200 for a 336 request, then detach. Compare width and height controls.
+    id: K26-C32
+    calibration_claim: 20261227T1529Z-exact3-iphone-immediate-size
+    claim: Running each posted size immediately on its native view turn prevents the observed joint loss.
+    test: Compare seven physical launches against the Port Live 15 engine and pixel controls.
     edge: missing_oracle
-    delta_o: Second fit ran only after detach. Both controls advanced before detach.
-    scope_if_supported: Swift provider logic with synthetic bounds, no device frequency estimate.
+    delta_o: All fourteen measurements were accepted with full height and label ink. Both joint orders passed.
+    scope_if_supported: Instrumented iPhone host with two buffered widgets and no provider queue.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Waiting for a height match helped joint arrivals but can block an unrelated view.
-    main_uncertainty: Can the host expose the size delivery verdict or acknowledge a constrained layout independently of height?
-    next_observation: Trace the host commit callback and mount identity on constrained and replaced views.
+    believed_state: A host turn can refresh the next target without waiting for an exact layout height.
+    main_uncertainty: Can immediate processing safely tolerate replacement and constrained layouts?
+    next_observation: Observe generation, nonce and size order when a widget changes during delivery.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Check for a per-mount delivery signal before designing another provider workaround.
+  next_action: Stress immediate delivery with changing content and constraints before proposing a host correction.
 receipts: []
 ---
 

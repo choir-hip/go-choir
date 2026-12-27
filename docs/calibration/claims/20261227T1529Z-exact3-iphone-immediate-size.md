@@ -6,7 +6,11 @@ kind: experiment
 p: 0.45
 settle_by: 2026-12-30T15:00Z
 evidence_source: Port Live 17 physical iPhone engine verdicts, submit traces and per-view PNG bounds
-status: open
+status: settled
+settled: 2026-12-27T15:32Z
+outcome: true
+evidence: Port Live 17 physical processes 14883 and 14885 through 14890 had 14 accepted deliveries and full captures with label ink. See docs/evidence/exact3-port-texture.md.
+brier: 0.3025
 ---
 
 In the Port Live 15 fixture, replace the async run after each UIKit
