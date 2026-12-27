@@ -1,0 +1,125 @@
+// Pure transforms for the clean Exact 3 Autoradio client: the public front
+// and podcast clips are joined by their canonical story route, and the
+// resolved canonical render model is reduced to display blocks. No protocol
+// or domain model lives here; the source, revision and blocks stay Choir's.
+
+type FrontRoute = { bare: string; permalink: string };
+type FrontStory = {
+  title: string;
+  dek: string;
+  latest_revision: number;
+  route: FrontRoute;
+};
+type FrontFeed = { stories: FrontStory[] };
+
+type ClipStory = { route: string; version: number; title: string };
+type Clip = {
+  clip_id: string;
+  story: ClipStory;
+  show: string;
+  episode_title: string;
+  audio_url: string;
+  duration_seconds: number;
+  start: number;
+  end: number;
+  quote: string;
+};
+type ClipFeed = { generated_at: string; clips: Clip[] };
+
+type Track = {
+  id: string;
+  title: string;
+  dek: string;
+  route: string;
+  clipVersion: number;
+  articleRevision: number;
+  show: string;
+  episodeTitle: string;
+  quote: string;
+  audioUrl: string;
+  start: number;
+  end: number;
+  durationSeconds: number;
+};
+
+type RenderBlock = {
+  id: string;
+  kind: string;
+  text: string;
+  start: number;
+  end: number;
+  span_id: string;
+  text_hash: string;
+};
+type DisplayBlock = {
+  id: string;
+  spanId: string;
+  textHash: string;
+  start: number;
+  end: number;
+  kind: string;
+  text: string;
+  level: number;
+};
+
+export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
+  const byStory = new Map<string, Clip>();
+  for (const clip of clips.clips) {
+    const route = clip.story?.route || "";
+    if (route === "" || byStory.has(route)) continue;
+    if (!/^https?:\/\//i.test(clip.audio_url || "")) continue;
+    byStory.set(route, clip);
+  }
+  const tracks: Track[] = [];
+  for (const story of front.stories) {
+    const route = story.route?.bare || "";
+    const clip = byStory.get(route);
+    if (!clip) continue;
+    tracks.push({
+      id: clip.clip_id,
+      title: story.title || clip.story.title,
+      dek: story.dek || "",
+      route,
+      clipVersion: clip.story.version || 0,
+      articleRevision: story.latest_revision || 0,
+      show: clip.show || "",
+      episodeTitle: clip.episode_title || "",
+      quote: clip.quote || "",
+      audioUrl: clip.audio_url,
+      start: clip.start || 0,
+      end: clip.end || 0,
+      durationSeconds: clip.duration_seconds || 0,
+    });
+    if (tracks.length >= 5) break;
+  }
+  return tracks;
+}
+
+export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
+  return blocks.map((block, index) => {
+    let kind = block.kind || "paragraph";
+    let text = block.text || "";
+    let level = 0;
+    if (kind === "heading") {
+      const match = /^(#{1,6})\s+/.exec(text);
+      level = match ? Math.min(3, match[1].length) : 2;
+      if (match) text = text.slice(match[0].length);
+    } else if (kind === "blockquote" || kind === "quote") {
+      kind = "quote";
+      text = text.replace(/^>\s?/, "");
+    } else if (kind === "list_item" || kind === "bullet") {
+      kind = "list_item";
+      text = text.replace(/^[-*]\s+/, "");
+    }
+    return {
+      id: block.id || `block-${index}`,
+      spanId: block.span_id || "",
+      textHash: block.text_hash || "",
+      start: block.start || 0,
+      end: block.end || 0,
+      kind,
+      text: text.trim(),
+      level,
+    };
+  });
+}

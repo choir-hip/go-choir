@@ -1,0 +1,59 @@
+ok: web-phone: live public front read 200
+ok: web-phone: live public podcast clips read 200
+ok: web-phone: no duplicate public-paper panel
+ok: phone: one Playing Next queue
+ok: phone: signed-out banner has dismiss
+ok: phone: banner dismiss hides it
+ok: phone: public listening remains after dismiss
+ok: phone: real public clip audio is playing
+ok: phone: elapsed advances
+ok: phone: Pause updates status
+ok: phone: Pause stops position
+ok: phone: Play resumes without restart
+ok: phone: Next changes the on-air story
+ok: phone: Up next count changes
+ok: phone: Heard gains the finished/advanced segment
+ok: phone: new segment is on air
+ok: phone: radio page scrolled before opening story
+ok: phone: reader opened the current public story
+ok: phone: live resolve read 200
+ok: phone: canonical Texture version shown
+ok: phone: clip and front revisions are separate (CLIP v3 · FRONT v3)
+ok: phone: resolved article version is real (· ARTICLE v3 · choir.texture_doc.v1 · CLIP v3)
+ok: phone: resolved identity matches the requested source route
+ok: phone: source line names the resolved version permalink
+ok: phone: equal versions show no newer-article note
+ok: phone: canonical render blocks drawn
+ok: phone: player bar names the playing segment
+ok: phone: player bar has Pause/Play while reader open
+ok: phone: playback advances while reading
+ok: phone: reader receives focus on its Close control
+ok: phone: article scrolls
+ok: phone: scrolling does not steal focus
+ok: phone: browser Back returns to radio URL
+ok: phone: browser Back closes reader
+ok: phone: browser Back restores radio scroll anchor
+ok: phone: browser Back restores focus to Read story
+ok: phone: playback continues after browser Back
+ok: phone: reopening restores article reading position
+ok: phone: window Close returns to radio
+ok: phone: window Close keeps radio scroll anchor
+ok: phone: window Close restores focus
+ok: phone: visible Back returns to radio
+ok: phone: visible Back restores focus
+ok: phone: playback continues after all returns
+ok: phone: reduced motion removes reader entrance animation
+ok: phone: normal motion keeps reader entrance
+ok: phone: no page errors ()
+video: /Users/wiz/Dev/go-choir/.lane/trees/k26-clean-journey/docs/evidence/exact3-clean-journey-2026-12-27/web-phone.webm
+ok: web-wide: live public front read 200
+ok: web-wide: live public podcast clips read 200
+ok: web-wide: no duplicate public-paper panel
+ok: wide: signed-out banner visible
+ok: wide: reader shows the current story
+ok: wide: reader window stays a centered window
+ok: wide: window Close returns to radio
+ok: wide: playback continues after close
+ok: wide: no page errors ()
+video: /Users/wiz/Dev/go-choir/.lane/trees/k26-clean-journey/docs/evidence/exact3-clean-journey-2026-12-27/web-wide.webm
+journey: PASS

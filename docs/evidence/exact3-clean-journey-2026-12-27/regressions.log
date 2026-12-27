@@ -1,0 +1,18 @@
+ok: empty overlap: UI states no overlap instead of loading forever
+ok: empty overlap: no invented track
+ok: empty overlap: empty Playing Next is explicit
+ok: stale: first resolve request is held
+ok: stale: no stale title while first resolve is pending
+ok: stale: late A response does not replace current B
+ok: stale: late A response does not replace B version label
+ok: stale: late A response does not reopen the reader
+ok: stale: playback of B continues
+ok: stale: opening B resolves and shows B only
+ok: stale: B resolved identity matches requested B
+stale: A clip label CLIP v3 · FRONT v4 B clip label CLIP v3 · FRONT v3
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+regressions: PASS
