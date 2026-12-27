@@ -41,22 +41,53 @@ func humanize(t *testing.T) ModuleSource {
 	return ModuleSource{Module: m, Files: readModule(t, filepath.Join("testdata", "gomod", m.Dir()))}
 }
 
-// Failure mode 5: the h1 we compute is the Go checksum database's. The lines
-// are the ones in Choir's own go.sum, which every build has verified against
-// sum.golang.org. Every curated entry has its module content in testdata and
-// hashes to its line.
-func TestHash1MatchesGoSum(t *testing.T) {
-	goSum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
+// fixtureGoSum is the checksum anchor for testdata modules, not Choir's
+// production go.sum. Its historical h1 lines were recorded from the Go
+// checksum database (scripts/check-curated-go-modules --list with this file's
+// absolute path), so moving production dependencies do not silently change
+// the test's anchor.
+func fixtureGoSum(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", "go.sum"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(b)
+}
+
+// Failure mode 5: the h1 we compute is the Go checksum database's. The anchor
+// is fixture-local, with a historical h1 line verified against sum.golang.org
+// independently of Choir's production go.sum. Every curated entry has its
+// module content in testdata and hashes to its line. A tampered copy no longer
+// hashes to the anchor and is refused by Verify.
+func TestHash1MatchesGoSum(t *testing.T) {
+	goSum := fixtureGoSum(t)
 	h := humanize(t)
 	sum, err := Hash1(h.Module.String(), h.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := humanizePath + " v1.0.1 " + sum + "\n"; !strings.Contains(string(goSum), want) {
-		t.Fatalf("h1 %s is not go.sum's line for %s", sum, h.Module)
+	if want := humanizePath + " v1.0.1 " + sum + "\n"; !strings.Contains(goSum, want) {
+		t.Fatalf("h1 %s is not testdata/go.sum's line for %s", sum, h.Module)
+	}
+	tampered := ModuleSource{Module: h.Module, Files: make(map[string][]byte, len(h.Files))}
+	for name, data := range h.Files {
+		tampered.Files[name] = append([]byte(nil), data...)
+	}
+	tampered.Files["comma.go"] = append(tampered.Files["comma.go"], '\n')
+	bad, err := Hash1(tampered.Module.String(), tampered.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bad == sum {
+		t.Fatalf("tampering with %s did not change its h1", h.Module)
+	}
+	if strings.Contains(goSum, humanizePath+" v1.0.1 "+bad+"\n") {
+		t.Fatalf("tampered %s matches testdata/go.sum line %s", h.Module, bad)
+	}
+	anchor := []Module{{Path: humanizePath, Version: h.Module.Version, Sum: sum}}
+	if _, err := Resolve(anchor, []ModuleSource{tampered}, []string{humanizePath}); CodeOf(err) != CodeSumMismatch {
+		t.Fatalf("tampered %s: got %v, want %s", h.Module, err, CodeSumMismatch)
 	}
 	cur, err := Curated()
 	if err != nil || len(cur) == 0 {
@@ -71,8 +102,8 @@ func TestHash1MatchesGoSum(t *testing.T) {
 		if sum != c.Sum {
 			t.Errorf("curated %s says %s; its testdata copy hashes to %s", c, c.Sum, sum)
 		}
-		if !strings.Contains(string(goSum), c.Path+" "+c.Version+" "+c.Sum+"\n") {
-			t.Logf("%s is not in Choir's go.sum; scripts/check-curated-go-modules checks it against GOSUMDB", c)
+		if want := c.Path + " " + c.Version + " " + c.Sum + "\n"; !strings.Contains(goSum, want) {
+			t.Errorf("%s is not anchored in testdata/go.sum; scripts/check-curated-go-modules --list $PWD/internal/gomodule/testdata/go.sum verifies the fixture sums against GOSUMDB", c)
 		}
 	}
 }
