@@ -33,6 +33,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	expectedHeadSeq := fs.Uint64("expected-head-sequence", 0, "expected projection head sequence (0 skips the check)")
 	expectedHead := fs.String("expected-head", "", "expected canonical event head (empty skips the check)")
 	expectedComputer := fs.String("expected-computer", "", "expected computer id (empty skips the check)")
+	expectedSHA := fs.String("expected-sha256", "", "expected SHA-256 of the sealed input file (empty skips the check)")
 	timeout := fs.Duration("timeout", defaultTimeout, "maximum wall time for the complete reading")
 	out := fs.String("out", "", "write the JSON report atomically to this file (default stdout)")
 	if err := fs.Parse(args); err != nil {
@@ -56,11 +57,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	rep, err := storeoffline.Run(ctx, storeoffline.Options{
-		Path:                 *db,
-		SnapshotID:           *snapshotID,
-		ExpectedHeadSequence: *expectedHeadSeq,
-		ExpectedHead:         *expectedHead,
-		ExpectedComputerID:   *expectedComputer,
+		Path:                  *db,
+		SnapshotID:            *snapshotID,
+		ExpectedHeadSequence:  *expectedHeadSeq,
+		ExpectedHead:          *expectedHead,
+		ExpectedComputerID:    *expectedComputer,
+		ExpectedContentSHA256: *expectedSHA,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "choir-store-measure: %v\n", err)
@@ -72,6 +74,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	data = append(data, '\n')
+	// Refuse to emit a report that cannot be validated by a reader.
+	decoded, err := storeoffline.DecodeAndValidateReport(data)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: encoded report failed validation: %v\n", err)
+		return 1
+	}
+	if decoded.ReportSHA256 != rep.ReportSHA256 {
+		fmt.Fprintln(stderr, "choir-store-measure: encoded report digest changed")
+		return 1
+	}
 	if strings.TrimSpace(*out) == "" {
 		if _, err := stdout.Write(data); err != nil {
 			fmt.Fprintf(stderr, "choir-store-measure: write stdout: %v\n", err)

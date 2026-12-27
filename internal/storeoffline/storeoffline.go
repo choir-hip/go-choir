@@ -30,10 +30,15 @@
 package storeoffline
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -50,6 +55,33 @@ import (
 // StateComplete is the only report state Run returns. Incomplete readings are
 // errors, not reports.
 const StateComplete = "complete"
+
+// SchemaName and SchemaVersion identify the sealed report contract. A reader
+// that does not know this schema refuses the report rather than guessing at
+// fields it does not understand.
+const (
+	SchemaName    = "choir.store-offline-measurement"
+	SchemaVersion = 2
+)
+
+// RequiredLogicalTables are the production guest-store tables the logical
+// report must cover. A copy that lacks any of them is not a complete current
+// guest store and is refused instead of returning partial logical numbers.
+var RequiredLogicalTables = []string{
+	"computer_event_projection_heads",
+	"og_objects",
+	"og_bodies",
+	"choir_events",
+	"choir_event_bodies",
+	"run_memory_entries",
+}
+
+// LogicalPair is a header/body table pair that must either both exist or both
+// be absent. One half alone is refused as incomplete coverage.
+var LogicalPairs = [][2]string{
+	{"og_objects", "og_bodies"},
+	{"choir_events", "choir_event_bodies"},
+}
 
 // Scope says what the report measures and leaves out.
 const Scope = "one isolated sealed SQLite main database file only, in one read-only immutable transaction: physical page accounting for every table and index tree (including overflow), freelist and unattributed pages, and logical stored-column payload estimates per table and per kind; no sidecar, WAL, journal or telemetry partition; no row content; one reading, never growth"
@@ -77,15 +109,22 @@ type Options struct {
 	ExpectedHeadSequence uint64
 	ExpectedHead         string
 	ExpectedComputerID   string
+	// ExpectedContentSHA256, when set, must equal the SHA-256 of the exact
+	// sealed input file measured. It binds a reading to one sealed copy.
+	ExpectedContentSHA256 string
 	// Now is the clock (tests). Nil means time.Now.
 	Now func() time.Time
 	// BatchRows bounds row batches in the logical walks (default 2000).
 	BatchRows int
 }
 
-// Report is the complete result of one successful reading.
+// Report is the complete result of one successful reading. Schema names the
+// threshold report contract, ReportSHA256 binds the canonical report body, and
+// Snapshot.ContentSHA256 binds the exact input file measured.
 type Report struct {
+	Schema        string   `json:"schema"`
 	SchemaVersion int      `json:"schema_version"`
+	ReportSHA256  string   `json:"report_sha256"`
 	State         string   `json:"state"`
 	Snapshot      Snapshot `json:"snapshot"`
 	Bounds        Bounds   `json:"bounds"`
@@ -105,6 +144,7 @@ type Snapshot struct {
 	EffectiveEventHead        string    `json:"effective_event_head,omitempty"`
 	ReducerVersion            int       `json:"reducer_version"`
 	CredentialRevocationEpoch uint64    `json:"credential_revocation_epoch,omitempty"`
+	ContentSHA256             string    `json:"content_sha256"`
 	File                      FileStamp `json:"file"`
 }
 
@@ -193,10 +233,43 @@ type TablePhysical struct {
 
 // Logical holds logical payload estimates: stored column bytes only.
 type Logical struct {
-	Tables    []storecomposition.TableStat `json:"tables"`
-	Objects   *LogicalObjects              `json:"objects,omitempty"`
-	Events    *LogicalObjects              `json:"events,omitempty"`
-	RunMemory *storecomposition.RunMemory  `json:"run_memory,omitempty"`
+	Tables      []storecomposition.TableStat `json:"tables"`
+	Objects     *LogicalObjects              `json:"objects,omitempty"`
+	Events      *LogicalObjects              `json:"events,omitempty"`
+	RunMemory   *storecomposition.RunMemory  `json:"run_memory,omitempty"`
+	Coverage    LogicalCoverage              `json:"coverage"`
+	Denominator Denominator                  `json:"denominator"`
+}
+
+// LogicalCoverage states which required tables and pairs the logical reading
+// actually covered. A successful report always has Complete true; a missing
+// required table or unpaired half is an error, never a partial report.
+type LogicalCoverage struct {
+	Complete        bool     `json:"complete"`
+	RequiredTables  []string `json:"required_tables"`
+	PresentTables   []string `json:"present_tables"`
+	ObjectsPaired   bool     `json:"objects_paired"`
+	EventsPaired    bool     `json:"events_paired"`
+	RunMemoryTable  bool     `json:"run_memory_table"`
+	ShadowTables    []string `json:"shadow_tables"`
+	Unclassified    []string `json:"unclassified_tables"`
+	RefusalPolicy   string   `json:"refusal_policy"`
+	SourceTableList string   `json:"source_table_list"`
+}
+
+// Denominator names the explicit denominator for logical kind shares. Shadow
+// tables (for example FTS5 shadow tables) are excluded from the denominator
+// and listed separately so content is not counted twice or silently folded
+// into a kind's share.
+type Denominator struct {
+	Name                  string   `json:"name"`
+	Definition            string   `json:"definition"`
+	IncludesShadowTables  bool     `json:"includes_shadow_tables"`
+	NonShadowTables       []string `json:"non_shadow_tables"`
+	ShadowTables          []string `json:"shadow_tables"`
+	NonShadowPayloadBytes int64    `json:"non_shadow_payload_bytes"`
+	ShadowPayloadBytes    int64    `json:"shadow_payload_bytes"`
+	AllTablesPayloadBytes int64    `json:"all_tables_payload_bytes"`
 }
 
 // LogicalObjects is a header table joined to its body table by kind.
@@ -261,6 +334,18 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err := checkNoSidecars(path); err != nil {
 		return nil, err
 	}
+	contentSHA, err := hashSealedFile(ctx, abs)
+	if err != nil {
+		return nil, err
+	}
+	if want := strings.TrimSpace(opts.ExpectedContentSHA256); want != "" {
+		if !validSHA256(want) {
+			return nil, errors.New("storeoffline: expected content sha256 is not a lowercase SHA-256")
+		}
+		if contentSHA != want {
+			return nil, fmt.Errorf("storeoffline: sealed input content %s is not expected %s", contentSHA, want)
+		}
+	}
 	started := now().UTC()
 	deadline, hasDeadline := ctx.Deadline()
 
@@ -294,6 +379,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	snapshot.ContentSHA256 = contentSHA
 	if err := checkExpected(snapshot, opts); err != nil {
 		return nil, err
 	}
@@ -336,8 +422,9 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if hasDeadline {
 		bounds.Deadline = deadline.UTC()
 	}
-	return &Report{
-		SchemaVersion: 1,
+	rep := &Report{
+		Schema:        SchemaName,
+		SchemaVersion: SchemaVersion,
 		State:         StateComplete,
 		Snapshot:      snapshot,
 		Bounds:        bounds,
@@ -345,7 +432,16 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		ReadingNotes:  append([]string(nil), ReadingNotes...),
 		Physical:      physical,
 		Logical:       logical,
-	}, nil
+	}
+	digest, err := CanonicalReportSHA256(rep)
+	if err != nil {
+		return nil, err
+	}
+	rep.ReportSHA256 = digest
+	if err := ValidateReport(rep); err != nil {
+		return nil, fmt.Errorf("storeoffline: produced an invalid report: %w", err)
+	}
+	return rep, nil
 }
 
 func validatePath(p string) (string, string, os.FileInfo, error) {
@@ -456,7 +552,170 @@ func checkExpected(s Snapshot, opts Options) error {
 	if want := strings.TrimSpace(opts.ExpectedHead); want != "" && s.CanonicalEventHead != want {
 		return fmt.Errorf("storeoffline: snapshot canonical head %q is not expected %q", s.CanonicalEventHead, want)
 	}
+	if want := strings.TrimSpace(opts.ExpectedContentSHA256); want != "" && s.ContentSHA256 != want {
+		return fmt.Errorf("storeoffline: sealed input content %q is not expected %q", s.ContentSHA256, want)
+	}
 	return nil
+}
+
+func validSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// hashSealedFile returns the SHA-256 of the exact regular file, checked
+// against its stat before and after the read. It opens read-only and writes
+// nothing.
+func hashSealedFile(ctx context.Context, abs string) (string, error) {
+	before, err := os.Lstat(abs)
+	if err != nil {
+		return "", fmt.Errorf("storeoffline: stat for hash: %w", err)
+	}
+	if before.Mode()&os.ModeSymlink != 0 || !before.Mode().IsRegular() {
+		return "", errors.New("storeoffline: input must be a regular file, not a symlink")
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", fmt.Errorf("storeoffline: open for hash: %w", err)
+	}
+	defer f.Close()
+	h := sha256.New()
+	buf := make([]byte, 1<<20)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			if _, werr := h.Write(buf[:n]); werr != nil {
+				return "", werr
+			}
+		}
+		if rerr != nil {
+			if errors.Is(rerr, io.EOF) {
+				break
+			}
+			return "", fmt.Errorf("storeoffline: hash input: %w", rerr)
+		}
+	}
+	after, err := os.Lstat(abs)
+	if err != nil {
+		return "", fmt.Errorf("storeoffline: restat after hash: %w", err)
+	}
+	if !sameFile(before, after) {
+		return "", errors.New("storeoffline: input file changed while hashing")
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// CanonicalReportSHA256 returns the SHA-256 of the report's canonical JSON
+// body with ReportSHA256 cleared. Encoding/json writes struct fields in
+// declaration order and the report has no maps, so bytes are deterministic.
+func CanonicalReportSHA256(rep *Report) (string, error) {
+	if rep == nil {
+		return "", errors.New("storeoffline: nil report")
+	}
+	copy := *rep
+	copy.ReportSHA256 = ""
+	raw, err := json.Marshal(&copy)
+	if err != nil {
+		return "", fmt.Errorf("storeoffline: encode canonical report: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// ValidateReport enforces the sealed report contract: known schema, complete
+// state, exact physical reconciliation, a valid input content hash, complete
+// logical coverage and an explicit non-shadow denominator matching the
+// per-table numbers, and a matching report digest.
+func ValidateReport(rep *Report) error {
+	if rep == nil {
+		return errors.New("storeoffline: nil report")
+	}
+	if rep.Schema != SchemaName || rep.SchemaVersion != SchemaVersion {
+		return fmt.Errorf("storeoffline: report schema %q version %d is not %q version %d", rep.Schema, rep.SchemaVersion, SchemaName, SchemaVersion)
+	}
+	if rep.State != StateComplete || !rep.Bounds.Complete || !rep.Bounds.InputUnchanged || !rep.Bounds.SidecarsAbsent {
+		return fmt.Errorf("storeoffline: report is not complete: state=%q bounds=%+v", rep.State, rep.Bounds)
+	}
+	if !validSHA256(rep.Snapshot.ContentSHA256) {
+		return errors.New("storeoffline: report has no valid input content sha256")
+	}
+	if !rep.Physical.Reconciliation.Exact || rep.Physical.Reconciliation.SumPages != rep.Physical.PageCount || rep.Physical.Reconciliation.SumBytes != rep.Physical.FileBytes {
+		return errors.New("storeoffline: report physical reconciliation is not exact")
+	}
+	if !rep.Logical.Coverage.Complete {
+		return errors.New("storeoffline: report logical coverage is not complete")
+	}
+	d := rep.Logical.Denominator
+	if d.Name != DenominatorName || d.IncludesShadowTables || d.Definition == "" {
+		return fmt.Errorf("storeoffline: report denominator is not the explicit non-shadow denominator: %+v", d)
+	}
+	if len(d.ShadowTables) == 0 && len(rep.Logical.Coverage.ShadowTables) > 0 {
+		return errors.New("storeoffline: report omits shadow tables from its explicit denominator")
+	}
+	var nonShadow, shadow, all int64
+	for _, t := range rep.Logical.Tables {
+		if !t.Complete {
+			return fmt.Errorf("storeoffline: logical table %s is incomplete", t.Table)
+		}
+		all += t.PayloadBytes
+		if containsString(d.ShadowTables, t.Table) {
+			shadow += t.PayloadBytes
+		} else {
+			nonShadow += t.PayloadBytes
+		}
+	}
+	if d.AllTablesPayloadBytes != all || d.NonShadowPayloadBytes != nonShadow || d.ShadowPayloadBytes != shadow || d.NonShadowPayloadBytes+d.ShadowPayloadBytes != d.AllTablesPayloadBytes {
+		return fmt.Errorf("storeoffline: denominator bytes do not match tables: denominator=%+v tables total=%d non-shadow=%d shadow=%d", d, all, nonShadow, shadow)
+	}
+	if rep.Logical.Objects == nil || !rep.Logical.Objects.Complete || rep.Logical.Events == nil || !rep.Logical.Events.Complete || rep.Logical.RunMemory == nil || !rep.Logical.RunMemory.Complete {
+		return errors.New("storeoffline: logical kind coverage is incomplete")
+	}
+	want, err := CanonicalReportSHA256(rep)
+	if err != nil {
+		return err
+	}
+	if rep.ReportSHA256 != want {
+		return fmt.Errorf("storeoffline: report digest %s does not match canonical body %s", rep.ReportSHA256, want)
+	}
+	return nil
+}
+
+// DecodeAndValidateReport decodes JSON strictly (unknown fields refused) and
+// validates the sealed report contract.
+func DecodeAndValidateReport(raw []byte) (*Report, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var rep Report
+	if err := dec.Decode(&rep); err != nil {
+		return nil, fmt.Errorf("storeoffline: decode report: %w", err)
+	}
+	if dec.More() {
+		return nil, errors.New("storeoffline: report has trailing JSON")
+	}
+	if err := ValidateReport(&rep); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 func buildPhysical(reading *storetables.Reading, fi os.FileInfo) (Physical, error) {

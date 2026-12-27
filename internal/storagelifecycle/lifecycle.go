@@ -36,6 +36,30 @@ const (
 
 	Unclassified = "unclassified"
 
+	// PhysicalStore is where the kind's current data physically lives. The
+	// objectgraph registration's Store field is kept separately as a legacy
+	// registration label ("dolt" for kinds migrated to SQLite): it is not a
+	// physical claim and must not be read as one.
+	PhysicalGuestSQLite       = "guest_sqlite"
+	PhysicalHostPostgresGraph = "host_postgres_graph"
+	PhysicalUnknown           = "unknown"
+
+	PrivacyPublic      = "public"
+	PrivacyPrivate     = "private"
+	PrivacyMixed       = "mixed"
+	PrivacyOwnerScoped = "owner_scoped"
+	PrivacySystem      = "system"
+	PrivacyUnknown     = "unknown"
+
+	LookbackNone      = "none"
+	LookbackCurrent   = "current"
+	LookbackLatestK   = "latest_k"
+	LookbackWindow    = "window"
+	LookbackPermanent = "permanent"
+	LookbackUnknown   = "unknown"
+
+	InventoryUnknown = "unknown"
+
 	RetentionRetain         = "retain"
 	RetentionOnTerminal     = "on_terminal"
 	RetentionWindow         = "window"
@@ -86,6 +110,27 @@ var (
 		string(types.RetentionProduct):  true,
 		string(types.RetentionDeferred): true,
 	}
+	validPhysicalStore = map[string]bool{
+		PhysicalGuestSQLite:       true,
+		PhysicalHostPostgresGraph: true,
+		PhysicalUnknown:           true,
+	}
+	validPrivacy = map[string]bool{
+		PrivacyPublic:      true,
+		PrivacyPrivate:     true,
+		PrivacyMixed:       true,
+		PrivacyOwnerScoped: true,
+		PrivacySystem:      true,
+		PrivacyUnknown:     true,
+	}
+	validLookback = map[string]bool{
+		LookbackNone:      true,
+		LookbackCurrent:   true,
+		LookbackLatestK:   true,
+		LookbackWindow:    true,
+		LookbackPermanent: true,
+		LookbackUnknown:   true,
+	}
 	placeholders = map[string]bool{
 		"unclassified": true,
 		"unknown":      true,
@@ -94,41 +139,52 @@ var (
 		"tbd":          true,
 		"n/a":          true,
 	}
-	schemaRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$`)
-	queryKeyRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	schemaRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$`)
+	queryKeyRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	inventoryRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,127}$`)
 )
 
 // Lifecycle is the effective lifecycle of one kind. For baseline kinds with
 // no declaration, the unclassified fields are explicit and retention is
 // retain (or the existing event-retention class for an event kind).
+// Privacy, HotLookback, HistoricalReaders and Dependencies are the S0 reader,
+// privacy and dependency inventory; unknown defaults to retain for declarations.
 type Lifecycle struct {
-	Basis            string   `json:"basis"`
-	ScopeHome        string   `json:"scope_home"`
-	Custodian        string   `json:"custodian"`
-	Restore          string   `json:"restore"`
-	Retention        string   `json:"retention"`
-	ContentPlacement string   `json:"content_placement"`
-	Schema           string   `json:"schema"`
-	QueryKeys        []string `json:"query_keys"`
+	Basis             string   `json:"basis"`
+	ScopeHome         string   `json:"scope_home"`
+	Custodian         string   `json:"custodian"`
+	Restore           string   `json:"restore"`
+	Retention         string   `json:"retention"`
+	ContentPlacement  string   `json:"content_placement"`
+	Schema            string   `json:"schema"`
+	QueryKeys         []string `json:"query_keys"`
+	Privacy           string   `json:"privacy"`
+	HotLookback       string   `json:"hot_lookback"`
+	HistoricalReaders []string `json:"historical_readers"`
+	Dependencies      []string `json:"dependencies"`
 }
 
 // BaselineEntry is one kind's derived registration facts and its effective
 // lifecycle. Facts are derived; they are never hand-maintained.
+// LegacyStoreLabel is the legacy objectgraph registration label (for example
+// "dolt"); PhysicalStore is where the data actually lives today. They are
+// separate fields on purpose and must not be conflated.
 type BaselineEntry struct {
-	Kind           string    `json:"kind"`
-	Family         string    `json:"family"`
-	Source         string    `json:"source"`
-	Custodian      string    `json:"custodian,omitempty"`
-	Owner          string    `json:"owner,omitempty"`
-	Store          string    `json:"store,omitempty"`
-	IdentityMode   string    `json:"identity_mode,omitempty"`
-	Versioned      bool      `json:"versioned,omitempty"`
-	OwnerEdits     bool      `json:"owner_edits,omitempty"`
-	Reserved       bool      `json:"reserved,omitempty"`
-	Schema         string    `json:"schema,omitempty"`
-	QueryKeys      []string  `json:"query_keys"`
-	EventRetention string    `json:"event_retention,omitempty"`
-	Lifecycle      Lifecycle `json:"lifecycle"`
+	Kind             string    `json:"kind"`
+	Family           string    `json:"family"`
+	Source           string    `json:"source"`
+	Custodian        string    `json:"custodian,omitempty"`
+	Owner            string    `json:"owner,omitempty"`
+	LegacyStoreLabel string    `json:"legacy_store_label,omitempty"`
+	PhysicalStore    string    `json:"physical_store"`
+	IdentityMode     string    `json:"identity_mode,omitempty"`
+	Versioned        bool      `json:"versioned,omitempty"`
+	OwnerEdits       bool      `json:"owner_edits,omitempty"`
+	Reserved         bool      `json:"reserved,omitempty"`
+	Schema           string    `json:"schema,omitempty"`
+	QueryKeys        []string  `json:"query_keys"`
+	EventRetention   string    `json:"event_retention,omitempty"`
+	Lifecycle        Lifecycle `json:"lifecycle"`
 }
 
 // Baseline is the checked-in derived snapshot of existing kinds.
@@ -139,15 +195,19 @@ type Baseline struct {
 
 // Declaration is a lifecycle declaration for a new or changed kind.
 type Declaration struct {
-	Kind             string   `json:"kind"`
-	Family           string   `json:"family"`
-	ScopeHome        string   `json:"scope_home"`
-	Custodian        string   `json:"custodian"`
-	Restore          string   `json:"restore"`
-	Retention        string   `json:"retention"`
-	ContentPlacement string   `json:"content_placement"`
-	Schema           string   `json:"schema"`
-	QueryKeys        []string `json:"query_keys"`
+	Kind              string   `json:"kind"`
+	Family            string   `json:"family"`
+	ScopeHome         string   `json:"scope_home"`
+	Custodian         string   `json:"custodian"`
+	Restore           string   `json:"restore"`
+	Retention         string   `json:"retention"`
+	ContentPlacement  string   `json:"content_placement"`
+	Schema            string   `json:"schema"`
+	QueryKeys         []string `json:"query_keys"`
+	Privacy           string   `json:"privacy"`
+	HotLookback       string   `json:"hot_lookback"`
+	HistoricalReaders []string `json:"historical_readers"`
+	Dependencies      []string `json:"dependencies"`
 }
 
 // Finding is one refusal or stale-baseline issue.
@@ -294,7 +354,8 @@ func sameFacts(a, b BaselineEntry) bool {
 		a.Family == b.Family &&
 		a.Custodian == b.Custodian &&
 		a.Owner == b.Owner &&
-		a.Store == b.Store &&
+		a.LegacyStoreLabel == b.LegacyStoreLabel &&
+		a.PhysicalStore == b.PhysicalStore &&
 		a.IdentityMode == b.IdentityMode &&
 		a.Versioned == b.Versioned &&
 		a.OwnerEdits == b.OwnerEdits &&
@@ -337,27 +398,35 @@ func unclassifiedLifecycle(e BaselineEntry) Lifecycle {
 		retention = e.EventRetention
 	}
 	return Lifecycle{
-		Basis:            BasisBaseline,
-		ScopeHome:        Unclassified,
-		Custodian:        custodian,
-		Restore:          Unclassified,
-		Retention:        retention,
-		ContentPlacement: Unclassified,
-		Schema:           schema,
-		QueryKeys:        copySorted(e.QueryKeys),
+		Basis:             BasisBaseline,
+		ScopeHome:         Unclassified,
+		Custodian:         custodian,
+		Restore:           Unclassified,
+		Retention:         retention,
+		ContentPlacement:  Unclassified,
+		Schema:            schema,
+		QueryKeys:         copySorted(e.QueryKeys),
+		Privacy:           InventoryUnknown,
+		HotLookback:       InventoryUnknown,
+		HistoricalReaders: []string{InventoryUnknown},
+		Dependencies:      []string{InventoryUnknown},
 	}
 }
 
 func declaredLifecycle(d Declaration) Lifecycle {
 	return Lifecycle{
-		Basis:            BasisDeclared,
-		ScopeHome:        strings.TrimSpace(d.ScopeHome),
-		Custodian:        strings.TrimSpace(d.Custodian),
-		Restore:          strings.TrimSpace(d.Restore),
-		Retention:        strings.TrimSpace(d.Retention),
-		ContentPlacement: strings.TrimSpace(d.ContentPlacement),
-		Schema:           strings.TrimSpace(d.Schema),
-		QueryKeys:        copySorted(d.QueryKeys),
+		Basis:             BasisDeclared,
+		ScopeHome:         strings.TrimSpace(d.ScopeHome),
+		Custodian:         strings.TrimSpace(d.Custodian),
+		Restore:           strings.TrimSpace(d.Restore),
+		Retention:         strings.TrimSpace(d.Retention),
+		ContentPlacement:  strings.TrimSpace(d.ContentPlacement),
+		Schema:            strings.TrimSpace(d.Schema),
+		QueryKeys:         copySorted(d.QueryKeys),
+		Privacy:           strings.TrimSpace(d.Privacy),
+		HotLookback:       strings.TrimSpace(d.HotLookback),
+		HistoricalReaders: copySorted(d.HistoricalReaders),
+		Dependencies:      copySorted(d.Dependencies),
 	}
 }
 
@@ -438,5 +507,52 @@ func validateDeclaration(d Declaration, current BaselineEntry) []Finding {
 			}
 		}
 	}
+	// Reader, privacy and dependency inventory. Unknown keeps retention at
+	// retain (unknown means retain), so a declaration may not combine unknown
+	// inventory with a bounded retention rule.
+	retentionRetain := strings.TrimSpace(d.Retention) == RetentionRetain
+	inventory := func(field, value string, valid map[string]bool) {
+		v := strings.TrimSpace(value)
+		if v == "" {
+			out = append(out, find("missing_"+field, field+" is required"))
+			return
+		}
+		if !valid[v] {
+			out = append(out, find("invalid_"+field, field+" value "+v+" is not in the allowed vocabulary"))
+			return
+		}
+		if v == InventoryUnknown && !retentionRetain {
+			out = append(out, find("unknown_requires_retain_"+field, field+" unknown requires retention retain"))
+		}
+	}
+	inventory("privacy", d.Privacy, validPrivacy)
+	inventory("hot_lookback", d.HotLookback, validLookback)
+	list := func(field string, raw []string) {
+		if raw == nil {
+			out = append(out, find("missing_"+field, field+" must be declared as a list (an empty list is explicit none)"))
+			return
+		}
+		seen := map[string]bool{}
+		for _, item := range raw {
+			v := strings.TrimSpace(item)
+			if v == "" {
+				out = append(out, find("empty_"+field, field+" contains an empty entry"))
+				continue
+			}
+			if v == InventoryUnknown {
+				if !retentionRetain {
+					out = append(out, find("unknown_requires_retain_"+field, field+" unknown requires retention retain"))
+				}
+			} else if placeholders[strings.ToLower(v)] || !inventoryRE.MatchString(v) {
+				out = append(out, find("invalid_"+field, field+" entry "+v+" is not a meaningful identifier"))
+			}
+			if seen[v] {
+				out = append(out, find("duplicate_"+field, field+" entry "+v+" is repeated"))
+			}
+			seen[v] = true
+		}
+	}
+	list("historical_readers", d.HistoricalReaders)
+	list("dependencies", d.Dependencies)
 	return out
 }

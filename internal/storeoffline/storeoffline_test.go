@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/yusefmosiah/go-choir/internal/storecomposition"
 	"github.com/yusefmosiah/go-choir/internal/storetables"
 )
 
@@ -449,6 +450,17 @@ func TestSealedCopyWithWALHeaderAndNoSidecarReads(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO computer_event_projection_heads VALUES ('c',1,'h','d','e',NULL,'d','e',1,0,'2026-12-27')`); err != nil {
 		t.Fatal(err)
 	}
+	for _, stmt := range []string{
+		`CREATE TABLE og_objects (obj_id INTEGER PRIMARY KEY, canonical_id TEXT, object_kind TEXT, owner_id TEXT, content_hash TEXT, metadata TEXT, created_at DATETIME, updated_at DATETIME, tombstone INTEGER DEFAULT 0, superseded_by TEXT DEFAULT '')`,
+		`CREATE TABLE og_bodies (obj_id INTEGER PRIMARY KEY, body BLOB)`,
+		`CREATE TABLE choir_events (ev_id INTEGER PRIMARY KEY, tape_seq INTEGER NOT NULL, op_index INTEGER NOT NULL, canonical_id TEXT, object_kind TEXT, owner_id TEXT, content_hash TEXT, metadata TEXT, created_at DATETIME, updated_at DATETIME, tombstone INTEGER DEFAULT 0, superseded_by TEXT DEFAULT '', run_id TEXT DEFAULT '', seq INTEGER DEFAULT 0, stream_seq INTEGER DEFAULT 0, trajectory_id TEXT DEFAULT '', event_kind TEXT DEFAULT '', event_phase TEXT DEFAULT '')`,
+		`CREATE TABLE choir_event_bodies (ev_id INTEGER PRIMARY KEY, body BLOB)`,
+		`CREATE TABLE run_memory_entries (entry_id TEXT PRIMARY KEY, loop_id TEXT, owner_id TEXT, agent_id TEXT, parent_entry_id TEXT, seq INTEGER, kind TEXT, role TEXT, message_json TEXT, summary TEXT, first_kept_entry_id TEXT, tokens_before INTEGER, reason TEXT, model TEXT, details_json TEXT, created_at DATETIME)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -472,5 +484,171 @@ func TestSealedCopyWithWALHeaderAndNoSidecarReads(t *testing.T) {
 		if _, err := os.Stat(path + s); err == nil {
 			t.Fatalf("reading created %s", s)
 		}
+	}
+}
+
+func TestLogicalCoverageIsRefusedNotSilentlyOmitted(t *testing.T) {
+	cases := []struct {
+		name string
+		stmt string
+	}{
+		{"missing required table", `DROP TABLE run_memory_entries`},
+		{"unpaired header/body", `DROP TABLE choir_event_bodies`},
+		{"missing required column", `ALTER TABLE og_objects DROP COLUMN superseded_by`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := buildFixture(t, false)
+			if err := os.Chmod(f.path, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", f.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(tc.stmt); err != nil {
+				db.Close()
+				t.Fatalf("%s: %v", tc.stmt, err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{"-wal", "-shm", "-journal"} {
+				_ = os.Remove(f.path + s)
+			}
+			rep, err := Run(context.Background(), Options{Path: f.path, SnapshotID: "refuse"})
+			if err == nil || rep != nil {
+				t.Fatalf("accepted incomplete logical coverage: %+v %v", rep, err)
+			}
+			if !strings.Contains(err.Error(), "logical coverage refused") {
+				t.Fatalf("error does not name logical coverage refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestReportIsSchemaNamedHashBoundAndValidated(t *testing.T) {
+	f := buildFixture(t, false)
+	rep, err := Run(context.Background(), Options{Path: f.path, SnapshotID: "snap-hash", ExpectedContentSHA256: f.hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Schema != SchemaName || rep.SchemaVersion != SchemaVersion {
+		t.Fatalf("schema = %q %d", rep.Schema, rep.SchemaVersion)
+	}
+	if rep.Snapshot.ContentSHA256 != f.hash || !validSHA256(rep.ReportSHA256) {
+		t.Fatalf("hashes missing: %+v", rep.Snapshot)
+	}
+	if _, err := Run(context.Background(), Options{Path: f.path, SnapshotID: "snap-hash", ExpectedContentSHA256: strings.Repeat("0", 64)}); err == nil {
+		t.Fatal("wrong expected content hash accepted")
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeAndValidateReport(raw)
+	if err != nil {
+		t.Fatalf("valid report rejected: %v", err)
+	}
+	if decoded.ReportSHA256 != rep.ReportSHA256 {
+		t.Fatalf("digest changed")
+	}
+	// Tampering with input hash, report digest, schema, denominator or a table
+	// must fail validation.
+	for name, mutate := range map[string]func(*Report){
+		"input hash":                  func(r *Report) { r.Snapshot.ContentSHA256 = strings.Repeat("1", 64) },
+		"report hash":                 func(r *Report) { r.ReportSHA256 = strings.Repeat("2", 64) },
+		"schema":                      func(r *Report) { r.Schema = "other.schema" },
+		"version":                     func(r *Report) { r.SchemaVersion = 99 },
+		"denominator shadow included": func(r *Report) { r.Logical.Denominator.IncludesShadowTables = true },
+		"denominator bytes":           func(r *Report) { r.Logical.Denominator.NonShadowPayloadBytes++ },
+		"coverage incomplete":         func(r *Report) { r.Logical.Coverage.Complete = false },
+		"incomplete table":            func(r *Report) { r.Logical.Tables[0].Complete = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := *rep
+			bad.Logical = rep.Logical
+			bad.Logical.Tables = append([]storecomposition.TableStat(nil), rep.Logical.Tables...)
+			mutate(&bad)
+			if err := ValidateReport(&bad); err == nil {
+				t.Fatalf("%s tamper accepted", name)
+			}
+		})
+	}
+	// Decode refuses unknown fields rather than ignoring them.
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["unexpected"] = true
+	badRaw, _ := json.Marshal(doc)
+	if _, err := DecodeAndValidateReport(badRaw); err == nil {
+		t.Fatal("unknown report field accepted")
+	}
+}
+
+func TestExplicitNonShadowDenominatorExcludesFTSShadowTables(t *testing.T) {
+	f := buildFixture(t, false)
+	if err := os.Chmod(f.path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE VIRTUAL TABLE fts_demo USING fts5(content)`); err != nil {
+		db.Close()
+		t.Fatalf("create fts5: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO fts_demo(content) VALUES (?)`, strings.Repeat(secretMarker, 20)); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE extra_non_shadow (id INTEGER PRIMARY KEY, value TEXT)`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO extra_non_shadow(value) VALUES ('small')`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"-wal", "-shm", "-journal"} {
+		_ = os.Remove(f.path + s)
+	}
+	rep, err := Run(context.Background(), Options{Path: f.path, SnapshotID: "fts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := rep.Logical.Denominator
+	if d.Name != DenominatorName || d.IncludesShadowTables {
+		t.Fatalf("denominator = %+v", d)
+	}
+	if len(d.ShadowTables) == 0 {
+		t.Fatalf("expected FTS shadow tables in denominator, got %+v", d)
+	}
+	var sawFTSShadow bool
+	for _, name := range d.ShadowTables {
+		if strings.HasPrefix(name, "fts_demo_") {
+			sawFTSShadow = true
+		}
+	}
+	if !sawFTSShadow {
+		t.Fatalf("FTS shadow tables not listed: %v", d.ShadowTables)
+	}
+	if containsString(d.NonShadowTables, "fts_demo_data") || !containsString(d.NonShadowTables, "extra_non_shadow") {
+		t.Fatalf("non-shadow table classification wrong: %v", d.NonShadowTables)
+	}
+	if d.NonShadowPayloadBytes+d.ShadowPayloadBytes != d.AllTablesPayloadBytes || d.ShadowPayloadBytes <= 0 {
+		t.Fatalf("denominator bytes inconsistent: %+v", d)
+	}
+	if err := ValidateReport(rep); err != nil {
+		t.Fatalf("report invalid: %v", err)
+	}
+	raw, _ := json.Marshal(rep)
+	if strings.Contains(string(raw), secretMarker) {
+		t.Fatal("report leaked shadow table content")
 	}
 }

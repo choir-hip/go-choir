@@ -5,6 +5,7 @@
       "kind": "activation.passivated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -15,13 +16,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.control.completed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -32,13 +42,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.control.failed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -49,13 +68,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.navigation.completed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -66,13 +94,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.navigation.failed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -83,13 +120,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.session.closed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -100,13 +146,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "browser.session.created",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -117,13 +172,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "calibration.read",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -134,13 +198,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "channel.message",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -151,13 +224,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "content.item.created",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -168,13 +250,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desk.cell",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -185,13 +276,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desk.cell.summary",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -202,13 +302,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desk.egress",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -219,13 +328,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desktop.app_instances.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -236,13 +354,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desktop.driver_lease.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -253,13 +380,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "desktop.window_placement.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -270,13 +406,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "disclosure.decision",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -287,13 +432,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "email.draft.approval_recorded",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -304,13 +458,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "email.draft.blocked",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -321,13 +484,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "email.draft.sent",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -338,13 +510,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "file.changed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -355,13 +536,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.blocked",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -372,13 +562,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.cancelled",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -389,13 +588,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.compaction.completed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -406,13 +614,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.compaction.started",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -423,13 +640,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.completed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -440,13 +666,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.delta",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -457,13 +692,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.failed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -474,13 +718,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.progress",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -491,13 +744,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.retry",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -508,13 +770,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.started",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -525,13 +796,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "loop.submitted",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -542,13 +822,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "media.progress.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -559,13 +848,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "media.recent.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -576,13 +874,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "model.served",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -593,13 +900,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "platform.computer.model_policy",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -610,13 +926,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "platform.computer.restart",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -627,13 +952,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "platform.computer.schedule",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -644,13 +978,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "runtime.degraded",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -661,13 +1004,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "runtime.health",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "deferred",
       "lifecycle": {
@@ -678,13 +1030,22 @@
         "retention": "deferred",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "search.served",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -695,13 +1056,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "setting.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -712,13 +1082,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "story.entities",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -729,13 +1108,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "story.relation",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -746,13 +1134,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "system1.judgment",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -763,13 +1160,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.agent_revision.completed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -780,13 +1186,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.agent_revision.failed",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -797,13 +1212,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.agent_revision.progress",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -814,13 +1238,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.agent_revision.started",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -831,13 +1264,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.decision.recorded",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -848,13 +1290,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.document_revision.created",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -865,13 +1316,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "texture.search.queried",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -882,13 +1342,22 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "theme.updated",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "product",
       "lifecycle": {
@@ -899,13 +1368,22 @@
         "retention": "product",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "tool.invoked",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -916,13 +1394,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "tool.result",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "retired",
       "lifecycle": {
@@ -933,13 +1420,22 @@
         "retention": "retired",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
       "kind": "trust.breaker",
       "family": "event",
       "source": "types/event_retention.go",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "event_retention": "learning",
       "lifecycle": {
@@ -950,7 +1446,15 @@
         "retention": "learning",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -959,7 +1463,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.ActorWakeOutbox",
       "query_keys": [
@@ -975,6 +1480,14 @@
         "schema": "store.ActorWakeOutbox",
         "query_keys": [
           "actor_wake_outbox.projected"
+        ],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
         ]
       }
     },
@@ -984,7 +1497,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -995,7 +1509,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1004,7 +1526,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:research",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.EvidenceRecord",
       "query_keys": [],
@@ -1016,7 +1539,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.EvidenceRecord",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1025,7 +1556,8 @@
       "source": "appdesk manifest",
       "custodian": "desk:autoradio",
       "owner": "package:autoradio",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "lifecycle": {
         "basis": "baseline_unclassified",
@@ -1035,7 +1567,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1044,7 +1584,8 @@
       "source": "appdesk manifest",
       "custodian": "desk:distribution",
       "owner": "package:distribution",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "lifecycle": {
         "basis": "baseline_unclassified",
@@ -1054,7 +1595,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1063,7 +1612,8 @@
       "source": "appdesk manifest",
       "custodian": "desk:distribution",
       "owner": "package:distribution",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "lifecycle": {
         "basis": "baseline_unclassified",
@@ -1073,7 +1623,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1082,7 +1640,8 @@
       "source": "appdesk manifest",
       "custodian": "desk:distribution",
       "owner": "package:distribution",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "lifecycle": {
         "basis": "baseline_unclassified",
@@ -1092,7 +1651,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1101,7 +1668,8 @@
       "source": "appdesk manifest",
       "custodian": "desk:distribution",
       "owner": "package:distribution",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "query_keys": [],
       "lifecycle": {
         "basis": "baseline_unclassified",
@@ -1111,7 +1679,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1120,7 +1696,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -1131,7 +1708,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1140,7 +1725,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -1151,7 +1737,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1160,7 +1754,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "sourcegraph.Attribution",
       "query_keys": [],
@@ -1172,7 +1767,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "sourcegraph.Attribution",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1181,7 +1784,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1192,7 +1796,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1201,7 +1813,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:autoradio",
       "owner": "autoradio (reserved, no writer yet)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "unknown",
       "identity_mode": "content_hash",
       "reserved": true,
       "query_keys": [],
@@ -1213,7 +1826,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1222,7 +1843,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1233,7 +1855,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1242,7 +1872,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.CaptureDisposition",
       "query_keys": [],
@@ -1254,7 +1885,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.CaptureDisposition",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1263,7 +1902,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1274,7 +1914,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1283,7 +1931,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1294,7 +1943,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1303,7 +1960,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.changelogNoticeObject",
       "query_keys": [],
@@ -1315,7 +1973,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.changelogNoticeObject",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1324,7 +1990,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -1335,7 +2002,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1344,7 +2019,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.CitationCheck",
       "query_keys": [],
@@ -1356,7 +2032,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.CitationCheck",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1365,7 +2049,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.EngineeringAssignment",
       "query_keys": [],
@@ -1377,7 +2062,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.EngineeringAssignment",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1386,7 +2079,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.EngineeringAssignmentReport",
       "query_keys": [],
@@ -1398,7 +2092,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.EngineeringAssignmentReport",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1407,7 +2109,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.engineeringCapabilityClaim",
       "query_keys": [],
@@ -1419,7 +2122,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.engineeringCapabilityClaim",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1428,7 +2139,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.engineeringCapsuleClaim",
       "query_keys": [],
@@ -1440,7 +2152,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.engineeringCapsuleClaim",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1449,7 +2169,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.engineeringRunClaim",
       "query_keys": [],
@@ -1461,7 +2182,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.engineeringRunClaim",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1470,7 +2199,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:engineering",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.EngineeringSlotRecord",
       "query_keys": [],
@@ -1482,7 +2212,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.EngineeringSlotRecord",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1491,7 +2229,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.EngineeringSubjectCandidate",
       "query_keys": [],
@@ -1503,7 +2242,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.EngineeringSubjectCandidate",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1512,7 +2259,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1523,7 +2271,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1532,7 +2288,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.CommitmentRecord",
       "query_keys": [
@@ -1548,6 +2305,14 @@
         "schema": "types.CommitmentRecord",
         "query_keys": [
           "commitment_record.addressee"
+        ],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
         ]
       }
     },
@@ -1557,7 +2322,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1568,7 +2334,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1577,7 +2351,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1588,7 +2363,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1597,7 +2380,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -1608,7 +2392,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1617,7 +2409,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.ConversationHead",
       "query_keys": [],
@@ -1629,7 +2422,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.ConversationHead",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1638,7 +2439,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:decisions",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.DecisionRecord",
       "query_keys": [],
@@ -1650,7 +2452,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.DecisionRecord",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1659,7 +2469,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.DeskPackageEvent",
       "query_keys": [],
@@ -1671,7 +2482,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.DeskPackageEvent",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1680,7 +2499,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1691,7 +2511,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1700,7 +2528,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1711,7 +2540,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1720,7 +2557,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "distribution.ApprovalRow",
       "query_keys": [],
@@ -1732,7 +2570,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "distribution.ApprovalRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1741,7 +2587,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "distribution.DistributionDraft",
       "query_keys": [],
@@ -1753,7 +2600,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "distribution.DistributionDraft",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1762,7 +2617,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "distribution.Lesson",
       "query_keys": [],
@@ -1774,7 +2630,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "distribution.Lesson",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1783,7 +2647,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "distribution.MetricSnapshot",
       "query_keys": [],
@@ -1795,7 +2660,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "distribution.MetricSnapshot",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1804,7 +2677,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:engineering",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.EngineeringLineage",
       "query_keys": [],
@@ -1816,7 +2690,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.EngineeringLineage",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1825,7 +2707,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.entityRow",
       "query_keys": [],
@@ -1837,7 +2720,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.entityRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1846,7 +2737,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.entityReviewRow",
       "query_keys": [],
@@ -1858,7 +2750,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.entityReviewRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1867,7 +2767,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.entityStopwordRow",
       "query_keys": [],
@@ -1879,7 +2780,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.entityStopwordRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1888,7 +2797,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -1899,7 +2809,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1908,7 +2826,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1919,7 +2838,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1928,7 +2855,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.EventMembership",
       "query_keys": [],
@@ -1940,7 +2868,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.EventMembership",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1949,7 +2885,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -1960,7 +2897,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1969,7 +2914,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:ownerfiles",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.FileObject",
       "query_keys": [],
@@ -1981,7 +2927,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.FileObject",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -1990,7 +2944,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:ownerfiles",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.filePathView",
       "query_keys": [],
@@ -2002,7 +2957,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.filePathView",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2011,7 +2974,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.ImageForecastRecord",
       "query_keys": [],
@@ -2023,7 +2987,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.ImageForecastRecord",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2032,7 +3004,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.InboxCommitReceipt",
       "query_keys": [],
@@ -2044,7 +3017,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.InboxCommitReceipt",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2053,7 +3034,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.InboxCursor",
       "query_keys": [],
@@ -2065,7 +3047,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.InboxCursor",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2074,7 +3064,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2085,7 +3076,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2094,7 +3093,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.InboxHead",
       "query_keys": [],
@@ -2106,7 +3106,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.InboxHead",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2115,7 +3123,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:lease",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "lease.Record",
       "query_keys": [],
@@ -2127,7 +3136,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "lease.Record",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2136,7 +3153,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.LifecycleCancellationIntent",
       "query_keys": [],
@@ -2148,7 +3166,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.LifecycleCancellationIntent",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2157,7 +3183,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.LifecycleCommandReceipt",
       "query_keys": [],
@@ -2169,7 +3196,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.LifecycleCommandReceipt",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2178,7 +3213,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.LifecycleEvent",
       "query_keys": [],
@@ -2190,7 +3226,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.LifecycleEvent",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2199,7 +3243,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.lifecycleSequence",
       "query_keys": [],
@@ -2211,7 +3256,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.lifecycleSequence",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2220,7 +3273,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.ManagementTask",
       "query_keys": [],
@@ -2232,7 +3286,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.ManagementTask",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2241,7 +3303,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:autoradio",
       "owner": "autoradio (reserved, no writer yet)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "unknown",
       "identity_mode": "content_hash",
       "reserved": true,
       "query_keys": [],
@@ -2253,7 +3316,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2262,7 +3333,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.actorWakeOutboxMigrationMarker",
       "query_keys": [],
@@ -2274,7 +3346,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.actorWakeOutboxMigrationMarker",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2283,7 +3363,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.opedVerdictObject",
       "query_keys": [],
@@ -2295,7 +3376,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.opedVerdictObject",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2304,7 +3393,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2315,7 +3405,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2324,7 +3422,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.PackageInstall",
       "query_keys": [],
@@ -2336,7 +3435,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.PackageInstall",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2345,7 +3452,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.PackageInstallPending",
       "query_keys": [],
@@ -2357,7 +3465,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.PackageInstallPending",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2366,7 +3482,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "pkgrelease.Record",
       "query_keys": [],
@@ -2378,7 +3495,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "pkgrelease.Record",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2387,7 +3512,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "types.DecisionRecord",
       "query_keys": [],
@@ -2399,7 +3525,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.DecisionRecord",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2408,7 +3542,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.PlatformPoll",
       "query_keys": [],
@@ -2420,7 +3555,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.PlatformPoll",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2429,7 +3572,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.podcastClipRow",
       "query_keys": [],
@@ -2441,7 +3585,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.podcastClipRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2450,7 +3602,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.podcastEpisodeRow",
       "query_keys": [],
@@ -2462,7 +3615,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.podcastEpisodeRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2471,7 +3632,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.podcastFeedRow",
       "query_keys": [],
@@ -2483,7 +3645,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.podcastFeedRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2492,7 +3662,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.podcastIndexDoc",
       "query_keys": [],
@@ -2504,7 +3675,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.podcastIndexDoc",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2513,7 +3692,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:shell",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2524,7 +3704,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2533,7 +3721,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.podcastTranscriptRow",
       "query_keys": [],
@@ -2545,7 +3734,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.podcastTranscriptRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2554,7 +3751,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2565,7 +3763,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2574,7 +3780,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2585,7 +3792,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2594,7 +3809,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2605,7 +3821,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2614,7 +3838,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2625,7 +3850,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2634,7 +3867,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2645,7 +3879,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2654,7 +3896,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.publicationCheck",
       "query_keys": [],
@@ -2666,7 +3909,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.publicationCheck",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2675,7 +3926,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2686,7 +3938,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2695,7 +3955,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2706,7 +3967,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2715,7 +3984,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.resolvedBlocksDoc",
       "query_keys": [],
@@ -2727,7 +3997,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.resolvedBlocksDoc",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2736,7 +4014,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2747,7 +4026,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2756,7 +4043,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2767,7 +4055,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2776,7 +4072,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "versioned": true,
       "query_keys": [],
@@ -2788,7 +4085,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2797,7 +4102,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.StackRebaseClaim",
       "query_keys": [],
@@ -2809,7 +4115,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.StackRebaseClaim",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2818,7 +4132,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.PackageInstall",
       "query_keys": [],
@@ -2830,7 +4145,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.PackageInstall",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2839,7 +4162,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "pkgrelease.Listing",
       "query_keys": [],
@@ -2851,7 +4175,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "pkgrelease.Listing",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2860,7 +4192,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2871,7 +4204,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2880,7 +4221,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2891,7 +4233,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2900,7 +4250,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -2911,7 +4262,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2920,7 +4279,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2931,7 +4291,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2940,7 +4308,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [
         "run.agent_id"
@@ -2955,6 +4324,14 @@
         "schema": "unclassified",
         "query_keys": [
           "run.agent_id"
+        ],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
         ]
       }
     },
@@ -2964,7 +4341,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2975,7 +4353,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -2984,7 +4370,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -2995,7 +4382,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3004,7 +4399,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -3015,7 +4411,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3024,7 +4428,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.arrivalSequence",
       "query_keys": [],
@@ -3036,7 +4441,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.arrivalSequence",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3045,7 +4458,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "release.Record",
       "query_keys": [],
@@ -3057,7 +4471,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "release.Record",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3066,7 +4488,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [],
       "lifecycle": {
@@ -3077,7 +4500,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3086,7 +4517,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "query_keys": [
         "source_ref.doc_id"
@@ -3101,6 +4533,14 @@
         "schema": "unclassified",
         "query_keys": [
           "source_ref.doc_id"
+        ],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
         ]
       }
     },
@@ -3110,7 +4550,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "owner_edits": true,
       "query_keys": [],
@@ -3122,7 +4563,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3131,7 +4580,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.StoryIndexEntry",
       "query_keys": [],
@@ -3143,7 +4593,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.StoryIndexEntry",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3152,7 +4610,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.StoryLibraryHead",
       "query_keys": [],
@@ -3164,7 +4623,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.StoryLibraryHead",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3173,7 +4640,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:store",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3184,7 +4652,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3193,7 +4669,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3204,7 +4681,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3213,7 +4698,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.supportJudgement",
       "query_keys": [],
@@ -3225,7 +4711,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.supportJudgement",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3234,7 +4728,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "types.SupportVerdict",
       "query_keys": [],
@@ -3246,7 +4741,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "types.SupportVerdict",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3255,7 +4758,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.SystemPrompt",
       "query_keys": [],
@@ -3267,7 +4771,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.SystemPrompt",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3276,7 +4788,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.takeRow",
       "query_keys": [],
@@ -3288,7 +4801,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.takeRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3297,7 +4818,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.takeAudioRow",
       "query_keys": [],
@@ -3309,7 +4831,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.takeAudioRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3318,7 +4848,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.takeBlockRow",
       "query_keys": [],
@@ -3330,7 +4861,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.takeBlockRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3339,7 +4878,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.takeOutcomeRow",
       "query_keys": [],
@@ -3351,7 +4891,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.takeOutcomeRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3360,7 +4908,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.takeReportRow",
       "query_keys": [],
@@ -3372,7 +4921,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.takeReportRow",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3381,7 +4938,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3392,7 +4950,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3401,7 +4967,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "owner_edits": true,
       "query_keys": [],
@@ -3413,7 +4980,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3422,7 +4997,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "content_hash",
       "versioned": true,
       "owner_edits": true,
@@ -3435,7 +5011,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3444,7 +5028,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:texture",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.TextureRoot",
       "query_keys": [],
@@ -3456,7 +5041,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.TextureRoot",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3465,7 +5058,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3476,7 +5070,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3485,7 +5087,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:autoradio",
       "owner": "autoradio (reserved, no writer yet)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "unknown",
       "identity_mode": "content_hash",
       "reserved": true,
       "query_keys": [],
@@ -3497,7 +5100,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3506,7 +5117,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3517,7 +5129,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3526,7 +5146,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "content_hash",
       "schema": "objectgraph.WebCaptureMetadata",
       "query_keys": [],
@@ -3538,7 +5159,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "objectgraph.WebCaptureMetadata",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3547,7 +5176,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:corpusd",
       "owner": "internal/platform (corpusd)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "host_postgres_graph",
       "identity_mode": "external_key",
       "schema": "platform.AnonAggregateBucketTotals",
       "query_keys": [],
@@ -3559,7 +5189,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "platform.AnonAggregateBucketTotals",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3568,7 +5206,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.Backing",
       "query_keys": [],
@@ -3580,7 +5219,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.Backing",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3589,7 +5236,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.WMCISchedule",
       "query_keys": [],
@@ -3601,7 +5249,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.WMCISchedule",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3610,7 +5266,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.Citation",
       "query_keys": [],
@@ -3622,7 +5279,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.Citation",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3631,7 +5296,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.Entity",
       "query_keys": [],
@@ -3643,7 +5309,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.Entity",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3652,7 +5326,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.Event",
       "query_keys": [],
@@ -3664,7 +5339,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.Event",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3673,7 +5356,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.HorizonSettlement",
       "query_keys": [],
@@ -3685,7 +5369,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.HorizonSettlement",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3694,7 +5386,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "worldmachine.Source",
       "query_keys": [],
@@ -3706,7 +5399,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "worldmachine.Source",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3715,7 +5416,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3726,7 +5428,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3735,7 +5445,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "system:kernel",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "query_keys": [],
       "lifecycle": {
@@ -3746,7 +5457,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "unclassified",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     },
     {
@@ -3755,7 +5474,8 @@
       "source": "objectgraph.DefaultRegistry",
       "custodian": "desk:management",
       "owner": "internal/store (computer)",
-      "store": "dolt",
+      "legacy_store_label": "dolt",
+      "physical_store": "guest_sqlite",
       "identity_mode": "external_key",
       "schema": "store.WorldEvent",
       "query_keys": [],
@@ -3767,7 +5487,15 @@
         "retention": "retain",
         "content_placement": "unclassified",
         "schema": "store.WorldEvent",
-        "query_keys": []
+        "query_keys": [],
+        "privacy": "unknown",
+        "hot_lookback": "unknown",
+        "historical_readers": [
+          "unknown"
+        ],
+        "dependencies": [
+          "unknown"
+        ]
       }
     }
   ]
