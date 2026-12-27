@@ -365,7 +365,7 @@ describe('P1 the status', () => {
     expect(none.state).not.toBe('ready'); expect(none.needIds).toBe('');
   });
   test('it says what works meanwhile', () => {
-    expect(view().statusNote).toContain('built-in voice'); expect(view().statusNote).toContain('cannot talk');
+    expect(view().statusNote).toContain('included Mesm voices'); expect(view().statusNote).toContain('cannot talk');
     expect(view(withReady(['ear-two', 'gate'])).statusNote).toContain('You can talk to the radio');
   });
 });

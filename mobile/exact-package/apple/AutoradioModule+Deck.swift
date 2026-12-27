@@ -13,6 +13,7 @@ extension AutoradioModule {
         i.requiresPreviousHeard = (a["requiresPreviousHeard"] as? Bool) ?? false; i.segment = a["segment"] as? String ?? ""
         i.artwork = a["artwork"] as? String ?? "" // the lock screen / Dynamic Island picture; the https address shared code chose (artwork.ts); native only shows it
         i.clipRecord = a["clipRecord"] as? String ?? "" // a podcast clip's server row (fingerprint included) for the deck's native locator; "" for other audio
+        i.voice = a["voice"] as? String ?? "" // the Mesm voice id shared code chose for this speech item (voice-choice.ts); "" uses the configured voice
         return i
     }
 
@@ -35,7 +36,7 @@ extension AutoradioModule {
                 let item = deckItem(args["item"] as? [String: Any] ?? [:])
                 // Native audio/voice fast path: overlap block-0 TTS synthesis with cold AVAudioSession/AVAudioEngine startup so first sound arrives immediately without touching AVAudioSession early.
                 if !runtime.snapshot().running {
-                    if item.kind == "speech" { runtime.player.prefetchFirstSentence(of: item.paragraphList) }
+                    if item.kind == "speech", let setting = choir?.voiceSetting(for: item.voice) { runtime.player.prefetchFirstSentence(of: item.paragraphList, voice: setting) }
                     await runtime.start(virtual: virtualEngine)
                 }
                 _ = await Deck.shared.play(item)

@@ -878,6 +878,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         lock.lock(); documentVoice = voice; lock.unlock()
         let prepared = Self.withFastLeadBlock(d)
         st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil; if $0.artworkDoc != d.id { $0.artworkDoc = ""; $0.artworkURL = "" } }
+        cancelDocLookahead()
     }
 
     /// The picture the lock screen and the Dynamic Island show while the document `id` plays ("" for the app icon). Set before `setDocument`; a different document drops it.
@@ -886,14 +887,20 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     public var artworkURL: String { st.read { $0.document.id == $0.artworkDoc ? $0.artworkURL : "" } }
 
     /// Pre-synthesize the first spoken unit of `paragraphs` into the lookahead cache in parallel with cold engine startup (native voice fast path).
-    public func prefetchFirstSentence(of paragraphs: [String]) {
+    /// `voice` is the item's chosen voice before its document exists; without it the current effective voice is used. The task captures that immutable
+    /// configuration so a later pin/document change cannot cache audio made with the new voice under the old key.
+    public func prefetchFirstSentence(of paragraphs: [String], voice: StageSetting? = nil) {
         guard let text = Self.leadUtterance(of: paragraphs), !text.isEmpty else { return }
-        let cfg = effectiveConfiguration()
+        let cfg: LabConfiguration
+        if let voice {
+            lock.lock(); var c = configuration; lock.unlock(); c.set(.voice, voice); cfg = c
+        } else { cfg = effectiveConfiguration() }
         let key = Self.lookaheadKey(text, cfg)
         let already = ahead.read { $0?.key == key }
         if already { return }
-        let task = Task { [weak self] in await self?.synthesize(text) }
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }
+        // docGen nil: a prefetch is made before setDocument for the incoming document and is valid for any document with the same key.
+        let task = Task { [weak self] in await self?.synthesize(text, with: cfg) }
+        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a?.task; a = Ahead(key: key, docGen: nil, task: task); return o }
         old?.cancel()
     }
 
@@ -1127,16 +1134,16 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         switch b {
         case .speech(let t), .listenerPassage(let t, _):
             // The block after this one is synthesised while this one plays (`lookahead`), so a long story starts after its first short
-            // block and then runs without a gap; the voice itself falls back to bundled Tiny Voca line by line (`makeSpeaker`).
+            // block and then runs without a gap; the voice itself falls back to bundled Mesm voices line by line (`makeSpeaker`).
             let current = effectiveConfiguration()
             let key = Self.lookaheadKey(t, current)
             let hit = ahead.write { a -> Task<Synthesized?, Never>? in
-                guard let x = a, x.key == key else { return nil }
+                guard let x = a, x.key == key, x.docGen == nil || x.docGen == docGen else { return nil }
                 a = nil; return x.task
             }
             var made: Synthesized?
             if let hit { made = await hit.value }
-            if made == nil, !Task.isCancelled { made = await synthesize(t) }
+            if made == nil, !Task.isCancelled { made = await synthesize(t, with: current) }
             if Task.isCancelled { return false }
             guard let made else {
                 if tag == firstTag { print("AUTORADIO on air \(st.read { $0.document.id }) FAILED \(speakFailure ?? "no sound")") }
@@ -1144,7 +1151,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
             }
             if tag == firstTag {
                 let ms = Int((Date().timeIntervalSince(startedAt)) * 1000)
-                print("AUTORADIO on air \(st.read { $0.document.id }) voice=\(current.setting(.voice)?.id ?? "") samples=\(made.samples.count) first_audio_ms=\(ms)")
+                print("AUTORADIO on air \(st.read { $0.document.id }) voice=\(Self.voiceLabel(current.setting(.voice))) samples=\(made.samples.count) first_audio_ms=\(ms)")
             } else {
                 print("AUTORADIO on air \(st.read { $0.document.id }) block=\(tag) samples=\(made.samples.count)")
             }
@@ -1176,18 +1183,32 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     // MARK: Synthesis and lookahead
 
     struct Synthesized: Sendable { var samples: [Float]; var rate: Double }
+    /// A lookahead synthesis bound to the exact configuration it was started with. `docGen` is the document that scheduled a lookahead;
+    /// nil is a prefetch made for an incoming document (valid only for a matching voice+text key).
+    private struct Ahead: @unchecked Sendable {
+        let key: String
+        let docGen: Int?
+        let task: Task<Synthesized?, Never>
+    }
     /// When the last spoken block's audio ended (nil before the first), for the gap line.
     private let lastBlockEnd = Locked<Date?>(nil)
-    private let ahead = Locked<(key: String, task: Task<Synthesized?, Never>)?>(nil)
+    private let ahead = Locked<Ahead?>(nil)
 
     static func lookaheadKey(_ text: String, _ cfg: LabConfiguration) -> String {
         "\(String(describing: cfg.setting(.voice)))|\(text)"
     }
+    /// The stage and its voice parameter for the on-air log (`mesm:miles`), so rotation across segments is visible in a device log.
+    static func voiceLabel(_ s: StageSetting?) -> String {
+        guard let s else { return "" }
+        if case .string(let v)? = s.params["voice"], !v.isEmpty { return "\(s.id):\(v)" }
+        return s.id
+    }
 
-    /// Make the audio of one block with the configured voice (or bundled Tiny Voca for an unavailable download). nil when nothing could be
-    /// made; the failure is on the log (the trace's "voice" errors).
-    func synthesize(_ text: String) async -> Synthesized? {
-        let cfg = effectiveConfiguration()
+    /// Make the audio of one block with the current configured voice. nil when nothing could be made; the failure is on the log.
+    func synthesize(_ text: String) async -> Synthesized? { await synthesize(text, with: effectiveConfiguration()) }
+
+    /// Make the audio of one block with an immutable captured configuration (the same voice the lookahead key names).
+    private func synthesize(_ text: String, with cfg: LabConfiguration) async -> Synthesized? {
         var failure = ""
         if let made = await synthesize(text, with: cfg, why: &failure) { setFailure(nil); return made }
         if Task.isCancelled { return nil }
@@ -1223,21 +1244,29 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
 
     /// Start making the next speech block now, so it is ready when this one ends.
     private func startLookahead(after tag: Int) {
-        let next = st.read { s -> String? in
+        let next = st.read { s -> (String, Int)? in
             let i = tag + 1
-            guard s.document.blocks.indices.contains(i) else { return nil }
-            return s.document.blocks[i].spokenText
+            guard s.document.blocks.indices.contains(i), let text = s.document.blocks[i].spokenText, !text.isEmpty else { return nil }
+            return (text, s.docGen)
         }
-        guard let text = next, !text.isEmpty else { return }
+        guard let (text, gen) = next else { return }
         let cfg = effectiveConfiguration()
         let key = Self.lookaheadKey(text, cfg)
-        let task = Task { [weak self] in await self?.synthesize(text) }
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }
+        let task = Task { [weak self] in await self?.synthesize(text, with: cfg) }
+        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a?.task; a = Ahead(key: key, docGen: gen, task: task); return o }
         old?.cancel()
     }
     private func cancelLookahead() {
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = nil; return o?.task }
-        old?.cancel()
+        let old = ahead.write { a -> Ahead? in let o = a; a = nil; return o }
+        old?.task.cancel()
+    }
+    /// A new document cancels lookaheads for the previous document; a prefetch (`docGen` nil) for the incoming one stays.
+    private func cancelDocLookahead() {
+        let old = ahead.write { a -> Ahead? in
+            guard let x = a, x.docGen != nil else { return nil }
+            a = nil; return x
+        }
+        old?.task.cancel()
     }
 
     // MARK: PlaybackControl
@@ -1283,7 +1312,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     }
     public func speak(_ frames: AsyncThrowingStream<AudioFrame, Error>) async { await audio.playVoice(frames) }
     public func stopVoice() async { audio.stopVoice() }
-    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1; $0.remainderCache = nil }; onChange?() }
+    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1; $0.remainderCache = nil }; cancelLookahead(); onChange?() }
     public func resume() async {
         let jump = st.write { s -> Int? in
             guard let j = s.jumpTo else { return nil }

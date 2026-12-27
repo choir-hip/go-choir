@@ -1,9 +1,9 @@
 import Foundation
 
-// One catalog, one saved choice, one readiness record. Tiny Voca is bundled and is the only automatic fallback.
+// One catalog, one saved choice, one readiness record. The compact Mesm cast (Heart, Miles, Maeve, Hadley) is bundled and is the only automatic fallback.
 //
 // WAYS THIS CAN FAIL (each has a test in VoiceChoiceTests):
-//  1. No choice saved (or an obsolete Apple speech choice): use bundled Tiny Voca.
+//  1. No choice saved (or an obsolete Apple speech choice): use bundled Mesm natural rotation.
 //  2. The saved file is garbage or names a stage nobody registered: the default is used, nothing throws.
 //  3. The chosen model is not ready: the bundled voice speaks, with a trace explaining why.
 //  4. A chosen download throws or makes no sound: the bundled voice speaks that line. Failure of the bundled voice is reported.
@@ -17,7 +17,7 @@ import Foundation
 public struct VoiceOption: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var stageID: String
-    /// The stage's `voice` parameter; "F2"/"M2" for the bundled voice, which needs no download.
+    /// The stage's `voice` parameter; a Mesm voice id ("auto" or heart/miles/maeve/hadley bundled, etc.) for the bundled stage, which needs no download.
     public var voice: String
     public var name: String
     public var blurb: String
@@ -31,8 +31,8 @@ public struct VoiceOption: Codable, Equatable, Sendable, Identifiable {
     public var setting: StageSetting {
         voice.isEmpty ? StageSetting(id: stageID) : StageSetting(id: stageID, params: ["voice": .string(voice)])
     }
-    /// Display group and licence attribution for the model that makes this voice. The bundled voice is its own group (the shared interface's
-    /// `voiceCards` contract names it "Tiny Voca"); every other row groups under its model.
+    /// Display group and licence attribution for the model that makes this voice. The bundled voices are their own group ("Mesm voices");
+    /// every other row groups under its model.
     public var group: String {
         if stageID == VoiceCatalog.bundledStageID { return VoiceCatalog.bundledGroup }
         return VoiceRows.all.first { $0.id == id }?.group ?? (modelID == VoiceCatalog.pocketModel ? "PocketTTS 100M" : "")
@@ -55,6 +55,8 @@ public enum VoiceCatalog {
     public static let phononModel = "phonon-31m"
     /// The same bundled stage is the default and the fallback when an optional voice is unavailable.
     public static let bundledStageID = "mesm"
+    /// The compact Mesm rotation cast bundled on iOS (the shared COMPACT_ROTATION_CAST verified by check-mesm-assets.py).
+    public static let bundledMesmCast: [String] = ["heart", "miles", "maeve", "hadley"]
     /// The group heading the bundled voices' cards sit under (the shared interface's `voiceCards` contract).
     public static let bundledGroup = "Mesm voices"
     public static let bundledCredit = "Mesm TTS (Apache-2.0) — Heart, Miles, Maeve and Hadley bundled; engine and weights from mesmertech/mesm-tts."
@@ -63,7 +65,7 @@ public enum VoiceCatalog {
 
     /// The cards the person is shown: a voice whose model no download group contains is not offered (it could never be fetched).
     public static func offered(by door: DownloadDoor = .shared) -> [VoiceOption] { options.filter { $0.modelID.isEmpty || door.group(ofModel: $0.modelID) != nil } }
-    /// Tiny Voca voices have no model download. The other rows come from the model packs' own metadata.
+    /// The bundled Mesm voices have no model download. The other rows come from the model packs' own metadata.
     public static let options: [VoiceOption] = [
         VoiceOption(id: "mesm:auto", stageID: bundledStageID, voice: "auto", name: "Natural rotation", blurb: "Rotates Heart, Miles, Maeve and Hadley · Mesm, included with Autoradio",
                     sample: "Good morning. This is Autoradio. My voice changes with each segment.", modelID: ""),
@@ -255,7 +257,7 @@ enum SpeakFailure: Error, CustomStringConvertible {
 public final class SpeakingVoice: Voice, @unchecked Sendable {
     public static let stageID = "speaking-voice"
     public static var descriptor: StageDescriptor {
-        StageDescriptor(displayName: "The radio's voice", summary: "The chosen voice, with bundled Tiny Voca when it cannot speak.")
+        StageDescriptor(displayName: "The radio's voice", summary: "The chosen voice, with bundled Mesm voices when it cannot speak.")
     }
     private let primary: Voice
     private let name: String
@@ -287,14 +289,14 @@ public final class SpeakingVoice: Voice, @unchecked Sendable {
                         log.emit(.note("voice: \(name) stopped partway (\(reason)); what it made is kept"))
                         byPrimary += 1; continue
                     }
-                    log.emit(.note("voice: \(name) could not speak this line (\(reason)); bundled Tiny Voca speaks it"))
+                    log.emit(.note("voice: \(name) could not speak this line (\(reason)); bundled Mesm voices speak it"))
                     do {
                         for try await f in try fallback().speak(AsyncStream<String> { $0.yield(line); $0.finish() }) { cont.yield(f) }
                         byFallback += 1
                     } catch { cont.finish(throwing: error); return }
                 }
                 if byPrimary + byFallback > 0 {
-                    log.emit(.note("voice: spoke \(byPrimary) line(s) with \(name)" + (byFallback > 0 ? " and \(byFallback) with bundled Tiny Voca" : "")))
+                    log.emit(.note("voice: spoke \(byPrimary) line(s) with \(name)" + (byFallback > 0 ? " and \(byFallback) with bundled Mesm voices" : "")))
                 }
                 cont.finish()
             }
@@ -341,7 +343,7 @@ private final class VirtualSpeech: Voice {
 }
 
 public extension StageRegistry {
-    /// Construct the configured speaker. Optional downloads can fall back to Tiny Voca; the cache can require the exact voice.
+    /// Construct the configured speaker. Optional downloads can fall back to the bundled Mesm voices; the cache can require the exact voice.
     func makeSpeaker(_ config: LabConfiguration, log: EventLog, readiness: VoiceReadiness = Voices.readiness,
                      firstSoundSeconds: Double = Voices.firstSoundSeconds, allowFallback: Bool = true) throws -> Voice {
         if LabEnvironment.virtualAudio { return VirtualSpeech() }
@@ -353,22 +355,46 @@ public extension StageRegistry {
         let name = VoiceCatalog.option(matching: s)?.id ?? s.id
         guard let registered = stages(.voice).first(where: { $0.id == s.id }) else {
             guard allowFallback else { throw LabError.unavailable("voice \(name) is not in this build") }
-            log.emit(.note("voice: \(name) is not in this build; bundled Tiny Voca speaks"))
+            log.emit(.note("voice: \(name) is not in this build; bundled Mesm voices speak"))
             return try fallback()
         }
         let missing = registered.descriptor.needsModels.filter { !readiness.isReady(model: $0) }
         if !missing.isEmpty {                                                // failure 3
             guard allowFallback else { throw LabError.unavailable("voice \(name) is not ready") }
-            log.emit(.note("voice: \(name) is not ready (\(missing.joined(separator: ", ")) is not on this phone yet); bundled Tiny Voca speaks"))
+            log.emit(.note("voice: \(name) is not ready (\(missing.joined(separator: ", ")) is not on this phone yet); bundled Mesm voices speak"))
             return try fallback()
         }
         let primary: Voice
         do { primary = try make(.voice, as: Voice.self, config) }
         catch {
             guard allowFallback else { throw error }
-            log.emit(.note("voice: \(name) could not be made (\(error)); bundled Tiny Voca speaks"))
+            log.emit(.note("voice: \(name) could not be made (\(error)); bundled Mesm voices speak"))
             return try fallback()
         }
         return allowFallback ? SpeakingVoice(primary: primary, name: name, fallback: fallback, log: log, firstSoundSeconds: firstSoundSeconds) : primary
+    }
+}
+
+/// The native side of the shared per-item voice: shared code (radio-runtime.ts via voice-choice.ts) chooses the per-segment Mesm voice
+/// (pin, replay, rotation) and sends it on DeckItem.voice. Native applies that id only while the listener's Mesm voice is on natural
+/// rotation, preserving any saved pin and every other parameter; a downloaded non-Mesm voice (Kokoro/Phonon/Pocket) is a platform-only
+/// stage and stays the configured speaker for every segment. Live in VoiceChoice.swift so the voice boundary owns the voice decision.
+public extension ChoirApp {
+    func voiceSetting(for voice: String) -> StageSetting {
+        let known = Set(runtime.registry.stages(.voice).map(\.id))
+        return Self.resolveVoiceSetting(runtime.voiceStore.current(knownStages: known), requested: voice)
+    }
+
+    static func resolveVoiceSetting(_ preference: StageSetting, requested: String) -> StageSetting {
+        var out = preference
+        if preference.id == VoiceCatalog.bundledStageID, let current = mesmVoiceParam(preference), current == "auto" || current.isEmpty, !requested.isEmpty {
+            out.params["voice"] = .string(requested)
+        }
+        return out
+    }
+
+    private static func mesmVoiceParam(_ s: StageSetting) -> String? {
+        if case .string(let value)? = s.params["voice"] { return value }
+        return nil
     }
 }

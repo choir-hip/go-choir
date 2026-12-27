@@ -129,9 +129,9 @@ final class ModelListTests: XCTestCase {
     }
     func testTheCatalogsCardsAreTheListsRows() {                                                     // W4
         let ids = VoiceCatalog.options.map(\.id)
-        XCTAssertEqual(Array(ids.prefix(2)), ["tiny-voca:F2", "tiny-voca:M2"], "the bundled voice is offered first, F2 as the default")
-        XCTAssertEqual(Array(ids.dropFirst(2).prefix(VoiceRows.all.count)), VoiceRows.all.map(\.id), "the generated rows follow in the list's own order")
-        XCTAssertEqual(VoiceCatalog.defaultOption.id, "tiny-voca:F2")
+        XCTAssertEqual(Array(ids.prefix(5)), ["mesm:auto", "mesm:heart", "mesm:miles", "mesm:maeve", "mesm:hadley"], "the bundled Mesm cast is offered first, natural rotation as the default")
+        XCTAssertEqual(Array(ids.dropFirst(5).prefix(VoiceRows.all.count)), VoiceRows.all.map(\.id), "the generated rows follow in the list's own order")
+        XCTAssertEqual(VoiceCatalog.defaultOption.id, "mesm:auto")
         XCTAssertEqual(VoiceCatalog.options.last?.id, "pocket-tts:alba")
         XCTAssertTrue(ids.contains("pocket-tts:alba"))
         for r in VoiceRows.all { XCTAssertEqual(VoiceCatalog.option(id: r.id)?.setting, StageSetting(id: r.stageID, params: ["voice": .string(r.voice)]), "\(r.id): the voice id reaches the stage as its \"voice\" parameter") }

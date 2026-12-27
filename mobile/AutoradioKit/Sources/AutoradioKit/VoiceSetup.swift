@@ -6,7 +6,7 @@ import Foundation
 //
 // Ways it can fail (written before the code, per the repo testing rule). Each has a test in VoiceSetupTests.
 //  1. A phone with little memory: the pick must start the ladder at the first model that fits, never at one that will
-//     not load; the floor of every ladder (energy detector, Apple's recogniser, bundled Tiny Voca, System 1 through the
+//     not load; the floor of every ladder (energy detector, Apple's recogniser, bundled Mesm voices, System 1 through the
 //     listener's computer) needs no download and is always present.
 //  2. The downloader stalls silently for minutes (the models lane found this): a watchdog sees no bytes for
 //     `stallSeconds`, cancels that transfer, marks the row "stalled" and offers "Try again" and the fallback; with no
@@ -121,7 +121,7 @@ public enum SetupCatalog {
         case .voice:
             return [SetupCandidate(id: "kokoro-82m-ane", label: "Kokoro voice", bytes: KnownModels.kokoroBytes, minMemoryGB: 4, kitStageID: "kokoro", needsMB: 750),
                     SetupCandidate(id: "pocket-tts", label: "Pocket voice, the lighter one", bytes: 300_000_000, minMemoryGB: 3, kitStageID: "pocket-tts", needsMB: 500),
-                    SetupCandidate(id: VoiceCatalog.bundledStageID, label: "Tiny Voca (built in)", bytes: 0, minMemoryGB: 0, kitStageID: VoiceCatalog.bundledStageID)]
+                    SetupCandidate(id: VoiceCatalog.bundledStageID, label: "Mesm voices (built in)", bytes: 0, minMemoryGB: 0, kitStageID: VoiceCatalog.bundledStageID)]
         case .decision:
             // The small language model on the phone first; System 1 through the listener's computer is the floor.
             return [SetupCandidate(id: "qwen3-0.6b-q8_0", label: "A small language model on this phone", bytes: 639_446_688, minMemoryGB: 4,

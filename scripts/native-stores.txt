@@ -38,7 +38,6 @@ mobile/AutoradioKit/Sources/AutoradioKit/ModelStore.swift | KnownModels.storeRoo
 mobile/AutoradioKit/Sources/AutoradioKit/Voice/WeSpeakerEmbedder.swift | WeSpeaker | kept:the voice-print model download (device data; the person's profile is a separate store) | 4
 mobile/AutoradioKit/Sources/AutoradioKit/VoiceSetup.swift | backend.download | kept:model download during voice setup (device data) | 1
 mobile/AutoradioKit/Sources/AutoradioModels/ParakeetStages.swift | AsrModels.download | kept:the speech model download into FluidAudio's own cache (device data) | 1
-mobile/AutoradioKit/Sources/AutoradioModels/TinyVocaRunner.swift | compiled | kept:a compiled speech model (device data) | 1
 # --- fixtures and developer tools (never the person's data)
 mobile/AutoradioKit/Sources/AutoradioKit/FixtureClip.swift | autoradio-fixture-clip | kept:a synthetic test tone in tmp | 1
 mobile/AutoradioKit/Sources/AutoradioKit/FixtureTurn.swift | autoradio-fixture-turn | kept:a bundled synthetic turn written to tmp and, only in an EXACT_DEVELOPMENT build, into the kept-turn folder | 4

@@ -52,13 +52,13 @@ final class VoiceChoiceTests: XCTestCase {
         return out
     }
 
-    /// A registry with a fake neural stage "kokoro" (needs the kokoro model), a fake bundled voice "tiny-voca" (the fallback), and a plain "fixture-voice".
+    /// A registry with a fake neural stage "kokoro" (needs the kokoro model), a fake bundled Mesm voice "mesm" (the fallback), and a plain "fixture-voice".
     func registry(neural: FakeVoice?, bundled: FakeVoice, plain: FakeVoice? = nil) -> StageRegistry {
         let r = StageRegistry()
         if let neural {
             r.register(.voice, id: "kokoro", descriptor: StageDescriptor(displayName: "k", needsModels: [VoiceCatalog.kokoroModel])) { _ in neural }
         }
-        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Tiny Voca")) { _ in bundled }
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Mesm")) { _ in bundled }
         if let plain { r.register(.voice, id: "fixture-voice", descriptor: StageDescriptor(displayName: "p")) { _ in plain } }
         return r
     }
@@ -67,11 +67,11 @@ final class VoiceChoiceTests: XCTestCase {
     func notes(_ l: EventLog) -> [String] { l.events.compactMap { if case .note(let n) = $0.event { return n } else { return nil } } }
 
     // 1, 2: the choice
-    func testFreshInstallDefaultsToBundledTinyVocaAndIgnoresAnOldAppleSelection() {
+    func testFreshInstallDefaultsToBundledMesmAndIgnoresAnOldAppleSelection() {
         let s = VoiceChoiceStore(file: tmp().appendingPathComponent("v.json"))
-        XCTAssertEqual(s.current().id, "tiny-voca")
-        XCTAssertEqual(VoiceCatalog.option(matching: s.current())?.id, "tiny-voca:F2")
-        XCTAssertEqual(StageRegistry.listenerConfiguration().setting(.voice)?.id, "tiny-voca")
+        XCTAssertEqual(s.current().id, "mesm")
+        XCTAssertEqual(VoiceCatalog.option(matching: s.current())?.id, "mesm:auto")
+        XCTAssertEqual(StageRegistry.listenerConfiguration().setting(.voice)?.id, "mesm")
         s.save(StageSetting(id: "avspeech"))
         XCTAssertEqual(s.current(), StageRegistry.listenerConfiguration().setting(.voice))
         XCTAssertFalse(StageRegistry.builtIn().stages(.voice).contains { $0.id == "avspeech" })
@@ -89,7 +89,7 @@ final class VoiceChoiceTests: XCTestCase {
     }
     func testAStageOnlySettingMeansItsFirstVoiceAndCatalogIdsAreUnique() {
         XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: "pocket-tts"))?.id, "pocket-tts:alba")
-        XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: VoiceCatalog.bundledStageID))?.id, "tiny-voca:F2", "the bundled stage's first voice is F2")
+        XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: VoiceCatalog.bundledStageID))?.id, "mesm:auto", "a stage-only bundled setting means natural rotation")
         XCTAssertNil(VoiceCatalog.option(matching: StageSetting(id: "avspeech")), "Apple speech is not a voice any more")
         XCTAssertNil(VoiceCatalog.option(matching: StageSetting(id: "kokoro", params: ["voice": .string("nobody")])))
         XCTAssertEqual(Set(VoiceCatalog.options.map(\.id)).count, VoiceCatalog.options.count)
@@ -100,7 +100,7 @@ final class VoiceChoiceTests: XCTestCase {
         let neural = FakeVoice(.ok), bundled = FakeVoice(.ok)
         let r = StageRegistry()
         r.register(.voice, id: "phonon", descriptor: StageDescriptor(displayName: "p", needsModels: [VoiceCatalog.phononModel])) { _ in neural }
-        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Tiny Voca")) { _ in bundled }
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Mesm")) { _ in bundled }
         let l = log()
         _ = try r.makeSpeaker(config(VoiceCatalog.option(id: "phonon:en_us_Easton")!.setting), log: l, readiness: MemoryReadiness())
         XCTAssertTrue(notes(l).contains { $0.contains("not ready") && $0.contains(VoiceCatalog.phononModel) }, "\(notes(l))")
@@ -194,7 +194,7 @@ final class VoiceChoiceTests: XCTestCase {
         _ = await t.value
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(bundled.lines.isEmpty, "the listener cut in: the bundled voice must not take over the line")
-        XCTAssertFalse(notes(l).contains { $0.contains("bundled Tiny Voca speaks") })
+        XCTAssertFalse(notes(l).contains { $0.contains("bundled Mesm voices speak") })
     }
 
     // 8: other voices are returned as they are
@@ -283,11 +283,11 @@ final class VoiceSamplerTests: XCTestCase {
         for c in cards {
             XCTAssertFalse(c.group.isEmpty, "\(c.id) has no group to sit under")
             XCTAssertFalse(c.credit.isEmpty, "\(c.id) is offered with no credit")
-            if c.model.isEmpty { XCTAssertTrue(c.id.hasPrefix("tiny-voca:"), "only the bundled voice needs no model: \(c.id)") }
+            if c.model.isEmpty { XCTAssertTrue(c.id.hasPrefix("mesm:"), "only the bundled voices need no model: \(c.id)") }
             else { XCTAssertTrue(KnownModels.contains(c.model), "\(c.id) names a model the catalog lacks") }
         }
-        XCTAssertEqual(cards.first { $0.id == "tiny-voca:F2" }?.group, VoiceCatalog.bundledGroup, "the bundled cards group under Tiny Voca (the shared interface's voiceCards contract)")
-        XCTAssertEqual(cards.first { $0.id == "tiny-voca:F2" }?.credit, VoiceCatalog.bundledCredit)
+        XCTAssertEqual(cards.first { $0.id == "mesm:auto" }?.group, VoiceCatalog.bundledGroup, "the bundled cards group under Mesm voices (the shared interface's voiceCards contract)")
+        XCTAssertEqual(cards.first { $0.id == "mesm:auto" }?.credit, VoiceCatalog.bundledCredit)
         XCTAssertEqual(cards.first { $0.id == "kokoro:af_heart" }?.group, "Kokoro 82M")
         XCTAssertEqual(cards.first { $0.id == "phonon:en_us_Zoey" }?.group, "Phonon 31M")
         XCTAssertTrue(cards.first { $0.id == "pocket-tts:alba" }?.credit.contains("Kyutai") ?? false, "Pocket's CC BY credit comes from the catalog's own credit")
@@ -306,9 +306,9 @@ final class VoiceSamplerTests: XCTestCase {
     func testTheBundledVoiceNeedsNoDownload() async {
         let h = Host()
         let (s, _) = make(h)
-        XCTAssertEqual(s.cards().first { $0.id == "tiny-voca:F2" }?.state, "ready")
-        s.pick("tiny-voca:F2"); await settle()
-        XCTAssertEqual(h.said, ["tiny-voca:F2"])
+        XCTAssertEqual(s.cards().first { $0.id == "mesm:heart" }?.state, "ready")
+        s.pick("mesm:heart"); await settle()
+        XCTAssertEqual(h.said, ["mesm:heart"])
     }
     func testAnotherTapStopsThePreviousSampleAndOnlyTheNewestPlays() async {
         let h = Host(); h.sayDelay = 400_000_000
@@ -331,7 +331,7 @@ final class VoiceSamplerTests: XCTestCase {
         let h = Host()
         let (s, _) = make(h)
         s.pick("kokoro:af_bella"); await settle(100)
-        XCTAssertEqual(h.chosen, ["kokoro:af_bella"], "chosen at once; the radio speaks with bundled Tiny Voca until the model is ready")
+        XCTAssertEqual(h.chosen, ["kokoro:af_bella"], "chosen at once; the radio speaks with bundled Mesm voices until the model is ready")
         let c = s.cards().first { $0.id == "kokoro:af_bella" }!
         XCTAssertEqual(c.state, "needs"); XCTAssertTrue(c.note.contains("Download") && c.note.contains("above"), c.note); XCTAssertFalse(c.note.contains("Settings"))
         XCTAssertTrue(h.said.isEmpty)
@@ -385,7 +385,7 @@ final class VoiceSamplerTests: XCTestCase {
     // Phonon, an alternative to Kokoro (owner QA round 1, 2026-11-15: "Phonon as an alternative to Kokoro; I want to listen to and compare them").
     func testPhononIsAnAlternativeBesideKokoroAndNeverTheDefault() {
         let ids = VoiceCatalog.options.map(\.id)
-        XCTAssertEqual(VoiceCatalog.defaultOption.id, "tiny-voca:F2", "the bundled voice is the default; Phonon never is")
+        XCTAssertEqual(VoiceCatalog.defaultOption.id, "mesm:auto", "natural rotation of the bundled Mesm cast is the default; Phonon never is")
         let phonon = VoiceCatalog.options.filter { $0.stageID == "phonon" }
         XCTAssertEqual(phonon.count, 25, "every English Phonon voice of the pack's catalog")
         XCTAssertEqual(phonon.first?.id, "phonon:en_us_Easton", "the stage's own default voice first")
@@ -397,7 +397,7 @@ final class VoiceSamplerTests: XCTestCase {
         }
         let lastKokoro = ids.lastIndex { $0.hasPrefix("kokoro:") }!, firstPhonon = ids.firstIndex { $0.hasPrefix("phonon:") }!
         XCTAssertEqual(firstPhonon, lastKokoro + 1, "Phonon's cards sit right after Kokoro's so the two can be tapped back to back")
-        XCTAssertTrue(VoiceCatalog.neuralStageIDs.contains("phonon"), "a Phonon voice gets the readiness check and the fall back to bundled Tiny Voca")
+        XCTAssertTrue(VoiceCatalog.neuralStageIDs.contains("phonon"), "a Phonon voice gets the readiness check and the fall back to bundled Mesm voices")
         XCTAssertEqual(VoiceCatalog.options.last?.id, "pocket-tts:alba", "Pocket's card is last; the bundled cards, which need no download, are first")
         XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: "phonon"))?.id, "phonon:en_us_Easton")
     }

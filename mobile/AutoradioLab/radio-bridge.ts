@@ -151,6 +151,9 @@ async function readFacts(r: { inbox: string[] } & Partial<Radio>): Promise<Nativ
       // (spine.contract `posKey`) still gates there. The cost of being wrong is one more read a second, never a frozen position.
       foreground: o.foreground !== false,
       speed: num(o.speed) > 0 ? Math.min(3, Math.max(0.5, num(o.speed))) : 1,
+      voicePreference: str(o.voicePreference) || undefined,
+      voiceAvailable: Array.isArray(o.voiceAvailable) ? o.voiceAvailable.filter((v): v is string => typeof v === 'string') : undefined,
+      voiceCompact: o.voiceCompact === true,
       audio: str(a.url) !== '' ? { url: str(a.url), title: str(a.title), show: str(a.show), start: num(a.start), end: a.end === undefined ? undefined : num(a.end), episode_id: str(a.episode_id) || undefined, elapsed: num(a.elapsed) } : undefined,
       remote: rem.duration !== undefined ? { elapsed: num(rem.elapsed), duration: num(rem.duration) } : undefined,
     };

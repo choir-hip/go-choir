@@ -6,7 +6,7 @@ import Foundation
 //  1. A tap while another sample is playing: the first stops (the host's `halt`), only the newest plays; a late finish of the old one
 //     changes nothing.
 //  2. A voice whose model is not on the phone: its card shows progress while the model downloads, the voice is chosen at once (the
-//     radio speaks with bundled Tiny Voca until the model is ready, `makeSpeaker`), and the sample plays when the download ends, unless
+//     radio speaks with bundled Mesm voices until the model is ready, `makeSpeaker`), and the sample plays when the download ends, unless
 //     the listener tapped something else meanwhile.
 //  3. Two voices share one model (all Kokoro voices): one download serves every card of it, and a second tap during it does not start a
 //     second download.

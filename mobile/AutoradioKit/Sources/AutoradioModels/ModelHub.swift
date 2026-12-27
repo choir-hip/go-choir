@@ -23,7 +23,6 @@ public enum ModelHub {
         // No library is left able to fetch: FluidAudio's registry points nowhere until the door opens a window (DownloadDoor.libraryWindow). FluidAudio ModelRegistry.swift:32 `baseURL`.
         DownloadDoor.shared.installLibraryGuard { ModelRegistry.baseURL = $0 }
         registry.register(.voice, MesmVoice.self) { MesmVoice($0) }
-        VoiceRotation.shared.availableCast = MesmRuntime.shared.bundledVoices()
         registry.register(.speechBounds, SileroVAD.self) { SileroVAD($0) }
         registry.register(.transcriber, ParakeetEOUTranscriber.self) { ParakeetEOUTranscriber($0) }
         registry.register(.transcriber, ParakeetTDTTranscriber.self) { ParakeetTDTTranscriber($0) }

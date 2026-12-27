@@ -14,9 +14,11 @@ final class FakeEngine: PlaybackEngine {
     var sources: [String] = []
     /// The artwork address each start was handed, in order.
     var artworks: [String] = []
+    /// The shared per-item voice id each speech start was handed, in order.
+    var voices: [String] = []
     var place = DeckPlace()
     func spokenPlace() -> DeckPlace { place }
-    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool { await holdSpeak?(); artworks.append(artwork); sources.append(source); log.append("speak:\(entryID)"); return !failSpeak.contains(entryID) }
+    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String, voice: String) async -> Bool { await holdSpeak?(); artworks.append(artwork); voices.append(voice); sources.append(source); log.append("speak:\(entryID)"); return !failSpeak.contains(entryID) }
     var report: (block: Int, final: Int, seconds: Double) = (0, 0, 0)
     func spokenReport() -> (block: Int, final: Int, seconds: Double) { report }
     func restartSpoken() { log.append("restart") }

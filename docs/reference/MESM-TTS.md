@@ -291,16 +291,42 @@ voice), and stamps `switchMs` at the first real sound onset, excluding paused
 time before sound and keeping cumulative wait across fallback attempts. `resolveSpeakerVoice(speaker, choice, overrides)` still
 gives a scripted speaker a catalog voice (falling back to the listener's pin or
 Heart). Joins and level already belong to the voice, not the player. Still to
-build when scripts arrive: synthesis per speaker turn, holding more than one
-voice loaded (each Phonon voice adds its weights to memory), and the Phase 2
-native `DeckItem.voice` path into iOS `AutoradioKit` and Android
-`DeckMediaEngine.kt` via `NATIVE_VOICE_MAP`.
+build when scripts arrive: synthesis per speaker turn and holding more than one
+voice loaded (each Phonon voice adds its weights to memory). The native
+`DeckItem.voice` path is adopted on iOS v1.2 (shared `voice-choice.ts` chooses
+the id in `radio-runtime.ts`; `ChoirApp.voiceSetting` applies it; the local
+Mesm engine synthesizes it); Android carries the field in its deck schema but
+its TTS engine does not consume it yet.
 
 The default phonemizer uses US English even for British voices. Check the UK
 Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising
 UK-specific readings. Measure cold start, sustained speed, peak resident memory,
 battery use and pronunciation on real hardware before changing thin-client
 policy. Kobo work remains parked.
+
+### iOS v1.2 implementation outcome (2026-12-27 lane)
+
+The iOS lane took the in-process JavaScriptCore route rather than a native
+library or `wasm2c`: the unmodified publisher JS front end and WebAssembly
+engines run in one `JSContext` per voice on its own serial queue (no WebView,
+no WebContent process), fed by app-bundled compact weights read through a
+native block. The compact cast (Heart, Miles, Maeve, Hadley; 21 files,
+19,496,443 bytes) is mapped as `Resources/Mesm` and verified by
+`mobile/scripts/check-mesm-assets.py`; the generated glue (`mesm.bundle.js`,
+68,278 bytes) is staged outside the checked tree as `Resources/MesmGlue`.
+Simulator proof (build `15d67a9619`): voice warm 752 ms, first story on air
+424,200 samples at 101 ms first audio; all four compact voices synthesize and
+play. Shared `radio-runtime.ts` assigns `DeckItem.voice` with `voice-choice.ts`
+(pin wins, stable per-item replay, compact rotation, bounded map reset with the
+radio runtime on sign-out); native `ChoirApp.voiceSetting` applies that id only
+while the saved Mesm voice is on natural rotation, preserving pins and other
+parameters. TinyVoca sources, bundled resources, setup/fallback code and the
+old archive gate are removed; `check-store-ipa.py` now verifies the Mesm tree
+and checks the glue sits outside it. Optional larger voices remain explicit
+downloads (existing Kokoro/Phonon/Pocket model offers, no automatic large
+voice download); the other six Mesm Phonon weights are not bundled or
+downloaded by v1.2. Physical iPhone, locked-screen/background synthesis and
+store archive proof remain open on the lane.
 
 ### Checking a compact iOS resource directory
 

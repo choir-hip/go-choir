@@ -75,7 +75,7 @@ class ModelDownloadManagerTest {
         val selected = safeModelDirectory(root, "silero-vad-v6.2.1")
         selected.mkdirs()
         File(selected, "model.onnx").writeText("model")
-        val other = safeModelDirectory(root, "tiny-voca")
+        val other = safeModelDirectory(root, "voice-pack")
         other.mkdirs()
         File(other, "keep").writeText("keep")
         ModelDownloadManager(root, { true }).remove("silero-vad-v6.2.1")

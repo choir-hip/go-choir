@@ -7,7 +7,7 @@
 //
 // READY, per job (from the native code, AutoradioKit): the jobs are the ones voice setup fetches (every offered job but search, withheld-only jobs aside). A job is done when ANY of its models is `ready`, which native writes only
 // after the model passed its check on this phone (a file that is only on disk is not ready; the voice print, which has no check, is its files). Hearing you and knowing when you speak are what the bar's microphone needs
-// (`hearingReady`, spine.contract); until then the radio reads with its built-in voice (Tiny Voca, which needs no download) and cannot be talked to. The voice job is done by a neural voice; until then the built-in one speaks.
+// (`hearingReady`, spine.contract); until then the radio reads with its included Mesm voices (which need no download) and cannot be talked to. The voice job is done by a neural voice; until then the included Mesm voices speak.
 import type { Storage } from './app.contract.d.ts';
 import { agreementKey, consentAgree, consentPick, consentPicks, consentView, NOT_RECORDED_LINE } from './consent.ts';
 import { accountGeneration, nativeLater } from './api.ts';
@@ -37,7 +37,7 @@ const TITLES: Record<string, [string, string]> = {
   transcriber: ['Hearing you', 'Turns what you say into words when you stop speaking. Until one is on this phone the radio uses Apple\'s recogniser.'],
   live: ['Live words as you speak', 'Shows words while you are still talking, so the radio can tell when you are done.'],
   bounds: ['Knowing when you speak', 'Tells your voice from silence, so the radio knows when to listen.'],
-  voice: ['The voice', 'What the radio speaks with. Until one is on this phone the radio uses its built-in voice.'],
+  voice: ['The voice', 'What the radio speaks with. Included Mesm voices work offline; optional larger voices can be downloaded here.'],
   responder: ['The answering model', 'Answers while the computer works, on this phone.'],
   decision: ['Quick decisions', 'A small model that decides what to do with what you said.'],
   speaker: ['Knowing your voice', 'Tells your voice from a TV or another person. Your voice print stays on this phone.'],
@@ -48,7 +48,7 @@ const PLAIN: Record<string, string> = { transcriber: 'Hearing you', bounds: 'Kno
 /** The native job a section runs as (live words are the recogniser job). */
 const nativeJob = (section: string): string => (section === 'live' ? 'transcriber' : section);
 /** The first run's one line when the voice on offer is withheld (a neural voice is fetched from Voice and models first). */
-export const VOICE_NOTE = "The radio uses its built-in voice for now. A better voice is in Settings, Voice and models.";
+export const VOICE_NOTE = "The radio uses its included Mesm voices for now. More voices are in Settings, Voice and models.";
 
 /** The tests Exact runs itself (search: the index is shared code); native's are in the facts. */
 const local = new Map<string, ModelTest>();
@@ -172,7 +172,7 @@ export function modelsView(f: VoiceFacts, searchPresent: boolean | null, rev: nu
   } else if (need.unmet.length > 0) {
     state = need.files.length > 0 ? 'missing' : 'none';
     status = need.files.length === 0 ? 'Some of voice is not available on this phone.' : need.files.length === 1 ? 'Voice needs 1 more download.' : `Voice needs ${need.files.length} more downloads.`;
-    statusNote = !hears ? 'Until then the radio reads with its built-in voice, and you cannot talk to it.' : 'You can talk to the radio now.';
+    statusNote = !hears ? 'Until then the radio reads with its included Mesm voices, and you cannot talk to it.' : 'You can talk to the radio now.';
   }
 
   const offering = !busy && need.files.length > 0;

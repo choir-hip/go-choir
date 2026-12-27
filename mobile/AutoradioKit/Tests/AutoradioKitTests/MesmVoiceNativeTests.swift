@@ -1,0 +1,127 @@
+import XCTest
+@testable import AutoradioKit
+
+/// Records every synthesis call with the voice parameter the stage was made with. A stage made for `alpha` or `slow`
+/// delays briefly (and honours cancellation), so a rapid pin/document change can be tested while synthesis is in flight.
+final class VoiceLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _started: [(voice: String, text: String)] = []
+    private var _finished: [(voice: String, text: String)] = []
+    private var _cancelled = 0
+    func start(_ voice: String, _ text: String) { lock.lock(); _started.append((voice, text)); lock.unlock() }
+    func finish(_ voice: String, _ text: String) { lock.lock(); _finished.append((voice, text)); lock.unlock() }
+    func cancel() { lock.lock(); _cancelled += 1; lock.unlock() }
+    var started: [(voice: String, text: String)] { lock.lock(); defer { lock.unlock() }; return _started }
+    var finished: [(voice: String, text: String)] { lock.lock(); defer { lock.unlock() }; return _finished }
+    var cancelled: Int { lock.lock(); defer { lock.unlock() }; return _cancelled }
+}
+
+/// A test voice stage whose `voice` parameter names its output tag and can delay for tests.
+final class RecordingVoice: Voice, @unchecked Sendable {
+    static let stageID = "rec-voice"
+    static var descriptor: StageDescriptor {
+        StageDescriptor(displayName: "recording voice", params: [.text("voice", "Voice", "heart"), .number("speed", "Speed", 1.0, 0.5, 3.0)])
+    }
+    let voice: String
+    let speed: Double
+    let log: VoiceLog
+    init(_ p: StageParams, log: VoiceLog) {
+        voice = p.string("voice", "heart")
+        speed = p.double("speed", 1.0)
+        self.log = log
+    }
+    func speak(_ text: AsyncStream<String>) -> AsyncThrowingStream<AudioFrame, Error> {
+        let v = voice
+        let log = self.log
+        return AsyncThrowingStream { c in
+            let t = Task {
+                for await line in text {
+                    log.start(v, line)
+                    if v == "alpha" || v == "slow" {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                    if Task.isCancelled { log.cancel(); c.finish(); return }
+                    let tag: Float = v == "alpha" ? 1 : (v == "beta" ? 2 : (v == "maeve" ? 3 : 4))
+                    log.finish(v, line)
+                    c.yield(AudioFrame(samples: [tag] + [Float](repeating: 0, count: 24_000), sampleRate: 24000, t: 0))
+                }
+                c.finish()
+            }
+            c.onTermination = { _ in t.cancel() }
+        }
+    }
+}
+
+final class MesmVoiceNativeTests: XCTestCase {
+    override func setUp() { super.setUp(); LabEnvironment.virtualAudio = false; LabEnvironment.promptsAllowed = true }
+    override func tearDown() { LabEnvironment.virtualAudio = false; LabEnvironment.promptsAllowed = true; super.tearDown() }
+
+    func testResolveVoiceSettingKeepsPinOtherParamsAndNonMesmStage() {
+        let autoWithSpeed = StageSetting(id: VoiceCatalog.bundledStageID, params: ["voice": .string("auto"), "speed": .number(1.5)])
+        let resolved = ChoirApp.resolveVoiceSetting(autoWithSpeed, requested: "miles")
+        XCTAssertEqual(resolved.id, VoiceCatalog.bundledStageID)
+        XCTAssertEqual(resolved.params["voice"], .string("miles"))
+        XCTAssertEqual(resolved.params["speed"], .number(1.5), "other saved parameters survive the per-segment voice override")
+
+        let pinned = StageSetting(id: VoiceCatalog.bundledStageID, params: ["voice": .string("maeve"), "speed": .number(1.25)])
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(pinned, requested: "miles"), pinned, "an explicit pin wins over the shared rotation id")
+
+        let downloaded = StageSetting(id: "kokoro", params: ["voice": .string("af_heart")])
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(downloaded, requested: "miles"), downloaded, "a platform-only downloaded voice stays configured")
+    }
+
+    @MainActor func testDeckHandsTheSharedVoiceIdToTheEngine() async {
+        let deck = Deck(journal: DeckJournal())
+        let engine = FakeEngine()
+        deck.engine = engine
+        var item = DeckItem(id: "e1", kind: "speech")
+        item.paragraphs = "One."
+        item.voice = "miles"
+        _ = await deck.play(item)
+        XCTAssertEqual(engine.voices, ["miles"])
+    }
+
+    private func player(_ log: VoiceLog, voice: StageSetting, doc: ProgrammeDocument) -> ProgrammePlayer {
+        let r = StageRegistry.builtIn()
+        r.register(.voice, RecordingVoice.self) { RecordingVoice($0, log: log) }
+        var cfg = StageRegistry.defaultConfiguration()
+        cfg.set(.voice, voice)
+        return ProgrammePlayer(audio: virtualAudio(), registry: r, log: EventLog(clock: LabClock()), configuration: cfg, document: doc)
+    }
+
+    func testPrefetchBindsTheImmutableVoiceEvenWhenPinChangesBeforeItRuns() async {
+        let log = VoiceLog()
+        let p = player(log, voice: StageSetting(id: "rec-voice", params: ["voice": .string("beta")]),
+                       doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        p.prefetchFirstSentence(of: ["Hello there."], voice: StageSetting(id: "rec-voice", params: ["voice": .string("alpha")]))
+        let beta = StageSetting(id: "rec-voice", params: ["voice": .string("beta")])
+        p.setDocument(ProgrammeDocument(id: "d1", title: "D", blocks: [.speech(text: "Hello there.")]), voice: beta)
+        p.begin(at: 0)
+        let ok = await poll(30) { p.renderPosition() != nil || log.finished.contains { $0.voice == "beta" } }
+        XCTAssertTrue(ok)
+        _ = await poll(30) { log.started.contains { $0.voice == "alpha" } }
+        XCTAssertTrue(log.started.contains { $0.voice == "alpha" }, "the prefetch task kept its captured alpha config: \(log.started)")
+        XCTAssertTrue(log.started.contains { $0.voice == "beta" }, "the document block spoke with the new beta voice: \(log.started)")
+    }
+
+    func testSetDocumentCancelsTheOldDocumentsLookahead() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let beta = StageSetting(id: "rec-voice", params: ["voice": .string("beta")])
+        let p = player(log, voice: alpha, doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        let first = ProgrammeDocument(id: "d1", title: "D1", blocks: [.speech(text: "Opening block."), .speech(text: "Second block waits.")])
+        p.setDocument(first, voice: alpha)
+        p.begin(at: 0)
+        let looked = await poll(30) { log.started.contains { $0.voice == "alpha" && $0.text == "Second block waits." } }
+        XCTAssertTrue(looked, "block 0 scheduled the lookahead with alpha: \(log.started)")
+        // Rapid Next/document change while alpha lookahead runs: old document lookahead is cancelled, new doc uses beta.
+        let next = ProgrammeDocument(id: "d2", title: "D2", blocks: [.speech(text: "New block.")])
+        p.setDocument(next, voice: beta)
+        p.begin(at: 0)
+        let spoke = await poll(30) { log.finished.contains { $0.voice == "beta" && $0.text == "New block." } }
+        XCTAssertTrue(spoke, "new document speaks with beta: \(log.finished)")
+        let cancelled = await poll(5) { log.cancelled >= 1 }
+        XCTAssertTrue(cancelled, "old lookahead was cancelled")
+        XCTAssertFalse(log.finished.contains { $0.voice == "alpha" && $0.text == "Second block waits." })
+    }
+}

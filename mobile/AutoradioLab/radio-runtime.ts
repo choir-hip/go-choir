@@ -26,6 +26,7 @@ import type { Entry } from './runsheet-model.ts';
 import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, shouldAutoplayOnLaunch, type ListenPlace } from './listen-place.ts';
 import { digestOf } from './radio-follow.ts';
 import { recordPlayback, type PlaybackAction } from './telemetry.ts';
+import { currentVoicePreference, pickSegmentVoice, VOICES } from './voice-choice.ts';
 
 /** A reason code only: never a raw message, URL or body. Known internal messages map to short codes; anything else is 'failed'. */
 function reasonCodeOf(s: string): string {
@@ -64,6 +65,12 @@ export type NativeFacts = {
   foreground: boolean;
   /** Live playback speed (0.5..3, default 1.0) from native `BarTracker.shared.speed`. */
   speed?: number;
+  /** Native voice cards' preference for Mesm: 'auto' or a pinned Mesm id; absent uses shared voice-choice.ts's own preference. */
+  voicePreference?: string;
+  /** Mesm voices installed in the app the native speaker can synthesize, when the host reports them. */
+  voiceAvailable?: readonly string[];
+  /** True when the host bundles only the four-voice compact Mesm cast (iOS 1.2). */
+  voiceCompact?: boolean;
 };
 export const NO_FACTS: NativeFacts = { turnOpen: false, remainder: '', position: { block: 0, seconds: 0 }, wants: false, foreground: true, speed: 1 };
 
@@ -177,6 +184,10 @@ export class RadioRuntime {
   private factsFresh = false;
   /** Per-entry measured 1.0x block durations from `DeckState.place` (Empirical-Bayes calibration for spoken seek bar). */
   private blockDurations: { id: string; digest: string; units: Map<number, { length: number; total: number }> } = { id: '', digest: '', units: new Map() };
+  /** Shared voice-choice.ts assignment state for native deck items (the same rules as deck-web.ts: bounded item replay map, no adjacent repeat); dies with this runtime on sign-out. */
+  private itemVoices = new Map<string, string>();
+  private lastAssignedVoice = '';
+  private castIndex = 0;
   /** Cached 1.0x word-count prior for the current entry's handed text so 2 Hz polls never re-split the whole story. */
   private spokenPriorCache: { id: string; text: string; sec: number } = { id: '', text: '', sec: 0 };
   /** One-shot launch milestone markers (device ms) to prove first-sound latency in diagnostic reports. */
@@ -620,6 +631,40 @@ export class RadioRuntime {
     try { return firstArtwork(this.resolvers.artwork?.(spec.episode_id, spec.show)); } catch { return ''; }
   }
 
+  /** Choose the speaking voice id for a speech item with shared voice-choice.ts (pin wins, remembered per item id, else natural rotation through the installed cast). Native only speaks the id. */
+  private withVoice(item: DeckItem): DeckItem {
+    if (item.kind !== 'speech') return item;
+    const available = this.facts.voiceAvailable && this.facts.voiceAvailable.length > 0 ? new Set(this.facts.voiceAvailable) : undefined;
+    const allowed = (id: string): boolean => available === undefined || available.has(id);
+    const rawPreference = this.facts.voicePreference ?? currentVoicePreference();
+    const pinned = VOICES.find((v) => v.id === rawPreference && allowed(v.id));
+    if (pinned) { this.lastAssignedVoice = pinned.id; return { ...item, voice: pinned.id }; }
+    const mapped = item.id ? this.itemVoices.get(item.id) : undefined;
+    if (mapped && allowed(mapped) && VOICES.some((v) => v.id === mapped)) { this.lastAssignedVoice = mapped; return { ...item, voice: mapped }; }
+    // An unavailable or non-Mesm pin is not passed to pickSegmentVoice (which would return it verbatim): rotation over the allowed cast instead.
+    const preference = VOICES.some((v) => v.id === rawPreference && allowed(v.id)) ? rawPreference : 'auto';
+    const exclude = available ? VOICES.filter((v) => !available.has(v.id)).map((v) => v.id) : undefined;
+    const picked = pickSegmentVoice({
+      itemId: item.id, segment: item.segment, preference,
+      lastVoiceId: this.lastAssignedVoice, castIndex: this.castIndex,
+      compact: this.facts.voiceCompact === true, exclude,
+    });
+    const voice = picked.voice.id;
+    if (!allowed(voice)) return { ...item, voice: '' };
+    this.castIndex = picked.nextIndex;
+    this.lastAssignedVoice = voice;
+    if (item.id) {
+      if (this.itemVoices.has(item.id)) this.itemVoices.delete(item.id);
+      this.itemVoices.set(item.id, voice);
+      while (this.itemVoices.size > 256) {
+        const oldest = this.itemVoices.keys().next().value;
+        if (oldest === undefined) break;
+        this.itemVoices.delete(oldest);
+      }
+    }
+    return { ...item, voice };
+  }
+
   /** One start at a time per entry: a pump and a replay can both see the deck without it. */
   private async startEntry(e: Entry, st: DeckState): Promise<void> {
     if (this.starting.has(e.id)) return;
@@ -676,19 +721,20 @@ export class RadioRuntime {
     if (videoPlayer) { this.welcomePending.delete(e.id); await this.stopForVideo(e); return; }
     if (!item) { this.welcomePending.delete(e.id); if (!notedError) this.note('error', e.id, reasonCodeOf(why)); console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
     const savedResume = this.resumeAt.get(e.id);
+    const line = this.welcomePending.get(e.id);
+    this.welcomePending.delete(e.id);
+    // Opening the app on an entry under way: the welcome-back line plays first, so it gets the first voice of the rotation and the entry gets the next.
+    const leading = line ? this.withVoice(deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening', artwork: item.artwork })) : undefined;
+    if (item.kind === 'speech') item = this.withVoice(item);
     item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
     if (!this.launchPlayNoted) { this.launchPlayNoted = true; this.note('recover', e.id, 'launch_deck_play'); }
-    const line = this.welcomePending.get(e.id);
-    this.welcomePending.delete(e.id);
     let played: DeckState | undefined;
-    if (line) {
-      // Opening the app on an entry under way: say where we are first. The line is a deck item of its own (never on the sheet, never posted), and the entry is held right behind it so it rolls in with no gap.
-      const li = deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening', artwork: item.artwork });
-      this.lead = { id: li.id, air: e.id, item, pump: this.pumpCount };
-      this.known.set(li.id, li);
-      played = await this.deck.play(li);
+    if (leading) {
+      this.lead = { id: leading.id, air: e.id, item, pump: this.pumpCount };
+      this.known.set(leading.id, leading);
+      played = await this.deck.play(leading);
       try { await this.deck.enqueue(item, 0); } catch { if (savedResume) this.resumeAt.set(e.id, savedResume); /* the line plays alone and the entry is started after it (`replayOnAir`) */ }
     } else played = await this.deck.play(item);
     if (played) { this.deckState = played; this.observePlace(played.place); }
@@ -781,7 +827,7 @@ export class RadioRuntime {
         if (!t) continue;                                           // YouTube-only: the deck plays on over it, and it stays ahead
         it = deckItem({ id: e.id, kind: 'audio', title: t.title, show: t.show, url: t.url, artwork: this.audioArtwork({ episode_id: t.episodeId, show: t.show }) });
       }
-      else if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
+      else if (SPEAKS.has(e.kind) && e.text) it = this.withVoice(deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) }));
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
         if (s) {

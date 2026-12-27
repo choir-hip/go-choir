@@ -165,7 +165,7 @@ final class ConfiguratorTests: XCTestCase {
         let hot = ConfigPlanner.verdict(FakeConfigBackend.good(thermal: "serious"), config: cfg, device: d)
         XCTAssertTrue(hot.reasons.joined().contains("serious"), "\(hot.reasons)")
         var late = FakeConfigBackend.good(); late.ttsFirstSoundMs = 4000
-        XCTAssertTrue(ConfigPlanner.verdict(late, config: cfg, device: d).ok, "the first plan's voice is bundled Tiny Voca, a floor: no first-sound measurement applies to it")
+        XCTAssertTrue(ConfigPlanner.verdict(late, config: cfg, device: d).ok, "the first plan's voice is bundled Mesm voices, a floor: no first-sound measurement applies to it")
         let downloaded = ConfigPlanner.plan(device: d).first { $0.pick(.voice) == "kokoro-82m-ane" }!
         XCTAssertFalse(ConfigPlanner.verdict(late, config: downloaded, device: d).ok, "a voice that must be loaded is judged on its first sound")
         var asr = FakeConfigBackend.good(); asr.asrRealTimeFactor = 0.9

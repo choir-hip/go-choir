@@ -3,7 +3,7 @@
 # against mobile/scripts/check-mesm-assets.py, generate mesm.bundle.js outside
 # the checked root, and stage both into mobile/AutoradioLab/mesm-resources/.
 # The checker root is mesm-resources/Mesm/{v3,pv,voices,LICENSE,NOTICE}; the
-# generated glue is mesm-resources/mesm.bundle.js.
+# generated glue lives outside it in mesm-resources/glue/mesm.bundle.js.
 set -eu
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -65,8 +65,10 @@ PY
 
 OUT="$HERE/AutoradioLab/mesm-resources"
 mkdir -p "$OUT"
-rm -rf "$OUT/Mesm"
+rm -rf "$OUT/Mesm" "$OUT/glue"
+rm -f "$OUT/mesm.bundle.js"
 cp -R "$DEST" "$OUT/Mesm"
-cp "$WORK/mesm.bundle.js" "$OUT/mesm.bundle.js"
+mkdir -p "$OUT/glue"
+cp "$WORK/mesm.bundle.js" "$OUT/glue/mesm.bundle.js"
 /usr/bin/python3 -I "$CHECK" "$OUT/Mesm" >/dev/null
-echo "prepare-mesm-resources: compact Mesm cast ready ($(wc -c < "$OUT/mesm.bundle.js") byte bundle)"
+echo "prepare-mesm-resources: compact Mesm cast ready ($(wc -c < "$OUT/glue/mesm.bundle.js") byte bundle)"

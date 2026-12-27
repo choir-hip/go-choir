@@ -31,39 +31,57 @@ public enum MesmError: Error, CustomStringConvertible, LocalizedError {
 }
 
 public enum MesmResources {
-    /// Root containing Mesm/{v3,pv,voices,LICENSE,NOTICE} and a sibling mesm.bundle.js.
+    /// The checked asset tree {v3,pv,voices,LICENSE,NOTICE} and the generated JS glue, which stays outside that tree:
+    /// the signed app has ExactResources/Resources/Mesm (verified assets) and ExactResources/Resources/MesmGlue/mesm.bundle.js.
     public static func locate() -> (root: URL, assets: URL, bundle: URL)? {
         let fm = FileManager.default
-        var candidates: [URL] = []
-        if let env = ProcessInfo.processInfo.environment["MESM_RESOURCE_ROOT"], !env.isEmpty {
-            candidates.append(URL(fileURLWithPath: env, isDirectory: true))
-        }
         let main = Bundle.main.bundleURL
-        candidates.append(main.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
-        candidates.append(main.appendingPathComponent("Resources/Mesm", isDirectory: true))
-        if let res = Bundle.main.resourceURL {
-            candidates.append(res.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
-            candidates.append(res.appendingPathComponent("Mesm", isDirectory: true))
+        var assetCandidates: [URL] = []
+        var envRoot: URL?
+        if let env = ProcessInfo.processInfo.environment["MESM_RESOURCE_ROOT"], !env.isEmpty {
+            let r = URL(fileURLWithPath: env, isDirectory: true)
+            envRoot = r
+            assetCandidates.append(r.appendingPathComponent("Mesm", isDirectory: true))
+            assetCandidates.append(r)
+            assetCandidates.append(r.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
         }
-        candidates.append(main.appendingPathComponent("Mesm", isDirectory: true))
-        for candidate in candidates {
-            // Candidate is the parent holding Mesm/ assets and mesm.bundle.js.
-            var root = candidate
-            var assets = root.appendingPathComponent("Mesm", isDirectory: true)
-            let bundle = root.appendingPathComponent("mesm.bundle.js")
-            if !fm.fileExists(atPath: assets.appendingPathComponent("v3/models/v3.pdn").path) {
-                // A candidate may name the checker root itself when used in tests.
-                if fm.fileExists(atPath: root.appendingPathComponent("v3/models/v3.pdn").path),
-                   fm.fileExists(atPath: root.deletingLastPathComponent().appendingPathComponent("mesm.bundle.js").path) {
-                    assets = root
-                    root = root.deletingLastPathComponent()
-                } else { continue }
+        assetCandidates.append(main.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
+        assetCandidates.append(main.appendingPathComponent("Resources/Mesm", isDirectory: true))
+        assetCandidates.append(main.appendingPathComponent("Mesm", isDirectory: true))
+        if let res = Bundle.main.resourceURL {
+            assetCandidates.append(res.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
+            assetCandidates.append(res.appendingPathComponent("Resources/Mesm", isDirectory: true))
+            assetCandidates.append(res.appendingPathComponent("Mesm", isDirectory: true))
+        }
+        func validAssets(_ dir: URL) -> Bool {
+            fm.fileExists(atPath: dir.appendingPathComponent("v3/models/v3.pdn").path)
+                && fm.fileExists(atPath: dir.appendingPathComponent("v3/frontend/tokenizer.json").path)
+        }
+        func validBundle(_ u: URL) -> Bool {
+            guard let attrs = try? fm.attributesOfItem(atPath: u.path),
+                  let size = attrs[.size] as? NSNumber else { return false }
+            return size.intValue > 0
+        }
+        var seen = Set<String>()
+        let parent = { (assets: URL) -> URL in assets.deletingLastPathComponent() }
+        for assets in assetCandidates where validAssets(assets) {
+            if seen.contains(assets.path) { continue }
+            seen.insert(assets.path)
+            let p = parent(assets)
+            var bundles: [URL] = [
+                p.appendingPathComponent("MesmGlue/mesm.bundle.js"),
+                p.appendingPathComponent("glue/mesm.bundle.js"),
+                p.appendingPathComponent("mesm.bundle.js"),
+            ]
+            if let e = envRoot {
+                bundles.append(contentsOf: [
+                    e.appendingPathComponent("MesmGlue/mesm.bundle.js"),
+                    e.appendingPathComponent("glue/mesm.bundle.js"),
+                    e.appendingPathComponent("mesm.bundle.js"),
+                ])
             }
-            let bundleURL = fm.fileExists(atPath: bundle.path) ? bundle : root.appendingPathComponent("mesm.bundle.js")
-            if fm.fileExists(atPath: assets.appendingPathComponent("v3/models/v3.pdn").path),
-               fm.fileExists(atPath: assets.appendingPathComponent("v3/frontend/tokenizer.json").path),
-               fm.fileExists(atPath: bundleURL.path) {
-                return (root, assets, bundleURL)
+            if let b = bundles.first(where: validBundle) {
+                return (p, assets, b)
             }
         }
         return nil
@@ -72,7 +90,7 @@ public enum MesmResources {
 
 public enum MesmCast {
     /// The compact rotation cast bundled in the app (shared COMPACT_ROTATION_CAST).
-    public static let bundled: [String] = ["heart", "miles", "maeve", "hadley"]
+    public static let bundled: [String] = VoiceCatalog.bundledMesmCast
     public static let labels: [String: String] = [
         "heart": "Heart", "miles": "Miles", "maeve": "Maeve", "hadley": "Hadley",
         "wren": "Wren", "everly": "Everly", "trevor": "Trevor", "bryony": "Bryony",
@@ -159,7 +177,7 @@ final class MesmWorker: @unchecked Sendable {
           e => { globalThis.__mesmErr = String(e && e.stack || e); globalThis.__mesmBusy = false; });
         """
         ctx.evaluateScript(script)
-        _ = try pump(ctx, what: "loading \(voice)", timeout: 30, busy: "__mesmBusy")
+        _ = try pump(ctx, what: "prepare \(voice)", timeout: 30, busy: "__mesmBusy")
         let h = ctx.evaluateScript("globalThis.__mesmHandle")
         if h == nil || h!.isNull || h!.isUndefined { throw MesmError.script("Mesm did not create a handle") }
         loaded = true
@@ -222,7 +240,7 @@ public final class MesmRuntime: @unchecked Sendable {
     func worker(voice: String) throws -> MesmWorker {
         let v = MesmCast.normalized(voice)
         guard let r = MesmResources.locate() else {
-            throw MesmError.resourcesMissing("Resources/Mesm (v3/, pv/, voices/, LICENSE, NOTICE, mesm.bundle.js)")
+            throw MesmError.resourcesMissing("Resources/Mesm and Resources/MesmGlue (v3/, pv/, voices/, LICENSE, NOTICE, mesm.bundle.js)")
         }
         let fm = FileManager.default
         guard v == "heart" || fm.fileExists(atPath: r.assets.appendingPathComponent("voices/\(v).pdn").path) else {

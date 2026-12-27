@@ -2,7 +2,7 @@
   "$schema": "../.exact-src/scripts/app.schema.json",
   "name": "Autoradio 1",
   "short_name": "Autoradio 1",
-  "version": "1.1",
+  "version": "1.2",
   "id": "news.choir.autoradio",
   "start_url": "/",
   "display": "standalone",
@@ -40,12 +40,12 @@
       ],
       "resources": [
         {
-          "from": "tiny-voca-resources/TinyVoca",
-          "to": "Resources/TinyVoca"
+          "from": "mesm-resources/Mesm",
+          "to": "Resources/Mesm"
         },
         {
-          "from": "mesm-resources",
-          "to": "Resources/Mesm"
+          "from": "mesm-resources/glue",
+          "to": "Resources/MesmGlue"
         }
       ]
     },
@@ -62,12 +62,12 @@
       ],
       "resources": [
         {
-          "from": "tiny-voca-resources/TinyVoca",
-          "to": "Resources/TinyVoca"
+          "from": "mesm-resources/Mesm",
+          "to": "Resources/Mesm"
         },
         {
-          "from": "mesm-resources",
-          "to": "Resources/Mesm"
+          "from": "mesm-resources/glue",
+          "to": "Resources/MesmGlue"
         }
       ]
     },
