@@ -324,3 +324,34 @@ test('retry cannot begin after the original deadline', async () => {
   await expect(f.fetch('https://example.test/audio', {lo: 0, hi: 3}, 1)).rejects.toThrow('deadline');
   expect(calls).toBe(1);
 });
+
+import { createBrowserDecoder } from './clip-locator.ts';
+test('browser decode uses bounded batches, rejects unsafe formats and honors cancellation', async () => {
+  const g = globalThis as any, old = g.OfflineAudioContext;
+  const frames = new Uint8Array(417 * 2000);
+  for (let i=0; i<frames.length; i+=417) frames.set([255,251,144,0],i);
+  let calls=0, channels=2, rate=16000, largest=0;
+  const cancel = new AbortController();
+  try {
+    g.OfflineAudioContext = class {
+      async decodeAudioData(data: ArrayBuffer) {
+        calls++;
+        const length=Math.round(data.byteLength/417*1152/44100*rate);
+        largest=Math.max(largest,length);
+        return { numberOfChannels: channels, length, sampleRate: rate, getChannelData: () => new Float32Array(length).fill(.25) };
+      }
+    };
+    const decode = createBrowserDecoder();
+    const pcm=await decode(frames,'mp3');
+    expect(calls).toBe(3);
+    expect(largest).toBeLessThan(22*16000);
+    expect(pcm.length).toBe(Math.round(2000*1152/44100*16000));
+    expect(pcm[500000]).toBe(8192);
+    channels=3;
+    await expect(decode(frames,'mp3')).rejects.toThrow('format');
+    channels=1; rate=192000;
+    await expect(decode(frames,'mp3')).rejects.toThrow('format');
+    cancel.abort();
+    await expect(decode(frames,'mp3',cancel.signal)).rejects.toThrow('cancelled');
+  } finally { if (old === undefined) delete g.OfflineAudioContext; else g.OfflineAudioContext=old; }
+});

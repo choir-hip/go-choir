@@ -290,20 +290,39 @@ function mp3Header(b: Uint8Array, i: number): Mp3Header | null {
   return { length, samples: mpeg1 ? 1152 : 576, sampleRate: sr };
 }
 
+// Decode whole frames with a reservoir lead-in. Absolute output offsets prevent
+// per-batch resampling roundoff from accumulating over a long search window.
+export function mp3Batches(bytes: Uint8Array) {
+  const batches: { from: number; to: number; start: number; end: number }[] = [];
+  let at = 0, seconds = 0, start = 0, from = 0, lead = 0;
+  while (at < bytes.length) {
+    const h = mp3Header(bytes, at);
+    if (!h || at + h.length > bytes.length) throw new Error('invalid audio frame');
+    seconds += h.samples / h.sampleRate;
+    if (seconds > 1800) throw new Error('audio window too long');
+    at += h.length;
+    if (seconds - start < 19) lead = at;
+    if (seconds - start >= 20 || at === bytes.length) {
+      batches.push({ from, to: at, start: Math.round(start * FP_SAMPLE_RATE), end: Math.round(seconds * FP_SAMPLE_RATE) });
+      from = lead; start = seconds;
+    }
+  }
+  return batches;
+}
+
 export type Mp3ContainerType = ClipContainer & { firstFrame(data: Uint8Array): number | null };
 export const Mp3Container: Mp3ContainerType = {
   fileExtension: 'mp3',
   align(window: Uint8Array): Uint8Array | null {
     const i = Mp3Container.firstFrame(window);
     if (i === null) return null;
-    // Reserve at most 900 seconds of decoded audio (two 300 s margins
-    // plus five minutes of excerpt). Compressed size alone cannot bound PCM.
+    // Allow the full 900 s excerpt plus both 300 s search margins and frame rounding. Compressed size alone cannot bound PCM.
     let end = i, seconds = 0;
     while (end < window.length) {
       const frame = mp3Header(window, end);
       if (!frame || end + frame.length > window.length) break;
       seconds += frame.samples / frame.sampleRate;
-      if (seconds > 900) return null;
+      if (seconds > 1800) return null;
       end += frame.length;
     }
     return end === i ? null : window.subarray(i, end);

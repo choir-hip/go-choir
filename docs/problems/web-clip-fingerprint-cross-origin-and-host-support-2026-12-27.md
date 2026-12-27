@@ -26,3 +26,7 @@ Review found that Keep listening during location was silently ignored, the brows
 ### Previous after Keep listening
 
 The shared bar sends absolute zero after the cut hands off to the episode. The native remote controls know the relocated start, but the shared bar loses it. Test both positive and negative shifts, retaining ordinary absolute seek to zero as a distinct operation.
+
+### Decode and ownership review
+
+The 900-second bound wrongly includes two five-minute search margins. A whole-window AudioBuffer plus resampling copies can exhaust a phone. Decode bounded overlapping frame batches, keeping one final mono buffer. Track held work by queue entry so a reused clip ID survives earlier cleanup but disappears on trim. A late metadata event or fallback must preserve explicit zero and Pause through handoff.

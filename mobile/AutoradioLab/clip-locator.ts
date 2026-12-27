@@ -2,7 +2,7 @@
 // Shared code: the same algorithm as iOS ClipLocator.swift and Android ClipLocator.kt. The browser fetches one ranged window and decodes it
 // with Web Audio; a host that does not answer a 206 range with CORS is refused, never played by raw timestamps or as a whole episode.
 import {
-  FP_FPS, FP_FRAME_LEN, FP_HOP, FP_SAMPLE_RATE, Mp3Container,
+  FP_FPS, FP_FRAME_LEN, FP_HOP, FP_SAMPLE_RATE, Mp3Container, mp3Batches,
   byteAt, jointRefusal, locate, secondsAtByte, track, unpack, usableFingerprint,
   type ClipContainer, type ClipFingerprintRecord, type Match, type PodcastClip,
 } from './clip-fingerprint.ts';
@@ -31,7 +31,7 @@ export interface ClipRangeFetching {
   fetch(url: string, range: { lo: number; hi: number }, deadlineSeconds: number, signal?: AbortSignal): Promise<ClipFetchResult>;
 }
 
-export type ClipDecoding = (bytes: Uint8Array, fileExtension: string) => Promise<Int16Array>;
+export type ClipDecoding = (bytes: Uint8Array, fileExtension: string, signal?: AbortSignal) => Promise<Int16Array>;
 
 export type LocatedClip = {
   bytes: Uint8Array;
@@ -172,7 +172,7 @@ export function createBrowserDecoder(): ClipDecoding {
       getChannelData(channel: number): Float32Array;
     }>;
   };
-  return async (bytes) => {
+  return async (bytes, _extension, signal) => {
     const g = globalThis as unknown as {
       OfflineAudioContext?: new (channels: number, length: number, rate: number) => OfflineAudioContext;
       webkitOfflineAudioContext?: new (channels: number, length: number, rate: number) => OfflineAudioContext;
@@ -182,22 +182,31 @@ export function createBrowserDecoder(): ClipDecoding {
     let ctx: OfflineAudioContext;
     try { ctx = new Offline(1, 1, FP_SAMPLE_RATE); }
     catch { ctx = new Offline(1, 1, 48_000); }
-    const copy = bytes.slice().buffer;
-    const decoded = await ctx.decodeAudioData(copy);
-    const channels = decoded.numberOfChannels;
-    const n = decoded.length;
-    const mono = new Float32Array(n);
-    if (channels === 1) mono.set(decoded.getChannelData(0));
-    else {
-      for (let c = 0; c < channels; c++) {
-        const data = decoded.getChannelData(c);
-        for (let i = 0; i < n; i++) mono[i] += data[i];
+    if (signal?.aborted) throw new Error('cancelled');
+    const batches = mp3Batches(bytes);
+    const out = new Int16Array(batches[batches.length - 1]?.end ?? 0);
+    for (const batch of batches) {
+      if (signal?.aborted) throw new Error('cancelled');
+      const decoded = await ctx.decodeAudioData(bytes.slice(batch.from, batch.to).buffer);
+      const { numberOfChannels: channels, length: n, sampleRate: rate } = decoded;
+      if ((channels !== 1 && channels !== 2) || (rate !== 16000 && rate !== 48000)
+          || !Number.isSafeInteger(n) || n <= 0 || n > 22 * rate) throw new Error('unsupported decoded audio format');
+      const left = decoded.getChannelData(0);
+      let mono = left;
+      if (channels === 2) {
+        const right = decoded.getChannelData(1);
+        mono = new Float32Array(n);
+        for (let i = 0; i < n; i++) mono[i] = (left[i] + right[i]) * 0.5;
       }
-      for (let i = 0; i < n; i++) mono[i] /= channels;
+      const pcm = rate === FP_SAMPLE_RATE ? mono : resampleTo16k(mono, rate);
+      // Align at the end of the last complete frame. This discards reservoir
+      // warmup and keeps the timeline stable across decoder rounding.
+      const count = batch.end - batch.start;
+      if (pcm.length + 2 * FP_HOP < count) throw new Error('short MP3 decode');
+      const offset = Math.max(0, pcm.length - count);
+      for (let i = 0; i < Math.min(count, pcm.length); i++)
+        out[batch.start + i] = Math.max(-32768, Math.min(32767, Math.round(pcm[offset + i] * 32768)));
     }
-    const pcm = decoded.sampleRate === FP_SAMPLE_RATE ? mono : resampleTo16k(mono, decoded.sampleRate);
-    const out = new Int16Array(pcm.length);
-    for (let i = 0; i < pcm.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32768)));
     return out;
   };
 }
@@ -341,7 +350,7 @@ export class ClipLocator implements ClipLocating {
     if (!aligned) return base({ kind: 'miss', why: 'no audio frame in the fetched bytes' }, { bytes: fetched.bytes.length, fetchMs, resolvedURL, liveTotalBytes: liveTotal });
     const t1 = this.now();
     let pcm: Int16Array;
-    try { pcm = await this.decoder(aligned, this.container.fileExtension); }
+    try { pcm = await this.decoder(aligned, this.container.fileExtension, signal); }
     catch (error) {
       if (signal?.aborted) return base({ kind: 'refused', why: 'cancelled' }, { bytes: aligned.length, fetchMs, decodeMs: ms(t1), resolvedURL, liveTotalBytes: liveTotal });
       const message = error instanceof Error ? error.message : String(error);

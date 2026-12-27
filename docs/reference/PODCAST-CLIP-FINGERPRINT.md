@@ -93,7 +93,7 @@ in an older file: the phone never plays from them. Steps:
 
 1. Fetch a window of the served file around the recorded excerpt:
    `window_t0 = record.start - 300` (at least 0) to `record.end + 300`
-   and decode to 16 kHz mono to build the track. Web reads at most the requested range, up to 32 MiB, and checks MP3 frame duration before decoding (900 seconds maximum).
+   and decode to 16 kHz mono to build the track. Web reads at most the requested range, up to 32 MiB, and checks MP3 frame duration before decoding (1,800 seconds including both margins). Whole-frame batches of about 20 seconds use a one-second reservoir lead-in. Only the final 16 kHz mono Int16 buffer spans the full window.
 2. Locate the head and the tail (both must be Found).
 3. `off_head = window_t0 + pos_head/10 - head_at` and
    `off_tail = window_t0 + pos_tail/10 - tail_at`.

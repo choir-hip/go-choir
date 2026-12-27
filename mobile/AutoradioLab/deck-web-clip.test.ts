@@ -354,6 +354,7 @@ describe('C6 Keep listening continues the episode at the measured end', () => {
     await r.deck.act('seekStart');
     expect(ep.currentTime).toBeCloseTo(17.3, 1);
     await r.deck.act('seekTo', 0);
+    ep.emit('loadedmetadata');
     expect(ep.currentTime).toBe(0);
     ep.currentTime = 80;
     ep.emit('ended');
@@ -495,4 +496,36 @@ test('only the nearest held clip starts a window fetch', async () => {
   await r.deck.enqueue({...clipItem(r.rec), id: 'second', clipRecord: clipRecordJSON(r.rec, 'clip-0000000000c2')});
   expect(r.fetcher.calls).toBe(1);
   await settle();
+});
+
+test('ending a clip preserves the next queue entry using the same clip ID', async () => {
+  const r = rig();
+  const first = clipItem(r.rec);
+  await r.deck.play(first);
+  await settle();
+  await r.deck.enqueue({ ...first, id: 'again' }, 0);
+  await settle();
+  expect(r.fetcher.calls).toBe(2);
+  await r.deck.act('skip');
+  await settle();
+  expect((await r.deck.state()).item).toBe('again');
+  expect(r.fetcher.calls).toBe(2);
+});
+
+test('fallback to the original episode URL retains Pause and a zero seek', async () => {
+  const r = rig({ resolvedURL: 'https://cdn.example/redirected.mp3' });
+  await r.deck.play(clipItem(r.rec));
+  await settle();
+  await r.deck.act('clearEnd');
+  r.elements[0].emit('ended');
+  await settle();
+  await r.deck.act('pause');
+  await r.deck.act('seekTo', 0);
+  r.elements[1].emit('error');
+  await settle();
+  const fallback = r.elements[2];
+  fallback.emit('loadedmetadata');
+  expect(fallback.currentTime).toBe(0);
+  expect(fallback.played).toBe(0);
+  expect((await r.deck.state()).why).toBe('paused_listener');
 });
