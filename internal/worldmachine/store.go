@@ -1773,12 +1773,24 @@ func (s *Store) RecordCollision(ctx context.Context, ev Event) error {
 // still settle silently with Superseded=true and ShouldWake=false (R92).
 // Conditions guard against concurrent supersession across Store handles.
 func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now time.Time) (HorizonSettlement, error) {
+	st, _, err := s.settleAtHorizonInternal(ctx, forecastEventID, now, false)
+	return st, err
+}
+
+// settleAtHorizonMeasured is SettleAtHorizon with witness provenance collected
+// during the same prominence matching traversal (no re-observation or rescan).
+// Settlement output, persistence and commit order are unchanged.
+func (s *Store) settleAtHorizonMeasured(ctx context.Context, forecastEventID string, now time.Time) (HorizonSettlement, prominenceWitnessSummary, error) {
+	return s.settleAtHorizonInternal(ctx, forecastEventID, now, true)
+}
+
+func (s *Store) settleAtHorizonInternal(ctx context.Context, forecastEventID string, now time.Time, measureProminenceWitness bool) (HorizonSettlement, prominenceWitnessSummary, error) {
 	if err := s.checkReady(); err != nil {
-		return HorizonSettlement{}, err
+		return HorizonSettlement{}, prominenceWitnessSummary{}, err
 	}
 	forecastEventID = strings.TrimSpace(forecastEventID)
 	if forecastEventID == "" || now.IsZero() {
-		return HorizonSettlement{}, fmt.Errorf("%w: forecast_event_id and now are required", ErrInvalidInput)
+		return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: forecast_event_id and now are required", ErrInvalidInput)
 	}
 	now = now.UTC()
 
@@ -1787,35 +1799,35 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 
 	supSlotCID, err := s.canonicalID(KindCitation, supersessionSlotKey(forecastEventID))
 	if err != nil {
-		return HorizonSettlement{}, err
+		return HorizonSettlement{}, prominenceWitnessSummary{}, err
 	}
 
 	for attempt := 0; attempt < 2; attempt++ {
 		snap, release, err := s.AcquireSharedSnapshot(ctx)
 		if err != nil {
-			return HorizonSettlement{}, err
+			return HorizonSettlement{}, prominenceWitnessSummary{}, err
 		}
 		defer release()
 		if existing, ok := snap.Settlements[forecastEventID]; ok {
-			return existing, nil
+			return existing, prominenceWitnessSummary{}, nil
 		}
 		fc, ok := snap.Events[forecastEventID]
 		if !ok {
-			return HorizonSettlement{}, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastEventID)
+			return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: forecast %s", ErrNotFound, forecastEventID)
 		}
 		if fc.Envelope.Stroke != StrokeForecast && fc.Envelope.Stroke != StrokeLesson {
-			return HorizonSettlement{}, fmt.Errorf("%w: event %s is not a forecast or lesson", ErrInvalidInput, forecastEventID)
+			return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: event %s is not a forecast or lesson", ErrInvalidInput, forecastEventID)
 		}
 		if IsCaptureCompressionEvent(fc) {
-			return HorizonSettlement{}, fmt.Errorf("%w: capture compression event %s is scored via %s, not horizon settlement", ErrInvalidInput, forecastEventID, ScoreTextureVsCapture)
+			return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: capture compression event %s is scored via %s, not horizon settlement", ErrInvalidInput, forecastEventID, ScoreTextureVsCapture)
 		}
 		horizon := fc.EffectiveHorizon()
 		if horizon.IsZero() {
-			return HorizonSettlement{}, fmt.Errorf("%w: forecast %s has no horizon", ErrInvalidInput, forecastEventID)
+			return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: forecast %s has no horizon", ErrInvalidInput, forecastEventID)
 		}
 		grace := fc.EffectiveGrace()
 		if !now.After(horizon.Add(grace)) {
-			return HorizonSettlement{}, fmt.Errorf("%w: %s <= %s + %s", ErrBeforeGrace, now.Format(time.RFC3339), horizon.Format(time.RFC3339), grace)
+			return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: %s <= %s + %s", ErrBeforeGrace, now.Format(time.RFC3339), horizon.Format(time.RFC3339), grace)
 		}
 
 		var (
@@ -1823,20 +1835,27 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			witnessSourceID string
 			witnessEventID  string
 			superseded      bool
+			witnessSummary  prominenceWitnessSummary
 		)
 		if IsBeatValueForecastEvent(fc) {
 			vchk, err := BeatValueCheck(snap, forecastEventID, now)
 			if err != nil {
-				return HorizonSettlement{}, err
+				return HorizonSettlement{}, prominenceWitnessSummary{}, err
 			}
 			liveMet = vchk.LiveMet
 			witnessSourceID = vchk.WitnessSourceID
 			witnessEventID = vchk.WitnessEventID
 			superseded = vchk.Superseded
 		} else if IsProminenceEvent(fc) {
-			pchk, err := ProminenceCheck(snap, forecastEventID, now)
-			if err != nil {
-				return HorizonSettlement{}, err
+			var pchk ProminenceCheckResult
+			var checkErr error
+			if measureProminenceWitness {
+				pchk, witnessSummary, checkErr = prominenceCheckWithWitnessSummary(snap, forecastEventID, now)
+			} else {
+				pchk, checkErr = ProminenceCheck(snap, forecastEventID, now)
+			}
+			if checkErr != nil {
+				return HorizonSettlement{}, prominenceWitnessSummary{}, checkErr
 			}
 			liveMet = pchk.LiveMet
 			witnessSourceID = pchk.WitnessSourceID
@@ -1845,7 +1864,7 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 		} else {
 			chk, err := CheckForecast(snap, forecastEventID)
 			if err != nil {
-				return HorizonSettlement{}, err
+				return HorizonSettlement{}, prominenceWitnessSummary{}, err
 			}
 			liveMet = chk.LiveMet
 			witnessSourceID = chk.WitnessSourceID
@@ -1873,7 +1892,7 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			"verdict":           string(verdict),
 		}, now)
 		if err != nil {
-			return HorizonSettlement{}, err
+			return HorizonSettlement{}, prominenceWitnessSummary{}, err
 		}
 
 		conditions := []objectgraph.ObjectCondition{
@@ -1896,16 +1915,16 @@ func (s *Store) SettleAtHorizon(ctx context.Context, forecastEventID string, now
 			if existingObj, getErr := s.backend.LoadObject(ctx, obj.CanonicalID); getErr == nil && !existingObj.Tombstone {
 				var winner HorizonSettlement
 				if decErr := json.Unmarshal(existingObj.Body, &winner); decErr != nil {
-					return HorizonSettlement{}, decErr
+					return HorizonSettlement{}, prominenceWitnessSummary{}, decErr
 				}
-				return winner, nil
+				return winner, prominenceWitnessSummary{}, nil
 			}
 			continue
 		}
 		if err != nil {
-			return HorizonSettlement{}, err
+			return HorizonSettlement{}, prominenceWitnessSummary{}, err
 		}
-		return settlement, nil
+		return settlement, witnessSummary, nil
 	}
-	return HorizonSettlement{}, fmt.Errorf("%w: settlement raced with concurrent supersession on %s", ErrConflict, forecastEventID)
+	return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: settlement raced with concurrent supersession on %s", ErrConflict, forecastEventID)
 }
