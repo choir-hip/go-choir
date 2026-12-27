@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 01bc7f2b456c3850307b67ef13f58e2174e62f16
+  source_ref: origin/main 801b6e4bdb0202da350f40fb2bd8547fa420ea4f
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C13
-    calibration_claim: 20261227T1113Z-exact3-iphone-cycle
-    claim: The shared two-view layout can preserve a corrected chart across rejection and offline restart on iPhone.
-    test: Load both frames, drop a refresh, accept B, reject its prefix, stop the server and relaunch.
+    id: K26-C14
+    calibration_claim: 20261227T1120Z-exact3-web-cycle
+    claim: The pinned browser mount can reproduce both phone chart states across reload with the frame source unavailable.
+    test: Check SVG pixels and keyboard input through failed refresh, correction, truncation and reload.
     edge: missing_oracle
-    delta_o: The 630 view restored byte-identically and advanced to 720 with comparison fixed at 270.
-    scope_if_supported: Physical development-signed Port Live with programmatic controls and a fresh cache namespace.
+    delta_o: Identical screenshots at 630/270 then 720/270. Axis ticks ran together and sliders lacked names.
+    scope_if_supported: Chromium with a local snapshot wrapper and reachable shell.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both phones retained the correction in diagnostic hosts. M1 remains open.
-    main_uncertainty: Can the shared Web surface preserve the same two independent views through revision and offline reload?
-    next_observation: Compare Web input, rendered charts and restored state with both phone sequences.
+    believed_state: Three diagnostic hosts retained the correction. Shared authoring and release integration remain open.
+    main_uncertainty: Can authored control names reach all three hosts without native view traversal?
+    next_observation: Trace an authored label through the binary frame and each accessibility tree.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Run the Web counterpart and continue the Autoradio 1 workflow inventory before rewriting screens.
+  next_action: Test shared accessibility and continue the Autoradio 1 baseline before rewriting screens.
 receipts: []
 ---
 

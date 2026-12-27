@@ -1024,3 +1024,61 @@ writes on acceptance. The final drag was transient. Finger input, iOS
 background transitions, shared accessibility, account isolation, concurrent
 revision order and distribution signing remain separate checks. The
 device scripts and receipts were temporary diagnostic artifacts.
+
+### Chromium revision cycle
+
+The pinned Web mount rendered both SVG plots at 360/270. Four Right presses
+on the first slider gave 840. A refused connection left 840. B gave 630,
+then the 36-byte prefix threw Truncated and left 630. With all three binary
+files removed from the HTTP directory, reload showed 630/270. Screenshots
+immediately before and after reload were byte-identical. Right on the first
+control yielded 720/270. The server saw four binary GETs total, A, B, B
+and truncated B. The shell remained available. This was a browser reload,
+not offline app launch. The wrapper owns staging and localStorage. This
+does not prove app.contract integration, private storage or revision order.
+
+**Open presentation problem.** The first plot showed 063017 after reload.
+The chart emits four adjacent spans for 0, 630, 1 and 7. The bare mount
+gave them no separation. Both sliders were unnamed in the accessibility
+snapshot. Check the packaged shell and author-provided names before
+assigning blame to the renderer. Require axis meaning and distinguishable
+controls in both the visual and accessibility checks.
+
+To repeat, put the following index.html in an empty directory with the
+published original.bin and corrected.bin above. Copy surface-host.mjs,
+host-core.mjs and cell-graph.mjs from the pin's web/sdui/src and chart.mjs
+from web/src/sdui. Save the first 36 bytes of corrected.bin as bad.bin.
+Serve this directory on loopback in a fresh Chromium profile. After the
+four keypresses await loadFrame("article", url) for an unused loopback
+port, then corrected.bin and bad.bin in turn. Remove the three served
+copies, reload, and press Right on the first slider again.
+
+```html
+<!doctype html><style>body{max-width:420px;margin:auto;font:18px system-ui}section{margin:15px}</style>
+<script type=importmap>{"imports":{"exact-sdui/host-core":"./host-core.mjs","exact-sdui/cell-graph":"./cell-graph.mjs","exact-sdui/chart":"./chart.mjs"}}</script>
+<output></output><section id="article"></section><section id="comparison"></section>
+<script type=module>
+import {mountWidgetSurface} from './surface-host.mjs'
+window.loadFrame=async(key,file)=>{
+ const root=document.getElementById(key), saved=JSON.parse(localStorage.getItem(key)), el=document.createElement('div')
+ try{
+ let bytes
+ const {graph}=await mountWidgetSurface(el,file,{arenaId:key==='article'?100:200,fetch:async url=>{
+ if(!file)return new Response(new Uint8Array(saved.bytes))
+ const r=await fetch(url,{cache:'no-store'})
+ if(!r.ok)throw Error('http '+r.status)
+ bytes=Array.from(new Uint8Array(await r.arrayBuffer()))
+ return new Response(new Uint8Array(bytes))
+ }})
+ const input=el.querySelector('input')
+ input.value=root.querySelector('input')?.value??saved?.days??3
+ input.dispatchEvent(new Event('input'))
+ if(bytes)localStorage.setItem(key,JSON.stringify({bytes,days:input.value}))
+ root.replaceChildren(el)
+ root.graph=graph
+ return 'mounted'
+ }catch(e){return String(e)}
+}
+for(const [key,file] of [['article','original.bin'],['comparison','corrected.bin']])document.querySelector('output').textContent+=await loadFrame(key,localStorage.getItem(key)?null:file)+' '
+</script>
+```

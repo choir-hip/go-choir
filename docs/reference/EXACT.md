@@ -51,6 +51,11 @@ One dropped refresh produced three connections. Check visible state, saved
 state and source traffic independently. Verify the view after a cold launch
 with the source stopped, then change one input and inspect both views.
 
+The [Chromium reproduction](../evidence/exact3-port-texture.md#chromium-revision-cycle)
+uses mountWidgetSurface on a fresh element, replays reader input and swaps
+only after acceptance. Supply distinct arena IDs. Inspect actual axes and
+slider names. A correct calculation can still produce unreadable labels.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player
