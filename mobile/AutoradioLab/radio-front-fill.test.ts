@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { adoptNative } from './api.ts';
 import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { queueAct, queueAdd, radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+import { queueAct, queueAdd, radioPageAct, radioWrite, radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 
 const realFetch = globalThis.fetch;
 beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
@@ -1284,8 +1284,25 @@ test('manual Play with a waiting story starts refill without an opening', async 
   d.clips = async () => [];
   d.texts = async () => ({});
   d.post = async () => { requests++; return 'event: done\ndata: {}\n\n'; };
-  expect(r.writer.checkAhead()).toBe(true);
-  await r.writer.settle();
+  const pulse = await radioPulse(undefined, deck);
+  expect(pulse.write).toBe(true);
+  await radioWrite(undefined, deck);
   expect(requests).toBe(1);
   expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
 });
+
+for (const action of ['now', 'playAt', 'row']) {
+  test('manual playback arms refill before autoplay via ' + action, async () => {
+    const deck = native as never;
+    await queueAdd(undefined, deck, action === 'now' ? 'now' : 'next', 'story', '/p/s2', 'Story 2', '');
+    const r = await getRadio(undefined, deck, false);
+    if (action !== 'now') {
+      expect(r.writer.wouldAsk()).toBe(false);
+      if (action === 'playAt') await queueAct(undefined, deck, 'playAt', '0');
+      else await radioPageAct(undefined, deck, 'play', r.rt.store.ahead()[0].id, '');
+    }
+    expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+    expect(r.started).toBe(true);
+    expect(r.writer.wouldAsk()).toBe(true);
+  });
+}

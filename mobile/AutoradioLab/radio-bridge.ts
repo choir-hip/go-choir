@@ -547,7 +547,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       return frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed, seenRouteSet(state.taste));
     },
     onListenerSignal: (ev) => { recordRadioSignal(state, ev.kind, ev.entry, ev.report); },
-    onEntryStarted: (entry) => { recordStartForecast(state, entry); },
+    onEntryStarted: (entry) => { armWriter(state); recordStartForecast(state, entry); },
     onChange: () => { state.tick += 1; },
   });
   state.rt = rt;
@@ -930,7 +930,7 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   if (gone()) return EMPTY_PULSE;
   if (!r.started && r.rt.tookUp !== undefined && r.rt.store.onAir()?.id === r.rt.tookUp) {
     // The restore took up the entry that was on air at the kill (playing, or waiting for Play): the radio is on as it was, with no opening, and the desk is asked from now on.
-    r.started = true; r.writer.openAhead(false);
+    armWriter(r);
   }
 
   await r.rt.pump({ freshFacts: true });
@@ -1115,24 +1115,26 @@ async function openEpisodeOf(r: Radio): Promise<void> {
   try { await later({ op: 'openPage', address, title: 'Episode' }); } catch { /* the page did not open */ }
 }
 
+// Every new on-air item reaches the director's start hook, including queue
+// gestures and native commands. A resume can keep the same item and skip it.
+function armWriter(r: Radio): void {
+  if (radio !== r || r.started) return;
+  r.started = true;
+  r.writer.openAhead(false);
+}
+
 async function radioPlayPauseOf(r: Radio): Promise<void> {
   const how = await r.rt.toggle();
   if (radio !== r) return;
   if (how === 'nothing') await openRadioOf(r);
-  else if (how === 'started' || how === 'resumed') {
-    // Manual Play can precede launch autoplay. Keep the current item and let
-    // the next write pulse replenish it, just as startRadioOf does.
-    r.started = true;
-    r.writer.openAhead(false);
-  }
+  else if (how === 'resumed') armWriter(r);
 }
 
 /** The launch's start (`radioHold`): a programme the last launch left (on air or ahead) goes on, in its order, with no opening put in front of it; with none, the radio opens. */
 async function startRadioOf(r: Radio): Promise<void> {
   const air = r.rt.store.onAir();
   if (!air && r.rt.store.ahead().length === 0) { await openRadioOf(r); return; }
-  r.started = true;
-  r.writer.openAhead(false);                                 // the desk is asked from now on (the pulse starts the ask)
+  armWriter(r);
   if (!air) r.rt.director.advanceIfIdle();                   // the saved queue's first entry goes on air (a transition whose neighbours are gone is dropped on the way)
   await r.rt.pump({ freshFacts: true });
 }
@@ -1157,8 +1159,7 @@ async function openRadioOf(r: Radio): Promise<void> {
   if (radio !== r) return;
   const lines = r.front.lines;
   r.rt.director.open(phoneOpening(lines, clockNow(), -clockNow().getTimezoneOffset(), mintId('p-')));
-  r.writer.openAhead(false);
-  r.started = true;
+  armWriter(r);
   await r.rt.pump({ freshFacts: true });
 }
 
