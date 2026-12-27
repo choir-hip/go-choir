@@ -301,3 +301,12 @@ Misaki lexicon's Apache-2.0 terms, coverage and pronunciation before promising
 UK-specific readings. Measure cold start, sustained speed, peak resident memory,
 battery use and pronunciation on real hardware before changing thin-client
 policy. Kobo work remains parked.
+
+### Checking a compact iOS resource directory
+
+Run `python3 mobile/scripts/check-mesm-assets.py <Mesm-directory>` from
+the source checkout against the extracted directory containing LICENSE,
+NOTICE, v3, pv and voices. The verifier reads COMPACT_ROTATION_CAST and
+the same pinned assets as scripts/deploy-mesm-tts. Keep generated engine
+glue outside that directory. A successful check establishes file integrity
+only. Test actual offline rotation and speech on the signed build separately.
