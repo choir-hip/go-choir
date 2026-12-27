@@ -1729,3 +1729,35 @@ these boundaries. A wrong fit calls for a measurement fix. A dropped input
 requires tracing settlement. Accepted input with no allocation requires
 following scene projection. Preserve stale-target refusal in every case.
 Do not add a delay, hard-code 336 or accept a restart as recovery.
+
+### Buffered arrival order
+
+Port Live 13, unsigned IPA 81ad32fe4ad1f233e0ef021fecf7d2b0feef789e8ea4db174ed4358798850c05.
+Embed the original and corrected X3WD frames as data. Keep the same two
+module views and min-height 1. Record window attachment before mount,
+fit at assigned width, and capture each subtree 1.8 seconds after mount.
+A scratch copy of NativeViewHost.swift compiled into the diagnostic
+logged submit and nativeInput return. Both nodes reported 336 points,
+nonce and generation 1, and returned true on all seven launches.
+
+| Process | Install relative to bind | Return order | Article / comparison height in points |
+| --- | --- | --- | --- |
+| 14602 | Synchronous, neither attached | 5, 4 | 336 / 336 |
+| 14606 | Article 0.5 s, comparison 1.5 s | 4, 5 | 336 / 336 |
+| 14607 | Comparison 0.5 s, article 1.5 s | 5, 4 | 336 / 336 |
+| 14605, 14610, 14611 | Both 0.5 s after respective binds | 4, 5 | 336 / 1 |
+| 14608 | Both 0.5 s after respective binds | 5, 4 | 1 / 336 |
+
+The delayed installs were attached. Both staggered runs submitted on
+revisions 1 then 2. Both joint and synchronous controls submitted twice
+on revision 1. The second return in every joint run corresponded to a
+three-pixel PNG. All other captures were 1008 pixels high with ink inside
+nonzero title and total bounds. The article was 360 and comparison 270.
+No network, edit or malformed revision is needed to reproduce the loss.
+
+The return means queued. It does not establish delivery or application.
+Inspect the posted turn, delivered target and resulting scene geometry
+together. Compare one drain for both valid measurements against the
+existing per-input runPosted path. Keep generation checks and stale
+refusal. The stagger is a control only. The diagnostic adds file writes
+to the host path and cannot establish production frequency.

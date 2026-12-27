@@ -157,6 +157,20 @@ path. A gesture always has a visible or keyboard equivalent.
   Scroll the final control above the keyboard and safe area. Verify the
   bottom of charts and long messages in pixels.
 
+**Owner decisions for the live client and rewrite.** Put Play radio at the
+top of the landing page. Let the first action demonstrate the product.
+Remove the three-product explanation. On the wide Autopaper front, keep
+Play and Queue close to each story even when a neighboring story has a
+photo. A tall In Brief column must not force an empty band under the leads.
+
+In window mode, Simplex opens the app tray on demand. A closed tray
+reserves no window space. Remove automatic tiling and its command.
+Every window has a working close control, including the last window.
+Closing Autoradio pauses playback and minimizes the window. Reopen it
+from Simplex with the queue and position intact. Verify that closing
+another app leaves playback alone and closing the last window leaves
+Simplex reachable.
+
 **Window decisions to test.** Exact 2 [uses the address as window identity](../../mobile/AutoradioLab/desk-stage.ts#L186).
 Its [focus and close actions](../../mobile/AutoradioLab/members-deskstage.contract#L191)
 track a foreground address, and the [background cover](../../mobile/AutoradioLab/desk-stage.contract#L130)

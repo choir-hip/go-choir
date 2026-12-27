@@ -40,7 +40,10 @@ Require visible text and a meaningful chart scale in addition to state.
 [Measured iPhone builds 11 and 12](../evidence/exact3-port-texture.md#structural-assessment-of-the-iphone-first-load)
 restored visible totals on cold launch but collapsed the first network
 article to one point. Re-reporting across trees was insufficient. Trace
-fit, input acceptance and allocation separately before another change.
+fit, input acceptance and allocation separately. In the [buffered controls](../evidence/exact3-port-texture.md#buffered-arrival-order)
+the second size disappeared in four joint arrivals despite two successful
+nativeInput returns. Check delivered geometry even when the host reports
+success.
 
 For the [Autoradio 1 spec](../design/autoradio-1.md), verify content can
 scroll above system bars. On the Moto, wrapping the column in a viewport
