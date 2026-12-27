@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 801b6e4bdb0202da350f40fb2bd8547fa420ea4f
+  source_ref: origin/main 9611562ce03fa3646d43b176b9bbfbabfc7eb184
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C14
-    calibration_claim: 20261227T1120Z-exact3-web-cycle
-    claim: The pinned browser mount can reproduce both phone chart states across reload with the frame source unavailable.
-    test: Check SVG pixels and keyboard input through failed refresh, correction, truncation and reload.
+    id: K26-C15
+    calibration_claim: 20261227T1124Z-exact3-native-names
+    claim: Both native slider controls lose the authored label that Chromium exposes.
+    test: Inspect labelled A and unnamed B at 360 and 270 without post-mount naming.
     edge: missing_oracle
-    delta_o: Identical screenshots at 630/270 then 720/270. Axis ticks ran together and sliders lacked names.
-    scope_if_supported: Chromium with a local snapshot wrapper and reachable shell.
+    delta_o: Both iPhone labels were nil. Both Moto SeekBars lacked text and content descriptions.
+    scope_if_supported: Physical diagnostic controls only. Screen reader speech remains open.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Three diagnostic hosts retained the correction. Shared authoring and release integration remain open.
-    main_uncertainty: Can authored control names reach all three hosts without native view traversal?
-    next_observation: Chromium exposed the authored label. Check the 215-byte frame on both phones without post-mount naming.
+    believed_state: The shared label survives compilation. Both native slider renderers need a binding.
+    main_uncertainty: Can a narrow renderer change preserve names through update and clear them on reuse?
+    next_observation: Test labelled, renamed and unnamed states with the same control and an unchanged sibling.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Verify native slider names against the Web control and continue the Autoradio 1 baseline.
+  next_action: Probe the slider update path in isolation and continue the Autoradio 1 baseline.
 receipts: []
 ---
 

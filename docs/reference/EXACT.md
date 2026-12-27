@@ -58,8 +58,10 @@ slider names. A correct calculation can still produce unreadable labels.
 
 Author a slider with JSONL `label`. The [paired name control](../evidence/exact3-port-texture.md#slider-name-control)
 verified a native HTML label in Chromium. Neither ariaLabel spelling compiled.
-Mobile slider bindings at this pin do not visibly consume the same field in
-source. Keep device checks free of post-mount naming when testing propagation.
+The [native pair](../evidence/exact3-port-texture.md#native-slider-pair)
+confirmed missing names on physical iPhone and Moto controls at this pin.
+Keep the shared label. Test a fallback at slider update and removal on reuse.
+Keep device checks free of post-mount naming when testing propagation.
 
 ### Autoradio 1 queue identity
 

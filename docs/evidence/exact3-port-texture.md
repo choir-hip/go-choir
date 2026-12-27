@@ -1108,3 +1108,33 @@ without those assignments on physical devices before choosing a binding.
 Prefer a shared author label with a renderer fallback on the actual control.
 Keep an explicit accessibility name when provided. Check updates and removal
 on reused controls, including focus and spoken values.
+
+### Native slider pair
+
+Both physical phones received the same two embedded frames, labelled A
+(SHA-256 `08f88f22bdd622d9fd95d9bf92f6e1278b734d314a0384fb7fc303b4ad7afaa5`)
+and unlabelled B. Use the Chromium control above and the scrolling two-view
+layout, remove both post-mount label assignments, load A under article and
+B under comparison and inspect each control at three days. This isolates
+rendering from transport and snapshot restore.
+
+| Physical run | Mount evidence | Name evidence |
+|---|---|---|
+| Port Live build 5, PID 14455, development signed | 215 and 220 bytes, both 390 × 287 point views in window, KPIs 360 and 270 | Both attached UISliders returned nil for accessibilityLabel and accessibilityValue. |
+| Moto local test-key release, PID 7757 | Both mount codes zero, 215 and 220 bytes, KPIs 360 and 270 | UI Automator found two SeekBars with empty text and content-desc. Separate Original and Correction buttons do not name the sliders. |
+
+Unsigned iOS payload SHA-256
+`623bb3c02987f6bdf248ba47fb32cbb8cb88cdfa537971b1decf44575a8283d2`.
+Installed APK SHA-256
+`4e302ad5d1254c55bcbd2224e81881b8b9096e17c35e9558d2b4731d57947776`.
+The Android rehearsal worker produced a bundle input. The APK came from
+android/hybrid/build.sh with --profile release --core --steps.
+
+**Decision.** Keep one authored label. In the renderer's slider update,
+use the explicit accessibility name if available, otherwise the visible
+label. Android must retain the explicit field during decode. Clear stale
+names when both fields disappear. Verify A → renamed A → unnamed B on
+the same control, including a range change with focus held. Avoid walking
+the view hierarchy to relabel controls by position. No upstream edits
+were made. Platform defaults may still speak values. VoiceOver and
+TalkBack traversal, actual speech and focus remain unverified.
