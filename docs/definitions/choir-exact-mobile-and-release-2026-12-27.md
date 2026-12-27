@@ -115,12 +115,12 @@ now:
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C3
-    calibration_claim: 20261227T0955Z-exact3-content-identity
-    claim: A stable message ID and a content-specific widget hash allow recovery from a rejected revision.
-    test: Reject truncated A twice on the Moto, change the selection under B, then mount valid A at the chosen duration.
+    id: K26-C4
+    calibration_claim: 20261227T0957Z-exact3-published-inputs
+    claim: Published constants in the calculation update while the reader keeps the selected duration.
+    test: Require 630 at seven days on both phones and a second formula revision on Android.
     edge: missing_oracle
-    delta_o: Record fixture sizes, return codes, retained values and the result after recovery.
+    delta_o: Compare both prior rates against the same replacement payload without reinstalling.
     scope_if_supported: Only the tested mobile widget and revision sequence.
     status: testing
     evidence_refs: [docs/evidence/exact3-port-texture.md]
@@ -131,9 +131,9 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both phones passed 360, offline 840 and refreshed 770. On Android a corrupt refresh then prevented valid updates with a constant widget hash.
-    main_uncertainty: Can the same mounted widget recover without losing reader input?
-    next_observation: Test per-content identity on Android and check the same correction on iPhone. Offline re-entry remains open.
+    believed_state: Both phones kept seven days but also retained a stale rate. Content-specific quarantine allowed Android to mount a valid update after two rejections.
+    main_uncertainty: Can a published correction replace the old rate without resetting the slider?
+    next_observation: Send the same revised program to both mounted views. Re-entry and iPhone quarantine remain open.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []

@@ -495,3 +495,21 @@ the actual received bytes. Keep the same quarantine for repeat bad bytes.
 
 **Remaining error.** Test fresh valid content in the same process, then
 repeat on iPhone. This experiment does not cover persistence across launch.
+
+### Recovery and stale publisher input
+
+The Android test APK
+`39788d27686a0c58988ba00257cdeadab5ccf1ef8ec023fff43d1ac5e06e5752`
+used the first eight bytes of SHA-256 of the received frame as a big-endian
+widget hash. This is a quarantine key only. Message ID remained 1.
+In one process fresh B showed 270, truncated A returned −4 and a repeat
+returned −6. B still responded at seven days with 630. Complete A then
+returned 0 but showed **700**, failing the prediction of 840.
+
+Both transitions retained the old daily cell. A to B gave 7 × (120 − 10)
+= 770 instead of 630. B to A gave 7 × 100 = 700 instead of 840. K26-C2
+proved the mount and duration continuity only. K26-C3 recovered the mount
+but failed its numerical criterion. Test compiling published rates directly
+into the KPI and series expressions. The only live cell needed is days.
+This is a choice of representation within one Texture. User-authored
+changes still fork the whole Texture on the user's computer.
