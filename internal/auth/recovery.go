@@ -285,6 +285,12 @@ func (h *Handler) HandleRecoveryVerify(w http.ResponseWriter, r *http.Request) {
 		webauthn.WithAuthenticatorSelection(
 			webauthn.SelectAuthenticator("platform", nil, "required"),
 		),
+		// Apple always answers credProps.rk=true on registration; go-webauthn
+		// v0.18 rejects unrequested outputs. Keep the bare PRF probe too.
+		webauthn.WithExtensions(
+			webauthn.WithExtensionCredProps(),
+			webauthn.WithExtensionPRFSupport(),
+		),
 	)
 	if err != nil {
 		log.Printf("[auth] operation=recovery_verify email_hash=%s user_id=%s result=error step=begin_registration error=%q", emailHash, user.ID, err)

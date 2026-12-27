@@ -13,6 +13,13 @@ Part of [EXACT.md](../EXACT.md). Read against the pinned checkout `f53347503` (`
 - Apple (`packages/passkeys/apple/Passkeys.swift`) [src]: `ASAuthorizationPlatformPublicKeyCredentialProvider`; create takes `challenge`, `user.id`, `user.name`, `rp.id` and the `prf` and
   `largeBlob` extensions; get takes `rpId` and `challenge`. A get with **no `allowCredentials` is a discoverable request**: the system sheet lists the passkeys it holds for the site. The answer carries
   `userHandle` when the credential has one (`Passkeys.swift:486-487`). iOS 17.4 or newer (the checklist's floor); the app's `minimumOS` is 18.0.
+- Registration extension outputs at the current pin `69f7664971` [src]: Apple's `Passkeys.swift:449-470` **always** sets
+  `clientExtensionResults.credProps.rk = true` on a platform registration response (`:456`), even when `credProps` was not requested; it adds
+  `largeBlob.supported` only when `largeBlob` was requested (`:461`) and `prf.enabled` only when `prf` was requested (`:462`). Android
+  `Passkeys.kt:292-296` strips only `clientExtensionResults.prf.results` from Credential Manager's answer, and Web `web/index.js:77-103` strips only
+  `prf.results` from the browser's `toJSON()`/`getClientExtensionResults()`; neither invents other outputs. The server therefore requests
+  `credProps` explicitly with the bare `prf` probe on both registration begin and recovery verify, while go-webauthn v0.18.2 keeps rejecting
+  any truly unsolicited output (for example an unrequested `largeBlob` or unknown extension).
 - Origin: the package's manifest says what it reports as the client's origin: `"clientOrigin": {"ios": "https://{rpId}", "macos": "https://{rpId}"}` (`exact.json`, both calls) [src]. The clientDataJSON
   itself is written by AuthenticationServices (`rawClientDataJSON`, `Passkeys.swift:455,486`); Apple's own text for the origin value was not found (a developer-forum answer says "https://" plus the
   relying party id, which the package's manifest repeats). The package's checklist asks a device run to record it ("the origin it names is the one AuthenticationServices writes: record it", `packages/passkeys/test/checklist.md` step 2) [unrun].

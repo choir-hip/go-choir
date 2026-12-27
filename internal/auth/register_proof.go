@@ -319,7 +319,11 @@ func (h *Handler) HandleRegisterBegin(w http.ResponseWriter, r *http.Request) {
 		webauthn.WithAuthenticatorSelection(
 			webauthn.SelectAuthenticator("platform", nil, "required"),
 		),
+		// Pinned Exact Apple Passkeys.swift always returns credProps.rk=true on
+		// platform registration, and go-webauthn v0.18 rejects any output not
+		// requested here. The bare PRF probe still reports prf.enabled.
 		webauthn.WithExtensions(
+			webauthn.WithExtensionCredProps(),
 			webauthn.WithExtensionPRFSupport(),
 		),
 	)
