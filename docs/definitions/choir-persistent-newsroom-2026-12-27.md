@@ -172,6 +172,24 @@ the restart contract and never repeat a completed external effect.
 
 ## Joint storage contract
 
+**Delivery decision, 2026-12-27.** Build and review the complete storage
+redesign before presenting a PR. Keep intermediate commits and CI on a
+working branch. Draft #115 contains only the initial measurement and
+lifecycle work. It is incomplete and must not land separately.
+
+Reconcile independent design reviews against the original proposal.
+Track each mechanism to implementation, failure tests and recovery proof,
+or record why it was rejected and what now meets the requirement. Include
+archive readers, verified restore, retention eligibility, content sharing,
+bounded corpus queries, incremental newsroom projections, migration and
+rollback. A measurement tool alone cannot establish savings or parity.
+
+Review the combined diff at a pinned head with independent reviewers.
+Resolve blockers and repeat review after changes. Record which evidence
+requires deployment. Keep live migration, reclamation and irreversible
+deletion subject to their own evidence and authority boundaries. Opening
+or approving the PR grants no permission to discard history.
+
 Use [K23](choir-delivery-and-paper-substrate-2026-12-22.md) for physical
 measurement and recovery. Reuse its implementation PR and record the
 actual accepted SHA here when available. Keep the editorial experiment
