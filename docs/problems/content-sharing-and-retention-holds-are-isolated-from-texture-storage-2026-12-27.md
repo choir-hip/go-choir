@@ -89,3 +89,21 @@ on unknown/live/unsupported readers, unknown lifecycle inventory and live or
 unresolved dependencies; allowed plans only mark the ledger logically with a
 receipt and delete nothing. Production retirement loops remain untouched and
 no activation or deletion occurred.
+
+## Integration follow-up — shared-body raw SQL readers and fence boundaries (2026-12-27)
+
+The raw SQL reader gaps are closed for shared Texture bodies. The logical
+witness now restores canonical body bytes before hashing through a row decoder
+(`objectgraph.DecodeContentBodyReference`/`WitnessLogicalTables`) and fails on
+corrupt content; vocabulary migration, serving/replay fences, revert and
+residue import decode shared references before parsing and re-encode through
+the active codec on write (revert restores exact reference bytes); offline
+logical measurement reconstructs shared bodies for per-kind logical bytes
+while keeping stored-column bytes exact in the denominator, and refuses
+missing content tables/markers or corrupt blocks. Retiring still remains
+blocked: the audited readers are live hot-store readers and no production
+activation, migration or deletion occurred. Version fences were verified
+against real isolated restore/reopen boundaries on a production-schema sealed
+fixture (valid, future/unknown/missing markers, future floor/receipt,
+missing/ambiguous head, wrong restore identity/head, migrated shared reopen
+parity and exact rollback); they still are not a production boot/restore gate.

@@ -3,7 +3,51 @@ package objectgraph
 import (
 	"context"
 	"database/sql"
+	"fmt"
+
+	"github.com/yusefmosiah/go-choir/internal/contentmanifest"
 )
+
+// RevisionContentManifestKey is the owner-scoped manifest identity of one
+// choir.texture_revision canonical body: the object canonical id and the
+// SHA-256 of its exact canonical body bytes.
+func RevisionContentManifestKey(canonicalID, bodySHA256 string) string {
+	return canonicalID + "/" + bodySHA256
+}
+
+// DecodeContentBodyReference reconstructs the exact canonical body bytes when
+// stored is an immutable content-manifest reference; an inline body is
+// returned unchanged. The reference must bind the exact object scope
+// (owner/computer/canonical id), the manifest must name the reconstructed body
+// digest and total length, every named block must verify, and the object's
+// ContentHash must match when present. A missing manifest/block or any
+// mismatch is an error and is never treated as empty or inline.
+func DecodeContentBodyReference(ctx context.Context, q contentmanifest.SQLReader, obj Object, stored []byte) ([]byte, error) {
+	ref, found, err := contentmanifest.DecodeReference(stored)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return stored, nil
+	}
+	if ref.OwnerID != obj.OwnerID || ref.ComputerID != obj.ComputerID ||
+		ref.ManifestKey != RevisionContentManifestKey(obj.CanonicalID, ref.BodySHA256) {
+		return nil, fmt.Errorf("%w: reference scope disagrees with object %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
+	}
+	manifest, body, err := contentmanifest.SQLReconstruct(ctx, q, ref.OwnerID, ref.ComputerID, ref.ManifestKey, ref.ManifestDigest, ref.BodySHA256)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) != ref.TotalBytes || manifest.TotalBytes != ref.TotalBytes {
+		return nil, fmt.Errorf("%w: reconstructed length mismatch for %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
+	}
+	if obj.ContentHash != "" {
+		if got := ContentHash(obj.ObjectKind, body, obj.Metadata); got != obj.ContentHash {
+			return nil, fmt.Errorf("%w: reconstructed content hash mismatch for %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
+		}
+	}
+	return body, nil
+}
 
 // BodyTx is the part of a SQLite transaction a body codec may use to write
 // derived body storage atomically with the object row.

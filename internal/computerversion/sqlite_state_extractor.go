@@ -110,7 +110,17 @@ type LogicalTable struct {
 	Query string
 	// Members are the physical tables the logical table is read from.
 	Members []string
+	// DecodeRow, when set, transforms one scanned row in place (values has one
+	// element per result column in column order) before it is hashed. A store
+	// whose derived representation stores a compact reference in place of the
+	// canonical logical bytes uses it to restore the exact logical value; an
+	// error refuses the whole witness instead of hashing stored reference bytes.
+	DecodeRow LogicalRowDecoder
 }
+
+// LogicalRowDecoder decodes one scanned logical-table row in place inside the
+// extractor's read transaction.
+type LogicalRowDecoder func(ctx context.Context, tx *sql.Tx, columns []string, values []any) error
 
 var _ Extractor = SQLiteStateExtractor{}
 
@@ -249,7 +259,7 @@ func (e SQLiteStateExtractor) DigestsTx(ctx context.Context, tx *sql.Tx) (StateD
 		var err error
 		if lt, ok := active[table]; ok {
 			out.TableSchemas[table] = schemaDigestOf(entries, append([]string{table}, lt.Members...))
-			digest, err = e.queryDigest(ctx, tx, table, lt.Query, nil, false)
+			digest, err = e.queryDigest(ctx, tx, table, lt.Query, nil, false, lt.DecodeRow)
 		} else {
 			out.TableSchemas[table] = schemaDigest(entries, table)
 			digest, err = e.tableDigest(ctx, tx, table)
@@ -444,14 +454,15 @@ func (e SQLiteStateExtractor) tableDigest(ctx context.Context, tx *sql.Tx, table
 	for i, c := range cols {
 		colNames[i] = c.name
 	}
-	return e.queryDigest(ctx, tx, table, query, colNames, len(pk) == 0)
+	return e.queryDigest(ctx, tx, table, query, colNames, len(pk) == 0, nil)
 }
 
 // queryDigest digests the rows of query as table's rows. colNames names the
 // result columns for the ignored-column exclusions (nil reads them from the
 // result, for a logical table); needSort digests the sorted row encodings
-// (a table without a primary key) instead of the query order.
-func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table, query string, colNames []string, needSort bool) (string, error) {
+// (a table without a primary key) instead of the query order. decode, when
+// non-nil, transforms each scanned row in place before hashing.
+func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table, query string, colNames []string, needSort bool, decode LogicalRowDecoder) (string, error) {
 	ignored := e.IgnoredContentColumns[table]
 	emptyArray := e.EmptyJSONArrayColumns[table]
 	rows, err := tx.QueryContext(ctx, query)
@@ -486,6 +497,11 @@ func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table
 		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return "", fmt.Errorf("scan row from %s: %w", table, err)
+		}
+		if decode != nil {
+			if err := decode(ctx, tx, colNames, values); err != nil {
+				return "", fmt.Errorf("decode row from %s: %w", table, err)
+			}
 		}
 		row = row[:0]
 		for i, name := range colNames {

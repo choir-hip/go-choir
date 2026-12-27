@@ -357,12 +357,24 @@ cutover.
   each block digest/length, total length and the object content hash.
   `texture_source_set_retire.go` and `object_graph_fingerprints.go` decode
   through the same helper. Cross-owner copies store separate block/manifest
-  rows. Production-schema tests cover parity, live/replay parity, restart,
-  cross-owner refusal, interrupted write/migration rollback, isolated
-  migration restore/rollback and physical-vs-logical cost
+  rows. The raw SQL readers outside the objectgraph decode through the same
+  verified helper: the logical witness (`objectgraph.WitnessLogicalTables`
+  DecodeRow) restores canonical body bytes before hashing and refuses corrupt
+  blocks; vocabulary migration, the serving/replay fences, revert, and residue
+  import decode before parsing and re-encode through the active codec when
+  writing, preserving reference bytes on revert; offline logical measurement
+  reconstructs shared references for per-kind body bytes while counting
+  stored-column bytes separately in its exact denominator and refusing missing
+  content tables or corrupt blocks. Production-schema tests cover parity,
+  live/replay parity, restart, cross-owner refusal, interrupted
+  write/migration rollback, isolated migration restore/rollback,
+  physical-vs-logical cost
   ([`content-sharing-costs-2026-12-27.json`](../evidence/content-sharing-costs-2026-12-27.json):
   20 revisions 1,105,615 inline logical bytes to 644,668 shared logical bytes;
-  1,753,088 to 1,384,448 packed state.db bytes).
+  1,753,088 to 1,384,448 packed state.db bytes), shared-body witness/logical
+  parity and corruption refusal, vocabulary migration/fence/revert byte
+  parity, residue canonical export, and offline measurement shared-vs-inline
+  parity.
 - `internal/retentiondeps` is the retained dependency ledger. A block or
   record cannot be logically retired while any live dependent references it,
   an unknown node or unresolved dependency exists, or an explicit hold is set.
@@ -433,7 +445,18 @@ cutover.
 - `internal/versionfence` refuses unknown kind markers, unknown schemas,
   markers requiring a newer reader, store floors above the reader epoch, and
   restores that omit snapshot identity/head or name another head/computer,
-  with pre-replay checks.
+  with pre-replay checks. It also reads the real store/workspace boundary
+  (`StoreFenceFromStore`, `SnapshotRefFromStore`,
+  `RestoreManifestFromStore`, `CheckStorePath`, `CheckRestorePath`):
+  store_meta schema/content-sharing markers, persisted receipt epoch and
+  floor from the sidecar, and the single projection-head row as the exact
+  snapshot reference. A production-schema disposable fixture proves the fence
+  and real store open/reopen agree across an isolated migration and rollback:
+  valid boundaries pass; future schema, unknown content marker, missing
+  content table, future floor/receipt, missing/ambiguous projection head and
+  wrong snapshot identity/computer/head/sequence refuse; migrated shared
+  revisions reopen with exact byte parity and rollback restores exact original
+  bytes and fingerprint.
 - `internal/isolatedmigration` copies a sealed production-schema store into a
   fresh workspace, leaves the source untouched (verified by hash and logical
   table fingerprint), runs a migration only on the working copy, records
@@ -521,10 +544,13 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   and revision parity, cross-owner protection, interrupted-write/migration
   recovery, isolated migration restore/rollback and fixture cost evidence.
   Production boot has no activation, no live block-manifest writer or content
-  migration has run, and raw SQL readers outside the objectgraph (witness
-  query, vocabulary migration, residue import and offline logical
-  measurement) still read `og_bodies.body` directly; they remain explicit
-  blockers before any cutover.
+  migration has run. The raw SQL readers that previously read
+  `og_bodies.body` directly (logical witness, vocabulary migration/fence/
+  revert, residue import and offline logical measurement) now decode shared
+  references through the verified helper and refuse missing/corrupt content;
+  the retirement audit still marks them live hot-store readers, so retirement
+  remains blocked. Any future cutover still needs activation authority,
+  migration on an isolated copy, and the open content-table reader audit.
 - Editorial projection/witness now replays production-shaped Autopaper
   projection batches, the shared `frontoverlay` scores-file parser/section
   resolver and production `frontrank.RankScored`, with disposable
@@ -536,10 +562,13 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   not the Paper store or a PostgreSQL copy. The scores overlay is replayed
   only when the caller supplies an immutable snapshot; production continues
   reading the live host file, and the front clock seam defaults to wall time.
-- Version fence is not yet wired into `store.Open`, updater boot, snapshot
-  restore or vmctl; the existing store epoch 7 still has no live per-kind
-  fence. Isolated migration tests use a production-schema fixture copy, not
-  the Paper store.
+- Version fence is verified at real isolated restore/reopen boundaries with a
+  production-schema disposable fixture (future schema/marker/floor/receipt,
+  missing/ambiguous head, wrong snapshot identity/head refusal, migrated
+  reopen parity and exact rollback), but the fence is not yet wired into
+  `store.Open`, updater boot, snapshot restore or vmctl as a production boot
+  gate; the existing store epoch 7 still has no live per-kind fence. Isolated
+  migration tests use a production-schema fixture copy, not the Paper store.
 - No isolated sealed measurement of the Paper has been run; the claim remains
   open. Corpus typed Postgres tables, incremental world-machine aggregates and
   the new projection epoch for the Paper are not built or activated here.
@@ -565,9 +594,13 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   binary (system-map §3). The redesign needs per-kind schema/version
   declarations (the lifecycle baseline above supplies the declaration surface)
   and a store/epoch fence that refuses a binary or restore that does not know a
-  kind's marker/schema, instead of reading it as empty. Restore must name the
-  snapshot identity/head and verify it before replay; the sealed-copy diagnostic
-  refuses ambiguity rather than guessing.
+  kind's marker/schema, instead of reading it as empty. The version fence now
+  reads real store/workspace markers and snapshot identity/head and is proven
+  on isolated restore/reopen fixtures, but wiring it into production boot/
+  restore paths and per-kind declarations beyond the store/content markers is
+  still not done. Restore must name the snapshot identity/head and verify it
+  before replay; the sealed-copy diagnostic refuses ambiguity rather than
+  guessing.
 - **Ranking parity at a fixed head and clock.** Moving corpus/read models
   (front ranking, prominence, corrections, expiry) to host tables or archive
   reads must be provably identical at the same tape head and an explicit

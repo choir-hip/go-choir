@@ -47,7 +47,7 @@ func revisionBodySHA256(body []byte) string {
 }
 
 func revisionManifestKey(canonicalID, bodySHA256 string) string {
-	return canonicalID + "/" + bodySHA256
+	return objectgraph.RevisionContentManifestKey(canonicalID, bodySHA256)
 }
 
 func (textureContentBodyCodec) EncodeBody(ctx context.Context, tx objectgraph.BodyTx, obj objectgraph.Object) ([]byte, error) {
@@ -59,9 +59,6 @@ func (textureContentBodyCodec) EncodeBody(ctx context.Context, tx objectgraph.Bo
 }
 
 func (textureContentBodyCodec) DecodeBody(ctx context.Context, q objectgraph.BodyQueryer, obj objectgraph.Object, stored []byte) ([]byte, error) {
-	if obj.ObjectKind != ogKindTexRev {
-		return stored, nil
-	}
 	return decodeStoredRevisionBody(ctx, q, obj, stored)
 }
 
@@ -102,30 +99,7 @@ func encodeTextureRevisionBody(ctx context.Context, tx contentmanifest.SQLRunner
 }
 
 func decodeStoredRevisionBody(ctx context.Context, q contentmanifest.SQLReader, obj objectgraph.Object, stored []byte) ([]byte, error) {
-	ref, found, err := contentmanifest.DecodeReference(stored)
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return stored, nil
-	}
-	if ref.OwnerID != obj.OwnerID || ref.ComputerID != obj.ComputerID ||
-		ref.ManifestKey != revisionManifestKey(obj.CanonicalID, ref.BodySHA256) {
-		return nil, fmt.Errorf("%w: reference scope disagrees with object %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
-	}
-	manifest, body, err := contentmanifest.SQLReconstruct(ctx, q, ref.OwnerID, ref.ComputerID, ref.ManifestKey, ref.ManifestDigest, ref.BodySHA256)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(body)) != ref.TotalBytes || manifest.TotalBytes != ref.TotalBytes {
-		return nil, fmt.Errorf("%w: reconstructed length mismatch for %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
-	}
-	if obj.ContentHash != "" {
-		if got := objectgraph.ContentHash(obj.ObjectKind, body, obj.Metadata); got != obj.ContentHash {
-			return nil, fmt.Errorf("%w: reconstructed content hash mismatch for %s", contentmanifest.ErrCorrupt, obj.CanonicalID)
-		}
-	}
-	return body, nil
+	return objectgraph.DecodeContentBodyReference(ctx, q, obj, stored)
 }
 
 func decodeStoredRevisionObjectBody(ctx context.Context, q contentmanifest.SQLReader, obj objectgraph.Object) (objectgraph.Object, error) {

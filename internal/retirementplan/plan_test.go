@@ -290,3 +290,38 @@ func TestActualContentTablesAndLifecycleGateBlockRetirement(t *testing.T) {
 		t.Fatal("refused texture retirement mutated ledger")
 	}
 }
+
+// No raw SQL reader may remain unsupported after the shared Texture body
+// reader fixes; all three still read the hot store and block retirement.
+func TestRawSQLSharedBodyReadersAreLiveAndStillBlockRetirement(t *testing.T) {
+	want := []string{
+		"storage.object_graph_witness",
+		"storage.vocab_migration_and_residue_import",
+		"storage.offline_measurement",
+	}
+	seen := map[string]retirementplan.Reader{}
+	for _, r := range retirementplan.KnownReaders {
+		seen[r.Name] = r
+	}
+	for _, name := range want {
+		r, ok := seen[name]
+		if !ok {
+			t.Fatalf("audited reader %s missing", name)
+		}
+		if r.State != retirementplan.ReaderLive {
+			t.Fatalf("reader %s state = %s, want live (it still reads the hot store and must block retirement): %s", name, r.State, r.Reason)
+		}
+	}
+	life := declaredLifecycle("choir.texture_revision")
+	planner, err := retirementplan.NewPlanner([]retentiondeps.Node{{ID: "rev:1", Kind: "choir.texture_revision"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.Plan("choir.texture_revision", "rev:1", life, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("plan allowed while live shared-body readers exist: %+v", plan)
+	}
+}
