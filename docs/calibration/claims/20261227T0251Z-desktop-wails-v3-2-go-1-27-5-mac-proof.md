@@ -6,7 +6,11 @@ kind: landing
 p: 0.9
 settle_by: 2026-12-30T06:00Z
 evidence_source: the lead's isolated Mac validation log on the upgraded cmd/desktop commit (cmd/desktop/build.sh test, a clean cmd/desktop/build.sh package/sign, and a signed launch that renders the server page)
-status: open
+status: settled
+settled: 2026-12-27T03:14Z
+outcome: true
+evidence: Lead Mac validation on 6a6f2b41a5 (macOS 27.4 arm64) passed cmd/desktop/build.sh test, packaging and codesign --verify --strict. Binary metadata confirmed Go 1.27.5 and Wails v3.2.0, minos 13.0 and zero /nix/store links. Isolated launch logged bridge injection and HTTP 200 for /__choir_desktop/bridge.js. The WKWebView snapshot showed the signed-out Choir homepage.
+brier: 0.01
 ---
 On the lead's isolated Mac validation of the integrated commit on the combined
 root, the shared `toolchain go1.27.5` (language floor `go 1.26.2`) builds
