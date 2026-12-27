@@ -851,13 +851,6 @@ class WebDeckImpl implements WebDeck {
     return entry;
   }
 
-  private prefetchClipItem(item: DeckItem): void {
-    if (item.kind !== 'audio' || item.clipRecord === '') return;
-    const clip = parsePodcastClip(item.clipRecord);
-    if (!clip || !isRelocatableClip(clip)) return;
-    this.prefetchFor(clip);
-  }
-
   private dropPrefetch(clipID: string, only?: Prefetch): void {
     const entry = this.prefetches.get(clipID);
     if (!entry || (only && entry !== only)) return;
@@ -871,10 +864,12 @@ class WebDeckImpl implements WebDeck {
     const keep = new Set<string>();
     const cur = this.current;
     if (cur?.clip) keep.add(cur.clip.clip.clipID);
+    let next: PodcastClip | undefined;
     for (const h of this.held) {
+      if (cur?.clip?.phase === "locating") break;
       if (h.kind !== 'audio' || h.clipRecord === '') continue;
       const c = parsePodcastClip(h.clipRecord);
-      if (c) keep.add(c.clipID);
+      if (c && isRelocatableClip(c)) { next = c; keep.add(c.clipID); break; }
     }
     for (const [id, entry] of [...this.prefetches]) {
       if (keep.has(id)) continue;
@@ -882,6 +877,7 @@ class WebDeckImpl implements WebDeck {
       try { entry.controller.abort(); } catch { /* gone */ }
       try { this.locator.discard(entry.clip); } catch { /* gone */ }
     }
+    if (next) this.prefetchFor(next);
   }
 
   private startClip(cur: Current): void {
@@ -910,6 +906,7 @@ class WebDeckImpl implements WebDeck {
     const rec = cur.clip.record;
     cur.clip.phase = 'clip';
     cur.clip.located = loc;
+    this.prunePrefetch();
     cur.episodeDuration = rec.fileSeconds > 0 ? rec.fileSeconds : rec.start + loc.seconds;
     this.emit('system', cur, { command: `clip-located offset_s=${loc.offsetSeconds.toFixed(2)}` });
     const base = rec.start;
@@ -1119,7 +1116,7 @@ class WebDeckImpl implements WebDeck {
     if (this.held.length < DECK_HELD_MAX) this.held.push(item);
     if (this.current && this.current.kind === 'speech' && this.current.voiceId) this.prefetchNextHeld();
     // Prefetch a held clip's location while the preceding item plays (one fetch per clip id; pruned when it leaves the list).
-    if (this.held.some((h) => h.id === item.id)) this.prefetchClipItem(item);
+
     this.prunePrefetch();
     return Promise.resolve(this.snapshot());
   }
@@ -1231,7 +1228,7 @@ class WebDeckImpl implements WebDeck {
       }
       case 'clearEnd': {
         if (cur && cur.kind === 'audio') {
-          if (cur.clip?.phase === 'clip') {
+          if (cur.clip) {
             // Keep listening: let the local cut play out, then continue the full episode at its measured end.
             cur.clip.kept = true;
             cur.item = { ...cur.item, clipRecord: '' };

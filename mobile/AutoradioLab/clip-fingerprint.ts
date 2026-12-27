@@ -295,7 +295,18 @@ export const Mp3Container: Mp3ContainerType = {
   fileExtension: 'mp3',
   align(window: Uint8Array): Uint8Array | null {
     const i = Mp3Container.firstFrame(window);
-    return i === null ? null : window.slice(i);
+    if (i === null) return null;
+    // Reserve at most 900 seconds of decoded audio (two 300 s margins
+    // plus five minutes of excerpt). Compressed size alone cannot bound PCM.
+    let end = i, seconds = 0;
+    while (end < window.length) {
+      const frame = mp3Header(window, end);
+      if (!frame || end + frame.length > window.length) break;
+      seconds += frame.samples / frame.sampleRate;
+      if (seconds > 900) return null;
+      end += frame.length;
+    }
+    return end === i ? null : window.subarray(i, end);
   },
   cut(aligned: Uint8Array, from: number, to: number): Uint8Array | null {
     const offsets: number[] = [], times: number[] = [];

@@ -67,6 +67,12 @@ describe('F2 MP3 container', () => {
     let at = 0; for (const p of parts) { out.set(p, at); at += p.length; }
     return out;
   };
+  test('refuses an excessive decoded window before Web Audio allocation', () => {
+    const f = frame(0);
+    const window = new Uint8Array(f.length * 35000);
+    for (let i=0; i<window.length; i+=f.length) window.set(f, i);
+    expect(Mp3Container.align(window) === null).toBe(true);
+  });
   test('header sync finds the first real frame after junk, align drops the cut frame, cut keeps whole frames plus reservoir', () => {
     const frames = Array.from({ length: 10 }, (_, k) => frame(k % 2));
     const file = frames.reduce((a, b) => join(a, b), new Uint8Array(0));

@@ -91,9 +91,9 @@ measured peak 0.999). Time of the match in the window = `pos / 10`.
 top-level `start` and `end` are its identity and, for a repaired clip, seconds
 in an older file: the phone never plays from them. Steps:
 
-1. Fetch a window of the served file centred on the record's `start`:
-   `window_t0 = record.start - 240` (at least 0) to `record.start + 240`
-   (4 to 7 MB at 128 kbps), decode to 16 kHz mono, build the track.
+1. Fetch a window of the served file around the recorded excerpt:
+   `window_t0 = record.start - 300` (at least 0) to `record.end + 300`
+   and decode to 16 kHz mono to build the track. Web reads at most the requested range, up to 32 MiB, and checks MP3 frame duration before decoding (900 seconds maximum).
 2. Locate the head and the tail (both must be Found).
 3. `off_head = window_t0 + pos_head/10 - head_at` and
    `off_tail = window_t0 + pos_tail/10 - tail_at`.

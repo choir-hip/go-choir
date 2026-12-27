@@ -302,3 +302,25 @@ describe('L10 the browser ranged fetcher', () => {
     expect(c404).toBe(1);
   });
 });
+
+test('oversized 206 stops reading at the requested byte count', async () => {
+  let cancelled = false;
+  const fetcher = createBrowserFetcher({ fetch: (async () => ({
+    status: 206, headers: new Headers(), body: new ReadableStream({
+      pull(c) { c.enqueue(new Uint8Array(32)); },
+      cancel() { cancelled = true; },
+    }),
+    arrayBuffer() { throw new Error('unbounded response read'); },
+  })) as unknown as typeof fetch });
+  const got = await fetcher.fetch('https://example.test/audio', {lo: 4, hi: 11}, 3);
+  expect(got.bytes.length).toBe(8);
+  expect(cancelled).toBe(true);
+});
+
+test('retry cannot begin after the original deadline', async () => {
+  let now = 0, calls = 0;
+  const f = createBrowserFetcher({ now: () => now, sleep: async () => { now = 2000; },
+    fetch: (async () => { calls++; throw new Error('transport'); }) as unknown as typeof fetch });
+  await expect(f.fetch('https://example.test/audio', {lo: 0, hi: 3}, 1)).rejects.toThrow('deadline');
+  expect(calls).toBe(1);
+});

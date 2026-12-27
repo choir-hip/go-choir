@@ -92,18 +92,12 @@ export function createBrowserFetcher(options: FetchOptions = {}): ClipRangeFetch
   // Exact Web drops setTimeout timers when a data answer settles; a dropped timer would strand the retry promise.
   // The one retry is therefore immediate by default; callers/tests may pass a real sleep.
   const sleep = options.sleep ?? (async (_ms: number) => undefined);
-  const attempt = async (url: string, range: { lo: number; hi: number }, deadlineSeconds: number, signal?: AbortSignal): Promise<ClipFetchResult> => {
+  const attempt = async (url: string, range: { lo: number; hi: number }, signal: AbortSignal): Promise<ClipFetchResult> => {
     const fetchFn = getFetch();
     if (!fetchFn) throw new ClipFetchError('transport(fetch unavailable)', undefined, false);
-    let timeout: AbortSignal | undefined;
-    const AS = globalThis.AbortSignal as (typeof AbortSignal & { timeout?: (ms: number) => AbortSignal; any?: (signals: AbortSignal[]) => AbortSignal }) | undefined;
-    if (AS && typeof AS.timeout === 'function' && deadlineSeconds > 0) {
-      try { timeout = AS.timeout(Math.max(1, Math.min(deadlineSeconds, 90)) * 1000); } catch { /* no timeout */ }
-    }
-    let effective = signal;
-    if (timeout && signal) {
-      try { effective = typeof AS?.any === 'function' ? AS.any([signal, timeout]) : signal; } catch { effective = signal; }
-    } else if (!signal && timeout) effective = timeout;
+    const effective = signal;
+    const limit = range.hi - range.lo + 1;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_WINDOW_BYTES) throw new ClipFetchError('invalid range', undefined, false);
     let res: Response;
     try {
       res = await fetchFn(url, { method: 'GET', headers: { Range: `bytes=${range.lo}-${range.hi}` }, credentials: 'omit', signal: effective } as RequestInit);
@@ -119,31 +113,51 @@ export function createBrowserFetcher(options: FetchOptions = {}): ClipRangeFetch
       try { await res.body?.cancel?.(); } catch { /* unread body dropped */ }
       throw new ClipFetchError(`status(${res.status})`, res.status, [502, 503, 504].includes(res.status), totalBytes, resolvedURL);
     }
-    let buf: ArrayBuffer;
-    try { buf = await res.arrayBuffer(); }
-    catch (e) {
+    const reader = res.body?.getReader();
+    if (!reader) throw new ClipFetchError('missing response stream', undefined, false);
+    const bytes = new Uint8Array(limit);
+    let used = 0;
+    try {
+      while (used < limit) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        const part = value.subarray(0, limit - used);
+        bytes.set(part, used);
+        used += part.length;
+      }
+    } catch (e) {
       if (signal?.aborted) throw new ClipFetchError('deadline', undefined, false);
       throw new ClipFetchError(`transport(${(e as Error)?.message ?? String(e)})`, undefined, true);
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
-    const limit = range.hi - range.lo + 1;
-    let bytes = new Uint8Array(buf);
-    if (bytes.length > limit) bytes = bytes.slice(0, limit);
-    return { bytes, resolvedURL, totalBytes };
+    return { bytes: bytes.subarray(0, used), resolvedURL, totalBytes };
   };
   return {
     async fetch(url, range, deadlineSeconds, signal) {
       const began = now();
-      let retried = false;
-      for (;;) {
-        if (signal?.aborted) throw new ClipFetchError('deadline', undefined, false);
-        try { return await attempt(url, range, deadlineSeconds, signal); }
-        catch (e) {
-          const err = e instanceof ClipFetchError ? e : new ClipFetchError(`transport(${(e as Error)?.message ?? String(e)})`, undefined, true);
-          const elapsed = (now() - began) / 1000;
-          if (!err.transient || retried || deadlineSeconds - elapsed <= backoff / 1000 || signal?.aborted) throw err;
-          retried = true;
-          await sleep(backoff);
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      const ms = Math.ceil(Math.min(deadlineSeconds, 90) * 1000);
+      const deadline = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(ms) : undefined;
+      const timer = deadline ? undefined : setTimeout(abort, ms);
+      deadline?.addEventListener('abort', abort, { once: true });
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        for (let retry = 0; ; retry++) {
+          if (signal?.aborted || controller.signal.aborted || now() - began >= ms) throw new ClipFetchError('deadline', undefined, false);
+          try { return await attempt(url, range, controller.signal); }
+          catch (e) {
+            const err = e instanceof ClipFetchError ? e : new ClipFetchError(`transport(${(e as Error)?.message ?? String(e)})`, undefined, true);
+            if (!err.transient || retry || ms - (now() - began) <= backoff || controller.signal.aborted) throw err;
+            await sleep(backoff);
+          }
         }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        deadline?.removeEventListener('abort', abort);
+        signal?.removeEventListener('abort', abort);
       }
     },
   };

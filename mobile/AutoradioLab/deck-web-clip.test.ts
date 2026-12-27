@@ -468,3 +468,27 @@ describe('C8 same path for any listener', () => {
     expect(b.lines.at(-1)?.includes('ok=true')).toBe(true);
   });
 });
+
+test('Keep listening while locating survives through the measured end', async () => {
+  const source = synth(80, 7), rec = fpRecord(source, 10, 40);
+  const gated = new GatedFetch(source);
+  const r = rig({ source, rec, fetcher: () => gated });
+  await r.deck.play(clipItem(rec));
+  await r.deck.act('clearEnd');
+  gated.releaseGate();
+  await settle();
+  r.elements[0].currentTime = 30;
+  r.elements[0].emit('ended');
+  await settle();
+  expect(r.elements).toHaveLength(2);
+  expect(r.elements[1].currentTime).toBeCloseTo(40, 1);
+});
+
+test('only the nearest held clip starts a window fetch', async () => {
+  const r = rig();
+  await r.deck.play(speech('s'));
+  await r.deck.enqueue(clipItem(r.rec));
+  await r.deck.enqueue({...clipItem(r.rec), id: 'second', clipRecord: clipRecordJSON(r.rec, 'clip-0000000000c2')});
+  expect(r.fetcher.calls).toBe(1);
+  await settle();
+});
