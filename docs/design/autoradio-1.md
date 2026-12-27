@@ -213,6 +213,37 @@ owner. A submission goes to the upstream author for approval. Team ownership
 and a new submission product are outside this release. Retain source so a
 renderer upgrade cannot strand a document.
 
+## Appearance and reading
+
+The [Exact 2 theme files](../../mobile/AutoradioLab/themes/) define nine
+themes. Default clears an explicit selection. It is the tenth card.
+[Both defaults](../../mobile/AutoradioLab/themes.ts#L57) currently resolve
+to Rothko Triad, even on a light system, as the
+[tests](../../mobile/AutoradioLab/themes.test.ts#L49) require. The card
+advertises both schemes. Decide which default to offer separately from
+whether each palette renders correctly.
+
+| Theme choices | Preview and selection check |
+| --- | --- |
+| Depth, Gzhel, Lantern, Newsprint, Signal | Switch Light, Dark and System. Change the OS appearance with System selected. Check both palettes. |
+| Chrome Pastel, Rothko Daylight | Keep the light palette in a dark picker. Explain the fixed appearance. |
+| Liquid Metal, Rothko Triad | Keep the dark palette in a light picker. Explain the fixed appearance. |
+| Default | Show the effective theme and scheme by name. Show one selection mark. Restore the same choice on reopen. |
+
+Render each card's background, lettering, material and swatches together
+from its own resolved theme. Change the surrounding theme while looking at
+a fixed-scheme card. Its contrast should survive. At large type, let badges
+wrap below the name. Open the launcher, player and article menu over body
+text. No underlying words should show through their controls.
+
+The [preview conversion](../../mobile/exact3-web/prepare.ts#L38) inserted
+“Reading mode” above the reader and Paper. The [shared action](../../mobile/AutoradioLab/members-reading.contract#L18)
+requires a non-browser reading surface. Omit the injected button on Web.
+Keep ordinary clicks, text selection and links. On phone preserve the
+reading position when hiding or restoring the controls. Tapping a source
+must follow it without also toggling the controls. Verify a screen-reader
+user can exit full screen and return to the same passage.
+
 ## When a live page changes
 
 Open an article beside a comparison. Set different inputs in each. While
@@ -254,7 +285,7 @@ separate from design intent.
 
 The signed-out Moto walk covers only a subset. Capture iPhone, Web and
 signed-in journeys, including failed sends and account changes. Exercise
-all ten current themes at larger type. Record real touches, keyboard and
+all nine bundled themes and Default at larger type. Record real touches, keyboard and
 screen-reader traversal, cold restore, audio continuity, latency and memory.
 K26 still requires M1 and M2 evidence and M3 acceptance before the M3.5
 public switch. Polish on choir.news, then ship iOS 1.2 and Android.

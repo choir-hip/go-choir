@@ -1667,3 +1667,26 @@ is below the earlier 336-point measured size. Compare actual label bounds
 and pixels in the same network fixture at measured height before assigning
 cause. This is a persistence pass only. Touch, VoiceOver, backgrounding
 and platform storage interruption remain separate checks.
+
+### Measured network views
+
+Port Live 11, unsigned IPA e51528af03c39c1cf375eefb8a54f9115fe89b1d05e1fe8617d85c0ebdbe01a8.
+Same network frames as build 10, new snapshot namespace, min-height 1,
+systemLayoutSizeFitting at assigned width. The initial process 14572
+gave the article just one point at y=123 through B and rejection.
+Its title and value were zero high. The final PNG measured 1170 × 3.
+The comparison reached 336 points at y=136 and visibly showed 270.
+
+Processes 14578 and 14579 both allocated 390 × 336 points at y=123
+and 471. Title and number heights were 13 and 26. The captures showed
+720 then 810 and the comparison showed 270. The original pixel checker
+also incorrectly required opaque title ink. Secondary label alpha peaked
+at 154, while the total reached 255. Inspect actual pixels as well as
+bounds. The overall prediction failed independently on first load.
+
+At this pin apple/native-views/NativeViewHost.swift lines 122–154 cache
+only accepted sizes. The diagnostic renderer cached a reported pair
+before acknowledgement. The public callback returns void. On a new
+tree with the same requested dimensions this can suppress another
+measurement. No host verdict was captured. Test reporting each new
+tree at its assigned width, retaining host nonce and generation checks.

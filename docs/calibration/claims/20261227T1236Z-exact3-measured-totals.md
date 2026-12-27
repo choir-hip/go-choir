@@ -6,7 +6,11 @@ kind: experiment
 p: 0.75
 settle_by: 2026-12-30T12:00Z
 evidence_source: Physical iPhone Port Live network and two cold launches, actual UILabel bounds and subtree PNGs
-status: open
+status: settled
+settled: 2026-12-27T12:42Z
+outcome: false
+evidence: Port Live 11 first network article occupied one point with zero-height labels. Both cold launches rendered both totals at 336 points.
+brier: 0.5625
 ---
 With intrinsic height at assigned width the same two fixed-height chart
 fixtures will now show readable title and total pixels on both views.
