@@ -1,0 +1,75 @@
+# Content sharing and retained dependency holds are isolated from Texture storage and retirement (2026-12-27)
+
+Status: open; recorded before the integration. No live Paper data or production
+store was read or changed.
+
+## Problem
+
+`internal/contentmanifest` and `internal/retentiondeps` were added by
+`78af85fa20` as additive, tested packages, but nothing calls them:
+
+1. **Content blocks are a side store, not derived storage.** A Texture
+   revision is written as a full `choir.texture_revision` object
+   (`internal/store/texture.go`, `internal/store/lifecycle.go`,
+   `internal/store/texture_turn.go`) into `og_objects`/`og_bodies`; every
+   revision repeats `content`, `body_doc`, source entities and other shared
+   bytes. `internal/contentmanifest` writes immutable SHA-256 blocks into a
+   filesystem directory beside a store and is never invoked by the canonical
+   Texture write/replay path. No production-schema parity test proves that a
+   shared-block representation reconstructs the exact original revision bytes
+   and hash, isolates owners, survives an interrupted write, or restores and
+   rolls back exactly.
+2. **Retirement choices ignore content dependencies and real readers.** The
+   existing retirement planners (`internal/store/texture_source_set_retire.go`,
+   `run_memory_retire.go`, `telemetry_retire.go`, `actor_wake_retire.go`) make
+   their own decisions. `internal/retentiondeps` is an in-memory ledger with
+   no bridge to `storagelifecycle`'s derived baseline/declarations (where
+   historical readers, dependencies, privacy, hot lookback and restore stay
+   unknown/retained) or to the real code readers listed in the storage
+   redesign. A shared block or revision has no live dependency accounting, and
+   an unknown, live or unsupported reader cannot block a planned retirement.
+3. **Cost evidence is missing.** The recorded first-slice design explicitly
+   lists content manifests as unwired and says no production block-manifest
+   writer or migration exists (`docs/design/storage-redesign-first-slice-2026-12-27.md`
+   §6). There is no measurement of the physical guest-store cost versus the
+   logical shared-payload saving, and no list of what remains before any
+   activation or reclamation.
+
+## Evidence
+
+- `internal/contentmanifest/store.go` only has `Open(dir)` and filesystem
+  blocks; grep for callers finds only its own test.
+- `internal/retentiondeps/ledger.go` only has an in-memory `Ledger`; grep for
+  callers finds only its own test.
+- `internal/store/texture.go:512` (`createRevision`) and
+  `internal/store/lifecycle.go:4450+` / `texture_turn.go` build the complete
+  `types.Revision` body and write it through the projection tape into
+  `og_bodies` (via `internal/store/project.go:249`, `projectObject`).
+- `internal/objectgraph/sql_store.go` reads full `og_bodies.body` in
+  `scanObject`/`attachBodies`; direct SQL readers include
+  `internal/store/texture_source_set_retire.go:623` and
+  `internal/store/object_graph_fingerprints.go:59`.
+- The storage redesign reader inventory and unknown-retained baseline are in
+  `docs/design/storage-redesign-first-slice-2026-12-27.md` §3 and
+  `docs/evidence/storage-lifecycle-inventory-2026-12-27.json`.
+
+## Belief
+
+Integrating the shared immutable blocks into the guest store's derived
+representation, rebuilt in the same transaction as the canonical projection
+write/replay and verified by exact body byte/revision-hash parity, can store
+unchanged revision content once per owner without changing the canonical tape,
+revision identity or authority. It can be activated only in an isolated copy
+(`EnableTextureContentSharing`), not in production boot. A retirement plan
+that projects the same derived content nodes into `retentiondeps` and also
+loads real reader holds from the lifecycle baseline/declarations will refuse
+every unknown, live or unsupported reader, and will delete nothing.
+
+## Remaining error
+
+The measurement is fixture-scale, not a Paper reading; no live migration,
+activation, deletion, reclamation or archive-reader cutover is proved. Raw SQL
+body readers outside the objectgraph (witness query, vocabulary migration and
+residue import) still read the stored `og_bodies.body` bytes directly and are
+explicitly outside the opt-in representation. The canonical tape remains
+unchanged and still holds full canonical revision bodies.
