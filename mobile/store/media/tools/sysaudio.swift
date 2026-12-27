@@ -3,8 +3,8 @@
 // It is compiled by capture-sim.sh into the scratch directory (`swiftc -O`), never shipped, never linked into AutoradioKit, and not counted by
 // scripts/check-autoradio-native-boundary (it counts only AutoradioKit, exact-package/apple and AutoradioLab/modules).
 //
-// Record the Mac's system audio (what apps play) to a WAV file with ScreenCaptureKit.
-// usage: sysaudio <out.wav> <seconds>     (stops early on SIGINT/SIGTERM; needs Screen Recording permission for the terminal)
+// Record only the selected app process to a WAV file with ScreenCaptureKit.
+// usage: sysaudio <out.wav> <seconds> <app-pid>     (stops early on SIGINT/SIGTERM; needs Screen Recording permission for the terminal)
 import ScreenCaptureKit
 import AVFoundation
 import Foundation
@@ -28,11 +28,11 @@ final class Rec: NSObject, SCStreamOutput, SCStreamDelegate {
         let st = CMSampleBufferCopyPCMDataIntoAudioBufferList(sb, at: 0, frameCount: Int32(n), into: buf.mutableAudioBufferList)
         if st == noErr { try? file?.write(from: buf); frames += Int64(n) }
     }
-    func stream(_ stream: SCStream, didStopWithError error: Error) { FileHandle.standardError.write("stopped: \(error.localizedDescription)\n".data(using: .utf8)!) }
+    func stream(_ stream: SCStream, didStopWithError error: Error) { FileHandle.standardError.write("stopped: \(error.localizedDescription)\n".data(using: .utf8)!); exit(1) }
 }
 
 let args = CommandLine.arguments
-guard args.count >= 3, let secs = Double(args[2]) else { print("usage: sysaudio <out.wav> <seconds>"); exit(2) }
+guard args.count == 4, let secs = Double(args[2]), secs > 0, let pid = Int32(args[3]), pid > 0 else { print("usage: sysaudio <out.wav> <seconds> <app-pid>"); exit(2) }
 let rec = Rec(url: URL(fileURLWithPath: args[1]))
 var stream: SCStream?
 let done = DispatchSemaphore(value: 0)
@@ -44,7 +44,10 @@ Task {
     do {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else { print("no display"); exit(1) }
-        let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        guard let app = content.applications.first(where: { $0.processID == pid }) else {
+            print("Simulator app is unavailable for isolated recording"); exit(1)
+        }
+        let filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
         let cfg = SCStreamConfiguration()
         cfg.capturesAudio = true; cfg.excludesCurrentProcessAudio = true; cfg.sampleRate = 48000; cfg.channelCount = 2
         cfg.width = 64; cfg.height = 36; cfg.minimumFrameInterval = CMTime(value: 1, timescale: 1)

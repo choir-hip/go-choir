@@ -1,0 +1,41 @@
+#!/bin/sh
+# Failure list: missing still, failed frame extraction, failed audio recorder,
+# or a previous run's take incorrectly produces a successful capture.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/mobile/store/media" "$tmp/mobile/scripts" "$tmp/bin"
+sed "s|/usr/bin/xcrun|xcrun|g" "$(dirname "$0")/capture-sim.sh" > "$tmp/mobile/store/media/capture-sim.sh"
+cd "$tmp"
+export PATH="$tmp/bin:$PATH" AR_SIM_NAME=fixture AR_QA_KEYFILE="$tmp/key" TMPDIR="$tmp"
+touch key
+printf '#!/bin/sh\necho fake\n' > mobile/scripts/sim-device.sh
+printf '#!/bin/sh\nexit 0\n' > bin/sleep
+printf '#!/bin/sh\n[ "$1" != --sdk ]\n' > bin/xcrun
+printf '#!/bin/sh\nexit 1\n' > bin/ffmpeg
+cp bin/ffmpeg bin/swiftc
+chmod +x bin/* mobile/scripts/sim-device.sh
+cat > mobile/scripts/proof-common.sh <<'END'
+SCRATCH="$TMPDIR/work"; mkdir -p "$SCRATCH"
+DRIVES_FAILED=""; APP=fake; DD=fake
+SIM() { echo "$TMPDIR/container"; }
+step() { :; }
+wait_() { :; }
+place() { :; }
+run_drive() {
+  if [ "${GOOD:-}" = yes ]; then printf image > "$SHOTS/t-$1.png"; fi
+  return 0
+}
+END
+printf 'proof_key_cleanup() { :; }\n' > mobile/scripts/proof-key.sh
+mkdir -p take/audio; echo previous > take/audio/live.wav
+for group in stills themes clips take invalid; do
+  if sh mobile/store/media/capture-sim.sh --version 1.2 --cap-dir "$tmp/$group" --only "$group" >"$tmp/log" 2>&1; then
+    echo "accepted failed $group"; exit 1
+  fi
+  grep -q 'capture-sim:' "$tmp/log" || { cat "$tmp/log"; exit 1; }
+done
+echo "missing stills, themes, clips, audio and invalid selection refused"
+grep -qx previous take/audio/live.wav
+GOOD=yes sh mobile/store/media/capture-sim.sh --version 1.2 --cap-dir "$tmp/good" --only themes
+test "$(ls good/*.png | wc -l)" -eq 3
