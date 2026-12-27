@@ -1,0 +1,81 @@
+---
+date: 2026-12-27
+title: Durable newsroom atomic batch crash recovery and incremental delta checkpoints
+class: orange
+---
+What: Add an in-memory staged guest transaction (`internal/objectgraph.StagedStore`
++ `internal/store.GuestTx`) that overlays reads on the real guest store and
+flushes all staged worldmachine objects/edges, commitment records, the combined
+learning-inbox checkpoint command and trajectory subject-ref updates in ONE
+existing `SQLStore.PutBatchConditional` SQLite transaction. Add one-batch
+editorial transactions (`BeginBatch`/`CommitBatch`/`RollbackBatch`, with
+`Cursor`/`Events`/`Witness` reading the open transaction) and projection scope
+binding (`BindScope`) in `internal/editorial`. Persist a canonical
+`newsroom:batch:<id>` intent commitment record before processing; keep research
+precommit and report records as separate content-checked canonical commits
+(refusing a changed body under the same record id); refuse changed content
+under the same batch or capture id. Replace per-batch full engine/desk/front
+checkpoint records with a one-time baseline v1 plus incremental delta records
+(append-only tails for wakes, projections, editions, lessons, scores,
+nominations, no-ops, incidents and other logs; map upserts/deletes for mutable
+collections; append-only publication revisions), carrying the batch's
+canonical projection events in the engine delta journal. On reopen reconcile
+the editorial projection from the committed guest journal (never discarding
+canonical evidence), restore the delta chains, close persisted open
+obligations and uncommitted batch intents once as `interrupted by a restart`,
+record `InterruptedBatchRecord` and surface it on the receipt, and never
+resume a crashed run or repeat research. `ProcessBatch` runs the same
+deterministic policy core inside this transaction; the offline path is
+unchanged. No production boot hook, live capture route, new object kind,
+custodian, package desk activation, provider/network call or live write.
+Why: The adapter in `3d0e810518` only tolerated clean stops between batches and
+wrote full checkpoint copies each batch; a mid-batch crash across guest
+worldmachine, editorial cursor, trajectory/learning checkpoint and commitment
+records was refused or replayed, and checkpoint storage grew superlinearly
+([problem](../problems/durable-newsroom-midbatch-crash-and-checkpoint-copy-growth-2026-12-27.md)).
+This continues K27 N1/N2 durable trajectories and capture adapter work before
+any paired holdout or production wiring. Class correction: the earlier adapter
+change touched runtime behavior/APIs and is recorded as orange with rollback
+revert; this follow-up is orange as well.
+Proof: Local bounded deterministic tests only, disposable guest SQLite stores,
+no provider/network call, live data or push:
+`GOTOOLCHAIN=go1.26.10 GOMAXPROCS=2 GOFLAGS=-mod=mod go test -p 2 -count=1 ./internal/newsroom ./internal/editorial ./internal/types`
+passes the original offline suite, the earlier five durable tests and the new
+tests in `internal/newsroom/durable_crash_test.go`:
+`TestDurableMidBatchCrashBoundariesReopenWithoutRepeatOrLoss` (injected
+interruptions at before/after batch intent, precommit, report, checkpoint and
+projection; canonical precommit/report evidence intact; interrupted input
+intent retained; duplicate interrupted delivery no-op and changed content
+refused; obligations closed once; no repeated research; clean suffix receipt
+and edition-witness parity for committed crashes),
+`TestDurableRecoveryClosureCommitCrashRetriesOnce` (before/after recovery
+closure commit), `TestDurableDuplicateDeliveryAndContentConflict`,
+`TestDurableScopedIdentityIsolation` (shared guest store scopes, projection
+scope refusal, changed scenario refusal) and
+`TestDurableCheckpointDeltasBoundedNotWholeCopies` (engine/desk/front delta
+records bounded and not whole copies; clean reopen parity). Focused
+`internal/store` replay/worldmachine tests also pass. Not proved: production
+boot/routing activation, PostgreSQL host parity, live model-driven Research/
+front policy quality, paired holdout savings, K23 recovery proof, and N1/N2
+two-seat review. Claim `20261227T2345Z-k27-durable-newsroom-midbatch-crash`
+remains open.
+Replaced: The clean-stop-only durable batch path and per-batch full
+engine/desk/front checkpoint writes of `3d0e810518`. Legacy full-snapshot
+records remain readable on reopen; no production code path was replaced or
+wired.
+Undo: Revert this change's commits; the staged guest/editorial transaction
+primitives and delta checkpoint state are additive, the old full snapshot
+format is still accepted on open, and the offline `Open`/`Resume` path is
+unchanged.
+Protected surfaces: local disposable or test-chosen guest SQLite store and
+editorial projection paths only; existing kernel-commons kinds
+(`choir.trajectory`, `choir.commitment_record`, `choir.wm_*`) under their
+existing writers; no production tape/evidence, canonical Texture writes, route
+projection, acceptance, provider calls, auth or privacy changes.
+Limitations: The durable adapter remains offline/deterministic with no live
+provider/model call, no production capture worker or boot hook, no PostgreSQL
+platform parity, no live migration/activation and no new package desk or
+custodian. A batch interrupted before its atomic guest checkpoint is recorded
+as interrupted with its input intent retained and its obligations closed; it
+is not resumed. Reopen of committed state catches up only the derived
+editorial projection from the canonical guest journal.

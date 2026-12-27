@@ -2,6 +2,7 @@ package newsroom
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
@@ -40,6 +41,21 @@ func (e *Engine) BuildReceipt() Receipt {
 		NoOps:            append([]NoOpRecord(nil), e.noops...),
 		Editions:         append([]EditionRecord(nil), e.editions...),
 		Restart:          e.restart,
+		InterruptedBatches: func() []InterruptedBatchRecord {
+			if len(e.interruptedBatches) == 0 {
+				return nil
+			}
+			ids := make([]string, 0, len(e.interruptedBatches))
+			for id := range e.interruptedBatches {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			out := make([]InterruptedBatchRecord, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, e.interruptedBatches[id])
+			}
+			return out
+		}(),
 	}
 	r.Costs = e.buildCostLedger()
 	r.Digest = ""

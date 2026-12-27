@@ -164,6 +164,7 @@ type durableEngineSnapshot struct {
 	OpenObligations       map[string]Obligation                `json:"open_obligations,omitempty"`
 	ObligationOrder       []string                             `json:"obligation_order,omitempty"`
 	Restart               *RestartRecord                       `json:"restart,omitempty"`
+	InterruptedBatches    map[string]InterruptedBatchRecord    `json:"interrupted_batches,omitempty"`
 	Emitted               map[string]string                    `json:"emitted,omitempty"`
 	ProjSeq               uint64                               `json:"proj_seq"`
 	ProjectionCursor      editorial.Cursor                     `json:"projection_cursor"`
@@ -356,7 +357,8 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 		DeliveryOutcomes: append([]DeliveryOutcome(nil), e.deliveryOutcomes...),
 		Conflicts:        append([]ConflictRecord(nil), e.conflicts...), NoOps: append([]NoOpRecord(nil), e.noops...),
 		OpenObligations: map[string]Obligation{}, ObligationOrder: append([]string(nil), e.obligationOrder...),
-		Restart: e.restart, Emitted: map[string]string{}, ProjSeq: e.projSeq,
+		Restart: e.restart, InterruptedBatches: map[string]InterruptedBatchRecord{},
+		Emitted: map[string]string{}, ProjSeq: e.projSeq,
 		ProjectionCursor: e.projCursor, CommitmentIDs: map[string]bool{},
 		IncidentOrder: append([]string(nil), e.incidentOrder...),
 	}
@@ -420,6 +422,9 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 	}
 	for k, v := range e.openObligations {
 		s.OpenObligations[k] = v
+	}
+	for k, v := range e.interruptedBatches {
+		s.InterruptedBatches[k] = v
 	}
 	for k, v := range e.emitted {
 		s.Emitted[k] = v
@@ -546,6 +551,10 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	}
 	e.obligationOrder = append([]string(nil), s.ObligationOrder...)
 	e.restart = s.Restart
+	e.interruptedBatches = map[string]InterruptedBatchRecord{}
+	for k, v := range s.InterruptedBatches {
+		e.interruptedBatches[k] = v
+	}
 	e.emitted = map[string]string{}
 	for k, v := range s.Emitted {
 		e.emitted[k] = v

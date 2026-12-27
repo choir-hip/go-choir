@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +38,7 @@ type DurableOptions struct {
 	ProjectionPath string
 	Fresh          bool
 	Research       ResearchExecutor
+	hooks          *durableHooks
 }
 
 // ResearchEvidence is one durable capture available to the research desk.
@@ -138,7 +138,15 @@ func (EvidenceResearchExecutor) Execute(_ context.Context, in ResearchInput) (Re
 }
 
 type durableRuntime struct {
-	executor ResearchExecutor
+	executor       ResearchExecutor
+	hooks          *durableHooks
+	realWM         *worldmachine.Store
+	tx             *choirstore.GuestTx
+	prevEngine     *durableEngineSnapshot
+	prevDesks      map[string]*durableDeskSnapshot
+	prevFront      *durableFrontSnapshot
+	batchProjStart int
+	active         bool
 }
 
 func (e *Engine) researchExecutor() ResearchExecutor {
@@ -191,33 +199,34 @@ func deskTrajectoryID(ownerID, computerID, deskID string) string {
 
 func newDurableEngineScaffold(sc Scenario, opts DurableOptions, wm *worldmachine.Store, proj *editorial.Projection, cur editorial.Cursor, guest *choirstore.Store) *Engine {
 	e := &Engine{
-		sc:                sc,
-		opts:              RunOptions{ProjectionPath: opts.ProjectionPath},
-		wm:                wm,
-		proj:              proj,
-		projPath:          opts.ProjectionPath,
-		projEpoch:         sc.Epoch,
-		projCursor:        cur,
-		emitted:           map[string]string{},
-		desks:             map[string]*deskState{},
-		incidents:         map[string]*incidentState{},
-		captures:          map[string]*captureState{},
-		sourceKeys:        map[string]string{},
-		predictions:       map[string]*PredictionRecord{},
-		research:          map[string]*ResearchRun{},
-		publications:      map[string]*PublicationRecord{},
-		storiesByDoc:      map[string]*PublicationRecord{},
-		storyByIncident:   map[string]*PublicationRecord{},
-		prominenceByEvent: map[string]prominenceEntry{},
-		nominationByID:    map[string]NominationRecord{},
-		front:             newFrontState(),
-		openObligations:   map[string]Obligation{},
-		lessonSeen:        map[string]bool{},
-		processedIDs:      map[string]bool{},
-		batchDigests:      map[string]string{},
-		commitmentIDs:     map[string]bool{},
-		guest:             guest,
-		durable:           &durableRuntime{executor: opts.Research},
+		sc:                 sc,
+		opts:               RunOptions{ProjectionPath: opts.ProjectionPath},
+		wm:                 wm,
+		proj:               proj,
+		projPath:           opts.ProjectionPath,
+		projEpoch:          sc.Epoch,
+		projCursor:         cur,
+		emitted:            map[string]string{},
+		desks:              map[string]*deskState{},
+		incidents:          map[string]*incidentState{},
+		captures:           map[string]*captureState{},
+		sourceKeys:         map[string]string{},
+		predictions:        map[string]*PredictionRecord{},
+		research:           map[string]*ResearchRun{},
+		publications:       map[string]*PublicationRecord{},
+		storiesByDoc:       map[string]*PublicationRecord{},
+		storyByIncident:    map[string]*PublicationRecord{},
+		prominenceByEvent:  map[string]prominenceEntry{},
+		nominationByID:     map[string]NominationRecord{},
+		front:              newFrontState(),
+		openObligations:    map[string]Obligation{},
+		lessonSeen:         map[string]bool{},
+		processedIDs:       map[string]bool{},
+		batchDigests:       map[string]string{},
+		commitmentIDs:      map[string]bool{},
+		interruptedBatches: map[string]InterruptedBatchRecord{},
+		guest:              guest,
+		durable:            &durableRuntime{executor: opts.Research, hooks: opts.hooks, realWM: wm, prevDesks: map[string]*durableDeskSnapshot{}},
 	}
 	policies := map[string]BeatPolicy{}
 	for _, p := range sc.Policies {
@@ -249,9 +258,9 @@ func newDurableEngineScaffold(sc Scenario, opts DurableOptions, wm *worldmachine
 
 // OpenDurable opens (or creates) the durable K27 engine backed by a real guest
 // store and a persisted worldmachine/editorial projection. On reopen it reads
-// the latest checkpoint and trajectory records; it never replays processed
-// scenario batches. Persisted open obligations are closed as interrupted by a
-// restart and never resumed.
+// the latest checkpoint and trajectory delta chain; it never replays processed
+// scenario batches. Persisted open obligations and uncommitted batch intents
+// are closed as interrupted by a restart once and never resumed.
 func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -275,7 +284,7 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 		_ = guest.Close()
 		return nil, err
 	}
-	wm := guest.WorldMachine(sc.OwnerID, sc.ComputerID)
+	realWM := guest.WorldMachine(sc.OwnerID, sc.ComputerID)
 	proj, err := editorial.Open(opts.ProjectionPath)
 	if err != nil {
 		return cleanup(fmt.Errorf("open editorial projection: %w", err))
@@ -288,23 +297,14 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	if err != nil {
 		return closeProj(fmt.Errorf("read projection cursor: %w", err))
 	}
-	e := newDurableEngineScaffold(sc, opts, wm, proj, cur, guest)
+	e := newDurableEngineScaffold(sc, opts, realWM, proj, cur, guest)
+	if err := proj.BindScope(ctx, e.scenarioCoreDigest()); err != nil {
+		return closeProj(err)
+	}
 	frontTID := deskTrajectoryID(sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID)
 	traj, err := guest.GetTrajectory(ctx, sc.OwnerID, frontTID)
 	if errors.Is(err, choirstore.ErrNotFound) {
-		// Fresh durable store: bootstrap the same worldmachine tree/entities
-		// as the offline path, create durable desk/front trajectory records,
-		// and persist the initial checkpoint at state version 1.
-		if err := e.bootstrapDurableWorld(ctx); err != nil {
-			return closeProj(err)
-		}
-		if err := e.createDurableTrajectories(ctx); err != nil {
-			return closeProj(err)
-		}
-		if err := e.persistDurable(ctx, Batch{ID: "", At: sc.Start}); err != nil {
-			return closeProj(fmt.Errorf("persist initial durable state: %w", err))
-		}
-		return e, nil
+		return e.bootstrapDurableFresh(ctx)
 	}
 	if err != nil {
 		return closeProj(fmt.Errorf("load front trajectory: %w", err))
@@ -313,39 +313,32 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	if engineRecID == "" {
 		return closeProj(fmt.Errorf("front trajectory %s has no latest_engine_record", frontTID))
 	}
-	rec, err := guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, engineRecID)
+	saved, journal, err := loadEngineCheckpointChain(ctx, guest, sc.OwnerID, sc.ComputerID, engineRecID)
 	if err != nil {
-		return closeProj(fmt.Errorf("load engine checkpoint %s: %w", engineRecID, err))
-	}
-	if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-		return closeProj(fmt.Errorf("engine checkpoint %s is missing or malformed", engineRecID))
-	}
-	var saved durableEngineSnapshot
-	if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &saved); err != nil {
-		return closeProj(fmt.Errorf("decode engine checkpoint %s: %w", engineRecID, err))
-	}
-	if cur.HeadSequence != saved.ProjectionCursor.HeadSequence || cur.HeadDigest != saved.ProjectionCursor.HeadDigest ||
-		cur.Digest != saved.ProjectionCursor.Digest || cur.Epoch != saved.ProjectionCursor.Epoch {
-		return closeProj(fmt.Errorf("durable projection cursor %d/%s/%s does not match checkpoint %d/%s/%s",
-			cur.HeadSequence, cur.Digest, cur.Epoch,
-			saved.ProjectionCursor.HeadSequence, saved.ProjectionCursor.Digest, saved.ProjectionCursor.Epoch))
-	}
-	if err := e.restoreEngineSnapshot(&saved); err != nil {
 		return closeProj(err)
 	}
+	cur, journal, err = reconcileEditorialJournal(ctx, proj, sc.Epoch, journal, saved.ProjectionCursor)
+	if err != nil {
+		return closeProj(err)
+	}
+	if err := e.restoreEngineSnapshot(saved); err != nil {
+		return closeProj(err)
+	}
+	e.projCursor = cur
+	e.projEvents = append([]editorial.Event(nil), journal...)
 	// Restore distinct front trajectory state.
 	frontSnapRecID := strings.TrimSpace(traj.SubjectRefs["latest_snapshot_record"])
-	frontRec, err := guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, frontSnapRecID)
-	if err != nil || frontRec == nil || frontRec.Learning == nil || frontRec.Learning.DeskTrajectory == nil {
-		return closeProj(fmt.Errorf("front trajectory snapshot %s missing: %v", frontSnapRecID, err))
+	if frontSnapRecID == "" {
+		return closeProj(fmt.Errorf("front trajectory %s has no latest_snapshot_record", frontTID))
 	}
-	var frontSnap durableFrontSnapshot
-	if err := json.Unmarshal(frontRec.Learning.DeskTrajectory.State, &frontSnap); err != nil {
-		return closeProj(fmt.Errorf("decode front trajectory snapshot: %w", err))
+	frontSnap, err := loadFrontSnapshotChain(ctx, guest, sc.OwnerID, sc.ComputerID, frontSnapRecID)
+	if err != nil {
+		return closeProj(err)
 	}
-	e.front = restoreFront(&frontSnap)
+	e.front = restoreFront(frontSnap)
 	// Restore each beat desk trajectory snapshot.
 	e.incidents = map[string]*incidentState{}
+	prevDesks := map[string]*durableDeskSnapshot{}
 	for _, deskID := range e.deskOrder {
 		tid := deskTrajectoryID(sc.OwnerID, sc.ComputerID, deskID)
 		deskTraj, err := guest.GetTrajectory(ctx, sc.OwnerID, tid)
@@ -353,15 +346,15 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 			return closeProj(fmt.Errorf("load desk trajectory %s: %w", deskID, err))
 		}
 		snapID := strings.TrimSpace(deskTraj.SubjectRefs["latest_snapshot_record"])
-		deskRec, err := guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, snapID)
-		if err != nil || deskRec == nil || deskRec.Learning == nil || deskRec.Learning.DeskTrajectory == nil {
-			return closeProj(fmt.Errorf("desk trajectory snapshot %s missing: %v", snapID, err))
+		if snapID == "" {
+			return closeProj(fmt.Errorf("desk trajectory %s has no latest_snapshot_record", deskID))
 		}
-		var ds durableDeskSnapshot
-		if err := json.Unmarshal(deskRec.Learning.DeskTrajectory.State, &ds); err != nil {
-			return closeProj(fmt.Errorf("decode desk trajectory %s: %w", deskID, err))
+		ds, err := loadDeskSnapshotChain(ctx, guest, sc.OwnerID, sc.ComputerID, snapID, deskID)
+		if err != nil {
+			return closeProj(err)
 		}
-		e.desks[deskID] = restoreDesk(&ds)
+		e.desks[deskID] = restoreDesk(ds)
+		prevDesks[deskID] = ds
 	}
 	for _, id := range saved.IncidentOrder {
 		if inc := e.incidentByID(id); inc != nil {
@@ -380,20 +373,79 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 			}
 		}
 	}
-	if events, err := proj.Events(ctx); err == nil {
-		e.projEvents = events
-	} else {
-		return closeProj(fmt.Errorf("load projection event log: %w", err))
+	prevEngine, err := cloneEngineSnapshot(saved)
+	if err != nil {
+		return closeProj(fmt.Errorf("clone restored checkpoint: %w", err))
 	}
-	// Crash/interruption contract: persisted open obligations close once as
-	// interrupted by a restart, never resumed. Persist the closure so a later
-	// clean open does not restore them.
+	e.durable.prevEngine = prevEngine
+	e.durable.prevDesks = prevDesks
+	e.durable.prevFront = frontSnap
+	if err := e.recoverDurableState(ctx); err != nil {
+		return closeProj(err)
+	}
+	return e, nil
+}
+
+func (e *Engine) bootstrapDurableFresh(ctx context.Context) (*Engine, error) {
+	writeCtx := durableCtx(ctx)
+	rt := e.durable
+	tx := e.guest.BeginGuestTx(e.sc.OwnerID, e.sc.ComputerID)
+	rt.tx = tx
+	rt.batchProjStart = len(e.projEvents)
+	rt.active = true
+	e.wm = tx.WorldMachine()
+	restoreWM := func() {
+		e.wm = rt.realWM
+		rt.tx = nil
+		rt.active = false
+	}
+	if err := e.bootstrapDurableWorld(writeCtx); err != nil {
+		restoreWM()
+		return nil, e.bootstrapError(err)
+	}
+	if err := e.createDurableTrajectories(writeCtx, tx); err != nil {
+		restoreWM()
+		return nil, e.bootstrapError(err)
+	}
+	baselineBatch := Batch{ID: "", At: e.sc.Start}
+	staged, err := e.stageDurableCheckpoint(writeCtx, tx, baselineBatch, 1, "", nil)
+	if err != nil {
+		restoreWM()
+		return nil, e.bootstrapError(fmt.Errorf("persist initial durable state: %w", err))
+	}
+	if err := tx.Commit(writeCtx); err != nil {
+		restoreWM()
+		return nil, e.bootstrapError(fmt.Errorf("commit initial durable state: %w", err))
+	}
+	e.applyStagedCheckpoint(staged, 1)
+	e.guest.ResetWorldMachineSnapshotCache()
+	restoreWM()
+	return e, nil
+}
+
+func (e *Engine) bootstrapError(err error) error {
+	_ = e.proj.Close()
+	_ = e.guest.Close()
+	return err
+}
+
+func (e *Engine) recoverDurableState(ctx context.Context) error {
+	writeCtx := durableCtx(ctx)
+	rt := e.durable
+	closedAt := e.lastBatchAt
+	if closedAt.IsZero() {
+		closedAt = e.sc.Start
+	}
+	restart := e.restart
+	if restart == nil {
+		restart = &RestartRecord{}
+	}
+	closedSet := map[string]bool{}
+	for _, c := range restart.ClosedObligations {
+		closedSet[c.ID] = true
+	}
+	changed := false
 	if len(e.openObligations) > 0 {
-		closedAt := e.lastBatchAt
-		if closedAt.IsZero() {
-			closedAt = e.sc.Start
-		}
-		restart := &RestartRecord{}
 		for _, id := range e.obligationOrder {
 			ob, ok := e.openObligations[id]
 			if !ok {
@@ -407,18 +459,180 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 					run.CompletedAt = nil
 				}
 			}
-			restart.ClosedObligations = append(restart.ClosedObligations, ClosedObligation{
-				ID: ob.ID, Kind: ob.Kind, DeskID: ob.DeskID, QuestionKey: ob.QuestionKey,
-				Reason: "interrupted by a restart", Resumed: false, ClosedAt: closedAt,
-			})
+			if !closedSet[ob.ID] {
+				restart.ClosedObligations = append(restart.ClosedObligations, ClosedObligation{
+					ID: ob.ID, Kind: ob.Kind, DeskID: ob.DeskID, QuestionKey: ob.QuestionKey,
+					Reason: "interrupted by a restart", Resumed: false, ClosedAt: closedAt,
+				})
+				closedSet[ob.ID] = true
+			}
+			changed = true
 		}
-		e.restart = restart
 		e.openObligations = map[string]Obligation{}
-		if err := e.persistDurable(ctx, Batch{ID: "", At: closedAt}); err != nil {
-			return closeProj(fmt.Errorf("persist interrupted obligation closure: %w", err))
-		}
 	}
-	return e, nil
+	intents, err := e.guest.ListCommitmentRecordsBySubjectRef(ctx, e.sc.OwnerID, e.sc.ComputerID, "record_kind", durableBatchIntentKind, 100000)
+	if err != nil {
+		return fmt.Errorf("list durable batch intents: %w", err)
+	}
+	sort.Slice(intents, func(i, j int) bool {
+		if intents[i].Observation.ObservedAt != intents[j].Observation.ObservedAt {
+			return intents[i].Observation.ObservedAt < intents[j].Observation.ObservedAt
+		}
+		return intents[i].RecordID < intents[j].RecordID
+	})
+	for _, rec := range intents {
+		var intent durableBatchIntent
+		if err := json.Unmarshal([]byte(rec.Observation.Excerpt), &intent); err != nil {
+			return fmt.Errorf("decode batch intent %s: %w", rec.RecordID, err)
+		}
+		if strings.TrimSpace(intent.BatchID) == "" {
+			return fmt.Errorf("batch intent %s has no batch id", rec.RecordID)
+		}
+		if got := shaHex(mustJSON(intent.Batch)); got != intent.BatchDigest {
+			return fmt.Errorf("batch intent %s digest %s does not match input %s", rec.RecordID, intent.BatchDigest, got)
+		}
+		if e.processedIDs[intent.BatchID] {
+			if prev := e.batchDigests[intent.BatchID]; prev != "" && prev != intent.BatchDigest {
+				return fmt.Errorf("newsroom batch %q conflicts with already accepted content", intent.BatchID)
+			}
+			continue
+		}
+		if existing, ok := e.interruptedBatches[intent.BatchID]; ok {
+			if existing.Digest != intent.BatchDigest {
+				return fmt.Errorf("newsroom interrupted batch %q conflicts with already recorded content", intent.BatchID)
+			}
+			continue
+		}
+		batchClosedAt := closedAt
+		if intent.Batch.At.After(batchClosedAt) {
+			batchClosedAt = intent.Batch.At
+		}
+		recs, err := e.guest.ListCommitmentRecordsBySubjectRef(ctx, e.sc.OwnerID, e.sc.ComputerID, "batch_id", intent.BatchID, 100000)
+		if err != nil {
+			return fmt.Errorf("list interrupted batch %s evidence: %w", intent.BatchID, err)
+		}
+		sort.Slice(recs, func(i, j int) bool { return recs[i].RecordID < recs[j].RecordID })
+		var casts []types.CommitmentRecord
+		reportsByParent := map[string][]types.CommitmentRecord{}
+		for _, rec := range recs {
+			if rec.Kind == types.CommitmentKindPrecommit && rec.Precommit != nil {
+				casts = append(casts, rec)
+			} else if rec.Kind == types.CommitmentKindReport && rec.Report != nil {
+				reportsByParent[rec.ParentID] = append(reportsByParent[rec.ParentID], rec)
+			}
+		}
+		for _, cast := range casts {
+			qk := strings.TrimSpace(cast.SubjectRefs["question_key"])
+			if qk == "" {
+				qk = strings.ToLower(strings.TrimSpace(cast.Precommit.Question))
+			}
+			desks := parseCastDesks(cast)
+			runID := strings.TrimPrefix(cast.RecordID, "research:cast:")
+			reports := reportsByParent[cast.RecordID]
+			run := e.research[qk]
+			if run == nil {
+				started := parseCommitmentTime(cast.Observation.ObservedAt)
+				if started.IsZero() {
+					started = parseCommitmentTime(cast.Provenance.CommittedAt)
+				}
+				run = &ResearchRun{
+					ID: runID, QuestionKey: qk, Question: cast.Precommit.Question,
+					RequestedBy: append([]string(nil), desks...), Status: "interrupted_by_restart",
+					StartedAt: started, ClosedReason: "interrupted by a restart",
+					Casts: []types.CommitmentRecord{cast}, Reports: append([]types.CommitmentRecord(nil), reports...),
+				}
+				if len(reports) > 0 {
+					run.ResultID = runID + ":result"
+					run.Answer = reports[0].Observation.Excerpt
+					run.Sufficient = reports[0].Report != nil && strings.TrimSpace(reports[0].Report.Summary) != ""
+					run.EvidenceCaptureIDs = append([]string(nil), reports[0].EvidenceRefs...)
+					run.EvidenceSource = reports[0].Observation.SourceRef
+					for _, rep := range reports {
+						run.Attributions = append(run.Attributions, ResearchAttribution{
+							DeskID: rep.Addressee, DeskEntityID: rep.Addressee, IncidentID: rep.SubjectRefs["incident_id"],
+							RequestID: strings.TrimPrefix(rep.RecordID, "research:report:"), ResultID: run.ResultID,
+						})
+					}
+				}
+				e.research[qk] = run
+				e.researchOrder = append(e.researchOrder, qk)
+			} else if run.Status == "pending" {
+				run.Status = "interrupted_by_restart"
+				run.ClosedReason = "interrupted by a restart"
+				run.CompletedAt = nil
+			}
+			obID := walkID("obligation", "research", qk)
+			if !closedSet[obID] {
+				deskID := ""
+				if len(desks) > 0 {
+					deskID = desks[0]
+				}
+				restart.ClosedObligations = append(restart.ClosedObligations, ClosedObligation{
+					ID: obID, Kind: "research", DeskID: deskID, QuestionKey: qk,
+					Reason: "interrupted by a restart", Resumed: false, ClosedAt: batchClosedAt,
+				})
+				closedSet[obID] = true
+			}
+		}
+		e.interruptedBatches[intent.BatchID] = InterruptedBatchRecord{
+			ID: intent.BatchID, Digest: intent.BatchDigest, InputRecordID: rec.RecordID,
+			At: intent.Batch.At, InterruptedAt: batchClosedAt, Reason: "interrupted by a restart",
+		}
+		e.processedIDs[intent.BatchID] = true
+		if e.batchDigests == nil {
+			e.batchDigests = map[string]string{}
+		}
+		e.batchDigests[intent.BatchID] = intent.BatchDigest
+		if intent.PreviousProcessedBatches >= e.processedBatches {
+			e.processedBatches = intent.PreviousProcessedBatches + 1
+		}
+		if intent.Batch.At.After(e.lastBatchAt) {
+			e.lastBatchAt = intent.Batch.At
+		}
+		changed = true
+	}
+	if len(restart.ClosedObligations) > 0 || e.restart != nil {
+		e.restart = restart
+	}
+	if !changed {
+		return nil
+	}
+	nextVer := e.persistVer + 1
+	tx := e.guest.BeginGuestTx(e.sc.OwnerID, e.sc.ComputerID)
+	rt.tx = tx
+	rt.batchProjStart = len(e.projEvents)
+	rt.active = true
+	e.wm = tx.WorldMachine()
+	restoreWM := func() {
+		e.wm = rt.realWM
+		rt.tx = nil
+		rt.active = false
+	}
+	at := closedAt
+	if e.lastBatchAt.After(at) {
+		at = e.lastBatchAt
+	}
+	staged, err := e.stageDurableCheckpoint(writeCtx, tx, Batch{ID: "", At: at}, nextVer, "", nil)
+	if err != nil {
+		restoreWM()
+		return err
+	}
+	if err := rt.hooks.beforeRecovery(nextVer); err != nil {
+		restoreWM()
+		return err
+	}
+	if err := tx.Commit(writeCtx); err != nil {
+		restoreWM()
+		return fmt.Errorf("commit restart closure v%d: %w", nextVer, err)
+	}
+	if err := rt.hooks.afterRecovery(nextVer); err != nil {
+		restoreWM()
+		return err
+	}
+	e.applyStagedCheckpoint(staged, nextVer)
+	e.guest.ResetWorldMachineSnapshotCache()
+	restoreWM()
+	return nil
 }
 
 func (e *Engine) incidentByID(id string) *incidentState {
@@ -450,8 +664,15 @@ func (e *Engine) bootstrapDurableWorld(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) createDurableTrajectories(ctx context.Context) error {
-	for deskID, role := range e.trajectoryDesks() {
+func (e *Engine) createDurableTrajectories(ctx context.Context, tx *choirstore.GuestTx) error {
+	roles := e.trajectoryDesks()
+	ids := make([]string, 0, len(roles))
+	for id := range roles {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, deskID := range ids {
+		role := roles[deskID]
 		slug := ""
 		if d := e.desks[deskID]; d != nil {
 			slug = d.slug
@@ -470,230 +691,11 @@ func (e *Engine) createDurableTrajectories(ctx context.Context) error {
 			},
 			CreatedAt: e.sc.Start, UpdatedAt: e.sc.Start,
 		}
-		if _, err := e.guest.CreateTrajectoryIfAbsent(ctx, rec); err != nil {
+		if _, err := tx.CreateTrajectoryIfAbsent(durableCtx(ctx), rec); err != nil {
 			return fmt.Errorf("create %s trajectory %s: %w", role, deskID, err)
 		}
 	}
 	return nil
-}
-
-func (e *Engine) commitLearningPayload(ctx context.Context, recordID string, body types.LearningRecord, at time.Time) error {
-	if body.Version == 0 {
-		body.Version = types.LearningVersion
-	}
-	if strings.TrimSpace(body.PolicyRev) == "" {
-		body.PolicyRev = durablePolicyRev
-	}
-	if strings.TrimSpace(body.CreatedAt) == "" {
-		body.CreatedAt = at.UTC().Format(time.RFC3339Nano)
-	}
-	inbox := "learning:" + e.sc.OwnerID
-	rec := types.CommitmentRecord{
-		SchemaID: types.CommitmentRecordSchemaV1, RecordID: recordID,
-		Kind: types.CommitmentKindReport, Discrepancy: types.DiscrepancyUnresolved,
-		Provenance: types.CommitmentProvenance{
-			AgentID: durableLearningSender, ModelID: "offline-newsroom-policy",
-			Origin: types.OriginSystem, CommittedAt: at.UTC().Format(time.RFC3339Nano),
-			Desk: body.Desk,
-		},
-		EmitterKind: types.CommitmentEmitterSystem, ComputerID: e.sc.ComputerID,
-		Inbox: inbox, SenderInbox: durableLearningSender, Addressee: inbox,
-		SubjectRefs: map[string]string{
-			"decision_id": body.DecisionID, "stroke": body.Stroke,
-			"subject_ref": body.SubjectRef, "record_kind": body.Action,
-		},
-		Learning: &body,
-	}
-	req := types.CommitInboxRecordsRequest{
-		OwnerID: e.sc.OwnerID, ComputerID: e.sc.ComputerID,
-		CommandID: recordID, Records: []types.CommitmentRecord{rec},
-	}
-	digest, err := choirstore.ComputeCommitInboxRecordsDigest(req)
-	if err != nil {
-		return err
-	}
-	req.CommandDigest = digest
-	_, err = e.guest.CommitInboxRecords(durableCtx(ctx), req)
-	return err
-}
-
-func (e *Engine) persistCommitmentRecord(ctx context.Context, rec types.CommitmentRecord) error {
-	if rec.RecordID == "" {
-		return fmt.Errorf("durable commitment record requires record_id")
-	}
-	_, err := e.guest.AppendCommitmentRecord(durableCtx(ctx), e.sc.OwnerID, e.sc.ComputerID, rec)
-	if err != nil {
-		return err
-	}
-	if e.commitmentIDs == nil {
-		e.commitmentIDs = map[string]bool{}
-	}
-	e.commitmentIDs[rec.RecordID] = true
-	return nil
-}
-
-func (e *Engine) persistDurable(ctx context.Context, batch Batch) error {
-	nextVer := e.persistVer + 1
-	at := batch.At
-	if at.IsZero() {
-		at = e.lastBatchAt
-	}
-	if at.IsZero() {
-		at = e.sc.Start
-	}
-	// Research precommitments/reports are persisted as soon as they are
-	// produced (processDurableResearchRequests), so a checkpoint write does
-	// not scan earlier research history.
-	// One four-stroke learning record per desk update/front edition of this
-	// batch, committed through the existing learning inbox machinery. Only
-	// wakes appended in this batch are read.
-	if batch.ID != "" {
-		start := e.batchWakeStart
-		if start < 0 || start > len(e.wakes) {
-			start = 0
-		}
-		for _, wake := range e.wakes[start:] {
-			if wake.BatchID != batch.ID {
-				continue
-			}
-			action := "desk_trajectory_update"
-			if wake.DeskID == worldmachine.NewsroomFrontEntityID {
-				action = "front_edition"
-			}
-			lr := types.LearningRecord{
-				Version:      types.LearningVersion,
-				DecisionID:   "newsroom:" + batch.ID + ":" + wake.DeskID,
-				Stroke:       types.LearningStrokeOutcome,
-				Desk:         wake.DeskID,
-				SubjectRef:   "newsroom:batch:" + batch.ID,
-				Action:       action,
-				PolicyRev:    durablePolicyRev,
-				EvidenceRefs: append([]string(nil), wake.Evidence...),
-				Outcome: &types.LearningOutcome{
-					Verdict: "observed", Success: true, Summary: wake.Reason,
-					ResultCaptureIDs: append([]string(nil), wake.Evidence...),
-				},
-				CreatedAt: at.UTC().Format(time.RFC3339Nano),
-			}
-			recordID := "newsroom:learning:" + lr.DecisionID + ":" + lr.Stroke
-			if err := e.commitLearningPayload(ctx, recordID, lr, at); err != nil {
-				return fmt.Errorf("persist learning record %s: %w", recordID, err)
-			}
-		}
-	}
-	// Snapshot each desk/front trajectory and the engine coordinator in
-	// ordinary commitment/learning records, then move each choir.trajectory
-	// subject ref to the new snapshot version.
-	deskRefs := map[string]string{}
-	frontRefID := ""
-	for deskID, role := range e.trajectoryDesks() {
-		var state []byte
-		var err error
-		slug := ""
-		if role == "front" {
-			state, err = json.Marshal(snapshotFront(e.front))
-			slug = "front"
-		} else {
-			d := e.desks[deskID]
-			if d == nil {
-				continue
-			}
-			state, err = json.Marshal(snapshotDesk(d))
-			slug = d.slug
-		}
-		if err != nil {
-			return fmt.Errorf("marshal %s trajectory snapshot: %w", role, err)
-		}
-		recordID := fmt.Sprintf("newsroom:snapshot:%s:%020d", shortHash(deskID), nextVer)
-		lr := types.LearningRecord{
-			Version: types.LearningVersion, DecisionID: recordID,
-			Stroke: types.LearningStrokeOutcome, Desk: deskID, SubjectRef: deskID,
-			Action: "newsroom_trajectory_snapshot", PolicyRev: durablePolicyRev,
-			DeskTrajectory: &types.DeskTrajectorySnapshot{
-				Schema: DurableTrajectorySchema, DeskID: deskID, BeatSlug: slug, Role: role,
-				StateVersion: nextVer, ProcessedBatches: e.processedBatches,
-				LastBatchID: batch.ID, State: state,
-			},
-			CreatedAt: at.UTC().Format(time.RFC3339Nano),
-		}
-		if err := e.commitLearningPayload(ctx, recordID, lr, at); err != nil {
-			return fmt.Errorf("persist %s trajectory snapshot: %w", role, err)
-		}
-		deskRefs[deskID] = recordID
-		if role == "front" {
-			frontRefID = recordID
-		}
-	}
-	engineRecID := fmt.Sprintf("newsroom:engine:%020d", nextVer)
-	engineSnap := e.captureEngineSnapshot(nextVer)
-	engineRaw, err := json.Marshal(engineSnap)
-	if err != nil {
-		return fmt.Errorf("marshal engine checkpoint: %w", err)
-	}
-	engineLR := types.LearningRecord{
-		Version: types.LearningVersion, DecisionID: engineRecID,
-		Stroke: types.LearningStrokeOutcome, Desk: "newsroom:coordinator", SubjectRef: "newsroom:engine",
-		Action: "newsroom_engine_checkpoint", PolicyRev: durablePolicyRev,
-		DeskTrajectory: &types.DeskTrajectorySnapshot{
-			Schema: DurableStateSchema, DeskID: "newsroom:coordinator", Role: "engine",
-			StateVersion: nextVer, ProcessedBatches: e.processedBatches,
-			LastBatchID: batch.ID, State: engineRaw,
-		},
-		CreatedAt: at.UTC().Format(time.RFC3339Nano),
-	}
-	if err := e.commitLearningPayload(ctx, engineRecID, engineLR, at); err != nil {
-		return fmt.Errorf("persist engine checkpoint: %w", err)
-	}
-	for deskID, snapID := range deskRefs {
-		tid := deskTrajectoryID(e.sc.OwnerID, e.sc.ComputerID, deskID)
-		patch := map[string]string{
-			"latest_snapshot_record": snapID,
-			"latest_engine_record":   engineRecID,
-			"state_version":          strconv.FormatUint(nextVer, 10),
-			"processed_batches":      strconv.Itoa(e.processedBatches),
-			"last_batch_id":          batch.ID,
-			"last_batch_at":          at.UTC().Format(time.RFC3339Nano),
-		}
-		if deskID == worldmachine.NewsroomFrontEntityID {
-			patch["latest_snapshot_record"] = frontRefID
-		}
-		if _, err := e.guest.UpdateTrajectorySubjectRefs(ctx, e.sc.OwnerID, tid, patch); err != nil {
-			return fmt.Errorf("update trajectory refs %s: %w", deskID, err)
-		}
-	}
-	e.persistVer = nextVer
-	return nil
-}
-
-// RunDurable runs every scenario batch on a durable guest-store engine and
-// returns the deterministic receipt. It is a convenience for tests and local
-// receipts; production callers use OpenDurable + incremental Submit/ProcessBatch.
-func RunDurable(ctx context.Context, sc Scenario, opts DurableOptions) (Receipt, error) {
-	if strings.TrimSpace(opts.GuestStorePath) == "" || strings.TrimSpace(opts.ProjectionPath) == "" {
-		dir, err := os.MkdirTemp("", "choir-newsroom-durable-*")
-		if err != nil {
-			return Receipt{}, err
-		}
-		defer os.RemoveAll(dir)
-		if strings.TrimSpace(opts.GuestStorePath) == "" {
-			opts.GuestStorePath = filepath.Join(dir, "guest")
-		}
-		if strings.TrimSpace(opts.ProjectionPath) == "" {
-			opts.ProjectionPath = filepath.Join(dir, "editorial.db")
-		}
-		opts.Fresh = true
-	}
-	eng, err := OpenDurable(ctx, sc, opts)
-	if err != nil {
-		return Receipt{}, err
-	}
-	defer eng.Close()
-	for i := range eng.sc.Batches {
-		if err := eng.ProcessBatch(ctx, i); err != nil {
-			return Receipt{}, fmt.Errorf("batch %s: %w", eng.sc.Batches[i].ID, err)
-		}
-	}
-	return eng.BuildReceipt(), nil
 }
 
 // Durable research implementation: deduped per canonical question, persisted
@@ -774,11 +776,11 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			run.Justification = joinJustifications(run.Justification, req.Justification)
 		}
 		// One deduped cross-desk precommitment record for the canonical question.
-		cast := newDurableResearchCast(run, pqs, bs.at)
+		cast := newDurableResearchCast(run, pqs, bs.at, bs.batch.ID)
 		run.Casts = []types.CommitmentRecord{cast}
 		e.research[key] = run
 		e.researchOrder = append(e.researchOrder, key)
-		if err := e.persistCommitmentRecord(ctx, cast); err != nil {
+		if err := e.persistCanonicalResearchRecord(ctx, bs.batch.ID, key, "precommit", cast, bs.at); err != nil {
 			return fmt.Errorf("persist research precommit %s: %w", key, err)
 		}
 		result, err := e.researchExecutor().Execute(ctx, e.durableResearchInput(run))
@@ -794,9 +796,9 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			e.openObligations[obID] = ob
 			e.obligationOrder = append(e.obligationOrder, obID)
 		} else {
-			e.completeDurableResearchRun(run, result, bs.at)
+			e.completeDurableResearchRun(run, result, bs.at, bs.batch.ID)
 			for _, rep := range run.Reports {
-				if err := e.persistCommitmentRecord(ctx, rep); err != nil {
+				if err := e.persistCanonicalResearchRecord(ctx, bs.batch.ID, key, "report", rep, bs.at); err != nil {
 					return fmt.Errorf("persist research report %s: %w", rep.RecordID, err)
 				}
 			}
@@ -831,7 +833,7 @@ func (e *Engine) newDurableResearchRequest(key, question string, pq pendingQuest
 	}
 }
 
-func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Time) types.CommitmentRecord {
+func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Time, batchID string) types.CommitmentRecord {
 	atStr := at.UTC().Format(time.RFC3339Nano)
 	p := 0.7
 	desks := []string{}
@@ -851,6 +853,9 @@ func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Tim
 	subjectRefs := map[string]string{
 		"question_key": run.QuestionKey,
 		"desk_ids":     strings.Join(desks, ","),
+	}
+	if batchID != "" {
+		subjectRefs["batch_id"] = batchID
 	}
 	if len(incidents) > 0 {
 		subjectRefs["incident_id"] = incidents[0]
@@ -905,7 +910,7 @@ func (e *Engine) durableResearchInput(run *ResearchRun) ResearchInput {
 	}
 }
 
-func (e *Engine) completeDurableResearchRun(run *ResearchRun, result ResearchResult, at time.Time) {
+func (e *Engine) completeDurableResearchRun(run *ResearchRun, result ResearchResult, at time.Time, batchID string) {
 	run.Status = "completed"
 	run.CompletedAt = timePtr(at)
 	run.Answer = result.Answer
@@ -925,14 +930,14 @@ func (e *Engine) completeDurableResearchRun(run *ResearchRun, result ResearchRes
 			IncidentID: req.IncidentID, CaptureID: req.CaptureID,
 			RequestID: req.ID, ResultID: run.ResultID,
 		})
-		run.Reports = append(run.Reports, newDurableResearchReport(req, run, result, parentID, at))
+		run.Reports = append(run.Reports, newDurableResearchReport(req, run, result, parentID, at, batchID))
 	}
 	if obID := walkID("obligation", "research", run.QuestionKey); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
 	}
 }
 
-func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result ResearchResult, parentID string, at time.Time) types.CommitmentRecord {
+func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result ResearchResult, parentID string, at time.Time, batchID string) types.CommitmentRecord {
 	atStr := at.UTC().Format(time.RFC3339Nano)
 	sourceRef := result.EvidenceSource
 	if strings.TrimSpace(sourceRef) == "" && len(result.EvidenceCaptureIDs) > 0 {
@@ -971,9 +976,13 @@ func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result Rese
 		EmitterKind: types.CommitmentEmitterAgent, Addressee: req.DeskEntityID,
 		ParentID: parentID, RelatedIDs: []string{run.ID, run.ResultID},
 		EvidenceRefs: append([]string(nil), result.EvidenceCaptureIDs...),
-		SubjectRefs: map[string]string{
-			"question_key": run.QuestionKey, "incident_id": req.IncidentID,
-		},
+		SubjectRefs: func() map[string]string {
+			refs := map[string]string{"question_key": run.QuestionKey, "incident_id": req.IncidentID}
+			if batchID != "" {
+				refs["batch_id"] = batchID
+			}
+			return refs
+		}(),
 		Final: true,
 	}
 }

@@ -1,8 +1,13 @@
 ---
 date: 2026-12-27
 title: Durable guest-store newsroom trajectories and production-shaped capture adapter
-class: yellow
+class: orange
 ---
+Class note: this adapter changed runtime behavior and APIs in
+`internal/newsroom` and `internal/editorial`; the mutation class is corrected
+from yellow to orange with rollback revert. The mid-batch crash and incremental
+checkpoint follow-up is in
+[2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md](2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md).
 What: Extend `internal/newsroom` past the scripted-fixture/offline-prefix replay
 with an additive durable adapter: `OpenDurable` opens a real disposable or
 persisted guest store (`internal/store.OpenFresh`/`Open` SQLite state.db) and
@@ -71,6 +76,8 @@ acceptance, provider calls, auth or privacy changes.
 Limitations: The durable adapter remains offline/deterministic. There is no
 live provider/model call, no production capture worker or boot hook, no
 PostgreSQL platform parity, no live migration/activation, and no new package
-desk or custodian. The durable engine relies on a clean stop between batch
-checkpoint commits; an interrupted mid-batch partial worldmachine/projection
-write is refused by cursor comparison on reopen rather than silently resumed.
+desk or custodian. The clean-stop-only limitation recorded here was resolved by
+[2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md](2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md),
+which commits batches through one staged guest transaction plus one editorial
+batch transaction, closes interrupted obligations once on reopen, and replaces
+per-batch full checkpoint copies with incremental delta records.

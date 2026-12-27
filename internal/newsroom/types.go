@@ -119,29 +119,43 @@ type RestartRecord struct {
 	ClosedObligations []ClosedObligation `json:"closed_obligations,omitempty"`
 }
 
+// InterruptedBatchRecord records an input batch accepted into a durable batch
+// intent that crashed before its atomic guest checkpoint committed. The input
+// intent commitment record stays canonical; reopen closes its open research
+// obligations once and never resumes or repeats the crashed run.
+type InterruptedBatchRecord struct {
+	ID            string    `json:"id"`
+	Digest        string    `json:"digest"`
+	InputRecordID string    `json:"input_record_id,omitempty"`
+	At            time.Time `json:"at,omitempty"`
+	InterruptedAt time.Time `json:"interrupted_at,omitempty"`
+	Reason        string    `json:"reason"`
+}
+
 // Receipt is the complete deterministic replay result. Digest is the SHA-256
 // of the canonical JSON of Receipt with Digest empty.
 type Receipt struct {
-	Schema           string              `json:"schema"`
-	Version          int                 `json:"version"`
-	Name             string              `json:"name"`
-	ScenarioDigest   string              `json:"scenario_digest"`
-	Digest           string              `json:"digest"`
-	Head             HeadState           `json:"head"`
-	Trajectories     []DeskTrajectory    `json:"trajectories"`
-	Front            FrontTrajectory     `json:"front"`
-	Wakes            []WakeRecord        `json:"wakes"`
-	ResearchRuns     []ResearchRun       `json:"research_runs"`
-	Publications     []PublicationRecord `json:"publications"`
-	Predictions      []PredictionRecord  `json:"predictions"`
-	Lessons          []LessonRecord      `json:"lessons"`
-	Scores           []ScoreRecord       `json:"scores"`
-	DeliveryOutcomes []DeliveryOutcome   `json:"delivery_outcomes"`
-	Conflicts        []ConflictRecord    `json:"conflicts,omitempty"`
-	NoOps            []NoOpRecord        `json:"no_ops"`
-	Editions         []EditionRecord     `json:"editions"`
-	Costs            CostLedger          `json:"costs"`
-	Restart          *RestartRecord      `json:"restart,omitempty"`
+	Schema             string                   `json:"schema"`
+	Version            int                      `json:"version"`
+	Name               string                   `json:"name"`
+	ScenarioDigest     string                   `json:"scenario_digest"`
+	Digest             string                   `json:"digest"`
+	Head               HeadState                `json:"head"`
+	Trajectories       []DeskTrajectory         `json:"trajectories"`
+	Front              FrontTrajectory          `json:"front"`
+	Wakes              []WakeRecord             `json:"wakes"`
+	ResearchRuns       []ResearchRun            `json:"research_runs"`
+	Publications       []PublicationRecord      `json:"publications"`
+	Predictions        []PredictionRecord       `json:"predictions"`
+	Lessons            []LessonRecord           `json:"lessons"`
+	Scores             []ScoreRecord            `json:"scores"`
+	DeliveryOutcomes   []DeliveryOutcome        `json:"delivery_outcomes"`
+	Conflicts          []ConflictRecord         `json:"conflicts,omitempty"`
+	NoOps              []NoOpRecord             `json:"no_ops"`
+	Editions           []EditionRecord          `json:"editions"`
+	Costs              CostLedger               `json:"costs"`
+	Restart            *RestartRecord           `json:"restart,omitempty"`
+	InterruptedBatches []InterruptedBatchRecord `json:"interrupted_batches,omitempty"`
 }
 
 type HeadState struct {

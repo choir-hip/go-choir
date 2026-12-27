@@ -82,7 +82,8 @@ type Engine struct {
 	openObligations map[string]Obligation
 	obligationOrder []string
 
-	restart *RestartRecord
+	restart            *RestartRecord
+	interruptedBatches map[string]InterruptedBatchRecord
 
 	// Durable guest-store adapter state (nil for the original in-memory
 	// offline replay). guest is the disposable or persisted internal/store
@@ -427,8 +428,26 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 
 // processScenarioBatch is ProcessBatch's body split out so the durable
 // adapter can process an incremental production-shaped batch through the same
-// deterministic policy and persistence boundary.
+// deterministic policy and persistence boundary. Durable batches run inside
+// the staged guest + editorial transaction wrapper; offline batches keep the
+// original in-memory path.
 func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if batch.ID != "" && e.processedIDs[batch.ID] {
+		if prev := e.batchDigests[batch.ID]; prev != "" && prev != shaHex(mustJSON(batch)) {
+			return fmt.Errorf("newsroom batch %q conflicts with already accepted batch content", batch.ID)
+		}
+		return nil
+	}
+	if e.durable != nil {
+		return e.processDurableBatchRun(ctx, batch)
+	}
+	return e.processScenarioBatchCore(ctx, batch)
+}
+
+func (e *Engine) processScenarioBatchCore(ctx context.Context, batch Batch) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -503,12 +522,6 @@ func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
 		e.batchDigests[batch.ID] = shaHex(mustJSON(batch))
 	}
 	e.currentBatch = ""
-	if e.durable != nil {
-		if err := e.persistDurable(ctx, batch); err != nil {
-			return fmt.Errorf("persist durable batch %s: %w", batch.ID, err)
-		}
-	}
-	e.batchWakeStart = 0
 	return nil
 }
 

@@ -2,7 +2,10 @@
 
 Status: open; recorded before the durable guest-store adapter. Evidence is the
 working tree at `9207ae59ae`; no live Paper data, provider call, network call
-or production write was used.
+or production write was used. The durable adapter landed in `3d0e810518` and
+its mid-batch crash and checkpoint-copy follow-up is recorded in
+[durable-newsroom-midbatch-crash-and-checkpoint-copy-growth-2026-12-27.md](durable-newsroom-midbatch-crash-and-checkpoint-copy-growth-2026-12-27.md);
+live provider/model wiring, paired holdout and review remain open.
 
 ## Problem
 
