@@ -245,7 +245,7 @@ function defaultPlayer(): SpeechPlayer {
 function defaultObjectURL(bytes: Uint8Array, mime: string): { url: string; revoke: () => void } {
   const U = typeof URL !== 'undefined' ? URL : undefined;
   if (!U || typeof U.createObjectURL !== 'function' || typeof Blob !== 'function') throw new Error('object URLs are unavailable');
-  const url = U.createObjectURL(new Blob([bytes], { type: mime }));
+  const url = U.createObjectURL(new Blob([bytes.slice().buffer], { type: mime }));
   return { url, revoke: () => { try { U.revokeObjectURL(url); } catch { /* gone */ } } };
 }
 

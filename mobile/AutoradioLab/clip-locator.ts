@@ -165,6 +165,13 @@ export function createBrowserFetcher(options: FetchOptions = {}): ClipRangeFetch
 
 /** Web Audio decode of the fetched MP3 window to 16 kHz mono s16 samples (the same PCM contract as ffmpeg on the worker). */
 export function createBrowserDecoder(): ClipDecoding {
+  // The shared Exact type environment does not include browser-only Web Audio.
+  type OfflineAudioContext = {
+    decodeAudioData(data: ArrayBuffer): Promise<{
+      numberOfChannels: number; length: number; sampleRate: number;
+      getChannelData(channel: number): Float32Array;
+    }>;
+  };
   return async (bytes) => {
     const g = globalThis as unknown as {
       OfflineAudioContext?: new (channels: number, length: number, rate: number) => OfflineAudioContext;

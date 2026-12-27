@@ -34,7 +34,7 @@ export const deckRunning = (why: DeckWhy): boolean => why === 'playing' || why =
 export type DeckEnd = 'finished' | 'skipped' | 'replaced' | 'stopped' | 'failed';
 
 export type DeckRemote = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek';
-export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry';
+export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry' | `clip-located offset_s=${string}`;
 
 export type DeckEvent = {
   seq: number;
