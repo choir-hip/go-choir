@@ -16,7 +16,7 @@ import (
 //  4. A settlement made during this sweep is counted twice (as pending in the snapshot and as a transition).
 //  5. A non-prominence settlement is reported as a prominence transition.
 //  6. Mixed or incomplete witness provenance is called independent or own-search-only instead of unknown.
-//  7. Published stories, forecast stories and covered stories use one denominator instead of three.
+//  7. Observed texture stories, forecast stories and covered stories use one denominator instead of three.
 //  8. New-story coverage is shown as zero before any tagged forecast is observed.
 //  9. An owner-private forecast or story enters the aggregate or the log line contains an ID, text or entity.
 
@@ -333,7 +333,7 @@ func TestProminenceSweepWitnessClassificationConservativelyHandlesMixedAndIncomp
 	// forecast; every met outcome stays conservatively unknown even when its
 	// source metadata is explicit search or explicitly non-search.
 	if h1.MetWitness.OwnSearchOnly != 0 || h1.MetWitness.NonSearch != 0 || h1.MetWitness.Unknown != 6 {
-		t.Fatalf("met witness = %+v, want search_only=0 independent=0 unknown=6", h1.MetWitness)
+		t.Fatalf("met witness = %+v, want own_search_only=0 non_search=0 unknown=6", h1.MetWitness)
 	}
 }
 
@@ -342,7 +342,7 @@ func TestProminenceSweepStoryDenominatorsAndNewCoverageOnlyWhenObservable(t *tes
 	wm := newTestWMStore(t)
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-	// Observed published story documents (non-private Texture revision events).
+	// Observed texture story documents (non-private, non-sealed Texture revision events).
 	sweepMeasureStoryRevision(t, wm, "rev-old-missing", "doc-old-missing", t0)
 	sweepMeasureStoryRevision(t, wm, "rev-old-declared", "doc-old-declared", t0)
 	sweepMeasureStoryRevision(t, wm, "rev-between", "doc-between", t0.Add(7*time.Minute))
@@ -374,7 +374,7 @@ func TestProminenceSweepStoryDenominatorsAndNewCoverageOnlyWhenObservable(t *tes
 	agg := res.Aggregate
 	sweepMeasureAssertPartition(t, agg)
 	if agg.ObservedTextureStories != 5 {
-		t.Fatalf("published stories = %d, want 5", agg.ObservedTextureStories)
+		t.Fatalf("observed texture stories = %d, want 5", agg.ObservedTextureStories)
 	}
 	if agg.Forecasts != 4 || agg.Settled != 0 {
 		t.Fatalf("forecasts/settled = %d/%d, want 4/0", agg.Forecasts, agg.Settled)

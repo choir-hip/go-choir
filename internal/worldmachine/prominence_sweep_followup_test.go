@@ -21,7 +21,7 @@ import (
 //     piggybacking the existing event traversal with keyed lookups only.
 //  4. Added instrumentation work scales with source cardinality on synthetic
 //     high-cardinality snapshots rather than being bounded by events/forecasts.
-//  5. Met witness provenance is called own-search-only or independent from a
+//  5. Met witness provenance is called own-search-only or non-search from a
 //     single stored settlement witness or from absent search metadata.
 //  6. An untagged 0.5 forecast is treated as default.
 
@@ -270,8 +270,12 @@ func TestProminenceSweepInstrumentationMatchesUninstrumentedSettlements(t *testi
 	if !reflect.DeepEqual(refSnap.Settlements, instrSnap.Settlements) {
 		t.Fatalf("persisted settlements differ:\n instrumented=%+v\n reference=%+v", instrSnap.Settlements, refSnap.Settlements)
 	}
-	if res.Aggregate.Forecasts != 5 || res.Aggregate.Settled != 2 {
-		t.Fatalf("aggregate denominators = forecasts %d settled %d, want 5/2", res.Aggregate.Forecasts, res.Aggregate.Settled)
+	// The fixture has no pre-settled prominence forecasts: the five measured
+	// public forecasts are all pending in the pre-settle snapshot (private is
+	// excluded), and the two public met+lapsed settlements happen during this
+	// call as transitions, not as pre-settle Aggregate.Settled.
+	if res.Aggregate.Forecasts != 5 || res.Aggregate.Settled != 0 {
+		t.Fatalf("pre-settle aggregate denominators = forecasts %d settled %d, want 5/0 (transitions are separate)", res.Aggregate.Forecasts, res.Aggregate.Settled)
 	}
 }
 
@@ -433,11 +437,11 @@ func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testin
 			expectedMet++
 		}
 	}
-	if workLarge.EventsObserved != expectedEvents {
-		t.Fatalf("events observed = %d, want %d (one pass borrowed from existing loop)", workLarge.EventsObserved, expectedEvents)
+	if workLarge.Events != expectedEvents {
+		t.Fatalf("events observed = %d, want %d (one pass borrowed from existing loop)", workLarge.Events, expectedEvents)
 	}
-	if workLarge.ForecastsCounted != expectedForecasts {
-		t.Fatalf("forecasts counted = %d, want %d", workLarge.ForecastsCounted, expectedForecasts)
+	if workLarge.Forecasts != expectedForecasts {
+		t.Fatalf("forecasts counted = %d, want %d", workLarge.Forecasts, expectedForecasts)
 	}
 	if workLarge.Events+workLarge.Forecasts > expectedEvents+expectedForecasts {
 		t.Fatalf("added work exceeds deterministic bound: %+v", workLarge)

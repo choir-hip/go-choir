@@ -83,17 +83,47 @@ func TestProminenceSweepPrivateAndSealedTransitionsExcluded(t *testing.T) {
 
 	reviewPromForecast(t, wm, "doc-review-pub", "ent:review-pub", t0, false)
 	reviewAttachSource(t, wm, "src:review-pub", "ent:review-pub", t0.Add(10*time.Minute), nil)
-	reviewPromForecast(t, wm, "doc-review-priv", "ent:review-priv", t0, true)
+	priv := reviewPromForecast(t, wm, "doc-review-priv", "ent:review-priv", t0, true)
+	if !IsProminenceEvent(priv) || !IsOwnerPrivateEvent(priv) || isMeasuredProminenceForecast(priv) {
+		t.Fatalf("private prominence forecast measurement predicate = %v (prominence=%v private=%v)", isMeasuredProminenceForecast(priv), IsProminenceEvent(priv), IsOwnerPrivateEvent(priv))
+	}
 	reviewAttachSource(t, wm, "src:review-priv", "ent:review-priv", t0.Add(10*time.Minute), nil)
-	if err := wm.Call(ctx, Event{Envelope: EventEnvelope{
+	sealedEv := Event{Envelope: EventEnvelope{
 		ID: "fc:review-sealed-prom", AuthorEntityID: NewsroomFrontEntityID,
 		Stroke: StrokeForecast, Tense: TenseForecast, BackingKind: BackingClaim,
 		InterventionMode: InterventionBaseline, CreatedAt: t0,
 		Horizon: t0.Add(30 * time.Minute), GraceBuffer: 5 * time.Minute,
 		JoinedEntities: []string{"ent:review-sealed"}, TopicTags: []string{ProminenceTopicTag},
 		Sealed: true, PayloadDigest: "sha256:deadbeef",
-	}}); err != nil {
+	}}
+	if err := wm.Call(ctx, sealedEv); err != nil {
 		t.Fatalf("Call sealed prominence: %v", err)
+	}
+	// Current invariants refuse a cleartext Payload on a sealed event, and
+	// IsProminenceEvent requires Payload.Claim.TargetKind=prominence; so a
+	// persisted sealed event cannot truly be a prominence event. The synthetic
+	// in-memory case still proves the measurement predicate excludes sealed if
+	// a forged snapshot ever carried one.
+	if IsProminenceEvent(sealedEv) {
+		t.Fatal("persisted sealed event without payload must not be a prominence event")
+	}
+	sealedWithPayload := sealedEv
+	sealedWithPayload.Envelope.ID = "fc:review-sealed-prom-payload"
+	sealedWithPayload.Payload = &EventPayload{Claim: &ClaimSpec{
+		Probability: 0.5, Horizon: t0.Add(30 * time.Minute), GraceBuffer: 5 * time.Minute, TargetKind: ProminenceTargetKind,
+	}}
+	if err := wm.Call(ctx, sealedWithPayload); err == nil || !strings.Contains(err.Error(), "sealed event must not store cleartext payload") {
+		t.Fatalf("sealed prominence payload Call error = %v, want cleartext-payload invariant refusal", err)
+	}
+	syntheticSealedProm := Event{
+		Envelope: EventEnvelope{
+			ID: "fc:review-synthetic-sealed-prom", Stroke: StrokeForecast, Sealed: true,
+			JoinedEntities: []string{"ent:review-sealed"}, TopicTags: []string{ProminenceTopicTag},
+		},
+		Payload: &EventPayload{Claim: &ClaimSpec{Probability: 0.5, TargetKind: ProminenceTargetKind}},
+	}
+	if !IsProminenceEvent(syntheticSealedProm) || isMeasuredProminenceForecast(syntheticSealedProm) {
+		t.Fatalf("synthetic sealed prominence predicate = measured %v, want false despite IsProminenceEvent true", isMeasuredProminenceForecast(syntheticSealedProm))
 	}
 
 	res, err := SettleDueForecasts(ctx, wm, now)
@@ -162,6 +192,11 @@ func TestProminenceSweepNewMetTransitionWitnessBreakdown(t *testing.T) {
 		id       string
 		metadata map[string]string
 	}
+	// Current producers emit only an explicit search_discovered=true mark or
+	// omit the mark; none emits explicit false. The explicit-false cases below
+	// exercise the classification branch, but in production zero non_search is
+	// not evidence that no non-search witnesses exist: unmarked/natural
+	// sources stay unknown.
 	cases := []struct {
 		doc     string
 		entity  string
