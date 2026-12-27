@@ -31,8 +31,8 @@ test('L1 the turn is ended after each of the placed stories', async () => {
   withScheduler();
   const log = console.log; console.log = () => undefined;
   try { w.openAhead(); await settle(); } finally { console.log = log; }
-  expect(rt.store.ahead().length).toBe(4);
-  expect(yields).toBe(1 + 4);        // after the front list, then once per placement
+  expect(rt.store.ahead().length).toBe(6);
+  expect(yields).toBe(1 + 6);        // after the front list, then once per placement
 });
 test('L2 a sign-out during the k-th yield places no more', async () => {
   withScheduler();
@@ -44,5 +44,5 @@ test('L2 a sign-out during the k-th yield places no more', async () => {
 test('L3 with no scheduler all are placed', async () => {
   const log = console.log; console.log = () => undefined;
   try { w.openAhead(); await settle(); } finally { console.log = log; }
-  expect(rt.store.ahead().length).toBe(4);
+  expect(rt.store.ahead().length).toBe(6);
 });

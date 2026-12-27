@@ -306,7 +306,7 @@ export class Writer {
     const live = (): boolean => gen === this.d.generation() && stops === this.stops && this.flights.includes(fl);
     fl.task = (async () => {
       let sig = '', fkey = '', unchanged = false, listeningDone = false, listeningOffline = false, deepened = false;
-      let added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
+      let addedStories = 0, added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
       const currentSkipping = (): Set<string> => {
         const s = toldCanonicalRoutes(store.sheet.entries);
         if (this.d.seenRoutes) for (const k of this.d.seenRoutes()) { const c = canonicalRoute(k); if (c !== '') s.add(c); }
@@ -395,6 +395,7 @@ export class Writer {
                 const clip = matches.get(s.route)?.find(c => !store.sheet.entries.some(entry => entry.source?.clip_id === c.clipID));
                 if (clip) {
                   const cut = clipEntryOf(clip, 'phone');
+                  cut.cites = [{ ref: 'pub:' + s.route, role: 'quoted', label: title }];
                   const result = store.place(cut, 'end', { by: 'phone', reason: 'podcast clip for the preceding story' });
                   if (result?.applied) { added += 1; received += 1; this.applied += 1; } else dropped += 1;
                 }
@@ -443,7 +444,10 @@ export class Writer {
             if (firstAt === undefined) firstAt = this.d.now().getTime();
             received += 1;
             const r = this.d.rt.director.applyFromDesk(placeOp(e, cause), cause);
-            if (r?.applied) { added += 1; this.applied += 1; } else dropped += 1;
+            if (r?.applied) {
+              if (e.kind === 'story' || e.kind === 'page') addedStories++;
+              added++; this.applied++;
+            } else dropped++;
             await yieldTurn('after placing an entry');                        // each placement saves the whole sheet: one turn is 100 ms of CPU, and a stretch is dozens of entries
           } else if (ev.type === 'error' && added === 0) failure = { kind: 'other' };
         }
@@ -480,6 +484,12 @@ export class Writer {
       else if (failure) { this.failures += 1; this.holdUntil = Math.max(1, t) + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1)); }
       else if (unchanged) { this.dryChecked = Math.max(0, t); }
       else { this.failures = 0; this.holdUntil = 0; this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt; if (sig !== '') this.dryKey = sig; if (fkey !== '') this.dryFrontKey = fkey; }
+      // Preserve useful clips and transitions, but do not request another
+      // stretch on every pulse when none of them advanced the story floor.
+      if (cause === 'extend' && !listeningDone && added > 0 && !addedStories && shortOnStories(store.ahead())) {
+        this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt;
+        this.dryKey = sig; this.dryFrontKey = fkey;
+      }
       if (out.clearQuiet) this.quietOn = undefined; else if (out.quietOn !== undefined) this.quietOn = out.quietOn;
       if (out.notice === 'clear') this.notice = ''; else if (out.notice === 'say') this.notice = plainWords(failure) ?? '';
       this.publish(false);

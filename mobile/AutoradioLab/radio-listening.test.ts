@@ -136,6 +136,7 @@ test('local listening queues eight stories plus a matched, relocatable clip with
   expect(stories().length).toBeGreaterThanOrEqual(8);
   const ahead = rt.store.ahead();
   expect(ahead.filter(e => e.kind === 'clip' || e.kind === 'episode')).toHaveLength(1);
+  expect(ahead[2].cites?.[0].ref).toBe('pub:/pub/s1');
   expect(ahead[2]).toMatchObject({ kind: 'clip', placed_by: 'phone', source: { clip_id: clips[0].clipID, start: clips[0].fingerprint!.start } });
   expect(posts).toBe(0);
 });

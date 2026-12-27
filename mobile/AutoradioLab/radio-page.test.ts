@@ -319,6 +319,6 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(readFileSync(new URL('./bar.contract', import.meta.url), 'utf8')).toContain('button testId="bar-play" press=radioPlay');
     // Main Play: radioPlayPause starts the edition from the front list when nothing is held, and never replaces a saved queue.
     const bridge = readFileSync(new URL('./radio-bridge.ts', import.meta.url), 'utf8');
-    expect(bridge).toContain("const how = await r.rt.toggle();\n  if (how === 'nothing') await openRadioOf(r);");
+    expect(bridge).toContain("const how = await r.rt.toggle();\n  if (radio !== r) return;\n  if (how === 'nothing') await openRadioOf(r);");
   });
 });

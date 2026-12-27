@@ -169,6 +169,8 @@ describe('the writer never hangs the radio dry', () => {
   test('W9 a desk slower than the deadline: ten minutes make fewer than five calls, the first answer to arrive is used, the other is dropped', async () => {
     const waiting: ((s: string) => void)[] = [];
     reply = () => new Promise((r) => { waiting.push(r); });
+    // Four stories already queued. A real extend can add at most six segments.
+    for (let i=0;i<4;i++) rt.store.place({id:'p-'+i,kind:'story',state:'ahead',placed_by:'phone',title:'Held '+i,text:'Words',est_seconds:90,revision:0},'end');
     w.openAhead(false);
     const answerAt = new Map<number, number>();                                        // call number -> the clock second its answer arrives (150 s after it was asked)
     let seenCalls = 0;
@@ -177,7 +179,7 @@ describe('the writer never hangs the radio dry', () => {
       if (w.wouldAsk()) w.checkAhead();
       await new Promise((r) => setTimeout(r, 0));
       while (seenCalls < bodies.length) { answerAt.set(seenCalls, t + 150); seenCalls += 1; }
-      for (const [n, at] of [...answerAt]) if (at <= t) { answerAt.delete(n); waiting[n](answer(...Array.from({length:7}, (_,i) => longStory(`${n}-${i}`)))); await new Promise((r) => setTimeout(r, 40)); }
+      for (const [n, at] of [...answerAt]) if (at <= t) { answerAt.delete(n); waiting[n](answer(...Array.from({length:3}, (_,i) => longStory(`${n}-${i}`)))); await new Promise((r) => setTimeout(r, 40)); }
     }
     expect(bodies.length).toBeLessThan(5); expect(bodies.length).toBeLessThanOrEqual(2);
     const titles = rt.store.ahead().map((e) => e.title);
@@ -357,6 +359,19 @@ describe('podcast clips in the deck', () => {
   });
   describe('the writer', () => {
     beforeEach(() => { fr = front([row('/a'), row('/pub/b')]); });
+    test('clip-only extend holds until inputs change, mixed extends still make story progress', async () => {
+      withClips(async () => clips);
+      reply = async () => answer(clipSeg(cid));
+      w.openAhead(); await settle();
+      expect(rt.store.ahead().map(e => e.kind)).toEqual(['clip']);
+      expect(w.checkAhead()).toBe(false);
+      expect(bodies).toHaveLength(1);
+      w.listenerActed();
+      reply = async () => answer(...Array.from({length:5},(_,i)=>seg({segment_id:'mix/'+i,kind:'story',title:'Story '+i,text:'Words.'})),clipSeg(clips[2].clipID));
+      expect(w.checkAhead()).toBe(true); await settle();
+      expect(rt.store.ahead().filter(e => e.kind === 'story')).toHaveLength(5);
+      expect(w.wouldAsk()).toBe(true);
+    });
     test('K4 the request carries the clips and the desk\'s podcast_clip line becomes a Podcast entry', async () => {
       withClips(async () => clips);
       reply = async () => answer(seg({ segment_id: 'st-1/0', kind: 'ident', text: 'Hello.' }), clipSeg(cid));
