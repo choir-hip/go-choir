@@ -1473,3 +1473,13 @@ comparison had no name at either observation. This run used programmatic
 input and does not prove VoiceOver traversal or chart pixels.
 Unsigned IPA SHA-256 e6195d0976fcc8ebd804e9b83436d270b3e973fc39d3308e33aade625006797a.
 The packaged renderer matched the supplied framework binary byte for byte.
+
+### Android measurement delivery
+
+The first two calls to NativeMeasurement.report used revision 1,
+generation 1 and 280 × 123.55556 dp. Node 4 returned true, node 5 false.
+Only node 4 reported again on revision 2 and grew. Node 5 stayed at three
+pixels. Traced APK 24c2e14f68f514cfa18018d284c42580cd5ed0ce05f7f8301231b050529dfd29.
+ExactNativeViewHost remembers each size before the result. ExactActivity
+drains after each acceptance. The engine can drop in-flight or stale reports,
+both encoded as false. Test one drain per group without bypassing validation.
