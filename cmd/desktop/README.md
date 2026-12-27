@@ -36,7 +36,7 @@ after the persistent-computer cutover and was removed.
 
 ## Build and run
 
-Requirements: macOS 12+ on Apple Silicon or Intel, Go 1.25+, and Xcode or the
+Requirements: macOS 13+ on Apple Silicon or Intel, Go 1.27.5+, and Xcode or the
 Command Line Tools (`xcode-select --install`). No Node, no frontend build, and
 no Apple Developer account.
 
@@ -186,6 +186,7 @@ does not update, move the app or run
 
 ## Wails version
 
-`github.com/wailsapp/wails/v3 v3.0.0-beta.26` (2026-09-25). v3 is still a
-pre-release line with weekly betas; upgrade deliberately, then rebuild and
-launch (`build.sh run`) before committing.
+`github.com/wailsapp/wails/v3 v3.2.0` (2026-12-23). v3 ships stable fortnightly
+releases; pin an exact tag, upgrade deliberately, then rebuild and launch
+(`cmd/desktop/build.sh run`) before committing. The module's Go 1.27.5 toolchain
+requires macOS 13 or later, so `build.sh`'s deployment target is 13.0.

@@ -26,6 +26,17 @@ toolchain requirement does not match any of its own pins.
   pins `min_macos="12.0"` in `MACOSX_DEPLOYMENT_TARGET`, cgo and external
   linker flags. `build/config.yml` (`minimum_version: "12.0"`) and
   `build/darwin/Info.plist` (`LSMinimumSystemVersion` 12.0) agree with it.
+
+  **Go 1.27 raises the floor (found while implementing this upgrade).**
+  Go 1.27 release notes: "Go 1.27 requires macOS 13 Ventura or later; support
+  for previous versions has been discontinued" (Go 1.26 was the last release
+  on macOS 12); the 1.27 linker defaults to macOS 13.0 and a 12.0 target
+  produced `object file ... was built for newer 'macOS' version (13.0) than
+  being linked (12.0)` in a local test link. Wails v3.2.0's installation doc
+  still says its generated build tasks target macOS 12.0. Upgrading the
+  desktop module to Go 1.27.5 therefore moves `build.sh`'s `min_macos`,
+  `build/config.yml`, `build/darwin/Info.plist` and the README requirement
+  from 12.0/macOS 12+ to 13.0/macOS 13+ together.
 - Upstream primary sources: GitHub release `v3.2.0` was published
   2026-12-23T20:25:10Z, is not a prerelease, and is the highest stable tag
   (`git ls-remote --tags`; `go list -m -versions github.com/wailsapp/wails/v3`
