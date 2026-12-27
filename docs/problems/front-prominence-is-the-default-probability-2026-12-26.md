@@ -356,19 +356,37 @@ the Paper yet. It answers the "Next intervention" request without changing
 scoring, ranking, prompts or settlement: the existing five-minute horizon sweep
 computes one pre-settle snapshot aggregate from the snapshot it already holds.
 `scope=pre_settle_snapshot` keeps per-sweep counts distinct from
-`transitions_settled_this_call`; every measured prominence forecast is in
-exactly one status and one value-provenance bucket.
+`transitions_settled_this_call`; the transition count covers prominence
+settlements only, and every measured prominence forecast is in exactly one
+status (pending, met, lapsed, or superseded unsettled) and one value-provenance
+bucket. Status counts include a forecast that this same pass settles as still
+pending; the transition is counted separately, never added to a bucket.
 
 Emitted defaults and declared horizons get a provenance tag at emission
 (`prominence_value:default` / `prominence_value:declared`); existing events
 have no tag and stay `missing`, while conflicting or unrecognised tags are
 `unknown`. No value is inferred from probability 0.5. Capture ingest carries
-the router's explicit `search_discovered` mark (and known feed vs read
-provenance) onto the source; met outcomes are split by all matched witness
-sources into own-search-only, independent, and unknown, with mixed or
-incomplete provenance in unknown. The aggregate reports explicit denominators:
-observed non-private story documents with a Texture revision event, forecast
-events, and settled forecast events. Coverage of new stories is emitted only
-after the first observed provenance-tagged forecast; before that it is
-`unknown`, not zero. No extra storage query, model call, persistent schema
-change or raw ID/text is added.
+the router's explicit `search_discovered` mark (and `search_provenance_unknown`;
+known feed polling is marked non-search) onto the source. A met outcome is
+classified from all matched sources in the existing snapshot's prominence
+source index (built only when at least one met prominence forecast exists; no
+extra storage query or schema change): every witness search-marked is
+own-search-only, every witness proven non-search is independent, and mixed,
+legacy or incomplete provenance is unknown.
+
+Explicit denominators are emitted: observed non-private story documents with a
+Texture revision event in this snapshot (`published_stories`, not the host
+scores cache or platform publication table), measured forecast events
+(`forecasts`), and settled forecast events (`settled`). Coverage of new stories
+is emitted only after the first observed provenance-tagged forecast; before
+that it prints `unknown`, not zero, and its window starts at that first tagged
+forecast time in the snapshot, not at a deploy time. No raw IDs or text are
+logged.
+
+Limits: this is a static lane build with tests written first; lane CI execution
+and two live deployed sweep passes are still owed, so no live counts exist
+here. The source index is one extra in-memory pass when met forecasts exist
+(no new storage scan); historical untagged forecasts stay missing and
+historical sources without explicit marks stay unknown unless they carry a
+non-`web:read` `source_feed_id`. The 3,990-row host cache scope above remains
+an audit input and is not re-read by this code.

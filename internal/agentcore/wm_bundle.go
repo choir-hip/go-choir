@@ -986,6 +986,10 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 		return nil
 	}
 	items := wmBuildProminenceItems(specs, why, declassified)
+	valueProvenance := worldmachine.ProminenceValueDefault
+	if len(specs) > 0 {
+		valueProvenance = worldmachine.ProminenceValueDeclared
+	}
 	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
 		StoryDocID:        docID,
 		RevisionKey:       revisionKey,
@@ -995,6 +999,7 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 		CreatedAt:         now,
 		Items:             items,
 		SupersedePrevious: true,
+		ValueProvenance:   valueProvenance,
 	})
 	return err
 }
