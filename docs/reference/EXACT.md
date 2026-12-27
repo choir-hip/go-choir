@@ -898,9 +898,12 @@ lives in `exact3-current`, apart from `/exact/`. The relocation was run on a
 copy of an earlier static output; no browser has loaded a relocated build yet.
 The route is code only: with no build installed `/exact3/` is 404. During
 relocation only `/exact3/`'s `frame-src` meta adds `'self'`, `https:` and
-`blob:` to the build's preview origins so HTTPS source pages and local/same-origin
-PDF or document frames load; missing/duplicate/wildcard/http frame policies
-refuse relocation and other CSP directives and sandboxes stay unchanged. The
+`blob:` and its preview module allows non-isolated HTTPS source pages and local
+app-file blob URLs (resolved by `choirPreviewUrl` in the app entry for PDF/mail
+documents), while isolated `allow-same-origin` frames keep exact-origin
+membership and reject the page origin; missing/duplicate/wildcard/http or
+drifted frame/preview policies refuse relocation and other CSP directives and
+sandboxes stay unchanged. The
 sweep, list budget, overrun recovery and browser checks required above have not
 been run on a relocated build; they are still required before one is installed.
 

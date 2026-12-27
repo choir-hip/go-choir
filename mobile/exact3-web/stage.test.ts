@@ -167,6 +167,9 @@ test('untrusted frames are opaque and only YouTube retains origin',()=>{
     expect(docs).toContain('sandbox=""');
     const mail=readFileSync(join(target,'mail.contract'),'utf8').split('\n').find(l=>l.includes('testId="mail-original-frame"'));
     expect(mail).toContain('sandbox=""');
+    const app=readFileSync(join(target,'app.ts'),'utf8');
+    expect(app).toContain('choirPreviewUrl');
+    expect(app).toContain("'application/pdf'");
   } finally {rmSync(dir,{recursive:true});}
 });
 test('a generation change discards gestures and reseeds focus without resize',()=>{

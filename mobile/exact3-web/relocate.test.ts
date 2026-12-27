@@ -9,6 +9,8 @@
 //  R7 routes.json lists only content-named files whose bytes were not rewritten (they are cached for good).
 //  R8 app.version.json names the built commit; anything but a full commit id is refused.
 //  R9 a second run refuses.
+//  R10 the /exact3/ frame CSP and preview mount policy are scoped: HTTPS source and local blob PDF/mail
+//      frames mount non-isolated, isolated frames keep exact origins, and missing/unsafe policy refuses.
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +19,24 @@ import { relocate } from './relocate.ts';
 
 const commit = 'a'.repeat(40);
 const manifestName = 'assets/app.111111111111.webmanifest';
+const previewName = 'exact-preview.222222222222.mjs';
 const cspMeta = '<meta http-equiv="Content-Security-Policy" content="frame-src https://www.youtube.com">';
+const previewSource = `const origins = new Set(document.querySelector('script[data-preview-origins]').dataset.previewOrigins.split(' '));
+function update(host) {
+  let source;
+  try { source = new URL(host.getAttribute('src')); } catch {}
+  const sandbox = host.getAttribute('sandbox');
+  const tokens = sandbox?.trim().split(/\\s+/).filter(Boolean);
+  const valid = tokens?.every(t => ['allow-scripts','allow-forms','allow-same-origin'].includes(t));
+  const isolated = tokens?.includes('allow-same-origin');
+  const sharedOrigin = source?.origin === location.origin ||
+    (source?.protocol === 'http:' && location.protocol !== 'http:');
+  if (!source || source.username || source.password || !origins.has(source.origin) ||
+      !valid || (isolated && sharedOrigin)) {
+    return;
+  }
+}
+`;
 const index = '<!doctype html><html><head><meta charset="utf-8"><title>t</title>'
   + cspMeta
   + '<script type="module" src="/exact-preview.222222222222.mjs"></script>'
@@ -30,7 +49,7 @@ function build(extra: Record<string, string> = {}) {
   const files: Record<string, string> = {
     'index.html': index,
     '404.html': '<a href="/assets/appicon/default.333333333333.png">',
-    'exact-preview.222222222222.mjs': 'p',
+    [previewName]: previewSource,
     'exact-motion.444444444444.mjs': "new URL('motion.666666666666.wasm', import.meta.url)",
     'exact-modules.555555555555.mjs': 'm',
     'motion.666666666666.wasm': 'w',
@@ -72,8 +91,17 @@ test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
     expect(routes.base).toBe('/exact3/');
     expect(Object.values(routes.files).sort()).toEqual([
       'assets/appicon/default.333333333333.png', 'exact-app-modules/777777777777/index.mjs', 'exact-modules.555555555555.mjs',
-      'exact-motion.444444444444.mjs', 'exact-preview.222222222222.mjs', 'motion.666666666666.wasm',
+      'exact-motion.444444444444.mjs', 'motion.666666666666.wasm',
     ]);
+    // R10: the preview mount policy is scoped for /exact3/: HTTPS source pages and local blob PDF/mail
+    // frames mount only when non-isolated; isolated allow-same-origin frames (YouTube) keep exact-origin
+    // membership and still reject the page origin. app:/ sources resolve through choirPreviewUrl.
+    const preview = read(dir, previewName);
+    expect(preview).toContain('async function update(host)');
+    expect(preview).toContain("typeof globalThis.choirPreviewUrl === 'function'");
+    expect(preview).toContain('origins.has(source?.origin)');
+    expect(preview).toContain("!isolated && (source.protocol === 'https:' || (source.protocol === 'blob:' && source.origin === location.origin))");
+    expect(preview).toContain('(isolated && sharedOrigin)');
     expect(JSON.parse(read(dir, 'app.version.json'))).toEqual({ commit });
     expect(() => relocate(dir, commit)).toThrow('already relocated');
   } finally { rmSync(dir, { recursive: true }); }
@@ -89,6 +117,8 @@ test('R4 R5 R8 a build this does not understand is refused untouched', () => {
     [{ 'index.html': index + cspMeta }, commit, 'Expected one frame-src Content-Security-Policy meta tag'],
     [{ 'index.html': index.replace('frame-src https://www.youtube.com', 'frame-src *') }, commit, 'Unexpected frame-src policy'],
     [{ 'index.html': index.replace('frame-src https://www.youtube.com', 'frame-src http://www.youtube.com') }, commit, 'Unexpected frame-src policy'],
+    [{ [previewName]: 'not the preview module' }, commit, 'Expected one'],
+    [{ [previewName]: previewSource.replace('origins.has(source.origin)', 'origins.has(source.href)') }, commit, 'Expected one'],
     [{}, 'abc', 'commit'],
   ];
   for (const [extra, id, message] of cases) {

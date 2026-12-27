@@ -55,8 +55,32 @@ export function relocate(dist: string, commit: string) {
   const frames = [...new Set([...existingFrames, "'self'", 'https:', 'blob:'])].join(' ');
   index = index.replace(cspMatches[0][0], `<meta http-equiv="Content-Security-Policy" content="frame-src ${frames}">`);
 
+  // Exact 3 renders bound web frames as <exact-preview> mounted by the preview module, not raw iframes.
+  // Widen only that module for /exact3/: isolated frames (YouTube, allow-same-origin) still require an
+  // exact declared origin and reject the page origin; non-isolated frames may load HTTPS source pages
+  // and our local app-file blob URLs, which the app entry resolves for PDF/mail documents.
+  const previewFiles = files.filter((f) => /^exact-preview\.[0-9a-f]{12}\.mjs$/.test(f));
+  if (previewFiles.length !== 1) throw Error('Expected one exact-preview module, found ' + previewFiles.length);
+  const previewFile = previewFiles[0];
+  let preview = read(previewFile);
+  const previewEdits: [string, string][] = [
+    [
+      'function update(host) {\n  let source;\n  try { source = new URL(host.getAttribute(\'src\')); } catch {}',
+      'async function update(host) {\n  let raw = host.getAttribute(\'src\');\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch {}\n  let source;\n  try { source = new URL(raw); } catch {}',
+    ],
+    [
+      '  if (!source || source.username || source.password || !origins.has(source.origin) ||\n      !valid || (isolated && sharedOrigin)) {',
+      '  const allowed = origins.has(source?.origin)\n    || (!!source && !isolated && (source.protocol === \'https:\' || (source.protocol === \'blob:\' && source.origin === location.origin)));\n  if (!source || source.username || source.password || !allowed ||\n      !valid || (isolated && sharedOrigin)) {',
+    ],
+  ];
+  for (const [before, after] of previewEdits) {
+    const parts = preview.split(before);
+    if (parts.length !== 2) throw Error('Expected one ' + before + ' in ' + previewFile);
+    preview = parts.join(after);
+  }
+
   const texts = new Map(files.filter((f) => f.endsWith('.mjs')).map((f) => [f, read(f)]));
-  texts.set('index.html', index).set(manifests[0], rewritten);
+  texts.set('index.html', index).set(manifests[0], rewritten).set(previewFile, preview);
   for (const [name, text] of texts) {
     const unknown = /['"`]\/['"`]\s*\+\s*\$\w*Assets/.exec(text)?.[0]
       ?? files.flatMap((f) => [`"/${f}`, `'/${f}`, '`/' + f, `(/${f}`]).find((ref) => text.includes(ref));
@@ -66,7 +90,7 @@ export function relocate(dist: string, commit: string) {
   // A rewritten file keeps the name its old bytes gave it, so only untouched files may be cached for good.
   const named: Record<string, string> = {};
   for (const file of files) {
-    if (file === manifests[0]) continue;
+    if (file === manifests[0] || file === previewFile) continue;
     const match = /^(.*)\.[0-9a-f]{12}(\.[a-z0-9]+)$/.exec(file);
     if (match) named[match[1] + match[2]] = file;
     else if (/^exact-app-modules\/[0-9a-f]{12}\/index\.mjs$/.test(file)) named['exact-app-modules/index.mjs'] = file;
@@ -75,6 +99,7 @@ export function relocate(dist: string, commit: string) {
   writeFileSync(join(dist, 'index.html'), index);
   writeFileSync(join(dist, 'shell.html'), index);
   writeFileSync(join(dist, manifests[0]), rewritten);
+  writeFileSync(join(dist, previewFile), preview);
   writeFileSync(join(dist, 'routes.json'), JSON.stringify({ base: BASE, files: named }) + '\n');
   writeFileSync(join(dist, 'app.version.json'), JSON.stringify({ commit }) + '\n');
   rmSync(join(dist, '404.html'), { force: true });

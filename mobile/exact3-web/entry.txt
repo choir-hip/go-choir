@@ -47,6 +47,32 @@ const storage = {fs:{...fs,
     return fs.rm(path);
   },
 },sqlite:{open:unavailable}};
+// Local app files (PDF documents, original mail) are loaded by the preview frame module from blob URLs.
+// Revoke them on account-generation change; keep the #page fragment for PDFs.
+const previewUrls = new Map<string, string>();
+let previewUrlGen = -1;
+const choirPreviewUrl = async (src:string) => {
+  if (!src.startsWith('app:/')) return src;
+  const gen = accountGeneration();
+  if (previewUrlGen !== gen) {
+    for (const old of previewUrls.values()) URL.revokeObjectURL(old);
+    previewUrls.clear(); previewUrlGen = gen;
+  }
+  const hash = src.indexOf('#');
+  const path = hash >= 0 ? src.slice(0, hash) : src;
+  const suffix = hash >= 0 ? src.slice(hash) : '';
+  let url = previewUrls.get(path);
+  if (!url) {
+    const bytes = await storage.fs.readFile(path);
+    const lower = path.toLowerCase();
+    const type = lower.endsWith('.pdf') ? 'application/pdf'
+      : lower.endsWith('.html') || lower.endsWith('.htm') ? 'text/html' : 'application/octet-stream';
+    url = URL.createObjectURL(new Blob([bytes], {type}));
+    previewUrls.set(path, url);
+  }
+  return url + suffix;
+};
+(globalThis as { choirPreviewUrl?: (src:string)=>Promise<string> }).choirPreviewUrl = choirPreviewUrl;
 export async function shareFiles(paths:string[]) {
   const generation=accountGeneration();
   const files=await Promise.all(paths.map(async path=>new File([await storage.fs.readFile(path)],path.split('/').pop() || 'download')));
