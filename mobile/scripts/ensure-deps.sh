@@ -15,6 +15,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 # The caller already holds the Exact build lock. Stage Tiny Voca's precompiled assets
 # (models, phonemizer data, Dizione XCFramework) before the larger libraries.
 "$HERE/scripts/prepare-tiny-voca.sh" --stage "$PLATFORM" "$HERE/AutoradioLab"
+"$HERE/scripts/prepare-mesm-resources.sh"
 OUT="$HERE/.deps/xcframeworks"
 CACHE="${AUTORADIO_DEPS_CACHE:-$HOME/.cache/autoradio-deps}/xcframeworks"
 # Whether xcframework $1 has a slice for $PLATFORM (the LibraryIdentifier starts with the platform: ios-arm64, macos-arm64).

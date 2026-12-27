@@ -54,10 +54,10 @@ public enum VoiceCatalog {
     /// Gradium's Phonon 31M English voice (Apache-2.0), the Core ML pack that FluidInference publishes in `pocket-tts-coreml/phonon/phonon-31m-en`.
     public static let phononModel = "phonon-31m"
     /// The same bundled stage is the default and the fallback when an optional voice is unavailable.
-    public static let bundledStageID = "tiny-voca"
-    /// The group heading the bundled voice's cards sit under (the shared interface's `voiceCards` contract).
-    public static let bundledGroup = "Tiny Voca"
-    public static let bundledCredit = "Tiny Voca by Muhammed Nazeem, Core ML port by razorback16. Apache-2.0."
+    public static let bundledStageID = "mesm"
+    /// The group heading the bundled voices' cards sit under (the shared interface's `voiceCards` contract).
+    public static let bundledGroup = "Mesm voices"
+    public static let bundledCredit = "Mesm TTS (Apache-2.0) — Heart, Miles, Maeve and Hadley bundled; engine and weights from mesmertech/mesm-tts."
     /// Stages that need a model on the phone; only these get the readiness check and the fall back.
     public static let neuralStageIDs: Set<String> = ["kokoro", "phonon", "pocket-tts"]
 
@@ -65,10 +65,14 @@ public enum VoiceCatalog {
     public static func offered(by door: DownloadDoor = .shared) -> [VoiceOption] { options.filter { $0.modelID.isEmpty || door.group(ofModel: $0.modelID) != nil } }
     /// Tiny Voca voices have no model download. The other rows come from the model packs' own metadata.
     public static let options: [VoiceOption] = [
-        VoiceOption(id: "tiny-voca:F2", stageID: bundledStageID, voice: "F2", name: "Tiny Voca F2", blurb: "American English · included with Autoradio",
-                    sample: "Good morning. This is Autoradio, in the Tiny Voca F2 voice.", modelID: ""),
-        VoiceOption(id: "tiny-voca:M2", stageID: bundledStageID, voice: "M2", name: "Tiny Voca M2", blurb: "American English · included with Autoradio",
-                    sample: "Good morning. This is Autoradio, in the Tiny Voca M2 voice.", modelID: ""),
+        VoiceOption(id: "mesm:heart", stageID: bundledStageID, voice: "heart", name: "Heart", blurb: "American English · Mesm, included with Autoradio",
+                    sample: "Good morning. This is Autoradio, in the Mesm Heart voice.", modelID: ""),
+        VoiceOption(id: "mesm:miles", stageID: bundledStageID, voice: "miles", name: "Miles", blurb: "American English · Mesm, included with Autoradio",
+                    sample: "Good morning. This is Autoradio, in the Mesm Miles voice.", modelID: ""),
+        VoiceOption(id: "mesm:maeve", stageID: bundledStageID, voice: "maeve", name: "Maeve", blurb: "British English · Mesm, included with Autoradio",
+                    sample: "Good morning. This is Autoradio, in the Mesm Maeve voice.", modelID: ""),
+        VoiceOption(id: "mesm:hadley", stageID: bundledStageID, voice: "hadley", name: "Hadley", blurb: "American English · Mesm, included with Autoradio",
+                    sample: "Good morning. This is Autoradio, in the Mesm Hadley voice.", modelID: ""),
     ] + VoiceRows.all.map {
         VoiceOption(id: $0.id, stageID: $0.stageID, voice: $0.voice, name: $0.name, blurb: $0.blurb, sample: $0.sample, modelID: $0.modelID)
     } + [
