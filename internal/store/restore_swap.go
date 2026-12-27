@@ -62,7 +62,8 @@ type RestoreSwapConfig struct {
 	StagingPartitions string
 	RequiredFloor     uint64
 	FloorReason       string
-	Reopen            func() error
+	Live              *Store
+	reopen            func() error // test-only injection
 	StepHook          func(step string) error
 }
 
@@ -402,6 +403,15 @@ func SwapRestoredStore(cfg RestoreSwapConfig) error {
 
 	stateBackup := statePath + restoreSwapStateBackupSuffix
 	partitionsBackup := partitionsPath + restoreSwapPartitionsBackupSuffix
+	if !stateExists {
+		for _, path := range []string{stateBackup, stateBackup + "-wal", stateBackup + "-shm", partitionsBackup} {
+			if exists, err := fileExistsLstat(path); err != nil {
+				return err
+			} else if exists {
+				return fmt.Errorf("restore swap: orphan backup %s requires recovery", path)
+			}
+		}
+	}
 	originalWal, err := fileExistsLstat(statePath + "-wal")
 	if err != nil {
 		return err
@@ -544,8 +554,13 @@ func SwapRestoredStore(cfg RestoreSwapConfig) error {
 	syncDir(filepath.Dir(partitionsPath))
 	syncDir(filepath.Dir(statePath))
 
-	if cfg.Reopen != nil {
-		if err := cfg.Reopen(); err != nil {
+	// This journal belongs to the current operation, not a previous crash.
+	reopen := cfg.reopen
+	if cfg.Live != nil {
+		reopen = func() error { return cfg.Live.reopen(cfg.StorePath, openStoreAfterRecovery) }
+	}
+	if reopen != nil {
+		if err := reopen(); err != nil {
 			// Keep the journal, backups and complete new files: the next boot's
 			// RecoverRestoreSwap restores the original instead of losing it.
 			return fmt.Errorf("restore swap: reopen restored store: %w", err)

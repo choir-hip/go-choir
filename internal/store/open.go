@@ -200,6 +200,11 @@ func openStore(dbPath string) (*Store, error) {
 	if _, err := RecoverRestoreSwap(dbPath); err != nil {
 		return nil, fmt.Errorf("runtime store: recover interrupted restore swap: %w", err)
 	}
+	return openStoreAfterRecovery(dbPath)
+}
+
+// Only the active swap may enter here directly. Normal opens recover first.
+func openStoreAfterRecovery(dbPath string) (*Store, error) {
 	statePath := StateDBPath(dbPath)
 	donePrepare := objectgraph.BootPhase("store: open", "prepare-path")
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
@@ -227,7 +232,7 @@ func openStore(dbPath string) (*Store, error) {
 
 	// Version compatibility fence before any mutation: real store markers,
 	// prior-writer receipt and floor are read-only checked before split
-	// recovery, SQLite open, DDL or receipt/floor writes. Genesis passes; a
+	// recovery, writable SQLite open, DDL or receipt/floor writes. Genesis passes; a
 	// legacy pre-receipt workspace and pre-split schema v1 are migratable.
 	if err := checkStoreVersionFenceBeforeOpen(statePath, sidecar); err != nil {
 		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
@@ -238,7 +243,7 @@ func openStore(dbPath string) (*Store, error) {
 		return nil, err
 	}
 	// A restored or imported shared store carries the content marker; raise
-	// its permanent shared-reader floor before split recovery, SQLite open, or
+	// its permanent shared-reader floor before split recovery, writable SQLite open, or
 	// any shared reference could be read.
 	if err := ensureRequiredFloorBeforeOpen(statePath, sidecar); err != nil {
 		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
@@ -419,6 +424,10 @@ var reopenBeforeAdoptHook func(adoptedWorkspace string)
 // first so the state files can be replaced. Process-start copies of the same
 // *Store keep working because the pointer does not change.
 func (s *Store) Reopen(path string) error {
+	return s.reopen(path, openStore)
+}
+
+func (s *Store) reopen(path string, opener func(string) (*Store, error)) error {
 	if s == nil {
 		return fmt.Errorf("runtime store: reopen requires a store")
 	}
@@ -428,7 +437,7 @@ func (s *Store) Reopen(path string) error {
 		// Adopting new handles over open ones would orphan them.
 		return fmt.Errorf("runtime store: reopen requires a closed store")
 	}
-	live, err := openStore(path)
+	live, err := opener(path)
 	if err != nil {
 		return err
 	}

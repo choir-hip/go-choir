@@ -285,13 +285,8 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		StagingPartitions: stagingPartitions,
 		RequiredFloor:     requiredFloor,
 		FloorReason:       "snapshot restore minimum reader floor",
-		Reopen: func() error {
-			if live != nil {
-				return live.Reopen(storePath)
-			}
-			return nil
-		},
-		StepHook: o.restoreSwapHook,
+		Live:              live,
+		StepHook:          o.restoreSwapHook,
 	})
 	if swapErr != nil {
 		if !choirstore.RestoreSwapPending(storePath) {

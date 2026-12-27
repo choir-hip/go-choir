@@ -46,8 +46,8 @@ var (
 	kindRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
 )
 
-// Locator is a host-side physical location and the digests of the tape
-// artifacts at that location. It never reaches the guest.
+// Locator carries the canonical tape position and digests returned to the
+// guest for verification. Host file paths and byte offsets stay on the host.
 type Locator struct {
 	ComputerID           string `json:"computer_id"`
 	TapeSeq              uint64 `json:"tape_seq"`

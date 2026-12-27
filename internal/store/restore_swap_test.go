@@ -74,7 +74,7 @@ func TestRestoreSwapReopenFailurePreservesBackupsAndRecoversOriginal(t *testing.
 	err = SwapRestoredStore(RestoreSwapConfig{
 		StorePath: storePath, StagingState: stagingState, StagingPartitions: stagingPartitions,
 		RequiredFloor: storeschema.SharedReaderEpoch,
-		Reopen:        func() error { return reopenErr },
+		reopen:        func() error { return reopenErr },
 	})
 	if !errors.Is(err, reopenErr) {
 		t.Fatalf("reopen failure = %v, want %v", err, reopenErr)
@@ -238,7 +238,7 @@ func TestRestoreSwapMissingOriginalKeepsInstalledState(t *testing.T) {
 	storePath, state, _, _, _, _ := restoreSwapFixture(t)
 	staged, parts := stageRestoreSwap(t, storePath)
 	stop := errors.New("reopen failed")
-	err := SwapRestoredStore(RestoreSwapConfig{StorePath: storePath, StagingState: staged, StagingPartitions: parts, Reopen: func() error { return stop }})
+	err := SwapRestoredStore(RestoreSwapConfig{StorePath: storePath, StagingState: staged, StagingPartitions: parts, reopen: func() error { return stop }})
 	if !errors.Is(err, stop) {
 		t.Fatal(err)
 	}
@@ -250,5 +250,20 @@ func TestRestoreSwapMissingOriginalKeepsInstalledState(t *testing.T) {
 	}
 	if got, err := os.ReadFile(state); err != nil || string(got) != "new restored state pages" || !RestoreSwapPending(storePath) {
 		t.Fatal("removed installed state before finding the original backup")
+	}
+}
+
+func TestRestoreSwapRefusesOrphanBackup(t *testing.T) {
+	path, state, _, _, original, _ := restoreSwapFixture(t)
+	staged, parts := stageRestoreSwap(t, path)
+	backup := state + restoreSwapStateBackupSuffix
+	if err := os.Rename(state, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := SwapRestoredStore(RestoreSwapConfig{StorePath: path, StagingState: staged, StagingPartitions: parts}); err == nil {
+		t.Fatal("accepted orphan backup")
+	}
+	if got, err := os.ReadFile(backup); err != nil || string(got) != string(original) || RestoreSwapPending(path) {
+		t.Fatal("changed orphan backup or started swap")
 	}
 }

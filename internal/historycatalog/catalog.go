@@ -486,37 +486,50 @@ func Open(path string) (*Catalog, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+	// Validate existing markers before changing journal mode or installing DDL.
+	var objects, preRunMemoryTable int
+	err = db.QueryRow("SELECT count(*),count(CASE WHEN type='table' AND name='history_catalog_run_memory' THEN 1 END) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").Scan(&objects, &preRunMemoryTable)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("history catalog: inspect schema: %w", err)
+	}
+	if objects > 0 {
+		var marker string
+		if err := db.QueryRow("SELECT value FROM history_catalog_meta WHERE key='schema'").Scan(&marker); err != nil || marker != SchemaName {
+			db.Close()
+			return nil, fmt.Errorf("%w: missing or unsupported history schema %q", ErrCorrupt, marker)
+		}
+		err := db.QueryRow("SELECT value FROM history_catalog_meta WHERE key='run_memory_schema'").Scan(&marker)
+		if err != sql.ErrNoRows && (err != nil || marker != "1") {
+			db.Close()
+			return nil, fmt.Errorf("%w: unsupported run-memory schema", ErrCorrupt)
+		}
+	}
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history catalog: pragma: %w", err)
 	}
-	// A catalog written before the run-memory catalog tables existed cannot
-	// prove it recorded every historical run-memory row from its old steps;
-	// leave its run-memory marker absent so reader-first run-memory lookups
-	// return ErrIncomplete until a verified rebuild rather than claiming an
-	// empty complete history.
-	var oldSchemaRows, metaTableRows int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='history_catalog_meta'`).Scan(&metaTableRows)
-	if metaTableRows > 0 {
-		_ = db.QueryRow(`SELECT COUNT(*) FROM history_catalog_meta WHERE key='schema'`).Scan(&oldSchemaRows)
-	}
-	var preRunMemoryTable int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='history_catalog_run_memory'`).Scan(&preRunMemoryTable)
-	oldCatalog := oldSchemaRows > 0
-	if _, err := db.Exec(catalogDDL); err != nil {
+	tx, err := db.Begin()
+	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("history catalog: schema: %w", err)
+		return nil, err
 	}
-	if !oldCatalog {
-		if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES ('run_memory_schema', '1') ON CONFLICT(key) DO NOTHING`); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("history catalog: run memory schema marker: %w", err)
+	if _, err = tx.Exec(catalogDDL); err == nil {
+		if objects == 0 {
+			_, err = tx.Exec("INSERT INTO history_catalog_meta(key,value) VALUES ('schema',?),('run_memory_schema','1')", SchemaName)
+		} else if preRunMemoryTable == 0 {
+			// Legacy steps cannot establish complete memory coverage until rebuilt.
+			_, err = tx.Exec("DELETE FROM history_catalog_meta WHERE key='run_memory_schema'")
 		}
-	} else if preRunMemoryTable == 0 {
-		if _, err := db.Exec(`DELETE FROM history_catalog_meta WHERE key='run_memory_schema'`); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("history catalog: legacy run memory marker: %w", err)
-		}
+	}
+	if err != nil {
+		tx.Rollback()
+		db.Close()
+		return nil, fmt.Errorf("history catalog: initialize: %w", err)
+	}
+	if err = tx.Commit(); err != nil {
+		db.Close()
+		return nil, err
 	}
 	for _, col := range []struct{ name, decl string }{
 		{"computer_id", "TEXT NOT NULL DEFAULT ''"},
@@ -544,19 +557,6 @@ func Open(path string) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{db: db, path: path}
-	if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SchemaName); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("history catalog: schema marker: %w", err)
-	}
-	var marker string
-	if err := db.QueryRow(`SELECT value FROM history_catalog_meta WHERE key='schema'`).Scan(&marker); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("history catalog: read schema marker: %w", err)
-	}
-	if marker != SchemaName {
-		db.Close()
-		return nil, fmt.Errorf("history catalog: unsupported schema %q", marker)
-	}
 	return c, nil
 }
 

@@ -13,7 +13,7 @@ first shared reference; `ProductionStoreRegistry` declares the content marker
 at shared-reader epoch 8; `versionfence.RequiredRestoreFloor` returns the
 greater of a captured snapshot floor and feature floors required by markers
 above `Version`; `store.Open`/`Reopen` raise the shared floor from a restored
-or imported content marker before split recovery, SQLite open, DDL or any
+or imported content marker before split recovery, writable SQLite open, DDL or any
 shared read; the snapshot producer captures at least the shared floor; staged
 rematerialize writes the carried floor into the staged workspace before
 `store.Open`; builder and capsule release declarations stamp

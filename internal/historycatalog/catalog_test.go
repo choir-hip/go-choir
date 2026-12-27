@@ -478,3 +478,42 @@ func (v *recordingBatchVerifier) VerifyHistoryReceipt(_ context.Context, e Entry
 	}
 	return nil
 }
+
+// A damaged or newer catalog must never be initialized as a fresh one.
+func TestOpenRefusesUnknownCatalogBeforeMutation(t *testing.T) {
+	for _, q := range []string{
+		"UPDATE history_catalog_meta SET value='future' WHERE key='schema'",
+		"UPDATE history_catalog_meta SET value='future' WHERE key='run_memory_schema'",
+		"DELETE FROM history_catalog_meta WHERE key='schema'",
+		"DROP TABLE history_catalog_meta",
+	} {
+		t.Run(q, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "catalog.db")
+			c, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := Open(path); err == nil {
+				got.Close()
+				t.Error("accepted unknown or damaged catalog")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sha256.Sum256(before) != sha256.Sum256(after) {
+				t.Error("catalog changed during refusal")
+			}
+		})
+	}
+}

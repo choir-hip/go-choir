@@ -277,6 +277,14 @@ func TestMaterializeBootRestoreCurrentSnapshotPlusTailStillPasses(t *testing.T) 
 	if err != nil || !materialized || plan.Action != recoveryplan.RecoveryInstall || plan.WatermarkSequence != 7 || plan.TailEvents != 5 {
 		t.Fatalf("current snapshot+tail restore = %+v materialized=%v err=%v", plan, materialized, err)
 	}
+	// A successful plan alone can hide a reopen that rolled its own swap back.
+	var body string
+	if err := live.ReadDB().QueryRow("SELECT body FROM notes WHERE id=1").Scan(&body); err != nil || body != "kept" {
+		t.Fatalf("restored live row = %q, err=%v", body, err)
+	}
+	if head, err := live.Head(ctx, computerID); err != nil || head == nil || head.Sequence != plan.WatermarkSequence {
+		t.Fatalf("restored live head = %+v, err=%v", head, err)
+	}
 	if err := live.Close(); err != nil {
 		t.Fatal(err)
 	}
