@@ -111,18 +111,18 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main ee24de3bb9
+  source_ref: origin/main 8fb0fd5326
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C34
-    calibration_claim: 20261227T1541Z-exact3-iphone-outer-swap
-    claim: A delayed size report stops when a different outer node replaces its sender.
-    test: Hold node 5 until node 6 measures in three iPhone processes.
+    id: K26-C35
+    calibration_claim: 20261227T1548Z-exact3-iphone-branch-return
+    claim: Returning to the original Contract branch reuses node 5 without posting its held size.
+    test: Dispatch the old callback after switching away and back on iPhone.
     edge: missing_oracle
-    delta_o: All three held callbacks stopped before posting and both charts finished at 336 points.
-    scope_if_supported: Distinct node IDs under the immediate iPhone diagnostic host.
-    status: supported
+    delta_o: Returned as node 65537 generation 2. Two joint challenges and three staggered runs dropped the old work. One joint release was early.
+    scope_if_supported: Diagnostic host on a returning comparison branch only.
+    status: refuted
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A Contract branch change isolated the outgoing measurement in three processes.
-    main_uncertainty: Does the same protection survive reuse of the original node ID?
-    next_observation: Compare mount identity and generation when the original branch returns.
+    believed_state: Branch return created a fresh native identity. Numeric reuse is unproved.
+    main_uncertainty: Can shared explicit layout keep both widgets visible on the unmodified release host?
+    next_observation: Inspect complete chart bounds and scrolling under narrow and large type layouts.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Hold the outgoing callback through a return to the original branch and check delivery.
+  next_action: Test shared bounded chart slots and scrolling on stock hosts without the immediate delivery change.
 receipts: []
 ---
 

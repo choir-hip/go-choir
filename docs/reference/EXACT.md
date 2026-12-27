@@ -1151,3 +1151,9 @@ node during a queued measurement as a separate lifecycle test.
 held a size callback across an iPhone Contract branch change. It stopped
 before posting when node 6 replaced node 5 in all three launches. Same-ID
 remounts and the stock host delivery problem remain open.
+
+[Port Live 20](../evidence/exact3-port-texture.md#port-live-20--returning-to-the-original-branch)
+returned to the original branch with a new node ID and generation.
+Keep Texture identity independent of the native view lifetime. A test
+for stale delivery must identify the recipient even when siblings share
+a height. Numeric ID reuse remains untested.

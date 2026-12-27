@@ -1954,3 +1954,37 @@ totals 360 and 270, heights 336 at y 123 and 471 and nonblank 1170 by
 This is host trace evidence with synthetic scheduling. It cannot say
 which guard stopped the callback. The test did not reuse a node ID,
 test an engine rejection, or establish stock release readiness.
+
+### Port Live 20 — returning to the original branch
+
+The prediction of numeric ID reuse was false. On the physical iPhone
+the comparison slot went from 5 generation 1 to 6 generation 1 and
+back to the original Contract branch as **65537 generation 2** in all
+six processes. This observation does not establish a general allocator
+rule. The immediate diagnostic host logged the weak view reference
+at callback entry. The unsigned binary SHA-256 was
+`bb2672662931d9863d7adef1ffdb248581eb8eda04dc5e714934d8e34deca58b`.
+
+The first comparison requested 199 points. Its callback was held until
+the next 336 point submission. Each comparison emitted entered after
+250 ms to switch branches, first to the 299 point variant then back.
+In joint processes 14979 and 14982 the article measured first and the
+return released the old callback with the old view gone. In 14983 the
+article measured second, releasing 5 while still live. That valid
+199 point post is a harness ordering error for this test. Count only
+two joint challenges. A repeat should trigger on the returning mount
+identity, since height alone also matches the article.
+
+In a separate follow-up, stagger the article at 0.5 s and comparison
+at 1.5 s after binding. Processes 14985, 14991 and 14992 all showed
+posts for 4, 6 and 65537 only. Between submission and delivery for
+65537 the held callback for 5 logged alive=false. Final in-window
+charts showed 360 and 270 at y 123 and 471 with heights 336 and
+nonblank 1170 by 1008 captures. The follow-up checker used the
+observed ID. It cannot rescue the forecast or prove same-ID rejection.
+
+For Autoradio, keep reader state keyed to the Texture and widget across
+mounts. Resolve the current mount when delivering a measurement. Do
+not treat a returning branch as a surviving view. The next release
+question is whether an unmodified host can avoid joint size loss
+using shared Exact layout with explicit bounds and scrolling.

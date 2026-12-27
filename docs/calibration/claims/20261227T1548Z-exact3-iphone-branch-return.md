@@ -6,7 +6,11 @@ kind: experiment
 p: 0.6
 settle_by: 2026-12-30T15:00Z
 evidence_source: Port Live 20 physical iPhone host callbacks and final view captures
-status: open
+status: settled
+settled: 2026-12-27T15:53Z
+outcome: false
+evidence: Port Live 20 in docs/evidence/exact3-port-texture.md returned as 65537 generation 2 in all three joint processes. One released early.
+brier: 0.36
 ---
 
 Across three launches change the comparison branch and return to
