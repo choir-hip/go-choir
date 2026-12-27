@@ -4,7 +4,7 @@ import { answer } from './domain.ts';
 import { browserFiles } from './browser.ts';
 import { desktopSession, directVisual } from './web-stage.ts';
 import { emptyDeskStage } from './desk-stage.ts';
-import { accountGeneration, sealingBlocked } from './api.ts';
+import { accountGeneration, onSignOutBegin, sealingBlocked } from './api.ts';
 import { desktopSyncDeltaSeq, hasPendingDesktopDelta, verifiedOwnerDigest } from './desktop-sync.ts';
 import { readSheet } from './radio-page.ts';
 import { webDeckSnapshot } from './deck-web.ts';
@@ -48,27 +48,41 @@ const storage = {fs:{...fs,
   },
 },sqlite:{open:unavailable}};
 // Local app files (PDF documents, original mail) are loaded by the preview frame module from blob URLs.
-// Revoke them on account-generation change; keep the #page fragment for PDFs.
+// Revoke eagerly when sign-out begins and fence every read after its await; keep the #page fragment for PDFs.
 const previewUrls = new Map<string, string>();
+const previewReads = new Map<string, Promise<string>>();
 let previewUrlGen = -1;
+const clearPreviewUrls = () => {
+  for (const old of previewUrls.values()) URL.revokeObjectURL(old);
+  previewUrls.clear(); previewReads.clear();
+};
+onSignOutBegin(clearPreviewUrls);
 const choirPreviewUrl = async (src:string) => {
   if (!src.startsWith('app:/')) return src;
   const gen = accountGeneration();
-  if (previewUrlGen !== gen) {
-    for (const old of previewUrls.values()) URL.revokeObjectURL(old);
-    previewUrls.clear(); previewUrlGen = gen;
-  }
+  if (previewUrlGen !== gen) { clearPreviewUrls(); previewUrlGen = gen; }
   const hash = src.indexOf('#');
   const path = hash >= 0 ? src.slice(0, hash) : src;
   const suffix = hash >= 0 ? src.slice(hash) : '';
   let url = previewUrls.get(path);
   if (!url) {
-    const bytes = await storage.fs.readFile(path);
-    const lower = path.toLowerCase();
-    const type = lower.endsWith('.pdf') ? 'application/pdf'
-      : lower.endsWith('.html') || lower.endsWith('.htm') ? 'text/html' : 'application/octet-stream';
-    url = URL.createObjectURL(new Blob([bytes], {type}));
-    previewUrls.set(path, url);
+    let pending = previewReads.get(path);
+    if (!pending) {
+      pending = (async () => {
+        const bytes = await storage.fs.readFile(path);
+        if (gen !== accountGeneration()) throw new DOMException('Account changed','AbortError');
+        const lower = path.toLowerCase();
+        const type = lower.endsWith('.pdf') ? 'application/pdf'
+          : lower.endsWith('.html') || lower.endsWith('.htm') ? 'text/html' : 'application/octet-stream';
+        const created = URL.createObjectURL(new Blob([bytes], {type}));
+        if (gen !== accountGeneration()) { URL.revokeObjectURL(created); throw new DOMException('Account changed','AbortError'); }
+        previewUrls.set(path, created);
+        return created;
+      })();
+      previewReads.set(path, pending);
+      pending.finally(() => { if (previewReads.get(path) === pending) previewReads.delete(path); }).catch(() => undefined);
+    }
+    url = await pending;
   }
   return url + suffix;
 };

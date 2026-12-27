@@ -170,6 +170,8 @@ test('untrusted frames are opaque and only YouTube retains origin',()=>{
     const app=readFileSync(join(target,'app.ts'),'utf8');
     expect(app).toContain('choirPreviewUrl');
     expect(app).toContain("'application/pdf'");
+    expect(app).toContain('onSignOutBegin(clearPreviewUrls)');
+    expect(app).toContain("if (gen !== accountGeneration()) throw new DOMException('Account changed','AbortError')");
   } finally {rmSync(dir,{recursive:true});}
 });
 test('a generation change discards gestures and reseeds focus without resize',()=>{

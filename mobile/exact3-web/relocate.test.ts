@@ -98,6 +98,8 @@ test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
     // membership and still reject the page origin. app:/ sources resolve through choirPreviewUrl.
     const preview = read(dir, previewName);
     expect(preview).toContain('async function update(host)');
+    expect(preview).toContain("const authored = host.getAttribute('src')");
+    expect(preview).toContain("if (!host.isConnected || host.getAttribute('src') !== authored) return");
     expect(preview).toContain("typeof globalThis.choirPreviewUrl === 'function'");
     expect(preview).toContain('origins.has(source?.origin)');
     expect(preview).toContain("!isolated && (source.protocol === 'https:' || (source.protocol === 'blob:' && source.origin === location.origin))");

@@ -66,7 +66,7 @@ export function relocate(dist: string, commit: string) {
   const previewEdits: [string, string][] = [
     [
       'function update(host) {\n  let source;\n  try { source = new URL(host.getAttribute(\'src\')); } catch {}',
-      'async function update(host) {\n  let raw = host.getAttribute(\'src\');\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch {}\n  let source;\n  try { source = new URL(raw); } catch {}',
+      'async function update(host) {\n  const authored = host.getAttribute(\'src\');\n  let raw = authored;\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch { return; }\n  if (!host.isConnected || host.getAttribute(\'src\') !== authored) return;\n  let source;\n  try { source = new URL(raw); } catch {}',
     ],
     [
       '  if (!source || source.username || source.password || !origins.has(source.origin) ||\n      !valid || (isolated && sharedOrigin)) {',
