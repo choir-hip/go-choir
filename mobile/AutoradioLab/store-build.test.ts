@@ -1677,3 +1677,20 @@ with zipfile.ZipFile(base) as src, zipfile.ZipFile(path, 'w') as dst:
     }
   } finally { tr.cleanup(); }
 }, 60000);
+
+// S4c a caller-selected executable must never produce the reference bundle.
+test.skipIf(!MAC || !process.env.MESM_RESOURCE_ROOT)('S4c rebuild ignores caller tools and Bun overrides', () => {
+  const t = mkdtempSync(join(tmpdir(), 'mesm-tool-test-'));
+  try {
+    for (const name of ['bun', 'dirname', 'mktemp', 'cp', 'rm']) {
+      writeFileSync(join(t, name), '#!/bin/sh\ntouch "$SENTINEL"\nexit 99\n', { mode: 0o755 });
+    }
+    const output = join(t, 'expected.js');
+    const root = process.env.MESM_RESOURCE_ROOT!;
+    const result = run(['/bin/sh', join(MOBILE,'scripts','build-mesm-glue.sh'), join(root,'Mesm'), output],
+      {...BASE, PATH: t + ':/usr/bin:/bin', BUN: join(t,'bun'), HOME: t, SENTINEL: join(t,'used')});
+    expect(existsSync(join(t,'used'))).toBe(false);
+    expect(result.code, result.err).toBe(0);
+    expect(readFileSync(output).equals(readFileSync(join(root,'glue','mesm.bundle.js')))).toBe(true);
+  } finally { rmSync(t, {recursive:true,force:true}); }
+});
