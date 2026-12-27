@@ -34,7 +34,13 @@ package agentcore
 //       the phone cannot open the episode (owner report 2026-12-26);
 //   S13. a feed address that is not a playable http(s) URL is passed on, or
 //       costs the listener the clip; a guid is passed on with control
-//       characters or past 2048 bytes; a clip with neither sends empty keys.
+//       characters or past 2048 bytes; a clip with neither sends empty keys;
+//   S14. at limit=300 with forty candidates, a clip loses its validated episode
+//       identity or an invalid feed costs the clip.
+//
+// The slice-5 capacity test TestS12_FortyCandidatesAttachOver200ClipsAtLimit300
+// keeps its name and covers S2/S7's 40 x 6 = 240 clips at limit=300; the S12
+// above is the episode-identity list.
 
 import (
 	"bytes"
@@ -572,5 +578,91 @@ func TestS13_AnUnusableEpisodeIdentityNeverCostsTheClip(t *testing.T) {
 				t.Errorf("S13 %s: %d lookups, want 1", name, p.count())
 			}
 		})
+	}
+}
+
+func TestS14_Limit300CarriesValidatedEpisodeIdentityForFortyCandidates(t *testing.T) {
+	const numCands = programmeMaxCands
+	const clipsPerCand = programmeMaxClipsPerCand
+	const totalClips = numCands * clipsPerCand
+
+	allClips := make([]map[string]any, 0, totalClips)
+	cands := make([]programmeCandidate, 0, numCands)
+	for i := 0; i < numCands; i++ {
+		route := fmt.Sprintf("story-%02d", i)
+		cands = append(cands, programmeCandidate{
+			Route:   route,
+			Version: json.RawMessage("1"),
+			Title:   fmt.Sprintf("Story %02d", i),
+		})
+		for j := 0; j < clipsPerCand; j++ {
+			id := fmt.Sprintf("clip-%02x%02x00000000000000000000", i, j)
+			clip := platformClip(id, "/"+route, float64(10+j*40), float64(40+j*40))
+			feed := fmt.Sprintf("https://feeds.example.com/%02d.xml", i)
+			switch {
+			case i == 0 && j == 1:
+				clip["feed_url"] = "https://?x"
+			case i == 1 && j == 0:
+				clip["feed_url"] = "  " + feed + " \n"
+			default:
+				clip["feed_url"] = feed
+			}
+			clip["episode_guid"] = fmt.Sprintf("guid-%02d-%02d", i, j)
+			allClips = append(allClips, clip)
+		}
+	}
+
+	var gotLimit int
+	p := newClipProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		gotLimit, _ = strconv.Atoi(r.URL.Query().Get("limit"))
+		respClips := allClips
+		if gotLimit > 0 && len(respClips) > gotLimit {
+			respClips = respClips[:gotLimit]
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"generated_at": "2026-12-26T00:00:00Z", "clips": respClips})
+	})
+
+	routes := make([]string, numCands)
+	for i, c := range cands {
+		routes[i] = c.Route
+	}
+	ans, err := askPodcastClips(context.Background(), p.srv.URL, routes)
+	if err != nil {
+		t.Fatalf("askPodcastClips: %v", err)
+	}
+	if gotLimit != 300 || len(ans.Clips) != totalClips {
+		t.Fatalf("askPodcastClips sent limit=%d with %d clips, want 300 and %d", gotLimit, len(ans.Clips), totalClips)
+	}
+	if ans.Clips[0].FeedURL != "https://feeds.example.com/00.xml" || ans.Clips[0].EpisodeGUID != "guid-00-00" {
+		t.Errorf("S14 first parsed clip = feed %q guid %q", ans.Clips[0].FeedURL, ans.Clips[0].EpisodeGUID)
+	}
+
+	rt, _ := clipRuntime(t, p)
+	req := programmeRequest{RequestID: "s14-240-identities", Candidates: cands}
+	enriched, stats := rt.withServerClips(context.Background(), req)
+	if stats.server != totalClips {
+		t.Fatalf("withServerClips attached %d clips, want %d (stats=%+v)", stats.server, totalClips, stats)
+	}
+	for i, c := range enriched.Candidates {
+		if len(c.Clips) != clipsPerCand {
+			t.Fatalf("candidate %d (%s) has %d clips, want %d", i, c.Route, len(c.Clips), clipsPerCand)
+		}
+		wantFeed := fmt.Sprintf("https://feeds.example.com/%02d.xml", i)
+		for j, cl := range c.Clips {
+			wantID := fmt.Sprintf("clip-%02x%02x00000000000000000000", i, j)
+			if cl.ClipID != wantID {
+				t.Fatalf("candidate %d clip %d = %q, want %q", i, j, cl.ClipID, wantID)
+			}
+			if i == 0 && j == 1 {
+				if cl.FeedURL != "" {
+					t.Errorf("S14 invalid feed clip carries feed %q", cl.FeedURL)
+				}
+			} else if cl.FeedURL != wantFeed {
+				t.Errorf("S14 candidate %d clip %d feed = %q, want %q", i, j, cl.FeedURL, wantFeed)
+			}
+			if wantGUID := fmt.Sprintf("guid-%02d-%02d", i, j); cl.EpisodeGUID != wantGUID {
+				t.Errorf("S14 candidate %d clip %d guid = %q, want %q", i, j, cl.EpisodeGUID, wantGUID)
+			}
+		}
 	}
 }

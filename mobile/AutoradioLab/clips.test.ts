@@ -812,3 +812,65 @@ describe('Latest Clips contracts', () => {
     expect(source('clips.contract')).toContain('byStory and r.story != "" ? `${r.story} · ${r.show} · ${r.length}` : `${r.show} · ${r.episode} · ${r.length}`');
   });
 });
+
+// Combined episode-clips and PD1 integration failure list (clips.ts combines webURL audio/feed validation, refusedHere, HOME/LEGACY_HOME, trimmed titles, shared replacement, identity and story gates):
+//  U1 parseClip applies shared webURL to both audio and feed and trims the story title: malformed audio drops the row, malformed feed clears feedURL but keeps playback, and a whitespace-only title hides Read story.
+//  U2 Shows → Latest on HOME and LEGACY_HOME shares one let-go refusal's single replacement, then serves only validated rows and keeps Open episode and Read story on the same rules.
+//  U3 a show lists only clips whose trimmed webURL feed matches its feed key.
+describe('U combined episode clips and PD1 rules', () => {
+  const rowA = () => ({ ...body.clips[0], clip_id: 'clip-0000000000u1', story: { route: '/pub/texture/news/v4', title: '  The news  ' }, feed_url: '  ' + FEED + ' ', audio_url: '  https://cdn.example.com/one.mp3  ', episode_guid: 'guid-u1' });
+  const rowB = () => ({ ...body.clips[0], clip_id: 'clip-0000000000u2', story: { route: '/pub/texture/news', title: '   ' }, feed_url: 'https://?x', audio_url: 'https://cdn.example.com/two.mp3', episode_guid: 'guid-u2' });
+  const rowBad = () => ({ ...body.clips[0], clip_id: 'clip-0000000000u3', audio_url: 'https://?x' });
+
+  test('U1 trimmed title, validated feed and audio, Read story and Open episode gates', () => {
+    const a = C.parseClip(rowA())!;
+    expect(a.storyTitle).toBe('The news'); expect(a.feedURL).toBe(FEED); expect(a.audioURL).toBe('https://cdn.example.com/one.mp3');
+    expect(C.row(a)).toMatchObject({ story: 'The news', readStory: true });
+    const b = C.parseClip(rowB())!;
+    expect(b.storyTitle).toBe(''); expect(b.feedURL).toBe(''); expect(b.audioURL).toBe('https://cdn.example.com/two.mp3');
+    expect(C.row(b)).toMatchObject({ story: '', readStory: false });
+    expect(C.parseClip(rowBad())).toBeNull();
+  });
+
+  test('U2 Latest on both home addresses shares one let-go replacement and keeps identity and story gates', async () => {
+    let rejectFirst!: (e: Error) => void;
+    let releaseSecond!: () => void;
+    const gate = new Promise<void>((r) => { releaseSecond = r; });
+    let n = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      if (++n === 1) return new Promise<Response>((_, reject) => { rejectFirst = reject; });
+      await gate;
+      return Response.json({ clips: [rowA(), rowB(), rowBad()] });
+    }) as typeof fetch;
+    const starter = C.latestClips('shows:', 0, 0);
+    const waiterHome = C.latestClips('shows:', 0, 0);
+    const waiterLegacy = C.latestClips('podcasts:', 0, 0);
+    rejectFirst(new Error('the answer was let go before this fetch'));
+    expect((await starter).rows).toEqual([]);
+    await Promise.resolve(); await Promise.resolve();
+    expect(calls).toHaveLength(2);
+    releaseSecond();
+    const [home, legacy] = await Promise.all([waiterHome, waiterLegacy]);
+    expect(home.rows.map((r) => ({ clipID: r.clipID, story: r.story, readStory: r.readStory }))).toEqual([
+      { clipID: 'clip-0000000000u1', story: 'The news', readStory: true },
+      { clipID: 'clip-0000000000u2', story: '', readStory: false },
+    ]);
+    expect(legacy.rows).toEqual(home.rows);
+    expect(calls).toHaveLength(2);
+    const opened = await C.clipAct('open', 'clip-0000000000u1');
+    const p = parseEpisode(opened.open)!;
+    expect(p.feed).toBe(FEED); expect(p.id).toBe('guid-u1');
+    expect((await C.clipAct('open', 'clip-0000000000u2')).open).toBe('');
+    expect(await C.clipAct('story', 'clip-0000000000u2')).toMatchObject({ open: 'pub:/pub/texture/news', openTitle: 'Story' });
+    expect(calls).toHaveLength(2);
+  });
+
+  test('U3 a show lists only clips whose validated feed matches', async () => {
+    const good = { ...rowA(), clip_id: 'clip-0000000000u4' };
+    const bad = { ...rowA(), clip_id: 'clip-0000000000u5', feed_url: 'https://?x' };
+    handler = (u) => Response.json({ clips: u.searchParams.has('feed') ? [good, bad] : [good, bad] });
+    const r = await C.showClips('podcast:show/' + encodeURIComponent(FEED), 0);
+    expect(r.rows.map((x) => x.clipID)).toEqual(['clip-0000000000u4']);
+  });
+});

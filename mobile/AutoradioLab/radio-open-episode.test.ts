@@ -7,6 +7,7 @@
 //  E6 the page still asks the native-only `openEpisode` verb instead of the shared `openPage`, or a clip cut from one story loses that story's link;
 //  E7 a malformed web address such as https://?x in a decoded or held clip's feed_url is kept as the episode identity, an invalid audio address is judged by a different rule than shared podcast-model webURL, or an invalid identity costs the clip its playback;
 //  E8 a server-placed clip entry adopted from the server sheet (through decodeSheet and RunSheetStore.adopt) loses its playback fields or its episode, or an old server entry with a plain clip:<id> ref loses its playback.
+//  E9 the PD1 podcast review citation route (podcast:show:/podcast:ep:) is lost or mangled beside the clip episode identity in the same Exact programme model.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { StretchDecoder, entryFrom, toldCanonicalRoutes, type Incoming, type Lookups, type ClipInfo } from './programme-model.ts';
@@ -130,6 +131,25 @@ describe('a desk clip names its episode', () => {
     const goodFeed = parseClip({ ...raw, clip_id: 'clip-0000000000e3', feed_url: '  ' + FEED + ' ', audio_url: ' ' + AUDIO + ' ' })!;
     expect(goodFeed.feedURL).toBe(FEED);
     expect(goodFeed.audioURL).toBe(AUDIO);
+  });
+
+  test('E9 PD1 podcast review citations stay intact beside clip episode identity', () => {
+    const takeIncoming: Incoming = {
+      stretch_id: 'st', segment_id: 'st.take', kind: 'take', title: 'Review', text: 'A review.', cites: [],
+      take_id: 'take-pd1', forecast: { caused_by: 'importance', claim_id: 'c1' },
+    };
+    const takes: Lookups = {
+      clip: () => undefined,
+      take: (id) => (id === 'take-pd1' ? { take_id: 'take-pd1', publisher: 'Reviewer', duration: 12, title: 'Review', responds_to: { route: 'podcast:ep:ep-1', title: 'Harbour' } } : undefined),
+    };
+    for (const route of ['podcast:show:feed-1', 'podcast:ep:ep-1']) {
+      const takeEntry = entryFrom(takeIncoming, { ...takes, take: (id) => (id === 'take-pd1' ? { take_id: 'take-pd1', publisher: 'Reviewer', duration: 12, title: 'Review', responds_to: { route, title: 'Harbour' } } : undefined) })!;
+      expect(takeEntry.cites?.map((c) => c.ref)).toContain(route);
+      expect(takeEntry.source).toEqual({ ref: 'take:take-pd1', label: 'Reviewer' });
+    }
+    const clipEntry = entry();
+    expect(clipEntry.source?.ref).toBe(`clip:${ID}#${episodeKey(FEED, GUID)}`);
+    expect(clipEntry.cites?.map((c) => c.ref)).toContain('pub:a@v2');
   });
 });
 
