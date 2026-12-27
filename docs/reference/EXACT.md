@@ -45,6 +45,12 @@ A drag alone did not persist. The probe used a new bridge per candidate,
 so it cannot prove retained quarantine, application-level revision ordering
 or account isolation. Do not infer a single fetch from a single mount.
 
+The [iPhone cycle](../evidence/exact3-port-texture.md#iphone-revision-cycle)
+repeated the two-key restore with the same layout. Keep refresh idempotent.
+One dropped refresh produced three connections. Check visible state, saved
+state and source traffic independently. Verify the view after a cold launch
+with the source stopped, then change one input and inspect both views.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

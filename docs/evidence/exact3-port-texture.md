@@ -992,3 +992,35 @@ upstream host or assuming two instances on every launch. The first run's
 count check remains failed. Both runs used loopback with adb reverse and
 test-key packages. They do not demonstrate public transport, VoiceOver,
 TalkBack, autosave or the iPhone lifecycle.
+
+### iPhone revision cycle
+
+Port Live 1.0.1 build 4 used the same scrolling app.contract as the Moto,
+with a local-network declaration and an app-owned iOS module. The direct
+release worker packaged the renderer before development signing. The
+unsigned IPA SHA-256 was
+`389fe72c657d37ee0d9ce9c223f49d146b161207b37a430d0822d66a5fa2d252`.
+The packaged framework matched the input byte for byte, SHA-256
+`17f455464f0697c92eb1bfd4fe343ba5c07ce7a10de90dfc96dbb5db28cc1982`.
+
+Both keys started empty in a new storage namespace on an existing install.
+Process 14403 loaded A (196 bytes) at 360 and comparison B (220 bytes) at
+270. A programmatic slider event moved A to seven days and 840. Closing
+the HTTP connection produced URL error -1005 and retained 840. The server
+saw three drops for one requested refresh. The reason for the repeated
+requests is unresolved. Count transport attempts separately from user
+actions. This does not explain the earlier Moto reads.
+
+B arrived at seven days and 630. Its first 36 bytes alone failed staging.
+With the server stopped, process 14409 restored 630 and 270. The first
+390 × 287 point view yielded byte-identical PNGs after rejection and on
+cold restore. Another control event moved it to eight days and 720 while
+the comparison stayed at 270. The receipt checker passed all label states
+and distinct PIDs. Captures show the sliders and plotted areas within each
+module. They do not establish visibility of the full page or chart accuracy.
+
+This tests a fresh bridge per candidate and protected atomic snapshot
+writes on acceptance. The final drag was transient. Finger input, iOS
+background transitions, shared accessibility, account isolation, concurrent
+revision order and distribution signing remain separate checks. The
+device scripts and receipts were temporary diagnostic artifacts.

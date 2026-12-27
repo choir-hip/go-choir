@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main c9739fc1018d113c1096618373c848bdd8397a1b
+  source_ref: origin/main 01bc7f2b456c3850307b67ef13f58e2174e62f16
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C12
-    calibration_claim: 20261227T1100Z-exact3-moto-cycle
-    claim: A fresh Moto release fixture can keep a corrected chart across a rejected update and disconnected restart.
-    test: Fetch A, drag offline, apply B, reject truncated B, background, kill and restore without fixture access.
+    id: K26-C13
+    calibration_claim: 20261227T1113Z-exact3-iphone-cycle
+    claim: The shared two-view layout can preserve a corrected chart across rejection and offline restart on iPhone.
+    test: Load both frames, drop a refresh, accept B, reject its prefix, stop the server and relaunch.
     edge: missing_oracle
-    delta_o: Both runs restored 630 then moved to 720. The first extra reads did not recur under tracing.
-    scope_if_supported: Moto local test key and fixture transport. The matching iPhone lifecycle is open.
+    delta_o: The 630 view restored byte-identically and advanced to 720 with comparison fixed at 270.
+    scope_if_supported: Physical development-signed Port Live with programmatic controls and a fresh cache namespace.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The Android cycle works in isolation. Request duplication on the first launch remains unexplained.
-    main_uncertainty: Can an iPhone with empty fixture storage run the same sequence with two independent module views?
-    next_observation: Verify both frames on iPhone, including a rejected revision and disconnected cold restore.
+    believed_state: Both phones retained the correction in diagnostic hosts. M1 remains open.
+    main_uncertainty: Can the shared Web surface preserve the same two independent views through revision and offline reload?
+    next_observation: Compare Web input, rendered charts and restored state with both phone sequences.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Run the iPhone lifecycle and continue M0 against docs/design/autoradio-1.md before rewriting screens.
+  next_action: Run the Web counterpart and continue the Autoradio 1 workflow inventory before rewriting screens.
 receipts: []
 ---
 
