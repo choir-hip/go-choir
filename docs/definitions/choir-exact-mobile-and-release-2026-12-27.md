@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main a46b1067c0
+  source_ref: origin/main f5ec8907c1
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C36
-    calibration_claim: 20261227T1601Z-exact3-stock-android-bounds
-    claim: The bounded shared page exposes both plots in turn on Moto.
-    test: Compare UI bounds and captures before and after an upward swipe.
+    id: K26-C40
+    calibration_claim: 20261227T1642Z-exact3-iphone-root-trait-flow
+    claim: A local root-view accessible trait override scales shared Exact labels and flows them around bounded plots while X3WD internal labels stay fixed.
+    test: Compare effective trait, positive scaling control, shared label frames and scroll extent at default and XXXL on iPhone; check Moto hierarchy and swipe.
     edge: missing_oracle
-    delta_o: Both plots reached 717 pixels. The separate iPhone XXXL prediction failed with identical captures.
-    scope_if_supported: Two bounded widgets on stock outer hosts with diagnostic providers. Scroll proved on Moto only.
+    delta_o: Shared fonts grew 26/15/11 to 58/53/43 points and content height 940 to 2045 while slots stayed 280x336; X3WD labels stayed 11/22. Window override and reading the traitOverrides getter crashed. Moto swipe exposed the full lower plot and emitted totals updated shared text to 840.
+    scope_if_supported: Stock outer host with diagnostic inner providers and embedded frames; local app-local override only, no device settings, iPhone scroll programmatic.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Explicit chart geometry works for these fixtures. Local iPhone text enlargement failed.
-    main_uncertainty: Can scalable captions and totals reflow independently of the plot on a narrow screen?
-    next_observation: Log the effective text trait and compare a scaling control with the two widget labels.
-  blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test accessible type and shared flowing text around a bounded plot without changing phone settings.
+    believed_state: Shared Exact named-font labels and totals scale and flow around bounded plot slots on both phones; X3WD internal labels stay fixed at 11/22 points at the pin. The iPhone base category is Small and reading traitOverrides crashes.
+    main_uncertainty: Can one reproducible carrier build run the full fetch, offline edit, revision rejection and reopen journey with real shared Texture bytes and accessible names on both phones?
+    next_observation: Build one fresh carrier from the shared contract and Texture source, install it on both phones and inspect pixels, hierarchy, state and accessibility after each step.
+  blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. The integrated M1 journey, VoiceOver/TalkBack traversal, Play readiness and parity are open.
+  next_action: Build the integrated reproducible release carrier with real shared Texture, run the full M1 journey once per phone, then close remaining M1 gaps.
 receipts: []
 ---
 

@@ -2032,3 +2032,127 @@ The previous scroll checker filtered a different package and expected both
 sliders simultaneously. These measurements use leaf View bounds directly
 from the k26bounds hierarchy. No Android type override or iPhone swipe
 was tested. The local fixture server and both port mappings were removed.
+
+### Port Flow — effective trait and shared labels around bounded plots
+
+**Question.** Port Live 21 showed identical captures at default and a local
+XXXL override on iPhone. Does a local trait override reach the views at all,
+does a positive native control enlarge, and do shared Exact named-font
+labels and totals flow around bounded plots on both phones? Does a total
+computed by the widget update shared text?
+
+**Structure.** One shared app.contract (SHA-256
+`0756eb93eeaf46c439e1bc386067876900032a1179ade075a3b0822e7dccac82`)
+and one module.contract (`c3fdb6ac4faf6ddc05e767e75f267196a44b7c344996792f9942e333ed5b2446`)
+were byte-identical on both platforms. It contains one scroll, shared title
+`-exact-title1`, body `-exact-body`, captions `-exact-caption1`, two
+`item-entry` slots at width 280 and height 336, and shared totals
+`Original: ${articleTotal} containers waiting` and `Correction: ${comparisonTotal} containers waiting`.
+The two X3WD frames were compiled from the port JSONL with slider labels
+`Original days` and `Correction days`: 215 bytes SHA-256
+`08f88f22bdd622d9fd95d9bf92f6e1278b734d314a0384fb7fc303b4ad7afaa5`
+and 241 bytes SHA-256
+`6f2159885566057f8462b45418a28c73a42389ca872d5c01e692789f5ae028d5`.
+Each provider reads the numeric KPI text after mount and slider change and
+emits it as the module `entered` event; the contract stores it in shared
+state. Frames were embedded for this typography probe, not fetched from a
+Choir service.
+
+iPhone build: Port Live 1.0.2 build 24 (pinned f120c7b3c7 outer host).
+Diagnostic renderer framework SHA-256
+`d707e7e473d988cf6a4557ac778c3551b3fd0599314582ce5077a8d9967fad9b`,
+unsigned IPA SHA-256
+`3eb83b2abcf1cfc65c5a5aa973f11b5943a617e575d32c75c8e993b08461d38c`.
+The only renderer source change was the isolated slider-label diff; the
+probe added a hidden positive-control `UILabel` and window/label logging.
+Moto build: release hybrid APK SHA-256
+`6a395720cb427f96029a50c3684099d1967a91df8171bf33404837510826a343`,
+fresh install as `news.choir.k26flow`, process 18013, system font scale 1.15,
+density 3.375, scaled density 3.88125. The Android tree contained the
+isolated slider label/ariaLabel diff. The same diagnostic probe, not the
+shipping binding.
+
+**Failures before the observed run.**
+
+- Setting `traitOverrides.preferredContentSizeCategory` on the UIWindow
+  crashed on launch: `NSInternalInconsistencyException: Can't return value
+  for trait PreferredContentSizeCategory that has no override`. A second
+  attempt set it on the root view but first read
+  `root.traitOverrides.preferredContentSizeCategory` in a comparison and
+  crashed with the same exception. Writing the root-view override once,
+  without reading the override property, ran. The effective label trait
+  was then accessibilityExtraExtraExtraLarge.
+- The paired iPhone system text size is Small, not Large. At default the
+  module, root, window and view controller all reported
+  `UICTContentSizeCategoryS`; the base body font was 15 pt and title1 was
+  26 pt. The earlier assumption of a default 17 pt body was wrong for this
+  device. This is why fixed 11/22 pt X3WD labels stayed unchanged in build 21.
+- The first Moto build searched only for an all-digit TextView total.
+  Android renders the KPI as `Containers waiting: 360`, so `findTotal`
+  returned null, no events emitted and shared totals stayed at their
+  initial values. Extending it to the numeric suffix emitted 360/270 and
+  840; the corrected APK is the hash above. Bounds did not change.
+
+**iPhone measurements.** With local override the module box and root view
+reported `UICTContentSizeCategoryAccessibilityXXXL`; window and view
+controller remained `UICTContentSizeCategoryS`. The positive-control
+`UILabel` with `adjustsFontForContentSizeCategory=true` grew from 15 to
+53 pt. Shared labels reflowed and grew; the bounded slots stayed 280 by 336
+points. The X3WD internal caption/value stayed at 11/22 pt in both runs.
+
+| Measurement | Default (S) | Local XXL (root AX XXXL) |
+|---|---:|---:|
+| positive control font | 15 pt | 53 pt |
+| shared title font / height | 26 / 32 pt | 58 / 68 pt |
+| shared body font / height | 15 / 20 pt | 53 / 248 pt |
+| shared caption font / height | 11 / 26 pt | 43 / 306 pt |
+| shared total font / height | 15 / 20 pt | 53 / 186 pt |
+| X3WD caption / value fonts | 11 / 22 pt | 11 / 22 pt |
+| scroll content height (viewport 839) | 940 pt | 2045 pt |
+| article / comparison slot y | 193 / 573 pt | 737 / 1283 pt |
+
+At default the slots occupied y 193–529 and 573–909; shared text stayed in
+the 12-point gaps and no labels overlapped. At XXXL the 2045-point content
+held the labels and slots with 12-point gaps; the article slot content
+position was 678–1014 and the comparison 1224–1560, both inside the scroll
+extent. Setting the scroll offset to 1206 exposed the comparison slot at
+window y 77–413 and the bottom caption at 623–878 above the safe bottom
+(898). The stores/sliders were named `Original days` and `Correction days`
+in the projected accessibility entries. The article total updated from
+360 to 840 in both the internal KPI and shared `Original: 840 containers
+waiting` after the programmatic seven-day change; the comparison stayed
+270. Captures: `flow0-flow-top.png` (SHA-256 `730bcb6a...`), `flow0-flow-bottom.png`
+(`956b58a8...`), `flow1-flow-top.png` (`cc0aacc9...`), `flow1-flow-bottom.png`
+(`2ddf592f...`); raw logs `flow0/1-flow-article.txt`.
+
+**Moto measurements.** At font scale 1.15 the shared hierarchy exposed
+`Port closure` `[68,178][1013,299]`, the wrapped body `[68,340][1013,512]`,
+the wrapped caption `[68,552][1013,738]`, both slider names as content
+descriptions (`Original days`, `Correction days`) and module KPIs
+`Containers waiting: 840` and `Containers waiting: 270`. The shared
+original total read `Original: 840 containers waiting`
+`[68,1953][1013,2041]` after the seven-day update. One upward swipe
+(540,2000 to 540,500, 600 ms) exposed the full lower chart view at
+`[68,917][993,1796]` (879 px = 260 dp; module slot 336 dp tall), with the
+shared correction total `[68,1857][1013,1944]`, bottom caption
+`[68,1985][1013,2170]` above the 2238 navigation boundary, and the shared
+original total still present at `[68,554][1013,642]`. Captures
+`flow-moto-before.png` and `flow-moto-after.png` confirmed both plots in
+turn. The probe did not change any device setting.
+
+**Limits.** These are app-owned diagnostic providers with embedded frames;
+no Choir account, network fetch, revision rejection or real Textures store
+was exercised. iOS scrolling used `setContentOffset`, not a finger swipe;
+Moto ran only at its existing 1.15 font scale. VoiceOver and TalkBack
+traversal and spoken output remain untested. The slider accessible names
+still depend on the isolated renderer diffs absent from the pin. X3WD
+internal labels ignore dynamic type at this pin; only shared Exact text
+scales. The local override is app-local, not a device setting.
+
+**Implication.** Put accessible titles, captions, units and computed totals
+in shared Exact text using named fonts around the bounded plot slot; keep
+the plot itself explicitly bounded and give it a stable widget identity.
+The next move is one integrated, reproducible release carrier that fetches
+or loads the real shared Texture and runs the whole fetch/offline/edit/
+revision journey in a single fresh build on both phones, rather than more
+isolated layout probes.

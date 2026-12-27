@@ -1164,3 +1164,17 @@ Moto reached the second plot by scrolling. On iPhone the local XXXL
 override left both captures unchanged. Keep chart geometry separate
 from scalable text in the next probe. Verify the effective trait, a
 scaling control and actual text bounds before claiming accessibility.
+
+[Port Flow](../evidence/exact3-port-texture.md#port-flow--effective-trait-and-shared-labels-around-bounded-plots)
+resolved that: the paired iPhone's base text category was Small. Writing a
+root-view `traitOverrides.preferredContentSizeCategory` once, without
+reading the override property, reached the views; reading it or setting it
+on UIWindow raised `NSInternalInconsistencyException`. Shared Exact named
+fonts followed the trait (title 26→58, body 15→53, caption 11→43 pt) and
+reflowed around bounded 280×336 plot slots; the paired X3WD internal
+labels stayed fixed at 11/22 pt. Moto at font scale 1.15 showed the same
+shared flow and slider names, and one swipe exposed the full lower chart
+with both totals. Put accessible labels, units and computed totals in the
+shared contract around the plot; a widget event can carry its computed
+value into shared state. Keep the renderer's X3WD accessibility-name and
+dynamic-type gaps on the binding decision, not hidden in shared layout.
