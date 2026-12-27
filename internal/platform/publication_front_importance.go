@@ -24,6 +24,13 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/sectionlist"
 )
 
+// frontManifestOnlyHeader asks corpusd's internal front route for each story's
+// current version manifest values without the scores-file overlay. The host
+// front-importance scorer sends it so its input cannot read back the cache it
+// writes (internal/frontimportance.fetchFront). Public and other internal
+// readers keep the overlay contract.
+const frontManifestOnlyHeader = "X-Choir-Front-Manifest-Only"
+
 // frontImportanceMaxAge is how old the scores file may be before it is
 // ignored: the timer rewrites it every ten minutes, so a day-old file means
 // the scorer is not running.

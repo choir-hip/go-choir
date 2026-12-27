@@ -274,6 +274,13 @@ var (
 // short, or empty, with a cursor: the client keeps following it. A page that
 // ends exactly at the last match can offer a cursor whose page is empty.
 func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, cursor, section string) (*FrontPage, error) {
+	return s.listFrontStoriesInSection(ctx, limit, cursor, section, true)
+}
+
+// listFrontStoriesInSection is ListFrontStoriesInSection; attachImportance
+// false leaves the scores-file overlay off so each row carries the latest
+// version manifest's own values (the front-importance scorer's input).
+func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, cursor, section string, attachImportance bool) (*FrontPage, error) {
 	if s == nil || s.store == nil || s.store.db == nil {
 		return nil, fmt.Errorf("platform service unavailable")
 	}
@@ -299,7 +306,7 @@ func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, curs
 		return s.listFrontOpinion(ctx, og, limit, after)
 	}
 	if section != "" {
-		return s.listFrontSection(ctx, og, limit, after, section)
+		return s.listFrontSection(ctx, og, limit, after, section, attachImportance)
 	}
 
 	page := &FrontPage{Stories: []FrontStory{}}
@@ -348,7 +355,9 @@ func (s *Service) ListFrontStoriesInSection(ctx context.Context, limit int, curs
 		return page.Stories[i].UpdatedAt.After(page.Stories[j].UpdatedAt)
 	})
 	s.attachFrontEntities(ctx, og, page.Stories)
-	s.attachFrontImportance(page.Stories)
+	if attachImportance {
+		s.attachFrontImportance(page.Stories)
+	}
 	page.Sections = s.frontSectionInfos()
 	return page, nil
 }
@@ -412,7 +421,7 @@ func (s *Service) listFrontOpinion(ctx context.Context, og *ObjectGraphStore, li
 // whose score names another section is skipped before its row is built; a
 // publication whose metadata carries no publication id is built and checked
 // after. With no scores file nothing has a section and the page is empty.
-func (s *Service) listFrontSection(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string) (*FrontPage, error) {
+func (s *Service) listFrontSection(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string, attachImportance bool) (*FrontPage, error) {
 	page := &FrontPage{Stories: []FrontStory{}}
 	scores := s.frontImportance.load(time.Now())
 	if len(scores) == 0 {
@@ -476,7 +485,9 @@ func (s *Service) listFrontSection(ctx context.Context, og *ObjectGraphStore, li
 		return page.Stories[i].UpdatedAt.After(page.Stories[j].UpdatedAt)
 	})
 	s.attachFrontEntities(ctx, og, page.Stories)
-	s.attachFrontImportance(page.Stories)
+	if attachImportance {
+		s.attachFrontImportance(page.Stories)
+	}
 	page.Sections = s.frontSectionInfos()
 	return page, nil
 }

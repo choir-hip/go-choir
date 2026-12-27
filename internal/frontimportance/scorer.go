@@ -44,6 +44,11 @@ const (
 	// defaultRetention bounds how long a score row outlives its story's
 	// time in the scored window (docs/archive/problems/autopaper-section-pages-empty-2026-10-15.md).
 	defaultRetention = 14 * 24 * time.Hour
+	// frontManifestOnlyHeader asks corpusd's internal front route for each
+	// story's current version manifest values without the scores-file overlay
+	// (internal/platform.handlers.go). The overlay is this scorer's own cache;
+	// reading it back would keep an old score over a later manifest's value.
+	frontManifestOnlyHeader = "X-Choir-Front-Manifest-Only"
 )
 
 // scoresFile is the scores file schema (version 1), shared with corpusd.
@@ -118,8 +123,9 @@ type frontStory struct {
 	// corpusd does not report it.
 	SourceCount *int `json:"source_count"`
 	// Prominence is the story's normalized multi-horizon prominence score in
-	// [0,1] from corpusd's front row (the live Texture wake's exported
-	// prominence forecast); nil when absent.
+	// [0,1] from corpusd's front row fetched without the scores-file overlay
+	// (the latest version manifest's exported forecast); nil when the manifest
+	// has none. An explicit 0 is present, not absent.
 	Prominence *float64 `json:"prominence,omitempty"`
 }
 
@@ -136,8 +142,11 @@ func validProminence(p *float64) (float64, bool) {
 }
 
 // applyStoryProminence copies the front row's valid prominence onto a score
-// row, preserving an existing valid score when the front row carried none and
-// dropping an invalid one.
+// row. Presence is the pointer, not a non-zero value: an explicit 0 replaces
+// the row's score like any other valid value. Existing absence policy: an
+// absent (nil) or invalid incoming value preserves an existing valid score,
+// while an existing invalid or absent score stays absent when no valid incoming
+// value replaces it.
 func applyStoryProminence(row scoreRow, story frontStory) scoreRow {
 	if p, ok := validProminence(story.Prominence); ok {
 		cp := p
@@ -564,6 +573,7 @@ func fetchFront(ctx context.Context, client *http.Client, frontURL string) ([]fr
 		return nil, "", fmt.Errorf("front list request: %w", err)
 	}
 	hostauth.MarkInternal(req)
+	req.Header.Set(frontManifestOnlyHeader, "1")
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {

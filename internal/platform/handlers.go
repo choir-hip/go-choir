@@ -297,7 +297,10 @@ func (h *Handler) HandleInternalResolvePublication(w http.ResponseWriter, r *htt
 
 // HandleInternalFrontStories serves the Autopaper front list: one row per
 // story publication, newest first, paged by ?limit=&cursor=, optionally only
-// one section's stories (?section=world|us_politics|business|tech_ai). It
+// one section's stories (?section=world|us_politics|business|tech_ai). A
+// host-internal caller sending X-Choir-Front-Manifest-Only: 1 reads each
+// story's current version manifest values without the scores-file overlay (the
+// front-importance scorer's input); public reads keep the overlay contract. It
 // reads Store B alone (Cut 2 unit 2b, Reader W3a).
 func (h *Handler) HandleInternalFrontStories(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -317,7 +320,8 @@ func (h *Handler) HandleInternalFrontStories(w http.ResponseWriter, r *http.Requ
 		}
 		limit = n
 	}
-	page, err := h.service.ListFrontStoriesInSection(r.Context(), limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("section"))
+	manifestOnly := strings.TrimSpace(r.Header.Get(frontManifestOnlyHeader)) == "1"
+	page, err := h.service.listFrontStoriesInSection(r.Context(), limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("section"), !manifestOnly)
 	if err != nil {
 		if errors.Is(err, ErrInvalidFrontSection) {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid section"})
@@ -331,11 +335,14 @@ func (h *Handler) HandleInternalFrontStories(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list stories"})
 		return
 	}
-	// The render record is observation: hashed inline, written by a bounded
-	// background writer. A failure is logged and never fails or delays the
-	// page.
-	if _, err := h.service.RecordFrontRender(r.Context(), limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("section"), page); err != nil {
-		log.Printf("corpusd: front render record not written: %v", err)
+	// The render record is observation of the served public page: hashed
+	// inline, written by a bounded background writer. A failure is logged and
+	// never fails or delays the page. A manifest-only scorer read is not a
+	// served page and records nothing.
+	if !manifestOnly {
+		if _, err := h.service.RecordFrontRender(r.Context(), limit, r.URL.Query().Get("cursor"), r.URL.Query().Get("section"), page); err != nil {
+			log.Printf("corpusd: front render record not written: %v", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, page)
 }
