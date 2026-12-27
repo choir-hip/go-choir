@@ -51,7 +51,7 @@ start:
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/rev-voicemore", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/unified-voice-download", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
 finish:
-  deliver: Prove clean Exact 3, ship it as the sole Web client on choir.news, then polish live and deliver polished Autoradio iOS 1.2 and Android on Google Play with today's feature set intact.
+  deliver: Release Autoradio iOS 1.2 on pinned Exact 2 independently. Prove clean Exact 3, ship it as the sole Web client on choir.news, polish live and deliver Android on Google Play.
   artifact: Public root build and legacy link receipts, decision record and device matrix, signed release builds, public store listings and verified installed versions.
   acceptance:
     - action: Run M1 controls and record a stock result per OS, any smallest binding and the exact blocker or success. Apply the decision rule below.
@@ -90,7 +90,7 @@ stations:
   - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
   - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
   - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
-  - {id: M5, name: iOS 1.2, scope: TestFlight through App Store acceptance and live smoke, class: red, review: two seats, depends_on: [M4], carrier: none, status: pending}
+  - {id: M5, name: iOS 1.2, scope: Pinned Exact 2 with rotating Mesm voices through TestFlight and App Store acceptance and live smoke, class: red, review: two seats, depends_on: [], carrier: docs/ship/release-workflow.md, status: working}
   - {id: M6, name: Android Play, scope: Play test track through public listing and live smoke, class: red, review: two seats, depends_on: [M4], carrier: none, status: pending}
 decisions_for_the_owner:
   - id: D1
@@ -99,6 +99,10 @@ decisions_for_the_owner:
     options: [retain Exact 2, separately authorize fork]
     default: Preserve the existing service and report the blocker. No automatic switch of scope.
 owner_rulings:
+  - on: 2026-12-27
+    decision: M5 runs independently of Exact 3 and supersedes the earlier iOS sequence
+    said: "you have full authority to get ios v1.2 on app store."
+    read_as: Release the existing mobile client with Mesm voice cycling and incorporated fixes. When ready assign a separate DeepSeek agent the documented media and submission workflow under lead supervision.
   - on: 2026-12-27
     decision: M3.5 precedes polish
     said: "shipping exact 3 to choir.news should be m3.5. We will polish it while it’s on choir.news. I want to replace svelte and exact 2 versions asap. Burn the boats strategy"
@@ -137,7 +141,7 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. M5 runs independently.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client

@@ -6,6 +6,30 @@ The twice-a-week release is one checklist. The text lives in files, the screensh
 and writes App Store Connect. Uploading the build and pressing Submit stay the lead's or the owner's acts
 ([docs/definitions/choir-shipping-the-app-2026-11-23.md](../definitions/choir-shipping-the-app-2026-11-23.md)); nothing here runs unattended.
 
+## Autoradio 1.2 release authority and acceptance
+
+On December 27 the owner authorized the lead to upload, submit and release
+iOS 1.2 after approval. This supersedes earlier owner-only submission notes
+for this release. Keep the previous automatic release after approval policy.
+The lead remains responsible for the signed build and verification.
+
+Use pinned Exact 2 with the incorporated mobile changes. Verify an upgrade
+from 1.1 and a fresh install. Exercise signed-out listening, the dismissible
+reminder, reader return, background playback, onboarding, account access
+and deletion, and the free-tier staging check. Confirm actual Mesm audio
+rotates by segment, repeats consistently on replay and respects a pinned
+voice. Check interruption, cancellation and optional larger voice downloads
+in onboarding and model configuration. Do not substitute TinyVoca.
+
+When the candidate passes, assign a separate DeepSeek agent this checklist.
+Capture new Rothko screenshots and an app preview from that candidate.
+Update the description, release notes and reviewer instructions against
+the shipped changes. Inspect every asset, check audio rights and privacy,
+and validate the precise build number, processed media and listing by
+readback before submission. Record review status and any rejection, then
+verify the public store version and smoke-test the installed release.
+Keep credentials and raw capture files outside git.
+
 ## What is where
 
 | Path | What |
