@@ -122,7 +122,7 @@ now:
     edge: missing_oracle
     delta_o: Capture provider selection, linkage, native mount, chart and gesture on each phone. K26-C1 failed on stock Android.
     scope_if_supported: Only the shared port widget on the tested pin and phones.
-    status: proposed
+    status: testing
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -131,10 +131,10 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Android control rendered A, recalculated offline and retained state on B. The ordinary release never requested A. The iPhone control fetched both frames.
-    main_uncertainty: Can one reusable mount per platform connect a clean shared app without duplicating Texture logic?
-    next_observation: Finish the physical iOS comparison and test an isolated public bridge against the same fixture.
-  blocker_or_risk: Stock Android has no observed automatic mount. Both devices are provisioned. Play readiness and parity are open.
+    believed_state: Both stock apps showed the fallback. Both showcases rendered the chart. Android public view module showed 360, offline 840 and 770 on B with stable identity.
+    main_uncertainty: Can the ordinary iOS view provider link the renderer and retain interactive state across the same refresh?
+    next_observation: Compare the iOS item-entry control, renderer linkage and physical chart. Then test offline re-entry and malformed replacement.
+  blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
 ---

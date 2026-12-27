@@ -355,3 +355,86 @@ as the host control. Require one shared contract, release builds, a native
 view on each phone, no host edits and no duplication of the article formula.
 Check dependency packaging before styling. A hand-written Activity or
 UIViewController wrapping the whole app would just repeat the control.
+
+### iPhone interaction and return to the article
+
+Owner screenshots at 04:12 ET show both mounts returning zero. The top
+slider moved from 1,320 to 2,280 containers (11 to 19 days at 120 per
+day). The other stayed at 810 (nine days at 90 per day). After visiting
+the other tabs and returning, both values were still visible. The phone
+fetched both bodies at 09:12:10 and 09:12:21 UTC. This proves independent
+on-screen interaction and a successful online return in the showcase.
+The screenshots do not establish offline input, cold reopen or frame rate.
+
+An earlier return with the fixture stopped left a blank page and timeout.
+In the pinned SduiDemoViewController, loadWidgetsTab clears content before
+requesting both widgets. A Choir reader must keep the verified revision
+available during refresh, including after navigating away. Exercise offline
+re-entry, invalid replacement and cold reopen separately from a mounted drag.
+
+The original fixture served only widgets and metadata. Overview, Finance
+and Study received HTML 404 responses on the screen and stream endpoints.
+The demo printed “push live” alongside rc=-3 on a 330-byte response. Treat
+that as a failed feed test. Require decoded content, a working action and
+a retained scratchpad edit before counting remote screen support.
+
+### Full feed and ordinary iPhone follow-up
+
+With the pinned demo server's native endpoints restored, each of Overview,
+Finance and Study returned a binary X3RS body (560, 557 and 551 bytes).
+The port fixtures remained byte-identical. On the Moto, entering K26port
+in the client scratchpad and pressing Server Action (+1) advanced v1 to v2
+and clicks 0 to 1. The scratchpad retained K26port. This tests a local
+edit surviving an online server update within the demo. It says nothing
+about durable drafts or publication authority.
+
+The ordinary iPhone build used the same contract as stock Android. Direct
+release required catalogue linking. The pinned mobile_worker.py ios-payload
+command on the Mac produced a device package once TMPDIR and the output were
+on the same volume as the checkout (cross-device rename of dSYM failed
+otherwise). SHA-256 of unsigned.ipa was
+`3adbd7fad1b311b5d324eb5f2fdf542fd82b57cd2ce418813a7855a16d393dcd`.
+After development signing and installation, the owner saw “Waiting for port
+widget” in Port Lab. Both stock hosts displayed the fallback. The demo and
+the ordinary app are separate installations.
+
+### Android public module experiment
+
+A clean release using the pinned shop item-entry provider accepted Seven
+and changed the shared heading to Seven. A bare Kotlin import of the
+upstream tree view failed with an unresolved reference. Packaging the
+provider's native dependency explicitly worked.
+
+1. Use the Android showcase's compiled Java bridge, tree and VectorChartView
+   classes without the Activity. Build the pinned sdui_android example as
+   a release cdylib for aarch64-linux-android. Pass the linker
+   `-Wl,-z,max-page-size=16384` and `-Wl,-soname,libsdui_android.so`.
+   The showcase binary alone used 4096-byte LOAD alignment.
+2. Package classes.jar, AndroidManifest.xml and
+   `jni/arm64-v8a/libsdui_android.so` in widget.aar under the module's
+   android directory. Declare that single library under android.contributions
+   for android/widget.aar. The builder refused the undeclared library.
+3. In the ExactNativeInstance create the sandboxed tree, supply its chart
+   factory and mount the fetched frame on the UI thread. Close the bridge
+   on destroy. The test used a length-prefixed loopback fixture over adb
+   reverse. There is no Choir session, arbitrary URL or production transport.
+4. Keep the message ID stable across revisions. Use a separate request
+   sequence to discard late responses. With the request sequence as message
+   ID, B reset seven days to three (270) twice. The pinned sdui/host/src/ffi.rs
+   documents live value migration by matching message ID, name and kind.
+   Changing only the message ID argument to a constant for this one widget
+   preserved seven days (770). A real reader must key that identity by the
+   particular document and widget, with separate identities across forks.
+
+On the physical Moto, A showed 360. Removing the reverse mapping, dragging
+to seven and requesting a refresh showed 840 with the chart still visible
+and “Refresh unavailable”. Restoring the mapping and tapping Refresh
+mounted B at 770 in the same release process. No upstream edits, Choir
+compatibility adapter or native article calculation. Cold persistence,
+navigation, malformed frames and iOS parity remain open.
+
+```text
+08efe4c55e4682ae618b4c3c3cb7b032285540902458a3ce09b87004384027bd  ordinary module control APK
+4c3fda01ff4dc4206e4afc737639a81dfca7c440abd6541b2327742f1714b537  request sequence APK
+9ec78e866b2b8fe86b2c966b7cd8cb8bfed80fa74d000af16aa02417926a010e  stable identity APK
+```
