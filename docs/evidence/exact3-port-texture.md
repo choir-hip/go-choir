@@ -577,3 +577,76 @@ change to 630 with the slider untouched. Both phones converged despite
 different prior rates. This confirms the narrow K26-C4 experiment. The
 iPhone build still uses the single test hash. Do not ship that binding.
 No production article, persistent fork or public route changed.
+
+### iPhone recovery diagnostic
+
+On 2026-12-27 the Port Live diagnostic replaced only the app-owned
+framework executable in the unsigned test bundle, then signed the framework
+and app again, verified both and installed on the paired iPhone. The
+pre-signing framework SHA-256 was
+`baf8a908487f9b6ec90dcb89831d1224e22108c8e5e4e4a237f53ecfdfa91c1c`.
+The earlier single-hash warning refers to build 1 before this diagnostic.
+For each frame use the first eight bytes of SHA256.hash(data:) in big-endian
+order with the same message ID and arena. Fetch corrected.bin, then fetch
+original.bin once and offer its prefix twice before offering it intact.
+The two truncations were made on device. The diagnostic dispatched
+UISlider.valueChanged at 8 after the second refusal. Read the visible
+UILabel strings, slider and bridge.copyProjectedTexts() from the same
+tree after each operation and retrieve Documents/recovery.txt via devicectl.
+
+```text
+bytes=220 rc=0 refreshed=true labels=["Containers waiting", "270"] slider=[3.0] projection=["3", "Containers waiting", "270"]
+bytes=195 rc=-4 refreshed=false labels=["Containers waiting", "270"] slider=[3.0] projection=["3", "Containers waiting", "270"]
+bytes=195 rc=-6 refreshed=false labels=["Containers waiting", "270"] slider=[3.0] projection=["3", "Containers waiting", "270"]
+after slider labels=["Containers waiting", "720"] slider=[8.0] projection=["8", "Containers waiting", "720"]
+bytes=196 rc=0 refreshed=true labels=["Containers waiting", "960"] slider=[8.0] projection=["8", "Containers waiting", "960"]
+final labels=["Containers waiting", "960"] slider=[8.0] projection=["8", "Containers waiting", "960"]
+```
+
+This is a UIControl event and view inspection, not a finger gesture,
+pixel capture or cold restart. It resolves the two-bad-frames recovery
+question without changing upstream Exact. The diagnostic auto-runs on
+first successful mount. It is unsuitable for a shipping app.
+
+### Exact 2 baseline walk on the Moto
+
+2026-12-27, signed out, news.choir.autoradio.lab.one 1.1 (516592),
+1080 × 2400, density override 540 (physical 400), font scale 1.15,
+System selected with Default showing Rothko Triad dark. No settings
+were changed. A single hot activity launch took 111 ms per am start -W.
+One dumpsys meminfo sample showed 159733 KiB PSS and 165788 KiB RSS.
+These are observations, not cold-start measurements or thresholds.
+
+1. Open Autoradio. Check public headlines with Play and Add, sign-in
+   above the persistent player, and the six-item deck.
+2. Open the lower-left launcher. Check search, a three-column grid
+   (Autoradio, My notebook, Paper, Textures, Files, Mail, Imported
+   documents, Shows, Settings), and the deck below it.
+3. Choose Settings. Check Edit my edition, Light/Dark/System, Default,
+   Chrome Pastel, Depth, Gzhel, Lantern, Liquid Metal, Newsprint,
+   Rothko Triad, Rothko Daylight and Signal. Scroll from the Default
+   preview to Signal. Distinct swatches and different card materials
+   were visible. The Android accessibility tree exposed Default as
+   selected and the last three cards as clickable. Return by launcher
+   to Autoradio. The player remained visible. Sound was not measured.
+
+**Existing defect.** At this density and font scale, the Default name and
+AAA contrast label overlap on initial entry and after scrolling back.
+The accessibility node groups the card, so a node-presence test misses
+the collision. Require non-overlapping text at the same settings in M3.
+The layout cause remains unverified. Full application of every theme,
+other schemes, VoiceOver/TalkBack, matched iPhone and Web walks, signed-in
+flows, low-end hardware and playback continuity remain open.
+
+Local capture fingerprints in walk order (raw device images stay private).
+
+```text
+9d77b41ee90c2d2917c4d675c2b810fce068e9fd63cfd687e59e4038130213cb  labhome.png
+8326056f9adc9c4144ea9cc40ed12f234df9cc6b9f3476bb688159a5e41cc9fd  lablauncher.png
+bdeb7ae344e9a3af7658103579278b1dbbe4d2a3d1ca5b7813a4fe951da1604a  labsettings.png
+d209ce6021981488a9d2f74dfdc78c3981bdb9253898b1e8f88fb4b23d34102f  labcards1.png
+33ce5bab68a5d2f3cf7478132af8ef0f2b8d3de67e8c90555893cc63f27381f6  labcards2.png
+dd5be2b6a997a3c9bf07d056eaf8031f51e331f3da3e663d8476f3dcc08a5f6a  labcards3.png
+871b531869c48b385ec0b7fc110554fe1cace833e9b7c69845de83cfcae47f19  labcards4.png
+8a950333d2dff8f358e42861a02bf5fd1d625c4c12661138b0b4bb579a337df5  labcards5.png
+```

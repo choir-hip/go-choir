@@ -320,9 +320,9 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both providers preserved seven days and accepted the corrected published formula. Android isolated rejected bytes by content. The iPhone test still uses one hash.
+    believed_state: Both providers preserved seven days and accepted the corrected published formula. Both platforms isolated rejected bytes by content and accepted a valid update.
     main_uncertainty: Can the reader reopen offline and recover from a bad revision on both platforms without losing or crossing documents?
-    next_observation: Verify content-specific quarantine on iPhone, then test offline re-entry and identity isolation. Capture the matched Exact 2 baseline in parallel.
+    next_observation: Test offline re-entry and identity isolation. Match the Moto Exact 2 launcher and appearance walk on iPhone and Web.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Run /goal docs/definitions/choir-exact-mobile-and-release-2026-12-27.md from its current card. P0 health interrupts take precedence.
 receipts: []

@@ -6,7 +6,11 @@ kind: experiment
 p: 0.7
 settle_by: 2026-12-30T12:00Z
 evidence_source: Device app container receipt from the iPhone Port Live diagnostic and LAN frame log
-status: open
+status: settled
+settled: 2026-12-27T10:04Z
+outcome: true
+evidence: Port Live iPhone device receipt showed 0, -4, -6, slider 8 with 720, then 0 with 960. See docs/evidence/exact3-port-texture.md.
+brier: 0.09
 ---
 Keep message ID stable and key quarantine by received content. After a valid
 220-byte frame on the iPhone, twice offer the first 195 bytes of the 196-byte
