@@ -313,6 +313,7 @@ func trustedRecordedEventTime(preparedEvent sql.NullString, receipt computereven
 }
 
 func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest string, receipt computerevent.Receipt, batch *computerevent.ProjectionBatch, allowLegacyTextureBootstrap bool) error {
+	ctx = objectgraph.WithBodyCodec(ctx, s.objectBodyCodec())
 	var historyRecord *ProjectionHistoryRecord
 	if err := func() error {
 		if s == nil || s.db == nil {

@@ -285,6 +285,12 @@ func openStore(dbPath string) (*Store, error) {
 	s.og = objectgraph.NewService(objectgraph.Config{
 		Durable: ogWriteStore,
 	})
+	// Explicit isolated content-sharing marker: only a copy that was
+	// deliberately activated by EnableTextureContentSharing carries it. An
+	// ordinary production store has no marker and stays inline.
+	if err := s.installContentCodecIfConfigured(context.Background()); err != nil {
+		return nil, s.closeFailedOpen(fmt.Errorf("runtime store: content sharing: %w", err))
+	}
 
 	// Persist the running build's store schema epoch beside the state file so
 	// the updater's pre-mutation state-compat gate (S2-d) can refuse a release
@@ -467,6 +473,7 @@ func (s *Store) Reopen(path string) error {
 	s.og = live.og
 	s.ogStore = live.ogStore
 	s.ogReadStore = live.ogReadStore
+	s.setContentCodec(live.objectBodyCodec())
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.
