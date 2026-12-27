@@ -1306,3 +1306,30 @@ for (const action of ['now', 'playAt', 'row']) {
     expect(r.writer.wouldAsk()).toBe(true);
   });
 }
+
+// A late toggle must neither wake the previous writer nor start the new
+// account's programme. Fence the result after the actual sign-out path.
+for (const result of ['resumed', 'nothing'] as const) {
+  test('sign-out discards a pending Play result of ' + result, async () => {
+    const deck = native as never;
+    const old = await getRadio(undefined, deck, false);
+    let entered!: () => void, release!: () => void;
+    const pending = new Promise<void>(resolve => { entered = resolve; });
+    const answer = new Promise<void>(resolve => { release = resolve; });
+    old.rt.toggle = async () => { entered(); await answer; return result; };
+    const play = radioPlayPause(undefined, deck);
+    await pending;
+    await wipeRadio(undefined);
+    const fresh = await getRadio(undefined, deck, false);
+    expect(fresh).not.toBe(old);
+    const before = calls.filter(c => c.name === 'deckPlay').length;
+    release();
+    await play;
+    expect(calls.filter(c => c.name === 'deckPlay')).toHaveLength(before);
+    for (const r of [old, fresh]) {
+      expect(r.started).toBe(false);
+      expect(r.writer.wouldAsk()).toBe(false);
+      expect(r.rt.store.onAir()).toBeUndefined();
+    }
+  });
+}
