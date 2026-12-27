@@ -213,6 +213,21 @@ owner. A submission goes to the upstream author for approval. Team ownership
 and a new submission product are outside this release. Retain source so a
 renderer upgrade cannot strand a document.
 
+## When a live page changes
+
+Open an article beside a comparison. Set different inputs in each. While
+the first control has focus, publish an extra result above the comparison.
+The reader should see the new result and still be able to scroll to the
+whole comparison, operate it and return to the first control. Repeat with
+larger text and with the player visible. Check the bottom of each chart,
+the control names and the spoken values. A correct number hidden behind
+another view fails this journey.
+
+Use the same test for a long reply arriving above a draft in chat. Keep
+the draft, selection and keyboard. Follow new text only when the reader
+was already at the end. Otherwise preserve the visible passage and offer
+a way to jump to the reply.
+
 ## Editing and proof loop
 
 For each surface, record the current journey, the proposed change, what

@@ -300,18 +300,18 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 3db3a2e319
+  source_ref: origin/main 7ff60a1801
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C19
-    calibration_claim: 20261227T1155Z-exact3-append-focus
-    claim: A pure append can preserve Android input focus while the original slider follows the new field.
-    test: Keep matching children attached and drive the original slider after rejection and retry.
+    id: K26-C20
+    calibration_claim: 20261227T1202Z-exact3-intrinsic-height
+    claim: Intrinsic size reports keep both views readable as the article grows.
+    test: Compare both assigned bounds with measured sizes and inspect both results.
     edge: missing_oracle
-    delta_o: Both phones followed index one. The Moto append change kept focus through 810 with Other 11.
-    scope_if_supported: Diagnostic renderers with embedded frames. The added row was missing from the Android accessibility dump.
-    status: supported
+    delta_o: Moto showed Other 11 but allocated three pixels to the comparison before and after growth.
+    scope_if_supported: Two diagnostic module views in one scrolling column.
+    status: refuted
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Event routing survived. Reused controls and correct values do not establish that all content is reachable.
-    main_uncertainty: Can the shared app accommodate a growing Texture without clipping the last row or breaking focus?
-    next_observation: Measure content height and reachable bounds on the two-view fixture before and after a revision.
+    believed_state: A correct calculation can survive while its view disappears.
+    main_uncertainty: Where does the second size report stop affecting layout?
+    next_observation: Trace report delivery and allocation by node and scene revision.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Check host sizing and produce the M1 stock and binding matrix alongside the Autoradio 1 baseline.
+  next_action: Resolve sibling sizing before the combined fresh release lifecycle test. Keep editing the Autoradio 1 spec.
 receipts: []
 ---
 

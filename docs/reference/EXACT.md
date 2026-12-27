@@ -35,6 +35,10 @@ For the [Autoradio 1 spec](../design/autoradio-1.md), verify content can
 scroll above system bars. On the Moto, wrapping the column in a viewport
 scroll exposed the final 60 pixels of the lower chart. A hierarchy can
 contain every expected label while an illustration remains cut off.
+For dynamic heights, compare each intrinsicSize report with its actual
+allocated bounds after layout. In the [two-view test](../evidence/exact3-port-texture.md#two-view-sizing)
+the Moto received two equal measurements and allocated only three pixels
+to the second view. Check both siblings after every change.
 
 The [fresh Moto cycle](../evidence/exact3-port-texture.md#fresh-moto-revision-cycle)
 used stable article and comparison keys separate from display text.

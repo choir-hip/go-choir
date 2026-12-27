@@ -139,6 +139,22 @@ Exact 2 reference inventory only. The Moto has lab 1.1 build 516592.
 The paired iPhone 14 Pro Max has Choir 1.1 build 510786. Neither build
 was replaced. Matched journey and accessibility captures are still due.
 
+## Which host can carry the article?
+
+| Path | Observation | Decision for M1 |
+| --- | --- | --- |
+| Stock mobile widget-surface | Both phones stayed on the waiting text. Android made no fixture request. | Keep as a control. The iPhone observation alone cannot identify the failing stage. |
+| Showcase | Interactive widgets worked. The feed showed rc=-3 and blank tabs. | Separate the two formats. The demo cannot establish release integration. |
+| Android module view | The public bridge and tree work with a custom AAR, JNI library and demo chart view. | Test a supported chart implementation and projected control names. |
+| iPhone module view | The public session and tree work with ExactVectors in a renderer framework packaged before signing. | Verify the packaged bytes on every build. |
+| Web | Direct mount and a snapshot wrapper exercised the article. | Repeat in the actual client. |
+
+Use one shared scrolling page with two independently keyed module views
+for the next end-to-end run. On each fresh release install keep the same
+binary through the entire mobile journey below. Capture the chart and
+accessible controls after each transition. Separate runs cannot establish
+that the steps compose.
+
 ## Release decision
 
 Owner sequence, 2026-12-27. These are proposed acceptance tests. See the device observations above for partial results. Keep the current preview separate.
@@ -1431,3 +1447,29 @@ It is absent from the pin and the shipping app.
              View child = viewsByNode.get(children.get(i).nodeIdx);
              if (child == null) continue;
 ```
+
+### Two-view sizing
+
+With the fixed 287 height the appended Other row was absent from the
+Moto hierarchy. Omit height, keep min-height 1 and report intrinsicSize
+at assigned width after mount and revision. Both providers on Android
+reported 945 × 417 physical pixels before density conversion. The article
+grew to 945 × 531 and Other 11 appeared at y=777–851. The comparison
+reported 270 internally but its button occupied y=911–914 and its control
+and result were absent from UI Automator. The article ended at 810.
+APK SHA-256 fec3b457ed8b5fbb588a38f7ffd08b5f2188c4df599df4d7d05798b5f0482e4f.
+
+The comparison was already three pixels high before the revision. Trace
+both reports with scene revision, node and generation at delivery. Check
+whether the first invalidates the second before changing the measurement
+algorithm. Equal measurements alone do not establish deduplication.
+
+On the physical iPhone, Port Live build 9 allocated both views 390 × 336
+points. At y=123 the article grew to 404 high. Other 11 occupied local
+y=369–396. The comparison moved from y=471 to 539 at unchanged height,
+preserving the 12-point gap. Final values were 810 and 270. Native bounds
+pass. The original slider's name changed from Original days to nil and the
+comparison had no name at either observation. This run used programmatic
+input and does not prove VoiceOver traversal or chart pixels.
+Unsigned IPA SHA-256 e6195d0976fcc8ebd804e9b83436d270b3e973fc39d3308e33aade625006797a.
+The packaged renderer matched the supplied framework binary byte for byte.
