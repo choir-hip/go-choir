@@ -14,6 +14,7 @@
 //  S3 the archive does not carry what the store needs to Exact: EXACT_VERSION 1.0, a build number that rises, EXACT_NON_EXEMPT_ENCRYPTION=false,
 //     EXACT_DEV_MENU=0 (Exact's iOS developer menu is on in a release build unless the build says off), and the signing pair.
 //  S4 the .ipa is not read back: a wrong id, version, build number, a missing export-compliance answer, a developer menu left on, a non-archive kind must fail the script.
+//  S4b missing, stale or mislocated Mesm glue must fail even when publisher assets verify.
 //  S5 key material or an App Store Connect credential is printed (the identity's name, the profile's certificate, the key id, the issuer).
 //  S6 the upload runs without an ipa, a key, an issuer or a key file, or for an ipa that is not the production app, or echoes the credentials.
 //  K1 the store kind ships the developer launch hooks (ModelProof and EmbedDeviceTrial launch arguments, the embedder fixture); the development kind loses them.
@@ -170,6 +171,7 @@ function tree(opts: TreeOpts = {}): Tree {
     for (const f of mesmFiles) { mkdirSync(dirname(join(voice, f)), { recursive: true }); writeFileSync(join(voice, f), 'fixture: ' + f); }
     mkdirSync(join(bin, 'MesmGlue'), { recursive: true });
     writeFileSync(join(bin, 'MesmGlue', 'mesm.bundle.js'), 'fixture: bundle');
+    writeFileSync(join(m, 'scripts', 'build-mesm-glue.sh'), 'printf "fixture: bundle" > "$2"\n');
     writeFileSync(join(m, 'scripts', 'check-mesm-assets.py'), `#!/usr/bin/python3 -I
 import os, sys
 root = sys.argv[1]
@@ -250,6 +252,10 @@ with zipfile.ZipFile(out, "w") as z:
     if mode != "no-voice":
         for dirname, dest in [("Mesm", "ExactResources/Resources/Mesm"), ("MesmGlue", "ExactResources/Resources/MesmGlue")]:
             if mode == "no-glue" and dirname == "MesmGlue": continue
+            if mode == "wrong-glue" and dirname == "MesmGlue":
+                z.writestr("Payload/Autoradio 1.app/" + dest + "/mesm.bundle.js", b"fixture: broken")
+                continue
+            if mode == "misplaced-glue" and dirname == "MesmGlue": dest = "MesmGlue"
             voice = sys.argv[4] + "/" + dirname
             for folder, _, files in os.walk(voice):
                 for name in files:
@@ -521,7 +527,7 @@ describe.skipIf(!MAC)('archive-store.sh builds and reads the ipa back', () => {
   });
   test('S4 an ipa that is not what was asked for fails the script', () => {
     for (const [mode, words] of [['wrong-id', 'bundle id'], ['wrong-build', 'build number'], ['wrong-version', 'version'], ['no-encryption', 'ITSAppUsesNonExemptEncryption'],
-      ['encryption-true', 'ITSAppUsesNonExemptEncryption'], ['devmenu-on', 'developer menu'], ['debug-kind', 'ExactBuildKind'], ['dev-scheme', 'ExactDevelopment'], ['no-profile', 'provisioning profile'], ['no-voice', 'Mesm resource tree'], ['no-glue', 'Mesm glue']] as const) {
+      ['encryption-true', 'ITSAppUsesNonExemptEncryption'], ['devmenu-on', 'developer menu'], ['debug-kind', 'ExactBuildKind'], ['dev-scheme', 'ExactDevelopment'], ['no-profile', 'provisioning profile'], ['no-voice', 'Mesm resource tree'], ['no-glue', 'Mesm glue'], ['wrong-glue', 'Mesm glue'], ['misplaced-glue', 'Mesm glue']] as const) {
       const tr = tree();
       try {
         const profile = writeSigning(tr);
@@ -1333,6 +1339,7 @@ describe.skipIf(!MAC)('F3 the tools are the system\'s, not the caller\'s PATH', 
       cpSync(join(MOBILE, 'scripts', 'check-store-signing.py'), join(checkDir, 'check-store-signing.py'));
       cpSync(join(MOBILE, 'scripts', 'store-dev-names.txt'), join(checkDir, 'store-dev-names.txt'));
       cpSync(join(tr.m, 'scripts', 'check-mesm-assets.py'), join(checkDir, 'check-mesm-assets.py'));
+      cpSync(join(tr.m, 'scripts', 'build-mesm-glue.sh'), join(checkDir, 'build-mesm-glue.sh'));
       const direct = (tools: string[]) => run(['/usr/bin/python3', '-I', join(checkDir, 'check-store-ipa.py'), ...tools, 'direct', ipa, PROD, APP_JSON.version], BASE);
       expect(direct([]).code).not.toBe(0);                                                  // no tools directory: the system's tools, which refuse a fixture
       const r = direct(['--tools', tr.bin]); expect(r.code, r.err).toBe(0);
@@ -1636,3 +1643,37 @@ describe('the Android build harness', () => {
     } finally { tr.cleanup(); }
   });
 });
+
+// Exercise the real release checkers with staged binary weights. Only the
+// signature and provisioning tools are fixtures. No Apple account is used.
+test.skipIf(!MAC || !process.env.MESM_RESOURCE_ROOT)('S4b verified compact archive refuses modified glue and damaged weights', () => {
+  const tr = tree();
+  try {
+    writeSigning(tr);
+    const root = process.env.MESM_RESOURCE_ROOT!;
+    const base = makeIpa(tr, 'template.ipa');
+    for (const mode of ['ok', 'glue', 'weight']) {
+      const ipa = join(tr.t, mode + '.ipa');
+      const made = run(['/usr/bin/python3', '-I', '-c', `
+from pathlib import Path
+import sys, zipfile
+base, root, path, mode = sys.argv[1:]
+prefix = 'Payload/A.app/ExactResources/Resources/'
+with zipfile.ZipFile(base) as src, zipfile.ZipFile(path, 'w') as dst:
+    for name in src.namelist():
+        if not name.startswith(prefix):
+            dst.writestr(name, src.read(name))
+            continue
+        rel = name[len(prefix):].replace('MesmGlue/', 'glue/')
+        data = (Path(root) / rel).read_bytes()
+        if (mode == 'glue' and rel.endswith('bundle.js')) or (mode == 'weight' and rel.endswith('miles.pdn')):
+            data = data[:-1] + bytes([data[-1] ^ 1])
+        dst.writestr(name, data)
+`, base, root, ipa, mode], BASE);
+      expect(made.code, made.err).toBe(0);
+      const result = run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), '--tools', tr.bin, 'direct', ipa, PROD, APP_JSON.version], BASE);
+      if (mode === 'ok') expect(result.code, result.err).toBe(0);
+      else refuses(result, [mode === 'glue' ? 'Mesm glue differs' : 'miles.pdn'], 'direct:');
+    }
+  } finally { tr.cleanup(); }
+}, 60000);

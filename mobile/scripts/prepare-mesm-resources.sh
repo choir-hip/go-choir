@@ -9,10 +9,6 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 CACHE="${AUTORADIO_MESM_CACHE:-$HOME/.cache/autoradio-mesm/native-v1}"
 CHECK="$HERE/scripts/check-mesm-assets.py"
-BUNDLE_SRC="$HERE/scripts/mesm-native"
-BUN="${BUN:-$HOME/.bun/bin/bun}"
-[ -x "$BUN" ] || BUN="$(command -v bun || true)"
-[ -n "$BUN" ] || { echo "prepare-mesm-resources: bun not found" >&2; exit 1; }
 BASE="${AUTORADIO_MESM_URL:-https://choir.news/mesm-tts}"
 
 # Inputs and pins are shared with the Web adapter: emit path, bytes, sha256, url.
@@ -45,30 +41,12 @@ if [ "$need" = 1 ]; then
   }
 fi
 
-# Generate the JS glue from the verified publisher modules plus our shim. The
-# work copy keeps the generated bundle outside the checked root.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/mesm-bundle.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
-cp -R "$DEST/." "$WORK/"
-cp "$BUNDLE_SRC/polyfills.mjs" "$WORK/polyfills.mjs"
-cp "$BUNDLE_SRC/native-entry.mjs" "$WORK/native-entry.mjs"
-/usr/bin/python3 -I - "$WORK" <<'PY'
-import pathlib, sys
-root = pathlib.Path(sys.argv[1])
-for rel in ["v3/paradee.mjs", "v3/engine/pdn.mjs", "pv/engine/pdn.mjs"]:
-    p = root / rel
-    s = p.read_text(encoding="utf-8")
-    if "import.meta.url" in s:
-        p.write_text(s.replace("import.meta.url", "'https://mesm.local/v3/paradee.mjs'"), encoding="utf-8")
-PY
-(cd "$WORK" && "$BUN" build native-entry.mjs --format=iife --outfile="$WORK/mesm.bundle.js" >/dev/null)
-
 OUT="$HERE/AutoradioLab/mesm-resources"
 mkdir -p "$OUT"
 rm -rf "$OUT/Mesm" "$OUT/glue"
 rm -f "$OUT/mesm.bundle.js"
 cp -R "$DEST" "$OUT/Mesm"
 mkdir -p "$OUT/glue"
-cp "$WORK/mesm.bundle.js" "$OUT/glue/mesm.bundle.js"
+/bin/sh "$HERE/scripts/build-mesm-glue.sh" "$OUT/Mesm" "$OUT/glue/mesm.bundle.js"
 /usr/bin/python3 -I "$CHECK" "$OUT/Mesm" >/dev/null
 echo "prepare-mesm-resources: compact Mesm cast ready ($(wc -c < "$OUT/glue/mesm.bundle.js") byte bundle)"

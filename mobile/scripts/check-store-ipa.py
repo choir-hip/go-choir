@@ -10,7 +10,7 @@ duplicate entry or a symlink out of the bundle is refused, and the same copy is 
 the entitlements carry the application-identifier the embedded profile grants and no get-task-allow. Tools are /usr/bin's, never the caller's PATH (`--tools <dir>` is a test's argument). Used by archive-store.sh after the build and by upload-store.sh before the upload, so an .ipa from any other source is held to the
 same rules. Exit 0 and a summary on stdout, or exit 1 and the reason on
 stderr; it prints no certificate, hash or key, and not the build machine's host name (Exact stamps it: it says the key is there)."""
-import os, plistlib, posixpath, re, stat, subprocess, sys, tempfile, zipfile
+import filecmp, os, plistlib, posixpath, re, stat, subprocess, sys, tempfile, zipfile
 
 # Names the PRODUCT's own code holds (the voice model hub, the app module): if no Mach-O holds one the search may be blind (stripped, or code somewhere it did not look); printed as a warning, never a refusal.
 PRODUCT = ("ModelProof", "AutoradioModule")
@@ -209,9 +209,18 @@ with tempfile.TemporaryDirectory() as d:
     check = run_tool(["/usr/bin/python3", "-I", os.path.join(here, "check-mesm-assets.py"), mesm])
     if check.returncode != 0:
         no(check.stderr.decode("utf8", "replace").strip() or "its signed app has no valid compact Mesm resource tree")
-    glue = next((f for f in (os.path.join(appdir, "ExactResources", "Resources", "MesmGlue", "mesm.bundle.js"), os.path.join(appdir, "MesmGlue", "mesm.bundle.js")) if os.path.isfile(f)), None)
-    if glue is None or os.path.getsize(glue) == 0:
-        no("its signed app has no generated Mesm glue outside the verified asset tree (ExactResources/Resources/MesmGlue/mesm.bundle.js)")
+    glue = os.path.join(os.path.dirname(mesm), "MesmGlue", "mesm.bundle.js")
+    if not os.path.isfile(glue) or os.path.islink(glue) or os.path.getsize(glue) == 0:
+        no("its signed app has no generated Mesm glue beside the verified asset tree")
+    # Rebuild from the verified assets and the trusted checkout. Never execute
+    # the archive's glue or use its contents as the expected value.
+    with tempfile.TemporaryDirectory() as staging:
+        expected = os.path.join(staging, "expected.js")
+        result = run_tool(["/bin/sh", os.path.join(here, "build-mesm-glue.sh"), mesm, expected])
+        if result.returncode or not os.path.isfile(expected):
+            no("could not rebuild Mesm glue for comparison, check the release checkout and Bun")
+        if not filecmp.cmp(glue, expected, shallow=False):
+            no("signed Mesm glue differs from the verified assets and release adapter")
 signed_id = ents.get("application-identifier")
 if ents.get("get-task-allow") is True:
     no("its signature carries get-task-allow (a development signature)")
