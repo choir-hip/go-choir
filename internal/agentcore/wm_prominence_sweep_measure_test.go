@@ -211,7 +211,9 @@ func TestWMHorizonSweepReturnsAggregateAndLogsPrivacySafeLine(t *testing.T) {
 	}
 	for _, want := range []string{
 		"scope=" + worldmachine.ProminenceSweepScopePreSettle,
-		"forecasts=1", "settled=0", "transitions_settled_this_call=1",
+		"observed_texture_stories=0", "forecasts=1", "settled=0",
+		"transitions_settled_this_call=1", "met_transitions=0",
+		"met_transition_witness_own_search_only=0", "met_transition_witness_non_search=0", "met_transition_witness_unknown=0",
 	} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("sweep log line missing %q: %s", want, line)

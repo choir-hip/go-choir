@@ -125,6 +125,14 @@ func seedEquivalenceStore(t *testing.T, instrumented bool) *Store {
 	forecast("doc-eq-pending", "rev-1", "ent:eq-pending", 24, 0.5, ProminenceValueDefault, false)
 	forecast("doc-eq-sup", "rev-1", "ent:eq-sup", 24, 0.5, ProminenceValueDefault, false)
 	forecast("doc-eq-sup", "rev-2", "ent:eq-sup", 24, 0.5, ProminenceValueDeclared, true)
+	if _, err := RecordStoryProminenceForecasts(ctx, wm, StoryProminenceInput{
+		StoryDocID: "doc-eq-private", RevisionKey: "rev-1", AuthorEntityID: NewsroomStoryEntityID("doc-eq-private"),
+		TopicalEntities: []string{"ent:eq-private"}, ProvenanceLabels: []string{"owner_private:secret"},
+		CreatedAt: t0, GraceBuffer: 5 * time.Minute, ValueProvenance: prov(ProminenceValueDeclared),
+		Items: []ProminenceForecastItem{{HorizonHours: 1, Probability: 0.5, Tense: TenseForecast}},
+	}); err != nil {
+		t.Fatalf("RecordStoryProminenceForecasts(private): %v", err)
+	}
 
 	if err := wm.Call(ctx, Event{
 		Envelope: EventEnvelope{
@@ -150,6 +158,18 @@ func seedEquivalenceStore(t *testing.T, instrumented bool) *Store {
 		},
 	}); err != nil {
 		t.Fatalf("Call sealed: %v", err)
+	}
+	if err := wm.Call(ctx, Event{
+		Envelope: EventEnvelope{
+			ID: "fc:eq-sealed-prom", AuthorEntityID: NewsroomFrontEntityID,
+			Stroke: StrokeForecast, Tense: TenseForecast, BackingKind: BackingClaim,
+			InterventionMode: InterventionBaseline, CreatedAt: t0,
+			Horizon: t0.Add(30 * time.Minute), GraceBuffer: 5 * time.Minute,
+			JoinedEntities: []string{"ent:eq-sealed-prom"}, TopicTags: []string{ProminenceTopicTag},
+			Sealed: true, PayloadDigest: "sha256:deadbeef",
+		},
+	}); err != nil {
+		t.Fatalf("Call sealed-prom: %v", err)
 	}
 	if err := wm.Call(ctx, Event{
 		Envelope: EventEnvelope{
@@ -227,7 +247,10 @@ func TestProminenceSweepInstrumentationMatchesUninstrumentedSettlements(t *testi
 		t.Fatalf("settlement transitions differ:\n instrumented=%+v\n reference=%+v", res.Settled, ref.Settled)
 	}
 	if res.ProminenceSettled != 2 {
-		t.Fatalf("prominence transitions = %d, want 2 (met + lapsed)", res.ProminenceSettled)
+		t.Fatalf("prominence transitions = %d, want 2 (public met + lapsed; private excluded)", res.ProminenceSettled)
+	}
+	if res.MetTransitions.Met != 1 || res.MetTransitions.OwnSearchOnly != 1 || res.MetTransitions.NonSearch != 0 || res.MetTransitions.Unknown != 0 {
+		t.Fatalf("met transitions = %+v, want one search-marked met transition only", res.MetTransitions)
 	}
 	if !reflect.DeepEqual(instrCommits, refCommits) {
 		t.Fatalf("commit sequence differs:\n instrumented=%+v\n reference=%+v", instrCommits, refCommits)
@@ -364,21 +387,24 @@ func syntheticHighCardinalitySnapshot(stories, sourceCount int) *Snapshot {
 	return snap
 }
 
-func measurementWorkForSnapshot(t *testing.T, snap *Snapshot) (ProminenceSweepAggregate, prominenceSweepWork, int64) {
+type measuredSweepWork struct {
+	Events    int
+	Forecasts int
+}
+
+func measurementWorkForSnapshot(t *testing.T, snap *Snapshot) (ProminenceSweepAggregate, measuredSweepWork) {
 	t.Helper()
 	evIDs := make([]string, 0, len(snap.Events))
 	for id := range snap.Events {
 		evIDs = append(evIDs, id)
 	}
 	sort.Strings(evIDs)
-	before := prominenceSourceIndexBuilds.Load()
 	builder := newProminenceSweepBuilder(time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC))
 	for _, id := range evIDs {
 		builder.observeEvent(snap, snap.Events[id])
 	}
 	agg := builder.finish()
-	buildDelta := prominenceSourceIndexBuilds.Load() - before
-	return agg, builder.work(), buildDelta
+	return agg, measuredSweepWork{Events: builder.eventsObserved, Forecasts: builder.forecasts}
 }
 
 func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testing.T) {
@@ -389,19 +415,12 @@ func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testin
 		t.Fatalf("large synthetic snapshot = %d sources/%d backings, want 4000 each", len(large.Sources), len(large.Backings))
 	}
 
-	// Prove the build counter observes a real index build before measuring
-	// that the sweep builder performs none.
-	beforeDirect := prominenceSourceIndexBuilds.Load()
-	_ = newProminenceSourceIndex(small)
-	if got := prominenceSourceIndexBuilds.Load() - beforeDirect; got != 1 {
-		t.Fatalf("source index build counter delta = %d, want 1 for direct call", got)
-	}
-
-	aggSmall, workSmall, buildsSmall := measurementWorkForSnapshot(t, small)
-	aggLarge, workLarge, buildsLarge := measurementWorkForSnapshot(t, large)
-	if buildsSmall != 0 || buildsLarge != 0 {
-		t.Fatalf("measurement built the source index: small=%d large=%d, want 0", buildsSmall, buildsLarge)
-	}
+	sourceLess := *large
+	sourceLess.Sources = nil
+	sourceLess.Backings = nil
+	aggSmall, workSmall := measurementWorkForSnapshot(t, small)
+	aggLarge, workLarge := measurementWorkForSnapshot(t, large)
+	aggNil, workNil := measurementWorkForSnapshot(t, &sourceLess)
 	expectedEvents := len(large.Events)
 	expectedForecasts := 0
 	expectedMet := 0
@@ -420,17 +439,14 @@ func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testin
 	if workLarge.ForecastsCounted != expectedForecasts {
 		t.Fatalf("forecasts counted = %d, want %d", workLarge.ForecastsCounted, expectedForecasts)
 	}
-	if workLarge.WitnessLookups > expectedMet {
-		t.Fatalf("witness lookups = %d, want <= met forecasts %d", workLarge.WitnessLookups, expectedMet)
-	}
-	if workLarge.EventsObserved+workLarge.ForecastsCounted+workLarge.WitnessLookups > 2*expectedEvents+expectedMet {
+	if workLarge.Events+workLarge.Forecasts > expectedEvents+expectedForecasts {
 		t.Fatalf("added work exceeds deterministic bound: %+v", workLarge)
 	}
-	if workSmall != workLarge {
-		t.Fatalf("work depends on source cardinality: 16 sources=%+v 4000 sources=%+v", workSmall, workLarge)
+	if workSmall != workLarge || workNil != workLarge {
+		t.Fatalf("work depends on source cardinality: 16 sources=%+v 4000 sources=%+v nil sources=%+v", workSmall, workLarge, workNil)
 	}
-	if !reflect.DeepEqual(aggSmall, aggLarge) {
-		t.Fatalf("aggregate depends on unrelated source cardinality:\n small=%+v\n large=%+v", aggSmall, aggLarge)
+	if !reflect.DeepEqual(aggSmall, aggLarge) || !reflect.DeepEqual(aggNil, aggLarge) {
+		t.Fatalf("aggregate depends on unrelated source cardinality:\n 16=%+v\n 4000=%+v\n nil=%+v", aggSmall, aggLarge, aggNil)
 	}
 	total := 0
 	settled := 0
@@ -445,8 +461,8 @@ func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testin
 		if h.Met.Total != h.MetWitness.Unknown {
 			t.Fatalf("horizon %dh met=%d witness unknown=%d, want all met witness unknown without extra source scan", h.HorizonHours, h.Met.Total, h.MetWitness.Unknown)
 		}
-		if h.MetWitness.OwnSearchOnly != 0 || h.MetWitness.Independent != 0 {
-			t.Fatalf("horizon %dh unsupported witness class: %+v", h.HorizonHours, h.MetWitness)
+		if h.MetWitness.OwnSearchOnly != 0 || h.MetWitness.NonSearch != 0 {
+			t.Fatalf("horizon %dh unsupported historical witness class: %+v", h.HorizonHours, h.MetWitness)
 		}
 	}
 	if total != expectedForecasts || aggLarge.Forecasts != expectedForecasts || met != expectedMet {
@@ -455,7 +471,7 @@ func TestProminenceSweepWorkBoundedOnSyntheticHighCardinalitySnapshots(t *testin
 	if settled != aggLarge.Settled {
 		t.Fatalf("settled = %d, want %d", aggLarge.Settled, settled)
 	}
-	if aggLarge.PublishedStories != stories {
-		t.Fatalf("published stories = %d, want %d", aggLarge.PublishedStories, stories)
+	if aggLarge.ObservedTextureStories != stories {
+		t.Fatalf("observed texture stories = %d, want %d", aggLarge.ObservedTextureStories, stories)
 	}
 }
