@@ -67,6 +67,10 @@ on every nested route. Use owner notes to refine the first design.
 | How much space does chat take? | A short exchange at the point of use. Expand to a full thread on phones or a docked pane on wide Web. | Compare one quick question with a long exchange that needs sources and two documents. |
 | When does a second window open? | Follow links in place by default. Offer Open beside for comparison and focus an existing matching window when requested again. | Compare two versions, switch to Mail, then return to the same pair. |
 
+For Autopaper, [compare the full fetched page before trimming the display](../problems/autopaper-front-truncates-before-ranking-2026-12-27.md).
+A story moving from position 60 to 61 in update order should still lead
+when its score remains highest. Verify the actual rendered routes.
+
 ## Exact 2 starting points
 
 | Existing behavior | Rewrite decision |
