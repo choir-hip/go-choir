@@ -1,0 +1,17 @@
+--------- beginning of main
+12-27 12:12:57.183 22414 22414 I PortCarrier: pid=22414 key=article init bytes-prop=Original tick=0
+12-27 12:12:57.186 22414 22414 I PortCarrier: pid=22414 key=article mount bytes=239 rc=0 days=8
+12-27 12:12:57.189 22414 22414 I PortCarrier: pid=22414 key=article restored label=rev 239B 27ca467b bytes=239 days=8 total=720
+12-27 12:12:57.190 22414 22414 I PortCarrier: pid=22414 key=comparison init bytes-prop=Correction tick=0
+12-27 12:12:57.191 22414 22414 I PortCarrier: pid=22414 key=comparison mount bytes=241 rc=0 days=3
+12-27 12:12:57.191 22414 22414 I PortCarrier: pid=22414 key=comparison restored label=rev 241B 6f215988 bytes=241 days=3 total=270
+12-27 12:12:57.254 22414 22414 I PortCarrier: pid=22414 key=article emit total reason=restore total=720
+12-27 12:12:57.254 22414 22414 I PortCarrier: pid=22414 key=article status reason=restore text=Restored rev 239B 27ca467b · 8 days
+12-27 12:12:57.254 22414 22414 I PortCarrier: pid=22414 key=comparison emit total reason=restore total=270
+12-27 12:12:57.255 22414 22414 I PortCarrier: pid=22414 key=comparison status reason=restore text=Restored rev 241B 6f215988 · 3 days
+12-27 12:12:57.493 22414 22414 I PortCarrier: pid=22414 key=article fetch start reason=auto path=/article
+12-27 12:12:57.493 22414 22414 I PortCarrier: pid=22414 key=comparison fetch start reason=auto path=/comparison
+12-27 12:12:57.497 22414 22414 I PortCarrier: pid=22414 key=article fetch error reason=auto error=failed to connect to /127.0.0.1 (port 18950) from /127.0.0.1 (port 37170) after 1200ms: isConnected failed: ECONNREFUSED (Connection refused)
+12-27 12:12:57.497 22414 22414 I PortCarrier: pid=22414 key=article status reason=offline text=Offline · no new revision
+12-27 12:12:57.497 22414 22414 I PortCarrier: pid=22414 key=comparison fetch error reason=auto error=failed to connect to /127.0.0.1 (port 18950) from /127.0.0.1 (port 37180) after 1200ms: isConnected failed: ECONNREFUSED (Connection refused)
+12-27 12:12:57.497 22414 22414 I PortCarrier: pid=22414 key=comparison status reason=offline text=Offline · no new revision

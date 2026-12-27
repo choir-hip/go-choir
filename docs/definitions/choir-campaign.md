@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
   - id: K27
     path: docs/definitions/choir-persistent-newsroom-2026-12-27.md
     readiness: executable

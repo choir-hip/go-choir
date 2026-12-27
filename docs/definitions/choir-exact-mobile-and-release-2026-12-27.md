@@ -84,9 +84,9 @@ boundaries:
   protected_surfaces: [auth and sessions, publication and tape, owner data, signing, deployment routing, public distribution]
   heresy_delta: None. No renderer gains write authority. Reopen the conjecture before changing that boundary.
 stations:
-  - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: none, status: pending}
-  - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: none, status: pending}
-  - {id: M2, name: Future capability tests, scope: Article and inbox experiments on disposable fixtures only, class: orange, review: one seat, depends_on: [M1], carrier: none, status: pending}
+  - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: docs/design/autoradio-1.md, status: working}
+  - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
+  - {id: M2, name: Future capability tests, scope: Article and inbox experiments on disposable fixtures only, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
   - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
   - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
   - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
@@ -108,10 +108,14 @@ owner_rulings:
   - on: 2026-12-27
     decision: Branches
     said: 'This keeps all textures having a single owner.'
+  - on: 2026-12-27
+    decision: M2 disposable experiments with M1 acceptance open
+    said: 'Proceed with M2 disposable experiments now on this carrier. C42 supports feasibility only. Keep M1 acceptance open and explicitly reconcile pending station/dependency status in the mission.'
+    read_as: M1 stays working with its acceptance open; M2 becomes working with no dependency gate for disposable fixture experiments on the sanitized carrier. M3, M3.5, M4, M5 and M6 remain pending.
 now:
   status: working
-  slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main cd1108d372
+  slice: 'M1 mobile carrier residuals and M2 disposable Texture/fork/inbox experiments'
+  source_ref: origin/main b62342acd4
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
@@ -135,7 +139,7 @@ now:
     main_uncertainty: Can an authored article or inbox Texture edit fork, approve or reject updates without losing a draft, focus or the shared player on the same carrier?
     next_observation: Author an article layout/data edit and an inbox layout edit on disposable fixtures; inspect fork ownership, approval/rejection, draft survival and focus on both phones.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch, fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth and release packaging remain open.
-  next_action: Start M2 on this carrier with one authored article fork/approval experiment and one inbox layout edit that must preserve its draft; track M1 residuals separately.
+  next_action: Start M2 on the sanitized carrier bundle with one editable article Texture fork/save experiment and an inbox layout edit preserving draft, focus and playback; keep M1 acceptance and its residual gaps explicit.
 receipts: []
 ---
 

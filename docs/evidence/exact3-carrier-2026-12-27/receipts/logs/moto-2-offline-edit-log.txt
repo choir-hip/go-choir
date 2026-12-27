@@ -1,0 +1,23 @@
+--------- beginning of main
+12-27 12:11:54.831 21765 21765 I PortCarrier: pid=21765 key=article init bytes-prop=Original tick=0
+12-27 12:11:54.831 21765 21765 I PortCarrier: pid=21765 key=article restore none
+12-27 12:11:54.832 21765 21765 I PortCarrier: pid=21765 key=comparison init bytes-prop=Correction tick=0
+12-27 12:11:54.832 21765 21765 I PortCarrier: pid=21765 key=comparison restore none
+12-27 12:11:55.136 21765 21765 I PortCarrier: pid=21765 key=article fetch start reason=auto path=/article
+12-27 12:11:55.136 21765 21765 I PortCarrier: pid=21765 key=comparison fetch start reason=auto path=/comparison
+12-27 12:11:55.142 21765 21765 I PortCarrier: pid=21765 key=article fetch response reason=auto bytes=215 sha4=08f88f22 days=3
+12-27 12:11:55.143 21765 21765 I PortCarrier: pid=21765 key=article mount bytes=215 rc=0 days=3
+12-27 12:11:55.149 21765 21765 I PortCarrier: pid=21765 key=article saved days=3 bytes=215 label=rev 215B 08f88f22
+12-27 12:11:55.149 21765 21765 I PortCarrier: pid=21765 key=article accepted reason=auto bytes=215 days=3 total=360
+12-27 12:11:55.149 21765 21765 I PortCarrier: pid=21765 key=article emit total reason=accept-auto total=360
+12-27 12:11:55.149 21765 21765 I PortCarrier: pid=21765 key=article status reason=live text=Live 215B · 3 days
+12-27 12:11:55.149 21765 21765 I PortCarrier: pid=21765 key=comparison fetch response reason=auto bytes=241 sha4=6f215988 days=3
+12-27 12:11:55.150 21765 21765 I PortCarrier: pid=21765 key=comparison mount bytes=241 rc=0 days=3
+12-27 12:11:55.151 21765 21765 I PortCarrier: pid=21765 key=comparison saved days=3 bytes=241 label=rev 241B 6f215988
+12-27 12:11:55.151 21765 21765 I PortCarrier: pid=21765 key=comparison accepted reason=auto bytes=241 days=3 total=270
+12-27 12:11:55.151 21765 21765 I PortCarrier: pid=21765 key=comparison emit total reason=accept-auto total=270
+12-27 12:11:55.151 21765 21765 I PortCarrier: pid=21765 key=comparison status reason=live text=Live 241B · 3 days
+12-27 12:12:08.896 21765 21765 I PortCarrier: pid=21765 key=article saved days=7 bytes=215 label=rev 215B 08f88f22
+12-27 12:12:08.896 21765 21765 I PortCarrier: pid=21765 key=article emit total reason=slider total=840
+12-27 12:12:08.896 21765 21765 I PortCarrier: pid=21765 key=article status reason=edit text=Edited 7 days · saved
+12-27 12:12:08.897 21765 21765 I PortCarrier: pid=21765 key=article slider days=7 total=840

@@ -1,0 +1,32 @@
+use item-entry from "local/item-entry"
+component PortLab:
+  state title = "Port closure"
+  state articleTotal = "360"
+  state comparisonTotal = "270"
+  state articleStatus = "Starting"
+  state comparisonStatus = "Starting"
+  state refreshTick = 0
+  action setArticle(value: string):
+    articleTotal = value
+  action setComparison(value: string):
+    comparisonTotal = value
+  action setArticleStatus(value: string):
+    articleStatus = value
+  action setComparisonStatus(value: string):
+    comparisonStatus = value
+  action refresh:
+    refreshTick = refreshTick + 1
+  view:
+    scroll width="100%" height="100%" overflow="scroll":
+      column padding=20 gap=12:
+        h1 title font="-exact-title1"
+        text "How much cargo waits if a port closes? Illustrative data." font="-exact-body"
+        text "The original route treats every arrival as waiting. The bounded plot below is one interactive figure." font="-exact-caption1"
+        button "Refresh article" press=refresh
+        item-entry(keyName="article", prompt="Original", refreshTick=`${refreshTick}`, entered=setArticle, status=setArticleStatus, width=280, height=336)
+        text `Original: ${articleTotal} containers waiting` font="-exact-body"
+        text `Article status: ${articleStatus}` font="-exact-caption1"
+        item-entry(keyName="comparison", prompt="Correction", refreshTick=`${refreshTick}`, entered=setComparison, status=setComparisonStatus, width=280, height=336)
+        text `Correction: ${comparisonTotal} containers waiting` font="-exact-body"
+        text `Correction status: ${comparisonStatus}` font="-exact-caption1"
+        text "Both plots show days closed on the horizontal axis and containers waiting on the vertical axis." font="-exact-caption1"

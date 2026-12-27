@@ -1,0 +1,19 @@
+--------- beginning of main
+12-27 12:12:29.753 21765 21765 I PortCarrier: pid=21765 key=article tick changed 1->2
+12-27 12:12:29.753 21765 21765 I PortCarrier: pid=21765 key=article fetch start reason=tick 2 path=/article
+12-27 12:12:29.753 21765 21765 I PortCarrier: pid=21765 key=comparison tick changed 1->2
+12-27 12:12:29.753 21765 21765 I PortCarrier: pid=21765 key=comparison fetch start reason=tick 2 path=/comparison
+12-27 12:12:29.781 21765 21765 I PortCarrier: pid=21765 key=article fetch response reason=tick 2 bytes=36 sha4=c8e9ec5e days=7
+12-27 12:12:29.782 21765 21765 I PortCarrier: pid=21765 key=article mount bytes=36 rc=-4 days=7
+12-27 12:12:29.782 21765 21765 I PortCarrier: pid=21765 key=article rejected reason=tick 2 rc=-4 bytes=36 kept=rev 239B 27ca467b total=630
+12-27 12:12:29.782 21765 21765 I PortCarrier: pid=21765 key=article status reason=reject text=Rejected rc -4 · kept revision
+12-27 12:12:29.782 21765 21765 I PortCarrier: pid=21765 key=comparison fetch response reason=tick 2 bytes=241 sha4=6f215988 days=3
+12-27 12:12:29.782 21765 21765 I PortCarrier: pid=21765 key=comparison mount bytes=241 rc=0 days=3
+12-27 12:12:29.785 21765 21765 I PortCarrier: pid=21765 key=comparison saved days=3 bytes=241 label=rev 241B 6f215988
+12-27 12:12:29.785 21765 21765 I PortCarrier: pid=21765 key=comparison accepted reason=tick 2 bytes=241 days=3 total=270
+12-27 12:12:29.785 21765 21765 I PortCarrier: pid=21765 key=comparison emit total reason=accept-tick 2 total=270
+12-27 12:12:29.785 21765 21765 I PortCarrier: pid=21765 key=comparison status reason=live text=Live 241B · 3 days
+12-27 12:12:35.707 21765 21765 I PortCarrier: pid=21765 key=article saved days=8 bytes=239 label=rev 239B 27ca467b
+12-27 12:12:35.707 21765 21765 I PortCarrier: pid=21765 key=article emit total reason=slider total=720
+12-27 12:12:35.707 21765 21765 I PortCarrier: pid=21765 key=article status reason=edit text=Edited 8 days · saved
+12-27 12:12:35.707 21765 21765 I PortCarrier: pid=21765 key=article slider days=8 total=720

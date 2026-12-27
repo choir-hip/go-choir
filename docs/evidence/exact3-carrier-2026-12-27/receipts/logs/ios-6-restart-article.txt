@@ -1,0 +1,32 @@
+ms=403493 pid=15210 bind key=article id=1 tick=0 window=false
+ms=403494 pid=15210 boot key=article id=1 box=(0.0, 0.0, 0.0, 0.0) baseSet=true cache=true
+ms=403496 pid=15210 restored label=rev 239B 27ca467b bytes=239 days=8 total=720
+ms=403497 pid=15210 emit total reason=restore total=720
+ms=403497 pid=15210 status reason=restore text=Restored rev 239B 27ca467b · 8 days
+ms=403498 pid=15210 fetch start reason=auto path=/article
+ms=404026 pid=15210 window phase=restored window=(0.0, 0.0, 430.0, 932.0) boxInWindow=(20.0, 239.0, 280.0, 336.0) traitBox=UICTContentSizeCategoryS traitRoot=UICTContentSizeCategoryS status=Restored rev 239B 27ca467b · 8 days
+ms=404026 pid=15210 scroll phase=restored #1 frame=(0.0, 59.0, 430.0, 839.0) contentSize=(430.0, 1036.0) offset=(0.0, 0.0)
+ms=404027 pid=15210 label phase=restored #1 text=Port closure font=26.0 frame=(20.0, 79.0, 390.0, 32.0) hidden=false
+ms=404028 pid=15210 label phase=restored #2 text=How much cargo waits if a port closes? Illustrative data. font=15.0 frame=(20.0, 123.0, 390.0, 20.0) hidden=false
+ms=404028 pid=15210 label phase=restored #3 text=The original route treats every arrival as waiting. The bounded plot below is one interactive figure. font=11.0 frame=(20.0, 155.0, 390.0, 26.0) hidden=false
+ms=404029 pid=15210 label phase=restored #4 text=Refresh article font=15.0 frame=(20.0, 193.0, 0.0, 0.0) hidden=false
+ms=404029 pid=15210 label phase=restored #5 text=Refresh article font=15.0 frame=(165.33333333333334, 201.0, 99.33333333333334, 18.0) hidden=false
+ms=404030 pid=15210 label phase=restored #6 text=Containers waiting font=11.0 frame=(30.0, 291.0, 260.0, 13.666666666666686) hidden=false
+ms=404030 pid=15210 label phase=restored #7 text=720 font=22.0 frame=(30.0, 306.6666666666667, 260.0, 26.333333333333314) hidden=false
+ms=404031 pid=15210 label phase=restored #8 text=Original: 720 containers waiting font=15.0 frame=(20.0, 587.0, 390.0, 20.0) hidden=false
+ms=404031 pid=15210 label phase=restored #9 text=Article status: Restored rev 239B 27ca467b · 8 days font=11.0 frame=(20.0, 619.0, 390.0, 13.0) hidden=false
+ms=404032 pid=15210 label phase=restored #10 text=Containers waiting font=11.0 frame=(30.0, 696.0, 260.0, 13.666666666666629) hidden=false
+ms=404032 pid=15210 label phase=restored #11 text=270 font=22.0 frame=(30.0, 711.6666666666666, 260.0, 26.33333333333337) hidden=false
+ms=404033 pid=15210 label phase=restored #12 text=Correction: 270 containers waiting font=15.0 frame=(20.0, 992.0, 390.0, 20.0) hidden=false
+ms=404033 pid=15210 label phase=restored #13 text=Correction status: Restored rev 241B 6f215988 · 3 days font=11.0 frame=(20.0, 1024.0, 390.0, 13.0) hidden=false
+ms=404034 pid=15210 label phase=restored #14 text=Both plots show days closed on the horizontal axis and containers waiting on the vertical axis. font=11.0 frame=(20.0, 1049.0, 390.0, 26.0) hidden=false
+ms=404034 pid=15210 ax phase=restored class=SceneButton ax=Refresh article frame=(20.0, 193.0, 390.0, 34.0) traits=1
+ms=404035 pid=15210 ax phase=restored class=UISlider ax=Original days frame=(20.0, 239.0, 280.0, 34.0) traits=0
+ms=404035 pid=15210 ax phase=restored class=VectorView ax=queue chart (8 points) frame=(24.0, 355.0, 272.0, 198.0) traits=4
+ms=404036 pid=15210 ax phase=restored class=UISlider ax=Correction days frame=(20.0, 644.0, 280.0, 34.0) traits=0
+ms=404037 pid=15210 ax phase=restored class=VectorView ax=queue chart (3 points) frame=(24.0, 760.0, 272.0, 198.0) traits=4
+ms=404037 pid=15210 slider phase=restored value=8.0 frame=(20.0, 239.0, 280.0, 34.0) ax=Original days
+ms=404038 pid=15210 active phase=restored label=rev 239B 27ca467b days=8 tree=(0.0, 0.0, 280.0, 336.0) labels=Containers waiting,720
+ms=404038 pid=15210 button phase=restored refresh=title=Refresh article ax=Refresh article frame=(20.0, 193.0, 390.0, 34.0)
+ms=408510 pid=15210 fetch error reason=auto code=-1001
+ms=408512 pid=15210 status reason=offline text=Offline · no new revision

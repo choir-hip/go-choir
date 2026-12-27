@@ -1,0 +1,8 @@
+module:
+  requires device.local-network
+  view item-entry:
+    prop keyName: string
+    prop prompt: string
+    prop refreshTick: string
+    event entered(value: string)
+    event status(value: string)

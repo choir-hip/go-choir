@@ -1,0 +1,30 @@
+--- a/sdui/android/ExactSduiTreeView.java
++++ b/sdui/android/ExactSduiTreeView.java
+@@ -117,7 +117,7 @@
+         String tag;
+         int style;
+         String text;
+-        String label;
++        String label, ariaLabel;
+         String value;
+         boolean hasNumberValue;
+         double numberValue;
+@@ -609,6 +609,8 @@
+         } else if ("slider".equals(tag)) {
+             if (!(v instanceof SeekBar)) return;
+             SeekBar sb = (SeekBar) v;
++            String name = android.text.TextUtils.isEmpty(node.ariaLabel) ? node.label : node.ariaLabel;
++            sb.setContentDescription(android.text.TextUtils.isEmpty(name) ? null : name);
+             final double minV = node.hasRange ? node.min : 0.0;
+             final double maxV = node.hasRange ? node.max : 100.0;
+             final double step = (node.hasRange && node.step > 0.0) ? node.step : 1.0;
+@@ -832,7 +834,8 @@
+                 if (n.placeholder == null) return null;
+             }
+             if ((flags & (1 << 6)) != 0) {
+-                if (readStr(bb) == null) return null; // ariaLabel
++                n.ariaLabel = readStr(bb);
++                if (n.ariaLabel == null) return null;
+             }
+             if ((flags & (1 << 7)) != 0) {
+                 if (bb.remaining() < 2) return null;

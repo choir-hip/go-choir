@@ -1,0 +1,5 @@
+--------- beginning of main
+12-27 12:13:12.633 22414 22414 I PortCarrier: pid=22414 key=article saved days=9 bytes=239 label=rev 239B 27ca467b
+12-27 12:13:12.633 22414 22414 I PortCarrier: pid=22414 key=article emit total reason=slider total=810
+12-27 12:13:12.633 22414 22414 I PortCarrier: pid=22414 key=article status reason=edit text=Edited 9 days · saved
+12-27 12:13:12.633 22414 22414 I PortCarrier: pid=22414 key=article slider days=9 total=810

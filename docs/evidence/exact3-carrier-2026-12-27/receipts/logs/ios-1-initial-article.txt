@@ -1,0 +1,33 @@
+ms=357650 pid=15195 bind key=article id=1 tick=0 window=false
+ms=357652 pid=15195 boot key=article id=1 box=(0.0, 0.0, 0.0, 0.0) baseSet=true cache=false
+ms=357653 pid=15195 restore none
+ms=357655 pid=15195 fetch start reason=auto path=/article
+ms=357772 pid=15195 fetch response reason=auto bytes=215 sha4=08f88f22 days=3
+ms=357786 pid=15195 saved days=3 bytes=215 label=rev 215B 08f88f22
+ms=357786 pid=15195 accepted reason=auto bytes=215 days=3 total=360
+ms=357787 pid=15195 emit total reason=accept-auto total=360
+ms=357788 pid=15195 status reason=live text=Live 215B · 3 days
+ms=358152 pid=15195 window phase=accepted-auto window=(0.0, 0.0, 430.0, 932.0) boxInWindow=(20.0, 239.0, 280.0, 336.0) traitBox=UICTContentSizeCategoryS traitRoot=UICTContentSizeCategoryS status=Live 215B · 3 days
+ms=358156 pid=15195 scroll phase=accepted-auto #1 frame=(0.0, 59.0, 430.0, 839.0) contentSize=(430.0, 1036.0) offset=(0.0, 0.0)
+ms=358160 pid=15195 label phase=accepted-auto #1 text=Port closure font=26.0 frame=(20.0, 79.0, 390.0, 32.0) hidden=false
+ms=358162 pid=15195 label phase=accepted-auto #2 text=How much cargo waits if a port closes? Illustrative data. font=15.0 frame=(20.0, 123.0, 390.0, 20.0) hidden=false
+ms=358164 pid=15195 label phase=accepted-auto #3 text=The original route treats every arrival as waiting. The bounded plot below is one interactive figure. font=11.0 frame=(20.0, 155.0, 390.0, 26.0) hidden=false
+ms=358166 pid=15195 label phase=accepted-auto #4 text=Refresh article font=15.0 frame=(20.0, 193.0, 0.0, 0.0) hidden=false
+ms=358168 pid=15195 label phase=accepted-auto #5 text=Refresh article font=15.0 frame=(165.33333333333334, 201.0, 99.33333333333334, 18.0) hidden=false
+ms=358170 pid=15195 label phase=accepted-auto #6 text=Containers waiting font=11.0 frame=(30.0, 291.0, 260.0, 13.666666666666686) hidden=false
+ms=358172 pid=15195 label phase=accepted-auto #7 text=360 font=22.0 frame=(30.0, 306.6666666666667, 260.0, 26.333333333333314) hidden=false
+ms=358174 pid=15195 label phase=accepted-auto #8 text=Original: 360 containers waiting font=15.0 frame=(20.0, 587.0, 390.0, 20.0) hidden=false
+ms=358176 pid=15195 label phase=accepted-auto #9 text=Article status: Live 215B · 3 days font=11.0 frame=(20.0, 619.0, 390.0, 13.0) hidden=false
+ms=358178 pid=15195 label phase=accepted-auto #10 text=Containers waiting font=11.0 frame=(30.0, 696.0, 260.0, 13.666666666666629) hidden=false
+ms=358179 pid=15195 label phase=accepted-auto #11 text=270 font=22.0 frame=(30.0, 711.6666666666666, 260.0, 26.33333333333337) hidden=false
+ms=358181 pid=15195 label phase=accepted-auto #12 text=Correction: 270 containers waiting font=15.0 frame=(20.0, 992.0, 390.0, 20.0) hidden=false
+ms=358183 pid=15195 label phase=accepted-auto #13 text=Correction status: Live 241B · 3 days font=11.0 frame=(20.0, 1024.0, 390.0, 13.0) hidden=false
+ms=358184 pid=15195 label phase=accepted-auto #14 text=Both plots show days closed on the horizontal axis and containers waiting on the vertical axis. font=11.0 frame=(20.0, 1049.0, 390.0, 26.0) hidden=false
+ms=358185 pid=15195 ax phase=accepted-auto class=SceneButton ax=Refresh article frame=(20.0, 193.0, 390.0, 34.0) traits=1
+ms=358186 pid=15195 ax phase=accepted-auto class=UISlider ax=Original days frame=(20.0, 239.0, 280.0, 34.0) traits=0
+ms=358187 pid=15195 ax phase=accepted-auto class=VectorView ax=queue chart (3 points) frame=(24.0, 355.0, 272.0, 198.0) traits=4
+ms=358189 pid=15195 ax phase=accepted-auto class=UISlider ax=Correction days frame=(20.0, 644.0, 280.0, 34.0) traits=0
+ms=358190 pid=15195 ax phase=accepted-auto class=VectorView ax=queue chart (3 points) frame=(24.0, 760.0, 272.0, 198.0) traits=4
+ms=358191 pid=15195 slider phase=accepted-auto value=3.0 frame=(20.0, 239.0, 280.0, 34.0) ax=Original days
+ms=358192 pid=15195 active phase=accepted-auto label=rev 215B 08f88f22 days=3 tree=(0.0, 0.0, 280.0, 336.0) labels=Containers waiting,360
+ms=358193 pid=15195 button phase=accepted-auto refresh=title=Refresh article ax=Refresh article frame=(20.0, 193.0, 390.0, 34.0)

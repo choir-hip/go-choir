@@ -1,0 +1,10 @@
+--- a/sdui/apple/ExactSduiTreeView.swift
++++ b/sdui/apple/ExactSduiTreeView.swift
+@@ -848,6 +848,7 @@
+       }
+     case "slider":
+       if let slider = view as? UISlider {
++        slider.accessibilityLabel = node.label?.isEmpty == false ? node.label : nil
+         let minV = Float(node.min ?? 0)
+         let maxV = Float(node.max ?? 100)
+         if slider.minimumValue != minV { slider.minimumValue = minV }

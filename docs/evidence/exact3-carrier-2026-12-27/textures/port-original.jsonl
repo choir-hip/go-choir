@@ -1,0 +1,8 @@
+{"op":"init","id":"port","title":"How much cargo waits if a port closes? Illustrative data"}
+{"op":"cell","id":"days","kind":"number","value":3}
+{"op":"calc","id":"waiting","expr":"days * 120"}
+{"op":"series","id":"queue","var":"d","from":1,"to":"days","max":30,"x":"d","y":"120 * d"}
+{"op":"node","id":"duration","parent":"root","kind":"slider","cell":"days","label":"Original days","min":1,"max":30}
+{"op":"node","id":"total","parent":"root","kind":"kpi","ref":"waiting","label":"Containers waiting"}
+{"op":"node","id":"history","parent":"root","kind":"chart","mark":"area","series":"queue"}
+{"op":"done"}

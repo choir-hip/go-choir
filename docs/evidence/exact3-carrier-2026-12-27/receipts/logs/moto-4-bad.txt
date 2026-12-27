@@ -1,0 +1,10 @@
+ScrollView '' '' [0,110][1080,2238] scroll=true click=false
+TextView 'Port closure' '' [68,178][1013,299] scroll=false click=false
+TextView 'How much cargo waits if a port closes? Illustrative data.' '' [68,340][1013,512] scroll=false click=false
+TextView 'The original route treats every arrival as waiting. The bounded plot below is one interactive figure.' '' [68,552][1013,738] scroll=false click=false
+Button 'Refresh article' '' [68,778][1013,893] scroll=false click=true
+TextView 'Original: 630 containers waiting' '' [68,2108][1013,2196] scroll=false click=false
+TextView 'Article status: Rejected rc -4 · kept revision' '' [68,2236][1013,2238] scroll=false click=false
+SeekBar '' 'Original days' [68,954][993,1015] scroll=false click=false
+TextView 'Containers waiting: 630' '' [68,1055][993,1129] scroll=false click=false
+View '' '' [68,1169][993,2048] scroll=false click=false

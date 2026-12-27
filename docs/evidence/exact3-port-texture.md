@@ -2312,3 +2312,13 @@ reader days cached per widget, reject candidates before activation, and
 carry the actual revision's label with its bytes. Next, use this carrier
 for the M2 authoring/inbox experiments and close the named M1 residuals
 rather than building more standalone probes.
+
+### Sanitized carrier bundle
+
+The source, isolated renderer diffs, shared Texture sources/frames, build
+and verification scripts, payload hashes, raw text receipts, observations
+and negative controls are preserved in
+[the Port Carrier bundle](exact3-carrier-2026-12-27/README.md). Its
+verifier passed against the pinned checkout and reproduced all recorded
+frame hashes; the bundle contains no device UDID, private network address,
+signing identity or profile.

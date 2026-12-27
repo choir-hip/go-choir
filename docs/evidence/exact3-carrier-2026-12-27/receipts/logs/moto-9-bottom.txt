@@ -1,0 +1,10 @@
+ScrollView '' '' [0,110][1080,2238] scroll=true click=false
+TextView 'Original: 810 containers waiting' '' [68,345][1013,433] scroll=false click=false
+TextView 'Article status: Edited 9 days · saved' '' [68,473][1013,537] scroll=false click=false
+TextView 'Correction: 270 containers waiting' '' [68,1752][1013,1840] scroll=false click=false
+TextView 'Correction status: Offline · no new revision' '' [68,1881][1013,1945] scroll=false click=false
+TextView 'Both plots show days closed on the horizontal axis and containers waiting on the vertical axis.' '' [68,1985][1013,2171] scroll=false click=false
+View '' '' [68,111][993,285] scroll=false click=false
+SeekBar '' 'Correction days' [68,598][993,659] scroll=false click=false
+TextView 'Containers waiting: 270' '' [68,699][993,773] scroll=false click=false
+View '' '' [68,813][993,1692] scroll=false click=false
