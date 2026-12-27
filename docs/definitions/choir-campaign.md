@@ -300,18 +300,18 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main f4f8568b46
+  source_ref: origin/main 3623165e31
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C24
-    calibration_claim: 20261227T1227Z-exact3-iphone-offline-edit
-    claim: The iPhone restores two successive local edits after a damaged revision.
-    test: Compare in-window labels and rendered captures over three processes with the server stopped for both restarts.
+    id: K26-C26
+    calibration_claim: 20261227T1242Z-exact3-remount-size
+    claim: Remeasuring each installation and allocation change restores both iPhone totals on first load.
+    test: Compare both network views through A, B and refusal with offline launches at 720 and 810.
     edge: missing_oracle
-    delta_o: Both phones restored 720 then 810 with comparison 270. The iPhone captures lacked visible totals.
-    scope_if_supported: Persistence in diagnostic packages only. Moto used touch and iPhone used valueChanged.
-    status: supported
+    delta_o: Article PNG was three pixels high on network load. Both cold launches showed totals with a 12-point gap.
+    scope_if_supported: Two diagnostic iPhone subtrees. Host input verdict is unknown.
+    status: refuted
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Reader input survives these restarts but correct labels can be invisible in a fixed-height view.
-    main_uncertainty: Does sizing to measured content restore both visible totals in the iPhone network journey?
-    next_observation: Compare label bounds and rendered pixels at fixed and measured heights with the same frames.
+    believed_state: Repeated size reporting is insufficient. Availability order and transport are still confounded.
+    main_uncertainty: Where do fitting, native input and allocated bounds first diverge?
+    next_observation: Replay buffered frames before and after attachment in both orders and trace acceptance through projection.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Resolve the iPhone visual failure, then check real touch, accessible names and chart meaning in the integrated journey.
+  next_action: Instrument the boundary before changing layout again. Keep M1 open.
 receipts: []
 ---
 

@@ -1690,3 +1690,42 @@ before acknowledgement. The public callback returns void. On a new
 tree with the same requested dimensions this can suppress another
 measurement. No host verdict was captured. Test reporting each new
 tree at its assigned width, retaining host nonce and generation checks.
+
+### Structural assessment of the iPhone first load
+
+Build 12 unsigned IPA eb824469e12bc8350b8288589b38c35d8a5fdcb50263a3caf4e6453e4c74fbc1.
+On installation of each tree, and when either module changed allocated
+size, ask attached peers in the same window to fit at their current width.
+Report a positive size when it differs from the allocation. Keep host
+validation. The test callback retains its renderer for capture, so this
+run cannot establish teardown safety. Never ship the peer scan or callback.
+
+| Process | Observed bounds and original subtree captures |
+| --- | --- |
+| 14586 network | At A, B, rejection and final edit the [article](exact3-layout/rtfirst-final-1.png) remained 390 × 1 pt with both label heights zero. The [comparison](exact3-layout/rtfirst-final-2.png) occupied 390 × 336 at y=136. |
+| 14591 offline | [720](exact3-layout/rtsecond-cold-1.png) and 270 at y=123 and 471. The edit to 810 retained the layout. |
+| 14592 offline | [810](exact3-layout/rtthird-cold-1.png) and 270 in the same positions. |
+
+The first article PNG really is three pixels high. Each offline label
+rectangle contained ink and transparent background. The two 336-point
+views retained a 12-point gap. These captures cover individual subtrees,
+not the entire phone screen. The unchanged visible failure disproves the
+sufficiency of re-reporting on tree or allocation change.
+
+**Change the experiment.** Build 10 constrained the content. Builds 11
+and 12 could fit the same data on restore, yet failed on network load.
+Separate the time at which content becomes available from the transport.
+Replay the same buffered frames before attachment, after attachment in
+each order, and together. Keep the contract, screen width and frames
+fixed. For each binding record the fitted pair, provider callback, mount
+nonce, scene revision and generation, native input result, next allocation
+and label pixels. Find the first difference before changing scheduling.
+
+At this pin NativeMount.swift queues iOS work on the main queue.
+NativeViewHost.swift checks the live owner and generation and only caches
+an accepted size. NativeInput.swift returns success for queued input before
+the next layout is observed. A one-point view alone identifies none of
+these boundaries. A wrong fit calls for a measurement fix. A dropped input
+requires tracing settlement. Accepted input with no allocation requires
+following scene projection. Preserve stale-target refusal in every case.
+Do not add a delay, hard-code 336 or accept a restart as recovery.
