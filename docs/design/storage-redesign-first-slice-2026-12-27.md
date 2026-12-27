@@ -1,0 +1,217 @@
+# Storage redesign first slice: offline sealed measurement and lifecycle baseline
+
+Standing: undecided | kind: wanted | settled-by: nothing; the slice 0/1 tools are built in this change, not proved on the Paper, and no migration is adopted | note: source plan supplied by the owner thread 2026-12-27; this file records the converged slice and what remains
+
+Status: yellow slice (offline diagnostic, nonruntime baseline/gate, documentation).
+It changes no runtime API, behavior, tape format, evidence, package authority
+or retention rule. It does not run against the live Paper and does not claim
+the migration is solved.
+
+The diagnosed starting state is
+[`store-measurement-and-lifecycle-declarations-are-not-offline-or-gated-2026-12-27.md`](../problems/store-measurement-and-lifecycle-declarations-are-not-offline-or-gated-2026-12-27.md).
+The converged rules from the storage redesign plan are:
+
+- measure before migration;
+- one custodian and one home per data kind;
+- no generic horizon deletion and no private canonical writes to the host;
+- logical history identity is distinct from physical offsets;
+- archive byte parity comes before retention.
+
+## 1. Offline read-only sealed-copy diagnostic
+
+Code: `internal/storeoffline`, the complete offline helper
+`storetables.ReadComplete` in `internal/storetables/offline.go`, and the command
+`cmd/choir-store-measure`.
+
+The input is one regular SQLite file that is an isolated, sealed copy. It is
+opened read-only and immutable in one read-only transaction. An existing
+`-wal`, `-shm` or `-journal` sidecar, a symlink, a directory, a changed file
+stamp during the reading, a missing or ambiguous projection head, a size/header
+disagreement, cancellation or any incomplete tree is refused with an error and
+no report. Unlike the live `storetables` scanner there is no shared budget and
+no 15 s per-tree cap; the caller's timeout is the only deadline.
+
+The JSON report records:
+
+- **Snapshot identity and head:** caller `--snapshot-id`, the single
+  `computer_event_projection_heads` row (computer, sequence, canonical, desired
+  and effective heads, reducer version, credential revocation epoch), the file
+  device/inode/size/mtime stamp, and optional expected head/sequence/computer
+  checks.
+- **Reading bounds:** start/finish/elapsed, context deadline,
+  `per_tree_cap_millis: 0`, one read-only immutable transaction, complete,
+  input unchanged, sidecars absent.
+- **Exact physical reconciliation:** `table_btree_pages`, `index_btree_pages`,
+  `table_overflow_pages`, `index_overflow_pages`, `freelist_pages` and
+  `other_pages` sum exactly to `page_count`, and the same categories in bytes
+  sum exactly to `file_bytes`. Within attributed pages it reports dbstat
+  payload, unused and cell-overhead bytes. Per-tree rows and per-table rollups
+  are included. `other` is what dbstat does not report (for example pointer-map
+  and lock-byte pages).
+- **Distinct logical payload estimates:** per table payload; object kinds
+  joined to `og_bodies` and event kinds split by `event_kind` in
+  `choir_events`; run memory by kind and by age bucket. These count stored
+  column bytes only and are explicitly not physical kind sizes.
+- **No content or secrets:** only schema identifiers, validated kind labels,
+  counts, sizes and dates-by-age bucket; no body, metadata text, title, key or
+  path is copied into the report. One reading never claims growth or a trend.
+
+Usage for a future measurement (local isolated copy only; never the live VM
+store):
+
+```
+go run ./cmd/choir-store-measure \
+  --db /path/to/isolated-restore/state.db \
+  --snapshot-id <snapshot-record-id-or-root> \
+  --expected-computer <computer-id> \
+  --expected-head-sequence <head-sequence> \
+  --expected-head <canonical-event-head> \
+  --out /path/to/reading.json
+```
+
+### K23 adoption path
+
+K23 station SD's next action is to measure the store by table on an isolated
+restore of a sealed snapshot (the mission's own acceptance step 0). Adoption is:
+
+1. Restore or materialize the newest sealed Paper snapshot into an isolated
+   directory outside the Paper VM (the existing sealed snapshot + tail restore
+   path; do not run the diagnostic on the live `/mnt/persistent/state.db`, and
+   do not copy a torn live file).
+2. Read the snapshot record's `store_head_sequence` and `store_head` (or the
+   restored copy's `computer_event_projection_heads` row), ensure no sidecars
+   remain, and run `cmd/choir-store-measure` with those expected values and a
+   recorded snapshot id.
+3. File the resulting JSON as the K23 step 0 reading and settle claim
+   `20261227T1520Z-paper-offline-sealed-measurement-attribution`.
+4. If the reading refuses (sidecar, incomplete, mismatch, changed input), file
+   the refusal and repair the copy procedure rather than accepting a partial
+   report. Rank later steps from the report's exact table/index/overflow/freelist
+   shares and logical kind payloads; repeat at a second head before making any
+   growth claim.
+
+This slice does not run that measurement, does not copy the live store and does
+not change K23's goal file.
+
+## 2. Nonruntime lifecycle baseline and gate
+
+Code: `internal/storagelifecycle`, with the generated baseline at
+`internal/storagelifecycle/testdata/baseline.json`.
+
+The baseline is derived, not hand-authored:
+
+- object kinds, custodians, schema, identity and flags from
+  `objectgraph.DefaultRegistry()` (whose custody comes from the existing desk
+  and kernel-service manifests);
+- package object kinds and custodians from the first-party app desk manifests
+  (`appdesk.ImageRequired()` and `appdesk.FirstPartyDesks()`);
+- event kinds and their retention classes from
+  `internal/types/event_retention.go` via `types.EventKinds()`/`RetentionOf`;
+- query keys from `objectgraph.DerivedKeyFamilies()`.
+
+No new authority table is created. Existing kinds are `baseline_unclassified`
+and default to retention `retain` (event kinds keep their existing
+`event_retention.go` class). `storagelifecycle.Evaluate` refuses a new kind or a
+kind whose derived facts changed (custodian, schema, query keys, identity,
+flags, event retention) without a declaration in `declarations.go`, and refuses
+a declaration that is missing a field, uses a placeholder, uses an
+out-of-vocabulary value, or disagrees with the derived custodian, schema,
+derived query keys or event retention. Required declaration fields are
+`scope_home`, `custodian`, `restore`, `retention`, `content_placement`,
+`schema` and an explicit `query_keys` list (empty is explicit). Tests cover
+missing/bad fields, conflicting authority, unknown/duplicate declarations and
+unchanged no-op evaluation, and the checked-in baseline is compared with the
+current derivation.
+
+This package is nonruntime: nothing calls it at run time and no runtime API or
+behavior changes. It is a gate for new/changed kinds, not a migration.
+
+## 3. Reader inventory and the first concrete reader
+
+The reader problem is the keystone from the redesigned model: the hot store is
+the only path to old history. Inventory from current code (non-test readers):
+
+| Reader | Path / store read | Key and shape | Age bound today |
+| --- | --- | --- | --- |
+| Run trace / events API | `GET /api/runs/{id}/events` (`api_run_events.go`) -> `Store.ListEventsAfter` (`store.go`) over `og_objects` + `choir_events` | run id + seq, paged, default 200/max 1000, owner check via run | none; reads any age |
+| Run acceptance synthesis | `SynthesizeRunAcceptance` -> `Store.ListEventsByTrajectory` (newest 10,000 window, limit 3000) | owner + trajectory id, newest window | none by age, window-bounded |
+| Texture workflow verifier | `textureowner/texture_workflow_verifier.go` -> `ListEventsByTrajectory` (limit 2000) | owner + trajectory | none by age, window-bounded |
+| Passivated conversation carry | `LatestActorRunMemoryEntries` -> `ListRunMemoryEntries`/`carryCandidates` (`run_memory.go`, `run_memory_carry.go`) | owner + computer + document agent; newest completed/passivated run within 30 d carry cap, 2 slots | 30 d cap on new carry slots; older rows pinned by holder safety |
+| Run memory for live/resumed/finished runs | `ListRunMemoryEntries` callers (`run_memory.go`, `rlm_reduce.go`, `management_controller.go`, `desk_shots.go`, `texture_frame.go`, `texture_lifecycle_api.go`, `research_brief.go`) | owner + run id | live/current run; no archive path |
+| Agent run-memory cursor | `ListRunMemoryEntriesForAgent` (`rlm_reduce.go` inbox cursor) | owner + agent + kind | no age bound (cursor kind) |
+| Model / search provenance | `ListRunEventsOfKind` (`model_provenance.go`, `learning_record.go`) | owner + run + kind (`model.served`, `search.served`) | document lifetime |
+| Search run summary | `search_run_summary.go` -> `ListRunEventsOfKind(loop.started)` | owner + run | any age |
+| Live WebSocket catch-up | `live_ws.go` -> `ListEventsByOwnerAfter` | owner + stream_seq, page 500 | unread past sequence; no age bound |
+| Costs / Texture owner events | `apihandler/costs.go`, `textureowner/texture.go` -> `ListEventsByOwner` | owner, newest limit | newest window, no age bound |
+| Compaction summary | `run_memory.go` serialize run event ledger -> `ListEvents` (`ListEventsAfter`, limit 500) | run id | any age (retention doc) |
+| Runtime observability | `internal/storecomposition`/`internal/storetables` | tables/kinds | on request |
+
+**First concrete reader:** the run trace / run events API
+(`GET /api/runs/{id}/events` -> `Store.ListEventsAfter`) is the first reader to
+move behind an archive `history.Read`. It is the simplest concrete cut: one
+run id and a monotonically paged sequence, already indexed
+(`idx_choir_events_run_seq` and the run event queries), owner-scoped through
+the run record, read-only, and used by the trace export. Its archive key is
+`(computer, run_id, after_seq)` and its response shape is already an ordered
+page. Acceptance synthesis and the workflow verifier come after because they
+need trajectory-wide ordered ranges and a fixed window definition; run-memory
+carry comes later because it also has a write-path retirement rule and a holder
+safety invariant.
+
+Moving that reader is not in this yellow slice. The later red work adds the
+archive index and a byte-verified `history.Read(run, after, limit)` that reads
+the sealed tape (including cold-tiered segments) and must return the same page
+bytes as `ListEventsAfter`. The test is byte-equality against the store on a
+snapshot plus tail, including cold/hot segment boundaries and missing/corrupt
+refusal; old tapes keep their existing ops.
+
+## 4. Experiment claim for the future offline sealed measurement
+
+Claim file:
+[`docs/calibration/claims/20261227T1520Z-paper-offline-sealed-measurement-attribution.md`](../calibration/claims/20261227T1520Z-paper-offline-sealed-measurement-attribution.md).
+
+It is recorded before the evidence exists. The future test is one complete
+`cmd/choir-store-measure` JSON report from an isolated sealed Paper snapshot
+copy: exact page/byte reconciliation, and logical payload shares of
+`choir.event`, `choir.source_ref`, `choir.texture_revision` and
+`run_memory_entries` together above 50% of all logical payload bytes. It makes
+no growth claim from one reading and no physical kind-size claim. It is settled
+only by the filed report, not by this code change.
+
+## 5. What remains in the redesign (not built here)
+
+- **Opaque guest catalog and logical history identity.** A guest must not hold
+  host segment offsets, content-addressed blobs or physical page addresses as
+  identity. The host archive index maps a stable logical history handle (kind,
+  owner/computer, stream/run/document key, sequence/range, schema/version) to
+  one or more physical locators. Re-segmentation, cold-tiering or rehydration
+  changes the locator, not the identity. Refs exposed to the guest catalog are
+  opaque tokens with an explicit kind/schema key, never host paths or offsets.
+- **Verified history.** `history.Read` checks the tape record digest/hash chain
+  and receipt and returns bytes only when they match the store row's logical
+  content; a missing/corrupt/unreadable segment is a visible refusal, not a
+  silent empty match. Byte parity with the projected row is a precondition for
+  moving any reader, and for retiring anything from the hot store.
+- **Restore and version fences.** Today `storeschema` declares store epoch 7
+  with no fence between builds and marked revisions can be misread by an older
+  binary (system-map §3). The redesign needs per-kind schema/version
+  declarations (the lifecycle baseline above supplies the declaration surface)
+  and a store/epoch fence that refuses a binary or restore that does not know a
+  kind's marker/schema, instead of reading it as empty. Restore must name the
+  snapshot identity/head and verify it before replay; the sealed-copy diagnostic
+  refuses ambiguity rather than guessing.
+- **Ranking parity at a fixed head and clock.** Moving corpus/read models
+  (front ranking, prominence, corrections, expiry) to host tables or archive
+  reads must be provably identical at the same tape head and an explicit
+  as-of clock: time-expiry windows, corrections/retractions, tie-breaks and
+  forecast settlement must not depend on wall-clock reads inside the reducer
+  or on rebuild order. Tests compare old and new rankings at fixed
+  head/clock, including expiry boundaries and later corrections. This slice
+  changes none of that ranking.
+- **Archive byte parity before retention.** No generic horizon deletion is added
+  here. Existing retire ops and their readers are untouched; retention can
+  widen only after the archive path is byte-verified and the reader inventory
+  above has moved the unbounded readers.
+- **Content by hash and typed homes** (Texture block manifests, content store,
+  typed corpus tables, incremental read models) remain the later red steps;
+  this slice only prepares measurement and the declaration gate.

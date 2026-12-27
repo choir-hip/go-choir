@@ -1,0 +1,68 @@
+# Store measurement and kind lifecycle are not offline-complete or gated (2026-12-27)
+
+Status: open; recorded before the first slice of the storage redesign. No live
+Paper query was made for this record. Evidence is the existing records and code.
+
+## Problem
+
+1. **No complete, sealed-copy measurement of the Paper store exists.** The last
+   composition reading (`2026-11-23`, 51.6 GiB) left 41% of the file unattributed
+   between indexes, page overhead and free pages, and was a live multi-batch
+   walk, not a snapshot (`docs/evidence/store-composition-paper-2026-11-23.md`,
+   `internal/storecomposition`). The live per-tree reading (`internal/storetables`)
+   is bounded by a shared budget and a 15 s per-tree cap, so large trees come
+   back as partial floors and it cannot produce an exact reconcile. The store
+   has since grown to ~99.46 GiB (2026-12-22, `docs/system-map.md`).
+2. **No kind declares its storage lifecycle, and no gate asks one to.** Kinds
+   arrive through `internal/objectgraph` registrations and desk/kernel manifests,
+   event kinds through `internal/types/event_retention.go`; only event
+   retention is classified. Where a kind lives, whether restore includes it, how
+   long it may stay, where its content lives, its schema and its query keys are
+   ad hoc per kind. Four earlier designs stalled because no reader path or
+   per-kind contract existed (`storage-deep-dive` plan, 2026-12-27).
+3. **The keystone reader path is still absent.** `state.db` is the only read
+   path for old run events, passivated run memory and acceptance synthesis, so
+   nothing can leave the hot store without breaking readers.
+
+## Evidence
+
+- `internal/storetables/storetables.go`: `MaxTreeRead = 15s`, shared budget,
+  `Partial`/`Truncated` results; `internal/storeoffline` is the missing complete
+  offline reader.
+- `internal/storecomposition/storecomposition.go`: live, non-snapshot reading;
+  `Scope` excludes indexes/page overhead/free pages; no physical reconciliation.
+- `internal/objectgraph/registry.go` has `KindRegistration` with store, identity,
+  schema, writer and owner flags, but no lifecycle declaration; `deskmanifest`
+  and `kernelservice` supply custody only; `internal/types/event_retention.go`
+  supplies event retention only.
+- Reader audit in `docs/design/retention-as-tape-operations-2026-12-08.md`:
+  `loop.*`, `loop.compaction.*`, `runtime.*` and all non-event kinds are deferred
+  or unclassified because their readers are not bounded in age or not audited.
+- `docs/problems/paper-disk-growth-and-broken-wm-feedback-loops-2026-12-22.md`:
+  ~48 GiB of non-event `og_objects`/`og_bodies` growth since Nov 23 is
+  unattributed by table/index/kind.
+- `docs/definitions/choir-delivery-and-paper-substrate-2026-12-22.md` (K23 SD):
+  next action is to measure the store by table on an isolated restore of a
+  sealed snapshot.
+
+## Belief
+
+A read-only diagnostic over an isolated sealed `state.db` copy can give an exact
+page reconciliation (tables, indexes, overflow, freelist, other) and distinct
+logical payload estimates per kind without touching the live Paper or copying
+row content. A nonruntime baseline derived from the existing registrations and
+manifests can mark every existing kind unclassified with retention `retain`, and
+refuse a new or changed kind that does not declare scope/home, custodian,
+restore, retention, content placement, schema and query keys. Both are yellow
+and reversible. Neither solves migration.
+
+## Remaining error
+
+- The first complete measurement of the Paper's sealed copy does not exist yet;
+  the claim `20261227T1520Z-paper-offline-sealed-measurement-attribution`
+  predicts its form and top logical shares.
+- Physical table/index bytes still cannot be attributed to an individual kind
+  without per-kind physical measurements; one reading cannot show growth.
+- History reads still come from the hot store; opaque guest catalog, verified
+  archive history, restore/version fences and ranking parity are later work,
+  listed in `docs/design/storage-redesign-first-slice-2026-12-27.md`.
