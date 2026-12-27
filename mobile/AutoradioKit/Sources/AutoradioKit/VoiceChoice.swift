@@ -80,15 +80,21 @@ public enum MesmResources {
             let path = r.assets.appendingPathComponent(rel).path
             return fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
         }
-        let heartFiles = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
+        let heartFiles = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/engine/pdn_r.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
                           "v3/frontend/us.plx2", "v3/frontend/misaki_lite.mjs", "v3/frontend/misaki.js", "v3/frontend/espeak_chain.mjs",
                           "v3/frontend/tokenizer.mjs", "v3/frontend/tokenizer.json", "v3/models/v3.pdn"]
         guard heartFiles.allSatisfy(file) else { return [] }
-        let pv = file("pv/engine/pdn.mjs") && file("pv/engine/pdn.wasm")
+        let pv = file("pv/engine/pdn.mjs") && file("pv/engine/pdn.wasm") && file("pv/engine/pdn_r.wasm")
         return MesmCast.bundled.filter { v in
             if v == "heart" { return true }
             return pv && file("voices/\(v).pdn")
         }
+    }
+
+    /// The cast a runtime setting is normalized against: the actual complete voices when the app's Mesm resource tree is
+    /// present, else the declared compact cast (a test host with no resource bundle still rejects voices outside the compact cast).
+    public static func installedCast() -> [String] {
+        locate() != nil ? availableVoices() : VoiceCatalog.bundledMesmCast
     }
 }
 
@@ -192,18 +198,31 @@ public enum VoiceCatalog {
 public final class VoiceChoiceStore: @unchecked Sendable {
     /// Stage ids from retired builds that must upgrade to the bundled Mesm default instead of being spoken.
     public static let retiredStageIDs: Set<String> = ["avspeech", "tiny-voca"]
+    /// Which session a write started in: a runtime account reset rotates both the generation and the session, and saves
+    /// that began in an older session (or while a reset is in progress) are refused.
+    public struct WriteToken: Sendable, Equatable {
+        fileprivate let generation: UInt64
+        fileprivate let session: UInt64
+    }
     public let file: URL
     private let lock = NSLock()
     private var stateGeneration: UInt64 = 0
+    private var sessionEpoch: UInt64 = 0
+    private var resetting = false
     public init(file: URL) { self.file = file }
 
     /// Normalize one setting used directly (boot, listener configuration, speaker, preview, per-item resolution): retired stages
-    /// fall back to bundled natural rotation; a bare Mesm setting (no voice parameter) means "auto"; every other setting is kept.
+    /// fall back to bundled natural rotation; a Mesm pin not in the installed cast also becomes natural rotation "auto"; a bare
+    /// Mesm setting (no voice parameter) means "auto"; every other setting and other parameters are kept.
     public static func normalized(_ setting: StageSetting) -> StageSetting {
         guard !retiredStageIDs.contains(setting.id) else { return VoiceCatalog.defaultOption.setting }
         var out = setting
         if out.id == VoiceCatalog.bundledStageID {
-            if case .string(let v)? = out.params["voice"], !v.isEmpty { return out }
+            let current: String? = {
+                if case .string(let v)? = out.params["voice"], !v.isEmpty { return v }
+                return nil
+            }()
+            if let current, current == "auto" || MesmResources.installedCast().contains(current) { return out }
             out.params["voice"] = .string("auto")
         }
         return out
@@ -224,22 +243,59 @@ public final class VoiceChoiceStore: @unchecked Sendable {
     /// The wipe generation: a save that started before an account wipe carries an older generation and is refused, so a stale
     /// in-flight save can never resurrect the previous account's choice after `wipe()`.
     public var generation: UInt64 { lock.lock(); defer { lock.unlock() }; return stateGeneration }
+    /// The token for a write that starts now; nil while an account reset is in progress (the reset fences every write entering
+    /// during it, even after the generation has already been bumped).
+    public func writeToken() -> WriteToken? {
+        lock.lock(); defer { lock.unlock() }
+        guard !resetting else { return nil }
+        return WriteToken(generation: stateGeneration, session: sessionEpoch)
+    }
+    public func isCurrent(_ token: WriteToken) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !resetting && token.generation == stateGeneration && token.session == sessionEpoch
+    }
     /// Account switch: forget the saved choice file (downloaded models are model-store data and stay), serialized with saves.
+    /// The generation bumps now and the session rotates at `endAccountReset`; every write token captured before or during
+    /// the reset is therefore stale once the reset completes.
+    public func beginAccountReset() {
+        lock.lock(); defer { lock.unlock() }
+        resetting = true
+        stateGeneration &+= 1
+        try? FileManager.default.removeItem(at: file)
+    }
+    public func endAccountReset() {
+        lock.lock(); defer { lock.unlock() }
+        sessionEpoch &+= 1
+        resetting = false
+    }
+    /// A standalone wipe (tests and non-runtime callers): one atomic reset with a new generation and session.
     public func wipe() {
         lock.lock(); defer { lock.unlock() }
         stateGeneration &+= 1
+        sessionEpoch &+= 1
+        resetting = false
         try? FileManager.default.removeItem(at: file)
     }
     @discardableResult
     public func save(_ s: StageSetting, expecting generation: UInt64? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard !resetting else { return false }
         if let generation, generation != stateGeneration { return false }
+        return writeLocked(s)
+    }
+    @discardableResult
+    public func save(_ s: StageSetting, token: WriteToken) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !resetting, token.generation == stateGeneration, token.session == sessionEpoch else { return false }
+        return writeLocked(s)
+    }
+    /// Caller holds `lock`.
+    private func writeLocked(_ s: StageSetting) -> Bool {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let d = try? JSONEncoder().encode(s) else { return false }
         do { try d.write(to: file, options: .atomic); return true } catch { return false }
     }
 }
-
 /// Which models are on the phone and have been loaded and heard to work. Written when a fetch ends in a working model; read before the
 /// neural voice is preferred. A model the library had cached by itself (an earlier launch's pick) is not ready until it has been prepared
 /// once through setup or the voice cards: a partly downloaded folder is not evidence.
@@ -512,7 +568,9 @@ public extension ChoirApp {
         if out.id == VoiceCatalog.bundledStageID {
             let current = mesmVoiceParam(out)
             if current == nil || current == "auto" || current == "" {
-                out.params["voice"] = .string(requested.isEmpty ? "auto" : requested)
+                let candidate = requested.isEmpty ? "auto" : requested
+                let usable = candidate == "auto" || MesmResources.installedCast().contains(candidate)
+                out.params["voice"] = .string(usable ? candidate : "auto")
             }
         }
         return out

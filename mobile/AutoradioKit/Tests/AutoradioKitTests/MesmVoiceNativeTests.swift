@@ -129,6 +129,53 @@ final class MesmVoiceNativeTests: XCTestCase {
         XCTAssertFalse(log.finished.contains { $0.voice == "alpha" && $0.text == "Second block waits." })
     }
 
+    func testPrefetchCommitAfterResetIsDropped() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let p = player(log, voice: alpha, doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        p.beforePrefetchInstallForTesting = { [weak p] in
+            p?.beforePrefetchInstallForTesting = nil
+            p?.resetForAccountSwitch()
+        }
+        p.prefetchFirstSentence(of: ["Stale prefetch."], voice: alpha)
+        XCTAssertFalse(p.hasAheadForTesting, "a prefetch whose commit races reset installs nothing")
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertFalse(log.finished.contains { $0.text == "Stale prefetch." }, "the dropped prefetch task was cancelled")
+    }
+
+    func testOldLoopLookaheadCommitAfterResetIsDropped() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let p = player(log, voice: alpha, doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        p.setDocument(ProgrammeDocument(id: "d1", title: "D", blocks: [.speech(text: "First block."), .speech(text: "Second block waits.")]), voice: alpha)
+        p.beforeLookaheadInstallForTesting = { [weak p] in
+            p?.beforeLookaheadInstallForTesting = nil
+            p?.resetForAccountSwitch()
+        }
+        p.begin(at: 0)
+        let reset = await poll(5) { p.document.id == "none" }
+        XCTAssertTrue(reset)
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertFalse(p.hasAheadForTesting, "the old loop's lookahead cannot install after reset")
+        XCTAssertFalse(log.finished.contains { $0.text == "Second block waits." }, "the dropped lookahead was cancelled")
+    }
+
+    func testOldLoopPlayheadInstallAfterResetIsRefused() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let p = player(log, voice: alpha, doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        p.setDocument(ProgrammeDocument(id: "d1", title: "D", blocks: [.speech(text: "Hello playhead.")]), voice: alpha)
+        p.audio.beforePlayheadInstallForTesting = { [weak p] in
+            p?.audio.beforePlayheadInstallForTesting = nil
+            p?.resetForAccountSwitch()
+        }
+        p.begin(at: 0)
+        let reset = await poll(5) { p.document.id == "none" }
+        XCTAssertTrue(reset)
+        XCTAssertNil(p.renderPosition(), "no stale playhead is installed after reset")
+        XCTAssertEqual(p.audio.programmeSamplesHanded, 0, "the reset-fenced block hands no PCM to the output")
+    }
+
     func testAccountResetRemovesCompletedPrefetchedPCMAndDocumentVoiceWithNoDeckCurrent() async {
         let log = VoiceLog()
         let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])

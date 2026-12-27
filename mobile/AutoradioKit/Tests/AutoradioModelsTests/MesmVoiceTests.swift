@@ -60,10 +60,10 @@ final class MesmVoiceTests: XCTestCase {
         let root = fm.temporaryDirectory.appendingPathComponent("mesm-assets-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }
         let assets = root.appendingPathComponent("Mesm")
-        let files = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
+        let files = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/engine/pdn_r.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
                      "v3/frontend/us.plx2", "v3/frontend/misaki_lite.mjs", "v3/frontend/misaki.js", "v3/frontend/espeak_chain.mjs",
                      "v3/frontend/tokenizer.mjs", "v3/frontend/tokenizer.json", "v3/models/v3.pdn",
-                     "pv/engine/pdn.mjs", "pv/engine/pdn.wasm", "voices/miles.pdn", "voices/maeve.pdn", "voices/hadley.pdn"]
+                     "pv/engine/pdn.mjs", "pv/engine/pdn.wasm", "pv/engine/pdn_r.wasm", "voices/miles.pdn", "voices/maeve.pdn", "voices/hadley.pdn"]
         for rel in files {
             let u = assets.appendingPathComponent(rel)
             try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -79,10 +79,15 @@ final class MesmVoiceTests: XCTestCase {
         XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart", "miles", "maeve", "hadley"])
         try fm.removeItem(at: assets.appendingPathComponent("voices/maeve.pdn"))
         XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart", "miles", "hadley"], "a missing weight removes that voice from the reported cast")
-        try fm.removeItem(at: assets.appendingPathComponent("pv/engine/pdn.wasm"))
-        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart"], "without the pv engine only the Heart voice is available")
-        try fm.removeItem(at: assets.appendingPathComponent("v3/frontend/us.plx2"))
-        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), [], "a broken Heart stack reports no available voices")
+        try fm.removeItem(at: assets.appendingPathComponent("pv/engine/pdn_r.wasm"))
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart"], "a missing pv relaxed-SIMD module makes every Phonon voice unavailable")
+        try fm.removeItem(at: assets.appendingPathComponent("v3/engine/pdn_r.wasm"))
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), [], "a missing Heart relaxed-SIMD module reports no available voices")
+    }
+
+    func testDirectUnavailableVoicePinFallsBackToInstalledHeart() {
+        XCTAssertEqual(MesmVoice(StageParams(["voice": .string("wren")])).voice, "heart")
+        XCTAssertEqual(MesmVoice(StageParams(["voice": .string("heart")])).voice, "heart")
     }
 
     func testAllFourCompactVoicesSynthesizeOnTheSharedWorker() async throws {

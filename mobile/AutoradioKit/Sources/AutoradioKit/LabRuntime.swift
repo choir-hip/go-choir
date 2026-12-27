@@ -61,6 +61,8 @@ public final class LabRuntime: @unchecked Sendable {
 
     private let lock = NSLock()
     private let voiceWriteLock = NSLock()
+    /// Tests: runs during an account reset after the generation is bumped and before the reset ends.
+    var duringAccountResetForTesting: (@Sendable () -> Void)?
     private var config: LabConfiguration
     private var snap = LabSnapshot()
     private var records: [String: TurnRecord] = [:]
@@ -428,14 +430,14 @@ public final class LabRuntime: @unchecked Sendable {
 
     public func setStage(_ kind: StageKind, id: String) {
         if kind == .voice {
-            let generation = voiceStore.generation
+            guard let token = voiceStore.writeToken() else { return }                  // account reset is in progress: fence this write now
             voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
-            guard voiceStore.generation == generation else { return }                  // account wipe won the race: this save is stale
+            guard voiceStore.isCurrent(token) else { return }                          // the reset completed after this write began: stale session
             let setting = VoiceChoiceStore.normalized(StageSetting(id: id))
             var c = configuration
             c.set(.voice, setting)
             setConfiguration(c)
-            voiceStore.save(setting, expecting: generation)                            // a voice picked anywhere is the voice from now on
+            voiceStore.save(setting, token: token)                                     // a voice picked anywhere is the voice from now on
             return
         }
         var c = configuration
@@ -444,21 +446,24 @@ public final class LabRuntime: @unchecked Sendable {
     }
     /// The listener picked a voice (the cards, setup): it speaks everything from now on and after a relaunch.
     public func setVoice(_ o: VoiceOption) {
-        let generation = voiceStore.generation
+        guard let token = voiceStore.writeToken() else { return }                      // account reset is in progress: fence this write now
         voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
-        guard voiceStore.generation == generation else { return }                      // account wipe won the race: this save is stale
+        guard voiceStore.isCurrent(token) else { return }                              // the reset completed after this write began: stale session
         let setting = VoiceChoiceStore.normalized(o.setting)
         var c = configuration
         c.set(.voice, setting)
         setConfiguration(c)
-        voiceStore.save(setting, expecting: generation)
+        voiceStore.save(setting, token: token)
     }
-    /// Account switch: serialize against stale voice saves, clear the saved choice and return the live configuration to bundled
-    /// Mesm natural rotation; cancel/remove all synthesized audio, prefetches and player state even with no current deck item.
-    /// Downloaded model files stay (device data).
+    /// Account switch: serialize against stale voice saves (a write entering during the reset is fenced from the generation bump,
+    /// a write from the old session is refused when it gets the lock), clear the saved choice and return the live configuration
+    /// to bundled Mesm natural rotation; cancel/remove all synthesized audio, prefetches and player state even with no current
+    /// deck item. Downloaded model files stay (device data).
     public func resetVoiceForAccountSwitch() {
         voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
-        voiceStore.wipe()
+        voiceStore.beginAccountReset()
+        defer { voiceStore.endAccountReset() }
+        duringAccountResetForTesting?()
         var c = configuration
         c.set(.voice, VoiceCatalog.defaultOption.setting)
         setConfiguration(c)

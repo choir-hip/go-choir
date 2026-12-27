@@ -185,8 +185,8 @@ private final class CancelFlag: @unchecked Sendable {
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
-/// One JSContext on one dedicated thread shared by every voice: one Heart/front-end runtime, one Phonon engine per voice
-/// (created lazily). A serial GCD queue does not pin a JSContext to one OS thread across blocks, and JavaScriptCore's
+/// One JSContext on one dedicated thread shared by every voice: one shared Heart/front-end runtime and at most one active
+/// Phonon engine (the selected voice's; switching drops the previous one). A serial GCD queue does not pin a JSContext to one OS thread across blocks, and JavaScriptCore's
 /// VM/run-loop timers are thread-affine; the dedicated NSThread keeps every JS call and its RunLoop on that thread.
 final class MesmWorker: @unchecked Sendable {
     let assets: URL
@@ -376,7 +376,9 @@ public final class MesmVoice: Voice, @unchecked Sendable {
     let voice: String
     let speed: Float
     public init(_ p: StageParams) {
-        voice = MesmCast.normalized(p.string("voice", "heart"))
+        let raw = p.string("voice", "heart")
+        let resolved = raw == "auto" ? "heart" : MesmCast.normalized(raw)
+        voice = MesmResources.installedCast().contains(resolved) ? resolved : "heart"       // direct unavailable pin falls back to installed Heart
         speed = Float(p.double("speed", 1.0))
     }
 

@@ -99,6 +99,71 @@ final class VoiceChoiceTests: XCTestCase {
         XCTAssertEqual(s.current(), miles)
     }
 
+    func testUnavailableMesmPinNormalizesAgainstInstalledCastForRuntimeAndResolver() throws {
+        let wren = StageSetting(id: "mesm", params: ["voice": .string("wren"), "speed": .number(1.2)])
+        let norm = VoiceChoiceStore.normalized(wren)
+        XCTAssertEqual(norm.id, VoiceCatalog.bundledStageID)
+        XCTAssertEqual(norm.params["voice"], .string("auto"), "wren is not in the installed compact cast")
+        XCTAssertEqual(norm.params["speed"], .number(1.2), "other Mesm parameters survive")
+        XCTAssertEqual(VoiceChoiceStore.normalized(StageSetting(id: "mesm", params: ["voice": .string("miles")])).params["voice"], .string("miles"))
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(StageSetting(id: "mesm", params: ["voice": .string("auto")]), requested: "wren").params["voice"], .string("auto"))
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(StageSetting(id: "mesm", params: ["voice": .string("auto")]), requested: "miles").params["voice"], .string("miles"))
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        try Data(#"{"id":"mesm","params":{"voice":"wren","speed":1.2}}"#.utf8).write(to: f)
+        let s = VoiceChoiceStore(file: f)
+        XCTAssertEqual(s.current().params["voice"], .string("auto"))
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("auto"), "boot normalizes saved wren")
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("auto"), "normalized pin is persisted")
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["speed"], .number(1.2))
+        var c = rt.configuration; c.set(.voice, wren); rt.setConfiguration(c)
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("auto"), "direct configuration normalizes wren")
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: wren).setting(.voice)?.params["voice"], .string("auto"))
+        let bundled = FakeVoice(.ok)
+        let r = registry(neural: nil, bundled: bundled)
+        XCTAssertTrue(try r.makeSpeaker(config(wren), log: log(), readiness: MemoryReadiness()) === bundled)
+    }
+
+    func testWipeSessionTokenFencesWritesEnteringDuringReset() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        let s = VoiceChoiceStore(file: f)
+        let miles = StageSetting(id: "mesm", params: ["voice": .string("miles")])
+        XCTAssertTrue(s.save(miles))
+        let old = s.writeToken()!
+        s.beginAccountReset()
+        XCTAssertNil(s.writeToken(), "a write entering after the generation bump but during reset gets no token")
+        XCTAssertFalse(s.save(miles, token: old), "an old session token is refused during reset")
+        XCTAssertFalse(s.save(miles), "a bare save entering during reset is fenced")
+        s.endAccountReset()
+        XCTAssertFalse(s.save(miles, token: old), "the old session token stays stale after reset completes")
+        let fresh = s.writeToken()!
+        XCTAssertTrue(s.save(miles, token: fresh), "the new session token can save")
+        XCTAssertEqual(s.current().params["voice"], .string("miles"))
+        XCTAssertTrue(s.isCurrent(fresh))
+    }
+
+    func testVoiceWriteEnteringDuringResetAfterGenerationBumpedIsFenced() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        rt.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("miles"))
+        var entered = false
+        rt.duringAccountResetForTesting = { [weak rt] in
+            entered = true
+            rt?.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+            rt?.setStage(.voice, id: "mesm")
+        }
+        rt.resetVoiceForAccountSwitch()
+        XCTAssertTrue(entered)
+        XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "writes entering during reset do not overwrite the reset config")
+        XCTAssertNil(rt.voiceStore.saved(), "writes entering during reset do not resurrect voice-choice.json")
+        rt.duringAccountResetForTesting = nil
+        rt.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("miles"), "a choice made in the next session saves normally")
+    }
+
     func testDirectRetiredConfigurationsAndSpeakersAreNormalizedToBundledRotation() throws {
         let tiny = StageSetting(id: "tiny-voca", params: ["voice": .string("F2")])
         let apple = StageSetting(id: "avspeech")

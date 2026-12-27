@@ -47,7 +47,7 @@ const TITLES: Record<string, [string, string]> = {
 const PLAIN: Record<string, string> = { transcriber: 'Hearing you', bounds: 'Knowing when you speak', voice: 'The voice', decision: 'Quick decisions', responder: 'Answering', speaker: 'Knowing your voice' };
 /** The native job a section runs as (live words are the recogniser job). */
 const nativeJob = (section: string): string => (section === 'live' ? 'transcriber' : section);
-/** The first run's one line when the voice on offer is withheld (a neural voice is fetched from Voice and models first). */
+/** The first run's one line when every voice option is withheld from automatic setup (it uses included voices; explicit opt-in offers are in onboarding and Settings). */
 export const VOICE_NOTE = "The radio uses the voices included on this device for now. More voices are in Settings, Voice and models.";
 export const MESM_VOICE_NOTE = "The radio uses its included Mesm voices for now. More voices are in Settings, Voice and models.";
 

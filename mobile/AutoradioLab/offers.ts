@@ -104,7 +104,7 @@ export function picksFor(offers: OfferJob[], groups: string[], picks: Record<str
   return out;
 }
 
-/** The offers as the FIRST RUN sees them: a withheld option (a library model with no local-only load and no manifest yet) is not offered there at all: Settings > Voice and models is where it is fetched first. A job with nothing left is gone. */
+/** The offers as the AUTOMATIC FIRST RUN sees them: a withheld option (a library model with no local-only load and no manifest yet) is never part of automatic setup. It stays on offer for explicit opt-in (signed-out welcome voiceOffer and Settings > Voice and models). A job with nothing left is gone. */
 export const forFirstRun = (offers: OfferJob[]): OfferJob[] => offers.map((j) => ({ ...j, options: j.options.filter((o) => !o.withheld) })).filter((j) => j.options.length > 0);
 
 /** What the first-run press fetches, in bytes: the chosen option of every job of the two voice groups, each file once (the decision and the responder may be one file), the voice-print model among them. The welcome and the setup page show this one number. */

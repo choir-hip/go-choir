@@ -325,9 +325,14 @@ mapped as `Resources/Mesm` and verified by
 checker rebuilds the expected glue with `build-mesm-glue.sh` from the verified
 publisher tree and this checkout's adapter (isolated from caller `BUN`/`PATH`/
 `HOME`), comparing bytes instead of only presence. `MesmResources.availableVoices()`
-reports the voices whose required v3/pv/weight assets are actually present;
-the native `radioVoiceFacts` reports exactly that list (including an explicit
-empty list), and `includedVoice` requires the Heart assets.
+reports the voices whose required v3/pv/weight assets (including both
+`pdn.wasm` and `pdn_r.wasm` modules) are actually present; the native
+`radioVoiceFacts` reports exactly that list (including an explicit empty
+list), and `includedVoice` requires the Heart assets. Runtime normalization
+uses the same installed cast: a saved or direct Mesm pin outside it (for
+example `wren` in the compact app) becomes natural rotation `auto`, preserving
+other Mesm parameters, and an unavailable per-item request falls back to
+`auto`.
 
 Native synthesis mirrors the web adapter's text and audio layer: the publisher
 `splitSentences` abbreviation rule, punctuation-only/no-word sentence skipping,
@@ -340,12 +345,18 @@ boot-normalized against registered stages (`avspeech` and `tiny-voca`, a bare
 `mesm` setting means natural rotation `auto`); direct configurations are
 normalized too (`VoiceChoiceStore.normalized`, listener configuration,
 `LabRuntime.setConfiguration`, `makeSpeaker` and `resolveVoiceSetting`).
-Account switch serializes `VoiceChoiceStore.wipe` against stale saves with a
-generation token, resets the live configuration/pin, and unconditionally calls
+Account switch fences stale voice writes with a generation and session token:
+the generation bumps at reset start, a write entering during the reset gets no
+token, and the session rotates at reset end so a token from the old session
+can never save. It resets the live configuration/pin and unconditionally calls
 `ProgrammePlayer.resetForAccountSwitch`: active loop, all ahead/previews
 including a `docGen nil` prefetch, completed/in-flight PCM, queue, document and
 document voice are cleared/stopped even when no deck item is current; it keeps
-downloaded models, and `Deck.wipe` now stops the engine unconditionally. Shared
+downloaded models, and `Deck.wipe` stops the engine unconditionally. Lookahead,
+prefetch and playhead installation recheck the reset epoch (and loop epoch/
+docGen where applicable) under the same synchronization as reset at commit,
+so an old loop cannot install lookahead PCM, a prefetch or a playhead after
+reset. Shared
 onboarding/models copy only promises Mesm voices on a host that reports
 `includedVoice`; the signed-out welcome's explicit opt-in `voiceOffer` lists
 every compatible downloadable voice (including withheld library voices) with
@@ -369,19 +380,24 @@ other six Mesm Phonon weights are not bundled or downloaded by v1.2.
 Test-host/simulator proof only: earlier simulator build `15d67a9619` (before
 the current shared-context/eviction rewrite) warmed voice in 752 ms and put a
 story on air with 424,200 samples at 101 ms first audio. Current targeted
-Swift tests against the staged cast pass: MesmVoiceTests 7/7 (asset tree and
-outside glue, exact available-voice reporting from present files, all four
-compact voices synthesize with one shared Heart engine plus only the active
-PV engine, web-matching split/joins/gain, punctuation-only handling,
-cancellation and recovery); MesmVoiceNativeTests 8/8 (Deck voice handoff,
-immutable lookahead config, stale lookahead cancellation, saved pin/params,
-bare Mesm auto, direct account reset clears completed/in-flight prefetch PCM,
-document and document voice with no deck current, Deck wipe stops engine with
-no current item, account switch keeps downloaded models); VoiceChoiceTests
-22/22 (TinyVoca F2/M2 and bare Mesm boot normalization, direct retired
-configs/speakers, wipe vs stale-save generation, relaunch persistence);
-affected wider Swift classes 85/85 (Deck, AccountWipe, OnAirSound and the 37
-above), with DownloadDoor 34/34, PlaybackContinuity 7/7, NoWaitingWords 1/1.
+Swift tests against the staged cast pass: MesmVoiceTests 8/8 (asset tree and
+outside glue, exact available-voice reporting from present files including
+missing `pdn_r`, direct unavailable pin fallback, all four compact voices
+synthesize with one shared Heart engine plus only the active PV engine,
+web-matching split/joins/gain, punctuation-only handling, cancellation and
+recovery); MesmVoiceNativeTests 11/11 (Deck voice handoff, immutable lookahead
+config, stale lookahead cancellation, saved pin/params, bare Mesm auto,
+account reset clears completed/in-flight prefetch PCM, document and document
+voice with no deck current, reset/dropped prefetch/lookahead/playhead commit
+interleavings, Deck wipe stops engine with no current item, account switch
+keeps downloaded models); VoiceChoiceTests 25/25 (TinyVoca F2/M2 and bare Mesm
+boot normalization, direct retired configs/speakers, unavailable `wren` pin
+normalized in runtime and resolver, wipe/session-token fences vs stale saves
+and during-reset writes, relaunch persistence); affected wider Swift classes
+175/175 in the kit (1 skipped; Deck 40, DownloadDoor 34, ModelList 19,
+Configurator 27, AccountWipe 4, OnAirSound 4, PlaybackContinuity 7,
+NoWaitingWords 1, SetupApply 3 and the kit tests above) plus MesmVoiceTests
+8/8.
 Physical iPhone signed-device SIMD/JSC cold and warm synthesis for all four
 voices, peak memory, locked-screen/background playback and signed archive
 verification remain open and are not proved by simulator/test-host results.
