@@ -124,8 +124,9 @@ derived query keys or event retention. Required declaration fields are
 `scope_home`, `custodian`, `restore`, `retention`, `content_placement`,
 `schema` and an explicit `query_keys` list (empty is explicit). Tests cover
 missing/bad fields, conflicting authority, unknown/duplicate declarations and
-unchanged no-op evaluation, and the checked-in baseline is compared with the
-current derivation.
+unchanged no-op evaluation, and a valid addition with explicitly empty query keys. The December 27
+inventory is frozen by digest. Keep it unchanged and declare additions and
+changes in declarations.go. The gate compares current facts to that inventory.
 
 This package is nonruntime: nothing calls it at run time and no runtime API or
 behavior changes. It is a gate for new/changed kinds, not a migration.
