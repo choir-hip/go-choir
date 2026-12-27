@@ -61,8 +61,12 @@ func UsedPercent(usage Usage) float64 {
 	return (float64(usage.UsedBytes) / float64(usage.TotalBytes)) * 100
 }
 
-// Warning reports high-water usage before the default cap is exhausted.
+// Warning keeps the original threshold for default, smaller and unknown
+// capacities. Expanded volumes use the live Paper health gate's 85% warning.
 func Warning(usage Usage) bool {
+	if usage.TotalBytes > DefaultCapBytes {
+		return UsedPercent(usage) >= 85
+	}
 	return usage.UsedBytes >= WarningUsedBytes
 }
 

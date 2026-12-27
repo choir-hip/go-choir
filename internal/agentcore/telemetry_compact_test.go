@@ -157,3 +157,15 @@ func keysOf(m map[string]json.RawMessage) []string {
 	}
 	return out
 }
+
+func TestTelemetryExpandedPaperVolume(t *testing.T) {
+	rt, _ := testRuntime(t)
+	rt.SetHealth(types.HealthReady)
+	rt.persistentDisk.statfsFn = func(string) (persistentdisk.Usage, error) {
+		return persistentdisk.Usage{TotalBytes: 134951424000, UsedBytes: 105665146880, AvailBytes: 29286277120}, nil
+	}
+	got := buildGuestTelemetryCompact(t.Context(), rt, "owner-telemetry", time.Now())
+	if got.Status != "ok" || got.DiskUsedPct < 78 || got.DiskUsedPct > 79 {
+		t.Fatalf("status %s at %.1f%%", got.Status, got.DiskUsedPct)
+	}
+}
