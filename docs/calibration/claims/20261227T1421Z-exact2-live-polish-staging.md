@@ -6,7 +6,11 @@ kind: landing
 p: 0.75
 settle_by: 2026-12-30T14:00Z
 evidence_source: Deployed choir.news landing and Exact Web browser observations after both installs
-status: open
+status: settled
+settled: 2026-12-27T14:53Z
+outcome: true
+evidence: Live 4b343dc37f on choir.news showed Play at 446 and 553 px without the explainer, independent lead actions and five items in order after pause and Simplex restore.
+brier: 0.0625
 ---
 
 The deployed landing shows the radio Play action above the first story
