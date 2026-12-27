@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 60ea084e0cda15d919808914b35b61ce8ae24a2a
+  source_ref: origin/main e4527fc5fd09378f507ace10dac19788e4f8f777
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C10
-    calibration_claim: 20261227T1043Z-exact3-shared-pair
-    claim: One Exact layout can place two independently restored and named controls on both release hosts.
-    test: Compare contracts, restore 240 and 630, change only the first and inspect names across relaunch.
+    id: K26-C11
+    calibration_claim: 20261227T1051Z-exact3-scroll
+    claim: A shared Exact scroll makes the second chart reachable without native changes.
+    test: Swipe over the second chart and compare its full height, totals and names on Moto.
     edge: missing_oracle
-    delta_o: Both restored and changed independently. The iPhone view frames preserved the 12 point gap.
-    scope_if_supported: Previously seeded fixtures, provider-assigned names, programmatic iOS input and Moto drag.
+    delta_o: The original stayed clipped at 492 pixels. Scrolling exposed all 552 pixels above navigation.
+    scope_if_supported: Moto release fixture only. The revised scroll layout remains untested on iPhone.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Shared layout works with two app-owned providers. No single clean installation has proved the full revision lifecycle.
-    main_uncertainty: Can the same binding fetch, reject and restore revisions without preseeded snapshots?
-    next_observation: Run a fresh two-view fixture through online seed, offline input, approved update, rejection and restart.
+    believed_state: The working Autoradio 1 spec separates observed workflows from proposed chat, player and window interactions.
+    main_uncertainty: Which proposed interactions should change before the rewrite, and can one fresh host prove the full lifecycle?
+    next_observation: Compare the spec with signed-in chat, two-window and queue journeys. Continue the fresh M1 fixture.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Unify M1 lifecycle proof. Check actual screen readers and continue the M0 iPhone and Web journeys. Keep production routes unchanged.
+  next_action: Edit docs/design/autoradio-1.md before rewriting screens. Continue M0 and M1 in parallel.
 receipts: []
 ---
 
@@ -391,7 +391,7 @@ launch.
 ## Active
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
-Use its current card first. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
+Use its current card first. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 

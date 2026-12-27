@@ -31,6 +31,11 @@ view. Both providers assigned distinct native slider names. Android still
 discards the projected ariaLabel at this pin. Check assistive technology
 and control replacement before relying on that workaround.
 
+For the [Autoradio 1 spec](../design/autoradio-1.md), verify content can
+scroll above system bars. On the Moto, wrapping the column in a viewport
+scroll exposed the final 60 pixels of the lower chart. A hierarchy can
+contain every expected label while an illustration remains cut off.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

@@ -84,7 +84,7 @@ boundaries:
   protected_surfaces: [auth and sessions, publication and tape, owner data, signing, deployment routing, public distribution]
   heresy_delta: None. No renderer gains write authority. Reopen the conjecture before changing that boundary.
 stations:
-  - {id: M0, name: Freeze parity baseline, scope: Record current Exact 2 journeys and known defects on matched devices, class: yellow, review: none, depends_on: [], carrier: none, status: pending}
+  - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: none, status: pending}
   - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: none, status: pending}
   - {id: M2, name: Future capability tests, scope: Article and inbox experiments on disposable fixtures only, class: orange, review: one seat, depends_on: [M1], carrier: none, status: pending}
   - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 60ea084e0cda15d919808914b35b61ce8ae24a2a
+  source_ref: origin/main e4527fc5fd09378f507ace10dac19788e4f8f777
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C10
-    calibration_claim: 20261227T1043Z-exact3-shared-pair
-    claim: One Exact layout can place two independently restored and named controls on both release hosts.
-    test: Compare contracts, restore 240 and 630, change only the first and inspect names across relaunch.
+    id: K26-C11
+    calibration_claim: 20261227T1051Z-exact3-scroll
+    claim: A shared Exact scroll makes the second chart reachable without native changes.
+    test: Swipe over the second chart and compare its full height, totals and names on Moto.
     edge: missing_oracle
-    delta_o: Both restored and changed independently. The iPhone view frames preserved the 12 point gap.
-    scope_if_supported: Previously seeded fixtures, provider-assigned names, programmatic iOS input and Moto drag.
+    delta_o: The original stayed clipped at 492 pixels. Scrolling exposed all 552 pixels above navigation.
+    scope_if_supported: Moto release fixture only. The revised scroll layout remains untested on iPhone.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Shared layout works with two app-owned providers. No single clean installation has proved the full revision lifecycle.
-    main_uncertainty: Can the same binding fetch, reject and restore revisions without preseeded snapshots?
-    next_observation: Run a fresh two-view fixture through online seed, offline input, approved update, rejection and restart.
+    believed_state: The working Autoradio 1 spec separates observed workflows from proposed chat, player and window interactions.
+    main_uncertainty: Which proposed interactions should change before the rewrite, and can one fresh host prove the full lifecycle?
+    next_observation: Compare the spec with signed-in chat, two-window and queue journeys. Continue the fresh M1 fixture.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Unify M1 lifecycle proof. Check actual screen readers and continue the M0 iPhone and Web journeys. Keep production routes unchanged.
+  next_action: Edit docs/design/autoradio-1.md before rewriting screens. Continue M0 and M1 in parallel.
 receipts: []
 ---
 
@@ -147,7 +147,13 @@ No rewriting Exact 2 source, stripping gestures or substituting palettes.
 
 ## Decision rule
 
-Start M0 and M1 independently. Serialize Mac builds under the lead lock.
+Start M0 and M1 independently. Before rewriting screens, edit the
+[Autoradio 1 working spec](../design/autoradio-1.md) against the baseline.
+Record intended changes to chat, the player and desktop windows. Compare
+workflows against the edited target and retain the original observations.
+Prototype M1 and M2 capabilities independently of these design choices.
+
+Serialize Mac builds under the lead lock.
 Test both stock hosts before attributing failure to the engine. A demo passing
 where stock fails warrants one isolated public bridge experiment. A small
 reusable mount is acceptable if shared logic stays shared. Distinguish a

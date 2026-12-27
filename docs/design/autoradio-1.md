@@ -1,0 +1,205 @@
+# Autoradio 1 — working product spec
+
+**Draft for editing before the Exact 3 rewrite · 27 December 2026**
+
+Start listening, open what you hear, ask about it, and keep working without
+losing your place. A reader who never opens chat should still have a complete
+radio, newspaper and notebook. A listener should be able to do the same work
+by voice when the phone is in a pocket.
+
+This is the editable target for [K26](../definitions/choir-exact-mobile-and-release-2026-12-27.md).
+Edit a journey here before implementing its screen. Keep the [Exact 2
+observations](../evidence/exact3-port-texture.md#exact-2-baseline-walk-on-the-moto)
+as history. Compare outcomes on matched devices. An intentional difference
+needs a reason and a way to verify the useful action still exists.
+
+**Owner decisions.** One Playing Next list. Remove the “Play the public
+paper” panel above the player. Redesign chat and desktop window behavior.
+Keep the good mobile layouts and themes. Make Textures the unit of work.
+The interaction details below are proposals unless identified as existing
+requirements. The experiments can continue while we edit this draft.
+
+## First pass to edit
+
+| Question | Proposed default | What to try before settling it |
+|---|---|---|
+| What opens first? | Return to the last activity. On first use open Autoradio ready to play, with the current selection first. | A signed-out reader arriving by article link lands on the article. Returning listeners resume deliberately. |
+| Where does a question live? | Attach the conversation to the thing the person asked about. Keep an explicit conversation with Autoradio for questions about the whole programme. | Ask about an article while a different segment plays, then change both page and track before the reply. |
+| How much space does chat take? | A short exchange at the point of use. Expand to a full thread on phones or a docked pane on wide Web. | Compare one quick question with a long exchange that needs sources and two documents. |
+| When does a second window open? | Follow links in place by default. Offer Open beside for comparison and focus an existing matching window when requested again. | Compare two versions, switch to Mail, then return to the same pair. |
+
+## Exact 2 starting points
+
+| Existing behavior | Rewrite decision |
+|---|---|
+| The [public card](../../mobile/AutoradioLab/radio.contract) calls [playPublic](../../mobile/AutoradioLab/members-queue.contract), which starts headline one and queues headline two. | Retire the card. When signed out with no current item or saved queue, the main Play action should do that job once. Never overwrite an existing queue on entry. Keep individual Play and Add in Paper. |
+| The [bar](../../mobile/AutoradioLab/bar.contract) grows on focus and [Expand](../../mobile/AutoradioLab/members-chat.contract) opens the thread. Drafts are keyed by recipient. | Preserve quick entry and explicit expansion. Redesign context, reply placement and recovery together. |
+| The launcher exposes Autoradio, My notebook, Paper, Textures, Files, Mail, Imported documents, Shows and Settings. Wide Web can open multiple resources. | Keep all destinations reachable. On desktop make the relationship between windows and their documents visible. |
+| The Moto showed distinct theme materials. At large type the Default label collided with its contrast badge. | Reuse the palettes and materials. Reflow the labels. Inspect every preview under Light, Dark and System. |
+
+## The everyday loop
+
+1. **Play.** Show the selected item, its source, playback state, position,
+   duration when known, and the primary play or resume action together.
+   Make speed, seek, previous, next and the source reachable. No second
+   start panel. Signed-out listening works before account setup.
+2. **Choose what follows.** Playing Next is the only upcoming list. Keep
+   Heard one gesture or labelled action away. Preserve Play now, Add,
+   queue editing and the route to the public Paper. Use Play now on a
+   headline to start there. A listener can find another story without
+   replacing the current track. If the queue is empty, offer Browse Paper
+   once in the empty space. Remove the queue heading when there are no
+   rows and no useful action.
+3. **Read.** Open the exact story or Texture behind the segment. Keep the
+   player available without covering the last line. Follow citations,
+   compare revisions, unfold a linked document, and return to the same
+   paragraph. Follow along while listening until the reader scrolls away.
+   Offer Resume following. A new segment never steals manual focus.
+4. **Ask or save.** Ask about the selection or put a passage with its
+   source in Notebook. Keep audio running unless the person pauses it or
+   voice capture requires a transition. Return to the same place after
+   dismissing the keyboard, a sheet or a source.
+5. **Leave and return.** Preserve the current item, position, queue and
+   unsent work within the right account. Distinguish loading, playing,
+   paused, failed and finished. A queued selection alone cannot light up
+   Playing. End the last item cleanly. Offer retry on a failed start.
+
+**Acceptance scene.** During A, move C ahead of B. Open B and ask about a
+sentence. A finishes. C starts once. B stays open at that sentence. The
+answer refers to B. Close the answer and find the same sentence. When the
+queue finishes there is no stale playing indicator or placeholder track.
+
+## Chat rewrite
+
+Exact 2 has a compact bar, expanded thread, per-target drafts, macros,
+attachments, dictation and live voice. Its client lists Autoradio as the
+wired desk. The server has additional routes. A route alone gives no proof
+that a reply reaches this client. See [current architecture](../current-architecture.md#7-autoradio-phone-web-desks-and-chat-checked-2026-12-25)
+and [the client target list](../../mobile/AutoradioLab/chat.ts).
+
+**Proposed interaction.** Open Ask from the current object or selection.
+Keep the object visible. Show a short, removable context line such as
+“About · Port closure · version 2” and a separate recipient, initially
+Autoradio. A tap on the context returns to its source. A tap on the
+recipient offers only destinations with a working reply path. Focusing
+the field never sends, starts recording or moves the reader to another page.
+
+| Moment | What the person sees and controls |
+|---|---|
+| Compose | One field and Send. Reveal attachments, skills, Dictate and Live voice on demand. Show upload progress inline. A failed file can be retried or removed without erasing the draft. |
+| Send | Freeze the recipient, source revision, selection and attachments for this turn. Show the submitted text immediately with an honest pending state. Keep any new draft separate. |
+| Receive | Show the answer beside its question, with useful source links and explicit actions. Let a long reply expand. If the person has moved away, mark the conversation updated without opening it or scrolling the current page. |
+| Continue | Expand the same thread. Preserve draft, selection, attachments and keyboard through expansion and collapse. Back returns first to the source. A later visit can reopen the thread. |
+| Recover | Distinguish unsent, waiting for a reply and delivery unknown. Reconcile before retrying an uncertain send. Never post twice on reconnect. Changing account hides the prior account’s drafts, files and replies. |
+
+**Context is deliberate.** A question about what is playing captures that
+segment when Ask opens. A question about a document captures that document.
+Changing tracks cannot silently retarget a draft. Show the choice to update
+context if a newer revision appears. Removing context returns to a general
+question. Check that the server actually supports the proposed binding and
+thread identity before promising it. Existing per-target draft keys alone
+cannot separate two documents addressed to the same desk.
+
+**Voice.** Dictate edits text for review. Live voice is an explicit session
+with visible listening, thinking, speaking and stop states. Keep the current
+playback interruption and return rules observable. Denied permission leaves
+typing available. Show a learned suggestion only as a hint. It contributes
+no text to Send until chosen. Keep attachments and skill expansion inspectable.
+An answer proposing a mail send or publication still requires the existing
+approval flow. New desks, interpersonal messaging and federation are outside
+this release.
+
+**Failure rehearsal.** Draft different questions in two windows for the
+same recipient. Attach a file to one. Change the active window during upload.
+Send, lose connectivity, reconnect and receive the reply while reading the
+other document. Verify the two drafts, one delivered turn, the attachment
+and the reply belong to the right conversation. Repeat with voice interrupted
+by a call, large type, keyboard-only navigation and a screen reader.
+
+## Phone, Web and windows
+
+Keep the [existing platform decision](choir-news-exact-wimp-lens-2026-12-21.md).
+Phone apps and narrow Web use one foreground stack. Wide Web starts at
+840 CSS pixels. Keep search, the launcher, recent work and a reliable Back
+path. A gesture always has a visible or keyboard equivalent.
+
+- Each window owns its address, pinned revision, history, scroll anchor,
+  selection, draft and focus. One playback session spans the workspace.
+  Opening a second document cannot replace the first window’s contents.
+- Resize against the window’s own width. Aim for 65–75 characters per
+  line where space permits. Make every edge and close action reachable
+  after rotation, zoom or monitor changes. Dragging a window must neither
+  turn a document page nor accidentally select its contents.
+- Bring a window forward without resetting it. Closing returns focus to
+  the prior window. Protect unsaved work. In a narrow viewport keep the
+  active window as the front page and preserve the others for return.
+  Widen again without duplicating windows or restarting audio.
+- A sheet needs an opaque readable surface, one focus owner and a clear
+  dismissal path. No text visible through menus, launcher or player.
+  Scroll the final control above the keyboard and safe area. Verify the
+  bottom of charts and long messages in pixels.
+
+**Acceptance scene.** Open two revisions side by side. Scroll and ask in
+one, resize the other, then narrow and widen the browser. Close the front
+window. Check both addresses, scroll positions, draft placement and focus
+at each transition. Repeat with pointer, touch and keyboard.
+
+## Release inventory
+
+Use this as a checklist against [the shared app](../../mobile/AutoradioLab/)
+and the [Web cutover inventory](choir-news-exact-wimp-lens-2026-12-21.md).
+A row describes a job to preserve. Mark missing or unverified behavior
+explicitly during the baseline walk.
+
+| Surface | Keep and test |
+|---|---|
+| Autopaper and reader | Front page, My edition, topics, section and article navigation, version history, sources, links, share, Listen, Add, reading position and return from nested Textures. |
+| Shows and podcasts | Browse, search, follow, open a show and episode, enqueue, resume, and handle unavailable media. Preserve existing account and video controls where supported. |
+| Takes and recording | Permission, record, review, discard, submit, report, block and moderation paths. Recover from interruption without accidental submission. |
+| Notebook and Textures | Find, create, edit, save, reopen, preview Markdown, follow references, inspect history, publish with deliberate visibility and recover an interrupted draft. |
+| Files and imports | Browse, upload, attach, import, open PDF and EPUB, resume reading and show actionable failures. Keep the source file reachable. |
+| Mail | Inbox, thread, reply, compose, attachments, drafts, explicit send approval and delivery status. Preserve a draft through a layout refresh. |
+| Library and computer | Keep package management and existing computer controls. Preserve Activity, Computers, Health and Live with their current access boundaries. Verify each legacy destination before retiring its route. |
+| Account and setup | Public listening, onboarding, passkeys, recovery, sync, account switch, sign-out and offline return. Verify existing installations upgrade without crossing account boundaries. |
+| Appearance and voice | Light, Dark, System, typography, all bundled themes, voice and model settings, playback speed and voice previews. Keep the actual materials, legible preview cards and selection state. |
+| Public Web | Landing page, browser sessions, passkeys, deep links and back/forward history. Latest and pinned public articles still render as HTML with scripts disabled. |
+
+## What belongs in a Texture
+
+Start with an article, its interactive chart and the queue. The same
+model should carry Autopaper, Notebook and Mail. The Texture describes
+layout, data bindings and available actions. Shared Exact renders it.
+Choir APIs enforce access, revision history and side effects. The host owns
+platform audio, protected storage and the smallest necessary renderer
+binding. A one-off integration needs a named missing capability and a test
+for removing it. Never grant a user fork the privileges of a first-party
+surface.
+
+Local interactions such as dragging a chart are reader state. An authored
+change forks the Texture on that person’s computer. Each branch has one
+owner. A submission goes to the upstream author for approval. Team ownership
+and a new submission product are outside this release. Retain source so a
+renderer upgrade cannot strand a document.
+
+## Editing and proof loop
+
+For each surface, record the current journey, the proposed change, what
+must survive, and a failure example. Review the rough flow before writing
+its replacement. Try the smallest visible change on fixture data. Compare
+the same state on phone and Web, then edit this spec while the difference
+is visible. Keep the [device record](../evidence/exact3-port-texture.md)
+separate from design intent.
+
+The signed-out Moto walk covers only a subset. Capture iPhone, Web and
+signed-in journeys, including failed sends and account changes. Exercise
+all ten current themes at larger type. Record real touches, keyboard and
+screen-reader traversal, cold restore, audio continuity, latency and memory.
+K26 still requires M1 and M2 evidence and M3 acceptance before the M3.5
+public switch. Polish on choir.news, then ship iOS 1.2 and Android.
+
+### Earlier decisions to consult
+
+- [Gzhel navigation, prompt bar and Scripta plan](autoradio-gzhel-swipe-chat-and-scripta-unification-2026-12-20.md), especially sections 3 and 4.
+- [Compact composer correction](../changes/2026-12-21-autoradio-compact-chat-bar.md) supersedes opening full-screen chat on focus.
+- [Unfolding documents and chat modes](../changes/2026-12-21-autoradio-unfolding-transclusion-and-chat-modes.md) and [learned reprompts](../changes/2026-12-21-k18-g2b-server-learned-reprompt.md).
+- [Desktop activation and address-scoped resources](../changes/2026-12-22-exact-wimp-multi-window-activation.md) and [the wrong-window failure](../problems/exact-web-windows-slide-to-the-wrong-page-2026-12-24.md).

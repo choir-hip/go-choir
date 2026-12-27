@@ -928,3 +928,14 @@ against 552. Neither total nor the presence of a control proves reachability.
 The fixed-height column had no scroll host. Check viewport geometry and
 pixels after scrolling. The iOS label receipts establish assigned properties
 only. Screen reader exposure and the full M1 lifecycle remain open.
+
+The original Moto build failed the same upward swipe from (536,1970)
+to (536,800) over 550 ms. Wrapping the unchanged column in
+`scroll width="100%" height="100%" overflow="scroll":` moved the lower
+chart from (68,1746)–(993,2238) to (68,1599)–(993,2151). The full 552
+pixels matched the upper chart. The screenshot showed the lower edge above
+navigation. UI Automator retained both slider names and totals 240 and 630.
+The native modules compared identical. Direct release APK SHA-256
+`f5b0f84ad5f0043356e1c2690a8e06c0e8333c9dfd4c6b883d570c7c4e75ef75`.
+This follow-up changed the Moto fixture only. Verify scrolling on iPhone,
+large type and keyboard-open layouts separately.
