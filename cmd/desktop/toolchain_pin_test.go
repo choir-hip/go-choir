@@ -10,10 +10,11 @@ package main
 //     golang.org/x/term v0.46.0 and github.com/klauspost/compress v1.20.2;
 //     beta-only github.com/adrg/xdg, github.com/mattn/go-colorable and
 //     github.com/go-json-experiment/json must be gone.
-//  4. README requirements and the Wails version section must name Go 1.27.5+
-//     and stable v3.2.0, not Go 1.25+ and beta.26.
-//  5. build.sh's minimum macOS pin must still agree with build/config.yml and
-//     build/darwin/Info.plist.
+//  5. Go 1.27 requires macOS 13 Ventura or later, so build.sh's minimum macOS
+//     pin and the README/config/Info.plist deployment target must move from
+//     12.0 to 13.0 together.
+//  6. The test README requirements and Wails version section must name Go
+//     1.27.5+ and stable v3.2.0, not Go 1.25+ and beta.26.
 
 import (
 	"os"
@@ -64,6 +65,7 @@ func TestDesktopToolchainPins(t *testing.T) {
 func TestDesktopBuildDocsPins(t *testing.T) {
 	readme := desktopTestFile(t, "README.md")
 	for _, want := range []string{
+		"macOS 13+",
 		"Go 1.27.5+",
 		"`github.com/wailsapp/wails/v3 v3.2.0` (2026-12-23)",
 	} {
@@ -71,19 +73,22 @@ func TestDesktopBuildDocsPins(t *testing.T) {
 			t.Errorf("README.md: missing %q", want)
 		}
 	}
-	for _, stale := range []string{"Go 1.25+", "v3.0.0-beta.26", "beta.26"} {
+	for _, stale := range []string{"macOS 12+", "Go 1.25+", "v3.0.0-beta.26", "beta.26"} {
 		if strings.Contains(readme, stale) {
 			t.Errorf("README.md still carries stale requirement %q", stale)
 		}
 	}
 
 	build := desktopTestFile(t, "build.sh")
-	requireDesktopLine(t, "build.sh", build, `min_macos="12.0"`)
-	if !strings.Contains(desktopTestFile(t, "build/config.yml"), `minimum_version: "12.0"`) {
-		t.Error(`build/config.yml: missing minimum_version: "12.0"`)
+	requireDesktopLine(t, "build.sh", build, `min_macos="13.0"`)
+	if strings.Contains(build, `min_macos="12.0"`) {
+		t.Error(`build.sh still pins min_macos="12.0"`)
+	}
+	if !strings.Contains(desktopTestFile(t, "build/config.yml"), `minimum_version: "13.0"`) {
+		t.Error(`build/config.yml: missing minimum_version: "13.0"`)
 	}
 	info := desktopTestFile(t, "build/darwin/Info.plist")
-	for _, want := range []string{"<key>LSMinimumSystemVersion</key>", "<string>12.0</string>"} {
+	for _, want := range []string{"<key>LSMinimumSystemVersion</key>", "<string>13.0</string>"} {
 		if !strings.Contains(info, want) {
 			t.Errorf("build/darwin/Info.plist: missing %q", want)
 		}
