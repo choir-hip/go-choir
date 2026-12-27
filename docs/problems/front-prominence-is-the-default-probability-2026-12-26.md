@@ -58,8 +58,10 @@ Four things that are not one another:
 | Calibration against outcomes | not measured; no settlement is public |
 | Placement | no effect observed in the two sampled top 30s; see below |
 
-- The 0.475 row is at revision 4, 1.3 h old, on three sources. All 200 rows are
-  at revision 2 or more, so the revision part of the claim tested nothing.
+- The 0.475 row is at revision 4, 1.3 h old, on three sources. Among the 200
+  newest-updated rows, 199 carry the field and all sampled rows are at revision
+  2 or more, so the revision part of the claim tested nothing and this sample
+  proves no new-story coverage.
 - Ranking the first page with every value replaced by 0.5 keeps the same top 30
   (28 of 30 in the same position, same lead). Page two: identical.
 - What orders the page instead: of 100 rows, 93 cite two sources, 7 three, 41
@@ -178,8 +180,12 @@ The cited source differs from `e3ad8eaa15` only in a test.
 
 ## Values beyond the sample
 
-`front-importance/scores.json` (what the front attaches, over the manifest's
-own value when it has a row): 3,990 rows, 2,499 without the field.
+`front-importance/scores.json` observed 2026-12-27T01:09Z is the host's
+rolling 14-day classifier cache: 3,990 unique publication IDs with `scored_at`
+from Dec 13 to Dec 27 across releases, newest 100 polled every 10 min.
+`scored_at` is not publication time. The cache attaches over the manifest's own
+value when the row's `prominence` is non-nil: 2,499 rows lack the field and
+1,491 have it.
 
 | Value | Scored rows |
 | --- | --- |
@@ -188,9 +194,13 @@ own value when it has a row): 3,990 rows, 2,499 without the field.
 | any other | 15 (11 below 0.5, 4 above) |
 
 So 1,476 of 1,491 (99.0%) are the two default-shaped values, and the sampled
-100% is not universal. Rows without the field fall from most of those scored
-on Dec 22 to 11 of 624 on Dec 26; "scored" is the scorer's time, not the
-story's.
+100% is not universal. Rows without the field are unknown, not zero: 11 of
+625 were missing on Dec 26 (not 624), down from most of those scored on Dec 22;
+"scored" is the scorer's time, not the story's. Only a non-nil row prominence
+overrides the manifest, so a newer manifest value may stay behind an earlier
+cached value (static hypothesis, not demonstrated). No extra scans were run to
+infer new-story coverage; the 199/200 newest-updated sample (all revision 2 or
+more) proves none.
 
 Explicit and fallback **cannot be told apart** from a value. A declared 0.5
 looks like the default, and a non-default value need not be declared: one is
@@ -256,3 +266,27 @@ Separately from its result (claim
 `20261227T0106Z-front-prominence-is-the-default`, settled and not edited): its
 second part was vacuous, since every sampled row was at revision 2 or more; and
 it was committed only locally, so it was not on main before its evidence.
+
+# Third pass: sweep-side counter (in lane paper-front-sweep-measurement, 2026-12-27)
+
+The count below is built in the measurement lane and not deployed or read on
+the Paper yet. It answers the "Next intervention" request without changing
+scoring, ranking, prompts or settlement: the existing five-minute horizon sweep
+computes one pre-settle snapshot aggregate from the snapshot it already holds.
+`scope=pre_settle_snapshot` keeps per-sweep counts distinct from
+`transitions_settled_this_call`; every measured prominence forecast is in
+exactly one status and one value-provenance bucket.
+
+Emitted defaults and declared horizons get a provenance tag at emission
+(`prominence_value:default` / `prominence_value:declared`); existing events
+have no tag and stay `missing`, while conflicting or unrecognised tags are
+`unknown`. No value is inferred from probability 0.5. Capture ingest carries
+the router's explicit `search_discovered` mark (and known feed vs read
+provenance) onto the source; met outcomes are split by all matched witness
+sources into own-search-only, independent, and unknown, with mixed or
+incomplete provenance in unknown. The aggregate reports explicit denominators:
+observed non-private story documents with a Texture revision event, forecast
+events, and settled forecast events. Coverage of new stories is emitted only
+after the first observed provenance-tagged forecast; before that it is
+`unknown`, not zero. No extra storage query, model call, persistent schema
+change or raw ID/text is added.
