@@ -115,14 +115,14 @@ now:
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C1
-    calibration_claim: 20261227T0843Z-exact3-stock-mobile-widget
-    claim: Stock Exact 3 release hosts on both phones can run a remotely supplied interactive article widget without custom native mounting code.
-    test: Compare ordinary builds and hand-written upstream controls on the same devices using the same X3WD frames, offline slider and online revision swap.
+    id: K26-C2
+    calibration_claim: 20261227T0911Z-exact3-public-widget-mount
+    claim: A public view module can mount the upstream renderer on both phones without forking Exact or duplicating the program.
+    test: Compare an ordinary module control with the port module in release builds. Require 360, offline 840 and a B refetch.
     edge: missing_oracle
-    delta_o: Record frame hashes, mounted pixels, gesture results and network traces by device and build, including the failing control path.
-    scope_if_supported: Only the tested widget, devices and pin. Full shell parity requires separate evidence.
-    status: active
+    delta_o: Capture provider selection, linkage, native mount, chart and gesture on each phone. K26-C1 failed on stock Android.
+    scope_if_supported: Only the shared port widget on the tested pin and phones.
+    status: proposed
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -131,10 +131,10 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Android showcase rendered A, recalculated offline and retained seven days on B. Ordinary mobile mounting is unproved.
-    main_uncertainty: Does each installed host connect to the widget without replicating app logic in native code?
-    next_observation: Compare the ordinary Android release and the signed iPhone control and release with the same frames.
-  blocker_or_risk: Both phones are connected and a development profile matches. Play readiness remains unverified. A placeholder or simulator alone cannot decide feasibility.
+    believed_state: Android control rendered A, recalculated offline and retained state on B. The ordinary release never requested A. The iPhone control fetched both frames.
+    main_uncertainty: Can one reusable mount per platform connect a clean shared app without duplicating Texture logic?
+    next_observation: Finish the physical iOS comparison and test an isolated public bridge against the same fixture.
+  blocker_or_risk: Stock Android has no observed automatic mount. Both devices are provisioned. Play readiness and parity are open.
   next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
 ---

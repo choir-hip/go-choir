@@ -103,6 +103,38 @@ deed93cccae39e5cde44437eff3054bbc031378e5fc65dca1241baedeb944ea9  SduiDemo.apk
 6746599e6ad25998bdec1719af6e2e59aa494506f4e04d99efa46a14533cf4b1  b.bin (222 bytes)
 ```
 
+### Ordinary Android release
+
+The preregistered stock claim failed on the Moto. The APK SHA-256 was
+`e129231aa37ed600fec92f91a6ec12be76fb904a59ba26817f856a968a46f6d2`.
+Copy the pinned demo app.json, use news.choir.k26probe for both IDs and
+Port Lab for the names, and retain just the mortgage site in regions.sites.
+Run `exact check --strict` then `exact build android --release --profile direct`
+on this app.contract.
+
+```text
+component PortLab:
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding=20 gap=12:
+      h1 "Port closure"
+      widget-surface id="mortgage" min-height=624 testId="demo-widget-mortgage" width="100%":
+        text "Waiting for port widget"
+```
+
+Both passed. Restore A. Forward both 8787 and 18787 to the same fixture.
+Start exact.android.ExactActivity with the demo URL extra, force-stop,
+start again and repeat the drag. Both launches showed the heading and
+fallback. The server log stayed at 13 lines. Reopening the demo against
+that server immediately fetched A and displayed 360 again.
+
+The extra is a demo convention. This test found no automatic binding.
+It did not feed bytes to a stock decoder and observe a rejection.
+At the pin, contract/lower/src/tags.rs creates a clipped view carrying
+a semantic tag. The demo Activity supplies the URL, request and native
+tree mount. The private sample declaration has a Linux region resolver.
+No equivalent Android consumer was found. Test one isolated mount next,
+keeping the calculation, chart data and revisions in the shared program.
+
 Exact 2 reference inventory only. The Moto has lab 1.1 build 516592.
 The paired iPhone 14 Pro Max has Choir 1.1 build 510786. Neither build
 was replaced. Matched journey and accessibility captures are still due.
@@ -302,3 +334,24 @@ const b=load("b.bin");
 check(b,270);
 b.setCell(0,a.vals[0]); check(b,180);
 ```
+
+## iPhone control and next test
+
+The iPhone 14 Pro Max on iOS 27.4 accepted a separately signed upstream
+showcase. The simulator script was retargeted to iphoneos, arm64 iOS 17
+and the device Rust target, with a separate bundle ID, development signing
+and a local network purpose string. The Swift sources were unchanged.
+Signed executable SHA-256
+`f69ee09aa14b220af6736fb4e2440083f2e14a056c8213bc1e7698ebb54e5b52`.
+The first attempt fetched A without completing bootstrap. Relaunch with
+EXACT_SDUI_URL on the private LAN produced meta at 09:09:14 UTC and both
+widget responses at 09:09:30. The second request is downstream of the first
+mount call. Neither that sequence nor HTTP 200 proves pixels or touch.
+The server was then stopped for the offline check.
+
+Test the public module view mechanism at the pin, documented in
+`modules/AUTHORING.md` under Build a widget, with `apps/shop/modules/item-entry`
+as the host control. Require one shared contract, release builds, a native
+view on each phone, no host edits and no duplication of the article formula.
+Check dependency packaging before styling. A hand-written Activity or
+UIViewController wrapping the whole app would just repeat the control.
