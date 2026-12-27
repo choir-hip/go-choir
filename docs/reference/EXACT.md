@@ -904,10 +904,13 @@ documents; stale async mounts drop if the source changes, and failed reads
 unmount the old frame), while isolated `allow-same-origin` frames keep exact-origin
 membership and reject the page origin. Local app-file PDF blob frames omit the
 iframe sandbox (the same `.pdf` suffix before `#page=` chooses the
-`application/pdf` blob type; only a same-origin blob qualifies) because
-Chromium refuses its PDF viewer inside a sandboxed frame; other frames keep
-their sandbox. Missing/duplicate/wildcard/http or drifted frame/preview
-policies refuse relocation and other CSP directives stay unchanged. The
+`application/pdf` blob type; only a same-origin blob qualifies, and
+`choirPreviewUrl` requires a `%PDF-` header within the first 1024 bytes before
+creating the blob) because Chromium refuses its PDF viewer inside a sandboxed
+frame; other frames keep their sandbox. Stale async preview updates drop by a
+per-host sequence and failed reads unmount the old frame. Missing/duplicate/
+wildcard/http or drifted frame/preview policies refuse relocation and other
+CSP directives stay unchanged. The
 sweep, list budget, overrun recovery and browser checks required above have not
 been run on a relocated build; they are still required before one is installed.
 

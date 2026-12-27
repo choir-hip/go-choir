@@ -86,12 +86,13 @@ test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
     const preview = read(dir, previewName);
     expect(preview).toContain('async function update(host)');
     expect(preview).toContain("const authored = host.getAttribute('src')");
-    expect(preview).toContain("if (!host.isConnected || host.getAttribute('src') !== authored) return");
+    expect(preview).toContain("const updateSeq = (updates.get(host) || 0) + 1;");
+    expect(preview).toContain("if (!host.isConnected || host.getAttribute('src') !== authored || updates.get(host) !== updateSeq) return");
     expect(preview).toContain("authored.split('#')[0].toLowerCase().endsWith('.pdf')");
-    expect(preview).toContain('if (host.isConnected && host.getAttribute(\'src\') === authored) unmount(host);');
+    expect(preview).toContain("if (host.isConnected && host.getAttribute('src') === authored && updates.get(host) === updateSeq) unmount(host);");
     expect(preview).toContain('previous.localPdf === localPdf');
-    expect(preview).toContain('(localPdf && (isolated || source.protocol !== \'blob:\'))');
-    expect(preview).toContain('if (!localPdf) element.setAttribute(\'sandbox\', sandbox);');
+    expect(preview).toContain("(localPdf && (isolated || source.protocol !== 'blob:' || source.origin !== location.origin))");
+    expect(preview).toContain("if (!localPdf) element.setAttribute('sandbox', sandbox);");
     expect(preview).toContain("typeof globalThis.choirPreviewUrl === 'function'");
     expect(preview).toContain('origins.has(source?.origin)');
     expect(preview).toContain("!isolated && (source.protocol === 'https:' || (source.protocol === 'blob:' && source.origin === location.origin))");
@@ -127,6 +128,26 @@ test('R4 R5 R8 a build this does not understand is refused untouched', () => {
   }
 });
 
+// The build emitter replaces /*preview.part*/ in the source with either nothing or element.part.add('frame');
+// before the sandbox attribute. Both emitted forms must relocate with the sandbox anchor intact.
+test('R10 both emitted preview forms relocate and strip the sandbox only for local PDFs', () => {
+  const managed = previewSource.replace(
+    "  element.setAttribute('sandbox', sandbox);",
+    "  element.part.add('frame');element.setAttribute('sandbox', sandbox);",
+  );
+  expect(managed).not.toBe(previewSource);
+  for (const source of [previewSource, managed]) {
+    const dir = build({ [previewName]: source });
+    try {
+      relocate(dir, commit);
+      const preview = read(dir, previewName);
+      expect(preview).not.toContain('/*preview.part*/');
+      if (source === managed) expect(preview).toContain("element.part.add('frame');if (!localPdf) element.setAttribute('sandbox', sandbox);");
+      else expect(preview).toContain("  if (!localPdf) element.setAttribute('sandbox', sandbox);");
+    } finally { rmSync(dir, { recursive: true }); }
+  }
+});
+
 // Runs the relocated preview module in a mock DOM. Covers the actual iframe mount/sandbox/unmount
 // behavior: Chromium refuses its PDF viewer in a sandboxed frame, so local app:/ PDF blobs omit it;
 // mail HTML and HTTPS page frames keep their sandbox; a failed app-file read unmounts the old frame.
@@ -154,6 +175,7 @@ test('R10 relocated preview mounts local PDF blob without sandbox, keeps sandbox
         addEventListener(name: string, fn: any) { listeners[name] = fn; },
         dispatchEvent() { return true; },
         contentWindow: { postMessage() {} },
+        part: { add() {} },
         remove() { el.removed = true; if (el.parent) { const i = el.parent.children.indexOf(el); if (i >= 0) el.parent.children.splice(i, 1); } },
       };
       Object.defineProperty(el, 'sandbox', { get() { const v = attrs.get('sandbox') || ''; return { contains: (t: string) => v.split(/\s+/).includes(t) }; } });
@@ -184,9 +206,12 @@ test('R10 relocated preview mounts local PDF blob without sandbox, keeps sandbox
       body: {},
     };
     const fail = new Set<string>(), external = new Set<string>();
+    let slowCount = 0, rejectSlow: (e: Error) => void = () => {};
+    const slow = new Promise<string>((_, reject) => { rejectSlow = reject; });
     const mockGlobal = {
       async choirPreviewUrl(src: string) {
         const hash = src.indexOf('#'), path = hash >= 0 ? src.slice(0, hash) : src, suffix = hash >= 0 ? src.slice(hash) : '';
+        if (path === 'app:/cache/slow-same.pdf' && ++slowCount === 1) return await slow;
         if (fail.has(path)) throw new Error('read failed');
         if (external.has(path)) return 'https://evil.example/frame' + suffix;
         return 'blob:https://choir.news/' + path.split('/').pop() + suffix;
@@ -235,5 +260,30 @@ test('R10 relocated preview mounts local PDF blob without sandbox, keeps sandbox
     expect(host.shadowRoot.children).toHaveLength(1);
     frame = host.shadowRoot.children[0];
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+
+    // An isolated allow-same-origin frame keeps its sandbox for a declared origin and refuses the page's blob.
+    host.setAttribute('src', 'https://www.youtube.com/embed/x');
+    host.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
+    expect(host.shadowRoot.children[0].getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
+    host.setAttribute('src', 'app:/cache/mail.html');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(0);
+
+    // A stale failed update for the same src cannot unmount a newer good frame.
+    host.setAttribute('sandbox', '');
+    host.setAttribute('src', 'app:/cache/slow-same.pdf');
+    trigger();
+    await tick();
+    host.title = 'New title';
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
+    rejectSlow(new Error('old read failed'));
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
   } finally { rmSync(dir, { recursive: true }); }
 });

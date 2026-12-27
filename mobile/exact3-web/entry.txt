@@ -72,7 +72,17 @@ const choirPreviewUrl = async (src:string) => {
         const bytes = await storage.fs.readFile(path);
         if (gen !== accountGeneration()) throw new DOMException('Account changed','AbortError');
         const lower = path.toLowerCase();
-        const type = lower.endsWith('.pdf') ? 'application/pdf'
+        const isPdf = lower.endsWith('.pdf');
+        if (isPdf) {
+          const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          const head = view.subarray(0, Math.min(view.length, 1024));
+          let magic = false;
+          for (let i = 0; i + 5 <= head.length && !magic; i++) {
+            magic = head[i] === 0x25 && head[i + 1] === 0x50 && head[i + 2] === 0x44 && head[i + 3] === 0x46 && head[i + 4] === 0x2d;
+          }
+          if (!magic) throw new DOMException('File is not a PDF','NotSupportedError');
+        }
+        const type = isPdf ? 'application/pdf'
           : lower.endsWith('.html') || lower.endsWith('.htm') ? 'text/html' : 'application/octet-stream';
         const created = URL.createObjectURL(new Blob([bytes], {type}));
         if (gen !== accountGeneration()) { URL.revokeObjectURL(created); throw new DOMException('Account changed','AbortError'); }

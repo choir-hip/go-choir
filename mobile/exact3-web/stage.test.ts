@@ -171,6 +171,8 @@ test('untrusted frames are opaque and only YouTube retains origin',()=>{
     const app=readFileSync(join(target,'app.ts'),'utf8');
     expect(app).toContain('choirPreviewUrl');
     expect(app).toContain("'application/pdf'");
+    expect(app).toContain("throw new DOMException('File is not a PDF','NotSupportedError')");
+    expect(app).toContain('head[i] === 0x25');
     expect(app).toContain('onSignOutBegin(clearPreviewUrls)');
     expect(app).toContain("if (gen !== accountGeneration()) throw new DOMException('Account changed','AbortError')");
   } finally {rmSync(dir,{recursive:true});}
@@ -498,5 +500,48 @@ test('R9-3B staged overlapping desktopLoad keeps the newest session token so a d
   } finally {
     delete host.choirB3Files;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Web choirPreviewUrl validates PDF bytes before creating a PDF blob', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'choir-preview-url-'));
+  const host = globalThis as typeof globalThis & { choirTestFiles?: unknown; choirPreviewUrl?: unknown };
+  const files = new Map<string, ArrayBuffer>();
+  const record = (bytes: Uint8Array) => { const out = new Uint8Array(8 + bytes.length); out.set(bytes, 8); return out.buffer; };
+  host.choirTestFiles = {
+    async readFile(key: string) { const v = files.get(key); if (!v) throw new DOMException('absent', 'NotFoundError'); return v; },
+    async atomicWriteFile(key: string, bytes: Uint8Array) { files.set(key, record(bytes)); },
+    async readdir() { return []; },
+    async rm(key: string) { files.delete(key); },
+  };
+  const created: Blob[] = [];
+  let n = 0;
+  const origCreate = URL.createObjectURL, origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = (blob: Blob) => { created.push(blob); return `blob:https://choir.news/test-${++n}`; };
+  URL.revokeObjectURL = () => {};
+  try {
+    const target = join(dir, 'app'); stage(target);
+    writeFileSync(join(target, 'build-info.gen.ts'), "export const BUILD_INFO = { commit: 'test', dirty: false, committed: '2026-12-27 00:00', buildNumber: '' };\n");
+    const result = await Bun.build({ entrypoints: [join(target, 'app.ts')], target: 'browser',
+      define: { 'import.meta.storage.fs': 'globalThis.choirTestFiles', 'import.meta.env.API_BASE_URL': '""', 'import.meta.env.APP_ID': '""' } });
+    const path = join(dir, 'app.mjs');
+    await Bun.write(path, result.outputs[0]);
+    await import(path);
+    const preview = (src: string) => (host as { choirPreviewUrl: (src: string) => Promise<string> }).choirPreviewUrl(src);
+    files.set('app:/cache/choir-good.pdf', record(new TextEncoder().encode('%PDF-1.7\nbody')));
+    const good = await preview('app:/cache/good.pdf#page=2');
+    expect(good).toBe('blob:https://choir.news/test-1#page=2');
+    expect(created[0].type).toBe('application/pdf');
+    files.set('app:/cache/choir-bad.pdf', record(new TextEncoder().encode('<html>not a pdf</html>')));
+    await expect(preview('app:/cache/bad.pdf')).rejects.toThrow('File is not a PDF');
+    expect(created.length).toBe(1);
+    files.set('app:/cache/choir-mail.html', record(new TextEncoder().encode('<p>mail</p>')));
+    const mail = await preview('app:/cache/mail.html#x');
+    expect(mail).toBe('blob:https://choir.news/test-2#x');
+    expect(created[1].type.startsWith('text/html')).toBe(true);
+  } finally {
+    URL.createObjectURL = origCreate; URL.revokeObjectURL = origRevoke;
+    delete host.choirTestFiles; delete host.choirPreviewUrl;
+    rmSync(dir, { recursive: true });
   }
 });

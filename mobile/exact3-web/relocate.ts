@@ -67,12 +67,16 @@ export function relocate(dist: string, commit: string) {
   let preview = read(previewFile);
   const previewEdits: [string, string][] = [
     [
+      "const frames = new Map();\nconst selector = 'exact-preview[data-exact-preview]';",
+      "const frames = new Map();\nconst updates = new WeakMap();\nconst selector = 'exact-preview[data-exact-preview]';",
+    ],
+    [
       'function update(host) {\n  let source;\n  try { source = new URL(host.getAttribute(\'src\')); } catch {}',
-      'async function update(host) {\n  const authored = host.getAttribute(\'src\');\n  const localPdf = typeof authored === \'string\' && authored.startsWith(\'app:/\') && authored.split(\'#\')[0].toLowerCase().endsWith(\'.pdf\');\n  let raw = authored;\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch {\n    if (host.isConnected && host.getAttribute(\'src\') === authored) unmount(host);\n    return;\n  }\n  if (!host.isConnected || host.getAttribute(\'src\') !== authored) return;\n  let source;\n  try { source = new URL(raw); } catch {}',
+      'async function update(host) {\n  const authored = host.getAttribute(\'src\');\n  const updateSeq = (updates.get(host) || 0) + 1;\n  updates.set(host, updateSeq);\n  const localPdf = typeof authored === \'string\' && authored.startsWith(\'app:/\') && authored.split(\'#\')[0].toLowerCase().endsWith(\'.pdf\');\n  let raw = authored;\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch {\n    if (host.isConnected && host.getAttribute(\'src\') === authored && updates.get(host) === updateSeq) unmount(host);\n    return;\n  }\n  if (!host.isConnected || host.getAttribute(\'src\') !== authored || updates.get(host) !== updateSeq) return;\n  let source;\n  try { source = new URL(raw); } catch {}',
     ],
     [
       '  if (!source || source.username || source.password || !origins.has(source.origin) ||\n      !valid || (isolated && sharedOrigin)) {',
-      '  const allowed = origins.has(source?.origin)\n    || (!!source && !isolated && (source.protocol === \'https:\' || (source.protocol === \'blob:\' && source.origin === location.origin)));\n  if (!source || source.username || source.password || !allowed ||\n      !valid || (isolated && sharedOrigin) || (localPdf && (isolated || source.protocol !== \'blob:\'))) {',
+      '  const allowed = origins.has(source?.origin)\n    || (!!source && !isolated && (source.protocol === \'https:\' || (source.protocol === \'blob:\' && source.origin === location.origin)));\n  if (!source || source.username || source.password || !allowed ||\n      !valid || (isolated && sharedOrigin) || (localPdf && (isolated || source.protocol !== \'blob:\' || source.origin !== location.origin))) {',
     ],
     [
       '  if (previous?.url === source.href && previous.sandbox === sandbox) {',
@@ -83,8 +87,8 @@ export function relocate(dist: string, commit: string) {
       "  const frame = {url:source.href, authored, sandbox, localPdf, element, port:null};",
     ],
     [
-      "  /*preview.part*/element.setAttribute('sandbox', sandbox);",
-      "  /*preview.part*/if (!localPdf) element.setAttribute('sandbox', sandbox);",
+      "element.setAttribute('sandbox', sandbox);",
+      "if (!localPdf) element.setAttribute('sandbox', sandbox);",
     ],
   ];
   for (const [before, after] of previewEdits) {
