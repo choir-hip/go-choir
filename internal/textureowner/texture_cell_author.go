@@ -128,7 +128,13 @@ func (h *Handler) cellAuthorReceipt(ctx context.Context, rec *types.RunRecord, r
 	if strings.TrimSpace(revisionIdentity) == "" {
 		return "", false
 	}
-	entries, err := h.Store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	var entries []types.RunMemoryEntry
+	var err error
+	if h.Core != nil {
+		entries, err = h.Core.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	} else {
+		entries, err = h.Store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	}
 	if err != nil {
 		return "", false
 	}

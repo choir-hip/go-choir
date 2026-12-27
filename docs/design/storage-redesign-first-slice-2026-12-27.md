@@ -170,14 +170,14 @@ the only path to old history. Inventory from current code (non-test readers):
 | Run trace / events API | `GET /api/runs/{id}/events` (`api_run_events.go`) -> `Store.ListEventsAfter` (`store.go`) over `og_objects` + `choir_events` | run id + seq, paged, default 200/max 1000, owner check via run | none; reads any age |
 | Run acceptance synthesis | `SynthesizeRunAcceptance` -> `Store.ListEventsByTrajectory` (newest 10,000 window, limit 3000) | owner + trajectory id, newest window | none by age, window-bounded |
 | Texture workflow verifier | `textureowner/texture_workflow_verifier.go` -> `ListEventsByTrajectory` (limit 2000) | owner + trajectory | none by age, window-bounded |
-| Passivated conversation carry | `LatestActorRunMemoryEntries` -> `ListRunMemoryEntries`/`carryCandidates` (`run_memory.go`, `run_memory_carry.go`) | owner + computer + document agent; newest completed/passivated run within 30 d carry cap, 2 slots | 30 d cap on new carry slots; older rows pinned by holder safety |
-| Run memory for live/resumed/finished runs | `ListRunMemoryEntries` callers (`run_memory.go`, `rlm_reduce.go`, `management_controller.go`, `desk_shots.go`, `texture_frame.go`, `texture_lifecycle_api.go`, `research_brief.go`) | owner + run id | live/current run; no archive path |
-| Agent run-memory cursor | `ListRunMemoryEntriesForAgent` (`rlm_reduce.go` inbox cursor) | owner + agent + kind | no age bound (cursor kind) |
+| Passivated conversation carry | `LatestActorRunMemoryEntries` -> `ListRunMemoryEntries`/`carryCandidates` (`run_memory.go`, `run_memory_carry.go`) | owner + computer + document agent; newest completed/passivated run within 30 d carry cap, 2 slots | 30 d cap on new carry slots; older rows pinned by holder safety; **dependency hold**: carry enumeration reads live run records/holder order, stays hot (see change entry 2026-12-27-host-locator-s3-receipt-recovery-and-run-memory-archive) |
+| Run memory for live/resumed/finished runs | `ListRunMemoryEntries` callers (`run_memory.go`, `rlm_reduce.go`, `management_controller.go`, `desk_shots.go`, `texture_frame.go`, `texture_lifecycle_api.go`, `research_brief.go`) | owner + run id | run-memory rows now have verified archive reader (`ReadRunMemoryEntries`, runtime `ListRunMemoryEntries`) with incomplete-only fallback; carry/lifecycle source-run reads remain explicit hot holds |
+| Agent run-memory cursor | `ListRunMemoryEntriesForAgent` (`rlm_reduce.go` inbox cursor) | owner + agent + kind | no age bound (cursor kind); verified archive reader (`ReadRunMemoryEntriesForAgent`, runtime cursorStore) with incomplete-only fallback; hot store cache remains fallback for direct store callers |
 | Model / search provenance | `ListRunEventsOfKind` (`model_provenance.go`, `learning_record.go`) | owner + run + kind (`model.served`, `search.served`) | document lifetime |
 | Search run summary | `search_run_summary.go` -> `ListRunEventsOfKind(loop.started)` | owner + run | any age |
 | Live WebSocket catch-up | `live_ws.go` -> `ListEventsByOwnerAfter` | owner + stream_seq, page 500 | unread past sequence; no age bound |
 | Costs / Texture owner events | `apihandler/costs.go`, `textureowner/texture.go` -> `ListEventsByOwner` | owner, newest limit | newest window, no age bound |
-| Compaction summary | `run_memory.go` serialize run event ledger -> `ListEvents` (`ListEventsAfter`, limit 500) | run id | any age (retention doc) |
+| Compaction summary | `run_memory.go` serialize run event ledger -> `ListEvents` (`ListEventsAfter`, limit 500) | run id | any age (retention doc); now reads through runtime archive `ListRunEvents` when covered, incomplete-only hot fallback |
 | Runtime observability | `internal/storecomposition`/`internal/storetables` | tables/kinds | on request |
 
 **First concrete reader:** the run trace / run events API
@@ -372,6 +372,28 @@ cutover.
   into evidence (nothing deleted). Tests cover applied, failed and refused
   rollback cases.
 
+### Archived-receipt locator recovery, run-memory archive readers and damaged-catalog startup (2026-12-27)
+
+Completed after the first-slice changes: `platform.Service.LookupHistoryRecord`
+resolves an opaque handle whose canonical append receipt moved to S3 through
+the existing `computer_event_receipt_archives` span and attached cold fetcher,
+verifying object SHA-256/size/row count, the exact archived row, the expanded
+signed EventHeadReceipt (id, sequence and scope included) and both pin
+receipts before returning the encrypted record. It reads one archive object per
+locator resolution, does not rehydrate/write hot receipt rows, refuses missing
+or corrupt/tampered archives visibly, preserves eviction and cold-restart
+behaviour, and refuses a corrupt persisted host index. The guest catalog adds
+run-memory records and recorded retirement ops (`history_catalog_run_memory`,
+`history_catalog_run_memory_retires`, `_retire_keeps`) with a schema marker so
+legacy catalogs return `ErrIncomplete`; the reader verifies decrypted
+projection entries and retirement state, and runtime paths for run memory,
+agent cursors and compaction-summary event ledgers use it with incomplete-only
+fallback. A damaged catalog at startup installs a refusing reader so historical
+reads fail visibly while boot and canonical writes remain available. Carry
+selection, lifecycle-transaction source-run memory and the hot cursor cache
+remain explicit dependency holds (details and audit in the 2026-12-27 change
+entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
+
 ## 6. Remaining limits and what is not built or activated
 
 - No live activation or deployment: the guest integration is built and
@@ -379,28 +401,41 @@ cutover.
   or staging, no live catalog is built on a production computer, no host
   index file is created on a host, and no deploy/CI/live proof exists. Live
   activation, retirement, migration and deployment remain on hold.
-- Run-events, run-kind, trajectory and owner-event readers have archive paths
-  wired through runtime construction; run-memory carry/cursors, compaction
-  summaries, the direct store-only readers and other historical readers in
-  section 3 remain on the hot store.
+- Run-events, run-kind, trajectory, owner-event, run-memory, agent-cursor and
+  compaction-summary event-ledger readers have verified archive paths wired
+  through runtime construction/injection; incomplete coverage alone falls back
+  to the complete hot store. Explicit dependency holds remain on the hot store:
+  passivated carry (`LatestActorRunMemoryEntries`/`carryCandidates`, which
+  reads live run records and retirement holder-safety order),
+  `store/lifecycle.go` source-run memory inside its transaction, the hot
+  inbox-cursor cache for direct store callers, retirement selection as live
+  write authority, and test-only handler fallbacks without Core/owner-event
+  wiring.
 - Host index loss rebuilds a requested handle from the canonical append
-  receipt, event, payload and receipts; append receipts archived to S3 by the
-  existing receipt archive are not yet read back by that locator rebuild,
-  and the host index file is written when first created rather than on every
-  new handle (later handles resolve lazily while the process lives and rebuild
-  from the append receipt after restart). The in-memory disposable index is
-  bounded to 128 locators per computer and 256 computer slots, so a long
-  caught-up history evicts old locators and re-resolves them from the receipt
-  and tape. Catch-up is asynchronous: the catalog may lag the projection head
-  during a backlog, readers fall back to the complete hot store only while
-  coverage is incomplete, and no latency or live backlog measurement exists.
-  The worker classifies corruption, conflict and forbidden catalog/head state
-  as wait-for-next-wake rather than retrying in a loop; a repaired tape or
+  receipt, event, payload and receipts, now including append receipts moved to
+  S3 by the existing receipt archive: recovery reads the event sequence, one
+  covering archive span, one fetched object (SHA-256/size/row count verified)
+  and the exact signed archived row without rehydrating hot rows. A missing
+  archive object refuses unavailable and corruption/tampering refuses corrupt.
+  The host index file is written when first created rather than on every new
+  handle (later handles resolve lazily while the process lives and rebuild
+  from the append receipt/archive after restart); each independent locator
+  resolution fetches its one archive object (no archive-object cache). The
+  in-memory disposable index is bounded to 128 locators per computer and 256
+  computer slots, so a long caught-up history evicts old locators and
+  re-resolves them. Catch-up is asynchronous: the catalog may lag the
+  projection head during a backlog, readers fall back to the complete hot store
+  only while coverage is incomplete, and no latency or live backlog measurement
+  exists. A damaged/unopenable catalog at startup installs a refusing reader
+  for historical reads while boot and canonical writes remain available. The
+  worker classifies corruption, conflict and forbidden catalog/head state as
+  wait-for-next-wake rather than retrying in a loop; a repaired tape or
   corrected head needs a new wake (commit or restart). Catalog `Open` still
   scans the verified step prefix once for validation, so open cost is linear
   in step count even though ordinary reads are bounded and indexed. The guest
   catalog remains one SQLite connection, so concurrent worker writes and route
-  reads serialize on it.
+  reads serialize on it; pre-run-memory catalogs report run-memory coverage
+  incomplete until a verified rebuild.
 - No generic horizon deletion, horizon event, retirement loop integration or
   reader-first production reclamation. Retention declarations for existing
   kinds remain unclassified/retain and the reader/privacy/dependency inventory

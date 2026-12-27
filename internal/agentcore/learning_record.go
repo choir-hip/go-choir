@@ -608,7 +608,7 @@ func (rt *Runtime) learningRunCallTelemetry(ctx context.Context, ownerID, runID 
 			}
 		}
 	}
-	if evs, err := rt.store.ListEvents(ctx, runID, 1000); err == nil {
+	if evs, err := rt.ListRunEvents(ctx, ownerID, runID, 0, 1000); err == nil {
 		for _, ev := range evs {
 			if ev.Kind != types.EventRunProgress {
 				continue

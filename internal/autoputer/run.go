@@ -537,12 +537,16 @@ func Run() {
 			db.SetEventSource(eventClient)
 		}
 		if err == nil {
-			archive, herr := openHistoryArchive(HistoryCatalogPath(rtCfg.StorePath), computerID, db, eventClient, privateCipher, credentials.KeyResolver())
+			archive, archiveOpt, herr := historyArchiveStartupOption(HistoryCatalogPath(rtCfg.StorePath), computerID, db, eventClient, privateCipher, credentials.KeyResolver())
 			if herr != nil {
-				log.Printf("autoputer: history archive unavailable (hot store remains authoritative): %v", herr)
+				// Only incomplete coverage falls back to hot authority. A damaged
+				// or unopenable catalog installs a refusing reader so historical
+				// reads fail visibly without blocking boot or canonical writes.
+				coreOpts = append(coreOpts, archiveOpt)
+				log.Printf("autoputer: guest history catalog refused at startup; historical reads refuse visibly (canonical writes remain available): %v", herr)
 			} else {
 				historyArchive = archive
-				coreOpts = append(coreOpts, archive.RuntimeOption())
+				coreOpts = append(coreOpts, archiveOpt)
 				s.AddShutdownHook(func(context.Context) { _ = archive.Close() })
 				log.Printf("autoputer: guest history catalog and authorized opaque host transport wired (%s)", HistoryCatalogPath(rtCfg.StorePath))
 			}

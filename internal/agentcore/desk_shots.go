@@ -531,7 +531,7 @@ func (rt *Runtime) queueImageSet(ctx context.Context, exec toolregistry.Executio
 	}
 	var context_ []json.RawMessage
 	if rt.store != nil && strings.TrimSpace(exec.OwnerID) != "" {
-		entries, err := rt.store.ListRunMemoryEntries(ctx, exec.OwnerID, runID)
+		entries, err := rt.ListRunMemoryEntries(ctx, exec.OwnerID, runID)
 		if err != nil {
 			return fmt.Errorf("shots: read run memory: %w", err)
 		}
@@ -738,7 +738,7 @@ func (r *rlmCallReduction) reduceShotVerdict(ctx context.Context, in yaegikernel
 			return nil, fmt.Errorf("reduce: shot verdict %s: %w", in.LocalID, err)
 		}
 		record.Findings = findings
-		entries, err := rt.store.ListRunMemoryEntries(ctx, r.scope.OwnerID, r.scope.RunID)
+		entries, err := rt.ListRunMemoryEntries(ctx, r.scope.OwnerID, r.scope.RunID)
 		if err != nil {
 			return nil, fmt.Errorf("reduce: shot verdict %s: read run memory: %w", in.LocalID, err)
 		}
@@ -988,7 +988,7 @@ func (r *rlmCallReduction) verifyScreensRefusal(ctx context.Context, bundle tran
 	if _, err := shotFindingsCover(job, findings); err != nil {
 		return "this bundle carries screens, so a pass needs one finding per screen (choir.VerifyFindings): " + err.Error()
 	}
-	entries, err := rt.store.ListRunMemoryEntries(ctx, r.scope.OwnerID, r.scope.RunID)
+	entries, err := rt.ListRunMemoryEntries(ctx, r.scope.OwnerID, r.scope.RunID)
 	if err != nil {
 		return "read run memory: " + err.Error()
 	}

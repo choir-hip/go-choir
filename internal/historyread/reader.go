@@ -2,6 +2,7 @@ package historyread
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -328,4 +329,186 @@ func (r *RunHistoryReader) ReadOwnerEventsNewest(ctx context.Context, auth histo
 		events = events[:limit]
 	}
 	return events, nil
+}
+
+// ReadRunMemoryEntries returns one run's verified run-memory entries ordered
+// as Store.ListRunMemoryEntries, applying recorded retirements through the
+// requested head. Coverage must be contiguous through throughHead/headDigest;
+// unavailable or corrupt tape is a visible refusal, never an empty list.
+func (r *RunHistoryReader) ReadRunMemoryEntries(ctx context.Context, auth historycatalog.Authz, ownerID, runID string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error) {
+	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
+		return nil, errors.New("history read: reader is not configured")
+	}
+	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
+	if ownerID == "" || runID == "" || ownerID != auth.OwnerID {
+		return nil, fmt.Errorf("%w: run memory run read scope", historycatalog.ErrForbidden)
+	}
+	records, err := r.catalog.LookupRunMemoryEntries(ctx, auth, ownerID, runID, throughHead, headDigest)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := r.verifyRunMemoryRecords(ctx, auth, ownerID, records)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.RunID != runID || entry.OwnerID != ownerID {
+			return nil, fmt.Errorf("%w: returned run memory does not match run/owner", historycatalog.ErrCorrupt)
+		}
+	}
+	return entries, nil
+}
+
+// ReadRunMemoryEntriesForAgent returns one agent's verified run-memory entries
+// across runs (optionally filtered by kinds) ordered as
+// Store.ListRunMemoryEntriesForAgent, applying recorded retirements through
+// the requested head.
+func (r *RunHistoryReader) ReadRunMemoryEntriesForAgent(ctx context.Context, auth historycatalog.Authz, ownerID, agentID string, kinds []string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error) {
+	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
+		return nil, errors.New("history read: reader is not configured")
+	}
+	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
+	if ownerID == "" || agentID == "" || ownerID != auth.OwnerID {
+		return nil, fmt.Errorf("%w: run memory agent read scope", historycatalog.ErrForbidden)
+	}
+	records, err := r.catalog.LookupRunMemoryEntriesForAgent(ctx, auth, ownerID, agentID, kinds, throughHead, headDigest)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := r.verifyRunMemoryRecords(ctx, auth, ownerID, records)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.OwnerID != ownerID || entry.AgentID != agentID {
+			return nil, fmt.Errorf("%w: returned run memory does not match agent/owner", historycatalog.ErrCorrupt)
+		}
+	}
+	return entries, nil
+}
+
+// verifyRunMemoryRecords fetches each shared opaque handle at most once per
+// read, decrypts and verifies the sealed projection batch, and matches every
+// catalog record to its exact projection entry and content digest. Groups are
+// processed one verified record at a time so memory stays bounded.
+func (r *RunHistoryReader) verifyRunMemoryRecords(ctx context.Context, auth historycatalog.Authz, ownerID string, records []historycatalog.RunMemoryRecord) ([]types.RunMemoryEntry, error) {
+	if len(records) == 0 {
+		return []types.RunMemoryEntry{}, nil
+	}
+	type handleGroup struct {
+		handle  string
+		indexes []int
+	}
+	groups := make([]handleGroup, 0)
+	groupIndex := map[string]int{}
+	for i, record := range records {
+		if j, ok := groupIndex[record.OpaqueHandle]; ok {
+			groups[j].indexes = append(groups[j].indexes, i)
+			continue
+		}
+		groupIndex[record.OpaqueHandle] = len(groups)
+		groups = append(groups, handleGroup{handle: record.OpaqueHandle, indexes: []int{i}})
+	}
+	entries := make([]types.RunMemoryEntry, len(records))
+	for _, group := range groups {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		hostRecord, err := r.lookup.Lookup(ctx, auth.ComputerID, group.handle)
+		if err != nil {
+			return nil, mapHostError(err)
+		}
+		if hostRecord == nil {
+			return nil, fmt.Errorf("%w: host returned an empty record for handle", historycatalog.ErrCorrupt)
+		}
+		first := records[group.indexes[0]]
+		verified, err := VerifyProjectionRecord(ctx, r.keys, r.cipher, auth.ComputerID, first.EventDigest, hostRecord)
+		if err != nil {
+			return nil, err
+		}
+		for _, idx := range group.indexes {
+			record := records[idx]
+			entry, err := runMemoryEntryFromVerified(verified, record, auth.ComputerID, ownerID)
+			if err != nil {
+				return nil, err
+			}
+			entries[idx] = entry
+		}
+		// Drop the decrypted batch before fetching the next opaque handle.
+		verified = VerifiedProjectionRecord{}
+		hostRecord = nil
+	}
+	return entries, nil
+}
+
+func runMemoryEntryFromVerified(verified VerifiedProjectionRecord, record historycatalog.RunMemoryRecord, computerID, ownerID string) (types.RunMemoryEntry, error) {
+	loc := verified.Locator
+	if loc.ComputerID != computerID || loc.TapeSeq != record.TapeSeq || loc.EventID != record.EventID ||
+		loc.EventKind != record.EventKind || loc.EventDigest != record.EventDigest ||
+		loc.PayloadDigest != record.PayloadDigest || loc.EventReceiptDigest != record.EventReceiptDigest ||
+		loc.PayloadReceiptDigest != record.PayloadReceiptDigest || loc.PrivacyClass != record.PrivacyClass {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: returned locator does not match run memory record", historycatalog.ErrCorrupt)
+	}
+	if record.OpIndex < 0 || record.OpIndex >= len(verified.Batch.Ops) {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: run memory op ordinal is outside the projection batch", historycatalog.ErrCorrupt)
+	}
+	op := verified.Batch.Ops[record.OpIndex]
+	var projection computerevent.RunMemoryEntryProjection
+	switch strings.TrimSpace(op.Kind) {
+	case computerevent.ProjectionOpRunMemoryEntry:
+		if record.EntryIndex != 0 {
+			return types.RunMemoryEntry{}, fmt.Errorf("%w: single run memory op entry index is invalid", historycatalog.ErrCorrupt)
+		}
+		if err := json.Unmarshal(op.Body, &projection); err != nil {
+			return types.RunMemoryEntry{}, fmt.Errorf("%w: decode run memory entry: %v", historycatalog.ErrCorrupt, err)
+		}
+	case computerevent.ProjectionOpRunMemoryEntries:
+		entries, err := computerevent.DecodeRunMemoryEntries(op.Body)
+		if err != nil {
+			return types.RunMemoryEntry{}, fmt.Errorf("%w: decode run memory entries: %v", historycatalog.ErrCorrupt, err)
+		}
+		if record.EntryIndex < 0 || record.EntryIndex >= len(entries.Entries) {
+			return types.RunMemoryEntry{}, fmt.Errorf("%w: batched run memory entry index is invalid", historycatalog.ErrCorrupt)
+		}
+		projection = entries.Entries[record.EntryIndex]
+	default:
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: catalog run memory ordinal names op kind %q", historycatalog.ErrCorrupt, op.Kind)
+	}
+	digest, err := runMemoryProjectionDigest(projection)
+	if err != nil || digest != record.EntrySHA256 {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: run memory projection digest mismatch", historycatalog.ErrCorrupt)
+	}
+	created, err := runMemoryCreatedAt(projection.CreatedAt)
+	if err != nil || !created.Equal(record.CreatedAt) {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: run memory creation time mismatch", historycatalog.ErrCorrupt)
+	}
+	if projection.EntryID != record.EntryID || projection.RunID != record.RunID || projection.OwnerID != record.OwnerID ||
+		projection.AgentID != record.AgentID || projection.Kind != record.Kind || projection.Seq != record.Seq {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: run memory projection identity mismatch", historycatalog.ErrCorrupt)
+	}
+	if record.OwnerID != ownerID {
+		return types.RunMemoryEntry{}, fmt.Errorf("%w: run memory owner does not match reader scope", historycatalog.ErrCorrupt)
+	}
+	entry := types.RunMemoryEntry{
+		EntryID: projection.EntryID, RunID: projection.RunID, OwnerID: projection.OwnerID,
+		AgentID: projection.AgentID, ParentEntryID: projection.ParentEntryID, Seq: projection.Seq,
+		Kind: types.RunMemoryEntryKind(projection.Kind), Role: projection.Role,
+		Summary: projection.Summary, FirstKeptEntryID: projection.FirstKeptEntryID,
+		TokensBefore: projection.TokensBefore, Reason: projection.Reason, Model: projection.Model,
+		CreatedAt: created,
+	}
+	if projection.MessageJSON != "" {
+		entry.Message = json.RawMessage(projection.MessageJSON)
+	}
+	if projection.DetailsJSON != "" && projection.DetailsJSON != "{}" {
+		if err := json.Unmarshal([]byte(projection.DetailsJSON), &entry.Details); err != nil {
+			return types.RunMemoryEntry{}, fmt.Errorf("%w: decode run memory details: %v", historycatalog.ErrCorrupt, err)
+		}
+	}
+	if entry.Details == nil {
+		entry.Details = map[string]any{}
+	}
+	return entry, nil
 }

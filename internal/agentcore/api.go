@@ -470,7 +470,7 @@ func (h *APIHandler) HandleInternalRunEvents(w http.ResponseWriter, r *http.Requ
 			limit = n
 		}
 	}
-	events, err := h.rt.Store().ListEvents(r.Context(), runID, limit)
+	events, err := h.rt.ListRunEvents(r.Context(), ownerID, runID, 0, limit)
 	if err != nil {
 		log.Printf("runtime api: list internal run events: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})

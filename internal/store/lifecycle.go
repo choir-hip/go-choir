@@ -4026,6 +4026,10 @@ func (s *Store) QueueLifecycleUpdate(ctx context.Context, req types.QueueLifecyc
 				}
 				after = page.NextCursor
 			}
+			// Dependency hold: this lifecycle transition is a store transaction
+			// with no Runtime archive-reader dependency; the direct store read
+			// stays hot until lifecycle activation gets an injected verified
+			// reader and the exact same head/tail precondition.
 			memoryEntries, memoryErr := s.ListRunMemoryEntries(ctx, ownerID, req.SourceRunID)
 			if memoryErr != nil {
 				return types.LifecycleResult{}, memoryErr

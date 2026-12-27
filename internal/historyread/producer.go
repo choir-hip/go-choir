@@ -153,6 +153,10 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 			entries[i].EventReceiptJSON = hostRecord.EventReceiptJSON
 			entries[i].PayloadReceiptJSON = hostRecord.PayloadReceiptJSON
 		}
+		memory, retires, merr := r.extractRunMemory(verified.Batch, handle, verified.Event, record.EventDigest, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
+		if merr != nil {
+			return merr
+		}
 		step = historycatalog.TapeStep{
 			ComputerID: r.computerID, Sequence: event.Sequence, EventID: event.EventID,
 			EventDigest: record.EventDigest, PreviousHead: event.PreviousHead,
@@ -162,6 +166,7 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 			EventPinReceiptDigest:  eventReceiptDigest, PayloadPinReceiptDigest: payloadReceiptDigest,
 			OpCount: len(verified.Batch.Ops), RecordedAt: recordedAt,
 		}
+		return r.catalog.RecordBatchWithRunMemory(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries, memory, retires)
 	}
 	return r.catalog.RecordBatch(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries)
 }
@@ -336,4 +341,97 @@ func (r *ProjectionRecorder) extractEntries(batch computerevent.ProjectionBatch,
 		}
 	}
 	return out, nil
+}
+
+// runMemoryProjectionDigest is the content digest bound to one catalog
+// run-memory record and checked again after decrypting the projection batch.
+func runMemoryProjectionDigest(p computerevent.RunMemoryEntryProjection) (string, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return shaHex(raw), nil
+}
+
+func runMemoryCreatedAt(value string) (time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return time.Time{}, errors.New("run memory entry created_at is empty")
+	}
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return at.UTC(), nil
+}
+
+// extractRunMemory derives run-memory catalog metadata from a verified
+// projection batch. It records only logical keys, ordering metadata, the
+// per-entry projection digest and retirement markers; bodies stay encrypted
+// on the sealed tape and are decrypted and verified by the guest on read.
+func (r *ProjectionRecorder) extractRunMemory(batch computerevent.ProjectionBatch, handle string, event computerevent.Event, eventDigest string, sequence uint64, eventReceiptDigest, payloadReceiptDigest string) ([]historycatalog.RunMemoryRecord, []historycatalog.RunMemoryRetireRecord, error) {
+	var memory []historycatalog.RunMemoryRecord
+	var retires []historycatalog.RunMemoryRetireRecord
+	base := historycatalog.RunMemoryRecord{
+		TapeSeq: sequence, EventID: event.EventID, EventKind: string(event.EventKind),
+		EventDigest: eventDigest, PayloadDigest: event.PayloadCommitment,
+		EventReceiptDigest: eventReceiptDigest, PayloadReceiptDigest: payloadReceiptDigest,
+		PrivacyClass: event.PrivacyClass, OpaqueHandle: handle,
+	}
+	addEntry := func(opIndex, entryIndex int, p computerevent.RunMemoryEntryProjection) error {
+		created, err := runMemoryCreatedAt(p.CreatedAt)
+		if err != nil {
+			return fmt.Errorf("%w: run memory entry %s created_at: %v", historycatalog.ErrCorrupt, p.EntryID, err)
+		}
+		digest, err := runMemoryProjectionDigest(p)
+		if err != nil {
+			return fmt.Errorf("%w: run memory entry %s digest: %v", historycatalog.ErrCorrupt, p.EntryID, err)
+		}
+		rec := base
+		rec.EntryID, rec.RunID, rec.OwnerID, rec.AgentID = p.EntryID, p.RunID, p.OwnerID, p.AgentID
+		rec.Kind, rec.Seq, rec.CreatedAt = p.Kind, p.Seq, created
+		rec.OpIndex, rec.EntryIndex, rec.EntrySHA256 = opIndex, entryIndex, digest
+		if err := rec.Validate(); err != nil {
+			return fmt.Errorf("%w: run memory entry %s: %v", historycatalog.ErrCorrupt, p.EntryID, err)
+		}
+		memory = append(memory, rec)
+		return nil
+	}
+	for opIndex, op := range batch.Ops {
+		switch strings.TrimSpace(op.Kind) {
+		case computerevent.ProjectionOpRunMemoryEntry:
+			var p computerevent.RunMemoryEntryProjection
+			if err := json.Unmarshal(op.Body, &p); err != nil {
+				return nil, nil, fmt.Errorf("%w: decode run memory entry op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+			}
+			if err := addEntry(opIndex, 0, p); err != nil {
+				return nil, nil, err
+			}
+		case computerevent.ProjectionOpRunMemoryEntries:
+			p, err := computerevent.DecodeRunMemoryEntries(op.Body)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: decode run memory entries op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+			}
+			for entryIndex, entry := range p.Entries {
+				if err := addEntry(opIndex, entryIndex, entry); err != nil {
+					return nil, nil, err
+				}
+			}
+		case computerevent.ProjectionOpRunMemoryRetire:
+			p, err := computerevent.DecodeRunMemoryRetire(op.Body)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%w: decode run memory retire op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+			}
+			for _, runID := range p.RunIDs {
+				rec := historycatalog.RunMemoryRetireRecord{
+					TapeSeq: sequence, OpIndex: opIndex, RunID: runID,
+					KeepKinds: append([]string(nil), p.KeepKinds...), EventDigest: eventDigest,
+				}
+				if err := rec.Validate(); err != nil {
+					return nil, nil, fmt.Errorf("%w: run memory retire op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+				}
+				retires = append(retires, rec)
+			}
+		}
+	}
+	return memory, retires, nil
 }

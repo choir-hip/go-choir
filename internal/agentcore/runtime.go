@@ -4361,6 +4361,7 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 		renderedSystemPrompt = toolregistry.BuildSystemPrompt(systemPrompt, registry)
 	}
 	memory := newRunMemoryManager(rt.store, rec, rt.cfg, emit).
+		withHistoryReader(rt).
 		withPromptBudget(llmConfig.Model, estimateTextTokens(renderedSystemPrompt)).
 		withRunContext(
 			func() json.RawMessage { return runContextMessage(time.Now(), rt.takePauseResumeNote(rec)) },

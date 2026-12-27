@@ -338,6 +338,50 @@ CREATE TABLE IF NOT EXISTS history_catalog_verified_cursors (
   event_digest TEXT NOT NULL,
   unreadable_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS history_catalog_run_memory (
+  computer_id TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  created_at_ns INTEGER NOT NULL,
+  tape_seq INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  entry_index INTEGER NOT NULL,
+  entry_sha256 TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  event_kind TEXT NOT NULL,
+  event_digest TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,
+  event_receipt_digest TEXT NOT NULL,
+  payload_receipt_digest TEXT NOT NULL,
+  privacy_class TEXT NOT NULL,
+  opaque_handle TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (computer_id, tape_seq, op_index, entry_index),
+  UNIQUE (computer_id, entry_id)
+);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_run_memory_run ON history_catalog_run_memory(computer_id, owner_id, run_id, seq, tape_seq, op_index, entry_index);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_run_memory_agent ON history_catalog_run_memory(computer_id, owner_id, agent_id, created_at_ns, seq, tape_seq, op_index, entry_index);
+CREATE TABLE IF NOT EXISTS history_catalog_run_memory_retires (
+  computer_id TEXT NOT NULL,
+  tape_seq INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  run_id TEXT NOT NULL,
+  keep_kinds_json TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (computer_id, tape_seq, op_index, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_run_memory_retires_run ON history_catalog_run_memory_retires(computer_id, run_id, tape_seq, op_index);
+CREATE TABLE IF NOT EXISTS history_catalog_run_memory_retire_keeps (
+  computer_id TEXT NOT NULL,
+  tape_seq INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  PRIMARY KEY (computer_id, tape_seq, op_index, kind)
+);
 `
 
 // catalogTriggersDDL invalidates the durable verified cursor whenever any
@@ -375,6 +419,51 @@ AFTER DELETE ON history_catalog_entries
 BEGIN
   DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
 END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_invalidate_insert
+AFTER INSERT ON history_catalog_run_memory
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_invalidate_update
+AFTER UPDATE ON history_catalog_run_memory
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_invalidate_delete
+AFTER DELETE ON history_catalog_run_memory
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_retires_invalidate_insert
+AFTER INSERT ON history_catalog_run_memory_retires
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_retires_invalidate_update
+AFTER UPDATE ON history_catalog_run_memory_retires
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_retires_invalidate_delete
+AFTER DELETE ON history_catalog_run_memory_retires
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_keep_invalidate_insert
+AFTER INSERT ON history_catalog_run_memory_retire_keeps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_keep_invalidate_update
+AFTER UPDATE ON history_catalog_run_memory_retire_keeps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_memory_keep_invalidate_delete
+AFTER DELETE ON history_catalog_run_memory_retire_keeps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
 `
 
 const cursorSelectSQL = `SELECT tape_seq, event_digest, unreadable_count FROM history_catalog_verified_cursors WHERE computer_id=?`
@@ -401,9 +490,33 @@ func Open(path string) (*Catalog, error) {
 		db.Close()
 		return nil, fmt.Errorf("history catalog: pragma: %w", err)
 	}
+	// A catalog written before the run-memory catalog tables existed cannot
+	// prove it recorded every historical run-memory row from its old steps;
+	// leave its run-memory marker absent so reader-first run-memory lookups
+	// return ErrIncomplete until a verified rebuild rather than claiming an
+	// empty complete history.
+	var oldSchemaRows, metaTableRows int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='history_catalog_meta'`).Scan(&metaTableRows)
+	if metaTableRows > 0 {
+		_ = db.QueryRow(`SELECT COUNT(*) FROM history_catalog_meta WHERE key='schema'`).Scan(&oldSchemaRows)
+	}
+	var preRunMemoryTable int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='history_catalog_run_memory'`).Scan(&preRunMemoryTable)
+	oldCatalog := oldSchemaRows > 0
 	if _, err := db.Exec(catalogDDL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history catalog: schema: %w", err)
+	}
+	if !oldCatalog {
+		if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES ('run_memory_schema', '1') ON CONFLICT(key) DO NOTHING`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("history catalog: run memory schema marker: %w", err)
+		}
+	} else if preRunMemoryTable == 0 {
+		if _, err := db.Exec(`DELETE FROM history_catalog_meta WHERE key='run_memory_schema'`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("history catalog: legacy run memory marker: %w", err)
+		}
 	}
 	for _, col := range []struct{ name, decl string }{
 		{"computer_id", "TEXT NOT NULL DEFAULT ''"},
@@ -931,6 +1044,13 @@ type BatchEntry struct {
 // step must follow the previous recorded step's digest exactly; a gap or a
 // conflicting existing step is refused.
 func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, step TapeStep, eventReceiptJSON, payloadReceiptJSON []byte, entries []BatchEntry) error {
+	return c.RecordBatchWithRunMemory(ctx, verifier, step, eventReceiptJSON, payloadReceiptJSON, entries, nil, nil)
+}
+
+// RecordBatchWithRunMemory is RecordBatch plus verified run-memory entries
+// and retirements from the same projection batch, recorded atomically with
+// the tape step and durable cursor.
+func (c *Catalog) RecordBatchWithRunMemory(ctx context.Context, verifier ReceiptVerifier, step TapeStep, eventReceiptJSON, payloadReceiptJSON []byte, entries []BatchEntry, memory []RunMemoryRecord, retires []RunMemoryRetireRecord) error {
 	if err := step.Validate(); err != nil {
 		return err
 	}
@@ -965,8 +1085,11 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 		if err := verifier.VerifyHistoryReceipt(ctx, proofEntry, payloadReceiptJSON); err != nil {
 			return fmt.Errorf("%w: payload receipt verification: %v", ErrCorrupt, err)
 		}
-	} else if step.EventKind == "projection_batch_recorded" || len(entries) > 0 {
+	} else if step.EventKind == "projection_batch_recorded" || len(entries) > 0 || len(memory) > 0 || len(retires) > 0 {
 		return fmt.Errorf("%w: a projection batch step requires both signed pin receipts", ErrCorrupt)
+	}
+	if err := validateRunMemoryBatch(step, memory, retires, hasProof); err != nil {
+		return err
 	}
 	ordinals := map[OpOrdinal]string{}
 	for i, be := range entries {
@@ -1066,6 +1189,9 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 		if err := insertEntryTx(ctx, tx, be.Identity, be.Entry); err != nil {
 			return err
 		}
+	}
+	if err := insertRunMemoryTx(ctx, tx, step, memory, retires); err != nil {
+		return err
 	}
 	if !hasCursor {
 		return fmt.Errorf("%w: verified cursor unavailable after recording tape step %d", ErrCorrupt, step.Sequence)

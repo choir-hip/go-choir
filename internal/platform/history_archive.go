@@ -1,9 +1,11 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/historyarchive"
 	"github.com/yusefmosiah/go-choir/internal/historycatalog"
+	"github.com/yusefmosiah/go-choir/internal/s3cold"
 	"github.com/yusefmosiah/go-choir/internal/tapestore"
 )
 
@@ -36,8 +39,9 @@ type cachedHistoryIndex struct {
 // historyLocatorCacheLimit bounds how many lazy host locators the in-memory
 // disposable index retains per computer. The opaque handle deterministically
 // resolves any older handle again from the canonical append receipt and tape,
-// so retention never grows with the length of a caught-up history.
-const historyLocatorCacheLimit = 128
+// so retention never grows with the length of a caught-up history. A variable
+// only so a focused test can exercise the eviction path at a small bound.
+var historyLocatorCacheLimit = 128
 
 // historyIndexSlotLimit bounds the number of computers whose disposable index
 // cache is retained at once (least recently used computer slots are evicted;
@@ -235,34 +239,231 @@ func (s *Service) resolveHistoryLocator(ctx context.Context, computerID, token s
 		return historyarchive.Locator{}, historyarchive.ErrNotFound
 	}
 	row, rawReceipt, err := scanExpandedAppendReceipt(s.store.db.QueryRowContext(ctx, `SELECT `+appendReceiptRowColumns+` FROM computer_event_append_receipts WHERE computer_id=? AND event_digest=?`, computerID, digest))
-	if errors.Is(err, sql.ErrNoRows) {
-		var ownerComputer string
-		otherErr := s.store.db.QueryRowContext(ctx, `SELECT computer_id FROM computer_event_append_receipts WHERE event_digest=? LIMIT 1`, digest).Scan(&ownerComputer)
-		if otherErr == nil && ownerComputer != computerID {
-			return historyarchive.Locator{}, historyarchive.ErrForbidden
-		}
-		return historyarchive.Locator{}, historyarchive.ErrNotFound
+	if err == nil {
+		return s.verifyHistoryLocator(ctx, computerID, digest, row, rawReceipt, nil, nil)
 	}
-	if err != nil {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return historyarchive.Locator{}, fmt.Errorf("%w: append receipt: %v", historyarchive.ErrUnavailable, err)
 	}
-	if row.ComputerID != computerID || row.EventDigest != digest || row.EventKind != string(computerevent.EventProjectionBatchRecorded) {
-		return historyarchive.Locator{}, historyarchive.ErrCorrupt
+	var ownerComputer string
+	otherErr := s.store.db.QueryRowContext(ctx, `SELECT computer_id FROM computer_event_append_receipts WHERE event_digest=? LIMIT 1`, digest).Scan(&ownerComputer)
+	if otherErr == nil && ownerComputer != computerID {
+		return historyarchive.Locator{}, historyarchive.ErrForbidden
 	}
+	if otherErr != nil && !errors.Is(otherErr, sql.ErrNoRows) {
+		return historyarchive.Locator{}, fmt.Errorf("%w: append receipt scope: %v", historyarchive.ErrUnavailable, otherErr)
+	}
+	// No hot append receipt: the canonical receipt may have been archived to
+	// S3 by receipt_archive.go. Read the sealed event to learn its sequence,
+	// find the one archive span that covers it, fetch that one object with its
+	// recorded SHA-256/size and verify the exact archived row, its signed event
+	// head receipt and both pin receipts. Nothing is rehydrated or written to
+	// the hot table, and a missing or corrupt archive is a visible refusal.
 	tape := s.tapeReader()
-	eventJSON, _, err := tape.Read(computerID, tapestore.NSEvent, digest)
-	if err != nil {
-		return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrUnavailable, err)
+	eventJSON, _, rerr := tape.Read(computerID, tapestore.NSEvent, digest)
+	if rerr != nil {
+		switch {
+		case errors.Is(rerr, tapestore.ErrNotFound):
+			return historyarchive.Locator{}, historyarchive.ErrNotFound
+		case errors.Is(rerr, tapestore.ErrColdStoreUnavailable):
+			return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrUnavailable, rerr)
+		case errors.Is(rerr, tapestore.ErrCorrupt), errors.Is(rerr, tapestore.ErrDigestMismatch), errors.Is(rerr, tapestore.ErrUnsupportedVersion):
+			return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrCorrupt, rerr)
+		default:
+			return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrUnavailable, rerr)
+		}
 	}
 	if computerevent.DigestBytes(eventJSON) != digest {
 		return historyarchive.Locator{}, historyarchive.ErrCorrupt
 	}
-	event, err := computerevent.DecodeHistoricEvent(eventJSON)
+	event, derr := computerevent.DecodeHistoricEvent(eventJSON)
+	if derr != nil {
+		return historyarchive.Locator{}, fmt.Errorf("%w: decode event: %v", historyarchive.ErrCorrupt, derr)
+	}
+	if event.ComputerID != computerID {
+		return historyarchive.Locator{}, historyarchive.ErrForbidden
+	}
+	span, found, serr := s.archivedReceiptSpan(ctx, computerID, event.Sequence)
+	if serr != nil {
+		return historyarchive.Locator{}, serr
+	}
+	if !found {
+		return historyarchive.Locator{}, historyarchive.ErrNotFound
+	}
+	row, rawReceipt, ferr := s.fetchArchivedAppendReceipt(ctx, computerID, digest, event.Sequence, span)
+	if ferr != nil {
+		return historyarchive.Locator{}, ferr
+	}
+	return s.verifyHistoryLocator(ctx, computerID, digest, row, rawReceipt, eventJSON, &event)
+}
+
+// archivedReceiptSpan is the one computer_event_receipt_archives row covering
+// a sequence: the object key and the exact SHA-256/size/row count it was
+// uploaded and committed with.
+type archivedReceiptSpan struct {
+	minSeq, maxSeq      int64
+	rowCount, sizeBytes int64
+	s3Key, sha256       string
+}
+
+func (s *Service) archivedReceiptSpan(ctx context.Context, computerID string, sequence uint64) (archivedReceiptSpan, bool, error) {
+	if sequence > uint64(^uint64(0)>>1) {
+		return archivedReceiptSpan{}, false, historyarchive.ErrCorrupt
+	}
+	seq := int64(sequence)
+	rows, err := s.store.db.QueryContext(ctx, `SELECT min_seq, max_seq, row_count, s3_key, sha256, size_bytes
+		FROM computer_event_receipt_archives
+		WHERE computer_id=? AND min_seq<=? AND max_seq>=?
+		ORDER BY min_seq DESC, max_seq DESC LIMIT 2`, computerID, seq, seq)
 	if err != nil {
-		return historyarchive.Locator{}, fmt.Errorf("%w: decode event: %v", historyarchive.ErrCorrupt, err)
+		return archivedReceiptSpan{}, false, fmt.Errorf("%w: receipt archive metadata: %v", historyarchive.ErrUnavailable, err)
+	}
+	defer rows.Close()
+	var out archivedReceiptSpan
+	n := 0
+	for rows.Next() {
+		var span archivedReceiptSpan
+		if err := rows.Scan(&span.minSeq, &span.maxSeq, &span.rowCount, &span.s3Key, &span.sha256, &span.sizeBytes); err != nil {
+			return archivedReceiptSpan{}, false, fmt.Errorf("%w: receipt archive metadata: %v", historyarchive.ErrUnavailable, err)
+		}
+		n++
+		if n > 1 {
+			return archivedReceiptSpan{}, false, fmt.Errorf("%w: conflicting receipt archive spans cover sequence %d", historyarchive.ErrCorrupt, sequence)
+		}
+		out = span
+	}
+	if err := rows.Err(); err != nil {
+		return archivedReceiptSpan{}, false, fmt.Errorf("%w: receipt archive metadata: %v", historyarchive.ErrUnavailable, err)
+	}
+	if n == 0 {
+		return archivedReceiptSpan{}, false, nil
+	}
+	if out.minSeq <= 0 || out.maxSeq < out.minSeq || seq < out.minSeq || seq > out.maxSeq ||
+		out.rowCount <= 0 || out.sizeBytes <= 0 || strings.TrimSpace(out.s3Key) == "" ||
+		!computerevent.IsSHA256(out.sha256) {
+		return archivedReceiptSpan{}, false, fmt.Errorf("%w: receipt archive metadata is invalid for sequence %d", historyarchive.ErrCorrupt, sequence)
+	}
+	return out, true, nil
+}
+
+// coldFetcher returns the attached tape cold fetcher; the same S3 client reads
+// archived append receipts, so no second object-store configuration exists.
+func (s *Service) coldFetcher() tapestore.ColdFetcher {
+	if s == nil {
+		return nil
+	}
+	s.tapeReaderMu.Lock()
+	defer s.tapeReaderMu.Unlock()
+	return s.tapeColdFetcher
+}
+
+func (s *Service) fetchArchivedAppendReceipt(ctx context.Context, computerID, digest string, sequence uint64, span archivedReceiptSpan) (computerevent.HeadReceiptRow, []byte, error) {
+	fetcher := s.coldFetcher()
+	if fetcher == nil {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: no object store is attached for archived append receipts", historyarchive.ErrUnavailable)
+	}
+	dir, err := os.MkdirTemp("", "choir-history-receipt-*")
+	if err != nil {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive temp dir: %v", historyarchive.ErrUnavailable, err)
+	}
+	defer os.RemoveAll(dir)
+	local := filepath.Join(dir, "archive.jsonl.gz")
+	n, err := fetcher.Fetch(ctx, span.s3Key, local, span.sha256)
+	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return computerevent.HeadReceiptRow{}, nil, ctx.Err()
+		}
+		switch {
+		case errors.Is(err, s3cold.ErrNotFound), errors.Is(err, os.ErrNotExist):
+			return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrUnavailable, span.s3Key, err)
+		case errors.Is(err, s3cold.ErrDigestMismatch):
+			return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrCorrupt, span.s3Key, err)
+		default:
+			return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrUnavailable, span.s3Key, err)
+		}
+	}
+	if n != span.sizeBytes {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s is %d bytes, archive row says %d", historyarchive.ErrCorrupt, span.s3Key, n, span.sizeBytes)
+	}
+	raw, err := os.ReadFile(local)
+	if err != nil {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: read receipt archive object: %v", historyarchive.ErrUnavailable, err)
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != span.sha256 {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s digest mismatch", historyarchive.ErrCorrupt, span.s3Key)
+	}
+	archive := receiptArchiveRow{
+		computerID: computerID, minSeq: span.minSeq, maxSeq: span.maxSeq, rowCount: span.rowCount,
+		s3Key: span.s3Key, sha256: span.sha256, sizeBytes: span.sizeBytes,
+	}
+	var (
+		row    computerevent.HeadReceiptRow
+		stored string
+		found  bool
+	)
+	count, err := scanReceiptArchiveObject(local, archive, func(l receiptArchiveLine) error {
+		if l.Sequence != int64(sequence) {
+			return nil
+		}
+		if found {
+			return fmt.Errorf("duplicate archived receipt for sequence %d", l.Sequence)
+		}
+		if l.EventDigest != digest || l.EventKind != receiptArchiveKind {
+			return fmt.Errorf("archived receipt at sequence %d does not match event digest or kind", l.Sequence)
+		}
+		row = computerevent.HeadReceiptRow{
+			ComputerID: l.ComputerID, Sequence: uint64(l.Sequence), EventKind: l.EventKind,
+			EventDigest: l.EventDigest, RequestCommitment: l.RequestCommitment,
+			EventPinReceiptDigest: l.EventPinReceiptDigest, ReceiptID: l.EventHeadReceiptID,
+		}
+		stored = l.EventHeadReceiptJSON
+		found = true
+		return nil
+	})
+	if err != nil {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrCorrupt, span.s3Key, err)
+	}
+	if count != span.rowCount {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s holds %d rows, archive row says %d", historyarchive.ErrCorrupt, span.s3Key, count, span.rowCount)
+	}
+	if !found {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s has no receipt for sequence %d", historyarchive.ErrCorrupt, span.s3Key, sequence)
+	}
+	rawReceipt, err := expandAppendReceipt(row, stored)
+	if err != nil {
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: expand archived event head receipt: %v", historyarchive.ErrCorrupt, err)
+	}
+	return row, rawReceipt, nil
+}
+
+func (s *Service) verifyHistoryLocator(ctx context.Context, computerID, digest string, row computerevent.HeadReceiptRow, rawReceipt, eventJSON []byte, decoded *computerevent.Event) (historyarchive.Locator, error) {
+	if row.ComputerID != computerID || row.EventDigest != digest || row.EventKind != string(computerevent.EventProjectionBatchRecorded) {
+		return historyarchive.Locator{}, historyarchive.ErrCorrupt
+	}
+	tape := s.tapeReader()
+	var event computerevent.Event
+	if decoded == nil {
+		var err error
+		eventJSON, _, err = tape.Read(computerID, tapestore.NSEvent, digest)
+		if err != nil {
+			if errors.Is(err, tapestore.ErrNotFound) {
+				return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrUnavailable, err)
+			}
+			return historyarchive.Locator{}, fmt.Errorf("%w: event: %v", historyarchive.ErrUnavailable, err)
+		}
+		if computerevent.DigestBytes(eventJSON) != digest {
+			return historyarchive.Locator{}, historyarchive.ErrCorrupt
+		}
+		event, err = computerevent.DecodeHistoricEvent(eventJSON)
+		if err != nil {
+			return historyarchive.Locator{}, fmt.Errorf("%w: decode event: %v", historyarchive.ErrCorrupt, err)
+		}
+	} else {
+		event = *decoded
 	}
 	eventDigest, derr := event.Digest()
-	if derr != nil || eventDigest != digest || event.ComputerID != computerID || event.Sequence != row.Sequence || string(event.EventKind) != row.EventKind {
+	if derr != nil || eventDigest != digest || event.ComputerID != computerID || event.Sequence != row.Sequence || string(event.EventKind) != row.EventKind || event.RequestCommitment != row.RequestCommitment {
 		return historyarchive.Locator{}, historyarchive.ErrCorrupt
 	}
 	keys := s.ControlKeyResolver()
@@ -276,13 +477,16 @@ func (s *Service) resolveHistoryLocator(ctx context.Context, computerID, token s
 	if err := computerevent.RequireEventHeadFields(receipt); err != nil {
 		return historyarchive.Locator{}, fmt.Errorf("%w: event head receipt fields: %v", historyarchive.ErrCorrupt, err)
 	}
+	if receipt.ReceiptID != row.ReceiptID {
+		return historyarchive.Locator{}, fmt.Errorf("%w: event head receipt id does not match row", historyarchive.ErrCorrupt)
+	}
 	if err := receipt.Verify(keys); err != nil {
 		return historyarchive.Locator{}, fmt.Errorf("%w: event head receipt: %v", historyarchive.ErrCorrupt, err)
 	}
 	strField := func(name string) string { v, _ := receipt.KindFields[name].(string); return v }
 	if strField("computer_id") != computerID || strField("event_digest") != digest ||
 		strField("event_kind") != string(event.EventKind) || strField("previous_head") != event.PreviousHead ||
-		strField("request_commitment") != event.RequestCommitment {
+		strField("request_commitment") != event.RequestCommitment || !receiptFieldEquals(receipt, "sequence", row.Sequence) {
 		return historyarchive.Locator{}, historyarchive.ErrCorrupt
 	}
 	pins, ok := receiptPinDigests(receipt.KindFields)
@@ -330,6 +534,22 @@ func (s *Service) resolveHistoryLocator(ctx context.Context, computerID, token s
 		return historyarchive.Locator{}, fmt.Errorf("%w: locator: %v", historyarchive.ErrCorrupt, err)
 	}
 	return loc, nil
+}
+
+func receiptFieldEquals(receipt computerevent.Receipt, name string, want any) bool {
+	actual, ok := receipt.KindFields[name]
+	if !ok {
+		return false
+	}
+	aj, err := computerevent.CanonicalJSON(actual)
+	if err != nil {
+		return false
+	}
+	wj, err := computerevent.CanonicalJSON(want)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(aj, wj)
 }
 
 // HandleComputerEventHistory is GET /internal/computers/events/history:

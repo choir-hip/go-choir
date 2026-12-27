@@ -168,3 +168,102 @@ func (rt *Runtime) ListOwnerEventsNewest(ctx context.Context, ownerID string, li
 	}
 	return rt.store.ListEventsByOwner(ctx, ownerID, limit)
 }
+
+type runMemoryHistoryReader interface {
+	ReadRunMemoryEntries(ctx context.Context, auth historycatalog.Authz, ownerID, runID string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error)
+	ReadRunMemoryEntriesForAgent(ctx context.Context, auth historycatalog.Authz, ownerID, agentID string, kinds []string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error)
+}
+
+// ListRunMemoryEntries reads one run's durable run memory from the verified
+// archive when a reader is installed and coverage is complete through the
+// exact projection head, falling back to the complete hot store only on
+// incomplete coverage. Unavailable/corrupt archive data is a visible refusal.
+func (rt *Runtime) ListRunMemoryEntries(ctx context.Context, ownerID, runID string) ([]types.RunMemoryEntry, error) {
+	if rt == nil || rt.store == nil {
+		return nil, errors.New("runtime: store unavailable")
+	}
+	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
+	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" && runID != "" {
+		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
+			entries, err := reader.ReadRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, runID, headSeq, headDigest)
+			if err == nil {
+				return entries, nil
+			}
+			if !errors.Is(err, historycatalog.ErrIncomplete) {
+				return nil, err
+			}
+		}
+	}
+	return rt.store.ListRunMemoryEntries(ctx, ownerID, runID)
+}
+
+// ListRunMemoryEntriesForAgent reads one agent's durable run memory across
+// runs from the verified archive when covered, falling back to the hot store
+// only on incomplete coverage.
+func (rt *Runtime) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, agentID string, kinds []string) ([]types.RunMemoryEntry, error) {
+	if rt == nil || rt.store == nil {
+		return nil, errors.New("runtime: store unavailable")
+	}
+	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
+	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" && agentID != "" {
+		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
+			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, kinds, headSeq, headDigest)
+			if err == nil {
+				return entries, nil
+			}
+			if !errors.Is(err, historycatalog.ErrIncomplete) {
+				return nil, err
+			}
+		}
+	}
+	return rt.store.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, kinds)
+}
+
+// ListRunEvents reads a run's events (the compaction-summary event-ledger
+// read among others) from the verified archive when covered, falling back to
+// the hot store only on incomplete coverage.
+func (rt *Runtime) ListRunEvents(ctx context.Context, ownerID, runID string, after int64, limit int) ([]types.EventRecord, error) {
+	if rt == nil || rt.store == nil {
+		return nil, errors.New("runtime: store unavailable")
+	}
+	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
+	if reader := rt.runHistoryReader(); reader != nil && ownerID != "" && runID != "" {
+		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
+			page, err := reader.ReadRunEvents(ctx, rt.historyAuth(ownerID), runID, after, limit, headSeq, headDigest)
+			if err == nil {
+				return page.Events, nil
+			}
+			if !errors.Is(err, historycatalog.ErrIncomplete) {
+				return nil, err
+			}
+		}
+	}
+	return rt.store.ListEventsAfter(ctx, runID, after, limit)
+}
+
+// runtimeCursorStore is the runtime's archive-aware view of the narrow
+// run-memory store used by reductions, cursors and cell fates. Writes go to
+// the store; reads use the verified archive when covered.
+type runtimeCursorStore struct{ rt *Runtime }
+
+func (s runtimeCursorStore) AppendRunMemoryEntry(ctx context.Context, entry types.RunMemoryEntry) (types.RunMemoryEntry, error) {
+	return s.rt.store.AppendRunMemoryEntry(ctx, entry)
+}
+
+func (s runtimeCursorStore) ListRunMemoryEntries(ctx context.Context, ownerID, runID string) ([]types.RunMemoryEntry, error) {
+	return s.rt.ListRunMemoryEntries(ctx, ownerID, runID)
+}
+
+func (s runtimeCursorStore) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, agentID string, kinds []string) ([]types.RunMemoryEntry, error) {
+	return s.rt.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, kinds)
+}
+
+func (rt *Runtime) cursorStore() rlmCursorStore {
+	if rt == nil || rt.store == nil {
+		return nil
+	}
+	if rt.runHistoryReader() == nil {
+		return rt.store
+	}
+	return runtimeCursorStore{rt: rt}
+}

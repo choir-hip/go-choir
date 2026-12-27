@@ -800,7 +800,7 @@ func (rt *Runtime) researchBriefOpening(ctx context.Context, rec *types.RunRecor
 		return nil
 	}
 	// A resume replays the first message it stored: no brief and no digest.
-	if entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID); err == nil && len(entries) > 0 {
+	if entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID); err == nil && len(entries) > 0 {
 		return nil
 	}
 	// The digest is built from the store at the same time as the brief's corpus
@@ -844,7 +844,7 @@ func (rt *Runtime) researchBriefOpeningCore(ctx context.Context, rec *types.RunR
 		b.res = researchBriefResult{outcome: briefSkipped, reason: reason, text: briefNoBriefText(why)}
 		return done()
 	}
-	entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
 	if err == nil && len(entries) > 0 {
 		return nil
 	}

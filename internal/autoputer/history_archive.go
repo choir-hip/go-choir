@@ -80,6 +80,20 @@ func openHistoryArchive(catalogPath string, computerID string, db *store.Store, 
 	}, nil
 }
 
+// historyArchiveStartupOption opens the guest history catalog and returns the
+// runtime option that installs it. If the catalog cannot be opened safely
+// (damage, mutation, unsupported state), it returns a refusing reader instead
+// of nil: only incomplete coverage may fall back to the hot store, so a
+// damaged catalog must make archive-backed historical reads visibly refuse
+// while canonical guest writes and boot remain available.
+func historyArchiveStartupOption(catalogPath, computerID string, db *store.Store, eventClient *computerevent.HTTPClient, cipher *computerevent.PrivateArtifactCipher, keys computerevent.KeyResolver) (*historyArchiveRuntime, agentcore.RuntimeOption, error) {
+	archive, err := openHistoryArchive(catalogPath, computerID, db, eventClient, cipher, keys)
+	if err != nil {
+		return nil, agentcore.WithRunHistoryReader(historyread.NewRefusingHistoryReader(err)), err
+	}
+	return archive, archive.RuntimeOption(), nil
+}
+
 // RuntimeOption installs the real archive-backed reader in runtime
 // construction.
 func (h *historyArchiveRuntime) RuntimeOption() agentcore.RuntimeOption {

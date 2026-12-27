@@ -51,9 +51,12 @@ type runMemoryManager struct {
 	// as the start of its memory (not a replay of an earlier activation).
 	startedFresh bool
 	store        *runtimestore.Store
-	rec          *types.RunRecord
-	cfg          provideriface.Config
-	emit         provideriface.EventEmitFunc
+	// history, when set by runtime construction, serves archived run-memory
+	// and run-event reads under the incomplete-only fallback policy.
+	history *Runtime
+	rec     *types.RunRecord
+	cfg     provideriface.Config
+	emit    provideriface.EventEmitFunc
 	// contextModel only sizes the context window for the compaction
 	// threshold. No model call is made from it: a compaction asks the
 	// thread (toolregistry.ThreadCall).
@@ -77,6 +80,25 @@ func newRunMemoryManager(store *runtimestore.Store, rec *types.RunRecord, cfg pr
 	}
 }
 
+func (m *runMemoryManager) withHistoryReader(rt *Runtime) *runMemoryManager {
+	m.history = rt
+	return m
+}
+
+func (m *runMemoryManager) listRunMemoryEntries(ctx context.Context, ownerID, runID string) ([]types.RunMemoryEntry, error) {
+	if m.history != nil {
+		return m.history.ListRunMemoryEntries(ctx, ownerID, runID)
+	}
+	return m.store.ListRunMemoryEntries(ctx, ownerID, runID)
+}
+
+func (m *runMemoryManager) listRunEvents(ctx context.Context, ownerID, runID string, after int64, limit int) ([]types.EventRecord, error) {
+	if m.history != nil {
+		return m.history.ListRunEvents(ctx, ownerID, runID, after, limit)
+	}
+	return m.store.ListEventsAfter(ctx, runID, after, limit)
+}
+
 func (m *runMemoryManager) withPromptBudget(contextModel string, promptOverheadTokens int) *runMemoryManager {
 	m.contextModel = contextModel
 	m.promptOverheadTokens = promptOverheadTokens
@@ -91,7 +113,7 @@ func (m *runMemoryManager) withRunContext(resumeTurn, refreshTurn func() json.Ra
 }
 
 func (m *runMemoryManager) initialize(ctx context.Context, initialMessages []json.RawMessage) ([]json.RawMessage, error) {
-	entries, err := m.store.ListRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
+	entries, err := m.listRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +188,7 @@ func (m *runMemoryManager) carryActorConversation(ctx context.Context, ownerID, 
 	sourceRunID := strings.TrimSpace(metadataStringValue(m.rec.Metadata, runMetadataActorRewarmSource))
 	var priorEntries []types.RunMemoryEntry
 	if sourceRunID != "" && sourceRunID != runID {
-		entries, err := m.store.ListRunMemoryEntries(ctx, ownerID, sourceRunID)
+		entries, err := m.listRunMemoryEntries(ctx, ownerID, sourceRunID)
 		if err != nil {
 			return fmt.Errorf("load actor conversation %s: %w", sourceRunID, err)
 		}
@@ -506,7 +528,7 @@ func (m *runMemoryManager) appendMessages(ctx context.Context, msgs []json.RawMe
 }
 
 func (m *runMemoryManager) contextMessages(ctx context.Context) ([]json.RawMessage, error) {
-	entries, err := m.store.ListRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
+	entries, err := m.listRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +536,7 @@ func (m *runMemoryManager) contextMessages(ctx context.Context) ([]json.RawMessa
 }
 
 func (m *runMemoryManager) compactIfNeeded(ctx context.Context, reason string, force bool) (bool, error) {
-	entries, err := m.store.ListRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
+	entries, err := m.listRunMemoryEntries(ctx, m.rec.OwnerID, m.rec.RunID)
 	if err != nil {
 		return false, err
 	}
@@ -644,7 +666,7 @@ func canCheckpointRunEventLedger(reason string) bool {
 }
 
 func (m *runMemoryManager) compactRunEventLedger(ctx context.Context, entries []types.RunMemoryEntry, reason string) (bool, error) {
-	eventsForRun, err := m.store.ListEvents(ctx, m.rec.RunID, 500)
+	eventsForRun, err := m.listRunEvents(ctx, m.rec.OwnerID, m.rec.RunID, 0, 500)
 	if err != nil {
 		return false, err
 	}
