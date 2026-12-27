@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Headless computation works. Physical mobile mounting in an ordinary app is unproved.
+    believed_state: Android showcase rendered A, recalculated offline and retained seven days on B. Ordinary mobile mounting is unproved.
     main_uncertainty: Does each installed host connect to the widget without replicating app logic in native code?
-    next_observation: Same-frame control and clean release app on an iPhone, then Android under the Mac lock.
-  blocker_or_risk: Device access, signing and Play account readiness are unverified. A placeholder or simulator alone cannot decide feasibility.
-  next_action: Reconcile main, run scripts/check-live-paper-health, inventory devices and signing without printing identifiers, then freeze the port fixture and Exact 2 reference build.
+    next_observation: Compare the ordinary Android release and the signed iPhone control and release with the same frames.
+  blocker_or_risk: Both phones are connected and a development profile matches. Play readiness remains unverified. A placeholder or simulator alone cannot decide feasibility.
+  next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
 ---
 

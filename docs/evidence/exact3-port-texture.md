@@ -74,10 +74,42 @@ constructs a fresh graph. We explicitly transferred only days. The two valid
   without stage replacements. A widget success alone cannot clear a cutover.
   Upstream maintenance of these preview surfaces remains uncertain.
 
+## Physical controls on 2026-12-27
+
+At Exact 3 `f120c7b3c7`, the Android upstream showcase on a Moto g stylus
+5G (2023), Android 14, rendered the port fixture in its mortgage slot.
+The stock demo labels still say mortgage and quiz. A loopback fixture server
+answered meta with digest 0, mortgage with A then B, and the required second
+quiz slot with B throughout. The unrelated feed was unavailable by design.
+The upstream build script stopped before installation so the device and port
+could be selected explicitly. The Activity and renderer were unchanged.
+
+- Connect with `adb reverse tcp:18787 tcp:18787`, pass the Activity extra
+  `sdui_base_url=http://127.0.0.1:18787` and tap X3WD Widgets. A mounted
+  with rc 0, a visible chart and “Containers waiting: 360”.
+- Remove that reverse mapping and drag the slider from (190,1238) to
+  (300,1238) over 500 ms at 1080×2400. The chart changed and the count
+  became 840 with the fixture unreachable.
+- Restore the mapping, serve B for mortgage and tap the widget tab again.
+  B mounted with rc 0 and preserved seven days, giving 7 × (120 − 10) = 770.
+  This was an explicit refetch in the same process. It proves neither push
+  delivery nor survival after process death.
+
+SHA-256 receipts for the release-mode, debug-signed showcase and wire bodies
+
+```text
+deed93cccae39e5cde44437eff3054bbc031378e5fc65dca1241baedeb944ea9  SduiDemo.apk
+0b0136ab2707010f81d331a1fdf31a44a1a62f8cb0fa8674c0a6c9559f2cd17e  a.bin (198 bytes)
+6746599e6ad25998bdec1719af6e2e59aa494506f4e04d99efa46a14533cf4b1  b.bin (222 bytes)
+```
+
+Exact 2 reference inventory only. The Moto has lab 1.1 build 516592.
+The paired iPhone 14 Pro Max has Choir 1.1 build 510786. Neither build
+was replaced. Matched journey and accessibility captures are still due.
+
 ## Release decision
 
-Owner sequence, 2026-12-27. These are proposed acceptance tests. Only the
-headless results above are observed. Keep the current preview separate.
+Owner sequence, 2026-12-27. These are proposed acceptance tests. See the device observations above for partial results. Keep the current preview separate.
 
 1. **Mobile first.** Use the same compiled fixture on iOS and Android.
    Run the upstream [iOS](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/apps/sdui-demo/ios/SduiDemoViewController.swift#L518)
