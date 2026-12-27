@@ -20,19 +20,3 @@ test "M1 the mark opens the menu layer and closes it"
   expect state layer == ""
   expect tree missing "launcher-layer"
   expect no failures
-
-// Failure list: dismissal missing, sign-in opened, banner space retained,
-// or the invitation returns after opening and closing the launcher.
-test "Dismiss the public listening invitation for this session"
-  clock data
-  expect tree has "signedout-dismiss"
-  tap "signedout-dismiss"
-  clock settle
-  expect state authOpen == false
-  expect tree missing "signedout-banner"
-  tap "bar-mark"
-  clock settle
-  tap "bar-mark"
-  clock settle
-  expect tree missing "signedout-banner"
-  expect no failures

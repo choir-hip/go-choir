@@ -43,11 +43,11 @@ members Autoradio
     after(100, bumpLock)
   // The card is the first thing in the bar's own column (bar.contract), so it sits whole above the bar at every bar height (the "On:" line, the now-playing strip, the answer card). Not over the code screen, a
   // sheet, the launcher, the bar's field or any keyboard (exactViewport: the one general keyboard fact), the content controls, the reader's aim row or a web layer.
-  // Session-only. A new sign-out epoch starts with the invitation visible.
-  state hiddenInvitation = "never"
+  // Session-only. Each sign-out starts with the invitation visible.
+  state hiddenInvitation = false
   action dismissInvitation
-    hiddenInvitation = signedOutTick
-  derive accountNoticeOn = acs.message != "" and (acs.state != "signedOut" or hiddenInvitation != signedOutTick)
+    hiddenInvitation = true
+  derive accountNoticeOn = acs.message != "" and (acs.state != "signedOut" or not hiddenInvitation)
   derive bannerOn = (accountNoticeOn or dss.active) and not authOpen and not siv.pending and layer == "" and barFocused == false and ctlUp == false and spVp.keyboardHeight < 120 and (raim.address == "" or raim.address != pg.top) and webUrl == "" and (sheet == "" or sheetFor != pg.top)
   resource acs = accountState(`${au.signedIn}|${siv.phase}|${siv.message}|${signedOutTick}|${hpg.visibilityState}|${hpg.hasFocus}|${lockTick}|${hc.mode}|${hpg.platform}`, pg.top, hc.mode, hpg.platform) as shape AccountView else empty()
   mutation acct as shape LabState
@@ -180,6 +180,7 @@ members Autoradio
   task authDone when siv.phase == "done" and authOpen and not pending(siv) and not pending(signedRun) and not pending(revRun) and not pending(signedOpen) key=sivTick
     after(400, finishAuth)
   action signOut
+    hiddenInvitation = false
     namePass = ""
     // The unsent text of a message being written belongs to the account that is leaving (it may quote that account's mail).
     mailFor = ""
