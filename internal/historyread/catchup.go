@@ -133,13 +133,13 @@ func (w *CatchUpWorker) Close() error {
 
 func (w *CatchUpWorker) run(ctx context.Context, done chan struct{}) {
 	defer func() {
-		close(done)
 		w.mu.Lock()
 		if w.done == done {
 			w.running = false
 			w.cancel = nil
 			w.done = nil
 		}
+		close(done)
 		w.mu.Unlock()
 	}()
 	backoff := catchUpInitialBackoff
@@ -163,14 +163,13 @@ func (w *CatchUpWorker) run(ctx context.Context, done chan struct{}) {
 				backoff = catchUpInitialBackoff
 				continue
 			}
+			// Leave wakes coalesced. New writes cannot repair an outage,
+			// and the next drain reads the latest head anyway.
 			timer := time.NewTimer(backoff)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 				return
-			case <-w.wake:
-				timer.Stop()
-				backoff = catchUpInitialBackoff
 			case <-timer.C:
 				backoff *= 2
 				if backoff > catchUpMaxBackoff {

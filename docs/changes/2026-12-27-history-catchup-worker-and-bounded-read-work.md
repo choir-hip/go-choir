@@ -38,3 +38,12 @@ remains as a non-blocking compatibility adapter while production installs the
 worker notifier. No feature switch was added.
 Undo: Revert the commits on this working branch; they are additive to the
 storage redesign branch and not deployed.
+
+Review reproduced a second attempt before the first retry deadline when a
+write arrived during a transient outage. Notifications now stay coalesced
+until the timer expires. Shutdown publishes completion after clearing worker
+state so an immediate restart sees an idle worker. The virtual-clock test
+failed before the fix and passed across three retry intervals afterward.
+Local race runs passed for historyread, historycatalog, historyarchive and
+the seven RuntimeHistoryArchive/HistoryCatchUp integration tests. Revert
+this correction to restore wake-interruptible retries. No live proof.

@@ -155,3 +155,11 @@ Remaining limits: no deployed/live measurement or activation; catalog `Open`
 still validates the step prefix once linearly; the single SQLite catalog
 connection serializes worker writes with route reads; catch-up backlog
 latency is unmeasured.
+
+### Catch-up under sustained writes
+
+The transient retry select accepts a write notification and resets the delay.
+A busy guest can therefore retry an unavailable archive once per commit.
+Also, the worker signals completion before clearing its running flag, so
+immediate restart can be ignored. Require virtual-time retry spacing under
+queued writes and completion after state cleanup. Production impact unmeasured.
