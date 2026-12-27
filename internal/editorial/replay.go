@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/frontoverlay"
 	"github.com/yusefmosiah/go-choir/internal/frontrank"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/sectionlist"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
@@ -140,7 +143,29 @@ func trackedObjectKind(kind objectgraph.ObjectKind) bool {
 	return false
 }
 
-func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, affectedPubs map[string]bool, affectedAll *bool) error {
+type applyScope struct {
+	pubs map[string]bool
+	docs map[string]bool
+	all  bool
+}
+
+func newApplyScope() *applyScope {
+	return &applyScope{pubs: map[string]bool{}, docs: map[string]bool{}}
+}
+
+func (s *applyScope) addPub(id string) {
+	if id = strings.TrimSpace(id); id != "" {
+		s.pubs[id] = true
+	}
+}
+
+func (s *applyScope) addDoc(id string) {
+	if id = strings.TrimSpace(id); id != "" {
+		s.docs[id] = true
+	}
+}
+
+func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, scope *applyScope) error {
 	for opIndex, op := range ev.Batch.Ops {
 		switch strings.TrimSpace(op.Kind) {
 		case "object_recorded":
@@ -152,35 +177,79 @@ func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, affectedPubs
 				return fmt.Errorf("object op %d has no identity", opIndex)
 			}
 			pubID, docID := objectScope(obj)
-			rawObj, err := op.Body, error(nil)
-			if err != nil {
-				return err
-			}
-			// Store the canonical object JSON (the op body is the exact
-			// production object_recorded representation).
-			if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_objects(canonical_id, object_kind, publication_id, doc_id, sequence, op_index, object_json)
+			rawObj := op.Body
+			res, err := tx.ExecContext(ctx, `INSERT INTO editorial_objects(canonical_id, object_kind, publication_id, doc_id, sequence, op_index, object_json)
 				VALUES (?,?,?,?,?,?,?)
 				ON CONFLICT(canonical_id) DO UPDATE SET
 				  object_kind=excluded.object_kind, publication_id=excluded.publication_id, doc_id=excluded.doc_id,
 				  sequence=excluded.sequence, op_index=excluded.op_index, object_json=excluded.object_json
 				WHERE excluded.sequence > editorial_objects.sequence OR (excluded.sequence = editorial_objects.sequence AND excluded.op_index > editorial_objects.op_index)`,
-				obj.CanonicalID, string(obj.ObjectKind), pubID, docID, ev.Sequence, opIndex, string(rawObj)); err != nil {
+				obj.CanonicalID, string(obj.ObjectKind), pubID, docID, ev.Sequence, opIndex, string(rawObj))
+			if err != nil {
 				return err
 			}
-			if pubID != "" {
-				affectedPubs[pubID] = true
+			if applied, err := res.RowsAffected(); err != nil {
+				return err
+			} else if applied == 0 {
+				// A newer canonical op already holds this object; a delayed
+				// older op cannot change state or dependencies.
+				continue
 			}
 			switch obj.ObjectKind {
 			case "choir.publication", "choir.publication_version", "choir.artifact_manifest":
-				if pubID == "" {
-					*affectedAll = true
+				scope.addPub(pubID)
+				scope.addDoc(docID)
+				if pubID == "" && docID == "" {
+					// No publication or document identity can be indexed;
+					// refuse to silently miss a dependent publication.
+					scope.all = true
 				}
-			case "choir.wm_event", "choir.wm_settlement", "choir.wm_citation":
-				*affectedAll = true
+			case "choir.wm_event":
+				var evt worldmachine.Event
+				if err := json.Unmarshal(obj.Body, &evt); err != nil {
+					if docID != "" {
+						scope.addDoc(docID)
+					} else {
+						scope.all = true
+					}
+					continue
+				}
+				eventID := strings.TrimSpace(evt.Envelope.ID)
+				edoc := strings.TrimSpace(wmEventDocID(evt))
+				if edoc == "" {
+					edoc = docID
+				}
+				oldDoc, err := upsertEventDocTx(ctx, tx, eventID, edoc, ev.Sequence, opIndex)
+				if err != nil {
+					return err
+				}
+				if oldDoc != "" && oldDoc != edoc {
+					scope.addDoc(oldDoc)
+				}
+				if edoc != "" {
+					scope.addDoc(edoc)
+				} else {
+					scope.all = true
+				}
+			case "choir.wm_settlement":
+				var st worldmachine.HorizonSettlement
+				if err := json.Unmarshal(obj.Body, &st); err != nil {
+					return fmt.Errorf("decode world-machine settlement %s: %w", obj.CanonicalID, err)
+				}
+				if err := replaceWMRefsAndCollectDocsTx(ctx, tx, obj.CanonicalID, []string{st.ForecastEventID}, scope); err != nil {
+					return err
+				}
+			case "choir.wm_citation":
+				var c worldmachine.Citation
+				if err := json.Unmarshal(obj.Body, &c); err != nil {
+					return fmt.Errorf("decode world-machine citation %s: %w", obj.CanonicalID, err)
+				}
+				if err := replaceWMRefsAndCollectDocsTx(ctx, tx, obj.CanonicalID, []string{c.FromEventID, c.ToEventID}, scope); err != nil {
+					return err
+				}
 			default:
 				// Other production object kinds are stored for edge lookup but
-				// are not editorial candidates; they do not trigger a witness
-				// recompute.
+				// are not editorial candidates and have no dependency index.
 			}
 		case "object_edge_recorded":
 			var edge objectgraph.Edge
@@ -190,14 +259,20 @@ func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, affectedPubs
 			if strings.TrimSpace(edge.EdgeID) == "" || strings.TrimSpace(edge.FromID) == "" || strings.TrimSpace(edge.ToID) == "" {
 				return fmt.Errorf("edge op %d has no identity", opIndex)
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_edges(edge_id, from_id, to_id, kind, sequence, op_index, edge_json)
+			res, err := tx.ExecContext(ctx, `INSERT INTO editorial_edges(edge_id, from_id, to_id, kind, sequence, op_index, edge_json)
 				VALUES (?,?,?,?,?,?,?)
 				ON CONFLICT(edge_id) DO UPDATE SET
 				  from_id=excluded.from_id, to_id=excluded.to_id, kind=excluded.kind,
 				  sequence=excluded.sequence, op_index=excluded.op_index, edge_json=excluded.edge_json
 				WHERE excluded.sequence > editorial_edges.sequence OR (excluded.sequence = editorial_edges.sequence AND excluded.op_index > editorial_edges.op_index)`,
-				edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), ev.Sequence, opIndex, string(op.Body)); err != nil {
+				edge.EdgeID, edge.FromID, edge.ToID, string(edge.Kind), ev.Sequence, opIndex, string(op.Body))
+			if err != nil {
 				return err
+			}
+			if applied, err := res.RowsAffected(); err != nil {
+				return err
+			} else if applied == 0 {
+				continue
 			}
 			switch edge.Kind {
 			case "has_version", "has_manifest":
@@ -205,15 +280,14 @@ func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, affectedPubs
 					var pubID, docID string
 					err := tx.QueryRowContext(ctx, `SELECT publication_id, doc_id FROM editorial_objects WHERE canonical_id=?`, endpoint).Scan(&pubID, &docID)
 					if err == nil {
-						if pubID != "" {
-							affectedPubs[pubID] = true
-						}
+						scope.addPub(pubID)
+						scope.addDoc(docID)
 					} else if !errors.Is(err, sql.ErrNoRows) {
 						return err
 					}
 				}
 			default:
-				*affectedAll = true
+				// Other edge kinds are not editorial dependencies.
 			}
 		default:
 			// Other batch ops (run memory, desktop state, retire, ...) are not
@@ -222,6 +296,114 @@ func applyEventObjectsTx(ctx context.Context, tx *sql.Tx, ev Event, affectedPubs
 	}
 	return nil
 }
+
+func upsertEventDocTx(ctx context.Context, tx *sql.Tx, eventID, docID string, seq uint64, opIndex int) (string, error) {
+	if strings.TrimSpace(eventID) == "" || strings.TrimSpace(docID) == "" {
+		return "", nil
+	}
+	var oldDoc string
+	err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_event_docs WHERE event_id=?`, eventID).Scan(&oldDoc)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_event_docs(event_id, doc_id, sequence, op_index) VALUES (?,?,?,?)
+		ON CONFLICT(event_id) DO UPDATE SET doc_id=excluded.doc_id, sequence=excluded.sequence, op_index=excluded.op_index
+		WHERE excluded.sequence > editorial_event_docs.sequence OR (excluded.sequence = editorial_event_docs.sequence AND excluded.op_index >= editorial_event_docs.op_index)`,
+		eventID, docID, seq, opIndex); err != nil {
+		return "", err
+	}
+	return oldDoc, nil
+}
+
+func replaceWMRefsAndCollectDocsTx(ctx context.Context, tx *sql.Tx, canonicalID string, eventIDs []string, scope *applyScope) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_wm_refs WHERE object_canonical_id=?`, canonicalID); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, id := range eventIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_wm_refs(object_canonical_id, event_id) VALUES (?,?)`, canonicalID, id); err != nil {
+			return err
+		}
+		var docID string
+		err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_event_docs WHERE event_id=?`, id).Scan(&docID)
+		if err == nil {
+			scope.addDoc(docID)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveAffectedPublicationsTx(ctx context.Context, tx *sql.Tx, scope *applyScope) error {
+	if scope.all {
+		ids, err := allPublicationIDsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			scope.addPub(id)
+		}
+	}
+	// A changed publication/version/manifest object can name its document in
+	// the object row or only in the stored publication state; resolve both.
+	docs := make([]string, 0, len(scope.docs)+len(scope.pubs))
+	seenDocs := map[string]bool{}
+	addDoc := func(doc string) {
+		doc = strings.TrimSpace(doc)
+		if doc != "" && !seenDocs[doc] {
+			seenDocs[doc] = true
+			docs = append(docs, doc)
+		}
+	}
+	for doc := range scope.docs {
+		addDoc(doc)
+	}
+	for pubID := range scope.pubs {
+		if strings.TrimSpace(pubID) == "" {
+			continue
+		}
+		var doc string
+		if err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_objects WHERE publication_id=? AND doc_id<>'' ORDER BY sequence DESC, op_index DESC LIMIT 1`, pubID).Scan(&doc); err == nil {
+			addDoc(doc)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_publications WHERE publication_id=? AND doc_id<>''`, pubID).Scan(&doc); err == nil {
+			addDoc(doc)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	for _, doc := range docs {
+		rows, err := tx.QueryContext(ctx, `SELECT publication_id FROM editorial_objects WHERE doc_id=? AND publication_id<>''
+			UNION SELECT publication_id FROM editorial_publications WHERE doc_id=? AND doc_id<>''`, doc, doc)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			scope.addPub(id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+	}
+	return nil
+}
+
+var materializeHook func(pubID string)
 
 func objectScope(obj objectgraph.Object) (pubID, docID string) {
 	switch obj.ObjectKind {
@@ -270,6 +452,9 @@ func wmEventDocID(ev worldmachine.Event) string {
 }
 
 func materializeAndStorePublicationTx(ctx context.Context, tx *sql.Tx, pubID string) error {
+	if materializeHook != nil {
+		materializeHook(pubID)
+	}
 	state, maxSeq, err := materializePublicationTx(ctx, tx, pubID)
 	if err != nil {
 		return err
@@ -449,7 +634,12 @@ func materializePublicationTx(ctx context.Context, tx *sql.Tx, pubID string) (pu
 		forecastIDs[fc.EventID] = true
 	}
 	if len(forecastIDs) > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT canonical_id, object_kind, object_json, sequence FROM editorial_objects WHERE object_kind IN ('choir.wm_settlement','choir.wm_citation') ORDER BY canonical_id ASC`)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT o.canonical_id, o.object_kind, o.object_json, o.sequence
+			FROM editorial_wm_refs r
+			JOIN editorial_event_docs ed ON ed.event_id = r.event_id
+			JOIN editorial_objects o ON o.canonical_id = r.object_canonical_id
+			WHERE ed.doc_id = ? AND o.object_kind IN ('choir.wm_settlement','choir.wm_citation')
+			ORDER BY o.canonical_id ASC`, st.DocID)
 		if err != nil {
 			return st, maxSeq, err
 		}
@@ -624,6 +814,93 @@ type FrontRoute struct {
 	Permalink string `json:"permalink"`
 }
 
+// ScoreOverlay is an immutable snapshot of the host-written front-importance
+// scores file. Raw is the exact file bytes; SHA256 is the identity those bytes
+// and the witness are bound to; ModTime is the file mtime used for the 24-hour
+// freshness rule at the explicit witness clock. Source names where the
+// immutable bytes were copied from (informational only).
+type ScoreOverlay struct {
+	Raw     []byte    `json:"-"`
+	SHA256  string    `json:"sha256,omitempty"`
+	ModTime time.Time `json:"mod_time,omitempty"`
+	Source  string    `json:"source,omitempty"`
+}
+
+// LoadScoreOverlay reads one scores file once into an immutable snapshot.
+func LoadScoreOverlay(path string) (*ScoreOverlay, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return nil, errors.New("editorial: score overlay path required")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("editorial: score overlay %s is a directory", path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !after.ModTime().Equal(info.ModTime()) || after.Size() != info.Size() {
+		return nil, fmt.Errorf("editorial: score overlay %s changed while being read", path)
+	}
+	return &ScoreOverlay{Raw: raw, SHA256: shaHex(raw), ModTime: info.ModTime().UTC(), Source: path}, nil
+}
+
+// VerifiedDigest returns the SHA-256 of Raw, refusing a supplied SHA256 that
+// does not match the exact bytes.
+func (o *ScoreOverlay) VerifiedDigest() (string, error) {
+	if o == nil {
+		return "", nil
+	}
+	actual := shaHex(o.Raw)
+	want := strings.ToLower(strings.TrimSpace(o.SHA256))
+	if want != "" && want != actual {
+		return "", fmt.Errorf("%w: declared %s, bytes %s", ErrScoreOverlayMismatch, want, actual)
+	}
+	return actual, nil
+}
+
+type resolvedScoreOverlay struct {
+	status  string
+	sha256  string
+	modTime time.Time
+	source  string
+	errText string
+	rows    map[string]frontoverlay.Row
+	list    *sectionlist.Published
+}
+
+func resolveScoreOverlay(o *ScoreOverlay, clock time.Time) (resolvedScoreOverlay, error) {
+	if o == nil {
+		return resolvedScoreOverlay{status: "missing"}, nil
+	}
+	sha, err := o.VerifiedDigest()
+	if err != nil {
+		return resolvedScoreOverlay{}, err
+	}
+	res := resolvedScoreOverlay{status: "invalid", sha256: sha, modTime: o.ModTime.UTC(), source: strings.TrimSpace(o.Source)}
+	if clock.Sub(o.ModTime) > frontoverlay.MaxAge {
+		res.status = "stale"
+		return res, nil
+	}
+	rows, list, perr := frontoverlay.Parse(o.Raw)
+	if perr != nil {
+		res.errText = perr.Error()
+		return res, nil
+	}
+	res.status = "applied"
+	res.rows = rows
+	res.list = list
+	return res, nil
+}
+
 type WitnessOptions struct {
 	Head            uint64
 	HeadDigest      string
@@ -632,20 +909,34 @@ type WitnessOptions struct {
 	Calibration     string
 	Eligibility     string
 	AutopaperOwners []string
+	// ScoreOverlay is the immutable scores-file snapshot overlaid by the
+	// production read path at the same head and explicit clock. Nil is a
+	// missing file.
+	ScoreOverlay *ScoreOverlay
+	// Section filters the eligible candidate set before frontrank ranking,
+	// as ListFrontStoriesInSection filters its publication scan to section
+	// members. Empty is the whole front.
+	Section string
 }
 
 type Witness struct {
-	Schema      string             `json:"schema"`
-	Epoch       string             `json:"epoch"`
-	Head        uint64             `json:"head"`
-	HeadDigest  string             `json:"head_digest"`
-	Clock       string             `json:"clock"`
-	Calibration string             `json:"calibration"`
-	Eligibility string             `json:"eligibility"`
-	Stories     []WitnessStory     `json:"stories"`
-	Exclusions  []WitnessExclusion `json:"exclusions"`
-	Historical  []HistoricalRef    `json:"historical_refs"`
-	Digest      string             `json:"digest"`
+	Schema           string             `json:"schema"`
+	Epoch            string             `json:"epoch"`
+	Head             uint64             `json:"head"`
+	HeadDigest       string             `json:"head_digest"`
+	Clock            string             `json:"clock"`
+	Calibration      string             `json:"calibration"`
+	Eligibility      string             `json:"eligibility"`
+	SectionFilter    string             `json:"section_filter,omitempty"`
+	ScoreFileSHA256  string             `json:"score_file_sha256,omitempty"`
+	ScoreFileStatus  string             `json:"score_file_status,omitempty"`
+	ScoreFileModTime string             `json:"score_file_mod_time,omitempty"`
+	ScoreFileSource  string             `json:"score_file_source,omitempty"`
+	ScoreFileError   string             `json:"score_file_error,omitempty"`
+	Stories          []WitnessStory     `json:"stories"`
+	Exclusions       []WitnessExclusion `json:"exclusions"`
+	Historical       []HistoricalRef    `json:"historical_refs"`
+	Digest           string             `json:"digest"`
 }
 
 type WitnessStory struct {
@@ -662,6 +953,7 @@ type WitnessStory struct {
 	ContentDigest       string            `json:"content_digest"`
 	Prominence          *float64          `json:"prominence,omitempty"`
 	ProminencePresent   bool              `json:"prominence_present"`
+	ProminenceSource    string            `json:"prominence_source,omitempty"`
 	Promo               bool              `json:"promo"`
 	Section             string            `json:"section,omitempty"`
 	Sections            []string          `json:"sections,omitempty"`
@@ -765,9 +1057,25 @@ func (p *Projection) Witness(ctx context.Context, opts WitnessOptions) (Witness,
 func buildWitness(states []publicationState, cur Cursor, opts WitnessOptions) (Witness, error) {
 	clock := opts.Clock.UTC()
 	head := opts.Head
+	overlay, err := resolveScoreOverlay(opts.ScoreOverlay, clock)
+	if err != nil {
+		return Witness{}, err
+	}
+	sectionFilter := strings.TrimSpace(opts.Section)
+	if sectionFilter != "" && !frontoverlay.IsLegacySection(sectionFilter) {
+		if overlay.status != "applied" || overlay.list == nil || !overlay.list.Has(sectionFilter) {
+			return Witness{}, fmt.Errorf("%w: %s", ErrInvalidSection, sectionFilter)
+		}
+	}
 	w := Witness{Schema: SchemaName, Epoch: cur.Epoch, Head: head, HeadDigest: cur.HeadDigest,
 		Clock: clock.Format(time.RFC3339Nano), Calibration: opts.Calibration, Eligibility: opts.Eligibility,
+		SectionFilter: sectionFilter, ScoreFileSHA256: overlay.sha256, ScoreFileStatus: overlay.status,
 		Stories: []WitnessStory{}, Exclusions: []WitnessExclusion{}, Historical: []HistoricalRef{}}
+	if !overlay.modTime.IsZero() {
+		w.ScoreFileModTime = overlay.modTime.Format(time.RFC3339Nano)
+	}
+	w.ScoreFileSource = overlay.source
+	w.ScoreFileError = overlay.errText
 	allow := map[string]bool{}
 	for _, owner := range opts.AutopaperOwners {
 		if owner = strings.TrimSpace(owner); owner != "" {
@@ -881,15 +1189,40 @@ func buildWitness(states []publicationState, cur Cursor, opts WitnessOptions) (W
 		}
 		sourceCount, words := frontDepth(latest.Manifest.BodyDoc, latest.Manifest.Anchors)
 		route := FrontRoute{Bare: bareRoute, Permalink: versionPermalink(bareRoute, latest.Revision)}
+		baseProminencePresent := latest.Manifest.Prominence != nil
+		prominenceSource := "absent"
+		if baseProminencePresent {
+			prominenceSource = "manifest"
+		}
 		story := WitnessStory{
 			PublicationID: pubID, Title: title, Route: route, UpdatedAt: updatedAt,
 			VersionCount: len(st.Versions), LatestRevision: latest.Revision,
 			RevisionID: latest.PublicationVersionID, RevisionCanonicalID: latest.CanonicalID,
 			SourceDocID: st.DocID, SourceRevisionID: latest.SourceRevisionID,
 			ContentDigest: firstNonEmpty(latest.ManifestHash, latest.Manifest.ContentHash),
-			Prominence:    copyFloatPtr(latest.Manifest.Prominence), ProminencePresent: latest.Manifest.Prominence != nil,
+			Prominence:    copyFloatPtr(latest.Manifest.Prominence), ProminencePresent: baseProminencePresent,
 			SourceCount: copyIntPtr(sourceCount), Words: copyIntPtr(words),
 			Forecasts: []WitnessForecast{}, Historical: []HistoricalRef{},
+		}
+		if row, ok := overlay.rows[pubID]; ok {
+			if row.Prominence != nil {
+				v := *row.Prominence
+				story.Prominence = &v
+				prominenceSource = "score_file"
+			}
+			story.ProminencePresent = story.Prominence != nil
+			story.Promo = row.Promo
+			story.Section = row.Section
+			story.Sections = append([]string(nil), row.Sections...)
+			story.SectionFallback = row.SectionFallback
+		}
+		story.ProminenceSource = prominenceSource
+		if sectionFilter != "" && !stringSliceContains(story.Sections, sectionFilter) {
+			w.Exclusions = append(w.Exclusions, WitnessExclusion{
+				PublicationID: pubID, CanonicalID: st.CanonicalID, Reason: "section_not_member",
+				Detail: "filter=" + sectionFilter + " members=" + strings.Join(story.Sections, ","),
+			})
+			continue
 		}
 		if story.SourceDocID == "" {
 			story.SourceDocID = latest.SourceDocID
@@ -897,7 +1230,6 @@ func buildWitness(states []publicationState, cur Cursor, opts WitnessOptions) (W
 		var storyHist, storyAllHist []HistoricalRef
 		story.Forecasts, storyHist, storyAllHist = buildStoryHistory(st, latest, clock)
 		allHist = append(allHist, storyAllHist...)
-		_ = storyAllHist
 		story.Historical = storyHist
 		row := frontrank.Row{
 			PublicationID: pubID, Title: title, UpdatedAt: updatedAt.UTC().Format(time.RFC3339Nano),
@@ -939,7 +1271,7 @@ func buildWitness(states []publicationState, cur Cursor, opts WitnessOptions) (W
 		s.Demoted = sc.Demoted
 		s.LeadEligible = sc.Row.CanLead()
 		s.Lead = i == 0 && sc.Row.CanLead()
-		s.ScoreBasis = scoreBasis(sc, rows)
+		s.ScoreBasis = scoreBasis(sc, rows, s.ProminenceSource, overlay)
 		s.Historical = dedupeHistorical(s.Historical)
 		w.Stories = append(w.Stories, s)
 	}
@@ -956,17 +1288,27 @@ func buildWitness(states []publicationState, cur Cursor, opts WitnessOptions) (W
 
 	// Canonical digest over all witness fields except Digest.
 	body := struct {
-		Schema      string             `json:"schema"`
-		Epoch       string             `json:"epoch"`
-		Head        uint64             `json:"head"`
-		HeadDigest  string             `json:"head_digest"`
-		Clock       string             `json:"clock"`
-		Calibration string             `json:"calibration"`
-		Eligibility string             `json:"eligibility"`
-		Stories     []WitnessStory     `json:"stories"`
-		Exclusions  []WitnessExclusion `json:"exclusions"`
-		Historical  []HistoricalRef    `json:"historical_refs"`
-	}{w.Schema, w.Epoch, w.Head, w.HeadDigest, w.Clock, w.Calibration, w.Eligibility, w.Stories, w.Exclusions, w.Historical}
+		Schema           string             `json:"schema"`
+		Epoch            string             `json:"epoch"`
+		Head             uint64             `json:"head"`
+		HeadDigest       string             `json:"head_digest"`
+		Clock            string             `json:"clock"`
+		Calibration      string             `json:"calibration"`
+		Eligibility      string             `json:"eligibility"`
+		SectionFilter    string             `json:"section_filter,omitempty"`
+		ScoreFileSHA256  string             `json:"score_file_sha256,omitempty"`
+		ScoreFileStatus  string             `json:"score_file_status,omitempty"`
+		ScoreFileModTime string             `json:"score_file_mod_time,omitempty"`
+		ScoreFileSource  string             `json:"score_file_source,omitempty"`
+		ScoreFileError   string             `json:"score_file_error,omitempty"`
+		Stories          []WitnessStory     `json:"stories"`
+		Exclusions       []WitnessExclusion `json:"exclusions"`
+		Historical       []HistoricalRef    `json:"historical_refs"`
+	}{Schema: w.Schema, Epoch: w.Epoch, Head: w.Head, HeadDigest: w.HeadDigest, Clock: w.Clock,
+		Calibration: w.Calibration, Eligibility: w.Eligibility, SectionFilter: w.SectionFilter,
+		ScoreFileSHA256: w.ScoreFileSHA256, ScoreFileStatus: w.ScoreFileStatus, ScoreFileModTime: w.ScoreFileModTime,
+		ScoreFileSource: w.ScoreFileSource, ScoreFileError: w.ScoreFileError,
+		Stories: w.Stories, Exclusions: w.Exclusions, Historical: w.Historical}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return Witness{}, err
@@ -1184,7 +1526,7 @@ func frontDepth(bodyDoc json.RawMessage, anchors []manifestAnchor) (*int, *int) 
 	return &sourceCount, &words
 }
 
-func scoreBasis(sc frontrank.Scored, rows []frontrank.Row) string {
+func scoreBasis(sc frontrank.Scored, rows []frontrank.Row, prominenceSource string, overlay resolvedScoreOverlay) string {
 	present := "absent"
 	if sc.Row.Prominence != nil {
 		present = fmt.Sprintf("%g", *sc.Row.Prominence)
@@ -1199,8 +1541,21 @@ func scoreBasis(sc frontrank.Scored, rows []frontrank.Row) string {
 	if haveNewest {
 		edition = fmt.Sprintf("%d", newest)
 	}
-	return fmt.Sprintf("frontrank.RankScored;by_prominence=%t;prominence=%s;prominence_present=%t;demoted=%t;updated_ms=%s;edition_ms=%s",
-		sc.ByProminence, present, sc.Row.Prominence != nil, sc.Demoted, fmt.Sprintf("%d", mustUpdatedMs(sc.Row)), edition)
+	basis := fmt.Sprintf("frontrank.RankScored;by_prominence=%t;prominence_source=%s;prominence=%s;prominence_present=%t;demoted=%t;updated_ms=%s;edition_ms=%s;score_file_status=%s",
+		sc.ByProminence, prominenceSource, present, sc.Row.Prominence != nil, sc.Demoted, fmt.Sprintf("%d", mustUpdatedMs(sc.Row)), edition, overlay.status)
+	if overlay.sha256 != "" {
+		basis += ";score_file_sha256=" + overlay.sha256
+	}
+	return basis
+}
+
+func stringSliceContains(values []string, want string) bool {
+	for _, v := range values {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func mustUpdatedMs(r frontrank.Row) int64 {

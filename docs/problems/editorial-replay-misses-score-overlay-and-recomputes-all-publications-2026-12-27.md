@@ -1,8 +1,8 @@
 # Editorial replay misses the score-file overlay and recomputes every publication on one world event (2026-12-27)
 
-Status: open; recorded before changing the editorial projection. Evidence is the
-working-branch code after `2ec3c9ad41`; no live Paper data or private store was
-read.
+Status: mitigated locally on the working branch (not deployed); recorded
+before changing the editorial projection. Evidence was the working-branch code
+after `2ec3c9ad41`; no live Paper data or private store was read.
 
 ## Problem
 

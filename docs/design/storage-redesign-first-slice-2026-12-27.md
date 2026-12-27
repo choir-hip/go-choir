@@ -345,7 +345,7 @@ cutover.
 
 ### Atomic cursor incremental replay and fixed-head clock witnesses
 
-- `internal/editorial` maintains a SQLite editorial projection of actual
+- `internal/editorial` maintains a SQLite editorial projection (schema v3) of actual
   Autopaper projection batches (`computerevent.ProjectionBatch` object/edge
   ops carrying production `choir.publication`,
   `choir.publication_version`, `choir.artifact_manifest`, `choir.wm_event`,
@@ -357,22 +357,40 @@ cutover.
   a delayed older revision after newer) produce the same witness and cursor
   identity as full reconstruction and rebuild. A witness is fixed to the
   exact applied head/digest and source epoch (stale/future heads, stale
-  cursor/digest and changed epochs refused), explicit clock, calibration and
-  eligibility. Explicit zero and absent prominence scores are distinct; each
-  world-machine prominence forecast binds only to its exact source-revision
-  key (a queued old revision cannot inherit a later forecast); revision
-  supersession, forecast settlement/supersession/expiry boundaries,
+  cursor/digest and changed epochs refused), explicit clock, calibration,
+  eligibility, section filter and an immutable scores-file snapshot. The
+  scores overlay carries exact bytes, SHA-256 identity, mtime and source;
+  `internal/frontoverlay` is the one parser and section resolver shared with
+  `internal/platform`, so a fresh overlay overrides prominence, promo and
+  resolved sections identically, while missing, stale (>24h at the explicit
+  clock), corrupt or wrong-version overlays are ignored as a whole and
+  recorded by status/SHA. Prominence reports its source (`manifest`,
+  `score_file` or `absent`); explicit zero and absent scores stay distinct;
+  each world-machine prominence forecast binds only to its exact
+  source-revision key (a queued old revision cannot inherit a later forecast);
+  revision supersession, forecast settlement/supersession/expiry boundaries,
   merge/withdrawal/private/owner-mode/tombstone/owner-allowlist exclusions,
   ordered production routes, revision identity, score/score basis and rendered
   historical references are deterministic. The witness builds production
   front rows and calls `frontrank.RankScored` (no second ranker); every known
-  publication is either included or has an explicit exclusion reason. A lost
+  publication is either included or has an explicit exclusion reason, with
+  non-members of a section filter excluded as `section_not_member`. A lost
   projection rebuilds from the event log (`FullWitness`, `Rebuild`,
   `RebuildWithEpoch`), and `MigrateRebuildDerived` rebuilds derived state in
-  an isolated copy. Tests compare a disposable production-schema PostgreSQL
-  fixture (`ListFrontStories` + `frontrank.RankScored`) with incremental/full/
-  rebuilt/isolated-migrated witnesses and exact rollback, plus a
-  production-schema SQLite (`store.OpenFresh`) fixture.
+  an isolated copy. Incremental world-machine dependencies are indexed
+  (`editorial_event_docs`, `editorial_wm_refs`, plus document indexes): one
+  forecast, settlement, citation or unrelated edge materializes only the
+  publications whose document owns the changed object instead of every
+  publication, and settlement/citation reads join indexed references instead
+  of scanning all world objects per publication. Work-count tests pin the
+  exact materialized publication set and prove full reconstruction/rebuild/
+  isolated-derived parity. Production parity tests compare a disposable
+  production-schema PostgreSQL fixture (`ListFrontStoriesInSection` pages with
+  `frontrank.RankScored`, including bounded pagination, section filtering,
+  stale/missing overlays, explicit zeros, manifest supersession and an
+  explicitly merged same-event duplicate) with incremental/full/rebuilt/
+  isolated-migrated witnesses at the same head, clock and immutable score-file
+  identity, plus a production-schema SQLite (`store.OpenFresh`) fixture.
 
 ### Version fence and isolated migration rollback
 
@@ -464,13 +482,16 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
 - Content manifests are not wired into Texture revision writes; no production
   block-manifest revision writer or content store migration exists yet.
 - Editorial projection/witness now replays production-shaped Autopaper
-  projection batches and calls the production `frontrank.RankScored` policy,
-  with disposable production-schema PostgreSQL and SQLite parity fixtures, but
-  is still not wired to production boot/beats/front and no production database
-  or read model migration is activated. The scores-file overlay/section list
-  is not replayed (manifest `prominence` including explicit zero vs absent is);
-  isolated migration is proved on sealed SQLite fixtures, not the Paper store
-  or a PostgreSQL copy.
+  projection batches, the shared `frontoverlay` scores-file parser/section
+  resolver and production `frontrank.RankScored`, with disposable
+  production-schema PostgreSQL and SQLite parity fixtures, but is still not
+  wired to production boot/beats/front and no production database or read
+  model migration is activated. The editorial projection schema advanced to
+  v3 for the dependency indexes; old v2 projections are refused and rebuild
+  from the event log. Isolated migration is proved on sealed SQLite fixtures,
+  not the Paper store or a PostgreSQL copy. The scores overlay is replayed
+  only when the caller supplies an immutable snapshot; production continues
+  reading the live host file, and the front clock seam defaults to wall time.
 - Version fence is not yet wired into `store.Open`, updater boot, snapshot
   restore or vmctl; the existing store epoch 7 still has no live per-kind
   fence. Isolated migration tests use a production-schema fixture copy, not

@@ -40,15 +40,17 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 )
 
-const SchemaName = "choir.editorial-projection.v2"
+const SchemaName = "choir.editorial-projection.v3"
 
 var (
-	ErrInvalidEvent  = errors.New("editorial: invalid event")
-	ErrDuplicate     = errors.New("editorial: conflicting duplicate event")
-	ErrStaleHead     = errors.New("editorial: witness head is behind the applied cursor")
-	ErrFutureHead    = errors.New("editorial: witness head is ahead of the applied cursor")
-	ErrStaleCursor   = errors.New("editorial: stale cursor")
-	ErrEpochMismatch = errors.New("editorial: source epoch mismatch")
+	ErrInvalidEvent         = errors.New("editorial: invalid event")
+	ErrDuplicate            = errors.New("editorial: conflicting duplicate event")
+	ErrStaleHead            = errors.New("editorial: witness head is behind the applied cursor")
+	ErrFutureHead           = errors.New("editorial: witness head is ahead of the applied cursor")
+	ErrStaleCursor          = errors.New("editorial: stale cursor")
+	ErrEpochMismatch        = errors.New("editorial: source epoch mismatch")
+	ErrScoreOverlayMismatch = errors.New("editorial: score overlay digest mismatch")
+	ErrInvalidSection       = errors.New("editorial: invalid section")
 )
 
 // Event is one actual production projection event. Batch is the decoded
@@ -184,6 +186,8 @@ CREATE TABLE IF NOT EXISTS editorial_objects (
 );
 CREATE INDEX IF NOT EXISTS idx_editorial_objects_pub ON editorial_objects(publication_id);
 CREATE INDEX IF NOT EXISTS idx_editorial_objects_doc ON editorial_objects(doc_id);
+CREATE INDEX IF NOT EXISTS idx_editorial_objects_kind_doc ON editorial_objects(object_kind, doc_id);
+CREATE INDEX IF NOT EXISTS idx_editorial_objects_pub_kind ON editorial_objects(publication_id, object_kind, sequence);
 CREATE TABLE IF NOT EXISTS editorial_edges (
   edge_id TEXT PRIMARY KEY,
   from_id TEXT NOT NULL,
@@ -201,6 +205,20 @@ CREATE TABLE IF NOT EXISTS editorial_publications (
   state_hash TEXT NOT NULL,
   max_sequence INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_editorial_publications_doc ON editorial_publications(doc_id);
+CREATE TABLE IF NOT EXISTS editorial_event_docs (
+  event_id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  op_index INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_editorial_event_docs_doc ON editorial_event_docs(doc_id);
+CREATE TABLE IF NOT EXISTS editorial_wm_refs (
+  object_canonical_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  PRIMARY KEY(object_canonical_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_editorial_wm_refs_event ON editorial_wm_refs(event_id);
 CREATE TABLE IF NOT EXISTS editorial_cursor (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   epoch TEXT NOT NULL DEFAULT '',
@@ -359,8 +377,7 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 		}
 	}
 	added := 0
-	affectedAll := false
-	affectedPubs := map[string]bool{}
+	scope := newApplyScope()
 	for i := range events {
 		ev := events[i]
 		hash, err := ev.canonicalHash()
@@ -386,56 +403,26 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 			ev.EventID, ev.Sequence, hash, string(raw)); err != nil {
 			return Cursor{}, err
 		}
-		if err := applyEventObjectsTx(ctx, tx, ev, affectedPubs, &affectedAll); err != nil {
+		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {
 			return Cursor{}, fmt.Errorf("event %s: %w", ev.EventID, err)
 		}
 		added++
 	}
 	if added > 0 {
-		if affectedAll {
+		if scope.all {
 			ids, err := allPublicationIDsTx(ctx, tx)
 			if err != nil {
 				return Cursor{}, err
 			}
 			for _, id := range ids {
-				affectedPubs[id] = true
-			}
-		} else if len(affectedPubs) > 0 {
-			// Resolve doc-scoped changes (for example a world-machine object
-			// whose publication object was ingested in an earlier batch) to
-			// their publications.
-			docs := map[string]bool{}
-			for id := range affectedPubs {
-				if strings.TrimSpace(id) == "" {
-					continue
-				}
-				var doc string
-				if err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_objects WHERE publication_id=? LIMIT 1`, id).Scan(&doc); err == nil && doc != "" {
-					docs[doc] = true
-				}
-			}
-			for doc := range docs {
-				rows, err := tx.QueryContext(ctx, `SELECT publication_id FROM editorial_objects WHERE doc_id=? AND publication_id<>'' UNION SELECT publication_id FROM editorial_publications WHERE doc_id=?`, doc, doc)
-				if err != nil {
-					return Cursor{}, err
-				}
-				for rows.Next() {
-					var id string
-					if err := rows.Scan(&id); err != nil {
-						rows.Close()
-						return Cursor{}, err
-					}
-					affectedPubs[id] = true
-				}
-				if err := rows.Err(); err != nil {
-					rows.Close()
-					return Cursor{}, err
-				}
-				rows.Close()
+				scope.addPub(id)
 			}
 		}
-		names := make([]string, 0, len(affectedPubs))
-		for id := range affectedPubs {
+		if err := resolveAffectedPublicationsTx(ctx, tx, scope); err != nil {
+			return Cursor{}, err
+		}
+		names := make([]string, 0, len(scope.pubs))
+		for id := range scope.pubs {
 			if strings.TrimSpace(id) != "" {
 				names = append(names, id)
 			}
@@ -681,6 +668,12 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_objects`); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_wm_refs`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_event_docs`); err != nil {
+		return err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT event_id, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
 	if err != nil {
 		return err
@@ -705,9 +698,8 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 	}
 	rows.Close()
 	for _, ev := range events {
-		affected := map[string]bool{}
-		all := false
-		if err := applyEventObjectsTx(ctx, tx, ev, affected, &all); err != nil {
+		scope := newApplyScope()
+		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {
 			return err
 		}
 	}
