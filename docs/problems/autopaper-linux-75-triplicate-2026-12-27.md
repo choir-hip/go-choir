@@ -1,0 +1,9 @@
+# Three stories from the same two Linux 7.5 sources
+
+On 27 December the public graph published three distinct Texture documents on the same workqueue patch, 640-vCPU Hyper-V test and 175 ms saving. The public resolve responses for pub-0a7ff29cc66f700277c79de7452be1b6, pub-9aff305beca1539b4b3369dff1fd3ea7 and pub-95802cba2d06bf52ca1fccecff5d2966 cite exactly the same Phoronix Linux-7.5-Workqueue and TechSpeeltuin 4294 URLs. The last publication's related response gives both predecessors reason source, two shared sources and zero shared events. Zero is a public projection count, not proof of separate guest events.
+
+Read-only graph creation times were 03:59:46, 15:21:43 and 23:03:35 UTC. After the second publication's update and before 22:40 UTC, 243 distinct source documents were newly published. The newest document's Texture run read two captures at 22:54:46. Its publish retries kept one document and revision. Its next revision at 23:16:10 kept the same route.
+
+The router checks member dispositions and a judged story match. Vector neighbours shortlist events. The separate story offer starts with at most 60 recent documents within 72 hours, then filters eligible opening casts. This is a plausible miss under churn. Public publication times do not prove guest document order or the exact offered handles. BM25 is not a required duplicate check here. Publication identity follows the source document. Related-source retrieval does not enforce story identity.
+
+Remaining work is to trace the opening dispositions and offered handles, replay recurring sources across intervening stories, and test matching by stable source identity before opening, including concurrent arrivals. Preserve separate angles and separate Linux patches. Route genuine updates to an existing story and reconcile historical duplicates through reversible merge. No live merge or policy change made.
