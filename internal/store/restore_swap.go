@@ -75,6 +75,14 @@ func restoreSwapPaths(storePath string) (statePath, workspace, partitionsPath, f
 	return
 }
 
+// RestoreStagingPaths is the sole staging layout accepted by both installation
+// and recovery. Journal contents must never select arbitrary cleanup targets.
+func RestoreStagingPaths(storePath string) (string, string) {
+	state := StateDBPath(storePath)
+	dir := filepath.Dir(state)
+	return filepath.Join(dir, "restore-staging-"+filepath.Base(state)), filepath.Join(dir, "restore-staging-partitions")
+}
+
 func restoreSwapStep(cfg RestoreSwapConfig, step string) error {
 	if cfg.StepHook != nil {
 		return cfg.StepHook(step)
@@ -120,9 +128,16 @@ func RecoverRestoreSwap(storePath string) (handled bool, err error) {
 	if j.Schema != restoreSwapJournalSchema {
 		return true, fmt.Errorf("restore swap: unrecognised journal schema %q", j.Schema)
 	}
-	if filepath.Clean(j.StatePath) != filepath.Clean(statePath) ||
-		filepath.Clean(j.PartitionsPath) != filepath.Clean(partitionsPath) ||
-		filepath.Clean(j.FloorPath) != filepath.Clean(floorPath) {
+	stagingState, stagingPartitions := RestoreStagingPaths(storePath)
+	if j.Phase != "prepared" && j.Phase != "committed" {
+		return true, fmt.Errorf("restore swap: unknown journal phase %q", j.Phase)
+	}
+	// Compare exact derived names. Cleaning journal input before comparison
+	// would accept alternate paths that traverse symlinks before a parent step.
+	if j.StatePath != statePath || j.PartitionsPath != partitionsPath || j.FloorPath != floorPath ||
+		j.StateBackup != statePath+restoreSwapStateBackupSuffix ||
+		j.PartitionsBackup != partitionsPath+restoreSwapPartitionsBackupSuffix ||
+		j.StagingState != stagingState || j.StagingPartitions != stagingPartitions {
 		return true, fmt.Errorf("restore swap: journal paths do not name this store")
 	}
 	if j.Phase == "committed" {
@@ -199,22 +214,12 @@ func rollbackRestoreSwap(j restoreSwapJournal) error {
 		return err
 	}
 	if j.OriginalStatePresent {
-		if liveMainExists && liveMain != j.OriginalStateID {
-			// The live state is the installed new state (or a partial one);
-			// remove it so the original backup can take its place. Refuse an
-			// unrecognised state rather than deleting it silently.
-			if j.StagingStateID == "" || liveMain != j.StagingStateID {
+		if !liveMainExists || liveMain != j.OriginalStateID {
+			if liveMainExists && (j.StagingStateID == "" || liveMain != j.StagingStateID) {
 				return fmt.Errorf("restore swap: rollback refused: live state identity %q is neither original %q nor staged %q", liveMain, j.OriginalStateID, j.StagingStateID)
 			}
-			if err := os.Remove(j.StatePath); err != nil {
-				return err
-			}
-		}
-		liveMainExists, err = fileExistsLstat(j.StatePath)
-		if err != nil {
-			return err
-		}
-		if !liveMainExists {
+			// Check the source before replacing the installed state. Rename
+			// atomically replaces the destination on the guest filesystem.
 			if backupMain == "" || backupMain != j.OriginalStateID {
 				return fmt.Errorf("restore swap: rollback cannot find original state backup at %s", j.StateBackup)
 			}
@@ -224,7 +229,7 @@ func rollbackRestoreSwap(j restoreSwapJournal) error {
 		}
 	} else {
 		if liveMainExists {
-			if j.StagingStateID != "" && liveMain != j.StagingStateID {
+			if j.StagingStateID == "" || liveMain != j.StagingStateID {
 				return fmt.Errorf("restore swap: rollback refused: live state identity %q is not staged %q", liveMain, j.StagingStateID)
 			}
 			if err := os.Remove(j.StatePath); err != nil {
@@ -358,6 +363,10 @@ func SwapRestoredStore(cfg RestoreSwapConfig) error {
 		return fmt.Errorf("restore swap: store path and staged state/partitions are required")
 	}
 	statePath, workspace, partitionsPath, floorPath, journalPath := restoreSwapPaths(cfg.StorePath)
+	stagingState, stagingPartitions := RestoreStagingPaths(cfg.StorePath)
+	if cfg.StagingState != stagingState || cfg.StagingPartitions != stagingPartitions {
+		return fmt.Errorf("restore swap: staging paths do not name this store")
+	}
 	if _, err := os.Stat(journalPath); err == nil {
 		return fmt.Errorf("restore swap: a journal already exists at %s; recover it first", journalPath)
 	} else if !errors.Is(err, os.ErrNotExist) {

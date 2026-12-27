@@ -119,7 +119,6 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		}
 	}
 	sweepStagingArtifacts(storeDir)
-	statePath := choirstore.StateDBPath(storePath)
 
 	var localSeq uint64
 	if live != nil {
@@ -231,8 +230,7 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 	// Install into staging files first; the live empty store and its state
 	// file are only closed/replaced after the snapshot is fully verified. A
 	// refused fence/head/marker leaves the original live store untouched.
-	stagingState := filepath.Join(storeDir, "restore-staging-"+filepath.Base(statePath))
-	stagingPartitions := filepath.Join(storeDir, "restore-staging-partitions")
+	stagingState, stagingPartitions := choirstore.RestoreStagingPaths(storePath)
 	cleanupStaging := func() {
 		for _, name := range []string{stagingState, stagingState + "-wal", stagingState + "-shm"} {
 			_ = os.Remove(name)

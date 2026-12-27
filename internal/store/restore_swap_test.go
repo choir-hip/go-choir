@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -45,9 +46,9 @@ func restoreSwapFixture(t *testing.T) (storePath, statePath, partDir, workspace 
 	return
 }
 
-func stageRestoreSwap(t *testing.T) (stagingState, stagingPartitions string) {
+func stageRestoreSwap(t *testing.T, storePath string) (stagingState, stagingPartitions string) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Dir(storePath)
 	stagingState = filepath.Join(dir, "restore-staging-state.db")
 	stagingPartitions = filepath.Join(dir, "restore-staging-partitions")
 	if err := os.WriteFile(stagingState, []byte("new restored state pages"), 0o644); err != nil {
@@ -64,7 +65,7 @@ func stageRestoreSwap(t *testing.T) (stagingState, stagingPartitions string) {
 
 func TestRestoreSwapReopenFailurePreservesBackupsAndRecoversOriginal(t *testing.T) {
 	storePath, statePath, partDir, workspace, originalState, originalPart := restoreSwapFixture(t)
-	stagingState, stagingPartitions := stageRestoreSwap(t)
+	stagingState, stagingPartitions := stageRestoreSwap(t, storePath)
 	floorBefore, err := os.ReadFile(filepath.Join(workspace, storeschema.FloorFile))
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ func TestRestoreSwapRenameErrorsRollBackWALAndSHM(t *testing.T) {
 	for _, suffix := range []string{"-wal", "-shm"} {
 		t.Run(suffix, func(t *testing.T) {
 			storePath, statePath, partDir, workspace, originalState, originalPart := restoreSwapFixture(t)
-			stagingState, stagingPartitions := stageRestoreSwap(t)
+			stagingState, stagingPartitions := stageRestoreSwap(t, storePath)
 			floorBefore, err := os.ReadFile(filepath.Join(workspace, storeschema.FloorFile))
 			if err != nil {
 				t.Fatal(err)
@@ -174,5 +175,80 @@ func TestRestoreSwapRenameErrorsRollBackWALAndSHM(t *testing.T) {
 				t.Fatal("journal survived rollback after rename error")
 			}
 		})
+	}
+}
+
+// An inconsistent journal must never redirect cleanup or select rollback
+// on an unknown phase. All files below live under test-owned temporary roots.
+func TestRestoreSwapJournalRefusesInconsistentPathsBeforeMutation(t *testing.T) {
+	for _, field := range []string{"state_backup", "partitions_backup", "staging_state", "staging_partitions", "phase"} {
+		t.Run(field, func(t *testing.T) {
+			storePath, state, _, _, original, _ := restoreSwapFixture(t)
+			staged, parts := stageRestoreSwap(t, storePath)
+			stop := errors.New("stop at prepared")
+			err := SwapRestoredStore(RestoreSwapConfig{StorePath: storePath, StagingState: staged, StagingPartitions: parts, StepHook: func(string) error { return stop }})
+			if !errors.Is(err, stop) {
+				t.Fatal(err)
+			}
+			journal := state + restoreSwapJournalSuffix
+			raw, err := os.ReadFile(journal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				t.Fatal(err)
+			}
+			other := filepath.Join(t.TempDir(), "unrelated")
+			if err := os.WriteFile(other, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			obj[field] = other
+			raw, err = json.Marshal(obj)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(journal, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if handled, err := RecoverRestoreSwap(storePath); !handled || err == nil {
+				t.Error("accepted inconsistent journal")
+			}
+			for path, want := range map[string][]byte{other: []byte("keep"), state: original, journal: raw, staged: []byte("new restored state pages")} {
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+					t.Errorf("changed %s before refusal: %v", filepath.Base(path), err)
+				}
+			}
+		})
+	}
+}
+
+func TestRestoreSwapRejectsUnrecoverableStagingLayout(t *testing.T) {
+	storePath, state, _, _, original, _ := restoreSwapFixture(t)
+	staged, parts := stageRestoreSwap(t, filepath.Join(t.TempDir(), "other.db"))
+	if err := SwapRestoredStore(RestoreSwapConfig{StorePath: storePath, StagingState: staged, StagingPartitions: parts}); err == nil {
+		t.Fatal("accepted staging paths outside the selected store")
+	}
+	if got, err := os.ReadFile(state); err != nil || !bytes.Equal(got, original) || RestoreSwapPending(storePath) {
+		t.Fatal("refusal mutated live files or wrote a journal")
+	}
+}
+
+func TestRestoreSwapMissingOriginalKeepsInstalledState(t *testing.T) {
+	storePath, state, _, _, _, _ := restoreSwapFixture(t)
+	staged, parts := stageRestoreSwap(t, storePath)
+	stop := errors.New("reopen failed")
+	err := SwapRestoredStore(RestoreSwapConfig{StorePath: storePath, StagingState: staged, StagingPartitions: parts, Reopen: func() error { return stop }})
+	if !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if err := os.Rename(state+restoreSwapStateBackupSuffix, state+".held"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecoverRestoreSwap(storePath); err == nil {
+		t.Fatal("accepted missing backup")
+	}
+	if got, err := os.ReadFile(state); err != nil || string(got) != "new restored state pages" || !RestoreSwapPending(storePath) {
+		t.Fatal("removed installed state before finding the original backup")
 	}
 }
