@@ -917,3 +917,14 @@ was exercised. The phone snapshots predated these builds. This proves
 independent restore and transient input in a shared layout. It leaves fresh
 download, saving edits, replacing controls and correcting bad revisions in
 this same build open. Do not use display text as identity in Autoradio.
+
+### Two-view clipping found in review
+
+Independent DeepSeek review passed the limited two-view observation and
+flagged a missed layout failure. Re-reading the original Moto hierarchy
+confirmed the lower frame ended at the navigation boundary y=2238. It was
+889 pixels tall against 969 for the first. The chart was 492 pixels tall
+against 552. Neither total nor the presence of a control proves reachability.
+The fixed-height column had no scroll host. Check viewport geometry and
+pixels after scrolling. The iOS label receipts establish assigned properties
+only. Screen reader exposure and the full M1 lifecycle remain open.
