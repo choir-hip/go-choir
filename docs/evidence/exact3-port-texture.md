@@ -739,3 +739,36 @@ keyboard and scroll anchor, respect manual focus changes, and avoid playback
 commands when replaying a view. The demo hardcodes the three blocks in Rust.
 Only their order is editable here. A general authored layout and continuous
 playback are separate proofs.
+
+### Android draft and playback
+
+On the physical Moto, focus a note containing K26draft between the player
+and Playing Next. Change the second title to Port reopened by slot update,
+then append Weather by replacing the skeleton. Both kept focus. Move the
+queue above the note and focus was lost. Refocus and append Freight inside
+that earlier queue and focus was lost again. The draft survived throughout.
+At the pin, ExactSduiTreeView.java reconcileChildren keys by node index and
+view key and removes all children on a changed sequence. Renumbering on
+insertion is a hypothesis. Detachment on reorder was directly observed.
+
+Two disposable Android showcase builds traced refreshFromBridge with a
+single muted local speech MediaPlayer outside the tree. The first (APK
+SHA256 ed84e6c1312accf1c7644740c4927b72062550d78cd39b1c3bcf84b5c94cbfbf)
+only restored if focus was null. In PID 23453 editor 30047193 detached at
+15067 ms and returned at 15079 ms. Overview took focus. At 15582 ms the
+editor was still unfocused.
+
+The second (d619ab76fcbb65e89a9d52682dd1c8de9d2899baa95bd46f92ee2529471ceefe)
+also accepted a button inside the panel. Restore synchronously only after
+a successful render if the previously focused editor detached and returned
+as the same attached instance, window focus remains and selection is valid.
+In PID 24294 editor 57621506 detached at 10921 ms, returned at 10930 and
+regained focus at 10931. Inserting Z at six yielded K26draZft. Tab to Local
+Island Clicks and reverse the reorder. The editor stayed unfocused, but the
+button lost focus too. Playback advanced from 27639 to 28163 ms with one
+start. With the keyboard shown before and after another move, selection
+five returned and inserting Q yielded K26drQaZft.
+
+This guard could override deliberate button focus within the same render.
+No production fix shipped. IME composition, accessibility focus, background
+playback, audible continuity and actual queue control remain untested.

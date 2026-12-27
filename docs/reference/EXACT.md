@@ -21,6 +21,14 @@ production client. A successful demo answers only the question it exercised.
 
 ### Structural updates on Android
 
+For Autoradio 1 keep playback independent of the rendered tree. Give a
+draft a stable identity across revisions. On the Moto, a title update kept
+focus. Even inserting a row in a preceding sibling could lose it. The same
+editor returned after detach with text intact and focus elsewhere. A
+synchronous host guard restored the insertion point with the keyboard open.
+Button focus still failed. Prefer preserving mounted controls and test the
+next keystroke and the next track separately. See the [device trace](../evidence/exact3-port-texture.md#android-draft-and-playback).
+
 On the pinned first-party X3RS showcase, moving a note above Playing Next
 by editing a local layout file appeared within 705 ms in one capture.
 The draft and queue order survived, but the field lost focus. An invalid
