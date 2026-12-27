@@ -1,0 +1,187 @@
+{
+  "schema": "choir.storage-lifecycle-inventory.v1",
+  "baseline": "2026-12-27",
+  "note": "K27 S0 reader/privacy/dependency inventory for editorial trajectories, predictions, evidence links, incidents, revisions and editions. Unknown means retain; no entry authorizes retirement or deletion. Kinds not registered at this baseline are recorded so a later registration must declare their lifecycle.",
+  "entries": [
+    {
+      "category": "trajectory",
+      "kind": "choir.trajectory",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    },
+    {
+      "category": "prediction",
+      "kind": "choir.image_forecast",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.ImageForecastRecord",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    },
+    {
+      "category": "prediction",
+      "kind": "choir.prediction",
+      "registered": false,
+      "sole_writer": "unknown",
+      "canonical_home": "unknown",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "no registered kind exists at this baseline; unknown means retain"
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.event",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.event_membership",
+      "registered": true,
+      "sole_writer": "desk:management",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.EventMembership",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    },
+    {
+      "category": "incident",
+      "kind": "choir.incident",
+      "registered": false,
+      "sole_writer": "unknown",
+      "canonical_home": "unknown",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "no registered kind exists at this baseline; unknown means retain"
+    },
+    {
+      "category": "revision",
+      "kind": "choir.texture_revision",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    },
+    {
+      "category": "edition",
+      "kind": "choir.edition",
+      "registered": false,
+      "sole_writer": "unknown",
+      "canonical_home": "unknown",
+      "schema": "unknown",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "no registered kind exists at this baseline; unknown means retain"
+    },
+    {
+      "category": "supporting_claim",
+      "kind": "choir.agent_evidence",
+      "registered": true,
+      "sole_writer": "desk:research",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.EvidenceRecord",
+      "privacy": "unknown",
+      "restore": "unknown",
+      "indexed_keys": [],
+      "hot_lookback": "unknown",
+      "historical_readers": [
+        "unknown"
+      ],
+      "unresolved_dependencies": [
+        "unknown"
+      ],
+      "retention": "retain",
+      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+    }
+  ]
+}

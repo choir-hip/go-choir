@@ -53,15 +53,19 @@ func fixtureBaseline(entries ...BaselineEntry) Baseline {
 
 func validDeclaration(e BaselineEntry) Declaration {
 	d := Declaration{
-		Kind:             e.Kind,
-		Family:           e.Family,
-		ScopeHome:        "guest_sqlite",
-		Custodian:        e.Custodian,
-		Restore:          "included",
-		Retention:        RetentionRetain,
-		ContentPlacement: "guest_table",
-		Schema:           e.Schema,
-		QueryKeys:        append([]string{}, e.QueryKeys...),
+		Kind:              e.Kind,
+		Family:            e.Family,
+		ScopeHome:         "guest_sqlite",
+		Custodian:         e.Custodian,
+		Restore:           "included",
+		Retention:         RetentionRetain,
+		ContentPlacement:  "guest_table",
+		Schema:            e.Schema,
+		QueryKeys:         append([]string{}, e.QueryKeys...),
+		Privacy:           PrivacyOwnerScoped,
+		HotLookback:       LookbackWindow,
+		HistoricalReaders: []string{"reader:run_events_api"},
+		Dependencies:      []string{},
 	}
 	if d.Custodian == "" {
 		d.Custodian = "system:kernel"
@@ -144,7 +148,7 @@ func TestFrozenBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "5af8587c42a00fc3de0a4e4600452c2b94ffca3f9f1717c62132ea781d2bc265" {
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "b840f2e43c0baae636e55022afe79491efeef271139f0b820ee0f0254696dbed" {
 		t.Fatal("the December 27 inventory is frozen; declare changes in declarations.go")
 	}
 }
@@ -169,6 +173,11 @@ func TestCurrentBaselinePassesGateWithUnclassifiedRetain(t *testing.T) {
 		}
 		if k.Lifecycle.Basis != BasisBaseline || k.Lifecycle.ScopeHome != Unclassified || k.Lifecycle.Restore != Unclassified || k.Lifecycle.ContentPlacement != Unclassified {
 			t.Fatalf("%s/%s unclassified lifecycle = %+v", k.Family, k.Kind, k.Lifecycle)
+		}
+		if k.Lifecycle.Privacy != InventoryUnknown || k.Lifecycle.HotLookback != InventoryUnknown ||
+			!reflect.DeepEqual(k.Lifecycle.HistoricalReaders, []string{InventoryUnknown}) ||
+			!reflect.DeepEqual(k.Lifecycle.Dependencies, []string{InventoryUnknown}) {
+			t.Fatalf("%s/%s inventory defaults = %+v", k.Family, k.Kind, k.Lifecycle)
 		}
 		if k.Family == FamilyObject && k.Lifecycle.Retention != RetentionRetain {
 			t.Fatalf("unclassified object kind %s retention %q, want retain", k.Kind, k.Lifecycle.Retention)
@@ -266,11 +275,22 @@ func TestBadDeclarationsAreRefused(t *testing.T) {
 		{"invalid query key", func(d *Declaration) { d.QueryKeys = []string{"bad key"} }, "invalid_query_key"},
 		{"placeholder query key", func(d *Declaration) { d.QueryKeys = []string{"unknown"} }, "invalid_query_key"},
 		{"missing derived key", func(d *Declaration) { d.QueryKeys = []string{} }, "missing_derived_query_key"},
+		{"missing privacy", func(d *Declaration) { d.Privacy = "" }, "missing_privacy"},
+		{"invalid privacy", func(d *Declaration) { d.Privacy = "secret-ish" }, "invalid_privacy"},
+		{"missing hot lookback", func(d *Declaration) { d.HotLookback = "" }, "missing_hot_lookback"},
+		{"invalid hot lookback", func(d *Declaration) { d.HotLookback = "forever" }, "invalid_hot_lookback"},
+		{"missing readers", func(d *Declaration) { d.HistoricalReaders = nil }, "missing_historical_readers"},
+		{"empty reader", func(d *Declaration) { d.HistoricalReaders = []string{""} }, "empty_historical_readers"},
+		{"duplicate reader", func(d *Declaration) { d.HistoricalReaders = []string{"reader:a", "reader:a"} }, "duplicate_historical_readers"},
+		{"missing dependencies", func(d *Declaration) { d.Dependencies = nil }, "missing_dependencies"},
+		{"invalid dependency", func(d *Declaration) { d.Dependencies = []string{"Bad Dependency"} }, "invalid_dependencies"},
 	}
 	for _, tc := range bad {
 		t.Run(tc.name, func(t *testing.T) {
 			d := good
 			d.QueryKeys = append([]string{}, good.QueryKeys...)
+			d.HistoricalReaders = append([]string{}, good.HistoricalReaders...)
+			d.Dependencies = append([]string{}, good.Dependencies...)
 			tc.mut(&d)
 			ev := Evaluate(current, base, []Declaration{d})
 			if ev.OK || !hasFinding(ev, tc.code) {
@@ -278,8 +298,35 @@ func TestBadDeclarationsAreRefused(t *testing.T) {
 			}
 		})
 	}
+	// Unknown inventory is allowed only when retention stays retain.
+	for name, tc := range map[string]struct {
+		mut  func(*Declaration)
+		code string
+	}{
+		"privacy":      {func(d *Declaration) { d.Privacy = PrivacyUnknown }, "unknown_requires_retain_privacy"},
+		"hot_lookback": {func(d *Declaration) { d.HotLookback = LookbackUnknown }, "unknown_requires_retain_hot_lookback"},
+		"readers":      {func(d *Declaration) { d.HistoricalReaders = []string{InventoryUnknown} }, "unknown_requires_retain_historical_readers"},
+		"dependencies": {func(d *Declaration) { d.Dependencies = []string{InventoryUnknown} }, "unknown_requires_retain_dependencies"},
+	} {
+		t.Run("unknown retained "+name, func(t *testing.T) {
+			d := good
+			d.QueryKeys = append([]string{}, good.QueryKeys...)
+			d.HistoricalReaders = append([]string{}, good.HistoricalReaders...)
+			d.Dependencies = append([]string{}, good.Dependencies...)
+			d.Retention = RetentionWindow
+			tc.mut(&d)
+			ev := Evaluate(current, base, []Declaration{d})
+			if ev.OK || !hasFinding(ev, tc.code) {
+				t.Fatalf("non-retain unknown %s accepted: %+v", name, ev.Findings)
+			}
+			d.Retention = RetentionRetain
+			if ev := Evaluate(current, base, []Declaration{d}); !ev.OK {
+				t.Fatalf("retain unknown %s refused: %+v", name, ev.Findings)
+			}
+		})
+	}
 	// Unknown declaration and duplicate declaration are refused too.
-	ev := Evaluate(current, base, []Declaration{good, {Kind: "choir.unknown", Family: FamilyObject, ScopeHome: "guest_sqlite", Custodian: "system:kernel", Restore: "included", Retention: RetentionRetain, ContentPlacement: "inline", Schema: "s@1", QueryKeys: []string{}}})
+	ev := Evaluate(current, base, []Declaration{good, {Kind: "choir.unknown", Family: FamilyObject, ScopeHome: "guest_sqlite", Custodian: "system:kernel", Restore: "included", Retention: RetentionRetain, ContentPlacement: "inline", Schema: "s@1", QueryKeys: []string{}, Privacy: PrivacySystem, HotLookback: LookbackNone, HistoricalReaders: []string{}, Dependencies: []string{}}})
 	if ev.OK || !hasFinding(ev, "declaration_for_unknown_kind") {
 		t.Fatalf("unknown declaration accepted: %+v", ev.Findings)
 	}
@@ -369,6 +416,49 @@ func TestChangedKindRequiresDeclaration(t *testing.T) {
 	ev = Evaluate(cur, base, []Declaration{bad})
 	if ev.OK || !hasFinding(ev, "missing_derived_query_key") {
 		t.Fatalf("dropped derived key accepted: %+v", ev.Findings)
+	}
+}
+
+func TestLegacyStoreLabelsAreNotPhysicalStores(t *testing.T) {
+	current, err := Derive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawGuest, sawGraph, sawUnknown, sawLegacyLabel bool
+	for _, e := range current.Entries {
+		switch e.Family {
+		case FamilyObject:
+			if e.PhysicalStore == "" {
+				t.Fatalf("object kind %s has no physical store distinction", e.Kind)
+			}
+			if e.PhysicalStore != PhysicalGuestSQLite && e.PhysicalStore != PhysicalHostPostgresGraph && e.PhysicalStore != PhysicalUnknown {
+				t.Fatalf("object kind %s physical store %q", e.Kind, e.PhysicalStore)
+			}
+			switch e.PhysicalStore {
+			case PhysicalGuestSQLite:
+				sawGuest = true
+			case PhysicalHostPostgresGraph:
+				sawGraph = true
+			case PhysicalUnknown:
+				sawUnknown = true
+			}
+			if e.LegacyStoreLabel == string("dolt") {
+				sawLegacyLabel = true
+				if e.PhysicalStore == string("dolt") {
+					t.Fatalf("kind %s conflates legacy store label with physical store", e.Kind)
+				}
+			}
+		case FamilyEvent:
+			if e.PhysicalStore != PhysicalGuestSQLite {
+				t.Fatalf("event kind %s physical store %q", e.Kind, e.PhysicalStore)
+			}
+			if e.LegacyStoreLabel != "" {
+				t.Fatalf("event kind %s has legacy store label %q", e.Kind, e.LegacyStoreLabel)
+			}
+		}
+	}
+	if !sawGuest || !sawGraph || !sawUnknown || !sawLegacyLabel {
+		t.Fatalf("physical classification incomplete: guest=%v graph=%v unknown=%v legacyLabel=%v", sawGuest, sawGraph, sawUnknown, sawLegacyLabel)
 	}
 }
 

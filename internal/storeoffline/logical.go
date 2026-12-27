@@ -16,10 +16,13 @@ import (
 )
 
 const (
-	maxKinds   = 256
-	otherKind  = "other"
-	digestNote = "logical payload only: stored column bytes of headers and joined bodies; not physical size"
+	maxKinds        = 256
+	otherKind       = "other"
+	digestNote      = "logical payload only: stored column bytes of headers and joined bodies; not physical size"
+	DenominatorName = "non_shadow_table_stored_column_bytes"
 )
+
+const denominatorDefinition = "sum of stored-column payload bytes of every non-shadow table in the sealed copy; shadow tables (for example FTS5 shadow tables) are listed separately and excluded so indexed content is not counted twice; this is not physical page or index size"
 
 var kindOK = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
@@ -62,21 +65,28 @@ func storedColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, err
 	return cols, rs.Err()
 }
 
+type tableClass struct {
+	name   string
+	shadow bool
+}
+
 func collectLogical(ctx context.Context, tx *sql.Tx, started time.Time, batch int) (Logical, error) {
 	var out Logical
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('table','shadow') AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`)
+	rows, err := tx.QueryContext(ctx, `SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type IN ('table','shadow','virtual') AND name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY name`)
 	if err != nil {
 		return out, fmt.Errorf("storeoffline: list tables: %w", err)
 	}
 	have := map[string]bool{}
+	classes := map[string]bool{}
 	var names []string
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, typ string
+		if err := rows.Scan(&name, &typ); err != nil {
 			_ = rows.Close()
 			return out, fmt.Errorf("storeoffline: scan table name: %w", err)
 		}
 		have[name] = true
+		classes[name] = typ != "table"
 		names = append(names, name)
 	}
 	if err := rows.Close(); err != nil {
@@ -85,6 +95,53 @@ func collectLogical(ctx context.Context, tx *sql.Tx, started time.Time, batch in
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("storeoffline: list tables: %w", err)
 	}
+	// Refuse partial logical coverage: a sealed current store missing a
+	// required table, one half of a header/body pair, or a required column
+	// must not produce a "complete" report that silently omits a kind.
+	for _, required := range RequiredLogicalTables {
+		if !have[required] {
+			return out, fmt.Errorf("storeoffline: logical coverage refused: required table %q is missing", required)
+		}
+	}
+	out.Coverage = LogicalCoverage{
+		Complete:        true,
+		RequiredTables:  append([]string(nil), RequiredLogicalTables...),
+		PresentTables:   append([]string(nil), names...),
+		ObjectsPaired:   have["og_objects"] && have["og_bodies"],
+		EventsPaired:    have["choir_events"] && have["choir_event_bodies"],
+		RunMemoryTable:  have["run_memory_entries"],
+		RefusalPolicy:   "refuse a missing required table, unpaired header/body table, missing required column, incomplete table or unresolved tree; never return a partial complete report",
+		SourceTableList: "pragma_table_list(schema='main', type in table,shadow,virtual)",
+	}
+	for _, name := range names {
+		if classes[name] {
+			out.Coverage.ShadowTables = append(out.Coverage.ShadowTables, name)
+		}
+	}
+	requiredCols := map[string][]string{
+		"og_objects":         {"obj_id", "object_kind", "tombstone", "superseded_by"},
+		"og_bodies":          {"obj_id", "body"},
+		"choir_events":       {"ev_id", "object_kind", "tombstone", "superseded_by", "event_kind"},
+		"choir_event_bodies": {"ev_id", "body"},
+		"run_memory_entries": {"kind", "created_at"},
+	}
+	for table, want := range requiredCols {
+		cols, err := storedColumns(ctx, tx, table)
+		if err != nil {
+			return out, fmt.Errorf("storeoffline: columns of %s: %w", table, err)
+		}
+		seen := map[string]bool{}
+		for _, c := range cols {
+			seen[c] = true
+		}
+		for _, c := range want {
+			if !seen[c] {
+				return out, fmt.Errorf("storeoffline: logical coverage refused: table %q is missing required column %q", table, c)
+			}
+		}
+	}
+	var nonShadowNames, shadowNames []string
+	var nonShadowBytes, shadowBytes int64
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -103,28 +160,43 @@ func collectLogical(ctx context.Context, tx *sql.Tx, started time.Time, batch in
 			return out, fmt.Errorf("storeoffline: logical table %s: %w", name, err)
 		}
 		out.Tables = append(out.Tables, storecomposition.TableStat{Table: name, Rows: n, PayloadBytes: b, Complete: true})
-	}
-	if have["og_objects"] && have["og_bodies"] {
-		o, err := walkPair(ctx, tx, "og_objects", "og_bodies", "obj_id", false, batch)
-		if err != nil {
-			return out, err
+		if classes[name] {
+			shadowNames = append(shadowNames, name)
+			shadowBytes += b
+		} else {
+			nonShadowNames = append(nonShadowNames, name)
+			nonShadowBytes += b
 		}
-		out.Objects = o
 	}
-	if have["choir_events"] && have["choir_event_bodies"] {
-		o, err := walkPair(ctx, tx, "choir_events", "choir_event_bodies", "ev_id", true, batch)
-		if err != nil {
-			return out, err
-		}
-		out.Events = o
+	if len(out.Coverage.ShadowTables) == 0 {
+		out.Coverage.ShadowTables = []string{}
 	}
-	if have["run_memory_entries"] {
-		rm, err := walkRunMemory(ctx, tx, started, batch)
-		if err != nil {
-			return out, err
-		}
-		out.RunMemory = rm
+	out.Coverage.Unclassified = []string{}
+	out.Denominator = Denominator{
+		Name:                  DenominatorName,
+		Definition:            denominatorDefinition,
+		IncludesShadowTables:  false,
+		NonShadowTables:       nonShadowNames,
+		ShadowTables:          shadowNames,
+		NonShadowPayloadBytes: nonShadowBytes,
+		ShadowPayloadBytes:    shadowBytes,
+		AllTablesPayloadBytes: nonShadowBytes + shadowBytes,
 	}
+	o, err := walkPair(ctx, tx, "og_objects", "og_bodies", "obj_id", false, batch)
+	if err != nil {
+		return out, err
+	}
+	out.Objects = o
+	e, err := walkPair(ctx, tx, "choir_events", "choir_event_bodies", "ev_id", true, batch)
+	if err != nil {
+		return out, err
+	}
+	out.Events = e
+	rm, err := walkRunMemory(ctx, tx, started, batch)
+	if err != nil {
+		return out, err
+	}
+	out.RunMemory = rm
 	return out, nil
 }
 

@@ -31,13 +31,20 @@ disagreement, cancellation or any incomplete tree is refused with an error and
 no report. Unlike the live `storetables` scanner there is no shared budget and
 no 15 s per-tree cap; the caller's timeout is the only deadline.
 
-The JSON report records:
+The JSON report is hash-bound and schema-named: `schema:
+choir.store-offline-measurement`, `schema_version: 2`, `snapshot.content_sha256`
+(the SHA-256 of the exact sealed file, checkable with `--expected-sha256`), and
+`report_sha256` over the canonical report body. `DecodeAndValidateReport`
+refuses unknown fields, an unknown schema, a changed digest, a non-exact
+reconciliation, incomplete logical coverage, or an inconsistent denominator.
+
+The report records:
 
 - **Snapshot identity and head:** caller `--snapshot-id`, the single
   `computer_event_projection_heads` row (computer, sequence, canonical, desired
   and effective heads, reducer version, credential revocation epoch), the file
-  device/inode/size/mtime stamp, and optional expected head/sequence/computer
-  checks.
+  content SHA-256 and device/inode/size/mtime stamp, and optional expected
+  head/sequence/computer/content checks.
 - **Reading bounds:** start/finish/elapsed, context deadline,
   `per_tree_cap_millis: 0`, one read-only immutable transaction, complete,
   input unchanged, sidecars absent.
@@ -51,7 +58,16 @@ The JSON report records:
 - **Distinct logical payload estimates:** per table payload; object kinds
   joined to `og_bodies` and event kinds split by `event_kind` in
   `choir_events`; run memory by kind and by age bucket. These count stored
-  column bytes only and are explicitly not physical kind sizes.
+  column bytes only and are explicitly not physical kind sizes. Logical
+  coverage is refused, not silently partial: the required current tables
+  (`computer_event_projection_heads`, `og_objects`, `og_bodies`,
+  `choir_events`, `choir_event_bodies`, `run_memory_entries`), their required
+  columns and both header/body pairs must be present. An explicit
+  `logical.denominator` names `non_shadow_table_stored_column_bytes`, lists
+  shadow tables (for example FTS5 shadow tables) separately, excludes them
+  from the share denominator, and reconciles non-shadow + shadow = all table
+  payload bytes. Production-schema tests build a store with the real
+  `internal/store`/`objectgraph` DDL and read it sealed.
 - **No content or secrets:** only schema identifiers, validated kind labels,
   counts, sizes and dates-by-age bucket; no body, metadata text, title, key or
   path is copied into the report. One reading never claims growth or a trend.
@@ -115,18 +131,30 @@ The baseline is derived, not hand-authored:
 
 No new authority table is created. Existing kinds are `baseline_unclassified`
 and default to retention `retain` (event kinds keep their existing
-`event_retention.go` class). `storagelifecycle.Evaluate` refuses a new kind or a
-kind whose derived facts changed (custodian, schema, query keys, identity,
-flags, event retention) without a declaration in `declarations.go`, and refuses
-a declaration that is missing a field, uses a placeholder, uses an
-out-of-vocabulary value, or disagrees with the derived custodian, schema,
-derived query keys or event retention. Required declaration fields are
-`scope_home`, `custodian`, `restore`, `retention`, `content_placement`,
-`schema` and an explicit `query_keys` list (empty is explicit). Tests cover
-missing/bad fields, conflicting authority, unknown/duplicate declarations and
-unchanged no-op evaluation, and a valid addition with explicitly empty query keys. The December 27
-inventory is frozen by digest. Keep it unchanged and declare additions and
-changes in declarations.go. The gate compares current facts to that inventory.
+`event_retention.go` class). The legacy objectgraph registration label (`store:
+"dolt"`) is kept separately as `legacy_store_label`; `physical_store` names
+the current physical home (`guest_sqlite`, `host_postgres_graph`, or `unknown`
+when the owner is reserved/unknown). The two are never conflated. Each kind's
+inventory carries `privacy`, `hot_lookback`, `historical_readers` and
+`dependencies`; existing baseline kinds default to `unknown` (retained), and a
+declaration with an unknown inventory field must declare retention `retain`.
+[`storage-lifecycle-inventory-2026-12-27.json`](../evidence/storage-lifecycle-inventory-2026-12-27.json)
+records the K27 S0 categories (trajectory, prediction, evidence link, incident,
+revision, edition and supporting evidence) with unknowns retained. `storagelifecycle.Evaluate`
+refuses a new kind or a kind whose derived facts changed (custodian, schema,
+query keys, identity, flags, legacy label, physical store, event retention)
+without a declaration in `declarations.go`, and refuses a declaration that is
+missing a field, uses a placeholder, uses an out-of-vocabulary value, or
+disagrees with the derived custodian, schema, derived query keys or event
+retention. Required declaration fields are `scope_home`, `custodian`,
+`restore`, `retention`, `content_placement`, `schema`, an explicit `query_keys`
+list (empty is explicit), `privacy`, `hot_lookback`, `historical_readers` and
+`dependencies`. Tests cover missing/bad fields, unknown inventory without
+retain, conflicting authority, unknown/duplicate declarations and unchanged
+no-op evaluation, and a valid addition with explicitly empty query keys and
+empty dependency list. The December 27 inventory is frozen by digest. Keep it
+unchanged and declare additions and changes in declarations.go. The gate
+compares current facts to that inventory.
 
 This package is nonruntime: nothing calls it at run time and no runtime API or
 behavior changes. It is a gate for new/changed kinds, not a migration.

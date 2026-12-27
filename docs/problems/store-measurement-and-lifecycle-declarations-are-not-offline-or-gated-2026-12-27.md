@@ -74,3 +74,14 @@ an undeclared kind. Conversely, the all-baseline assertion rejects valid
 declarations. Copying a declaration also erases an explicit empty key list.
 Pin the original inventory independently, test a valid new declaration
 through the package accessor, and require omission to remain distinguishable.
+
+The first slice was corrected for the other review findings: logical coverage
+refuses a missing required table, unpaired header/body half or required column
+instead of returning `complete`; the report is schema-named and hash-bound to
+the sealed input and its canonical body; the logical share denominator is an
+explicit non-shadow table byte count with shadow tables listed separately;
+production-schema tests use the real store/objectgraph DDL; lifecycle facts
+separate the legacy `dolt` registration label from the physical store; and the
+lifecycle inventory carries privacy, hot lookback, historical readers and
+dependency fields (unknown retained), with the K27 editorial inventory checked
+in.
