@@ -246,6 +246,28 @@ func newDerivedKeys() *DerivedKeys {
 	return d
 }
 
+// DerivedKeyFamily names one derived-key family and the object kind it covers.
+type DerivedKeyFamily struct {
+	Name string
+	Kind ObjectKind
+}
+
+// DerivedKeyFamilies lists the derived-key families in a stable order. It is
+// a copy: callers cannot change the families or their expressions.
+func DerivedKeyFamilies() []DerivedKeyFamily {
+	out := make([]DerivedKeyFamily, 0, len(derivedFamilies))
+	for _, f := range derivedFamilies {
+		out = append(out, DerivedKeyFamily{Name: f.Name, Kind: f.Kind})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
 // DerivedKeys returns the store's side-table state.
 func (s *SQLStore) DerivedKeys() *DerivedKeys {
 	if s == nil {

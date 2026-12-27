@@ -6,8 +6,10 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"sort"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/promptroute"
 )
 
 // First-party package desks (plan MA4.7, doctrine I26).
@@ -56,6 +58,19 @@ func FirstPartyDesk(pkg string) (Required, bool) {
 
 // firstParty reports whether m is exactly the image's first-party desk
 // manifest for its package: the only manifest a reserved slug admits.
+// FirstPartyDesks lists the first-party desk manifests the image ships,
+// sorted by package. It returns copies; callers cannot change the cache.
+func FirstPartyDesks() []Required {
+	out := make([]Required, 0, len(firstPartyDesks))
+	for _, r := range firstPartyDesks {
+		r.Manifest.OwnedKinds = append([]string(nil), r.Manifest.OwnedKinds...)
+		r.Manifest.Accepts = append([]promptroute.Accept(nil), r.Manifest.Accepts...)
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Package < out[j].Package })
+	return out
+}
+
 func firstParty(m Manifest) bool {
 	r, ok := firstPartyDesks[m.Package]
 	return ok && Digest(r.Manifest) == Digest(m)

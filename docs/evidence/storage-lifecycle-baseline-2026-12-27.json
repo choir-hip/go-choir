@@ -1,0 +1,3774 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "kind": "activation.passivated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.control.completed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.control.failed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.navigation.completed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.navigation.failed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.session.closed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "browser.session.created",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "calibration.read",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "channel.message",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "content.item.created",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desk.cell",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desk.cell.summary",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desk.egress",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desktop.app_instances.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desktop.driver_lease.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "desktop.window_placement.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "disclosure.decision",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "email.draft.approval_recorded",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "email.draft.blocked",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "email.draft.sent",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "file.changed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.blocked",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.cancelled",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.compaction.completed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.compaction.started",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.completed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.delta",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.failed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.progress",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.retry",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.started",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "loop.submitted",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "media.progress.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "media.recent.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "model.served",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "platform.computer.model_policy",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "platform.computer.restart",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "platform.computer.schedule",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "runtime.degraded",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "runtime.health",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "deferred",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "deferred",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "search.served",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "setting.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "story.entities",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "story.relation",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "system1.judgment",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.agent_revision.completed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.agent_revision.failed",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.agent_revision.progress",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.agent_revision.started",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.decision.recorded",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.document_revision.created",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "texture.search.queried",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "theme.updated",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "product",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "product",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "tool.invoked",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "tool.result",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "retired",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "retired",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "trust.breaker",
+      "family": "event",
+      "source": "types/event_retention.go",
+      "query_keys": [],
+      "event_retention": "learning",
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "unclassified",
+        "restore": "unclassified",
+        "retention": "learning",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.actor_wake_outbox",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.ActorWakeOutbox",
+      "query_keys": [
+        "actor_wake_outbox.projected"
+      ],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.ActorWakeOutbox",
+        "query_keys": [
+          "actor_wake_outbox.projected"
+        ]
+      }
+    },
+    {
+      "kind": "choir.agent",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.agent_evidence",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:research",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.EvidenceRecord",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:research",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.EvidenceRecord",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.app.autoradio.run_sheet",
+      "family": "object",
+      "source": "appdesk manifest",
+      "custodian": "desk:autoradio",
+      "owner": "package:autoradio",
+      "store": "dolt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:autoradio",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.app.distribution.approval",
+      "family": "object",
+      "source": "appdesk manifest",
+      "custodian": "desk:distribution",
+      "owner": "package:distribution",
+      "store": "dolt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:distribution",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.app.distribution.draft",
+      "family": "object",
+      "source": "appdesk manifest",
+      "custodian": "desk:distribution",
+      "owner": "package:distribution",
+      "store": "dolt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:distribution",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.app.distribution.lesson",
+      "family": "object",
+      "source": "appdesk manifest",
+      "custodian": "desk:distribution",
+      "owner": "package:distribution",
+      "store": "dolt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:distribution",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.app.distribution.metric",
+      "family": "object",
+      "source": "appdesk manifest",
+      "custodian": "desk:distribution",
+      "owner": "package:distribution",
+      "store": "dolt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:distribution",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.artifact_blob",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.artifact_manifest",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.attribution",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "sourcegraph.Attribution",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "sourcegraph.Attribution",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.attribution_node",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.audio_recording",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:autoradio",
+      "owner": "autoradio (reserved, no writer yet)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "reserved": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:autoradio",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.browser_session",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.capture_disposition",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.CaptureDisposition",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.CaptureDisposition",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.capture_label",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.capture_label_override",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.changelog_notice",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.changelogNoticeObject",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.changelogNoticeObject",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.channel_message",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.citation_check",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.CitationCheck",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.CitationCheck",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_assignment",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.EngineeringAssignment",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.EngineeringAssignment",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_assignment_report",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.EngineeringAssignmentReport",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.EngineeringAssignmentReport",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_capability_claim",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.engineeringCapabilityClaim",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.engineeringCapabilityClaim",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_capsule_claim",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.engineeringCapsuleClaim",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.engineeringCapsuleClaim",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_run_claim",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.engineeringRunClaim",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.engineeringRunClaim",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_slot",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:engineering",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.EngineeringSlotRecord",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:engineering",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.EngineeringSlotRecord",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.co_super_subject_candidate",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.EngineeringSubjectCandidate",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.EngineeringSubjectCandidate",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.coagent_mailbox",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.commitment_record",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.CommitmentRecord",
+      "query_keys": [
+        "commitment_record.addressee"
+      ],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.CommitmentRecord",
+        "query_keys": [
+          "commitment_record.addressee"
+        ]
+      }
+    },
+    {
+      "kind": "choir.computer_setting",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.consent_record",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.content_item",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.conversation_head",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.ConversationHead",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.ConversationHead",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.decision_record",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:decisions",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.DecisionRecord",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:decisions",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.DecisionRecord",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.desk_package_event",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.DeskPackageEvent",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.DeskPackageEvent",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.desktop_app_instance",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.desktop_session",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.distribution_approval",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "distribution.ApprovalRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "distribution.ApprovalRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.distribution_draft",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "distribution.DistributionDraft",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "distribution.DistributionDraft",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.distribution_lesson",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "distribution.Lesson",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "distribution.Lesson",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.distribution_metric",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "distribution.MetricSnapshot",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "distribution.MetricSnapshot",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.engineering_lineage",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:engineering",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.EngineeringLineage",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:engineering",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.EngineeringLineage",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.entity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.entityRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.entityRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.entity_review",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.entityReviewRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.entityReviewRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.entity_stopword",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.entityStopwordRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.entityStopwordRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.event",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.event_claim",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.event_membership",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.EventMembership",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.EventMembership",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.event_projection",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.file",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:ownerfiles",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.FileObject",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:ownerfiles",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.FileObject",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.file_path",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:ownerfiles",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.filePathView",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:ownerfiles",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.filePathView",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.image_forecast",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.ImageForecastRecord",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.ImageForecastRecord",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.inbox_command",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.InboxCommitReceipt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.InboxCommitReceipt",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.inbox_cursor",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.InboxCursor",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.InboxCursor",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.inbox_delivery",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.inbox_head",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.InboxHead",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.InboxHead",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.lease",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:lease",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "lease.Record",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:lease",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "lease.Record",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.lifecycle_cancel_intent",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.LifecycleCancellationIntent",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.LifecycleCancellationIntent",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.lifecycle_command",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.LifecycleCommandReceipt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.LifecycleCommandReceipt",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.lifecycle_event",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.LifecycleEvent",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.LifecycleEvent",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.lifecycle_sequence",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.lifecycleSequence",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.lifecycleSequence",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.management_task",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.ManagementTask",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.ManagementTask",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.media_item",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:autoradio",
+      "owner": "autoradio (reserved, no writer yet)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "reserved": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:autoradio",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.migration_marker",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.actorWakeOutboxMigrationMarker",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.actorWakeOutboxMigrationMarker",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.oped_verdict",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.opedVerdictObject",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.opedVerdictObject",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.package_force_request",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.package_install",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.PackageInstall",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.PackageInstall",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.package_install_pending",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.PackageInstallPending",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.PackageInstallPending",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.package_release",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "pkgrelease.Record",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "pkgrelease.Record",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.page_render_record",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.DecisionRecord",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.DecisionRecord",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.platform_poll",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.PlatformPoll",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.PlatformPoll",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_clip",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.podcastClipRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.podcastClipRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_episode",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.podcastEpisodeRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.podcastEpisodeRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_feed",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.podcastFeedRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.podcastFeedRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_index",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.podcastIndexDoc",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.podcastIndexDoc",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_subscription",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:shell",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:shell",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.podcast_transcript",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.podcastTranscriptRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.podcastTranscriptRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.provenance_activity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.provenance_agent",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.provenance_entity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.public_route",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_check",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.publicationCheck",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.publicationCheck",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_policy",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_proposal",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_resolved_blocks",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.resolvedBlocksDoc",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.resolvedBlocksDoc",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_source_entity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_transclusion",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.publication_version",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "versioned": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.rebase_notice_claim",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.StackRebaseClaim",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.StackRebaseClaim",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.release_adoption",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.PackageInstall",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.PackageInstall",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.release_listing",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "pkgrelease.Listing",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "pkgrelease.Listing",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.retrieval_manifest",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.retrieval_source",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.retrieval_span",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.review_record",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.run",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [
+        "run.agent_id"
+      ],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": [
+          "run.agent_id"
+        ]
+      }
+    },
+    {
+      "kind": "choir.run_acceptance",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.run_continuation",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.run_memory_entry",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.scheduler_sequence",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.arrivalSequence",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.arrivalSequence",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.software_release",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "release.Record",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "release.Record",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.source_entity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.source_ref",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "query_keys": [
+        "source_ref.doc_id"
+      ],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": [
+          "source_ref.doc_id"
+        ]
+      }
+    },
+    {
+      "kind": "choir.source_schedule",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "owner_edits": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.story_index",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.StoryIndexEntry",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.StoryIndexEntry",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.story_library_head",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.StoryLibraryHead",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.StoryLibraryHead",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.stream_seq_lease",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:store",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:store",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.subject",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.support_judgement",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.supportJudgement",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.supportJudgement",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.support_verdict",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "types.SupportVerdict",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "types.SupportVerdict",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.system_prompt",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.SystemPrompt",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.SystemPrompt",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.take",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.takeRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.takeRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.take_audio",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.takeAudioRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.takeAudioRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.take_block",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.takeBlockRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.takeBlockRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.take_outcome",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.takeOutcomeRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.takeOutcomeRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.take_report",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.takeReportRow",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.takeReportRow",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.texture_decision",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.texture_document",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "owner_edits": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.texture_revision",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "versioned": true,
+      "owner_edits": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.texture_root",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:texture",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.TextureRoot",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:texture",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.TextureRoot",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.trajectory",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.transcript",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:autoradio",
+      "owner": "autoradio (reserved, no writer yet)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "reserved": true,
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:autoradio",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.verifier_attestation",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.web_capture",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "content_hash",
+      "schema": "objectgraph.WebCaptureMetadata",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "objectgraph.WebCaptureMetadata",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_anon_aggregate",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:corpusd",
+      "owner": "internal/platform (corpusd)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "platform.AnonAggregateBucketTotals",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:corpusd",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "platform.AnonAggregateBucketTotals",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_backing",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.Backing",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.Backing",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_ci_schedule",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.WMCISchedule",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.WMCISchedule",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_citation",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.Citation",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.Citation",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_entity",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.Entity",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.Entity",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_event",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.Event",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.Event",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_settlement",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.HorizonSettlement",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.HorizonSettlement",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.wm_source",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "worldmachine.Source",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "worldmachine.Source",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.work_item",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.worker_update",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "system:kernel",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "system:kernel",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "unclassified",
+        "query_keys": []
+      }
+    },
+    {
+      "kind": "choir.world_event",
+      "family": "object",
+      "source": "objectgraph.DefaultRegistry",
+      "custodian": "desk:management",
+      "owner": "internal/store (computer)",
+      "store": "dolt",
+      "identity_mode": "external_key",
+      "schema": "store.WorldEvent",
+      "query_keys": [],
+      "lifecycle": {
+        "basis": "baseline_unclassified",
+        "scope_home": "unclassified",
+        "custodian": "desk:management",
+        "restore": "unclassified",
+        "retention": "retain",
+        "content_placement": "unclassified",
+        "schema": "store.WorldEvent",
+        "query_keys": []
+      }
+    }
+  ]
+}
