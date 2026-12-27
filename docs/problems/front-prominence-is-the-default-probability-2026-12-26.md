@@ -256,3 +256,44 @@ Separately from its result (claim
 `20261227T0106Z-front-prominence-is-the-default`, settled and not edited): its
 second part was vacuous, since every sampled row was at revision 2 or more; and
 it was committed only locally, so it was not on main before its evidence.
+
+# Delta: the scorer can read its own cached score back (2026-12-27T01:15Z)
+
+Static reading at `3809adb708`; no code run, no live call. Unconfirmed until
+lane CI runs the probe (claim
+`20261227T0115Z-front-prominence-cache-self-feed`).
+
+## Route
+
+1. `frontRow` takes `prominence` from the latest version's manifest
+   (`internal/platform/publication_front.go:698`).
+2. `ListFrontStoriesInSection` then calls `attachFrontImportance` (`:351`,
+   `:479` for a section), which overwrites it, by publication id and without
+   comparing revisions, whenever the `scores.json` row carries a value
+   (`publication_front_importance.go:246`).
+3. The scorer's input is that same route
+   (`/internal/platform/publications/front`, `guest_reach.go:97`).
+4. `applyStoryProminence` copies the served value onto the row it writes
+   (`internal/frontimportance/scorer.go:141`), labelled with the new revision.
+
+## Problem and remaining error
+
+Once a publication has a cached value, a later revision's manifest value
+appears unable to reach the front or the cache while the row survives. The
+existing importance test expects an older revision's row to be served until
+the scorer rescores it; rescoring would not replace the value, because the
+scorer reads the overlay.
+
+This corrects the reading above that "the importance scorer copies" the
+manifest score: it copies the served score, which may be an earlier one. So
+the host `scores.json` counts above are counts of cached values, not
+necessarily of current manifest values.
+
+Separately, when a new revision has no value, the scorer keeps an older valid
+one by design (`applyStoryProminence`). Which value an absent score should show
+is **not decided here**. A cache row has no field that says where its value came
+from, so carried and declared cannot be told apart.
+
+**Live occurrence is unconfirmed.** No paired raw manifest and served row
+exists in the public samples or the host aggregates above. Nothing shows that
+this loop produced any observed 0.5.
