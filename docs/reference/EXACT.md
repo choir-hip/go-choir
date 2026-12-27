@@ -41,7 +41,10 @@ the Moto received two equal measurements and allocated only three pixels
 to the second view. The [grouped delivery experiment](../evidence/exact3-port-texture.md#grouped-android-measurements)
 restored both siblings twice by submitting both reports before one drain.
 Check the engine verdict and actual sibling bounds. This diagnostic change
-is absent from stock Exact.
+is absent from stock Exact. After [scene settlement](../evidence/exact3-port-texture.md#measurement-after-settlement),
+the Moto rejected a held report and accepted an identical size freshly
+measured for the current scene. Deduplicate against accepted measurements
+within the same binding lifetime. A pending report can still fail.
 
 The [fresh Moto cycle](../evidence/exact3-port-texture.md#fresh-moto-revision-cycle)
 used stable article and comparison keys separate from display text.

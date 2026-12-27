@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 790a8654d
+  source_ref: origin/main 093939cdcb
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C21
-    calibration_claim: 20261227T1213Z-exact3-size-batch
-    claim: Grouped Android measurements preserve both sibling allocations.
-    test: Check JNI acceptance and ordered result bounds across two fresh Moto launches.
+    id: K26-C22
+    calibration_claim: 20261227T1216Z-exact3-staggered-size
+    claim: An attached sibling can recover a stale size through fresh measurement after settlement.
+    test: Hold the second report through settlement and compare stale, wrong-generation and fresh verdicts twice.
     edge: missing_oracle
-    delta_o: Both launches showed 810, Other 11 and 270. Comparison height recovered from 3 to 417 px.
-    scope_if_supported: Disposable same-turn diagnostic only. Both sliders lacked names.
+    delta_o: Both Moto launches refused stale and wrong-generation reports and accepted a fresh identical size. All three results were visible.
+    scope_if_supported: Diagnostic remeasurement with synthetic wrong generation. No actual replacement or accessibility proof.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: One drain per measurement can lose a sibling. A grouped drain worked in the fixture.
-    main_uncertainty: How can the host recover a separate-turn refusal without updating a replaced view?
-    next_observation: Trace staggered reports and a replaced target through scene settlement.
+    believed_state: A pending measurement can fail and suppress a necessary equal-size update.
+    main_uncertainty: Can a removed binding be replaced without inheriting stale measurement or losing its accessible name?
+    next_observation: Remove and replace a live view with a report outstanding. Inspect bounds and accessible names.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Check delivery across scene changes and accessibility before the combined release journey.
+  next_action: Exercise replacement and accessible control names in the mobile release journey.
 receipts: []
 ---
 

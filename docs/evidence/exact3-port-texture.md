@@ -1534,3 +1534,37 @@ report to a newer revision by replacing its target. Seek upstream support.
 +                },
              )
 ```
+
+### Measurement after settlement
+
+On the Moto, use the two-view diagnostic above. When the initial pair
+arrives, submit only the article, then call drainOwnerAndNotifyUi. On
+settlement submit the captured comparison request unchanged on the owner
+thread. After refusal ask the attached comparison to measure again on the
+UI thread. For this probe a view tag locates the callback. Check that the
+tree is active, attached and open. Clear the fixture's lastPair and omit
+the host size equality check. Before submitting that new report send a
+control with generation incremented by one. Keep all engine checks.
+
+| Request | Revision / node / generation | Accepted |
+| --- | --- | --- |
+| Article | 1 / 4 / 1 | yes |
+| Held comparison | 1 / 5 / 1 | no |
+| Synthetic wrong generation | 2 / 5 / 2 | no |
+| Measured comparison | 2 / 5 / 1 | yes |
+| Article growth | 3 / 4 / 1 | yes |
+
+APK SHA-256 85bdf00d4419dde59ed462f17ea62b6c3bd17b553c05e691d455182f78c40c69.
+Processes 15337 and 15548 both returned this sequence. The held and
+fresh sizes were identical at 945 × 417 px. UI Automator showed 810,
+Other 11 and 270 in order at the same bounds as the grouped run. Both
+sliders still lacked names. The grouped run failed this trace check as
+expected because it never exercised refusal.
+
+Track a pending measurement separately from an accepted one. On refusal
+check session, binding lifetime and current tree before remeasuring at
+current width. Discard work for a removed binding. The tag lookup and
+disabled deduplication are lab controls. Actual removal, replacement,
+bounded recovery from permanent refusal and changes during flight are
+still open. This forced stale case does not identify the original refusal
+as stale versus in flight.
