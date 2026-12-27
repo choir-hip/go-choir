@@ -1,0 +1,14 @@
+---
+id: 20261227T1142Z-exact3-event-owner
+recorded: 2026-12-27T11:42Z
+who: lead
+kind: experiment
+p: 0.65
+settle_by: 2026-12-30T12:00Z
+evidence_source: Physical Moto and iPhone slider identity, name and KPI receipts
+status: open
+---
+On both phones a same-bridge remount of corrected B followed by a full
+projection will keep the original control and show Revised days at 630
+after seven days on A at 840. Input on that control will then give 720
+at eight days with the comparison still at 270. Record focus separately.
