@@ -306,7 +306,7 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main cd1108d372
+  source_ref: origin/main 7dded7abfe
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
@@ -326,11 +326,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A shared Exact contract with named-font labels, shared refresh state and widget-emitted totals carries a real revision cycle around bounded plots on both physical phones, with saved bytes/days restored offline and rejected frames kept away from the live view.
-    main_uncertainty: Can an authored article or inbox Texture edit fork, approve or reject updates without losing a draft, focus or the shared player on the same carrier?
-    next_observation: Author an article layout/data edit and an inbox layout edit on disposable fixtures; inspect fork ownership, approval/rejection, draft survival and focus on both phones.
-  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch, fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth and release packaging remain open.
-  next_action: Start M2 on this carrier with one authored article fork/approval experiment and one inbox layout edit that must preserve its draft; track M1 residuals separately.
+    believed_state: The shared Exact contract and native carrier providers can render an illustrative editable article fixture across Web, iPhone and Moto with immediate visible updates, while fixture boundary checks hold for single-owner branches, rejection, stale-base refusal, explicit merge/approval and local recovery. M1 carrier feasibility remains proved only at fixture level.
+    main_uncertainty: Can a minimal disposable inbox fixture layout change preserve an unsent draft, focus and playback on Web and both phones, and what does that show as an engineering lesson only?
+    next_observation: M2 article spike is recorded and claims settled (Web/Moto true; iPhone false narrowly on kill-before-request-failure local save). Scope confirmed — Port Carrier is a disposable spike, never Autoradio 1 or a Texture model; the mock document/client/fork endpoints are not product design and product design starts separately from canonical Texture and the revised spec.
+  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture semantics, account isolation/cancellation, lock-screen playback and release packaging remain open.
+  next_action: Report the M2 article outcome and scope confirmation, then keep any further M2 inbox probe minimal and stop once its single capability question is answered; track M1 residuals separately.
 receipts: []
 ---
 

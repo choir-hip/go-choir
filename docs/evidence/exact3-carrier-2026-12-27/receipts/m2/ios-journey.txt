@@ -1,0 +1,113 @@
+== Run outputs (state summaries trimmed as recorded) ==
+STEP1 {"client":"iphone","upstream":{"version":1,"doc":{"title":"Port closure","lede":"How much cargo waits if a port closes? Illustrative data.","caption":"The original route treats every arrival as waiting. The bounded plot below is one interactive figure.","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":1,"baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true}},"proposal":null}
+CROSS 403 {"error":"owner_mismatch","message":"branch is owned by another computer"}
+STEP2 {"client":"iphone","upstream":{"version":1,"doc":{"title":"Port closure","lede":"How much cargo waits if a port closes? Illustrative data.","caption":"The original route treats every arrival as waiting. The bounded plot below is one interactive figure.","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":1,"baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true}},"proposal":{"id":1,"owner":"iphone","status":"rejected","baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+STEP3 {"client":"iphone","upstream":{"version":2,"doc":{"title":"Port closure","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":1,"baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true}},"proposal":{"id":1,"owner":"iphone","status":"rejected","baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+MERGED {"client":"iphone","upstream":{"version":2,"doc":{"title":"Port closure","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":2,"baseVersion":2,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"proposal":{"id":1,"owner":"iphone","status":"rejected","baseVersion":1,"doc":{"title":"iPhone fork title","lede":"iPhone fork lede","caption":"iPhone fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+APPROVED {"client":"iphone","upstream":{"version":3,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":2,"baseVersion":2,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"proposal":{"id":2,"owner":"iphone","status":"approved","baseVersion":2,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false},"message":"Published as upstream v3"}}
+SYNCED {"client":"iphone","upstream":{"version":3,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"iphone","version":2,"baseVersion":2,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"proposal":{"id":2,"owner":"iphone","status":"approved","baseVersion":2,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false},"message":"Published as upstream v3"}}
+
+== Key log lines: s1-fork ==
+ms=1798393384832 pid=15249 client=iphone control tap start=1798393384832 button=Save fork
+ms=1798393384840 pid=15249 client=iphone titleProp title=iPhone fork title
+ms=1798393384852 pid=15249 client=iphone command save seq=1 msStart=1798393384852
+ms=1798393384853 pid=15249 client=iphone postBranch start reason=save rebase=false baseHint=0
+ms=1798393385593 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=1
+ms=1798393385595 pid=15249 client=iphone status Fork saved on this computer · base v1
+
+== Key log lines: s2-rejected ==
+ms=1798393375927 pid=15249 client=iphone emitState title=Port closure base=0 upstream=1 proposal=none
+ms=1798393385590 pid=15249 client=iphone emitState title=iPhone fork title base=1 upstream=1 proposal=none
+ms=1798393385595 pid=15249 client=iphone status Fork saved on this computer · base v1
+ms=1798393387833 pid=15249 client=iphone control tap start=1798393387833 button=Submit for approval
+ms=1798393387949 pid=15249 client=iphone emitState title=iPhone fork title base=1 upstream=1 proposal=pending
+ms=1798393389323 pid=15249 client=iphone emitState title=iPhone fork title base=1 upstream=1 proposal=rejected · Needs a shorter lede
+ms=1798393389328 pid=15249 client=iphone status Fork saved · base v1 · upstream v1
+ms=1798393389743 pid=15249 client=iphone label phase=state #25 text=Proposal: rejected · Needs a shorter lede font=11.0 frame=(20.0, 896.0, 390.0, 13.0)
+
+== Key log lines: s4-stale ==
+ms=1798393375928 pid=15249 client=iphone stateApplied docTitle=Port closure base=0 upstream=1
+ms=1798393385593 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=1
+ms=1798393387833 pid=15249 client=iphone control tap start=1798393387833 button=Submit for approval
+ms=1798393387840 pid=15249 client=iphone postProposal start
+ms=1798393387952 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=1
+ms=1798393389325 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=1
+ms=1798393391280 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=2
+ms=1798393393434 pid=15249 client=iphone control tap start=1798393393434 button=Submit for approval
+ms=1798393393441 pid=15249 client=iphone postProposal start
+ms=1798393394056 pid=15249 client=iphone postProposal stale_base
+ms=1798393394075 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=1 upstream=2
+ms=1798393394077 pid=15249 client=iphone status Stale base · upstream v2
+
+== Key log lines: s5-merged ==
+ms=1798393376330 pid=15249 client=iphone field phase=state label=Title text=Port closure frame=(20.0, 590.0, 390.0, 37.66666666666663)
+ms=1798393376332 pid=15249 client=iphone field phase=state label=Lede text=How much cargo waits if a port closes? Illustrative data. frame=(20.0, 656.6666666666666, 390.0, 37.66666666666663)
+ms=1798393376333 pid=15249 client=iphone field phase=state label=Caption text=The original route treats every arrival as waiting. The bounded plot below is one interactive figure. frame=(20.0, 723.3333333333334, 390.0, 37.66666666666663)
+ms=1798393386015 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 570.0, 390.0, 37.66666666666663)
+ms=1798393386017 pid=15249 client=iphone field phase=state label=Lede text=iPhone fork lede frame=(20.0, 636.6666666666666, 390.0, 37.66666666666663)
+ms=1798393386019 pid=15249 client=iphone field phase=state label=Caption text=iPhone fork caption frame=(20.0, 703.3333333333334, 390.0, 37.66666666666663)
+ms=1798393388367 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 570.0, 390.0, 37.66666666666663)
+ms=1798393388369 pid=15249 client=iphone field phase=state label=Lede text=iPhone fork lede frame=(20.0, 636.6666666666666, 390.0, 37.66666666666663)
+ms=1798393388370 pid=15249 client=iphone field phase=state label=Caption text=iPhone fork caption frame=(20.0, 703.3333333333334, 390.0, 37.66666666666663)
+ms=1798393389748 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 570.0, 390.0, 37.66666666666663)
+ms=1798393389750 pid=15249 client=iphone field phase=state label=Lede text=iPhone fork lede frame=(20.0, 636.6666666666666, 390.0, 37.66666666666663)
+ms=1798393389752 pid=15249 client=iphone field phase=state label=Caption text=iPhone fork caption frame=(20.0, 703.3333333333334, 390.0, 37.66666666666663)
+ms=1798393391702 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 570.0, 390.0, 37.66666666666663)
+ms=1798393391704 pid=15249 client=iphone field phase=state label=Lede text=iPhone fork lede frame=(20.0, 636.6666666666666, 390.0, 37.66666666666663)
+ms=1798393391706 pid=15249 client=iphone field phase=state label=Caption text=iPhone fork caption frame=(20.0, 703.3333333333334, 390.0, 37.66666666666663)
+ms=1798393394487 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 570.0, 390.0, 37.66666666666663)
+ms=1798393394489 pid=15249 client=iphone field phase=state label=Lede text=iPhone fork lede frame=(20.0, 636.6666666666666, 390.0, 37.66666666666663)
+ms=1798393394491 pid=15249 client=iphone field phase=state label=Caption text=iPhone fork caption frame=(20.0, 703.3333333333334, 390.0, 37.66666666666663)
+ms=1798393395432 pid=15249 client=iphone control tap start=1798393395432 button=Merge upstream
+ms=1798393395449 pid=15249 client=iphone postBranch start reason=merge rebase=true baseHint=2
+ms=1798393395477 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=2 upstream=2
+ms=1798393395479 pid=15249 client=iphone status Merged upstream v2 into fork · base v2
+ms=1798393395886 pid=15249 client=iphone field phase=state label=Title text=iPhone fork title frame=(20.0, 577.0, 390.0, 37.66666666666663)
+ms=1798393395888 pid=15249 client=iphone field phase=state label=Lede text=Upstream v2 lede frame=(20.0, 643.6666666666666, 390.0, 37.66666666666663)
+ms=1798393395890 pid=15249 client=iphone field phase=state label=Caption text=Upstream v2 caption frame=(20.0, 710.3333333333334, 390.0, 37.66666666666663)
+
+== Key log lines: s6-approved ==
+ms=1798393385595 pid=15249 client=iphone status Fork saved on this computer · base v1
+ms=1798393389232 pid=15249 client=iphone control tap start=1798393389232 button=Refresh
+ms=1798393389328 pid=15249 client=iphone status Fork saved · base v1 · upstream v1
+ms=1798393391232 pid=15249 client=iphone control tap start=1798393391232 button=Refresh
+ms=1798393391282 pid=15249 client=iphone status Fork saved · base v1 · upstream v2
+ms=1798393399033 pid=15249 client=iphone control tap start=1798393399032 button=Refresh
+ms=1798393399081 pid=15249 client=iphone stateApplied docTitle=iPhone fork title base=2 upstream=3
+ms=1798393399083 pid=15249 client=iphone status Fork saved · base v2 · upstream v3
+
+== Key log lines: s7-offline ==
+ms=1798393384832 pid=15249 client=iphone control tap start=1798393384832 button=Save fork
+ms=1798393384853 pid=15249 client=iphone postBranch start reason=save rebase=false baseHint=0
+ms=1798393402632 pid=15249 client=iphone control tap start=1798393402632 button=Save fork
+ms=1798393402636 pid=15249 client=iphone titleProp title=iPhone offline fork
+ms=1798393402641 pid=15249 client=iphone postBranch start reason=save rebase=false baseHint=2
+
+== Key log lines: s7b-offline-waited ==
+ms=1798393408972 pid=15250 client=iphone status Offline · showing local fork
+ms=1798393633755 pid=15250 client=iphone control tap start=1798393633755 button=Save fork
+ms=1798393633760 pid=15250 client=iphone titleProp title=iPhone delayed offline fork
+ms=1798393633766 pid=15250 client=iphone postBranch start reason=save rebase=false baseHint=2
+ms=1798393637771 pid=15250 client=iphone postBranch network reason=save code=-1001
+ms=1798393637788 pid=15250 client=iphone stateApplied docTitle=iPhone delayed offline fork base=2 upstream=3
+ms=1798393637790 pid=15250 client=iphone status Offline · fork saved locally
+
+== Key log lines: s8b-restore ==
+ms=1798393641117 pid=15255 client=iphone titleProp title=Port closure
+ms=1798393641135 pid=15255 client=iphone restore local state=true frame=239 offlinePending=true
+ms=1798393641161 pid=15255 client=iphone titleProp title=iPhone delayed offline fork
+ms=1798393645148 pid=15255 client=iphone postBranch network reason=sync code=-1001
+ms=1798393645163 pid=15255 client=iphone stateApplied docTitle=iPhone delayed offline fork base=2 upstream=3
+ms=1798393645165 pid=15255 client=iphone status Offline · fork saved locally
+
+== Key log lines: s9b-synced ==
+ms=1798393641136 pid=15255 client=iphone postBranch start reason=sync rebase=false baseHint=2
+ms=1798393645163 pid=15255 client=iphone stateApplied docTitle=iPhone delayed offline fork base=2 upstream=3
+ms=1798393649143 pid=15255 client=iphone control tap start=1798393649143 button=Refresh
+ms=1798393649151 pid=15255 client=iphone postBranch start reason=sync rebase=false baseHint=2
+ms=1798393649199 pid=15255 client=iphone stateApplied docTitle=iPhone delayed offline fork base=2 upstream=3
+ms=1798393649201 pid=15255 client=iphone status Fork saved on this computer · base v2
+
+== Persisted fixture state after delayed-offline reconnect ==
+upstream {"version":3,"doc":{"title":"iPhone fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}
+branches {"iphone":{"owner":"iphone","version":3,"baseVersion":2,"doc":{"title":"iPhone delayed offline fork","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}}

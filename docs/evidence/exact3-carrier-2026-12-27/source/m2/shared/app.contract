@@ -1,0 +1,149 @@
+use item-entry from "local/item-entry"
+component PortLab:
+  state docTitle = "Port closure"
+  state docLede = "How much cargo waits if a port closes? Illustrative data."
+  state docCaption = "The original route treats every arrival as waiting. The bounded plot below is one interactive figure."
+  state docChartFirst = false
+  state docCompact = false
+  state editTitle = "Port closure"
+  state editLede = "How much cargo waits if a port closes? Illustrative data."
+  state editCaption = "The original route treats every arrival as waiting. The bounded plot below is one interactive figure."
+  state editChartFirst = false
+  state editCompact = false
+  state editDirty = false
+  state upstreamVersion = "1"
+  state upstreamTitle = "Port closure"
+  state upstreamLede = "How much cargo waits if a port closes? Illustrative data."
+  state upstreamCaption = "The original route treats every arrival as waiting. The bounded plot below is one interactive figure."
+  state upstreamChartFirst = false
+  state upstreamCompact = false
+  state baseVersion = "0"
+  state proposalState = "none"
+  state statusText = "Starting"
+  state command = ""
+  state seq = 0
+  action setTitle(value: string):
+    editTitle = value
+    editDirty = true
+  action setLede(value: string):
+    editLede = value
+    editDirty = true
+  action setCaption(value: string):
+    editCaption = value
+    editDirty = true
+  action toggleChartFirst:
+    editChartFirst = !editChartFirst
+    editDirty = true
+  action toggleCompact:
+    editCompact = !editCompact
+    editDirty = true
+  action save:
+    docTitle = editTitle
+    docLede = editLede
+    docCaption = editCaption
+    docChartFirst = editChartFirst
+    docCompact = editCompact
+    editDirty = false
+    command = "save"
+    seq = seq + 1
+  action discard:
+    editTitle = docTitle
+    editLede = docLede
+    editCaption = docCaption
+    editChartFirst = docChartFirst
+    editCompact = docCompact
+    editDirty = false
+  action refresh:
+    command = "refresh"
+    seq = seq + 1
+  action submit:
+    command = "submit"
+    seq = seq + 1
+  action merge:
+    let nextLede = upstreamLede
+    let nextCaption = upstreamCaption
+    let nextChartFirst = upstreamChartFirst
+    let nextCompact = upstreamCompact
+    let nextBase = upstreamVersion
+    editLede = nextLede
+    editCaption = nextCaption
+    editChartFirst = nextChartFirst
+    editCompact = nextCompact
+    docTitle = editTitle
+    docLede = nextLede
+    docCaption = nextCaption
+    docChartFirst = nextChartFirst
+    docCompact = nextCompact
+    baseVersion = nextBase
+    editDirty = false
+    command = "merge"
+    seq = seq + 1
+  action evDocTitle(value: string):
+    docTitle = value
+    if !editDirty:
+      editTitle = value
+  action evDocLede(value: string):
+    docLede = value
+    if !editDirty:
+      editLede = value
+  action evDocCaption(value: string):
+    docCaption = value
+    if !editDirty:
+      editCaption = value
+  action evDocChartFirst(value: string):
+    docChartFirst = value == "true"
+    if !editDirty:
+      editChartFirst = value == "true"
+  action evDocCompact(value: string):
+    docCompact = value == "true"
+    if !editDirty:
+      editCompact = value == "true"
+  action evBaseVersion(value: string):
+    baseVersion = value
+  action evUpstreamTitle(value: string):
+    upstreamTitle = value
+  action evUpstreamLede(value: string):
+    upstreamLede = value
+  action evUpstreamCaption(value: string):
+    upstreamCaption = value
+  action evUpstreamChartFirst(value: string):
+    upstreamChartFirst = value == "true"
+  action evUpstreamCompact(value: string):
+    upstreamCompact = value == "true"
+  action evUpstreamVersion(value: string):
+    upstreamVersion = value
+  action evProposalState(value: string):
+    proposalState = value
+  action evStatus(value: string):
+    statusText = value
+  action ignoreEntered(value: string):
+    statusText = value
+  view:
+    scroll width="100%" height="100%" overflow="scroll":
+      column padding=20 gap=12:
+        column gap=12:
+          h1 docTitle font=(docCompact ? "-exact-title2" : "-exact-title1") order=-2
+          item-entry(keyName="plot", prompt="Port plot", command=command, seq=`${seq}`, title=docTitle, lede=docLede, caption=docCaption, chartFirst=(docChartFirst ? "true" : "false"), compact=(docCompact ? "true" : "false"), baseVersion=baseVersion, entered=ignoreEntered, loadedTitle=evDocTitle, loadedLede=evDocLede, loadedCaption=evDocCaption, loadedChartFirst=evDocChartFirst, loadedCompact=evDocCompact, loadedBase=evBaseVersion, upstreamTitle=evUpstreamTitle, upstreamLede=evUpstreamLede, upstreamCaption=evUpstreamCaption, upstreamChartFirst=evUpstreamChartFirst, upstreamCompact=evUpstreamCompact, upstreamVersion=evUpstreamVersion, proposalState=evProposalState, status=evStatus, width=280, height=336, order=(docChartFirst ? -1 : 2))
+          text docLede font="-exact-body" order=0
+          text docCaption font="-exact-caption1" order=1
+        column gap=8:
+          text "Edit this article Texture" font="-exact-headline"
+          text "Title" font="-exact-caption1"
+          input value=editTitle input=setTitle aria-label="Title" border="1px solid -exact-separator" border-radius=8 padding=8
+          text "Lede" font="-exact-caption1"
+          input value=editLede input=setLede aria-label="Lede" border="1px solid -exact-separator" border-radius=8 padding=8
+          text "Caption" font="-exact-caption1"
+          input value=editCaption input=setCaption aria-label="Caption" border="1px solid -exact-separator" border-radius=8 padding=8
+          row gap=8:
+            button (editChartFirst ? "Chart first: on" : "Chart first: off") press=toggleChartFirst
+            button (editCompact ? "Compact: on" : "Compact: off") press=toggleCompact
+          row gap=8:
+            button "Save fork" press=save
+            button "Discard draft" press=discard
+            button "Refresh" press=refresh
+          row gap=8:
+            button "Submit for approval" press=submit
+            button "Merge upstream" press=merge
+          text `Fork base: v${baseVersion} · upstream v${upstreamVersion}` font="-exact-caption1"
+          text `Proposal: ${proposalState}` font="-exact-caption1"
+          text statusText font="-exact-caption1"

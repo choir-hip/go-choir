@@ -1,0 +1,115 @@
+== Run outputs (state summaries trimmed as recorded) ==
+STEP1 {"client":"moto","upstream":{"version":1,"doc":{"title":"Port closure","lede":"How much cargo waits if a port closes? Illustrative data.","caption":"The original route treats every arrival as waiting. The bounded plot below is one interactive figure.","chartFirst":false,"compact":false}},"branch":{"owner":"moto","version":1,"baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true}},"proposal":null}
+CROSS 403 {"error":"owner_mismatch","message":"branch is owned by another computer"}
+STEP2 {"client":"moto","upstream":{"version":1,"doc":{"title":"Port closure","lede":"How much cargo waits if a port closes? Illustrative data.","caption":"The original route treats every arrival as waiting. The bounded plot below is one interactive figure.","chartFirst":false,"compact":false}},"branch":{"owner":"moto","version":1,"baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true}},"proposal":{"id":1,"owner":"moto","status":"rejected","baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+STEP3 {"client":"moto","upstream":{"version":2,"doc":{"title":"Port closure","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"moto","version":1,"baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true}},"proposal":{"id":1,"owner":"moto","status":"rejected","baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+MERGED {"client":"moto","upstream":{"version":2,"doc":{"title":"Port closure","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"moto","version":2,"baseVersion":2,"doc":{"title":"Moto fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"proposal":{"id":1,"owner":"moto","status":"rejected","baseVersion":1,"doc":{"title":"Moto fork title","lede":"Moto fork lede","caption":"The original route trMoto fork caption","chartFirst":true,"compact":true},"message":"Needs a shorter lede"}}
+APPROVED {"client":"moto","upstream":{"version":3,"doc":{"title":"Moto fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"branch":{"owner":"moto","version":2,"baseVersion":2,"doc":{"title":"Moto fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}},"proposal":{"id":2,"owner":"moto","status":"approved","baseVersion":2,"doc":{"title":"Moto fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false},"message":"Published as upstream v3"}}
+MOTO_TAP t0=1798393485573 t1=1798393485691
+
+== Key log lines: s1-fork ==
+12-27 12:44:45.662 28638 28638 I Studio  : pid=28638 client=moto titleProp title=Moto fork title ms=1798393485662
+12-27 12:44:45.662 28638 28638 I Studio  : pid=28638 client=moto postBranch start reason=save rebase=false baseHint=0
+12-27 12:44:45.715 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=none
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto status Fork saved on this computer · base v1
+
+== Key log lines: s2-rejected ==
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto emitState title=Port closure base=0 upstream=1 proposal=none
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Port closure base=0 upstream=1
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto status Upstream v1 loaded
+12-27 12:44:45.715 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=none
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto status Fork saved on this computer · base v1
+12-27 12:44:53.637 28638 28638 I Studio  : pid=28638 client=moto postProposal start
+12-27 12:44:53.713 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=pending
+12-27 12:44:53.714 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:53.714 28638 28638 I Studio  : pid=28638 client=moto status Submitted for approval
+12-27 12:44:57.667 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=rejected · Needs a shorter lede
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v1 · upstream v1
+
+== Key log lines: s3-upstream2 ==
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto emitState title=Port closure base=0 upstream=1 proposal=none
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Port closure base=0 upstream=1
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto status Upstream v1 loaded
+12-27 12:44:45.715 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=none
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto status Fork saved on this computer · base v1
+12-27 12:44:53.713 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=pending
+12-27 12:44:53.714 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:53.714 28638 28638 I Studio  : pid=28638 client=moto status Submitted for approval
+12-27 12:44:57.667 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=rejected · Needs a shorter lede
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v1 · upstream v1
+12-27 12:45:04.098 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:04.098 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=2
+12-27 12:45:04.099 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v1 · upstream v2
+
+== Key log lines: s4-stale ==
+12-27 12:45:04.098 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:10.597 28638 28638 I Studio  : pid=28638 client=moto postProposal stale_base
+12-27 12:45:10.597 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:10.598 28638 28638 I Studio  : pid=28638 client=moto status Stale base · upstream v2
+
+== Key log lines: s5-merged ==
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto emitState title=Port closure base=0 upstream=1 proposal=none
+12-27 12:44:45.715 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=none
+12-27 12:44:53.713 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=pending
+12-27 12:44:57.667 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=1 proposal=rejected · Needs a shorter lede
+12-27 12:45:04.098 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:10.597 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=1 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:16.988 28638 28638 I Studio  : pid=28638 client=moto postBranch start reason=merge rebase=true baseHint=2
+12-27 12:45:17.025 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=2 upstream=2 proposal=rejected · Needs a shorter lede
+12-27 12:45:17.025 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=2 upstream=2
+12-27 12:45:17.025 28638 28638 I Studio  : pid=28638 client=moto status Merged upstream v2 into fork · base v2
+
+== Key log lines: s6-approved ==
+12-27 12:44:00.165 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Port closure base=0 upstream=1
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:45.716 28638 28638 I Studio  : pid=28638 client=moto status Fork saved on this computer · base v1
+12-27 12:44:53.714 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=1
+12-27 12:44:57.668 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v1 · upstream v1
+12-27 12:45:04.098 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=2
+12-27 12:45:04.099 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v1 · upstream v2
+12-27 12:45:10.598 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=1 upstream=2
+12-27 12:45:17.025 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=2 upstream=2
+12-27 12:45:23.644 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=2 upstream=2
+12-27 12:45:27.109 28638 28638 I Studio  : pid=28638 client=moto emitState title=Moto fork title base=2 upstream=3 proposal=approved · Published as upstream v3
+12-27 12:45:27.110 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto fork title base=2 upstream=3
+12-27 12:45:27.110 28638 28638 I Studio  : pid=28638 client=moto status Fork saved · base v2 · upstream v3
+
+== Key log lines: s7-offline ==
+12-27 12:44:45.662 28638 28638 I Studio  : pid=28638 client=moto postBranch start reason=save rebase=false baseHint=0
+12-27 12:45:46.503 28638 28638 I Studio  : pid=28638 client=moto titleProp title=Moto offline fork ms=1798393546503
+12-27 12:45:46.504 28638 28638 I Studio  : pid=28638 client=moto postBranch start reason=save rebase=false baseHint=2
+12-27 12:45:46.510 28638 28638 I Studio  : pid=28638 client=moto postBranch network reason=save failed to connect to /127.0.0.1 (port 18950) from /127.0.0.1 (port 40850) after 1500ms: isConnected failed: ECONNREFUSED (Connection refused)
+12-27 12:45:46.511 28638 28638 I Studio  : pid=28638 client=moto stateApplied docTitle=Moto offline fork base=2 upstream=3
+12-27 12:45:46.511 28638 28638 I Studio  : pid=28638 client=moto status Offline · fork saved locally
+
+== Key log lines: s8-offline-restore ==
+12-27 12:45:52.352 31944 31944 I Studio  : pid=31944 client=moto restore local state=true frame=239 offlinePending=true
+12-27 12:45:52.423 31944 31944 I Studio  : pid=31944 client=moto titleProp title=Moto offline fork ms=1798393552423
+12-27 12:45:52.613 31944 31944 I Studio  : pid=31944 client=moto boot syncing offline fork base=2
+12-27 12:45:52.614 31944 31944 I Studio  : pid=31944 client=moto postBranch start reason=sync rebase=false baseHint=2
+12-27 12:45:52.618 31944 31944 I Studio  : pid=31944 client=moto postBranch network reason=sync failed to connect to /127.0.0.1 (port 18950) from /127.0.0.1 (port 40858) after 1500ms: isConnected failed: ECONNREFUSED (Connection refused)
+12-27 12:45:52.618 31944 31944 I Studio  : pid=31944 client=moto stateApplied docTitle=Moto offline fork base=2 upstream=3
+12-27 12:45:52.619 31944 31944 I Studio  : pid=31944 client=moto status Offline · fork saved locally
+
+== Key log lines: s9-synced ==
+12-27 12:46:44.076 31944 31944 I Studio  : pid=31944 client=moto postBranch start reason=sync rebase=false baseHint=2
+12-27 12:46:44.096 31944 31944 I Studio  : pid=31944 client=moto emitState title=Moto offline fork base=2 upstream=3 proposal=approved · Published as upstream v3
+12-27 12:46:44.097 31944 31944 I Studio  : pid=31944 client=moto stateApplied docTitle=Moto offline fork base=2 upstream=3
+12-27 12:46:44.097 31944 31944 I Studio  : pid=31944 client=moto status Fork saved on this computer · base v2
+
+== Plot interaction: hierarchy before/after real SeekBar swipe ==
+before: SeekBar '' 'Original days' [68,592][993,653] click=false
+before: TextView 'Containers waiting: 270' '' [68,693][993,767] click=false
+after: SeekBar '' 'Original days' [68,592][993,653] click=false
+after: TextView 'Containers waiting: 630' '' [68,693][993,767] click=false
+Note: caption edited from harness left prefix "The original route tr" because 80 delete key events did not clear all 93 characters; see evidence record.
+
+== Persisted fixture state after reconnect ==
+upstream {"version":3,"doc":{"title":"Moto fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}
+branches {"moto":{"owner":"moto","version":3,"baseVersion":2,"doc":{"title":"Moto offline fork","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}}

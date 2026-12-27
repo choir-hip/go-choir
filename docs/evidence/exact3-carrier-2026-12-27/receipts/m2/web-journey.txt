@@ -1,0 +1,38 @@
+PASS initial upstream title
+PASS initial base/upstream
+PASS bounded X3WD plot renders
+PASS web-a owns base v1 fork
+PASS fork document saved
+PASS upstream unchanged after fork
+PASS second computer sees unchanged upstream
+PASS second computer is on upstream base v0
+PASS cross-owner write refused 403
+PASS proposal pending
+PASS author rejection recorded
+PASS fork title retained after rejection
+PASS rejection visible
+PASS upstream unchanged after rejection
+PASS upstream v2 published
+PASS fork pinned to v1 while upstream v2
+PASS fork document not overwritten by upstream v2
+PASS unmerged submit reports stale base
+PASS stale submit did not change upstream or fork base
+PASS explicit merge keeps fork title and adopts upstream v2 text
+PASS merged fork submitted
+PASS upstream still v2 before approval
+PASS explicit approval publishes upstream v3
+PASS author view shows approved title
+PASS approval status visible
+PASS second computer sees upstream v3
+PASS offline save updates visible title
+PASS offline local status
+PASS offline reload restores local fork
+PASS offline reload still local
+PASS reconnect sync keeps offline fork
+PASS offline fork synced; upstream still v3
+METRIC saveToVisibleMs=113.1
+PAGEERRORS 0
+WEB_JOURNEY_OK
+
+Persisted upstream {"version":3,"doc":{"title":"Web fork title","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}
+Persisted branches {"web-a":{"owner":"web-a","version":3,"baseVersion":2,"doc":{"title":"Web offline fork","lede":"Upstream v2 lede","caption":"Upstream v2 caption","chartFirst":false,"compact":false}}}

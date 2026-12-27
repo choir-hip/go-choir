@@ -13,6 +13,11 @@ signing identity/profile or production credential is included.
   (`app.json`), Moto config (`app-android.json`), iOS `ItemEntry.swift` /
   `Carrier.swift` / `CarrierRenderer.h`, Android `ItemEntry.kt`, and the
   small macOS/Web/Linux provider stubs needed by Exact check/build.
+- `source/m2/`: the disposable M2 Studio article-authoring mock fixture
+  only (shared contract, per-platform providers, local mock server). Its
+  flat article document, client-string owner and fixture header/endpoints
+  are mocks and deviations, not a product Texture model, fork protocol or
+  Autoradio design. See [its README](source/m2/README.md).
 - `source/renderer/`: isolated upstream diffs only — Apple slider
   `accessibilityLabel` from shared X3WD `label` and Android slider
   `contentDescription` from label/ariaLabel (plus decode of ariaLabel).
@@ -21,10 +26,11 @@ signing identity/profile or production credential is included.
   `Original days`; `port-comparison.jsonl` keeps `Correction days`.
 - `scripts/`: frame compiler source and script, iOS static-input preparer,
   iOS and Android release bundle builders, fixture server, sanitizer/pin/
-  negative-control verifier.
+  negative-control verifier, and the M2 browser journey runner.
 - `receipts/`: payload and capture hashes, measured observations and raw
-  text logs (no secrets or device identifiers). Raw PNG captures stay out
-  of git; hashes are recorded.
+  text logs (no secrets or device identifiers); `receipts/m2/` holds the
+  M2 Web/iPhone/Moto journeys and payload/capture hashes. Raw PNG captures
+  stay out of git; hashes are recorded.
 
 ## Pin and prerequisites
 

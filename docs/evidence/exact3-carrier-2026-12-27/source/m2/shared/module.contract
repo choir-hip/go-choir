@@ -1,0 +1,28 @@
+module:
+  requires device.local-network
+  view item-entry:
+    prop keyName: string
+    prop prompt: string
+    prop command: string
+    prop seq: string
+    prop title: string
+    prop lede: string
+    prop caption: string
+    prop chartFirst: string
+    prop compact: string
+    prop baseVersion: string
+    event entered(value: string)
+    event loadedTitle(value: string)
+    event loadedLede(value: string)
+    event loadedCaption(value: string)
+    event loadedChartFirst(value: string)
+    event loadedCompact(value: string)
+    event loadedBase(value: string)
+    event upstreamTitle(value: string)
+    event upstreamLede(value: string)
+    event upstreamCaption(value: string)
+    event upstreamChartFirst(value: string)
+    event upstreamCompact(value: string)
+    event upstreamVersion(value: string)
+    event proposalState(value: string)
+    event status(value: string)

@@ -227,6 +227,15 @@ owner. A submission goes to the upstream author for approval. Team ownership
 and a new submission product are outside this release. Retain source so a
 renderer upgrade cannot strand a document.
 
+The throwaway Port Carrier Studio and inbox probes are disposable spikes for
+isolated engineering capability questions, not a model for this spec. Their
+flat mock documents, client-string ownership, fixture merge rule and local
+JSON endpoints are mocks, not Choir's canonical Texture model or a proposed
+fork protocol. Do not carry them into Autoradio. Use only the engineering
+lessons in [EXACT.md](../reference/EXACT.md#exact-3-experiments-for-autoradio-1);
+actual product design and implementation start separately from the canonical
+Texture model and this revised spec.
+
 ## Appearance and reading
 
 The [Exact 2 theme files](../../mobile/AutoradioLab/themes/) define nine

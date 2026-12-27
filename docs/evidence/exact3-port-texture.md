@@ -2313,6 +2313,148 @@ carry the actual revision's label with its bytes. Next, use this carrier
 for the M2 authoring/inbox experiments and close the named M1 residuals
 rather than building more standalone probes.
 
+### Port Studio — disposable authoring spike (M2 article experiment)
+
+**Scope and status.** This was a disposable capability spike in the
+throwaway Port Carrier app, not an Autoradio 1 design, screen or app shell
+and not a definition of a Texture. The owner clarified on 2026-12-27 that
+Port Carrier must never become the new Autoradio 1 app or define what a
+Texture is; every experiment stays a minimal isolated fixture and its
+mocks are labelled. The spike used a five-field mock article document
+(`title`, `lede`, `caption`, `chartFirst`, `compact`), a client-chosen
+`client` string as a stand-in for computer identity, a fixture-only
+`X-Studio-Author: fixture-author` header as a stand-in for the upstream
+author, and JSON files on a local fixture server as stand-ins for Choir
+storage, ownership, proposals and approval. It is a mock workflow test, not
+the canonical Texture model or a proposed fork protocol. Its findings go
+into [EXACT.md](../reference/EXACT.md#exact-3-experiments-for-autoradio-1)
+as engineering lessons only; product design starts separately from Choir's
+canonical Texture model and the revised Autoradio spec.
+
+**Deviation from Choir's Texture spec.** Doctrine C2 defines a Texture as a
+versioned program whose meaning, identity, evidence and permitted operations
+remain intelligible through Choir APIs where a renderer changes, and forbids
+rendering or forking from conferring authority. Here the "Texture" is a
+hardcoded flat form with no program/evidence semantics, no Choir APIs,
+auth, ComputerID or tape, and no canonical revision or ownership record.
+`Save fork` writes a local branch file keyed by the client string; merging
+is a toy overlay that takes the fixture `lede`, `caption` and layout flags
+from upstream while keeping the fork title; approval is an unauthenticated
+fixture endpoint. None of this schema, merge rule, identity handling or
+endpoint belongs in product Autoradio or Texture design.
+
+**Shared and native split.** Shared Exact (`app.contract` +
+`module.contract`) rendered every visible control and text: the article
+headline/summary/caption, the bounded X3WD plot slot, the editor fields,
+Chart first/Compact toggles, Save fork/Discard draft/Refresh/Submit for
+approval/Merge upstream buttons, base/upstream/proposal/status lines, and
+the edit/discard/merge state transitions. Native providers supplied HTTP
+transport, local snapshot persistence, request completion handling and the
+existing widget bridge for the plot; the fixture server held mock upstream
+and branch files. The iPhone provider was driven through its control file
+with programmatic shared control events, not finger touches; Moto used real
+adb taps, text input and swipes.
+
+**Web run.** Static `exact --static-web build` served same-origin in headless
+Chromium at 390x844 against a fresh fixture state (article frame 239 bytes
+`27ca467b...`). All 31 checks passed with 0 page errors
+(`saveToVisibleMs` 113.1 ms from Save fork click to DOM title):
+- Edit title/lede/caption and toggle Chart first/Compact on; Save fork made
+  `web-a`'s fork at base v1 while upstream stayed v1. A second client
+  `web-b` still saw upstream v1 at base v0.
+- A cross-owner POST for `web-b` over `web-a`'s branch returned HTTP 403
+  `owner_mismatch`. Submit then author reject kept `web-a`'s fork and showed
+  `Proposal: rejected · Needs a shorter lede`; upstream stayed v1.
+- Author publish made upstream v2; Refresh kept the fork pinned at base v1
+  and the fork title. Unmerged submit returned `Stale base · upstream v2`
+  without changing fork base or upstream.
+- Explicit Merge upstream set base v2, kept the fork title and adopted
+  upstream v2 lede/caption. Submit left upstream at v2 until explicit
+  author approve made upstream v3; Refresh showed approval, and `web-b`
+  Refresh saw the approved title.
+- With fixture API routes aborted, editing to `Web offline fork` and Save
+  fork updated the visible title with `Offline · fork saved locally`;
+  reload while blocked restored it; unblocking and Refresh synced the
+  branch to title `Web offline fork` with upstream still v3.
+- Captures `m2-web-web-1-fork.png` `91e81302...`, `2-stale.png`
+  `fde20fdc...`, `3-approved.png` `e904dcef...`, `4-offline.png`
+  `2eca795e...`.
+
+**iPhone run.** Port Carrier 1.0.4 build 28 (framework
+`c1e14c81a5ada71a82f32eac131c478eb8e5a11e5d1fe117e717207a33273749`,
+unsigned IPA `490dffe30db9815a4d2e8727fad7c85bbd379a7d71a018477d7766e6ace4e937`)
+over the existing test install, one binary, snapshot reset by env flag,
+programmatic shared controls, PIDs 15249 then 15250/15255.
+- Edited title/lede/caption and toggled Chart first/Compact; Save fork
+  logged `control tap start` at 1798393384832, `titleProp` at ...384840
+  (8 ms) and server-applied state at ...385593 (761 ms): fork base v1,
+  upstream v1, `Fork saved on this computer · base v1`. Cross-owner POST
+  returned 403 `owner_mismatch`.
+- Submit/reject kept the fork with rejected status; upstream v2 after
+  publish left fork base v1 and Refresh kept its title; unmerged submit
+  logged `stale_base` and `Stale base · upstream v2`; Merge upstream set
+  base v2, kept fork title and changed lede/caption fields to upstream v2;
+  Submit then explicit approve made upstream v3 and Refresh showed
+  `Proposal: approved · Published as upstream v3`.
+- **Offline failure.** After the fixture server was stopped, editing to
+  `iPhone offline fork` and tapping Save fork logged request start, but the
+  app was terminated 1.2 s later before any network failure callback; the
+  relaunch restored the previous fork (`iPhone fork title`), not the edit.
+  In a repeat that waited 6 s, the request failed `code=-1001` about 4 s
+  after start, state applied and logged `Offline · fork saved locally`;
+  terminate/relaunch restored `iPhone delayed offline fork` and attempted an
+  offline sync; after the server returned, Refresh synced the branch to
+  `iPhone delayed offline fork` at base v2 with upstream v3. Thus the
+  spike saved local state in the request-failure path, not before the
+  network attempt; the initial kill-during-pending run refutes claim
+  `20261227T1735Z-exact3-iphone-studio-fork`, while the waited retest shows
+  the rest of the workflow works. Captures include `m2-ios-s1-fork.png`
+  `c510ed07...`, `2-rejected.png` `d99d9d53...`, `4-stale.png`
+  `3c6dc5d3...`, `6-approved.png` `4fde854a...`, `7b-offline-waited.png`
+  `bf80aab4...`, `8b-restore.png` `58298bc7...`.
+
+**Moto run.** Release hybrid APK
+`3ad6dbb74ad424a799a16af72da6ac4a804b8b6016e30649226e324b9383f70c`,
+cleared app data, one install, real adb touches/text/swipes. Edited Title,
+Lede and Caption (the caption kept the test-harness prefix `The original
+route tr` because 80 delete key events did not clear all 93 characters;
+the app accepted the edit) and toggled Chart first/Compact to on; real Save
+fork tap at device ms 1798393485573 logged `titleProp` at ...485662 (89 ms
+after tap start) and server-applied state at ...485716 (143 ms): fork base
+v1, upstream v1. Cross-owner 403; reject kept fork; upstream v2 left fork
+base v1 and submit returned `Stale base · upstream v2`; Merge set base v2
+and hierarchy showed fork title with upstream v2 lede/caption; approval
+made upstream v3. With adb reverse removed, editing to `Moto offline fork`
+and Save fork failed `ECONNREFUSED` within 7 ms, saved locally (`Offline ·
+fork saved locally`), force-stop/relaunch restored `Moto offline fork` and
+logged offline sync failure; reverse restored plus Refresh synced the
+branch title `Moto offline fork` at base v2 with upstream v3. A real SeekBar
+swipe afterward changed `Containers waiting: 270` to `630`, showing the
+plot stayed interactive. Captures include `m2-moto-s1-fork.png`
+`37e4b5e5...`, `4-stale.png` `23d0f619...`, `6-approved.png`
+`e603c1cf...`, `7-offline.png` `e05c3174...`, `8-offline-restore.png`
+`a581fb18...`, `9-synced.png` `ada95986...`.
+
+**Engineering lessons.** (1) A shared Exact contract can carry an editable
+authoring form and state transitions across Web, iPhone and Moto with no
+rebuild; the save-to-visible step was immediate in shared state (8 ms
+iPhone log, 89 ms Moto tap, 113 ms Web DOM) while server-confirmed branch
+state arrived under one second (761 ms iPhone, 143 ms Moto). (2) The
+owner/authority checks that mattered were enforced at the boundary, not in
+the client: cross-owner writes returned 403 and unmerged submissions
+returned 409 stale, and only explicit approval advanced upstream. (3)
+Rejection must leave the fork usable; upstream movement must not silently
+overwrite a fork; explicit merge was distinguishable from Refresh. (4)
+Durability must be independent of network completion timing: the iPhone
+loss shows a local edit saved only after request failure is lost if the app
+dies while the request is pending, whereas Moto's fast refusal and the Web
+route abort saved immediately; write the local durable record before or
+with the network attempt. (5) Client identity supplied as a query/header
+and a shared fixture author header are mocks and prove no auth security;
+real ComputerID, sessions, ownership, revision records and approval
+authority belong to Choir APIs and remain unverified. The spike stops here;
+no further fork-protocol or app-shell work is planned on Port Carrier.
+
 ### Sanitized carrier bundle
 
 The source, isolated renderer diffs, shared Texture sources/frames, build
@@ -2321,4 +2463,6 @@ and negative controls are preserved in
 [the Port Carrier bundle](exact3-carrier-2026-12-27/README.md). Its
 verifier passed against the pinned checkout and reproduced all recorded
 frame hashes; the bundle contains no device UDID, private network address,
-signing identity or profile.
+signing identity or profile. The M2 Studio spike source and receipts are
+kept under `source/m2/` and `receipts/m2/` in the same bundle as disposable
+fixture material, not product design.

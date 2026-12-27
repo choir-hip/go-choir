@@ -19,6 +19,7 @@ production client. A successful demo answers only the question it exercised.
 | Which values survive a revision? | A stable message ID migrated matching cells, including an obsolete arrival rate. With only days mutable and the rate in both expressions, both phones showed 630 for seven days. | Declare deliberate interaction state. Replace published facts with their revision. Never infer an authorship or merge policy from the cell names. |
 | What if a download is damaged? | Reusing one widget hash quarantined good revisions too. A hash derived from actual bytes let a good revision follow two refusals on both devices. | Separate logical identity, content identity and request order. A quarantine key alone grants no trust. |
 | Can the phone reopen offline? | Two fixture documents restored 240 and 630 after process death. Moving one produced 360 and 630. The hosts used separate local files and bridge sessions. | A cached frame plus explicit interaction state can work. Keep canonical source, revision, owner and branch in Choir. Account separation, schema migration and shared-host isolation remain unproved. |
+| Can shared Exact edit an authored page without rebuild? | A disposable mock Studio form in one contract edited an illustrative article fixture on Web and both phones with no rebuild; fork/reject/stale/merge/approve checks held, but iPhone lost an offline save killed before its pending request failed. | Shows the shared renderer/state path and boundary checks work for a toy workflow. The fixture is not a Texture model, fork protocol or Autoradio design; save local state before the network attempt. |
 
 ### Two independent views
 
@@ -1192,3 +1193,21 @@ shared totals/status in Exact state. The local fixture and diagnostic
 providers are still not a Choir-authenticated production carrier; real
 finger touch on iPhone, screen-reader traversal and the shipping binding
 remain to verify.
+
+[Port Studio](../evidence/exact3-port-texture.md#port-studio--disposable-authoring-spike-m2-article-experiment)
+was a disposable M2 mock, not a Product Texture model, fork protocol or
+Autoradio shell. A flat five-field article mock and fixture JSON endpoints
+were rendered by one shared Exact contract across static Web, iPhone and
+Moto with no rebuild. Save-to-visible was 8 ms on iPhone, 89 ms after a real
+Moto tap, and 113 ms in Web DOM; server-confirmed fork state followed within
+761/143 ms. Client-side owner strings were only a mock, while the fixture
+boundary enforced cross-owner 403, stale-base 409, rejection keeping the
+fork, explicit merge and explicit approval advancing upstream. The sharp
+engineering lesson is durability ordering: saving local state only in the
+network-failure callback lost the iPhone edit when the app was killed while
+the request was pending, while immediate connection refusal on Moto and the
+aborted Web route saved at once. Write the local durable record before or
+with the network attempt. Do not carry the fixture's schema, merge rule,
+identity string or endpoints into product design; canonical Texture
+programs, ComputerID/auth, ownership, evidence and approval APIs remain
+unverified and belong to separate product implementation.

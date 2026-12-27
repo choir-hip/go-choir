@@ -86,7 +86,7 @@ boundaries:
 stations:
   - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: docs/design/autoradio-1.md, status: working}
   - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
-  - {id: M2, name: Future capability tests, scope: Article and inbox experiments on disposable fixtures only, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
+  - {id: M2, name: Future capability tests, scope: Minimal isolated article/inbox capability probes on disposable mock fixtures only; record shared/native split, mocks and deviations; findings are engineering lessons in EXACT.md, not a product Texture model or Autoradio 1 design, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
   - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
   - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
   - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
@@ -112,10 +112,14 @@ owner_rulings:
     decision: M2 disposable experiments with M1 acceptance open
     said: 'Proceed with M2 disposable experiments now on this carrier. C42 supports feasibility only. Keep M1 acceptance open and explicitly reconcile pending station/dependency status in the mission.'
     read_as: M1 stays working with its acceptance open; M2 becomes working with no dependency gate for disposable fixture experiments on the sanitized carrier. M3, M3.5, M4, M5 and M6 remain pending.
+  - on: 2026-12-27
+    decision: Port Carrier scope is a disposable spike only
+    said: 'Port Carrier is strictly a disposable spike. It must never become the new Autoradio 1 app or define what a Texture is. My earlier “editable Autoradio/article Texture” means a tiny illustrative fixture only. Do not build an Autoradio clone, custom Texture model, fork protocol or app shell inside Port Carrier. Keep each experiment minimal and isolate its one capability question. Label mocks, shared vs native behavior and deviations from Choir''s existing Texture spec. Stop adding complexity once the question is answered. Carry findings into EXACT.md only as engineering lessons. Actual product design and implementation are separate and must start from Choir''s canonical Texture model and revised Autoradio spec.'
+    read_as: M2 remains minimal disposable fixture probes. The Studio mock document, client-string ownership, toy merge and fixture endpoints are labelled as mocks/deviations, never product design. Stop M2 work promptly once its capability question is answered; product Autoradio/Texture design starts separately from canonical Texture doctrine and the revised Autoradio spec.
 now:
   status: working
-  slice: 'M1 mobile carrier residuals and M2 disposable Texture/fork/inbox experiments'
-  source_ref: origin/main b62342acd4
+  slice: 'M1 mobile carrier residuals and M2 disposable fixture probes (article spike done)'
+  source_ref: origin/main 7dded7abfe
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
@@ -135,11 +139,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A shared Exact contract with named-font labels, shared refresh state and widget-emitted totals carries a real revision cycle around bounded plots on both physical phones, with saved bytes/days restored offline and rejected frames kept away from the live view.
-    main_uncertainty: Can an authored article or inbox Texture edit fork, approve or reject updates without losing a draft, focus or the shared player on the same carrier?
-    next_observation: Author an article layout/data edit and an inbox layout edit on disposable fixtures; inspect fork ownership, approval/rejection, draft survival and focus on both phones.
-  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch, fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth and release packaging remain open.
-  next_action: Start M2 on the sanitized carrier bundle with one editable article Texture fork/save experiment and an inbox layout edit preserving draft, focus and playback; keep M1 acceptance and its residual gaps explicit.
+    believed_state: The shared Exact contract and native carrier providers can render an editable article mock fixture with immediate visible updates on Web, iPhone and Moto, while fixture boundary checks enforce single-owner branches, rejection, stale-base refusal, explicit merge/approval and local recovery; the disposable fixture is not a product Texture model.
+    main_uncertainty: Can a minimal inbox fixture layout change preserve an unsent draft, focus and playback state on Web and both phones without turning Port Carrier into an app clone?
+    next_observation: M2 article spike answered at fixture level on Web and both phones (Web and Moto claims true; iPhone claim false narrowly on kill-before-request-failure local save). Report scope confirmation and results; only if directed, run one minimal inbox layout/draft/focus/playback fixture probe, then stop M2.
+  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio fixture client/author headers and merge are mocks, not product design.
+  next_action: Land M2 article evidence/claims with the disposable-spike scope confirmed; report to the orchestrator and wait before any further M2 fixture work. Keep M1 acceptance and its residual gaps explicit.
 receipts: []
 ---
 
