@@ -15,7 +15,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.7.5
-	github.com/klauspost/compress v1.18.7
+	github.com/klauspost/compress v1.21.0
 	github.com/landlock-lsm/go-landlock v0.9.0
 	github.com/moby/sys/capability v0.4.0
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
