@@ -121,3 +121,37 @@ these costs. Verify contiguous history during bounded rebuild and
 incremental append, preserve corruption refusal on reopen and concurrent
 mutation, prove indexed request work, and exercise outage and catch-up
 without delaying guest readiness or holding up committed writes.
+
+## Catch-up and bounded read work correction, 2026-12-27
+
+The integration blockers above were reproduced against the production-style
+fixture. A paused host `history` fetch held the canonical writer after commit
+because the recorder performed HTTP synchronously; replay and startup both
+waited on that lookup, and runtime startup ran the backfill before
+`rt.Start`. Ordinary coverage reads decoded every tape step; a multi-op page
+issued one host lookup per op even though all ops share the event's opaque
+handle; and the host index retained every lazily resolved locator forever.
+
+The working branch now uses one lifecycle-managed catch-up worker driven by
+the catalog's durable verified cursor and coalesced post-commit wakes, with
+cancel/join and missed-wake/replay catch-up. Canonical writes and startup
+perform no network waits. `historycatalog` updates the verified cursor in the
+same transaction as each step, invalidates it with SQLite triggers on
+out-of-band step/entry mutation, validates the full prefix on open/rebuild,
+and serves ordinary coverage/page checks from indexed queries; missing or
+mismatched cursors, gaps, replacement and stale heads are refused. Each
+`historyread` page deduplicates same-handle fetches and holds at most one
+verified record at a time. Host locator retention is bounded to 128 per
+computer and 256 LRU slots while `fec2ce985f` per-computer isolation stays
+intact.
+
+Measured local proof is in `internal/autoputer` (paused fetch versus
+committed writes and `rt.Start` readiness, interrupted catch-up restart,
+catalog mutation refusal, same-handle dedup, under `-race`),
+`internal/historycatalog` (cursor invalidation/open validation and
+`EXPLAIN QUERY PLAN` indexed reads over a 200-step prefix), and
+`internal/historyarchive` (bounded eviction and streaming bounded load).
+Remaining limits: no deployed/live measurement or activation; catalog `Open`
+still validates the step prefix once linearly; the single SQLite catalog
+connection serializes worker writes with route reads; catch-up backlog
+latency is unmeasured.

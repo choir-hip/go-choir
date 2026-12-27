@@ -251,34 +251,58 @@ cutover.
   Sealing/rotation/cold tiering changes only locators.
 - The production guest integration is in `internal/store/projection_history.go`,
   `internal/historyread/producer.go`, `internal/historyread/backfill.go`,
-  `internal/historyread/transport.go` and `internal/autoputer/history_archive.go`:
+  `internal/historyread/catchup.go`, `internal/historyread/transport.go` and
+  `internal/autoputer/history_archive.go`:
   every finalized guest projection event (live apply, replay and catch-up)
-  hands the canonical event bytes, signed event-head receipt and resolved
-  batch to the guest producer; the producer verifies the event-head receipt
-  and the opaque host record, verifies both signed projection pin receipts
-  (even for batches with no matching rows) and decrypts the private batch on
-  the guest, extracts run/trajectory/owner event rows, and records entries and
-  one tape step atomically. When a catalog is absent or behind, backfill
-  replays the canonical durable events from the host replay page through the
-  same recorder and opaque lookup. Autoputer builds the catalog, real
-  `historyread.RunHistoryReader` and authorized opaque HTTP transport during
-  runtime construction (no fake injection), and backfills after boot replay.
+  wakes a store-installed `ProjectionHistoryNotifier` after commit. Canonical
+  writes never perform external HTTP or wait for catch-up: the notifier only
+  sets a coalesced wake for the one lifecycle-managed `historyread.CatchUpWorker`.
+  Autoputer builds the guest catalog, real `historyread.RunHistoryReader`,
+  authorized opaque HTTP transport and that one worker during runtime
+  construction (no fake injection), starts it asynchronously after boot replay
+  (never before `rt.Start` and with no startup network wait) and closes
+  (cancels and joins) it before closing the catalog. The worker resumes from
+  the catalog's durable verified cursor, reads the exact projection head, and
+  catches up through the host replay page and verified opaque lookup; a commit
+  during a paused fetch leaves a wake and the drain re-checks the head until it
+  exactly matches, so missed wakes and replay apply are safe and idempotent.
+  The producer verifies the event-head receipt and opaque host record, both
+  signed projection pin receipts (even for batches with no matching rows) and
+  decrypts the private batch on the guest, extracts run/trajectory/owner event
+  rows, and records entries and one tape step atomically. The guest catalog
+  keeps a durable verified cursor updated in the same transaction as each
+  step and invalidated by SQLite triggers on any out-of-band tape-step or
+  entry mutation; `Open`/`Rebuild` validate the full contiguous prefix once,
+  while `LastTapeStep`, `TapeCoverageStatus` and `CoverageStatus` use the
+  cursor and primary-key/indexed step checks instead of scanning the prefix
+  per read. A missing/invalidated cursor, gap, broken lineage, conflicting or
+  replaced step, or cursor/digest disagreement is refused as corruption.
   Readers moved onto the verified archive when coverage is complete through
-  the projection head: `GET /api/runs/{id}/events`, run-kind reads (model
-  provenance, search summaries, learning telemetry), trajectory reads (run
-  acceptance, Texture workflow verification), owner catch-up/newest reads
+  the exact projection head: `GET /api/runs/{id}/events`, run-kind reads
+  (model provenance, search summaries, learning telemetry), trajectory reads
+  (run acceptance, Texture workflow verification), owner catch-up/newest reads
   (live WebSocket catch-up, cost anomaly, Texture diagnosis, API costs). All
   fall back to the complete hot store only on incomplete coverage; unavailable
-  or corrupt archive data is a visible refusal.
+  or corrupt archive data is a visible refusal, and a malformed head is never
+  presented as an exact coverage target. Each historyread page deduplicates
+  lookups by opaque handle (ops of one projection batch share one handle) and
+  holds at most one verified host record at a time before releasing it and
+  restoring the page order. The host disposable index retains at most 128
+  locators per computer and 256 computer slots (least recently used eviction);
+  older handles resolve again from the canonical append receipt and tape.
 - Tests cover verified-receipt-only writes, contiguous coverage and lineage,
   gaps, wrong head digest, empty-for-stream and multi-op batches, signed
   event-head receipts, wrong owner/computer/capability, opaque-handle
   vocabulary, cross-computer refusal, bad signatures, missing/cold/unavailable
   tape, corrupt records, lost-host-index and lost-guest-catalog rebuild,
   runtime-construction path parity across pagination, replay apply producing
-  the catalog, hot and cold-tiered tape reads, tape/index corruption visible
-  refusal and recovery, and never leaking plaintext, logical identity or host
-  vocabulary through the host index/route.
+  the catalog through the asynchronous worker, hot and cold-tiered tape reads,
+  tape/index/catalog corruption visible refusal and recovery, mutation cursor
+  invalidation and open/reopen validation, indexed query plans for ordinary
+  reads, bounded host index retention, same-handle page dedup, paused fetch
+  versus committed writes and runtime readiness, interrupted catch-up restart
+  from the durable cursor, and never leaking plaintext, logical identity or
+  host vocabulary through the host index/route.
 
 ### Run-events reader and duplicate migration
 
@@ -302,7 +326,9 @@ cutover.
   When installed and covered through the projection head it serves sealed
   tape; incomplete coverage falls back to the complete hot store for
   reader-first rollout; unavailable/corrupt archive data returns HTTP 500
-  rather than an empty page. No production process installs one yet.
+  rather than an empty page. Autoputer installs the real reader in runtime
+  construction on the working branch; no deployed process has been proved
+  with it.
 
 ### Content sharing and retained dependency controls
 
@@ -362,7 +388,19 @@ cutover.
   existing receipt archive are not yet read back by that locator rebuild,
   and the host index file is written when first created rather than on every
   new handle (later handles resolve lazily while the process lives and rebuild
-  from the append receipt after restart).
+  from the append receipt after restart). The in-memory disposable index is
+  bounded to 128 locators per computer and 256 computer slots, so a long
+  caught-up history evicts old locators and re-resolves them from the receipt
+  and tape. Catch-up is asynchronous: the catalog may lag the projection head
+  during a backlog, readers fall back to the complete hot store only while
+  coverage is incomplete, and no latency or live backlog measurement exists.
+  The worker classifies corruption, conflict and forbidden catalog/head state
+  as wait-for-next-wake rather than retrying in a loop; a repaired tape or
+  corrected head needs a new wake (commit or restart). Catalog `Open` still
+  scans the verified step prefix once for validation, so open cost is linear
+  in step count even though ordinary reads are bounded and indexed. The guest
+  catalog remains one SQLite connection, so concurrent worker writes and route
+  reads serialize on it.
 - No generic horizon deletion, horizon event, retirement loop integration or
   reader-first production reclamation. Retention declarations for existing
   kinds remain unclassified/retain and the reader/privacy/dependency inventory
