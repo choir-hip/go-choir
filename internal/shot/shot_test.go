@@ -58,6 +58,7 @@ const testPage = `<!doctype html><meta charset=utf-8><title>t</title>
 @media (prefers-color-scheme: dark){body{background:#123;color:#fff}}
 #b{font-size:32px;padding:12px}</style>
 <button id=b onclick="this.textContent='clicked';document.body.style.background='#fa0'">press me</button>
+<input id=name style="font-size:32px">
 <p>shot driver test page</p>`
 
 func TestRunEndToEnd(t *testing.T) {
@@ -74,7 +75,7 @@ func TestRunEndToEnd(t *testing.T) {
 	plan := goodPlan()
 	plan.Views[1].Steps = []capsule.ShotStep{{Op: "wait_for", Selector: "#b"}, {Op: "click", Selector: "#b"}, {Op: "wait_ms", Ms: 200}}
 	plan.Views = append(plan.Views, capsule.ShotView{Name: "03-click-home", Path: "/", Viewport: "desktop",
-		Steps: []capsule.ShotStep{{Op: "click", Selector: "#b"}, {Op: "wait_ms", Ms: 200}}})
+		Steps: []capsule.ShotStep{{Op: "click", Selector: "#b"}, {Op: "fill", Selector: "#name", Text: "choir"}, {Op: "wait_ms", Ms: 200}}})
 	plan.Video = &capsule.ShotVideo{View: "02-after-home", Seconds: 3}
 	out := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
