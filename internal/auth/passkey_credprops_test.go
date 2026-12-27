@@ -1,10 +1,8 @@
 package auth
 
 import (
+	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -42,9 +40,8 @@ func assertRegistrationRequestsCredPropsAndPRF(t *testing.T, options map[string]
 // signedAppleRegistration builds the RegistrationResponseJSON shape pinned
 // Exact's packages/passkeys/apple/Passkeys.swift returns: platform attachment,
 // attestationObject plus authenticatorData/publicKeyAlgorithm/publicKey/
-// transports, and caller-supplied clientExtensionResults. The packed
-// self-attestation is signed by the credential key so verification exercises
-// a real attestation signature, not only an unsigned "none" stub.
+// transports, and caller-supplied clientExtensionResults. The server asks for
+// attestation "none", so the attestation object carries no statement.
 func (p *softPasskey) signedAppleRegistration(t *testing.T, options map[string]any, origin string, results map[string]any) []byte {
 	t.Helper()
 	pk := options["publicKey"].(map[string]any)
@@ -74,24 +71,12 @@ func (p *softPasskey) signedAppleRegistration(t *testing.T, options map[string]a
 	auth = append(auth, cose...)
 	cd := fmt.Sprintf(`{"type":"webauthn.create","challenge":%q,"origin":%q,"crossOrigin":false}`, challenge, origin)
 	cdBytes := []byte(cd)
-	cdHash := sha256.Sum256(cdBytes)
-	digest := sha256.Sum256(append(append([]byte{}, auth...), cdHash[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, p.key, digest[:])
-	if err != nil {
-		t.Fatalf("sign packed self attestation: %v", err)
-	}
-	var attStmt []byte
-	attStmt = append(attStmt, cborHead(5, 2)...)
-	attStmt = append(attStmt, cborText("alg")...)
-	attStmt = append(attStmt, cborInt(-7)...)
-	attStmt = append(attStmt, cborText("sig")...)
-	attStmt = append(attStmt, cborBytes(sig)...)
 	var att []byte
 	att = append(att, cborHead(5, 3)...)
 	att = append(att, cborText("fmt")...)
-	att = append(att, cborText("packed")...)
+	att = append(att, cborText("none")...)
 	att = append(att, cborText("attStmt")...)
-	att = append(att, attStmt...)
+	att = append(att, cborHead(5, 0)...)
 	att = append(att, cborText("authData")...)
 	att = append(att, cborBytes(auth)...)
 	spki, err := x509.MarshalPKIXPublicKey(&p.key.PublicKey)
@@ -149,10 +134,15 @@ func recoveryStartFor(t *testing.T, h *Handler, email string) (*User, map[string
 	return user, decodeMap(t, rec)
 }
 
-func TestRecoveryVerifyRequestsCredPropsAndPRFProbe(t *testing.T) {
+// Recovery must not probe PRF: a second PRF-capable passkey would carry a salt
+// login begin does not send.
+func TestRecoveryVerifyRequestsOnlyCredProps(t *testing.T) {
 	h := appEnv(t)
 	_, opts := recoveryStartFor(t, h, "credprops-recovery-begin@example.com")
-	assertRegistrationRequestsCredPropsAndPRF(t, opts)
+	exts, ok := opts["publicKey"].(map[string]any)["extensions"].(map[string]any)
+	if !ok || len(exts) != 1 || exts["credProps"] != true {
+		t.Fatalf("publicKey.extensions = %#v, want only credProps", exts)
+	}
 }
 
 func TestRegisterFinishAcceptsSignedAppleCredPropsAndPRF(t *testing.T) {
@@ -176,7 +166,7 @@ func TestRegisterFinishAcceptsSignedAppleCredPropsAndPRF(t *testing.T) {
 		t.Fatalf("lookup registered user: %v", err)
 	}
 	creds, err := h.store.GetCredentialsByUserID(user.ID)
-	if err != nil || len(creds) != 1 || creds[0].ID != b64(p.id) || creds[0].UserID != user.ID {
+	if err != nil || len(creds) != 1 || creds[0].ID != string(p.id) || creds[0].UserID != user.ID {
 		t.Fatalf("stored credentials = %+v (err %v), want the Apple credential owned by %s", creds, err, user.ID)
 	}
 	capable, salt, err := h.store.GetCredentialPRFInfo(creds[0].ID)
@@ -221,7 +211,7 @@ func TestRegisterFinishAcceptsOmittedCredProps(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lookup user: %v", err)
 			}
-			capable, salt, err := h.store.GetCredentialPRFInfo(b64(p.id))
+			capable, salt, err := h.store.GetCredentialPRFInfo(string(p.id))
 			if err != nil || capable != tc.wantPRF {
 				t.Fatalf("PRF capability = %v (want %v) err %v", capable, tc.wantPRF, err)
 			}
@@ -294,69 +284,178 @@ func TestAppleShapedRegistrationStillRejectsWrongOrigin(t *testing.T) {
 	}
 }
 
-func TestRecoveryFinishAcceptsSignedAppleCredPropsAndPRF(t *testing.T) {
+// assertWithPRF signs a login assertion that asks to unwrap the owner root and
+// carries the given PRF output, as a client that evaluated the request does.
+func (p *softPasskey) assertWithPRF(t *testing.T, options map[string]any, secret []byte) []byte {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(p.assert(t, options, testOrigin), &body); err != nil {
+		t.Fatalf("unmarshal assertion: %v", err)
+	}
+	body["unwrap_root"] = true
+	body["clientExtensionResults"] = map[string]any{"prf": map[string]any{"results": map[string]any{"first": b64(secret)}}}
+	out, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("marshal assertion: %v", err)
+	}
+	return out
+}
+
+// loginBeginFor checks the salt login begin evaluates and the passkeys it
+// allows, in their base64url wire form.
+func loginBeginFor(t *testing.T, h *Handler, email string, salt []byte, passkeys ...*softPasskey) map[string]any {
+	t.Helper()
+	rec := postJSON(h.HandleLoginBegin, map[string]string{"email": email})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login/begin = %d: %s", rec.Code, rec.Body.String())
+	}
+	options := decodeMap(t, rec)
+	pk := options["publicKey"].(map[string]any)
+	eval := pk["extensions"].(map[string]any)["prf"].(map[string]any)["eval"].(map[string]any)
+	if eval["first"] != b64(salt) {
+		t.Fatalf("login/begin PRF salt = %#v, want the original %q", eval["first"], b64(salt))
+	}
+	allowed := map[any]bool{}
+	for _, c := range pk["allowCredentials"].([]any) {
+		allowed[c.(map[string]any)["id"]] = true
+	}
+	if len(allowed) != len(passkeys) {
+		t.Fatalf("allowCredentials = %#v, want %d passkeys", pk["allowCredentials"], len(passkeys))
+	}
+	for _, p := range passkeys {
+		if !allowed[b64(p.id)] {
+			t.Fatalf("allowCredentials = %#v, missing %q", pk["allowCredentials"], b64(p.id))
+		}
+	}
+	return options
+}
+
+// An account with a PRF-capable passkey that recovers with an Apple passkey
+// keeps its salt, its owner root and both ways in.
+func TestRecoveryKeepsOriginalPRFSaltAndOwnerRoot(t *testing.T) {
 	h := appEnv(t)
-	user, opts := recoveryStartFor(t, h, "apple-recovery@example.com")
-	p := newSoftPasskey(t)
-	cred := p.signedAppleRegistration(t, opts, testOrigin, map[string]any{
+	email := "apple-recovery@example.com"
+	begin := registerBeginFor(t, h, email)
+	if begin.Code != http.StatusOK {
+		t.Fatalf("register/begin = %d: %s", begin.Code, begin.Body.String())
+	}
+	original := newSoftPasskey(t)
+	rec := postJSON(h.HandleAppRegisterFinish, appFinishBody(testApp, original.signedAppleRegistration(t, decodeMap(t, begin), testOrigin, map[string]any{
 		"credProps": map[string]any{"rk": true},
 		"prf":       map[string]any{"enabled": true},
-	})
-	rec := postJSON(h.HandleRegisterFinish, cred)
+	})))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("recovery register/finish with Apple-shaped response = %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("register/finish = %d: %s", rec.Code, rec.Body.String())
+	}
+	user, err := h.store.GetUserByEmail(email)
+	if err != nil {
+		t.Fatalf("lookup user: %v", err)
+	}
+	capable, salt, err := h.store.GetCredentialPRFInfo(string(original.id))
+	if err != nil || !capable || len(salt) != 32 {
+		t.Fatalf("original PRF capability = %v salt %d err %v", capable, len(salt), err)
+	}
+	secret := bytes.Repeat([]byte{0x2a}, 32)
+	held := []*softPasskey{original}
+	login := func(p *softPasskey, secret []byte) map[string]any {
+		t.Helper()
+		options := loginBeginFor(t, h, email, salt, held...)
+		rec := postJSON(h.HandleLoginFinish, p.assertWithPRF(t, options, secret))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("login/finish = %d: %s", rec.Code, rec.Body.String())
+		}
+		return decodeMap(t, rec)
+	}
+	root, _ := login(original, secret)["root_key"].(string)
+	if root == "" {
+		t.Fatal("original passkey did not unwrap an owner root before recovery")
+	}
+
+	token, err := h.store.CreateRecoveryToken(context.Background(), user.ID, user.Email, hashEmail(user.Email), hashIP("127.0.0.1"))
+	if err != nil {
+		t.Fatalf("create recovery token: %v", err)
+	}
+	verify := postRecoveryVerify(t, h, token)
+	if verify.Code != http.StatusOK {
+		t.Fatalf("recovery/verify = %d: %s", verify.Code, verify.Body.String())
+	}
+	recovered := newSoftPasskey(t)
+	rec = postJSON(h.HandleRegisterFinish, recovered.signedAppleRegistration(t, decodeMap(t, verify), testOrigin, map[string]any{
+		"credProps": map[string]any{"rk": true},
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recovery register/finish = %d: %s", rec.Code, rec.Body.String())
 	}
 	if got := decodeMap(t, rec)["user"].(map[string]any)["id"]; got != user.ID {
 		t.Fatalf("recovery finish issued user %#v, want %s", got, user.ID)
+	}
+
+	creds, err := h.store.GetCredentialsByUserID(user.ID)
+	if err != nil || len(creds) != 2 {
+		t.Fatalf("credentials = %d (err %v), want 2 after recovery", len(creds), err)
+	}
+	ids := map[string]bool{creds[0].ID: true, creds[1].ID: true}
+	if !ids[string(original.id)] || !ids[string(recovered.id)] {
+		t.Fatalf("credential ids = %q, want the raw ids of both passkeys", ids)
+	}
+	capable, after, err := h.store.GetCredentialPRFInfo(string(original.id))
+	if err != nil || !capable || !bytes.Equal(after, salt) {
+		t.Fatalf("original PRF after recovery = %v salt %x err %v, want %x", capable, after, err, salt)
+	}
+	capable, after, err = h.store.GetCredentialPRFInfo(string(recovered.id))
+	if err != nil || capable || after != nil {
+		t.Fatalf("recovered PRF = %v salt %x err %v, want not capable", capable, after, err)
+	}
+
+	held = append(held, recovered)
+
+	// The recovered passkey signs in even when its authenticator evaluates the
+	// original salt, and gets and writes no root.
+	answer := login(recovered, bytes.Repeat([]byte{0x7b}, 32))
+	if got, _ := answer["root_key"].(string); got != "" {
+		t.Fatalf("recovered passkey received root %q", got)
+	}
+	if got, _ := login(original, secret)["root_key"].(string); got != root {
+		t.Fatalf("original passkey root after recovery = %q, want %q", got, root)
+	}
+	var wraps int
+	if err := h.store.DB().QueryRow(`SELECT COUNT(*) FROM owner_root_key_wraps WHERE owner_id = ?`, user.ID).Scan(&wraps); err != nil || wraps != 1 {
+		t.Fatalf("owner root wraps = %d (err %v), want 1", wraps, err)
+	}
+}
+
+// A client that answers no extension output, as the web client does, recovers.
+func TestRecoveryFinishAcceptsOmittedCredProps(t *testing.T) {
+	h := appEnv(t)
+	user, opts := recoveryStartFor(t, h, "credprops-recovery-omitted@example.com")
+	p := newSoftPasskey(t)
+	rec := postJSON(h.HandleRegisterFinish, p.signedAppleRegistration(t, opts, testOrigin, map[string]any{}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recovery register/finish without credProps = %d: %s", rec.Code, rec.Body.String())
 	}
 	creds, err := h.store.GetCredentialsByUserID(user.ID)
 	if err != nil || len(creds) != 2 {
 		t.Fatalf("credentials = %d (err %v), want 2 after recovery", len(creds), err)
 	}
-	var found *Credential
-	for i := range creds {
-		if creds[i].ID == b64(p.id) {
-			found = &creds[i]
-		}
-	}
-	if found == nil || found.UserID != user.ID {
-		t.Fatalf("recovered credential = %+v, want %s owned by %s", found, b64(p.id), user.ID)
-	}
-	capable, salt, err := h.store.GetCredentialPRFInfo(found.ID)
-	if err != nil || !capable || len(salt) != 32 {
-		t.Fatalf("recovered PRF capability = %v salt %d err %v, want a 32-byte PRF capability", capable, len(salt), err)
+	capable, salt, err := h.store.GetCredentialPRFInfo(string(p.id))
+	if err != nil || capable || salt != nil {
+		t.Fatalf("recovered PRF = %v salt %x err %v, want not capable", capable, salt, err)
 	}
 }
 
-func TestRecoveryFinishAcceptsOmittedCredProps(t *testing.T) {
-	for i, tc := range []struct {
-		name    string
-		results map[string]any
-		wantPRF bool
-	}{
-		{"prf only", map[string]any{"prf": map[string]any{"enabled": true}}, true},
-		{"no extension outputs", map[string]any{}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := appEnv(t)
-			user, opts := recoveryStartFor(t, h, fmt.Sprintf("credprops-recovery-omitted-%d@example.com", i))
-			p := newSoftPasskey(t)
-			rec := postJSON(h.HandleRegisterFinish, p.signedAppleRegistration(t, opts, testOrigin, tc.results))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("recovery register/finish without credProps = %d: %s", rec.Code, rec.Body.String())
-			}
-			creds, err := h.store.GetCredentialsByUserID(user.ID)
-			if err != nil || len(creds) != 2 {
-				t.Fatalf("credentials = %d (err %v), want 2 after recovery", len(creds), err)
-			}
-			capable, salt, err := h.store.GetCredentialPRFInfo(b64(p.id))
-			if err != nil || capable != tc.wantPRF {
-				t.Fatalf("recovered PRF capability = %v (want %v) err %v", capable, tc.wantPRF, err)
-			}
-			if tc.wantPRF && len(salt) != 32 {
-				t.Fatalf("recovered PRF salt bytes = %d, want 32", len(salt))
-			}
-		})
+func TestRecoveryFinishRejectsWrongOrigin(t *testing.T) {
+	h := appEnv(t)
+	user, opts := recoveryStartFor(t, h, "apple-recovery-wrong-origin@example.com")
+	p := newSoftPasskey(t)
+	rec := postJSON(h.HandleRegisterFinish, p.signedAppleRegistration(t, opts, "https://evil.example", map[string]any{
+		"credProps": map[string]any{"rk": true},
+	}))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("recovery register/finish with wrong origin = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	creds, err := h.store.GetCredentialsByUserID(user.ID)
+	if err != nil || len(creds) != 1 {
+		t.Fatalf("credentials = %d (err %v) after refused recovery, want 1", len(creds), err)
 	}
 }
 
@@ -368,6 +467,8 @@ func TestRecoveryFinishRejectsUnsolicitedExtensionOutput(t *testing.T) {
 	}{
 		{"unrelated modelled output", map[string]any{"largeBlob": map[string]any{"supported": true}}, "largeBlob"},
 		{"unrelated unmodelled output", map[string]any{"vendorThing": true}, "vendorThing"},
+		{"unrequested PRF enabled", map[string]any{"credProps": map[string]any{"rk": true}, "prf": map[string]any{"enabled": true}}, "prf"},
+		{"unrequested PRF disabled", map[string]any{"prf": map[string]any{"enabled": false}}, "prf"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := appEnv(t)
