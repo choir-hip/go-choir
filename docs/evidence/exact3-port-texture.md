@@ -1930,3 +1930,27 @@ growth and shrinkage with replacement of an inner tree under stable
 outer views. It does not prove a change of outer generation, reentrant
 removal, layout under an imposed maximum, network ordering or production
 packaging. Test actual Contract removal while a report is pending next.
+
+### Port Live 19 — delayed measurement across Contract replacement
+
+The iPhone rehearsal used the Port Live 17 immediate delivery change
+and the buffered Port Live 17 chart provider. The diagnostic intercepted
+the outgoing comparison's 199 pt size closure before dispatch. After
+250 ms the provider emitted entered, changing the Contract heading and
+selecting a different item-entry branch. On the successor's submission
+the harness invoked the saved closure with its original weak references
+and guards before queuing the successor normally.
+
+In processes 14952, 14958 and 14960 the host trace showed article 4
+and outgoing 5 submitting 336 and 199. Article 4 returned accepted.
+Replacement 6 submitted 336. The held callback ran without reaching
+the post, then 6 returned accepted. All nodes had nonce and generation
+1. The checker required distinct processes, the ordered submissions,
+release markers, exactly those two successful returns, final in-window
+totals 360 and 270, heights 336 at y 123 and 471 and nonblank 1170 by
+1008 captures. All three passed. Unsigned executable SHA-256
+`2eb3c5cd7c0e0812d994a6ac240dd8bef541b5c315f8c9e99a244a891f15668c`.
+
+This is host trace evidence with synthetic scheduling. It cannot say
+which guard stopped the callback. The test did not reuse a node ID,
+test an engine rejection, or establish stock release readiness.

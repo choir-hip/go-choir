@@ -1146,3 +1146,8 @@ and constrained layout remain open. Keep the shipping pin unchanged.
 also passed joint growth and shrinkage with swapped inner X3WD trees.
 The outer Exact module nodes survived. Treat replacement of a Contract
 node during a queued measurement as a separate lifecycle test.
+
+[Port Live 19](../evidence/exact3-port-texture.md#port-live-19--delayed-measurement-across-contract-replacement)
+held a size callback across an iPhone Contract branch change. It stopped
+before posting when node 6 replaced node 5 in all three launches. Same-ID
+remounts and the stock host delivery problem remain open.
