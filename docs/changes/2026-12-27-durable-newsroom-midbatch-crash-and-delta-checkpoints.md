@@ -57,8 +57,7 @@ records bounded and not whole copies; clean reopen parity). Focused
 `internal/store` replay/worldmachine tests also pass. Not proved: production
 boot/routing activation, PostgreSQL host parity, live model-driven Research/
 front policy quality, paired holdout savings, K23 recovery proof, and N1/N2
-two-seat review. Claim `20261227T2345Z-k27-durable-newsroom-midbatch-crash`
-remains open.
+two-seat review. The [local test scope](../evidence/newsroom-crash-test-scope-2026-12-27.md) is retrospective.
 Replaced: The clean-stop-only durable batch path and per-batch full
 engine/desk/front checkpoint writes of `3d0e810518`. Legacy full-snapshot
 records remain readable on reopen; no production code path was replaced or

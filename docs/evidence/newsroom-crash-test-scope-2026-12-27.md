@@ -1,13 +1,9 @@
----
-id: 20261227T2345Z-k27-durable-newsroom-midbatch-crash
-recorded: 2026-12-27T23:45Z
-who: implementation sub-agent
-kind: experiment
-p: 0.85
-settle_by: 2027-01-10T00:00Z
-evidence_source: Local bounded go test of internal/newsroom, internal/editorial, internal/types and focused internal/store tests using disposable guest SQLite stores with injected interruptions (no provider calls)
-status: open
----
+# Newsroom recovery test scope
+
+This is a retrospective test description. The original lane entry dated
+23:45 UTC was written after local testing, with a timestamp later than the
+22:50 UTC implementation commit. It cannot be scored as a prediction.
+
 On disposable guest stores, the durable newsroom adapter will commit each
 batch's guest worldmachine objects, commitment records, learning-inbox
 checkpoint and trajectory refs in one existing guest conditional-batch
