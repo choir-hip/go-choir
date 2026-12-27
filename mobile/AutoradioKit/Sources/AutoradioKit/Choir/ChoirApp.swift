@@ -168,7 +168,10 @@ public final class ChoirApp: @unchecked Sendable {
         guard let prepared = SegmentPrep.prepare(incoming) else { return false }
         var doc = ProgrammeDocument(id: documentID, title: title.isEmpty ? "Autoradio" : title, blocks: [])
         doc.append(prepared)
-        runtime.player.setDocument(doc)
+        let known = Set(runtime.registry.stages(.voice).map(\.id))
+        let preference = runtime.voiceStore.current(knownStages: known)
+        let voice = VoiceRotation.shared.setting(for: entryID, segment: kind, preference: preference)
+        runtime.player.setDocument(doc, voice: voice)
         runtime.player.begin(at: 0)
         onChange?()
         return true
@@ -218,7 +221,7 @@ public final class ChoirApp: @unchecked Sendable {
     private func registerAccountWipe() {
         let kept = runtime.store
         // Registered at once (not in a later task): a sign-out before the main actor ran a task would wipe nothing.
-        onMainThread { [accountWipe] in accountWipe.registerStandard(keptTurns: kept) }
+        onMainThread { [accountWipe] in accountWipe.registerStandard(keptTurns: kept); accountWipe.register("voice-rotation") { VoiceRotation.shared.reset() } }
         signIn.onSignOut = { [accountWipe] in await accountWipe.run() }
     }
 

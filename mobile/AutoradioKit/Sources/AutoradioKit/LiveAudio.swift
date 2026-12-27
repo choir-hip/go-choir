@@ -723,8 +723,10 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     let audio: LiveAudio
     let registry: StageRegistry
     let log: EventLog
-    private let lock = NSLock()                 // guards `configuration` and `queue`
+    private let lock = NSLock()                 // guards `configuration`, `documentVoice` and `queue`
     private var configuration: LabConfiguration
+    /// The voice for the current spoken document (per-segment rotation) or nil to use the listener's configured voice.
+    private var documentVoice: StageSetting?
     /// Everything the transport changes and the loop, the bar, the lock screen and the engine read, behind one lock (the repair of
     /// the app review: `document` was replaced from a revision while the loop indexed it). Never held across an await or a call out.
     private struct State {
@@ -793,11 +795,16 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         installRemoteCommands()
     }
     public func setConfiguration(_ c: LabConfiguration) { lock.lock(); configuration = c; lock.unlock() }
+    private func effectiveConfiguration() -> LabConfiguration {
+        lock.lock(); var cfg = configuration; let voice = documentVoice; lock.unlock()
+        if let voice { cfg.set(.voice, voice) }
+        return cfg
+    }
     /// The chosen voice, as the cache keys it: a changed voice is another key.
-    public var voiceKey: String { lock.lock(); defer { lock.unlock() }; return String(describing: configuration.setting(.voice)) }
+    public var voiceKey: String { let cfg = effectiveConfiguration(); return String(describing: cfg.setting(.voice)) }
     /// Load the chosen voice by making one short line (never played).
     public func warmVoice() async -> Bool {
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let cfg = effectiveConfiguration()
         var why = ""
         return await synthesize("Ready.", with: cfg, why: &why) != nil
     }
@@ -867,7 +874,8 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     }
 
     /// Per-document state dies with the document: the block index and where the loop ran dry (`resumeAt`).
-    public func setDocument(_ d: ProgrammeDocument) {
+    public func setDocument(_ d: ProgrammeDocument, voice: StageSetting? = nil) {
+        lock.lock(); documentVoice = voice; lock.unlock()
         let prepared = Self.withFastLeadBlock(d)
         st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil; if $0.artworkDoc != d.id { $0.artworkDoc = ""; $0.artworkURL = "" } }
     }
@@ -880,7 +888,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// Pre-synthesize the first spoken unit of `paragraphs` into the lookahead cache in parallel with cold engine startup (native voice fast path).
     public func prefetchFirstSentence(of paragraphs: [String]) {
         guard let text = Self.leadUtterance(of: paragraphs), !text.isEmpty else { return }
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let cfg = effectiveConfiguration()
         let key = Self.lookaheadKey(text, cfg)
         let already = ahead.read { $0?.key == key }
         if already { return }
@@ -1120,7 +1128,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         case .speech(let t), .listenerPassage(let t, _):
             // The block after this one is synthesised while this one plays (`lookahead`), so a long story starts after its first short
             // block and then runs without a gap; the voice itself falls back to bundled Tiny Voca line by line (`makeSpeaker`).
-            lock.lock(); let current = configuration; lock.unlock()
+            let current = effectiveConfiguration()
             let key = Self.lookaheadKey(t, current)
             let hit = ahead.write { a -> Task<Synthesized?, Never>? in
                 guard let x = a, x.key == key else { return nil }
@@ -1179,7 +1187,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// Make the audio of one block with the configured voice (or bundled Tiny Voca for an unavailable download). nil when nothing could be
     /// made; the failure is on the log (the trace's "voice" errors).
     func synthesize(_ text: String) async -> Synthesized? {
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let cfg = effectiveConfiguration()
         var failure = ""
         if let made = await synthesize(text, with: cfg, why: &failure) { setFailure(nil); return made }
         if Task.isCancelled { return nil }
@@ -1221,7 +1229,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
             return s.document.blocks[i].spokenText
         }
         guard let text = next, !text.isEmpty else { return }
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let cfg = effectiveConfiguration()
         let key = Self.lookaheadKey(text, cfg)
         let task = Task { [weak self] in await self?.synthesize(text) }
         let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }

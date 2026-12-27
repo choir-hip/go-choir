@@ -65,6 +65,8 @@ public enum VoiceCatalog {
     public static func offered(by door: DownloadDoor = .shared) -> [VoiceOption] { options.filter { $0.modelID.isEmpty || door.group(ofModel: $0.modelID) != nil } }
     /// Tiny Voca voices have no model download. The other rows come from the model packs' own metadata.
     public static let options: [VoiceOption] = [
+        VoiceOption(id: "mesm:auto", stageID: bundledStageID, voice: "auto", name: "Natural rotation", blurb: "Rotates Heart, Miles, Maeve and Hadley · Mesm, included with Autoradio",
+                    sample: "Good morning. This is Autoradio. My voice changes with each segment.", modelID: ""),
         VoiceOption(id: "mesm:heart", stageID: bundledStageID, voice: "heart", name: "Heart", blurb: "American English · Mesm, included with Autoradio",
                     sample: "Good morning. This is Autoradio, in the Mesm Heart voice.", modelID: ""),
         VoiceOption(id: "mesm:miles", stageID: bundledStageID, voice: "miles", name: "Miles", blurb: "American English · Mesm, included with Autoradio",
