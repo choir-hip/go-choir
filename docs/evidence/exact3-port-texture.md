@@ -1483,3 +1483,54 @@ pixels. Traced APK 24c2e14f68f514cfa18018d284c42580cd5ed0ce05f7f8301231b050529df
 ExactNativeViewHost remembers each size before the result. ExactActivity
 drains after each acceptance. The engine can drop in-flight or stale reports,
 both encoded as false. Test one drain per group without bypassing validation.
+
+### Grouped Android measurements
+
+On the same Moto, change only the drain boundary in the traced host.
+Keep each original target and every engine check. Log the Boolean returned
+by NativeMeasurement.report in NativePlacement.kt alongside revision, node,
+generation and size. Fail if either initial report is declined, the later
+growth fails or any expected result is missing, overlapping or collapsed
+in UI Automator. The previous APK failed this check.
+
+APK 71edcb5aa81994d3c22330898bd8adf41b009471f6ed893131cb3ca68938b991,
+processes 13913 and 14043, both passed. Revision 1 accepted nodes 4 and 5,
+revision 2 accepted node 4. Final heights were 531 and 417 px. The 810,
+Other 11 and 270 rows occupied y=623–697, 777–851 and 1194–1268.
+Both sliders were present but unnamed. This fixture tests text and inputs,
+not chart pixels. The package is a disposable lab build.
+
+This isolates a delivery problem. Grouping also changes scheduling and
+cannot distinguish the engine's two refusal paths. Before adoption test
+separate-turn reports while a scene is in flight, teardown and node reuse.
+Re-measure only a still-bound view after settlement. Never promote an old
+report to a newer revision by replacing its target. Seek upstream support.
+
+```diff
+--- a/android/hybrid/app/src/main/java/exact/android/ExactActivity.kt
++++ b/android/hybrid/app/src/main/java/exact/android/ExactActivity.kt
+@@ -416,5 +416,22 @@
+             )
++            val pendingSizes = mutableListOf<(Long) -> Boolean>()
++            val sizeQueue = android.os.Handler(android.os.Looper.getMainLooper())
+             nativeViewHost?.observeNativeUpdates(
+                 retry = { targets -> owner.post { localCalls?.refreshTargets(targets) } },
+-                measure = { report -> owner.post { if (report(sessionHandle)) drainOwner() } },
++                measure = { report ->
++                    check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
++                    pendingSizes.add(report)
++                    if (pendingSizes.size == 1) sizeQueue.post {
++                        val group = pendingSizes.toList()
++                        pendingSizes.clear()
++                        owner.post {
++                            val h = sessionHandle
++                            if (h != 0L) {
++                                var changed = false
++                                for (apply in group) if (apply(h)) changed = true
++                                if (changed) drainOwner()
++                            }
++                        }
++                    }
++                },
+             )
+```

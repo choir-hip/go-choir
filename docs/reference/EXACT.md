@@ -38,7 +38,10 @@ contain every expected label while an illustration remains cut off.
 For dynamic heights, compare each intrinsicSize report with its actual
 allocated bounds after layout. In the [two-view test](../evidence/exact3-port-texture.md#two-view-sizing)
 the Moto received two equal measurements and allocated only three pixels
-to the second view. Check both siblings after every change.
+to the second view. The [grouped delivery experiment](../evidence/exact3-port-texture.md#grouped-android-measurements)
+restored both siblings twice by submitting both reports before one drain.
+Check the engine verdict and actual sibling bounds. This diagnostic change
+is absent from stock Exact.
 
 The [fresh Moto cycle](../evidence/exact3-port-texture.md#fresh-moto-revision-cycle)
 used stable article and comparison keys separate from display text.

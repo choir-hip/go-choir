@@ -300,18 +300,18 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 7ff60a1801
+  source_ref: origin/main 790a8654d
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C20
-    calibration_claim: 20261227T1202Z-exact3-intrinsic-height
-    claim: Intrinsic size reports keep both views readable as the article grows.
-    test: Compare both assigned bounds with measured sizes and inspect both results.
+    id: K26-C21
+    calibration_claim: 20261227T1213Z-exact3-size-batch
+    claim: Grouped Android measurements preserve both sibling allocations.
+    test: Check JNI acceptance and ordered result bounds across two fresh Moto launches.
     edge: missing_oracle
-    delta_o: Moto showed Other 11 but allocated three pixels to the comparison before and after growth.
-    scope_if_supported: Two diagnostic module views in one scrolling column.
-    status: refuted
+    delta_o: Both launches showed 810, Other 11 and 270. Comparison height recovered from 3 to 417 px.
+    scope_if_supported: Disposable same-turn diagnostic only. Both sliders lacked names.
+    status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A correct calculation can survive while its view disappears.
-    main_uncertainty: Where does the second size report stop affecting layout?
-    next_observation: Trace report delivery and allocation by node and scene revision.
+    believed_state: One drain per measurement can lose a sibling. A grouped drain worked in the fixture.
+    main_uncertainty: How can the host recover a separate-turn refusal without updating a replaced view?
+    next_observation: Trace staggered reports and a replaced target through scene settlement.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Resolve sibling sizing before the combined fresh release lifecycle test. Keep editing the Autoradio 1 spec.
+  next_action: Check delivery across scene changes and accessibility before the combined release journey.
 receipts: []
 ---
 
