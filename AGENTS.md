@@ -9,8 +9,9 @@ wins unless this file carries a newer, explicitly promoted update.
 ## Product
 
 - **Exact means pinned Exact 2 for shared Web, iOS and Android work** (owner,
-  2026-12-27). Fix bugs there. Exact 3 is parked, including the preview
-  cutover. Keep Texture programs and Choir APIs portable across renderers.
+  2026-12-27) until K26 parity. The adapter preview is parked. K26 builds
+  clean Exact 3 and replaces Svelte and Exact 2 Web at choir.news in M3.5
+  before live polish. Keep Texture programs and Choir APIs portable across renderers.
   See [the client decision](docs/big-picture.md#programmable-textures-and-the-client).
 
 - The product is the automatic computer: a persistent computer for supervised

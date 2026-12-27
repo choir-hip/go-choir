@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Clean Exact 3 mobile proof, parity decision and current-feature iOS 1.2 and Android Play releases.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -168,6 +168,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-27
+  decision: M3.5 replaces Svelte and Exact 2 Web before M4 polish
+  said: 'shipping exact 3 to choir.news should be m3.5. We will polish it while it’s on choir.news.'
+  read_as: 'One public client immediately after parity. The staged adapter remains parked.'
+- on: 2026-12-27
   decision: K26 is the primary active campaign mission
   said: 'Great. Make this a throughline mission and make it the active mission in campaign'
   read_as: 'Start K26 before expanding product scope. Preserve K9 and the Paper P0 interrupt. K13 and K24 remain parked.'
@@ -310,7 +314,7 @@ now:
     status: active
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Evaluate clean Exact 3 first. Preserve Exact 2 as release fallback. Ship existing features before additions.
+    what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
@@ -387,7 +391,7 @@ launch.
 ## Active
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
-Use its current card first. Keep incident response ahead of feature work.
+Use its current card first. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 

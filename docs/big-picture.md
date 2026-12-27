@@ -351,8 +351,8 @@ table above where the two disagree.
 ## Programmable Textures and the client
 
 Owner decision, 2026-12-27. This supersedes the December 25 migration order.
-Support the pinned Exact 2 client on Web, iOS and Android. Fix bugs and ship
-there. Leave Exact 3 as a parked preview. No migration, replacement framework
+Keep Exact 2 as the reference until K26 parity. The adapter preview stays
+parked. Clean Exact 3 is the M3.5 Web release target. No migration, replacement framework
 or new interpreter is a prerequisite for the learning engine, social publishing
 (including voice Textures), or Choir-in-Choir.
 
@@ -382,13 +382,14 @@ infer a merge from matching variable names. The proposed protocol is unbuilt.
 **Release order** (owner, 2026-12-27). First evaluate a clean, adapter-free
 Exact 3 client against [the mobile and parity tests](evidence/exact3-port-texture.md#release-decision).
 Exact 2 stays the shipping baseline until both feasibility and full parity
-are demonstrated. Then polish the current feature set for iOS v1.2 and
-Android Play. Defer new product capabilities until after those releases.
+are demonstrated. Immediately ship clean Exact 3 at choir.news in M3.5,
+retiring Svelte and Exact 2 Web. Polish on the live site in M4 before
+iOS v1.2 and Android Play. Defer new product capabilities until after those releases.
 
 **Prefer live changes.** Judge a tool by what a person can change while using
 the computer. Measure latency, memory, energy and frame pacing where users
 feel them. Compiler speed alone cannot justify losing interaction or changing
-the publishing format. Keep the shared app and themes in Exact 2. Before
+the publishing format. Preserve the shared app and themes across the cutover. Before
 depending on an independent fork, audit license and redistribution terms,
 preserve recoverable source and toolchains, reproduce patched builds on all
 three platforms and assign maintenance for security and OS updates. The pin

@@ -51,23 +51,26 @@ start:
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/rev-voicemore", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/unified-voice-download", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
 finish:
-  deliver: Choose the client by evidence, then deliver polished Autoradio iOS 1.2 and Android on Google Play with today's feature set intact.
-  artifact: Decision record and reproducible device matrix linked from this file, signed release builds, public store listings and verified installed versions.
+  deliver: Prove clean Exact 3, ship it as the sole Web client on choir.news, then polish live and deliver polished Autoradio iOS 1.2 and Android on Google Play with today's feature set intact.
+  artifact: Public root build and legacy link receipts, decision record and device matrix, signed release builds, public store listings and verified installed versions.
   acceptance:
     - action: Run M1 controls and record a stock result per OS, any smallest binding and the exact blocker or success. Apply the decision rule below.
-      proves: A reproducible platform decision or a documented conservative fallback.
+      proves: The measured scope of stock support and any required bridge.
       evidence_class: device traces and frozen source review
-    - action: For adoption require M2 and M3 on both phones and Web. For fallback document the failed or unresolved gates and rerun the release matrix on Exact 2.
+    - action: For adoption require M2 and M3 on both phones and Web. Record any unresolved gate before deciding.
       proves: The selected client preserves current workflows. Future capability claims extend only to observed experiments.
       evidence_class: matched device recordings, regression fixtures and owner inspection
+    - action: Publish clean Exact 3 at https://choir.news/ immediately after M3. Run the M3.5 checks below before M4.
+      proves: New and returning visitors reach one client and existing links, sessions and service endpoints survive.
+      evidence_class: deployed build hashes, route probes, installed browser journeys and Paper health receipts
     - action: Install signed builds via TestFlight and Play testing, upgrade from the prior supported install where available, then repeat release smoke from both public stores and verify staging API identity and Paper health.
       proves: Existing users can upgrade and new users can install and use both public releases.
       evidence_class: store receipts, installed versions, deployed proof and device logs
-  rollback: Keep Exact 2 build inputs and prior service versions. Revert isolated changes before release. Halt phased rollout on regression and issue a corrected higher build for installed users.
+  rollback: Retain offline last-good artifacts and routing for incident rollback only. Revert isolated changes before release. Halt phased rollout on regression and issue a corrected higher build for installed users.
   landing:
     required: true
     environment: production
-    required_receipts: [pushed_commit, ci, deploy, environment_identity, deployed_acceptance, store_receipts]
+    required_receipts: [pushed_commit, ci, deploy, environment_identity, deployed_acceptance, root_cutover_receipts, store_receipts]
 value:
   better_means: Reduce release risk and the cost of changing live software while preserving the experience people already use.
   goodharting_would_be: Calling a custom demo, a green compilation, reduced themes or a store upload a shipped equivalent app.
@@ -84,8 +87,9 @@ stations:
   - {id: M0, name: Freeze parity baseline, scope: Record current Exact 2 journeys and known defects on matched devices, class: yellow, review: none, depends_on: [], carrier: none, status: pending}
   - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: none, status: pending}
   - {id: M2, name: Future capability tests, scope: Article and inbox experiments on disposable fixtures only, class: orange, review: one seat, depends_on: [M1], carrier: none, status: pending}
-  - {id: M3, name: Parity and decision, scope: Compare the clean client or document fallback against the M0 baseline, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
-  - {id: M4, name: Release polish, scope: Fix current workflows and verify signed upgrade builds on the chosen client, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
+  - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
+  - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
+  - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
   - {id: M5, name: iOS 1.2, scope: TestFlight through App Store acceptance and live smoke, class: red, review: two seats, depends_on: [M4], carrier: none, status: pending}
   - {id: M6, name: Android Play, scope: Play test track through public listing and live smoke, class: red, review: two seats, depends_on: [M4], carrier: none, status: pending}
 decisions_for_the_owner:
@@ -93,8 +97,11 @@ decisions_for_the_owner:
     question: What if a capability requires owning a substantial engine fork?
     why: Permanent platform maintenance changes release cost.
     options: [retain Exact 2, separately authorize fork]
-    default: Keep Exact 2 for this release.
+    default: Preserve the existing service and report the blocker. No automatic switch of scope.
 owner_rulings:
+  - on: 2026-12-27
+    decision: M3.5 precedes polish
+    said: "shipping exact 3 to choir.news should be m3.5. We will polish it while it’s on choir.news. I want to replace svelte and exact 2 versions asap. Burn the boats strategy"
   - on: 2026-12-27
     decision: Sequence
     said: 'I want to prove or disprove that exact 3 works, then polish and ship our current feature set as iOS v1.2 and android on play store. Then add more capabilities.'
@@ -118,7 +125,7 @@ now:
     status: active
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Evaluate clean Exact 3 first. Preserve Exact 2 as release fallback. Ship existing features before additions.
+    what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
@@ -144,17 +151,41 @@ Start M0 and M1 independently. Serialize Mac builds under the lead lock.
 Test both stock hosts before attributing failure to the engine. A demo passing
 where stock fails warrants one isolated public bridge experiment. A small
 reusable mount is acceptable if shared logic stays shared. Distinguish a
-missing device from a negative result. On a confirmed blocker mark dependent
-Exact 3 experiments superseded with evidence and take the M3 fallback path.
-At the stock claim deadline decide on available evidence. If inconclusive,
-keep Exact 2 for shipping and name the unproved claim. No open-ended port.
+missing device from a negative result. On a confirmed blocker or inconclusive stock
+claim at its deadline, report the evidence and smallest viable remedy. Keep
+the service intact. A failed experiment cannot satisfy M3 or M3.5. A change
+of release target requires a new owner ruling.
 
 M2 covers author edits without rebuilding, single-owner forks and explicit
 upstream approval, a rejected update, playback-driven visuals, manual focus,
 and inbox edits with a surviving draft. Test account changes, cancellation,
 lock-screen playback and offline recovery. M3 requires the full linked matrix,
 including every theme, accessibility and owner review on matched hardware.
-Any unresolved regression blocks adoption. A later regression reopens M3.
+Preserve functional, visual and accessibility parity. Defer finishing touches
+to M4. As soon as M3 passes, ship without waiting for store builds or M4.
+
+## M3.5 — One public Web client
+
+Prepare the route inventory and checks during M3. Land the routing change
+separately with two independent reviews. Serve the clean build directly at
+`https://choir.news/`. Retire Svelte, Exact 2 Web and the adapter preview
+from public serving and routine deployment. No version chooser, split traffic
+or parallel public fallback. Preserve shared libraries and server-rendered
+publication responses. Audit consumers before deleting obsolete build paths.
+
+- Map existing root, `/exact/` and `/exact3/` bookmarks into the new client.
+  Exercise nested routes, queries, fragments, reload and back navigation.
+  Preserve publication URLs, embeds, API, auth callbacks, media, link
+  association files and the desktop wrapper. Check content types and CSP.
+- Verify the deployed revision and assets from clean and previously cached
+  Safari and Chromium clients. Exercise service-worker upgrades, existing
+  sessions, private drafts, sign-out, playback, themes and cited deep links.
+  Prove old caches cannot revive either retired shell. Never clear user data
+  to make the upgrade pass.
+- Record CI, deploy, build identity and live journeys. Apply the Paper gate
+  after deployment and again at minute seven if the guest changed. Restore
+  the last known good deployment for a critical regression and reopen M3.5.
+  M4 uses the live root as its polish surface.
 
 ## Delivery discipline
 

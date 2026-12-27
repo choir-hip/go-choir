@@ -110,8 +110,8 @@ headless results above are observed. Keep the current preview separate.
    and audio continuity alongside screenshots and owner acceptance.
 5. **Decide.** Stop the rewrite on a blocking mobile or program capability
    gap. If the probe passes, port incrementally and require parity before
-   switching. An inconclusive or regressing port leaves Exact 2 as the
-   release path. Polish existing features and verify signed release builds
+   switching. An inconclusive or regressing port blocks adoption. After M3 ship clean
+   Exact 3 as the sole choir.news client in M3.5. Polish live and verify signed builds
    through TestFlight and Play testing before adding capabilities.
 
 ## Reproduce

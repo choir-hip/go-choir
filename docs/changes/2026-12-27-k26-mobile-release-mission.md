@@ -8,3 +8,6 @@ Why: Decide client feasibility on both phones and preserve parity before polishi
 Proof: Goal, entry and standing checks. No mobile build, store release or runtime change claimed.
 Replaced: K9 as primary and the obsolete outage recovery action. The live Paper interrupt still takes precedence.
 Undo: Revert the campaign designation and preserve the claim history.
+
+Owner amendment, 2026-12-27. M3.5 ships clean Exact 3 at choir.news and retires
+Svelte and Exact 2 Web before live polish. This changes the mission only.
