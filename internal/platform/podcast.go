@@ -1650,28 +1650,48 @@ func (s *Service) latestVersionsPublic(ctx context.Context, og *ObjectGraphStore
 
 // filterPublicRoutes keeps only routes whose active choir.public_route points
 // to a live published/merged publication whose latest version passes
-// publicationAccessPolicyAllowsPublicRoute.
+// publicationAccessPolicyAllowsPublicRoute. Route objects are resolved in
+// metadata-value chunks (one key seek and one object batch per chunk with
+// lookup keys live, one JSON scan per chunk otherwise), and the input order
+// (including duplicates) is preserved. A route with more than one matching
+// route object is ambiguous and fails closed, since GetObjectByMetadata's
+// LIMIT 1 had no explicit order.
 func (s *Service) filterPublicRoutes(ctx context.Context, og *ObjectGraphStore, routes []string) ([]string, error) {
 	if len(routes) == 0 {
 		return nil, nil
+	}
+	valid := make([]string, 0, len(routes))
+	uniqueRoutes := make([]string, 0, len(routes))
+	seen := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		if route == "" || strings.IndexByte(route, 0) >= 0 || !utf8.ValidString(route) {
+			continue
+		}
+		valid = append(valid, route)
+		if !seen[route] {
+			seen[route] = true
+			uniqueRoutes = append(uniqueRoutes, route)
+		}
+	}
+	if len(valid) == 0 {
+		return nil, nil
+	}
+	routeObjs, err := og.objectsByMetadataValues(ctx, "choir.public_route", "$.route_path", uniqueRoutes)
+	if err != nil {
+		return nil, fmt.Errorf("corpusd podcast clips: find routes: %w", err)
 	}
 	type routeEntry struct {
 		route string
 		pubID string
 	}
-	entries := make([]routeEntry, 0, len(routes))
-	pubIDs := make([]string, 0, len(routes))
-	for _, route := range routes {
-		if route == "" || strings.IndexByte(route, 0) >= 0 || !utf8.ValidString(route) {
+	entries := make([]routeEntry, 0, len(valid))
+	pubIDs := make([]string, 0, len(valid))
+	for _, route := range valid {
+		matches := routeObjs[route]
+		if len(matches) != 1 {
 			continue
 		}
-		routeObj, err := og.GetObjectByMetadata(ctx, "choir.public_route", "$.route_path", route)
-		if err != nil {
-			if isNotFound(err) {
-				continue
-			}
-			return nil, fmt.Errorf("corpusd podcast clips: find route %s: %w", route, err)
-		}
+		routeObj := matches[0]
 		if routeObj.Tombstone {
 			continue
 		}

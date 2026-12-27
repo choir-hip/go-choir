@@ -721,6 +721,186 @@ func (o *ObjectGraphStore) metadataPredicate(ctx context.Context, kind, jsonPath
 	return `canonical_id IN (` + placeholders + `) AND object_kind = ? AND ` + jsonEq, args, "lookup_key", false, nil
 }
 
+// metadataPathText returns the text ((metadata::json) #>> path) compares for a
+// top-level JSON field: a string's decoded text, any other value's JSON token
+// text. It is only used to group objects the SQL comparison already matched by
+// value, so a value PostgreSQL treats as NULL or a malformed document simply
+// maps nowhere.
+func metadataPathText(metadata []byte, field string) (string, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(metadata, &fields) != nil {
+		return "", false
+	}
+	raw, ok := fields[field]
+	if !ok {
+		return "", false
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return "", false
+	}
+	if text[0] == '"' {
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			return "", false
+		}
+		return s, true
+	}
+	return text, true
+}
+
+// queryObjectsByMetadataValues reads objects of kind whose top-level metadata
+// field equals one of values. Non-empty ids restrict the read to those
+// canonical ids (lookup-key candidates); empty ids scan the kind (the
+// json_scan mode). The JSON comparison in SQL is the deciding filter, so
+// malformed metadata still fails the read closed.
+func (o *ObjectGraphStore) queryObjectsByMetadataValues(ctx context.Context, kind, pathArg string, ids, values []string) ([]objectgraph.Object, error) {
+	valuePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(values)), ", ")
+	query := `SELECT canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by
+		FROM og_objects WHERE `
+	args := make([]any, 0, len(ids)+2+len(values))
+	if len(ids) > 0 {
+		idPlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(ids)), ", ")
+		query += `canonical_id IN (` + idPlaceholders + `) AND `
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+	query += `object_kind = ? AND ((metadata::json) #>> ?::text[]) IN (` + valuePlaceholders + `) ORDER BY canonical_id ASC`
+	args = append(args, kind, pathArg)
+	for _, value := range values {
+		args = append(args, value)
+	}
+	rows, err := o.store.corpus().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("platform objectgraph: batch get by metadata: %w", err)
+	}
+	defer rows.Close()
+	var out []objectgraph.Object
+	for rows.Next() {
+		obj, bodyRef, err := scanObjectGraphObject(rows)
+		if err != nil {
+			return nil, err
+		}
+		if err := o.hydrateBody(&obj, bodyRef); err != nil {
+			return nil, err
+		}
+		out = append(out, obj)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// objectsByMetadataValues resolves every object of kind whose top-level
+// metadata field jsonPath equals one of values, grouped by the exact value.
+// It uses the same two lookup modes as metadataPredicate, but works a chunk of
+// up to 1000 values at a time instead of one object per value: with a live
+// registered key one seek names the candidate ids and primary-key reads fetch
+// the matching objects (chunked by ogGetObjectsChunk ids); before the key is
+// live one JSON scan covers the chunk. Every match is returned (there is no
+// LIMIT), so callers can fail closed when a value is ambiguous instead of
+// inheriting GetObjectByMetadata's unordered LIMIT 1. jsonPath must name a
+// top-level field ("$.field"), like the registered key paths.
+func (o *ObjectGraphStore) objectsByMetadataValues(ctx context.Context, kind, jsonPath string, values []string) (out map[string][]objectgraph.Object, err error) {
+	out = map[string][]objectgraph.Object{}
+	if o == nil || o.store == nil || o.store.db == nil {
+		return nil, fmt.Errorf("platform objectgraph: nil store")
+	}
+	unique := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		if cerr := checkLookupValue(value); cerr != nil {
+			return nil, cerr
+		}
+		seen[value] = true
+		unique = append(unique, value)
+	}
+	if len(unique) == 0 {
+		return out, nil
+	}
+	done := o.store.retrievalTimer(retrievalListByMetadata)
+	shape := "json_scan_batch"
+	rowsRead := 0
+	defer func() { done(shape, rowsRead, err) }()
+	field := lookupKeyPathField(jsonPath)
+	pathArg := jsonPathArg(jsonPath)
+	legacy, keyed := lookupKeyTarget(kind, field)
+	useKey := keyed && o.store.lookupKeyLiveFor(kind, field)
+	if useKey {
+		shape = "lookup_key_batch"
+	}
+	for start := 0; start < len(unique); start += ogGetObjectsChunk {
+		chunk := unique[start:min(start+ogGetObjectsChunk, len(unique))]
+		if useKey {
+			placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(chunk)), ", ")
+			var keyQuery string
+			var keyArgs []any
+			if legacy {
+				keyQuery = `SELECT canonical_id FROM og_lookup_keys WHERE object_kind = ? AND lookup_key IN (` + placeholders + `)`
+				keyArgs = append(keyArgs, kind)
+			} else {
+				keyQuery = `SELECT canonical_id FROM og_lookup_field_keys WHERE object_kind = ? AND lookup_field = ? AND lookup_key IN (` + placeholders + `)`
+				keyArgs = append(keyArgs, kind, field)
+			}
+			for _, value := range chunk {
+				keyArgs = append(keyArgs, lookupKeyValue(value))
+			}
+			rows, qerr := o.store.corpus().QueryContext(ctx, keyQuery, keyArgs...)
+			if qerr != nil {
+				return nil, fmt.Errorf("platform objectgraph: batch lookup key: %w", qerr)
+			}
+			candidateIDs := make([]string, 0, len(chunk))
+			for rows.Next() {
+				var id string
+				if serr := rows.Scan(&id); serr != nil {
+					_ = rows.Close()
+					return nil, fmt.Errorf("platform objectgraph: batch lookup key: %w", serr)
+				}
+				candidateIDs = append(candidateIDs, id)
+			}
+			rerr := rows.Err()
+			_ = rows.Close()
+			if rerr != nil {
+				return nil, fmt.Errorf("platform objectgraph: batch lookup key: %w", rerr)
+			}
+			for idStart := 0; idStart < len(candidateIDs); idStart += ogGetObjectsChunk {
+				idChunk := candidateIDs[idStart:min(idStart+ogGetObjectsChunk, len(candidateIDs))]
+				objs, oerr := o.queryObjectsByMetadataValues(ctx, kind, pathArg, idChunk, chunk)
+				if oerr != nil {
+					return nil, oerr
+				}
+				rowsRead += len(objs)
+				for _, obj := range objs {
+					value, ok := metadataPathText(obj.Metadata, field)
+					if !ok {
+						continue
+					}
+					out[value] = append(out[value], obj)
+				}
+			}
+			continue
+		}
+		objs, qerr := o.queryObjectsByMetadataValues(ctx, kind, pathArg, nil, chunk)
+		if qerr != nil {
+			return nil, qerr
+		}
+		rowsRead += len(objs)
+		for _, obj := range objs {
+			value, ok := metadataPathText(obj.Metadata, field)
+			if !ok {
+				continue
+			}
+			out[value] = append(out[value], obj)
+		}
+	}
+	return out, nil
+}
+
 // captureBodyReadableBy checks whether any live choir.web_capture row in
 // og_objects referencing blobRef (content, extracted text, or blocks) is either
 // non-owner-private or owned by caller.owner. Fail closed on zero matches.
