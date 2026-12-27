@@ -3,6 +3,7 @@ package autoputer
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,13 +61,21 @@ func TestMain(m *testing.M) {
 }
 
 type historyPlatformFixture struct {
-	svc        *platform.Service
-	server     *httptest.Server
-	key        *platform.SigningKey
-	token      string
-	artifacts  string
-	controlDSN string
-	graphDSN   string
+	svc               *platform.Service
+	server            *httptest.Server
+	key               *platform.SigningKey
+	token             string
+	artifacts         string
+	controlDSN        string
+	graphDSN          string
+	historyHookMu     sync.Mutex
+	historyLookupHook func(*http.Request)
+}
+
+func (f *historyPlatformFixture) setHistoryLookupHook(hook func(*http.Request)) {
+	f.historyHookMu.Lock()
+	f.historyLookupHook = hook
+	f.historyHookMu.Unlock()
 }
 
 func newHistoryPlatformFixture(t *testing.T, computerID string) *historyPlatformFixture {
@@ -103,13 +114,25 @@ func newHistoryPlatformFixture(t *testing.T, computerID string) *historyPlatform
 	if err := handler.ConfigureComputerEvents(cas, artifactsSvc, auth); err != nil {
 		t.Fatal(err)
 	}
+	fx := &historyPlatformFixture{
+		svc: svc, key: key, artifacts: artifacts,
+		controlDSN: controlDSN, graphDSN: graphDSN,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/computers/events/head", handler.HandleComputerEventHead)
 	mux.HandleFunc("/internal/computers/events/pin", handler.HandleComputerEventPin)
 	mux.HandleFunc("/internal/computers/events/append", handler.HandleComputerEventAppend)
 	mux.HandleFunc("/internal/computers/events/payload", handler.HandleComputerEventPayload)
 	mux.HandleFunc("/internal/computers/events/replay", handler.HandleComputerEventReplay)
-	mux.HandleFunc("/internal/computers/events/history", handler.HandleComputerEventHistory)
+	mux.HandleFunc("/internal/computers/events/history", func(w http.ResponseWriter, r *http.Request) {
+		fx.historyHookMu.Lock()
+		hook := fx.historyLookupHook
+		fx.historyHookMu.Unlock()
+		if hook != nil {
+			hook(r)
+		}
+		handler.HandleComputerEventHistory(w, r)
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	now := time.Now().UTC()
@@ -121,10 +144,9 @@ func newHistoryPlatformFixture(t *testing.T, computerID string) *historyPlatform
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &historyPlatformFixture{
-		svc: svc, server: srv, key: key, token: token, artifacts: artifacts,
-		controlDSN: controlDSN, graphDSN: graphDSN,
-	}
+	fx.server = srv
+	fx.token = token
+	return fx
 }
 
 type historyGuestFixture struct {
@@ -654,6 +676,309 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
+func (f *historyGuestFixture) newRunEventRecord(runID, trajectory string, kind types.EventKind, index int) *types.EventRecord {
+	payload, _ := json.Marshal(map[string]any{"index": index, "run": runID})
+	return &types.EventRecord{
+		EventID: fmt.Sprintf("%s-ev-%03d", runID, index), Timestamp: time.Date(2026, 12, 27, 12, 0, index, 0, time.UTC),
+		RunID: runID, OwnerID: f.ownerID, AgentID: "agent-1", TrajectoryID: trajectory,
+		Kind: kind, Payload: payload,
+	}
+}
+
+func (f *historyGuestFixture) appendRunEvent(rec *types.EventRecord) error {
+	return f.store.AppendEvent(context.Background(), rec)
+}
+
+func TestHistoryCatchUpPausedFetchAllowsCommittedWritesAndRuntimeReadiness(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const computerID, ownerID = "computer-e2e-paused-fetch", "user-paused-fetch"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	fx.createRun(ownerID, fx.runID, fx.trajectory)
+	if err := fx.appendRunEvent(fx.newRunEventRecord(fx.runID, fx.trajectory, types.EventRunStarted, 0)); err != nil {
+		t.Fatalf("append initial event: %v", err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseFetch)
+	var enterOnce sync.Once
+	fx.platform.setHistoryLookupHook(func(r *http.Request) {
+		enterOnce.Do(func() { close(entered) })
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	if err := fx.archive.Start(ctx, computerID); err != nil {
+		t.Fatalf("start catch-up worker: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("catch-up worker never reached the paused host fetch")
+	}
+	pausedCalls := fx.client.CallCounts()["history"]
+	if pausedCalls < 1 {
+		t.Fatalf("paused history lookup was not counted: %d", pausedCalls)
+	}
+	// Canonical writes must commit promptly while the history fetch is paused
+	// and must not issue any history lookup themselves.
+	for i := 1; i <= 3; i++ {
+		rec := fx.newRunEventRecord(fx.runID, fx.trajectory, types.EventRunProgress, i)
+		done := make(chan error, 1)
+		go func() { done <- fx.appendRunEvent(rec) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("append %d while fetch paused: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("canonical write %d blocked behind the paused history fetch", i)
+		}
+	}
+	if got := fx.client.CallCounts()["history"]; got != pausedCalls {
+		t.Fatalf("canonical writes issued history lookups while paused: before=%d after=%d", pausedCalls, got)
+	}
+	headAfterWrite, err := fx.store.Head(ctx, computerID)
+	if err != nil || headAfterWrite == nil {
+		t.Fatalf("head after paused writes: %+v err=%v", headAfterWrite, err)
+	}
+	if last, found, err := fx.archive.Catalog.LastTapeStep(ctx, computerID); err != nil || (found && last.Sequence >= headAfterWrite.Sequence) {
+		t.Fatalf("catalog advanced past paused fetch: last=%+v found=%v err=%v head=%d", last, found, err, headAfterWrite.Sequence)
+	}
+	// Runtime construction and route readiness do not wait for catch-up: with
+	// incomplete coverage the exact-head check falls back to the hot store.
+	rt, handler := fx.runtimeHandler()
+	wantEvents, err := fx.store.ListEventsAfter(ctx, fx.runID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+	if code != http.StatusOK || !reflect.DeepEqual(page.Events, wantEvents) {
+		t.Fatalf("fallback route while fetch paused code=%d body=%s want=%s", code, body, mustJSON(t, wantEvents))
+	}
+	if got := fx.client.CallCounts()["history"]; got != pausedCalls {
+		t.Fatalf("incomplete-coverage fallback performed a history lookup: before=%d after=%d", pausedCalls, got)
+	}
+	started := make(chan struct{})
+	go func() {
+		rt.Start(ctx)
+		close(started)
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runtime Start waited for the paused history catch-up fetch")
+	}
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head before release: %+v err=%v", head, err)
+	}
+	// Release the paused fetch: the one worker catches up all committed writes
+	// (including those committed during the pause) to the exact head.
+	releaseFetch()
+	waitCatalogHead(t, ctx, fx.archive.Catalog, computerID, head.Sequence, head.CanonicalEventHead)
+	callsAfterCatchup := fx.client.CallCounts()["history"]
+	if callsAfterCatchup <= pausedCalls {
+		t.Fatalf("catch-up made no further history lookups after release: before=%d after=%d", pausedCalls, callsAfterCatchup)
+	}
+	code, page, body = getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+	if code != http.StatusOK || !reflect.DeepEqual(page.Events, wantEvents) {
+		t.Fatalf("archive route after catch-up code=%d body=%s want=%s", code, body, mustJSON(t, wantEvents))
+	}
+	if got := fx.client.CallCounts()["history"]; got <= callsAfterCatchup {
+		t.Fatalf("covered route did not use the archive: before=%d after=%d", callsAfterCatchup, got)
+	}
+}
+
+func TestHistoryCatchUpInterruptedRestartResumesFromDurableCursor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	const computerID, ownerID = "computer-e2e-interrupted", "user-interrupted"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	fx.createRun(ownerID, fx.runID, fx.trajectory)
+	for i := 0; i < 4; i++ {
+		kind := types.EventRunProgress
+		if i == 0 {
+			kind = types.EventRunStarted
+		}
+		if i == 3 {
+			kind = types.EventRunCompleted
+		}
+		if err := fx.appendRunEvent(fx.newRunEventRecord(fx.runID, fx.trajectory, kind, i)); err != nil {
+			t.Fatalf("append event %d: %v", i, err)
+		}
+	}
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %+v err=%v", head, err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFetch := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseFetch)
+	var calls atomic.Int32
+	fx.platform.setHistoryLookupHook(func(r *http.Request) {
+		if calls.Add(1) == 2 {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+	})
+	oldArchive := fx.archive
+	if err := oldArchive.Start(ctx, computerID); err != nil {
+		t.Fatalf("start worker: %v", err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker never reached the second history lookup")
+	}
+	last, found, err := oldArchive.Catalog.LastTapeStep(ctx, computerID)
+	if err != nil || !found || last.Sequence == 0 || last.Sequence >= head.Sequence {
+		t.Fatalf("expected a durable partial cursor while interrupted: last=%+v found=%v err=%v head=%d", last, found, err, head.Sequence)
+	}
+	// Cancel and join the paused worker, then unblock the HTTP handler.
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- oldArchive.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("close interrupted archive: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		releaseFetch()
+		t.Fatal("Close did not cancel and join the interrupted catch-up worker")
+	}
+	releaseFetch()
+	// A fresh archive runtime reopens the same guest catalog from disk (the
+	// restart path) and resumes from the durable verified cursor.
+	fx.platform.setHistoryLookupHook(nil)
+	reopened, err := openHistoryArchive(HistoryCatalogPath(fx.storePath), computerID, fx.store, fx.client, fx.cipher, fx.keys)
+	if err != nil {
+		t.Fatalf("reopen history archive after interruption: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	if err := reopened.Start(ctx, computerID); err != nil {
+		t.Fatalf("start resumed worker: %v", err)
+	}
+	waitCatalogHead(t, ctx, reopened.Catalog, computerID, head.Sequence, head.CanonicalEventHead)
+	if err := reopened.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatalf("idempotent backfill at resumed head: %v", err)
+	}
+	want, err := fx.store.ListEventsAfter(ctx, fx.runID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := historycatalog.Authz{ComputerID: computerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
+	got, err := reopened.Reader.ReadRunEvents(ctx, auth, fx.runID, 0, 100, head.Sequence, head.CanonicalEventHead)
+	if err != nil || !reflect.DeepEqual(got.Events, want) {
+		t.Fatalf("resumed archive parity err=%v got=%s want=%s", err, mustJSON(t, got.Events), mustJSON(t, want))
+	}
+}
+
+func TestRuntimeHistoryArchiveCatalogMutationRefusesVisibleNotFallback(t *testing.T) {
+	ctx := context.Background()
+	const computerID, ownerID = "computer-e2e-catalog-corruption", "user-catalog-corruption"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	fx.createRun(ownerID, fx.runID, fx.trajectory)
+	fx.appendRunEvents(fx.runID, fx.trajectory, types.EventRunStarted, types.EventRunProgress, types.EventRunCompleted)
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %+v err=%v", head, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatal(err)
+	}
+	_, handler := fx.runtimeHandler()
+	code, _, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+	if code != http.StatusOK {
+		t.Fatalf("baseline archive route code=%d body=%s", code, body)
+	}
+	// Mutate the guest catalog outside RecordBatch. The trigger invalidates the
+	// durable cursor; the route must show a visible refusal, not fall back to
+	// the hot store or return an empty page.
+	raw, err := sql.Open("sqlite", HistoryCatalogPath(fx.storePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM history_catalog_tape_steps WHERE tape_seq = (SELECT MAX(tape_seq) - 1 FROM history_catalog_tape_steps)`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body = getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+	if code != http.StatusInternalServerError {
+		t.Fatalf("mutated catalog route code=%d body=%s, want visible 500", code, body)
+	}
+	if _, _, err := fx.archive.Catalog.LastTapeStep(ctx, computerID); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("last step after catalog mutation = %v, want ErrCorrupt", err)
+	}
+	if err := fx.archive.Catalog.TapeCoverageStatus(ctx, computerID, head.Sequence, head.CanonicalEventHead); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("tape coverage after catalog mutation = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestRuntimeHistoryArchiveDedupsSameHandleFetchesPerPage(t *testing.T) {
+	ctx := context.Background()
+	const computerID, ownerID = "computer-e2e-handle-dedup", "user-handle-dedup"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	fx.createRun(ownerID, fx.runID, fx.trajectory)
+	e1 := types.EventRecord{EventID: fx.runID + "-multi-a", Timestamp: time.Date(2026, 12, 27, 12, 30, 0, 0, time.UTC),
+		RunID: fx.runID, OwnerID: ownerID, AgentID: "agent-1", TrajectoryID: fx.trajectory, Kind: types.EventRunProgress, Payload: json.RawMessage(`{"m":1}`)}
+	e2 := types.EventRecord{EventID: fx.runID + "-multi-b", Timestamp: time.Date(2026, 12, 27, 12, 31, 0, 0, time.UTC),
+		RunID: fx.runID, OwnerID: ownerID, AgentID: "agent-1", TrajectoryID: fx.trajectory, Kind: types.EventRunCompleted, Payload: json.RawMessage(`{"m":2}`)}
+	fx.appendMultiOpBatch(fx.runID, fx.trajectory, e1, e2)
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %+v err=%v", head, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatal(err)
+	}
+	_, handler := fx.runtimeHandler()
+	before := fx.client.CallCounts()["history"]
+	code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+	if code != http.StatusOK {
+		t.Fatalf("multi-op page code=%d body=%s", code, body)
+	}
+	want, err := fx.store.ListEventsAfter(ctx, fx.runID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) != 2 || !reflect.DeepEqual(page.Events, want) {
+		t.Fatalf("multi-op page=%s want=%s", mustJSON(t, page.Events), mustJSON(t, want))
+	}
+	if delta := fx.client.CallCounts()["history"] - before; delta != 1 {
+		t.Fatalf("two same-handle ops cost %d host fetches, want 1 per page", delta)
+	}
+}
+
+func waitCatalogHead(t *testing.T, ctx context.Context, catalog *historycatalog.Catalog, computerID string, wantSeq uint64, wantDigest string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	var last historycatalog.TapeStep
+	var found bool
+	var err error
+	for {
+		last, found, err = catalog.LastTapeStep(ctx, computerID)
+		if err == nil && found && last.Sequence == wantSeq && last.EventDigest == wantDigest {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("catalog did not reach head %d/%s: last=%+v found=%v err=%v", wantSeq, wantDigest, last, found, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // historyColdFetcher serves tiered segments from a memory map keyed by s3_key.
 type historyColdFetcher struct {
 	beforeFirst func()
@@ -730,6 +1055,15 @@ func TestRuntimeHistoryArchiveReplayApplyProducesCatalog(t *testing.T) {
 	if err != nil || replayHead == nil || replayHead.Sequence != head.Sequence || replayHead.CanonicalEventHead != head.CanonicalEventHead {
 		t.Fatalf("replay head=%+v err=%v want %+v", replayHead, err, head)
 	}
+	// Replay canonical writes only coalesce a wake; they never perform the
+	// external history lookup synchronously. The worker catches up afterwards.
+	if _, found, err := replayArchive.Catalog.LastTapeStep(ctx, computerID); err != nil || found {
+		t.Fatalf("replay wrote catalog synchronously: found=%v err=%v", found, err)
+	}
+	if err := replayArchive.Start(ctx, computerID); err != nil {
+		t.Fatalf("start replay catch-up worker: %v", err)
+	}
+	waitCatalogHead(t, ctx, replayArchive.Catalog, computerID, head.Sequence, head.CanonicalEventHead)
 	last, found, err := replayArchive.Catalog.LastTapeStep(ctx, computerID)
 	if err != nil || !found || last.Sequence != head.Sequence || last.EventDigest != head.CanonicalEventHead {
 		t.Fatalf("replay catalog head=%+v found=%v err=%v", last, found, err)
@@ -759,6 +1093,9 @@ func TestRuntimeHistoryArchiveColdTieredSegmentParity(t *testing.T) {
 	head, err := fx.store.Head(ctx, computerID)
 	if err != nil || head == nil {
 		t.Fatalf("head: %v", err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill before cold tiering: %v", err)
 	}
 	// Seal the open segment and tier the sealed file to the fake cold store,
 	// leaving the .idx and .tiered.json sidecar locally (the production cold

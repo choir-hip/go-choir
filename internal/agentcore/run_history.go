@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/historycatalog"
 	"github.com/yusefmosiah/go-choir/internal/historyread"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -66,12 +67,17 @@ type ownerHistoryReader interface {
 	ReadOwnerEventsNewest(ctx context.Context, auth historycatalog.Authz, ownerID string, limit int, throughHead uint64, headDigest string) ([]types.EventRecord, error)
 }
 
+// historyReadHead returns the exact projection head (positive sequence and a
+// valid canonical event-head digest) that an archive read must match. A
+// missing, unreadable or malformed head is not a coverage claim: the caller
+// keeps the complete hot store as authority instead of asking the archive for
+// an inexact head.
 func (rt *Runtime) historyReadHead(ctx context.Context) (uint64, string, bool) {
 	if rt == nil || rt.store == nil || strings.TrimSpace(rt.cfg.ComputerID) == "" {
 		return 0, "", false
 	}
 	head, err := rt.store.Head(ctx, rt.cfg.ComputerID)
-	if err != nil || head == nil || head.Sequence == 0 {
+	if err != nil || head == nil || head.Sequence == 0 || !computerevent.IsSHA256(head.CanonicalEventHead) {
 		return 0, "", false
 	}
 	return head.Sequence, head.CanonicalEventHead, true

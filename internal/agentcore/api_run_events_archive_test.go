@@ -106,4 +106,23 @@ func TestRunEventsRouteUsesArchiveReaderWithFallbackAndVisibleRefusal(t *testing
 	if code != http.StatusInternalServerError {
 		t.Fatalf("unavailable archive code=%d body=%s", code, body)
 	}
+	// An inexact/malformed projection head is never presented to the archive
+	// as a coverage target; the hot store remains authoritative.
+	rawDB, err = sql.Open("sqlite", store.StateDBPath(rt.cfg.StorePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.Exec(`UPDATE computer_event_projection_heads SET canonical_event_head='not-a-sha256' WHERE computer_id=?`, rt.cfg.ComputerID); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	callsBeforeInvalidHead := fake.calls
+	fake.err = fmt.Errorf("%w: must not be called with an inexact head", historycatalog.ErrUnavailable)
+	code, page, body = getRunEventsPage(t, handler, fmt.Sprintf("/api/runs/%s/events?limit=100", run.RunID), "user-alice")
+	if code != http.StatusOK || len(page.Events) != len(all) || fake.calls != callsBeforeInvalidHead {
+		t.Fatalf("invalid head fallback code=%d calls=%d events=%d body=%s", code, fake.calls, len(page.Events), body)
+	}
 }

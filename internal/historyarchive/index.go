@@ -17,9 +17,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -172,18 +174,86 @@ type indexFile struct {
 }
 
 // Index is the host-side opaque handle -> locator map. It holds no logical
-// identity after AddSeed and no private authority.
+// identity after AddSeed and no private authority. A bounded index keeps a
+// fixed maximum number of locators in insertion order; the host uses it so a
+// long stream of history lookups cannot retain every locator unboundedly.
 type Index struct {
 	mu     sync.RWMutex
 	secret []byte
 	m      map[string]Locator
+	order  []string
+	max    int
 }
 
 func NewIndex(secret []byte) (*Index, error) {
+	return NewBoundedIndex(secret, 0)
+}
+
+// NewBoundedIndex creates an index that retains at most max locators (0 means
+// unbounded, used by deterministic rebuild tests). When full, the oldest
+// inserted locator is evicted; a later lookup resolves it again from the
+// canonical append receipt and tape.
+func NewBoundedIndex(secret []byte, max int) (*Index, error) {
 	if len(secret) < MinSecretBytes {
 		return nil, fmt.Errorf("history archive: index secret must be at least %d bytes", MinSecretBytes)
 	}
-	return &Index{secret: append([]byte(nil), secret...), m: map[string]Locator{}}, nil
+	if max < 0 {
+		max = 0
+	}
+	return &Index{secret: append([]byte(nil), secret...), m: map[string]Locator{}, max: max}, nil
+}
+
+// SetMaxEntries bounds an index after load, evicting oldest retained
+// locators beyond max.
+func (ix *Index) SetMaxEntries(max int) {
+	if ix == nil {
+		return
+	}
+	if max < 0 {
+		max = 0
+	}
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.max = max
+	ix.evictLocked()
+}
+
+func (ix *Index) evictLocked() {
+	if ix.max <= 0 || len(ix.m) <= ix.max {
+		return
+	}
+	for len(ix.m) > ix.max && len(ix.order) > 0 {
+		oldest := ix.order[0]
+		ix.order = ix.order[1:]
+		delete(ix.m, oldest)
+	}
+	// Keep order in sync with the map if a loaded/test index bypassed
+	// putLocked.
+	if len(ix.m) > ix.max {
+		for token := range ix.m {
+			if len(ix.m) <= ix.max {
+				break
+			}
+			delete(ix.m, token)
+		}
+		ix.order = ix.order[:0]
+		for token := range ix.m {
+			ix.order = append(ix.order, token)
+		}
+	}
+}
+
+func (ix *Index) putLocked(token string, loc Locator) error {
+	if existing, ok := ix.m[token]; ok {
+		if existing != loc {
+			return fmt.Errorf("%w: %s", ErrConflict, token[:8])
+		}
+		return nil
+	}
+	ix.m[token] = loc
+	ix.order = append(ix.order, token)
+	ix.evictLocked()
+	return nil
 }
 
 // AddSeed derives the opaque handle from seed identity+ordinal and stores the
@@ -201,13 +271,9 @@ func (ix *Index) AddSeed(seed Seed) (string, error) {
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	if existing, ok := ix.m[token]; ok {
-		if existing != seed.Locator {
-			return "", fmt.Errorf("%w: %s", ErrConflict, token[:8])
-		}
-		return token, nil
+	if err := ix.putLocked(token, seed.Locator); err != nil {
+		return "", err
 	}
-	ix.m[token] = seed.Locator
 	return token, nil
 }
 
@@ -230,14 +296,7 @@ func (ix *Index) AddLocator(computerID, token string, loc Locator) error {
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	if existing, ok := ix.m[token]; ok {
-		if existing != loc {
-			return fmt.Errorf("%w: %s", ErrConflict, token[:8])
-		}
-		return nil
-	}
-	ix.m[token] = loc
-	return nil
+	return ix.putLocked(token, loc)
 }
 
 // AddRecord derives the production record handle for eventDigest and stores
@@ -359,14 +418,126 @@ func LoadIndex(path string, secret []byte) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	for token, loc := range file.Entries {
+	tokens := make([]string, 0, len(file.Entries))
+	for token := range file.Entries {
+		tokens = append(tokens, token)
+	}
+	sort.Strings(tokens)
+	for _, token := range tokens {
+		loc := file.Entries[token]
 		if !historycatalog.ValidOpaqueHandle(token) {
 			return nil, fmt.Errorf("history archive: index has invalid handle")
 		}
 		if err := loc.Validate(); err != nil {
 			return nil, err
 		}
-		ix.m[token] = loc
+		if err := ix.putLocked(token, loc); err != nil {
+			return nil, err
+		}
+	}
+	return ix, nil
+}
+
+// LoadBoundedIndex is LoadIndex with a hard retained-entry bound. It streams
+// the file entry by entry, validates every handle and locator (so corruption
+// is still refused), and retains at most max locators instead of loading an
+// arbitrarily large old file into memory. The file's entries are visited in
+// their stored order.
+func LoadBoundedIndex(path string, secret []byte, max int) (*Index, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	ix, err := NewBoundedIndex(secret, max)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("history archive: decode index: %w", err)
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, fmt.Errorf("history archive: index is not a JSON object")
+	}
+	seenSchema, seenEntries := false, false
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("history archive: decode index key: %w", err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("history archive: index key is not a string")
+		}
+		switch key {
+		case "schema":
+			var schema string
+			if err := dec.Decode(&schema); err != nil {
+				return nil, fmt.Errorf("history archive: decode index schema: %w", err)
+			}
+			if schema != IndexSchemaName {
+				return nil, fmt.Errorf("history archive: unsupported index schema %q", schema)
+			}
+			seenSchema = true
+		case "entries":
+			if seenEntries {
+				return nil, fmt.Errorf("history archive: duplicate entries field")
+			}
+			seenEntries = true
+			entriesTok, err := dec.Token()
+			if err != nil {
+				return nil, fmt.Errorf("history archive: decode index entries: %w", err)
+			}
+			if delim, ok := entriesTok.(json.Delim); !ok || delim != '{' {
+				return nil, fmt.Errorf("history archive: index entries is not an object")
+			}
+			for dec.More() {
+				handleTok, err := dec.Token()
+				if err != nil {
+					return nil, fmt.Errorf("history archive: decode index handle: %w", err)
+				}
+				handle, ok := handleTok.(string)
+				if !ok || !historycatalog.ValidOpaqueHandle(handle) {
+					return nil, fmt.Errorf("history archive: index has invalid handle")
+				}
+				var loc Locator
+				if err := dec.Decode(&loc); err != nil {
+					return nil, fmt.Errorf("history archive: decode index locator: %w", err)
+				}
+				if err := loc.Validate(); err != nil {
+					return nil, err
+				}
+				if max <= 0 || len(ix.m) < max {
+					if err := ix.putLocked(handle, loc); err != nil {
+						return nil, err
+					}
+				}
+			}
+			endTok, err := dec.Token()
+			if err != nil {
+				return nil, fmt.Errorf("history archive: decode index entries end: %w", err)
+			}
+			if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+				return nil, fmt.Errorf("history archive: index entries object is not closed")
+			}
+		default:
+			return nil, fmt.Errorf("history archive: unknown index field %q", key)
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("history archive: decode index end: %w", err)
+	}
+	if delim, ok := endTok.(json.Delim); !ok || delim != '}' {
+		return nil, fmt.Errorf("history archive: index object is not closed")
+	}
+	if !seenSchema || !seenEntries {
+		return nil, fmt.Errorf("history archive: index is missing schema or entries")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("history archive: trailing index content")
 	}
 	return ix, nil
 }

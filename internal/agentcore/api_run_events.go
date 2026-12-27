@@ -77,9 +77,9 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 	// the page from sealed tape. Incomplete coverage falls back to the hot
 	// store; unavailable or corrupt tape is a visible refusal.
 	if history := h.rt.runHistoryReader(); history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
-		if head, herr := h.rt.Store().Head(readCtx, h.rt.cfg.ComputerID); herr == nil && head != nil {
+		if headSeq, headDigest, okHead := h.rt.historyReadHead(readCtx); okHead {
 			auth := historycatalog.Authz{ComputerID: h.rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
-			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit, head.Sequence, head.CanonicalEventHead)
+			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit, headSeq, headDigest)
 			if aerr == nil {
 				// The archive reader owns lookahead, including at its maximum limit.
 				resp := runEventsResponse{Events: page.Events, NextAfter: page.NextAfter}

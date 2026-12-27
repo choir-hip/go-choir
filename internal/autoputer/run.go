@@ -834,13 +834,10 @@ func Run() {
 		bootMark("replay_begin")
 		go runReplayPhase(boot, gate, replayAppender, replayClient, replayCredentials, replayComputerID, rtCfg.StorePath, db, replayBootstrapCtx, replayBootstrapCancel, func() error {
 			if historyArchive != nil {
-				head, headErr := db.Head(ctx, replayComputerID)
-				if headErr != nil {
-					log.Printf("autoputer: history catalog backfill head unavailable: %v", headErr)
-				} else if head != nil {
-					if bfErr := historyArchive.Backfill(ctx, replayComputerID, head.Sequence, head.CanonicalEventHead); bfErr != nil {
-						log.Printf("autoputer: history catalog backfill incomplete at seq=%d: %v", head.Sequence, bfErr)
-					}
+				if startErr := historyArchive.Start(ctx, replayComputerID); startErr != nil {
+					log.Printf("autoputer: history catalog catch-up worker unavailable (hot store remains authoritative): %v", startErr)
+				} else {
+					log.Printf("autoputer: history catalog catch-up worker started (durable cursor, asynchronous)")
 				}
 			}
 			if fileSyncService != nil {

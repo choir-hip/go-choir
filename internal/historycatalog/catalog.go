@@ -35,10 +35,12 @@ import (
 )
 
 const (
-	SchemaName      = "choir.guest-history-catalog.v1"
-	CapabilityRead  = "history.read"
-	DefaultPageMax  = 2048
-	maxHandleLength = 128
+	SchemaName          = "choir.guest-history-catalog.v1"
+	CapabilityRead      = "history.read"
+	DefaultPageMax      = 2048
+	maxHandleLength     = 128
+	cursorSchemaMetaKey = "verified_cursor_schema"
+	cursorSchemaVersion = "1"
 )
 
 var (
@@ -273,6 +275,7 @@ CREATE TABLE IF NOT EXISTS history_catalog_streams (
 CREATE TABLE IF NOT EXISTS history_catalog_entries (
   identity_key TEXT NOT NULL,
   identity_json TEXT NOT NULL,
+  computer_id TEXT NOT NULL DEFAULT '',
   tape_seq INTEGER NOT NULL,
   op_index INTEGER NOT NULL,
   logical_seq INTEGER NOT NULL,
@@ -316,6 +319,7 @@ CREATE TABLE IF NOT EXISTS history_catalog_tape_steps (
   recorded_at TEXT NOT NULL,
   PRIMARY KEY (computer_id, tape_seq)
 );
+CREATE INDEX IF NOT EXISTS idx_history_catalog_tape_steps_unreadable ON history_catalog_tape_steps(computer_id, tape_seq) WHERE unreadable=1;
 CREATE TABLE IF NOT EXISTS history_catalog_coverage (
   identity_key TEXT NOT NULL,
   identity_json TEXT NOT NULL,
@@ -328,7 +332,54 @@ CREATE TABLE IF NOT EXISTS history_catalog_coverage (
   verified INTEGER NOT NULL,
   PRIMARY KEY (identity_key, from_tape_seq)
 );
+CREATE TABLE IF NOT EXISTS history_catalog_verified_cursors (
+  computer_id TEXT PRIMARY KEY,
+  tape_seq INTEGER NOT NULL,
+  event_digest TEXT NOT NULL,
+  unreadable_count INTEGER NOT NULL DEFAULT 0
+);
 `
+
+// catalogTriggersDDL invalidates the durable verified cursor whenever any
+// underlying tape step or catalog entry changes outside RecordBatch (a raw
+// mutation, a partial restore or a replacement). RecordBatch restores the
+// cursor in the same transaction after its own inserts.
+const catalogTriggersDDL = `
+CREATE TRIGGER IF NOT EXISTS history_catalog_steps_invalidate_insert
+AFTER INSERT ON history_catalog_tape_steps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_steps_invalidate_update
+AFTER UPDATE ON history_catalog_tape_steps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_steps_invalidate_delete
+AFTER DELETE ON history_catalog_tape_steps
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_entries_invalidate_insert
+AFTER INSERT ON history_catalog_entries
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_entries_invalidate_update
+AFTER UPDATE ON history_catalog_entries
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_entries_invalidate_delete
+AFTER DELETE ON history_catalog_entries
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
+`
+
+const cursorSelectSQL = `SELECT tape_seq, event_digest, unreadable_count FROM history_catalog_verified_cursors WHERE computer_id=?`
+
+const stepSelectSQL = `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq=?`
 
 // Open opens or creates a guest catalog at path. The catalog is a guest-side
 // file: the host has no path to it and no write authority over it.
@@ -355,6 +406,7 @@ func Open(path string) (*Catalog, error) {
 		return nil, fmt.Errorf("history catalog: schema: %w", err)
 	}
 	for _, col := range []struct{ name, decl string }{
+		{"computer_id", "TEXT NOT NULL DEFAULT ''"},
 		{"logical_event_id", "TEXT NOT NULL DEFAULT ''"},
 		{"logical_kind", "TEXT NOT NULL DEFAULT ''"},
 		{"trajectory_id", "TEXT NOT NULL DEFAULT ''"},
@@ -365,6 +417,18 @@ func Open(path string) (*Catalog, error) {
 			db.Close()
 			return nil, fmt.Errorf("history catalog: schema column %s: %w", col.name, err)
 		}
+	}
+	if err := fillEntryComputerIDs(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("history catalog: fill entry computer ids: %w", err)
+	}
+	if _, err := db.Exec(catalogTriggersDDL); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("history catalog: triggers: %w", err)
+	}
+	if err := validateAndInitializeVerifiedCursors(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 	c := &Catalog{db: db, path: path}
 	if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SchemaName); err != nil {
@@ -388,6 +452,218 @@ func (c *Catalog) Close() error {
 		return nil
 	}
 	return c.db.Close()
+}
+
+type verifiedCursor struct {
+	Sequence        uint64
+	EventDigest     string
+	UnreadableCount int
+}
+
+// fillEntryComputerIDs backfills the computer id column on catalogs created
+// before it existed so entry mutation triggers can invalidate the right
+// verified cursor. It runs before the triggers are installed.
+func fillEntryComputerIDs(db *sql.DB) error {
+	rows, err := db.Query(`SELECT rowid, identity_json FROM history_catalog_entries WHERE computer_id=''`)
+	if err != nil {
+		return err
+	}
+	type pending struct {
+		rowid int64
+		id    string
+	}
+	var fix []pending
+	for rows.Next() {
+		var rowid int64
+		var raw string
+		if err := rows.Scan(&rowid, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var ident LogicalIdentity
+		if err := json.Unmarshal([]byte(raw), &ident); err != nil || strings.TrimSpace(ident.ComputerID) == "" {
+			rows.Close()
+			return fmt.Errorf("%w: entry row %d has an invalid identity", ErrCorrupt, rowid)
+		}
+		fix = append(fix, pending{rowid: rowid, id: ident.ComputerID})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, p := range fix {
+		if _, err := db.Exec(`UPDATE history_catalog_entries SET computer_id=? WHERE rowid=?`, p.id, p.rowid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateAndInitializeVerifiedCursors scans the tape-step table once at open
+// (and on a rebuild) to prove the stored durable cursor is exactly the
+// contiguous verified prefix. A missing cursor on a catalog already marked
+// with cursor schema is corruption (a step or entry was changed outside
+// RecordBatch), never silently rebuilt. Catalogs created before the cursor
+// schema are migrated once here.
+func validateAndInitializeVerifiedCursors(db *sql.DB) error {
+	var marker string
+	markerErr := db.QueryRow(`SELECT value FROM history_catalog_meta WHERE key=?`, cursorSchemaMetaKey).Scan(&marker)
+	hasMarker := markerErr == nil
+	if markerErr != nil && !errors.Is(markerErr, sql.ErrNoRows) {
+		return markerErr
+	}
+	if hasMarker && marker != cursorSchemaVersion {
+		return fmt.Errorf("history catalog: unsupported verified cursor schema %q", marker)
+	}
+	stored := map[string]verifiedCursor{}
+	cursorRows, err := db.Query(`SELECT computer_id, tape_seq, event_digest, unreadable_count FROM history_catalog_verified_cursors`)
+	if err != nil {
+		return err
+	}
+	for cursorRows.Next() {
+		var id string
+		var c verifiedCursor
+		if err := cursorRows.Scan(&id, &c.Sequence, &c.EventDigest, &c.UnreadableCount); err != nil {
+			cursorRows.Close()
+			return err
+		}
+		stored[id] = c
+	}
+	if err := cursorRows.Err(); err != nil {
+		cursorRows.Close()
+		return err
+	}
+	if err := cursorRows.Close(); err != nil {
+		return err
+	}
+	type expectedCursor struct {
+		computer string
+		cursor   verifiedCursor
+	}
+	var expected []expectedCursor
+	stepRows, err := db.Query(`SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps ORDER BY computer_id ASC, tape_seq ASC`)
+	if err != nil {
+		return err
+	}
+	var current string
+	var lastSeq uint64
+	var lastDigest string
+	var unreadableCount int
+	seen := map[string]bool{}
+	flush := func() error {
+		if current == "" {
+			return nil
+		}
+		exp := verifiedCursor{Sequence: lastSeq, EventDigest: lastDigest, UnreadableCount: unreadableCount}
+		seen[current] = true
+		if got, ok := stored[current]; ok {
+			if got != exp {
+				return fmt.Errorf("%w: durable verified cursor for %s does not match step prefix", ErrCorrupt, current)
+			}
+			return nil
+		}
+		if hasMarker {
+			return fmt.Errorf("%w: durable verified cursor is missing or invalidated for %s", ErrCorrupt, current)
+		}
+		expected = append(expected, expectedCursor{computer: current, cursor: exp})
+		return nil
+	}
+	for stepRows.Next() {
+		var s TapeStep
+		var unreadable int
+		if err := stepRows.Scan(&s.ComputerID, &s.Sequence, &s.EventID, &s.EventDigest, &s.PreviousHead, &s.EventKind, &s.PrivacyClass, &s.PayloadDigest, &s.EventHeadReceiptDigest, &s.EventPinReceiptDigest, &s.PayloadPinReceiptDigest, &s.OpCount, &unreadable); err != nil {
+			stepRows.Close()
+			return err
+		}
+		s.Unreadable = unreadable != 0
+		if err := s.Validate(); err != nil {
+			stepRows.Close()
+			return fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
+		if s.ComputerID != current {
+			if err := flush(); err != nil {
+				stepRows.Close()
+				return err
+			}
+			current = s.ComputerID
+			lastSeq, lastDigest, unreadableCount = 0, "", 0
+		}
+		if s.Sequence != lastSeq+1 {
+			stepRows.Close()
+			return fmt.Errorf("%w: tape step gap at %d after %d", ErrCorrupt, lastSeq+1, lastSeq)
+		}
+		if s.Sequence > 1 && s.PreviousHead != lastDigest {
+			stepRows.Close()
+			return fmt.Errorf("%w: tape step %d lineage does not match step %d", ErrCorrupt, s.Sequence, s.Sequence-1)
+		}
+		lastSeq = s.Sequence
+		lastDigest = s.EventDigest
+		if s.Unreadable {
+			unreadableCount++
+		}
+	}
+	if err := stepRows.Err(); err != nil {
+		stepRows.Close()
+		return err
+	}
+	if err := stepRows.Close(); err != nil {
+		return err
+	}
+	if err := flush(); err != nil {
+		return err
+	}
+	for id := range stored {
+		if !seen[id] {
+			return fmt.Errorf("%w: durable verified cursor exists without tape steps for %s", ErrCorrupt, id)
+		}
+	}
+	if hasMarker {
+		return nil
+	}
+	for _, exp := range expected {
+		if _, err := db.Exec(`INSERT INTO history_catalog_verified_cursors (computer_id, tape_seq, event_digest, unreadable_count) VALUES (?,?,?,?) ON CONFLICT(computer_id) DO UPDATE SET tape_seq=excluded.tape_seq, event_digest=excluded.event_digest, unreadable_count=excluded.unreadable_count`,
+			exp.computer, exp.cursor.Sequence, exp.cursor.EventDigest, exp.cursor.UnreadableCount); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, cursorSchemaMetaKey, cursorSchemaVersion); err != nil {
+		return err
+	}
+	return nil
+}
+
+func readVerifiedCursorRow(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, computerID string) (verifiedCursor, bool, error) {
+	var c verifiedCursor
+	err := q.QueryRowContext(ctx, cursorSelectSQL, computerID).Scan(&c.Sequence, &c.EventDigest, &c.UnreadableCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return verifiedCursor{}, false, nil
+	}
+	if err != nil {
+		return verifiedCursor{}, false, fmt.Errorf("history catalog: read verified cursor: %w", err)
+	}
+	if c.Sequence == 0 || c.UnreadableCount < 0 || !sha256RE.MatchString(c.EventDigest) {
+		return verifiedCursor{}, false, fmt.Errorf("%w: durable verified cursor is malformed for %s", ErrCorrupt, computerID)
+	}
+	return c, true, nil
+}
+
+func (c *Catalog) stepAt(ctx context.Context, computerID string, sequence uint64) (TapeStep, bool, error) {
+	var s TapeStep
+	var unreadable int
+	err := c.db.QueryRowContext(ctx, stepSelectSQL, computerID, sequence).Scan(&s.ComputerID, &s.Sequence, &s.EventID, &s.EventDigest, &s.PreviousHead, &s.EventKind, &s.PrivacyClass, &s.PayloadDigest, &s.EventHeadReceiptDigest, &s.EventPinReceiptDigest, &s.PayloadPinReceiptDigest, &s.OpCount, &unreadable)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TapeStep{}, false, nil
+	}
+	if err != nil {
+		return TapeStep{}, false, err
+	}
+	s.Unreadable = unreadable != 0
+	return s, true, nil
 }
 
 func (c *Catalog) Path() string { return c.path }
@@ -466,10 +742,30 @@ func (c *Catalog) insertEntry(ctx context.Context, identity LogicalIdentity, ent
 		return err
 	}
 	defer tx.Rollback()
+	cursor, hasCursor, err := readVerifiedCursorRow(ctx, tx, identity.ComputerID)
+	if err != nil {
+		return err
+	}
 	if err := insertEntryTx(ctx, tx, identity, entry); err != nil {
 		return err
 	}
+	// Entry mutation triggers conservatively invalidate the cursor; this API
+	// write restores the same verified step cursor in its transaction, while
+	// raw SQL mutation remains invalidated.
+	if hasCursor {
+		if err := writeVerifiedCursorTx(ctx, tx, identity.ComputerID, cursor); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func writeVerifiedCursorTx(ctx context.Context, tx *sql.Tx, computerID string, cursor verifiedCursor) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO history_catalog_verified_cursors (computer_id, tape_seq, event_digest, unreadable_count) VALUES (?,?,?,?) ON CONFLICT(computer_id) DO UPDATE SET tape_seq=excluded.tape_seq, event_digest=excluded.event_digest, unreadable_count=excluded.unreadable_count`,
+		computerID, cursor.Sequence, cursor.EventDigest, cursor.UnreadableCount); err != nil {
+		return fmt.Errorf("history catalog: update verified cursor: %w", err)
+	}
+	return nil
 }
 
 func normalizeEntryTimes(entry Entry) Entry {
@@ -520,9 +816,9 @@ func insertEntryTx(ctx context.Context, tx *sql.Tx, identity LogicalIdentity, en
 		recorded = time.Now().UTC()
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_catalog_entries
-		(identity_key, identity_json, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, recorded_at, logical_event_id, logical_kind, trajectory_id, event_timestamp_unix_nano, object_updated_at_unix_nano)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		identity.Key(), string(identityJSON), entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex, entry.LogicalSeq, entry.StreamSeq, entry.CanonicalID, entry.EventID, entry.EventKind, entry.EventDigest, entry.PayloadDigest, entry.EventReceiptDigest, entry.PayloadReceiptDigest, entry.ContentSHA256, entry.PrivacyClass, entry.OpaqueHandle, recorded.Format(time.RFC3339Nano), entry.LogicalEventID, entry.LogicalKind, entry.TrajectoryID, nanosOrZero(entry.EventTimestamp), nanosOrZero(entry.ObjectUpdatedAt)); err != nil {
+		(identity_key, identity_json, computer_id, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, recorded_at, logical_event_id, logical_kind, trajectory_id, event_timestamp_unix_nano, object_updated_at_unix_nano)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		identity.Key(), string(identityJSON), identity.ComputerID, entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex, entry.LogicalSeq, entry.StreamSeq, entry.CanonicalID, entry.EventID, entry.EventKind, entry.EventDigest, entry.PayloadDigest, entry.EventReceiptDigest, entry.PayloadReceiptDigest, entry.ContentSHA256, entry.PrivacyClass, entry.OpaqueHandle, recorded.Format(time.RFC3339Nano), entry.LogicalEventID, entry.LogicalKind, entry.TrajectoryID, nanosOrZero(entry.EventTimestamp), nanosOrZero(entry.ObjectUpdatedAt)); err != nil {
 		return fmt.Errorf("history catalog: insert entry: %w", err)
 	}
 	return nil
@@ -713,29 +1009,44 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 		return err
 	}
 	defer tx.Rollback()
-	var prevDigest string
-	var maxSeq uint64
-	err = tx.QueryRowContext(ctx, `SELECT tape_seq, event_digest FROM history_catalog_tape_steps WHERE computer_id=? ORDER BY tape_seq DESC LIMIT 1`, step.ComputerID).Scan(&maxSeq, &prevDigest)
-	hasPrev := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	cursor, hasCursor, err := readVerifiedCursorRow(ctx, tx, step.ComputerID)
+	if err != nil {
 		return err
 	}
 	var existing TapeStep
 	var unreadable int
-	err = tx.QueryRowContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq=?`, step.ComputerID, step.Sequence).Scan(&existing.ComputerID, &existing.Sequence, &existing.EventID, &existing.EventDigest, &existing.PreviousHead, &existing.EventKind, &existing.PrivacyClass, &existing.PayloadDigest, &existing.EventHeadReceiptDigest, &existing.EventPinReceiptDigest, &existing.PayloadPinReceiptDigest, &existing.OpCount, &unreadable)
+	err = tx.QueryRowContext(ctx, stepSelectSQL, step.ComputerID, step.Sequence).Scan(&existing.ComputerID, &existing.Sequence, &existing.EventID, &existing.EventDigest, &existing.PreviousHead, &existing.EventKind, &existing.PrivacyClass, &existing.PayloadDigest, &existing.EventHeadReceiptDigest, &existing.EventPinReceiptDigest, &existing.PayloadPinReceiptDigest, &existing.OpCount, &unreadable)
 	if err == nil {
 		existing.Unreadable = unreadable != 0
 		if existing.ComputerID != step.ComputerID || existing.Sequence != step.Sequence || existing.EventID != step.EventID || existing.EventDigest != step.EventDigest || existing.PreviousHead != step.PreviousHead || existing.EventKind != step.EventKind || existing.PrivacyClass != step.PrivacyClass || existing.PayloadDigest != step.PayloadDigest || existing.EventHeadReceiptDigest != step.EventHeadReceiptDigest || existing.EventPinReceiptDigest != step.EventPinReceiptDigest || existing.PayloadPinReceiptDigest != step.PayloadPinReceiptDigest || existing.OpCount != step.OpCount || existing.Unreadable != step.Unreadable {
 			return fmt.Errorf("%w: conflicting tape step at sequence %d", ErrConflict, step.Sequence)
 		}
+		if !hasCursor {
+			return fmt.Errorf("%w: verified cursor missing for existing tape step %d", ErrCorrupt, step.Sequence)
+		}
+		if step.Sequence > cursor.Sequence {
+			return fmt.Errorf("%w: verified cursor behind existing tape step %d", ErrCorrupt, step.Sequence)
+		}
 	} else if errors.Is(err, sql.ErrNoRows) {
-		if step.Sequence > 1 {
-			if !hasPrev || maxSeq != step.Sequence-1 || prevDigest != step.PreviousHead {
+		if !hasCursor {
+			var anyStep int
+			anyErr := tx.QueryRowContext(ctx, `SELECT 1 FROM history_catalog_tape_steps WHERE computer_id=? LIMIT 1`, step.ComputerID).Scan(&anyStep)
+			if anyErr == nil {
+				return fmt.Errorf("%w: verified cursor missing while tape steps exist", ErrCorrupt)
+			}
+			if !errors.Is(anyErr, sql.ErrNoRows) {
+				return anyErr
+			}
+			if step.Sequence != 1 {
 				return fmt.Errorf("%w: tape step %d has no contiguous predecessor at %d", ErrIncomplete, step.Sequence, step.Sequence-1)
 			}
-		}
-		if hasPrev && step.Sequence <= maxSeq {
-			return fmt.Errorf("%w: tape step %d would fill a gap behind %d", ErrIncomplete, step.Sequence, maxSeq)
+		} else {
+			if step.Sequence <= cursor.Sequence {
+				return fmt.Errorf("%w: tape step %d would fill a gap behind %d", ErrIncomplete, step.Sequence, cursor.Sequence)
+			}
+			if cursor.Sequence != step.Sequence-1 || cursor.EventDigest != step.PreviousHead {
+				return fmt.Errorf("%w: tape step %d has no contiguous predecessor at %d", ErrIncomplete, step.Sequence, step.Sequence-1)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO history_catalog_tape_steps
 			(computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable, recorded_at)
@@ -743,6 +1054,11 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 			step.ComputerID, step.Sequence, step.EventID, step.EventDigest, step.PreviousHead, step.EventKind, step.PrivacyClass, step.PayloadDigest, step.EventHeadReceiptDigest, step.EventPinReceiptDigest, step.PayloadPinReceiptDigest, step.OpCount, boolInt(step.Unreadable), step.RecordedAt.UTC().Format(time.RFC3339Nano)); err != nil {
 			return fmt.Errorf("history catalog: insert tape step: %w", err)
 		}
+		cursor = verifiedCursor{Sequence: step.Sequence, EventDigest: step.EventDigest, UnreadableCount: cursor.UnreadableCount}
+		if step.Unreadable {
+			cursor.UnreadableCount++
+		}
+		hasCursor = true
 	} else {
 		return err
 	}
@@ -750,6 +1066,14 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 		if err := insertEntryTx(ctx, tx, be.Identity, be.Entry); err != nil {
 			return err
 		}
+	}
+	if !hasCursor {
+		return fmt.Errorf("%w: verified cursor unavailable after recording tape step %d", ErrCorrupt, step.Sequence)
+	}
+	// The entry/step triggers invalidate the cursor on every write above; the
+	// same transaction restores the exact contiguous verified cursor.
+	if err := writeVerifiedCursorTx(ctx, tx, step.ComputerID, cursor); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -761,76 +1085,117 @@ func boolInt(v bool) int {
 	return 0
 }
 
+// verifiedCursorFor reads the durable verified cursor and proves it still
+// names the newest tape step for computerID. The max(tape_seq) query is an
+// indexed primary-key lookup; no step prefix is scanned. A missing cursor
+// with steps present, or a cursor that disagrees with the newest step, is
+// corruption (mutation invalidation), never silently rebuilt on a read.
+func (c *Catalog) verifiedCursorFor(ctx context.Context, computerID string) (verifiedCursor, bool, error) {
+	var maxSeq uint64
+	if err := c.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(tape_seq), 0) FROM history_catalog_tape_steps WHERE computer_id=?`, computerID).Scan(&maxSeq); err != nil {
+		return verifiedCursor{}, false, fmt.Errorf("history catalog: read newest tape step: %w", err)
+	}
+	cursor, found, err := readVerifiedCursorRow(ctx, c.db, computerID)
+	if err != nil {
+		return verifiedCursor{}, false, err
+	}
+	if !found {
+		if maxSeq > 0 {
+			return verifiedCursor{}, false, fmt.Errorf("%w: durable verified cursor is missing or invalidated for %s", ErrCorrupt, computerID)
+		}
+		return verifiedCursor{}, false, nil
+	}
+	if cursor.Sequence != maxSeq {
+		return verifiedCursor{}, false, fmt.Errorf("%w: durable verified cursor at %d does not match newest tape step %d", ErrCorrupt, cursor.Sequence, maxSeq)
+	}
+	step, ok, err := c.stepAt(ctx, computerID, cursor.Sequence)
+	if err != nil {
+		return verifiedCursor{}, false, err
+	}
+	if !ok {
+		return verifiedCursor{}, false, fmt.Errorf("%w: durable verified cursor names missing tape step %d", ErrCorrupt, cursor.Sequence)
+	}
+	if err := step.Validate(); err != nil {
+		return verifiedCursor{}, false, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if step.EventDigest != cursor.EventDigest {
+		return verifiedCursor{}, false, fmt.Errorf("%w: durable verified cursor digest does not match tape step %d", ErrCorrupt, cursor.Sequence)
+	}
+	return cursor, true, nil
+}
+
 // LastTapeStep returns the newest contiguous verified tape step for a
-// computer. A catalog with a gap or broken lineage is corrupted and refused.
+// computer. The durable verified cursor and primary-key step lookup make this
+// bounded work independent of the verified prefix length. A gap, broken
+// lineage or invalidated cursor is corruption and refused.
 func (c *Catalog) LastTapeStep(ctx context.Context, computerID string) (TapeStep, bool, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? ORDER BY tape_seq ASC`, computerID)
+	cursor, found, err := c.verifiedCursorFor(ctx, computerID)
 	if err != nil {
 		return TapeStep{}, false, err
 	}
-	defer rows.Close()
-	var last TapeStep
-	var count uint64
-	for rows.Next() {
-		var s TapeStep
-		var unreadable int
-		if err := rows.Scan(&s.ComputerID, &s.Sequence, &s.EventID, &s.EventDigest, &s.PreviousHead, &s.EventKind, &s.PrivacyClass, &s.PayloadDigest, &s.EventHeadReceiptDigest, &s.EventPinReceiptDigest, &s.PayloadPinReceiptDigest, &s.OpCount, &unreadable); err != nil {
-			return TapeStep{}, false, err
-		}
-		s.Unreadable = unreadable != 0
-		if err := s.Validate(); err != nil {
-			return TapeStep{}, false, fmt.Errorf("%w: %v", ErrCorrupt, err)
-		}
-		if s.Sequence != count+1 {
-			return TapeStep{}, false, fmt.Errorf("%w: tape step gap at %d after %d", ErrCorrupt, count+1, count)
-		}
-		if s.Sequence > 1 && s.PreviousHead != last.EventDigest {
-			return TapeStep{}, false, fmt.Errorf("%w: tape step %d lineage does not match step %d", ErrCorrupt, s.Sequence, s.Sequence-1)
-		}
-		last = s
-		count = s.Sequence
-	}
-	if err := rows.Err(); err != nil {
-		return TapeStep{}, false, err
-	}
-	if count == 0 {
+	if !found {
 		return TapeStep{}, false, nil
 	}
-	return last, true, nil
+	step, ok, err := c.stepAt(ctx, computerID, cursor.Sequence)
+	if err != nil {
+		return TapeStep{}, false, err
+	}
+	if !ok {
+		return TapeStep{}, false, fmt.Errorf("%w: verified cursor names missing tape step %d", ErrCorrupt, cursor.Sequence)
+	}
+	if err := step.Validate(); err != nil {
+		return TapeStep{}, false, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if step.Sequence != cursor.Sequence || step.EventDigest != cursor.EventDigest {
+		return TapeStep{}, false, fmt.Errorf("%w: verified cursor does not match tape step %d", ErrCorrupt, cursor.Sequence)
+	}
+	return step, true, nil
 }
 
 // TapeCoverageStatus proves contiguous verified lineage from tape sequence 1
-// through throughHead and that the step at throughHead has headDigest. An
-// unreadable projection batch in the covered range is refused as incomplete.
+// through throughHead and that the step at throughHead has headDigest. It
+// reads the durable verified cursor and two primary-key lookups instead of
+// scanning the verified prefix. An unreadable projection batch in the covered
+// range is refused as incomplete.
 func (c *Catalog) TapeCoverageStatus(ctx context.Context, computerID string, throughHead uint64, headDigest string) error {
 	if throughHead == 0 {
 		return fmt.Errorf("%w: head must be positive", ErrIncomplete)
 	}
-	last, found, err := c.LastTapeStep(ctx, computerID)
+	cursor, found, err := c.verifiedCursorFor(ctx, computerID)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("%w: no verified tape steps for %s", ErrIncomplete, computerID)
 	}
-	if last.Sequence < throughHead {
-		return fmt.Errorf("%w: verified tape coverage reaches head %d, requested %d", ErrIncomplete, last.Sequence, throughHead)
+	if cursor.Sequence < throughHead {
+		return fmt.Errorf("%w: verified tape coverage reaches head %d, requested %d", ErrIncomplete, cursor.Sequence, throughHead)
 	}
-	var step TapeStep
-	var unreadable int
-	err = c.db.QueryRowContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq=?`, computerID, throughHead).Scan(&step.ComputerID, &step.Sequence, &step.EventID, &step.EventDigest, &step.PreviousHead, &step.EventKind, &step.PrivacyClass, &step.PayloadDigest, &step.EventHeadReceiptDigest, &step.EventPinReceiptDigest, &step.PayloadPinReceiptDigest, &step.OpCount, &unreadable)
+	step, ok, err := c.stepAt(ctx, computerID, throughHead)
 	if err != nil {
-		return fmt.Errorf("%w: tape step %d unavailable: %v", ErrIncomplete, throughHead, err)
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: verified tape prefix is missing step %d", ErrCorrupt, throughHead)
+	}
+	if err := step.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if throughHead == cursor.Sequence && step.EventDigest != cursor.EventDigest {
+		return fmt.Errorf("%w: tape step %d does not match the verified cursor", ErrCorrupt, throughHead)
 	}
 	if headDigest != "" && step.EventDigest != headDigest {
 		return fmt.Errorf("%w: verified head digest does not match requested %s", ErrIncomplete, headDigest)
 	}
-	var unreadableCount int
-	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq<=? AND unreadable=1`, computerID, throughHead).Scan(&unreadableCount); err != nil {
-		return err
-	}
-	if unreadableCount > 0 {
-		return fmt.Errorf("%w: %d unreadable projection batch step(s) in covered range", ErrIncomplete, unreadableCount)
+	if cursor.UnreadableCount > 0 {
+		var one int
+		err := c.db.QueryRowContext(ctx, `SELECT 1 FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq<=? AND unreadable=1 LIMIT 1`, computerID, throughHead).Scan(&one)
+		if err == nil {
+			return fmt.Errorf("%w: unreadable projection batch step(s) in covered range", ErrIncomplete)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("history catalog: read unreadable steps: %w", err)
+		}
 	}
 	return nil
 }
@@ -1013,12 +1378,13 @@ func (c *Catalog) CoverageStatus(ctx context.Context, auth Authz, identity Logic
 	if throughHead == 0 {
 		return fmt.Errorf("%w: head must be positive", ErrIncomplete)
 	}
-	var stepCount int
-	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_catalog_tape_steps WHERE computer_id=?`, identity.ComputerID).Scan(&stepCount); err != nil {
-		return fmt.Errorf("history catalog: read tape steps: %w", err)
-	}
-	if stepCount > 0 {
+	var one int
+	stepErr := c.db.QueryRowContext(ctx, `SELECT 1 FROM history_catalog_tape_steps WHERE computer_id=? LIMIT 1`, identity.ComputerID).Scan(&one)
+	if stepErr == nil {
 		return c.TapeCoverageStatus(ctx, identity.ComputerID, throughHead, headDigest)
+	}
+	if !errors.Is(stepErr, sql.ErrNoRows) {
+		return fmt.Errorf("history catalog: read tape steps: %w", stepErr)
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT from_tape_seq, to_tape_seq, through_head_sequence, through_head_digest, verified FROM history_catalog_coverage WHERE identity_key=? AND verified=1 ORDER BY from_tape_seq`, identity.Key())
 	if err != nil {

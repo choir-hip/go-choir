@@ -78,21 +78,14 @@ func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalo
 	if err != nil {
 		return RunHistoryPage{}, err
 	}
-	events := make([]types.EventRecord, 0, len(page.Entries))
-	for _, entry := range page.Entries {
-		rec, err := r.lookup.Lookup(ctx, auth.ComputerID, entry.OpaqueHandle)
-		if err != nil {
-			return RunHistoryPage{}, mapHostError(err)
-		}
-		verified, err := VerifyRecord(ctx, r.keys, r.cipher, auth.ComputerID, entry, rec)
-		if err != nil {
-			return RunHistoryPage{}, err
-		}
-		ev := verified.Event
+	events, err := r.verifyEntriesByHandle(ctx, auth.ComputerID, page.Entries, func(_ historycatalog.Entry, ev types.EventRecord) error {
 		if ev.RunID != runID || ev.OwnerID != identity.OwnerID {
-			return RunHistoryPage{}, fmt.Errorf("%w: returned run event scope does not match run %q", historycatalog.ErrCorrupt, runID)
+			return fmt.Errorf("%w: returned run event scope does not match run %q", historycatalog.ErrCorrupt, runID)
 		}
-		events = append(events, ev)
+		return nil
+	})
+	if err != nil {
+		return RunHistoryPage{}, err
 	}
 	resp := RunHistoryPage{Events: events}
 	if len(events) > limit {
@@ -121,21 +114,69 @@ func mapHostError(err error) error {
 }
 
 func (r *RunHistoryReader) verifyEntries(ctx context.Context, auth historycatalog.Authz, entries []historycatalog.Entry) ([]types.EventRecord, error) {
-	events := make([]types.EventRecord, 0, len(entries))
-	for _, entry := range entries {
-		rec, err := r.lookup.Lookup(ctx, auth.ComputerID, entry.OpaqueHandle)
+	return r.verifyEntriesByHandle(ctx, auth.ComputerID, entries, func(_ historycatalog.Entry, ev types.EventRecord) error {
+		if ev.OwnerID != auth.OwnerID {
+			return fmt.Errorf("%w: returned event scope does not match owner", historycatalog.ErrCorrupt)
+		}
+		return nil
+	})
+}
+
+// verifyEntriesByHandle deduplicates same-opaque-handle fetches within one
+// page/read: entries sharing a handle (ops of one projection batch) are
+// verified against one host lookup. Groups are processed one handle at a
+// time, so at most one host record is resident before it is dropped and the
+// results are placed back in the original entry order. Memory is bounded by
+// the page's entries and one verified record, never by distinct handles.
+func (r *RunHistoryReader) verifyEntriesByHandle(ctx context.Context, computerID string, entries []historycatalog.Entry, validate func(historycatalog.Entry, types.EventRecord) error) ([]types.EventRecord, error) {
+	if len(entries) == 0 {
+		return []types.EventRecord{}, nil
+	}
+	type handleGroup struct {
+		handle  string
+		indexes []int
+	}
+	groups := make([]handleGroup, 0)
+	groupByHandle := make(map[string]int)
+	for i, entry := range entries {
+		if idx, ok := groupByHandle[entry.OpaqueHandle]; ok {
+			groups[idx].indexes = append(groups[idx].indexes, i)
+			continue
+		}
+		groupByHandle[entry.OpaqueHandle] = len(groups)
+		groups = append(groups, handleGroup{handle: entry.OpaqueHandle, indexes: []int{i}})
+	}
+	events := make([]types.EventRecord, len(entries))
+	for _, group := range groups {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		rec, err := r.lookup.Lookup(ctx, computerID, group.handle)
 		if err != nil {
 			return nil, mapHostError(err)
 		}
-		verified, err := VerifyRecord(ctx, r.keys, r.cipher, auth.ComputerID, entry, rec)
-		if err != nil {
-			return nil, err
+		if rec == nil {
+			return nil, fmt.Errorf("%w: host returned an empty record for handle", historycatalog.ErrCorrupt)
 		}
-		ev := verified.Event
-		if ev.OwnerID != auth.OwnerID {
-			return nil, fmt.Errorf("%w: returned event scope does not match owner", historycatalog.ErrCorrupt)
+		for _, idx := range group.indexes {
+			entry := entries[idx]
+			verified, err := VerifyRecord(ctx, r.keys, r.cipher, computerID, entry, rec)
+			if err != nil {
+				return nil, err
+			}
+			ev := verified.Event
+			if validate != nil {
+				if err := validate(entry, ev); err != nil {
+					return nil, err
+				}
+			}
+			events[idx] = ev
 		}
-		events = append(events, ev)
+		// Drop the verified record before fetching the next handle so a page
+		// with many distinct handles never holds more than one record.
+		rec = nil
 	}
 	return events, nil
 }

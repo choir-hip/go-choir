@@ -33,6 +33,17 @@ type cachedHistoryIndex struct {
 	modTime time.Time
 }
 
+// historyLocatorCacheLimit bounds how many lazy host locators the in-memory
+// disposable index retains per computer. The opaque handle deterministically
+// resolves any older handle again from the canonical append receipt and tape,
+// so retention never grows with the length of a caught-up history.
+const historyLocatorCacheLimit = 128
+
+// historyIndexSlotLimit bounds the number of computers whose disposable index
+// cache is retained at once (least recently used computer slots are evicted;
+// a later lookup reloads from the file or resolves from the append receipt).
+const historyIndexSlotLimit = 256
+
 func historyIndexSecret(s *SigningKey) ([]byte, error) {
 	if s == nil || len(s.Private) != ed25519.PrivateKeySize {
 		return nil, errors.New("history archive: platform signing key is unavailable")
@@ -64,7 +75,7 @@ func (s *Service) historyIndexFor(computerID string) (*cachedHistoryIndex, strin
 	}
 	info, statErr := os.Stat(path)
 	if errors.Is(statErr, os.ErrNotExist) {
-		ix, nerr := historyarchive.NewIndex(secret)
+		ix, nerr := historyarchive.NewBoundedIndex(secret, historyLocatorCacheLimit)
 		if nerr != nil {
 			return nil, "", nerr
 		}
@@ -76,7 +87,7 @@ func (s *Service) historyIndexFor(computerID string) (*cachedHistoryIndex, strin
 	if info.IsDir() {
 		return nil, "", historyarchive.ErrCorrupt
 	}
-	ix, lerr := historyarchive.LoadIndex(path, secret)
+	ix, lerr := historyarchive.LoadBoundedIndex(path, secret, historyLocatorCacheLimit)
 	if lerr != nil {
 		return nil, "", fmt.Errorf("%w: %v", historyarchive.ErrCorrupt, lerr)
 	}
@@ -107,10 +118,25 @@ func (s *Service) historySlot(id string) *historyIndexSlot {
 	if s.historyIndexes == nil {
 		s.historyIndexes = make(map[string]*historyIndexSlot)
 	}
-	if s.historyIndexes[id] == nil {
-		s.historyIndexes[id] = &historyIndexSlot{}
+	if slot := s.historyIndexes[id]; slot != nil {
+		for i, existing := range s.historySlotOrder {
+			if existing == id {
+				s.historySlotOrder = append(s.historySlotOrder[:i], s.historySlotOrder[i+1:]...)
+				break
+			}
+		}
+		s.historySlotOrder = append(s.historySlotOrder, id)
+		return slot
 	}
-	return s.historyIndexes[id]
+	for len(s.historySlotOrder) >= historyIndexSlotLimit {
+		evict := s.historySlotOrder[0]
+		s.historySlotOrder = s.historySlotOrder[1:]
+		delete(s.historyIndexes, evict)
+	}
+	slot := &historyIndexSlot{}
+	s.historyIndexes[id] = slot
+	s.historySlotOrder = append(s.historySlotOrder, id)
+	return slot
 }
 
 func (slot *historyIndexSlot) load(s *Service, id, path string) (*historyarchive.Index, error) {

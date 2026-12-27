@@ -197,7 +197,7 @@ type Store struct {
 	sessionPresence      map[string]types.DesktopSessionContext
 	projectionTape       *projectionTape
 	projectionHistoryMu  sync.RWMutex
-	projectionHistory    ProjectionHistoryRecorder
+	projectionHistory    ProjectionHistoryNotifier
 	og                   *objectgraph.Service
 	ogStore              *objectgraph.SQLStore
 	ogReadStore          *objectgraph.SQLStore

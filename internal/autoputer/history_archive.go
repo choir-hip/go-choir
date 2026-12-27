@@ -21,20 +21,26 @@ func HistoryCatalogPath(storePath string) string {
 }
 
 // historyArchiveRuntime is the production guest history integration built by
-// Run before replay and installed on the store and runtime. The store's
-// projection apply calls the recorder for every finalized event (live and
-// replay); the runtime route reads through the real RunHistoryReader, whose
-// only host dependency is the authorized opaque HTTP lookup.
+// Run before replay and installed on the store and runtime. Canonical store
+// writes only coalesce a wake into the one catch-up worker; the worker owns
+// the verified opaque lookups and advances the durable catalog cursor off the
+// write and startup paths. The runtime route reads through the real
+// RunHistoryReader, whose only host dependency is the authorized opaque HTTP
+// lookup.
 type historyArchiveRuntime struct {
-	Catalog  *historycatalog.Catalog
-	Recorder *historyread.ProjectionRecorder
-	Reader   *historyread.RunHistoryReader
-	client   *computerevent.HTTPClient
+	Catalog    *historycatalog.Catalog
+	Recorder   *historyread.ProjectionRecorder
+	Reader     *historyread.RunHistoryReader
+	Worker     *historyread.CatchUpWorker
+	client     *computerevent.HTTPClient
+	computerID string
+	db         *store.Store
 }
 
 func openHistoryArchive(catalogPath string, computerID string, db *store.Store, eventClient *computerevent.HTTPClient, cipher *computerevent.PrivateArtifactCipher, keys computerevent.KeyResolver) (*historyArchiveRuntime, error) {
 	catalogPath = strings.TrimSpace(catalogPath)
-	if catalogPath == "" || db == nil || eventClient == nil || cipher == nil || keys == nil || strings.TrimSpace(computerID) == "" {
+	computerID = strings.TrimSpace(computerID)
+	if catalogPath == "" || db == nil || eventClient == nil || cipher == nil || keys == nil || computerID == "" {
 		return nil, errors.New("autoputer: history archive needs catalog path, computer, store, event client, cipher and keys")
 	}
 	catalog, err := historycatalog.Open(catalogPath)
@@ -56,9 +62,21 @@ func openHistoryArchive(catalogPath string, computerID string, db *store.Store, 
 		_ = catalog.Close()
 		return nil, err
 	}
-	db.SetProjectionHistoryRecorder(recorder)
+	worker, err := historyread.NewCatchUpWorker(historyread.CatchUpOptions{
+		Catalog: catalog, Recorder: recorder, ComputerID: computerID,
+		Source: eventClient,
+		Head: func(ctx context.Context) (*computerevent.Head, error) {
+			return db.Head(ctx, computerID)
+		},
+	})
+	if err != nil {
+		_ = catalog.Close()
+		return nil, err
+	}
+	db.SetProjectionHistoryNotifier(worker)
 	return &historyArchiveRuntime{
-		Catalog: catalog, Recorder: recorder, Reader: reader, client: eventClient,
+		Catalog: catalog, Recorder: recorder, Reader: reader, Worker: worker,
+		client: eventClient, computerID: computerID, db: db,
 	}, nil
 }
 
@@ -68,9 +86,23 @@ func (h *historyArchiveRuntime) RuntimeOption() agentcore.RuntimeOption {
 	return agentcore.WithRunHistoryReader(h.Reader)
 }
 
+// Start launches the one catch-up worker asynchronously. It performs no
+// network I/O and returns without waiting for any backlog to be consumed.
+func (h *historyArchiveRuntime) Start(ctx context.Context, computerID string) error {
+	if h == nil || h.Worker == nil {
+		return errors.New("autoputer: history archive is not configured")
+	}
+	computerID = strings.TrimSpace(computerID)
+	if computerID != "" && computerID != h.computerID {
+		return errors.New("autoputer: history archive computer mismatch")
+	}
+	return h.Worker.Start(ctx)
+}
+
 // Backfill brings the catalog from its last contiguous verified tape step to
 // targetSequence/targetHead using the host canonical replay page and the
-// verified opaque lookup.
+// verified opaque lookup. Explicit diagnostic and test calls use this path;
+// the production runtime uses the catch-up worker.
 func (h *historyArchiveRuntime) Backfill(ctx context.Context, computerID string, targetSequence uint64, targetHead string) error {
 	if h == nil || h.Catalog == nil || h.Recorder == nil || h.client == nil {
 		return errors.New("autoputer: history archive is not configured")
@@ -78,9 +110,25 @@ func (h *historyArchiveRuntime) Backfill(ctx context.Context, computerID string,
 	return historyread.BackfillProjectionHistory(ctx, h.Catalog, h.Recorder, computerID, h.client, targetSequence, targetHead)
 }
 
+// Close cancels and joins the catch-up worker before closing the guest
+// catalog it writes.
 func (h *historyArchiveRuntime) Close() error {
-	if h == nil || h.Catalog == nil {
+	if h == nil {
 		return nil
 	}
-	return h.Catalog.Close()
+	var workerErr error
+	if h.Worker != nil {
+		workerErr = h.Worker.Close()
+	}
+	if h.db != nil {
+		h.db.SetProjectionHistoryNotifier(nil)
+	}
+	var closeErr error
+	if h.Catalog != nil {
+		closeErr = h.Catalog.Close()
+	}
+	if workerErr != nil {
+		return workerErr
+	}
+	return closeErr
 }

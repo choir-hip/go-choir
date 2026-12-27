@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -478,10 +477,8 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 		return err
 	}
 	if historyRecord != nil {
-		if recorder := s.projectionHistoryRecorder(); recorder != nil {
-			if herr := recorder.RecordProjectionHistory(ctx, *historyRecord); herr != nil {
-				log.Printf("store: projection history record seq=%d: %v", historyRecord.Sequence, herr)
-			}
+		if notifier := s.projectionHistoryNotifier(); notifier != nil {
+			notifier.NotifyProjectionHistory(*historyRecord)
 		}
 	}
 	return nil
