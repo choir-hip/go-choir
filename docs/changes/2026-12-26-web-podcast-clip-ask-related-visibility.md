@@ -79,9 +79,11 @@ old 60 s/300 s max-age expires.
   call `readCanonicalPodcastClip` directly; uploaded distribution takes and
   source-take overrides are unchanged; both were recorded as separate gaps on
   the original branch. Web's explicit-route `ListPodcastClips` path and its
-  30 s corpusd read cache are not gated by this standalone port (they are not
-  Ask/Related or direct `ReadPublishedPodcast`), and the existing browser/edge
-  cache window for old pre-fix responses remains until expiry.
+  30 s corpusd read cache were not gated by this first standalone port (they
+  were not Ask/Related or direct `ReadPublishedPodcast`); they are fixed by the
+  follow-up change `2026-12-26-web-list-clips-visibility-cache.md`. The
+  existing browser/edge cache window for old pre-fix responses remains until
+  expiry.
   Featured transcript passages and standalone episode reads remain public by
   design when a story is hidden. Visibility adds one batched
   `filterPublicRoutes` read per clip-bearing Ask/Related response and one per

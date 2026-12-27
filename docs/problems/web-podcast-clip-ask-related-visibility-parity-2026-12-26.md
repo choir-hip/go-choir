@@ -92,5 +92,6 @@ clip-free answer follows the normal 60 s/300 s cache policy; a failed direct
 clip visibility read returns the read error (500) rather than clip fields.
 Article citation/anchor resolution and uploaded distribution-take target
 overrides are separate gaps; the explicit-route `ListPodcastClips` path and its
-30 s read cache are also outside this Ask/Related-and-direct-read port and are
-recorded as residuals in the change entry.
+30 s read cache were outside this Ask/Related-and-direct-read port and are fixed
+in the follow-up
+`docs/problems/web-podcast-list-clips-named-route-and-cache-visibility-2026-12-26.md`.
