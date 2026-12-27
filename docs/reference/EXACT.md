@@ -900,10 +900,14 @@ The route is code only: with no build installed `/exact3/` is 404. During
 relocation only `/exact3/`'s `frame-src` meta adds `'self'`, `https:` and
 `blob:` and its preview module allows non-isolated HTTPS source pages and local
 app-file blob URLs (resolved by generation-fenced/revoked `choirPreviewUrl` in the app entry for PDF/mail
-documents; stale async mounts drop if the source changes), while isolated `allow-same-origin` frames keep exact-origin
-membership and reject the page origin; missing/duplicate/wildcard/http or
-drifted frame/preview policies refuse relocation and other CSP directives and
-sandboxes stay unchanged. The
+documents; stale async mounts drop if the source changes, and failed reads
+unmount the old frame), while isolated `allow-same-origin` frames keep exact-origin
+membership and reject the page origin. Local app-file PDF blob frames omit the
+iframe sandbox (the same `.pdf` suffix before `#page=` chooses the
+`application/pdf` blob type; only a same-origin blob qualifies) because
+Chromium refuses its PDF viewer inside a sandboxed frame; other frames keep
+their sandbox. Missing/duplicate/wildcard/http or drifted frame/preview
+policies refuse relocation and other CSP directives stay unchanged. The
 sweep, list budget, overrun recovery and browser checks required above have not
 been run on a relocated build; they are still required before one is installed.
 

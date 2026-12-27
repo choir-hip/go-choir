@@ -58,7 +58,9 @@ export function relocate(dist: string, commit: string) {
   // Exact 3 renders bound web frames as <exact-preview> mounted by the preview module, not raw iframes.
   // Widen only that module for /exact3/: isolated frames (YouTube, allow-same-origin) still require an
   // exact declared origin and reject the page origin; non-isolated frames may load HTTPS source pages
-  // and our local app-file blob URLs, which the app entry resolves for PDF/mail documents.
+  // and our local app-file blob URLs, which the app entry resolves for PDF/mail documents. Chromium
+  // refuses its PDF viewer inside a sandboxed frame, so only local app-file PDF blobs mount without
+  // the iframe sandbox (matching choirPreviewUrl's .pdf suffix rule); all other frames keep it.
   const previewFiles = files.filter((f) => /^exact-preview\.[0-9a-f]{12}\.mjs$/.test(f));
   if (previewFiles.length !== 1) throw Error('Expected one exact-preview module, found ' + previewFiles.length);
   const previewFile = previewFiles[0];
@@ -66,11 +68,23 @@ export function relocate(dist: string, commit: string) {
   const previewEdits: [string, string][] = [
     [
       'function update(host) {\n  let source;\n  try { source = new URL(host.getAttribute(\'src\')); } catch {}',
-      'async function update(host) {\n  const authored = host.getAttribute(\'src\');\n  let raw = authored;\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch { return; }\n  if (!host.isConnected || host.getAttribute(\'src\') !== authored) return;\n  let source;\n  try { source = new URL(raw); } catch {}',
+      'async function update(host) {\n  const authored = host.getAttribute(\'src\');\n  const localPdf = typeof authored === \'string\' && authored.startsWith(\'app:/\') && authored.split(\'#\')[0].toLowerCase().endsWith(\'.pdf\');\n  let raw = authored;\n  try {\n    if (raw?.startsWith(\'app:/\') && typeof globalThis.choirPreviewUrl === \'function\') raw = await globalThis.choirPreviewUrl(raw);\n  } catch {\n    if (host.isConnected && host.getAttribute(\'src\') === authored) unmount(host);\n    return;\n  }\n  if (!host.isConnected || host.getAttribute(\'src\') !== authored) return;\n  let source;\n  try { source = new URL(raw); } catch {}',
     ],
     [
       '  if (!source || source.username || source.password || !origins.has(source.origin) ||\n      !valid || (isolated && sharedOrigin)) {',
-      '  const allowed = origins.has(source?.origin)\n    || (!!source && !isolated && (source.protocol === \'https:\' || (source.protocol === \'blob:\' && source.origin === location.origin)));\n  if (!source || source.username || source.password || !allowed ||\n      !valid || (isolated && sharedOrigin)) {',
+      '  const allowed = origins.has(source?.origin)\n    || (!!source && !isolated && (source.protocol === \'https:\' || (source.protocol === \'blob:\' && source.origin === location.origin)));\n  if (!source || source.username || source.password || !allowed ||\n      !valid || (isolated && sharedOrigin) || (localPdf && (isolated || source.protocol !== \'blob:\'))) {',
+    ],
+    [
+      '  if (previous?.url === source.href && previous.sandbox === sandbox) {',
+      '  if (previous?.url === source.href && previous.sandbox === sandbox && previous.localPdf === localPdf) {',
+    ],
+    [
+      "  const frame = {url:source.href, authored:host.getAttribute('src'), sandbox, element, port:null};",
+      "  const frame = {url:source.href, authored, sandbox, localPdf, element, port:null};",
+    ],
+    [
+      "  /*preview.part*/element.setAttribute('sandbox', sandbox);",
+      "  /*preview.part*/if (!localPdf) element.setAttribute('sandbox', sandbox);",
     ],
   ];
   for (const [before, after] of previewEdits) {

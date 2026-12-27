@@ -10,7 +10,8 @@
 //  R8 app.version.json names the built commit; anything but a full commit id is refused.
 //  R9 a second run refuses.
 //  R10 the /exact3/ frame CSP and preview mount policy are scoped: HTTPS source and local blob PDF/mail
-//      frames mount non-isolated, isolated frames keep exact origins, and missing/unsafe policy refuses.
+//      frames mount non-isolated, local PDF blobs omit the iframe sandbox Chromium refuses, other frames
+//      keep sandbox, isolated frames keep exact origins, failed reads unmount, and unsafe policy refuses.
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,22 +22,7 @@ const commit = 'a'.repeat(40);
 const manifestName = 'assets/app.111111111111.webmanifest';
 const previewName = 'exact-preview.222222222222.mjs';
 const cspMeta = '<meta http-equiv="Content-Security-Policy" content="frame-src https://www.youtube.com">';
-const previewSource = `const origins = new Set(document.querySelector('script[data-preview-origins]').dataset.previewOrigins.split(' '));
-function update(host) {
-  let source;
-  try { source = new URL(host.getAttribute('src')); } catch {}
-  const sandbox = host.getAttribute('sandbox');
-  const tokens = sandbox?.trim().split(/\\s+/).filter(Boolean);
-  const valid = tokens?.every(t => ['allow-scripts','allow-forms','allow-same-origin'].includes(t));
-  const isolated = tokens?.includes('allow-same-origin');
-  const sharedOrigin = source?.origin === location.origin ||
-    (source?.protocol === 'http:' && location.protocol !== 'http:');
-  if (!source || source.username || source.password || !origins.has(source.origin) ||
-      !valid || (isolated && sharedOrigin)) {
-    return;
-  }
-}
-`;
+const previewSource = readFileSync(new URL('./preview.fixture.mjs', import.meta.url), 'utf8');
 const index = '<!doctype html><html><head><meta charset="utf-8"><title>t</title>'
   + cspMeta
   + '<script type="module" src="/exact-preview.222222222222.mjs"></script>'
@@ -94,12 +80,18 @@ test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
       'exact-motion.444444444444.mjs', 'motion.666666666666.wasm',
     ]);
     // R10: the preview mount policy is scoped for /exact3/: HTTPS source pages and local blob PDF/mail
-    // frames mount only when non-isolated; isolated allow-same-origin frames (YouTube) keep exact-origin
-    // membership and still reject the page origin. app:/ sources resolve through choirPreviewUrl.
+    // frames mount only when non-isolated; local PDF blobs omit the iframe sandbox that blocks Chromium's
+    // PDF viewer while other frames keep it; isolated allow-same-origin frames (YouTube) keep exact-origin
+    // membership and reject the page origin. app:/ sources resolve through choirPreviewUrl.
     const preview = read(dir, previewName);
     expect(preview).toContain('async function update(host)');
     expect(preview).toContain("const authored = host.getAttribute('src')");
     expect(preview).toContain("if (!host.isConnected || host.getAttribute('src') !== authored) return");
+    expect(preview).toContain("authored.split('#')[0].toLowerCase().endsWith('.pdf')");
+    expect(preview).toContain('if (host.isConnected && host.getAttribute(\'src\') === authored) unmount(host);');
+    expect(preview).toContain('previous.localPdf === localPdf');
+    expect(preview).toContain('(localPdf && (isolated || source.protocol !== \'blob:\'))');
+    expect(preview).toContain('if (!localPdf) element.setAttribute(\'sandbox\', sandbox);');
     expect(preview).toContain("typeof globalThis.choirPreviewUrl === 'function'");
     expect(preview).toContain('origins.has(source?.origin)');
     expect(preview).toContain("!isolated && (source.protocol === 'https:' || (source.protocol === 'blob:' && source.origin === location.origin))");
@@ -133,4 +125,115 @@ test('R4 R5 R8 a build this does not understand is refused untouched', () => {
       expect(existsSync(join(dir, '404.html'))).toBe(true);
     } finally { rmSync(dir, { recursive: true }); }
   }
+});
+
+// Runs the relocated preview module in a mock DOM. Covers the actual iframe mount/sandbox/unmount
+// behavior: Chromium refuses its PDF viewer in a sandboxed frame, so local app:/ PDF blobs omit it;
+// mail HTML and HTTPS page frames keep their sandbox; a failed app-file read unmounts the old frame.
+test('R10 relocated preview mounts local PDF blob without sandbox, keeps sandbox for other frames, and unmounts on failed read', async () => {
+  const dir = build();
+  try {
+    relocate(dir, commit);
+    const patched = read(dir, previewName);
+    const listeners: Record<string, any> = {};
+    const observers: any[] = [];
+    class FakeMutationObserver {
+      cb: any;
+      constructor(cb: any) { this.cb = cb; observers.push(this); }
+      observe() {}
+      disconnect() {}
+    }
+    const makeIframe = () => {
+      const attrs = new Map<string, string>();
+      const el: any = {
+        title: '', referrerPolicy: '', style: { cssText: '' }, src: '', removed: false, parent: null,
+        getAttribute(name: string) { return attrs.has(name) ? attrs.get(name)! : null; },
+        setAttribute(name: string, value: string) { attrs.set(name, String(value)); if (name === 'src') el.src = String(value); },
+        hasAttribute(name: string) { return attrs.has(name); },
+        removeAttribute(name: string) { attrs.delete(name); },
+        addEventListener(name: string, fn: any) { listeners[name] = fn; },
+        dispatchEvent() { return true; },
+        contentWindow: { postMessage() {} },
+        remove() { el.removed = true; if (el.parent) { const i = el.parent.children.indexOf(el); if (i >= 0) el.parent.children.splice(i, 1); } },
+      };
+      Object.defineProperty(el, 'sandbox', { get() { const v = attrs.get('sandbox') || ''; return { contains: (t: string) => v.split(/\s+/).includes(t) }; } });
+      return el;
+    };
+    const makeHost = (src: string, sandbox: string) => {
+      const attrs = new Map<string, string>([['src', src], ['sandbox', sandbox]]);
+      const host: any = {
+        title: 'Document', isConnected: true, shadowRoot: null as any,
+        getAttribute(name: string) { return attrs.has(name) ? attrs.get(name)! : null; },
+        setAttribute(name: string, value: string) { attrs.set(name, String(value)); },
+        matches() { return true; },
+        attachShadow() {
+          const root = { children: [] as any[], append(child: any) { child.parent = root; root.children.push(child); } };
+          host.shadowRoot = root;
+          return root;
+        },
+      };
+      return host;
+    };
+    const host = makeHost('app:/cache/doc-a.pdf#page=2', '');
+    const doc = {
+      querySelector(sel: string) {
+        return sel.includes('data-preview-origins') ? { dataset: { previewOrigins: 'https://www.youtube.com' } } : null;
+      },
+      querySelectorAll() { return [host]; },
+      createElement(tag: string) { expect(tag).toBe('iframe'); return makeIframe(); },
+      body: {},
+    };
+    const fail = new Set<string>(), external = new Set<string>();
+    const mockGlobal = {
+      async choirPreviewUrl(src: string) {
+        const hash = src.indexOf('#'), path = hash >= 0 ? src.slice(0, hash) : src, suffix = hash >= 0 ? src.slice(hash) : '';
+        if (fail.has(path)) throw new Error('read failed');
+        if (external.has(path)) return 'https://evil.example/frame' + suffix;
+        return 'blob:https://choir.news/' + path.split('/').pop() + suffix;
+      },
+    };
+    const trigger = () => { for (const o of observers) o.cb([{ type: 'attributes', target: host }]); };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const run = new Function('document', 'location', 'MutationObserver', 'addEventListener', 'globalThis', patched);
+    run(doc, { origin: 'https://choir.news', protocol: 'https:' }, FakeMutationObserver, () => {}, mockGlobal);
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
+    let frame = host.shadowRoot.children[0];
+    expect(frame.hasAttribute('sandbox')).toBe(false);
+    expect(frame.src).toContain('blob:https://choir.news/doc-a.pdf');
+    expect(frame.src).toContain('#page=2');
+
+    // Mail HTML stays in the empty sandbox.
+    host.setAttribute('src', 'app:/cache/mail-1.html');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
+    frame = host.shadowRoot.children[0];
+    expect(frame.hasAttribute('sandbox')).toBe(true);
+    expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.src).toContain('blob:https://choir.news/mail-1.html');
+
+    // A failed read of the next local document clears the old document frame.
+    fail.add('app:/cache/doc-b.pdf');
+    host.setAttribute('src', 'app:/cache/doc-b.pdf');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(0);
+
+    // An app:/ PDF path whose resolver returns an HTTPS URL is never mounted unsandboxed.
+    external.add('app:/cache/doc-c.pdf');
+    host.setAttribute('src', 'app:/cache/doc-c.pdf');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(0);
+
+    // A non-isolated HTTPS source page keeps its declared sandbox.
+    host.setAttribute('src', 'https://example.com/story');
+    host.setAttribute('sandbox', 'allow-scripts allow-forms');
+    trigger();
+    await tick();
+    expect(host.shadowRoot.children).toHaveLength(1);
+    frame = host.shadowRoot.children[0];
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+  } finally { rmSync(dir, { recursive: true }); }
 });

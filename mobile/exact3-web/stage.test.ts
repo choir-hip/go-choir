@@ -161,8 +161,9 @@ test('untrusted frames are opaque and only YouTube retains origin',()=>{
       const frame=readFileSync(join(target,file+'.contract'),'utf8').split('\n').find(l=>l.includes('-web-frame"'));
       expect(frame).toContain('sandbox="allow-scripts allow-forms"');
     }
-    // Embedded source pages (reader/queue) and local PDF/mail documents (doc-frame/mail-original-frame)
-    // stay sandboxed; the scoped /exact3/ frame-src policy only widens which URLs may load, not what they can run.
+    // Embedded source pages (reader/queue) and local mail originals keep their sandbox in the staged Contract;
+    // the doc-frame host also carries sandbox="" here. The relocated /exact3/ preview omits the iframe
+    // sandbox only for local app-file PDF blobs because Chromium refuses its PDF viewer in sandboxed frames.
     const docs=readFileSync(join(target,'imported-docs.contract'),'utf8').split('\n').find(l=>l.includes('testId="doc-frame"'));
     expect(docs).toContain('sandbox=""');
     const mail=readFileSync(join(target,'mail.contract'),'utf8').split('\n').find(l=>l.includes('testId="mail-original-frame"'));
