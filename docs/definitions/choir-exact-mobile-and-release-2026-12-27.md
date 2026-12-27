@@ -116,10 +116,14 @@ owner_rulings:
     decision: Port Carrier scope is a disposable spike only
     said: 'Port Carrier is strictly a disposable spike. It must never become the new Autoradio 1 app or define what a Texture is. My earlier “editable Autoradio/article Texture” means a tiny illustrative fixture only. Do not build an Autoradio clone, custom Texture model, fork protocol or app shell inside Port Carrier. Keep each experiment minimal and isolate its one capability question. Label mocks, shared vs native behavior and deviations from Choir''s existing Texture spec. Stop adding complexity once the question is answered. Carry findings into EXACT.md only as engineering lessons. Actual product design and implementation are separate and must start from Choir''s canonical Texture model and revised Autoradio spec.'
     read_as: M2 remains minimal disposable fixture probes. The Studio mock document, client-string ownership, toy merge and fixture endpoints are labelled as mocks/deviations, never product design. Stop M2 work promptly once its capability question is answered; product Autoradio/Texture design starts separately from canonical Texture doctrine and the revised Autoradio spec.
+  - on: 2026-12-27
+    decision: Minimal disposable inbox layout probe then stop
+    said: 'Run just the minimal disposable inbox layout probe on Web and both phones, separately from Port Carrier. One question: does an incoming layout change preserve unsent draft, focus and playback? Use real playback if feasible, clearly distinguish a counter/mock. Include interruption before network response in draft checks where feasible given the iPhone loss. No additional app shell, persistence protocol, or branch model. Record actual outcomes including failures and report to me, then stop. No production edits.'
+    read_as: Separate independent fixture projects asked only that question; draft/focus/playback survived layout v2/v3 and an interrupted delayed request on Web, iPhone and Moto with real tone playback. No product code, persistence, branch model or further fixture expansion; M2 probe work stops after recording the result.
 now:
   status: working
-  slice: 'M1 mobile carrier residuals and M2 disposable fixture probes (article spike done)'
-  source_ref: origin/main 7dded7abfe
+  slice: 'M1 mobile carrier residuals; M2 article and inbox disposable fixture probes recorded, stopped'
+  source_ref: origin/main eee3287611
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
@@ -139,11 +143,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The shared Exact contract and native carrier providers can render an editable article mock fixture with immediate visible updates on Web, iPhone and Moto, while fixture boundary checks enforce single-owner branches, rejection, stale-base refusal, explicit merge/approval and local recovery; the disposable fixture is not a product Texture model.
-    main_uncertainty: Can a minimal inbox fixture layout change preserve an unsent draft, focus and playback state on Web and both phones without turning Port Carrier into an app clone?
-    next_observation: M2 article spike answered at fixture level on Web and both phones (Web and Moto claims true; iPhone claim false narrowly on kill-before-request-failure local save). Report scope confirmation and results; only if directed, run one minimal inbox layout/draft/focus/playback fixture probe, then stop M2.
-  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio fixture client/author headers and merge are mocks, not product design.
-  next_action: Land M2 article evidence/claims with the disposable-spike scope confirmed; report to the orchestrator and wait before any further M2 fixture work. Keep M1 acceptance and its residual gaps explicit.
+    believed_state: On two separate disposable mock fixtures, shared Exact carried (1) an editable article form with fixture branch/reject/stale/merge/approve/offline checks and (2) an inbox draft/focus/real-tone playback layout change v1→v2→v3 plus interrupted pending request, preserving draft, focus/caret and uninterrupted playback on Web, iPhone and Moto. Neither fixture is a product Texture model, inbox design or Autoradio.
+    main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
+    next_observation: M2 inbox probe passed the core preservation question on all three targets (claim 20261227T1812Z true; iPhone programmatic controls, same test bundle ID for permission; Moto Stop clipped and uiautomator idle failed during continuous playback). Fixture work is stopped; no further app shell, persistence protocol, branch model or production edits.
+  blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
+  next_action: Land M2 inbox fixture evidence/claim and stop M2 fixture work; report actual outcomes including failures to the orchestrator and await direction. Keep M1 acceptance and its residual gaps explicit.
 receipts: []
 ---
 

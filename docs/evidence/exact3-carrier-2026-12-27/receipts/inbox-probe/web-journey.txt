@@ -1,0 +1,22 @@
+PASS ui_playing_after_play :: {"line":"Layout v1 · playback playing · 744 ms","startPos":744}
+PASS audio_ctx_running :: ["1798394392974 playback start ctx=running sampleRate=96000 startedAt=0.000 focus=BUTTON","1798394393126 playback tick pos=144 ctx=running focus=BUTTON","1798394393727 playback tick pos=744 ctx=running focus=BUTTON"]
+PASS draft_typed_focused :: {"value":"unsent draft survives v2","activeTag":"INPUT","activeAria":"Draft message","activeIsDraft":true,"selStart":24,"selEnd":24}
+PASS v2_layout_applied :: "Layout v2 · playback playing · 2243 ms"
+PASS v2_draft_preserved :: "unsent draft survives v2"
+PASS v2_focus_preserved :: {"value":"unsent draft survives v2","activeTag":"INPUT","activeAria":"Draft message","activeIsDraft":true,"selStart":24,"selEnd":24}
+PASS v2_caret_preserved :: {"selStart":24,"selEnd":24}
+PASS v2_playback_playing :: {"beforeV2Pos":1643,"afterV2Pos":2243,"line":"Layout v2 · playback playing · 2243 ms"}
+PASS v2_single_playback_start_no_destroy :: {"startCountV2":1,"destroyCountV2":0}
+PASS interrupt_draft_preserved :: "unsent draft survives v2"
+PASS interrupt_focus_preserved :: {"value":"unsent draft survives v2","activeTag":"INPUT","activeAria":"Draft message","activeIsDraft":true,"selStart":24,"selEnd":24}
+PASS interrupt_playback_continued :: {"duringDelayBeforeKill":{"value":"unsent draft survives v2","activeTag":"INPUT","activeAria":"Draft message","activeIsDraft":true,"selStart":24,"selEnd":24},"beforeKillPos":3293,"afterKillPos":3893}
+PASS v3_layout_applied :: "Layout v3 · playback playing · 5392 ms"
+PASS v3_draft_preserved :: "unsent draft survives v2"
+PASS v3_focus_preserved :: {"value":"unsent draft survives v2","activeTag":"INPUT","activeAria":"Draft message","activeIsDraft":true,"selStart":24,"selEnd":24}
+PASS v3_playback_continued :: {"afterKillPos":3893,"afterV3Pos":5392,"line":"Layout v3 · playback playing · 5392 ms"}
+PASS v3_single_start_no_destroy :: {"starts":1,"destroys":0}
+PASS stop_tone_stopped :: "Layout v3 · playback stopped · 5464 ms"
+PASS stop_draft_preserved :: {"value":"unsent draft survives v2","activeTag":"BUTTON","activeAria":null,"activeIsDraft":false,"selStart":24,"selEnd":24}
+PASS no_page_errors :: []
+PASS console_only_content_resource_errors :: ["CONSOLE Failed to load resource: net::ERR_EMPTY_RESPONSE","CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED","CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED","CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED"]
+WEB_PROBE_DONE

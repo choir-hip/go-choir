@@ -1,0 +1,260 @@
+{
+  "platform": "web",
+  "steps": {
+    "afterPlay": {
+      "line": "Layout v1 · playback playing · 744 ms",
+      "startPos": 744
+    },
+    "beforeLayout2": {
+      "draft": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      },
+      "pos": 1643
+    },
+    "afterLayout2": {
+      "draft": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      },
+      "line": "Layout v2 · playback playing · 2243 ms",
+      "pos": 2243,
+      "startCountV2": 1,
+      "destroyCountV2": 0
+    },
+    "afterInterrupt": {
+      "draft": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      },
+      "line": "Layout v2 · playback playing · 3893 ms",
+      "beforeKillPos": 3293,
+      "afterKillPos": 3893,
+      "logTail": [
+        "1798394392782 command=play seq=1 focus=BUTTON",
+        "1798394392974 playback start ctx=running sampleRate=96000 startedAt=0.000 focus=BUTTON",
+        "1798394393126 playback tick pos=144 ctx=running focus=BUTTON",
+        "1798394393727 playback tick pos=744 ctx=running focus=BUTTON",
+        "1798394394326 playback tick pos=1344 ctx=running focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394394839 poll layout=2 focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394394839 layoutProp layout=2 draft=\"unsent draft survives v2\" playFlag=true focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394394926 playback tick pos=1944 ctx=running focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394395526 playback tick pos=2544 ctx=running focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394396125 playback tick pos=3144 ctx=running focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24",
+        "1798394396294 poll error TypeError: Failed to fetch",
+        "1798394396726 playback tick pos=3744 ctx=running focus=INPUT[aria=Draft message] value=\"unsent draft survives v2\" sel=24,24"
+      ]
+    },
+    "afterV3": {
+      "draft": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      },
+      "line": "Layout v3 · playback playing · 5392 ms",
+      "afterV3Pos": 5392
+    },
+    "afterStop": {
+      "draft": {
+        "value": "unsent draft survives v2",
+        "activeTag": "BUTTON",
+        "activeAria": null,
+        "activeIsDraft": false,
+        "selStart": 24,
+        "selEnd": 24
+      },
+      "line": "Layout v3 · playback stopped · 5464 ms",
+      "focusAfterStop": {
+        "value": "unsent draft survives v2",
+        "activeTag": "BUTTON",
+        "activeAria": null,
+        "activeIsDraft": false,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    }
+  },
+  "checks": {
+    "ui_playing_after_play": {
+      "ok": true,
+      "detail": {
+        "line": "Layout v1 · playback playing · 744 ms",
+        "startPos": 744
+      }
+    },
+    "audio_ctx_running": {
+      "ok": true,
+      "detail": [
+        "1798394392974 playback start ctx=running sampleRate=96000 startedAt=0.000 focus=BUTTON",
+        "1798394393126 playback tick pos=144 ctx=running focus=BUTTON",
+        "1798394393727 playback tick pos=744 ctx=running focus=BUTTON"
+      ]
+    },
+    "draft_typed_focused": {
+      "ok": true,
+      "detail": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "v2_layout_applied": {
+      "ok": true,
+      "detail": "Layout v2 · playback playing · 2243 ms"
+    },
+    "v2_draft_preserved": {
+      "ok": true,
+      "detail": "unsent draft survives v2"
+    },
+    "v2_focus_preserved": {
+      "ok": true,
+      "detail": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "v2_caret_preserved": {
+      "ok": true,
+      "detail": {
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "v2_playback_playing": {
+      "ok": true,
+      "detail": {
+        "beforeV2Pos": 1643,
+        "afterV2Pos": 2243,
+        "line": "Layout v2 · playback playing · 2243 ms"
+      }
+    },
+    "v2_single_playback_start_no_destroy": {
+      "ok": true,
+      "detail": {
+        "startCountV2": 1,
+        "destroyCountV2": 0
+      }
+    },
+    "interrupt_draft_preserved": {
+      "ok": true,
+      "detail": "unsent draft survives v2"
+    },
+    "interrupt_focus_preserved": {
+      "ok": true,
+      "detail": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "interrupt_playback_continued": {
+      "ok": true,
+      "detail": {
+        "duringDelayBeforeKill": {
+          "value": "unsent draft survives v2",
+          "activeTag": "INPUT",
+          "activeAria": "Draft message",
+          "activeIsDraft": true,
+          "selStart": 24,
+          "selEnd": 24
+        },
+        "beforeKillPos": 3293,
+        "afterKillPos": 3893
+      }
+    },
+    "v3_layout_applied": {
+      "ok": true,
+      "detail": "Layout v3 · playback playing · 5392 ms"
+    },
+    "v3_draft_preserved": {
+      "ok": true,
+      "detail": "unsent draft survives v2"
+    },
+    "v3_focus_preserved": {
+      "ok": true,
+      "detail": {
+        "value": "unsent draft survives v2",
+        "activeTag": "INPUT",
+        "activeAria": "Draft message",
+        "activeIsDraft": true,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "v3_playback_continued": {
+      "ok": true,
+      "detail": {
+        "afterKillPos": 3893,
+        "afterV3Pos": 5392,
+        "line": "Layout v3 · playback playing · 5392 ms"
+      }
+    },
+    "v3_single_start_no_destroy": {
+      "ok": true,
+      "detail": {
+        "starts": 1,
+        "destroys": 0
+      }
+    },
+    "stop_tone_stopped": {
+      "ok": true,
+      "detail": "Layout v3 · playback stopped · 5464 ms"
+    },
+    "stop_draft_preserved": {
+      "ok": true,
+      "detail": {
+        "value": "unsent draft survives v2",
+        "activeTag": "BUTTON",
+        "activeAria": null,
+        "activeIsDraft": false,
+        "selStart": 24,
+        "selEnd": 24
+      }
+    },
+    "no_page_errors": {
+      "ok": true,
+      "detail": []
+    },
+    "console_only_content_resource_errors": {
+      "ok": true,
+      "detail": [
+        "CONSOLE Failed to load resource: net::ERR_EMPTY_RESPONSE",
+        "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED",
+        "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED",
+        "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED"
+      ]
+    }
+  },
+  "pageErrors": [],
+  "expectedNetworkConsole": [
+    "CONSOLE Failed to load resource: net::ERR_EMPTY_RESPONSE",
+    "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "CONSOLE Failed to load resource: net::ERR_CONNECTION_REFUSED"
+  ]
+}

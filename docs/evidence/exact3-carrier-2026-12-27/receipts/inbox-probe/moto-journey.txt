@@ -1,0 +1,19 @@
+12-27 13:09:54.638  6631  6631 I InboxProbe: ms=1798394994638 pid=6631 client=moto command play seq=1 focus=ExactCanvasView
+12-27 13:09:54.717  6631  6631 I InboxProbe: ms=1798394994717 pid=6631 client=moto playback start isPlaying=true duration=4000 focus=ExactCanvasView
+12-27 13:09:54.869  6631  6631 I InboxProbe: ms=1798394994869 pid=6631 client=moto playback tick elapsed=152 mpPos=0 isPlaying=true focus=ExactCanvasView
+12-27 13:09:55.477  6631  6631 I InboxProbe: ms=1798394995477 pid=6631 client=moto playback tick elapsed=758 mpPos=543 isPlaying=true focus=ExactCanvasView
+12-27 13:09:56.086  6631  6631 I InboxProbe: ms=1798394996086 pid=6631 client=moto playback tick elapsed=1367 mpPos=1153 isPlaying=true focus=ExactCanvasView
+12-27 13:10:19.219  6631  6631 I InboxProbe: ms=1798395019218 pid=6631 client=moto playback tick elapsed=24500 mpPos=1685 isPlaying=true focus=ExactCanvasView
+12-27 13:10:43.565  6631  6631 I InboxProbe: ms=1798395043564 pid=6631 client=moto playback tick elapsed=48846 mpPos=3517 isPlaying=true focus=ExactCanvasView
+12-27 13:10:52.563  6631  6631 I InboxProbe: ms=1798395052563 pid=6631 client=moto playback tick elapsed=57846 mpPos=3515 isPlaying=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:10:54.039  6631  6631 I InboxProbe: ms=1798395054039 pid=6631 client=moto poll layout=2 focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:10:54.044  6631  6631 I InboxProbe: ms=1798395054044 pid=6631 client=moto layoutProp layout=2 draft=unsent draft survives v2 playing=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:10:54.496  6631  6631 I InboxProbe: ms=1798395054495 pid=6631 client=moto focusCheck layout=2 propLayout=2 draftProp=unsent draft survives v2 focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:01.734  6631  6631 I InboxProbe: ms=1798395061734 pid=6631 client=moto poll error no header
+12-27 13:11:05.550  6631  6631 I InboxProbe: ms=1798395065550 pid=6631 client=moto poll recovered
+12-27 13:11:05.552  6631  6631 I InboxProbe: ms=1798395065552 pid=6631 client=moto poll layout=3 focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:05.559  6631  6631 I InboxProbe: ms=1798395065559 pid=6631 client=moto layoutProp layout=3 draft=unsent draft survives v2 playing=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:06.011  6631  6631 I InboxProbe: ms=1798395066011 pid=6631 client=moto focusCheck layout=3 propLayout=3 draftProp=unsent draft survives v2 focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:06.073  6631  6631 I InboxProbe: ms=1798395066073 pid=6631 client=moto playback tick elapsed=71354 mpPos=3539 isPlaying=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:06.902  6631  6631 I InboxProbe: ms=1798395066902 pid=6631 client=moto playback tick elapsed=71964 mpPos=3996 isPlaying=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24
+12-27 13:11:07.512  6631  6631 I InboxProbe: ms=1798395067512 pid=6631 client=moto playback tick elapsed=72792 mpPos=475 isPlaying=true focus=EditText[aria=Draft message] text=unsent draft survives v2 sel=24

@@ -20,6 +20,7 @@ production client. A successful demo answers only the question it exercised.
 | What if a download is damaged? | Reusing one widget hash quarantined good revisions too. A hash derived from actual bytes let a good revision follow two refusals on both devices. | Separate logical identity, content identity and request order. A quarantine key alone grants no trust. |
 | Can the phone reopen offline? | Two fixture documents restored 240 and 630 after process death. Moving one produced 360 and 630. The hosts used separate local files and bridge sessions. | A cached frame plus explicit interaction state can work. Keep canonical source, revision, owner and branch in Choir. Account separation, schema migration and shared-host isolation remain unproved. |
 | Can shared Exact edit an authored page without rebuild? | A disposable mock Studio form in one contract edited an illustrative article fixture on Web and both phones with no rebuild; fork/reject/stale/merge/approve checks held, but iPhone lost an offline save killed before its pending request failed. | Shows the shared renderer/state path and boundary checks work for a toy workflow. The fixture is not a Texture model, fork protocol or Autoradio design; save local state before the network attempt. |
+| Can an incoming layout change keep draft, focus and playback? | A separate disposable inbox fixture changed layout v1→v2→v3 and interrupted a delayed request on Web, iPhone and Moto; unsent draft, input focus/caret and real tone playback stayed intact. | The shared renderer kept the focused input across inserted rows and provider-owned playback survived updates. Fixture only; no persistence, inbox, account or product design follows. |
 
 ### Two independent views
 
@@ -1211,3 +1212,18 @@ with the network attempt. Do not carry the fixture's schema, merge rule,
 identity string or endpoints into product design; canonical Texture
 programs, ComputerID/auth, ownership, evidence and approval APIs remain
 unverified and belong to separate product implementation.
+
+The [disposable inbox layout probe](../evidence/exact3-port-texture.md#port-inbox-layout-probe--disposable-fixture-m2-inbox-experiment)
+(separate fixture project, not Port Carrier or product design) changed mock
+list layout v1→v2→v3 over a fixture poll while a draft input was focused and
+a real tone played. On Web AudioContext, iPhone AVAudioPlayer and Moto
+MediaPlayer, the draft text, focused input/caret and playback all survived;
+interrupting a 5 s delayed layout request before response produced poll
+errors/timeouts but left draft, focus and playback intact, and reconnect
+delivered v3 with the same state. Keep input identity/focus across inserted
+rows and keep playback owned outside tree rebuilds. This was fixture-only:
+no persistence protocol (unsent draft is in-memory and a kill loses it by
+design), no inbox/account/queue model, iPhone controls were programmatic,
+and one fixed-width fixture row clipped Stop on Moto while uiautomator could
+not reach idle during continuous playback. Use only those engineering
+lessons; stop expanding the fixture.

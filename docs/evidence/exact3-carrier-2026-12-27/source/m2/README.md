@@ -1,7 +1,7 @@
 # M2 Studio fixture source (disposable spike)
 
 This directory preserves the throwaway M2 article-authoring mock used for
-the [Port Studio experiment](../../../../exact3-port-texture.md#port-studio--disposable-authoring-spike-m2-article-experiment).
+the [Port Studio experiment](../../../exact3-port-texture.md#port-studio--disposable-authoring-spike-m2-article-experiment).
 It is fixture material for one capability question, not a product Texture
 model, fork protocol, Autoradio 1 screen or app-shell design. The mock
 five-field article document, `client` query/body owner string, fixture

@@ -1,0 +1,21 @@
+1798394391926 boot layout=1 draft= playFlag=false
+1798394391989 poll first layout=1
+1798394392782 command=play seq=1 focus=BUTTON
+1798394392974 playback start ctx=running sampleRate=96000 startedAt=0.000 focus=BUTTON
+1798394393126 playback tick pos=144 ctx=running focus=BUTTON
+1798394393727 playback tick pos=744 ctx=running focus=BUTTON
+1798394394326 playback tick pos=1344 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394394839 poll layout=2 focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394394839 layoutProp layout=2 draft="unsent draft survives v2" playFlag=true focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394394926 playback tick pos=1944 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394395526 playback tick pos=2544 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394396125 playback tick pos=3144 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394396294 poll error TypeError: Failed to fetch
+1798394396726 playback tick pos=3744 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394397326 playback tick pos=4344 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394397503 poll recovered
+1798394397503 poll layout=3 focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394397503 layoutProp layout=3 draft="unsent draft survives v2" playFlag=true focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394397925 playback tick pos=4944 ctx=running focus=INPUT[aria=Draft message] value="unsent draft survives v2" sel=24,24
+1798394398447 command=stop seq=2 focus=BUTTON
+1798394398447 playback stop reason=stop pos=5464 ctx=running focus=BUTTON

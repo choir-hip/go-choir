@@ -18,6 +18,11 @@ signing identity/profile or production credential is included.
   flat article document, client-string owner and fixture header/endpoints
   are mocks and deviations, not a product Texture model, fork protocol or
   Autoradio design. See [its README](source/m2/README.md).
+- `source/inbox-probe/`: a separate disposable M2 inbox layout fixture
+  (layout string, draft input, real short-tone playback), built in
+  independent scratch projects to ask only whether an incoming layout change
+  preserves draft, focus and playback. Not an inbox design or persistence
+  model; see [its README](source/inbox-probe/README.md).
 - `source/renderer/`: isolated upstream diffs only — Apple slider
   `accessibilityLabel` from shared X3WD `label` and Android slider
   `contentDescription` from label/ariaLabel (plus decode of ariaLabel).
@@ -29,8 +34,9 @@ signing identity/profile or production credential is included.
   negative-control verifier, and the M2 browser journey runner.
 - `receipts/`: payload and capture hashes, measured observations and raw
   text logs (no secrets or device identifiers); `receipts/m2/` holds the
-  M2 Web/iPhone/Moto journeys and payload/capture hashes. Raw PNG captures
-  stay out of git; hashes are recorded.
+  M2 Web/iPhone/Moto journeys and payload/capture hashes; `receipts/inbox-probe/`
+  holds the separate M2 inbox layout fixture results. Raw PNG captures stay
+  out of git; hashes are recorded.
 
 ## Pin and prerequisites
 

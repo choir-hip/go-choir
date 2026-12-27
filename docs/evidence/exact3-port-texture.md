@@ -2455,6 +2455,115 @@ real ComputerID, sessions, ownership, revision records and approval
 authority belong to Choir APIs and remain unverified. The spike stops here;
 no further fork-protocol or app-shell work is planned on Port Carrier.
 
+### Port inbox layout probe — disposable fixture (M2 inbox experiment)
+
+**Scope and status.** This was a separate disposable fixture built in its own
+scratch projects (`inboxport`/`inboxapp`), not inside the Port Carrier
+project. It asks one question: when an incoming layout change arrives while
+a draft is being edited, are the unsent draft, focus and playback preserved?
+It is not an inbox screen, app shell, persistence protocol, account model or
+branch model. The shared Exact contract held a layout string, a single
+unsent draft input, a few synthetic inbox rows and playback state; three
+platform providers polled `/probe/layout` and played a real short tone. The
+list rows and layout JSON are clearly mock fixture data. Results are
+engineering lessons only ([EXACT.md](../reference/EXACT.md#exact-3-experiments-for-autoradio-1)),
+not product design. The claim is
+`20261227T1812Z-exact3-inbox-layout-probe` (true; p 0.65; Brier 0.1225; the
+claim file was entered after the directed probe ran and says so honestly).
+
+**Shared and native split.** Shared Exact rendered the rows, draft input,
+Play/Stop buttons and status, and owned draft/focus-independent state
+updates. Web provider used a Web Audio oscillator and `fetch` polling;
+iPhone provider used `AVAudioPlayer` with a generated WAV and `URLSession`
+polling, driven through its test control file with programmatic shared
+control events (not finger touches); Moto provider used `MediaPlayer` with
+a generated WAV, `Socket` polling and real adb taps/text/swipes. The iPhone
+probe reused the existing test bundle ID `news.choir.k26live` (installed
+over the prior test app) only to retain local-network permission; Moto used
+a fresh `news.choir.k26inbox` install. No production service, account,
+persistence or branch code was involved.
+
+**Formal runs (all three passed the core question).** Starting layout v1,
+a draft was typed while the input was focused and a real tone was playing.
+The fixture server layout changed v1 to v2 (inserting a row above the
+composer), then to v3 after an interrupted request; neither layout change
+lost the draft, moved focus/caret or stopped/restarted playback.
+- **Web (headless Chromium 390x844, Playwright).** All 21 checks passed with
+  0 page errors: AudioContext `running` (1 oscillator start, 0 destroys),
+  position `1643 -> 2243` then after interruption `3893 -> 5392 ms`, input
+  value `unsent draft survives v2` and `activeElement` input with caret
+  24 throughout both v2 and v3, and the explicit Stop tone button stopped
+  the oscillator while preserving the draft (clicking the button naturally
+  moved focus to the button). Expected console resource errors from the
+  deliberately killed server were recorded separately. Receipts
+  `receipts/inbox-probe/web-report.json`, `web-log.txt`, `web-journey.txt`;
+  captures `inbox-web-1-v2.png`, `inbox-web-2-v3.png`.
+- **iPhone (separate Inbox Probe fixture project/contract, installed under
+  the existing test bundle ID only to retain local-network permission,
+  version 1.0.5 build 29; framework
+  `c565accef52fac8ad07c907b638144c4ec132ee55825d740d7d15630c8a8f647`,
+  unsigned IPA `0baad0ba32c1444cbd030620bdcb320edfb764a15e7c1ccc1f47ae3e453549bd`).**
+  `AVAudioPlayer` started once (`ok=true isPlaying=true duration=0.5`) and
+  ticked continuously while `poll layout=2`/`layoutProp layout=2` and later
+  `poll layout=3`/`layoutProp layout=3` arrived; after each change and the
+  0.45 s focus check the field remained first responder with text
+  `unsent draft survives v2` and caret 24. One start and one explicit stop
+  (at 198 ms) in the whole run; no restart. Capture
+  `inbox-ios-7-stopped.png`; receipt `receipts/inbox-probe/ios-journey.txt`.
+- **Moto (separate release APK
+  `be4415e1c16f6730b1c642aca6c943ea1b457bd01470defbd9e67b0a3cd17ae3`, fresh
+  install, real touches).** Real tap on Play tone started `MediaPlayer`
+  (`isPlaying=true duration=4000`); provider ticks ran from elapsed 59s
+  through 73s across the layout changes, with `mpPos` advancing and looping
+  (e.g. 1083 -> 1692 and 3539 -> 3996 -> 475 ms), one start and zero stops.
+  Real adb tap and text input left the draft `unsent draft survives v2` at
+  selection 24; after `layoutProp layout=2`/`focusCheck layout=2` and
+  `layoutProp layout=3`/`focusCheck layout=3`, focus remained
+  `EditText[aria=Draft message] text=unsent draft survives v2 sel=24`.
+  Captures `inbox-moto-4-v2.png`, `inbox-moto-6-v3.png`; receipt
+  `receipts/inbox-probe/moto-journey.txt`.
+
+**Interrupted request before response.** With the fixture server delay set
+to 5000 ms and layout file v3, a pending `/probe/layout` request was cut off
+by stopping the server before any response. Web logged a fetch failure,
+iPhone logged `poll error`/timeout after 2 s, and Moto logged `poll error no
+header`; all three still held the exact draft, focused input/caret and
+continuous playback. Restarting the server (no delay, layout v3) let the
+next poll deliver v3; draft, focus and playback again survived. This tests
+interruption while a layout request is pending, not app death: there is no
+persistence protocol in this fixture and an app kill would lose the
+in-memory draft by design.
+
+**Failures and limits observed.**
+- The fixture put the draft input and both buttons in one fixed-width row;
+  on the narrow Moto viewport `Stop tone` was clipped beyond the right edge,
+  so Moto playback was left running and ended by force-stop (explicit stop
+  was exercised on Web and iPhone). This is a fixture layout flaw, not a
+  renderer focus/layout failure; it is not being expanded into product UI.
+- During continuous Moto playback, `uiautomator dump` returned `ERROR:
+  could not get idle state` because position updates kept the UI busy; Moto
+  focus/draft evidence therefore uses the provider's view-tree focus log plus
+  screenshots, not raw XML hierarchy. The uiautomator idle limitation is a
+  test-harness limit, not a user-visible app failure.
+- The first Moto build used a 0.5 s loop and logged `MediaPlayer.currentPosition`
+  sampled near loop boundaries as 0; the formal fixture used a 4 s WAV and an
+  elapsed clock alongside `mpPos` so both are recorded. No audio was captured
+  by a microphone; "real playback" means the platform audio engine reported
+  playing/started with advancing engine clocks, not an acoustic measurement.
+- iPhone controls were programmatic shared control events, not finger touches,
+  and the app was installed over the existing test bundle ID rather than a
+  fresh container. Layout changes were mock list-row insertions; no real
+  inbox, media library, queue, accounts, cancellation or lock-screen behavior
+  is claimed.
+
+**Implication.** For this fixture, structural layout changes above a focused
+input and while a native/web audio engine plays preserved draft, focus/caret
+and playback on all three targets. The shared Exact renderer kept the input
+identity and focus across conditional rows; playback state lived in the
+provider and was not restarted by shared state updates. Keep these as
+engineering observations only; the fixture is not a product inbox or
+Autoradio design and stops here.
+
 ### Sanitized carrier bundle
 
 The source, isolated renderer diffs, shared Texture sources/frames, build
@@ -2464,5 +2573,7 @@ and negative controls are preserved in
 verifier passed against the pinned checkout and reproduced all recorded
 frame hashes; the bundle contains no device UDID, private network address,
 signing identity or profile. The M2 Studio spike source and receipts are
-kept under `source/m2/` and `receipts/m2/` in the same bundle as disposable
-fixture material, not product design.
+kept under `source/m2/` and `receipts/m2/`, and the separate inbox layout
+fixture source and receipts under `source/inbox-probe/` and
+`receipts/inbox-probe/`, in the same bundle as disposable fixture material,
+not product design.

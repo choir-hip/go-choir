@@ -1,0 +1,57 @@
+use item-entry from "local/item-entry"
+component InboxProbe:
+  state draft = ""
+  state layoutVersion = "1"
+  state playing = "false"
+  state position = "0"
+  state status = "Ready"
+  state command = ""
+  state seq = 0
+  action setDraft(value: string):
+    draft = value
+  action play:
+    command = "play"
+    seq = seq + 1
+  action stopPlay:
+    command = "stop"
+    seq = seq + 1
+  action evLayoutVersion(value: string):
+    layoutVersion = value
+    status = `Layout v${value} received`
+  action evPlayingState(value: string):
+    playing = value
+    status = `Playback ${value}`
+  action evPosition(value: string):
+    position = value
+  action evStatus(value: string):
+    status = value
+  view:
+    scroll width="100%" height="100%" overflow="scroll":
+      column padding=16 gap=10:
+        text "Inbox layout probe (disposable fixture)" font="-exact-headline"
+        text "One question: incoming layout change with unsent draft, focus and playback." font="-exact-caption1"
+        text `Layout v${layoutVersion} · playback ${playing == "true" ? "playing" : "stopped"} · ${position} ms` font="-exact-caption1"
+        text status font="-exact-caption1"
+        if layoutVersion == "1":
+          column gap=6:
+            text "Thread: Harbour closure" font="-exact-body"
+            text "Row A: Morning briefing" font="-exact-caption1"
+            text "Row B: Weather notice" font="-exact-caption1"
+        if layoutVersion == "2":
+          column gap=6:
+            text "New message arrived" font="-exact-title2"
+            text "Thread: Harbour closure" font="-exact-body"
+            text "Row A: Morning briefing" font="-exact-caption1"
+        if layoutVersion == "3":
+          column gap=6:
+            text "Pinned notice" font="-exact-title2"
+            text "New message arrived" font="-exact-body"
+            text "Thread: Harbour closure" font="-exact-body"
+            text "Row A: Morning briefing" font="-exact-caption1"
+            text "Row C: Late update" font="-exact-caption1"
+        row gap=8:
+          input value=draft input=setDraft aria-label="Draft message" placeholder="Unsent draft" border="1px solid -exact-separator" border-radius=8 padding=8 width=330
+          button "Play tone" press=play
+          button "Stop tone" press=stopPlay
+        text "Draft is shared UI state only; no persistence protocol." font="-exact-caption1"
+        item-entry(keyName="bus", prompt="Inbox probe bus", command=command, seq=`${seq}`, layout=layoutVersion, draft=draft, playFlag=playing, width=1, height=1, layoutVersion=evLayoutVersion, playingState=evPlayingState, position=evPosition, status=evStatus)

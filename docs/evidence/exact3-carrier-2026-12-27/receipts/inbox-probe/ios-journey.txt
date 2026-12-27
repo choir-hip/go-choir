@@ -1,0 +1,184 @@
+ms=1798394920696 pid=15281 client=iphone boot url=http://<lan-host>:18960 control=1
+ms=1798394920760 pid=15281 client=iphone poll first layout=1
+ms=1798394930099 pid=15281 client=iphone control tap:Play tone
+ms=1798394930104 pid=15281 client=iphone control tap start=1798394930104 button=Play tone focus=none
+ms=1798394930109 pid=15281 client=iphone command play seq=1 focus=none
+ms=1798394930207 pid=15281 client=iphone playback start ok=true isPlaying=true duration=0.5 focus=none
+ms=1798394930359 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=none
+ms=1798394930959 pid=15281 client=iphone playback tick pos=244 isPlaying=true focus=none
+ms=1798394931559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=none
+ms=1798394931898 pid=15281 client=iphone control snap:playing
+ms=1798394931903 pid=15281 client=iphone snap phase=playing layout=1 draftProp= playing=true focus=none
+ms=1798394931906 pid=15281 client=iphone label phase=playing #1 text=Inbox layout probe (disposable fixture)
+ms=1798394931909 pid=15281 client=iphone label phase=playing #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394931911 pid=15281 client=iphone label phase=playing #3 text=Layout v1 · playback playing · 144 ms
+ms=1798394931913 pid=15281 client=iphone label phase=playing #4 text=Playback true
+ms=1798394931915 pid=15281 client=iphone label phase=playing #5 text=Thread: Harbour closure
+ms=1798394931917 pid=15281 client=iphone label phase=playing #6 text=Row A: Morning briefing
+ms=1798394931918 pid=15281 client=iphone label phase=playing #7 text=Row B: Weather notice
+ms=1798394931920 pid=15281 client=iphone label phase=playing #8 text=Unsent draft
+ms=1798394931922 pid=15281 client=iphone label phase=playing #9 text=Play tone
+ms=1798394931923 pid=15281 client=iphone label phase=playing #10 text=Play tone
+ms=1798394931925 pid=15281 client=iphone label phase=playing #11 text=Stop tone
+ms=1798394931926 pid=15281 client=iphone label phase=playing #12 text=Stop tone
+ms=1798394931928 pid=15281 client=iphone label phase=playing #13 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394931929 pid=15281 client=iphone field phase=playing label=Draft message text= focused=false window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394931930 pid=15281 client=iphone focus phase=playing none
+ms=1798394932159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=none
+ms=1798394932832 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=none
+ms=1798394933359 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=none
+ms=1798394933958 pid=15281 client=iphone playback tick pos=244 isPlaying=true focus=none
+ms=1798394934559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=none
+ms=1798394935159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=none
+ms=1798394935758 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=none
+ms=1798394936418 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=none
+ms=1798394936958 pid=15281 client=iphone playback tick pos=244 isPlaying=true focus=none
+ms=1798394937559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=none
+ms=1798394937698 pid=15281 client=iphone control focus:Draft message
+ms=1798394937877 pid=15281 client=iphone control focus label=Draft message focus=UITextField[aria=Draft message] text= caret=0
+ms=1798394938159 pid=15281 client=iphone playback tick pos=444 isPlaying=true focus=UITextField[aria=Draft message] text= caret=0
+ms=1798394938498 pid=15281 client=iphone control type:Draft message:unsent draft survives v2
+ms=1798394938548 pid=15281 client=iphone control type label=Draft message value=unsent draft survives v2 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394938758 pid=15281 client=iphone playback tick pos=43 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394939359 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394939698 pid=15281 client=iphone control snap:typed
+ms=1798394939701 pid=15281 client=iphone snap phase=typed layout=1 draftProp=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394939705 pid=15281 client=iphone label phase=typed #1 text=Inbox layout probe (disposable fixture)
+ms=1798394939708 pid=15281 client=iphone label phase=typed #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394939711 pid=15281 client=iphone label phase=typed #3 text=Layout v1 · playback playing · 444 ms
+ms=1798394939714 pid=15281 client=iphone label phase=typed #4 text=Playback true
+ms=1798394939715 pid=15281 client=iphone label phase=typed #5 text=Thread: Harbour closure
+ms=1798394939717 pid=15281 client=iphone label phase=typed #6 text=Row A: Morning briefing
+ms=1798394939719 pid=15281 client=iphone label phase=typed #7 text=Row B: Weather notice
+ms=1798394939721 pid=15281 client=iphone label phase=typed #8 text=Play tone
+ms=1798394939722 pid=15281 client=iphone label phase=typed #9 text=Play tone
+ms=1798394939724 pid=15281 client=iphone label phase=typed #10 text=Stop tone
+ms=1798394939726 pid=15281 client=iphone label phase=typed #11 text=Stop tone
+ms=1798394939727 pid=15281 client=iphone label phase=typed #12 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394939729 pid=15281 client=iphone field phase=typed label=Draft message text=unsent draft survives v2 focused=true window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394939730 pid=15281 client=iphone focus phase=typed UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394939959 pid=15281 client=iphone playback tick pos=244 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394940559 pid=15281 client=iphone playback tick pos=345 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394941159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394941759 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394942379 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394942959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394943559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394944120 pid=15281 client=iphone poll layout=2 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394944129 pid=15281 client=iphone layoutProp layout=2 draft=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394944159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394944603 pid=15281 client=iphone focusCheck layout=2 propLayout=2 draftProp=unsent draft survives v2 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394944759 pid=15281 client=iphone playback tick pos=45 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394945359 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394945959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394946299 pid=15281 client=iphone control snap:v2
+ms=1798394946302 pid=15281 client=iphone snap phase=v2 layout=2 draftProp=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394946305 pid=15281 client=iphone label phase=v2 #1 text=Inbox layout probe (disposable fixture)
+ms=1798394946308 pid=15281 client=iphone label phase=v2 #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394946311 pid=15281 client=iphone label phase=v2 #3 text=Layout v2 · playback playing · 44 ms
+ms=1798394946314 pid=15281 client=iphone label phase=v2 #4 text=Layout v2 received
+ms=1798394946316 pid=15281 client=iphone label phase=v2 #5 text=New message arrived
+ms=1798394946318 pid=15281 client=iphone label phase=v2 #6 text=Thread: Harbour closure
+ms=1798394946320 pid=15281 client=iphone label phase=v2 #7 text=Row A: Morning briefing
+ms=1798394946322 pid=15281 client=iphone label phase=v2 #8 text=Play tone
+ms=1798394946325 pid=15281 client=iphone label phase=v2 #9 text=Play tone
+ms=1798394946327 pid=15281 client=iphone label phase=v2 #10 text=Stop tone
+ms=1798394946329 pid=15281 client=iphone label phase=v2 #11 text=Stop tone
+ms=1798394946330 pid=15281 client=iphone label phase=v2 #12 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394946332 pid=15281 client=iphone field phase=v2 label=Draft message text=unsent draft survives v2 focused=true window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394946333 pid=15281 client=iphone focus phase=v2 UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394946634 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394947159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394947759 pid=15281 client=iphone playback tick pos=45 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394948359 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394948959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394949559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394950159 pid=15281 client=iphone playback tick pos=444 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394950759 pid=15281 client=iphone playback tick pos=45 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394951359 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394951959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394952559 pid=15281 client=iphone playback tick pos=345 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394953159 pid=15281 client=iphone playback tick pos=444 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394953759 pid=15281 client=iphone playback tick pos=45 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394953911 pid=15281 client=iphone poll error The request timed out.
+ms=1798394954359 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394954958 pid=15281 client=iphone playback tick pos=244 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394955559 pid=15281 client=iphone playback tick pos=344 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394956167 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394956497 pid=15281 client=iphone control snap:interrupted
+ms=1798394956502 pid=15281 client=iphone snap phase=interrupted layout=2 draftProp=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394956505 pid=15281 client=iphone label phase=interrupted #1 text=Inbox layout probe (disposable fixture)
+ms=1798394956508 pid=15281 client=iphone label phase=interrupted #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394956511 pid=15281 client=iphone label phase=interrupted #3 text=Layout v2 · playback playing · 245 ms
+ms=1798394956513 pid=15281 client=iphone label phase=interrupted #4 text=Layout v2 received
+ms=1798394956515 pid=15281 client=iphone label phase=interrupted #5 text=New message arrived
+ms=1798394956518 pid=15281 client=iphone label phase=interrupted #6 text=Thread: Harbour closure
+ms=1798394956519 pid=15281 client=iphone label phase=interrupted #7 text=Row A: Morning briefing
+ms=1798394956521 pid=15281 client=iphone label phase=interrupted #8 text=Play tone
+ms=1798394956523 pid=15281 client=iphone label phase=interrupted #9 text=Play tone
+ms=1798394956525 pid=15281 client=iphone label phase=interrupted #10 text=Stop tone
+ms=1798394956527 pid=15281 client=iphone label phase=interrupted #11 text=Stop tone
+ms=1798394956528 pid=15281 client=iphone label phase=interrupted #12 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394956529 pid=15281 client=iphone field phase=interrupted label=Draft message text=unsent draft survives v2 focused=true window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394956531 pid=15281 client=iphone focus phase=interrupted UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394956758 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394957358 pid=15281 client=iphone playback tick pos=144 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394957959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394958559 pid=15281 client=iphone playback tick pos=345 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394959159 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394959759 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394960371 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394960959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394961559 pid=15281 client=iphone playback tick pos=345 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394962158 pid=15281 client=iphone playback tick pos=444 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394962417 pid=15281 client=iphone poll recovered
+ms=1798394962423 pid=15281 client=iphone poll layout=3 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394962431 pid=15281 client=iphone layoutProp layout=3 draft=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394962759 pid=15281 client=iphone playback tick pos=45 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394962904 pid=15281 client=iphone focusCheck layout=3 propLayout=3 draftProp=unsent draft survives v2 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394963359 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394963959 pid=15281 client=iphone playback tick pos=245 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394964582 pid=15281 client=iphone playback tick pos=345 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394965161 pid=15281 client=iphone playback tick pos=445 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394965299 pid=15281 client=iphone control snap:v3
+ms=1798394965303 pid=15281 client=iphone snap phase=v3 layout=3 draftProp=unsent draft survives v2 playing=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394965306 pid=15281 client=iphone label phase=v3 #1 text=Inbox layout probe (disposable fixture)
+ms=1798394965309 pid=15281 client=iphone label phase=v3 #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394965312 pid=15281 client=iphone label phase=v3 #3 text=Layout v3 · playback playing · 445 ms
+ms=1798394965314 pid=15281 client=iphone label phase=v3 #4 text=Layout v3 received
+ms=1798394965315 pid=15281 client=iphone label phase=v3 #5 text=Pinned notice
+ms=1798394965317 pid=15281 client=iphone label phase=v3 #6 text=New message arrived
+ms=1798394965319 pid=15281 client=iphone label phase=v3 #7 text=Thread: Harbour closure
+ms=1798394965321 pid=15281 client=iphone label phase=v3 #8 text=Row A: Morning briefing
+ms=1798394965322 pid=15281 client=iphone label phase=v3 #9 text=Row C: Late update
+ms=1798394965324 pid=15281 client=iphone label phase=v3 #10 text=Play tone
+ms=1798394965326 pid=15281 client=iphone label phase=v3 #11 text=Play tone
+ms=1798394965328 pid=15281 client=iphone label phase=v3 #12 text=Stop tone
+ms=1798394965329 pid=15281 client=iphone label phase=v3 #13 text=Stop tone
+ms=1798394965331 pid=15281 client=iphone label phase=v3 #14 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394965332 pid=15281 client=iphone field phase=v3 label=Draft message text=unsent draft survives v2 focused=true window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394965333 pid=15281 client=iphone focus phase=v3 UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394965758 pid=15281 client=iphone playback tick pos=44 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394966359 pid=15281 client=iphone playback tick pos=145 isPlaying=true focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394966899 pid=15281 client=iphone control tap:Stop tone
+ms=1798394966905 pid=15281 client=iphone control tap start=1798394966905 button=Stop tone focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394966909 pid=15281 client=iphone command stop seq=2 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394966918 pid=15281 client=iphone playback stop pos=198 focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394968099 pid=15281 client=iphone control snap:stopped
+ms=1798394968102 pid=15281 client=iphone snap phase=stopped layout=3 draftProp=unsent draft survives v2 playing=false focus=UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
+ms=1798394968104 pid=15281 client=iphone label phase=stopped #1 text=Inbox layout probe (disposable fixture)
+ms=1798394968106 pid=15281 client=iphone label phase=stopped #2 text=One question: incoming layout change with unsent draft, focus and playback.
+ms=1798394968109 pid=15281 client=iphone label phase=stopped #3 text=Layout v3 · playback stopped · 198 ms
+ms=1798394968111 pid=15281 client=iphone label phase=stopped #4 text=Playback false
+ms=1798394968113 pid=15281 client=iphone label phase=stopped #5 text=Pinned notice
+ms=1798394968115 pid=15281 client=iphone label phase=stopped #6 text=New message arrived
+ms=1798394968117 pid=15281 client=iphone label phase=stopped #7 text=Thread: Harbour closure
+ms=1798394968118 pid=15281 client=iphone label phase=stopped #8 text=Row A: Morning briefing
+ms=1798394968120 pid=15281 client=iphone label phase=stopped #9 text=Row C: Late update
+ms=1798394968121 pid=15281 client=iphone label phase=stopped #10 text=Play tone
+ms=1798394968123 pid=15281 client=iphone label phase=stopped #11 text=Play tone
+ms=1798394968125 pid=15281 client=iphone label phase=stopped #12 text=Stop tone
+ms=1798394968127 pid=15281 client=iphone label phase=stopped #13 text=Stop tone
+ms=1798394968128 pid=15281 client=iphone label phase=stopped #14 text=Draft is shared UI state only; no persistence protocol.
+ms=1798394968129 pid=15281 client=iphone field phase=stopped label=Draft message text=unsent draft survives v2 focused=true window=(0.0, 0.0, 430.0, 932.0)
+ms=1798394968131 pid=15281 client=iphone focus phase=stopped UITextField[aria=Draft message] text=unsent draft survives v2 caret=24
