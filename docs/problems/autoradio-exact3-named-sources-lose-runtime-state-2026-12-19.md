@@ -126,3 +126,12 @@ security maintenance for the reachable route. If retiring it, coordinate
 the proxy route, deployment tooling, preview assets, pin and adapter tests.
 Keep shared account sync, API and Exact 2 fixes. Verify the existing hosts
 and links independently before removing the route. No retirement was performed.
+
+## 2026-12-27 — A separate state problem inside a live widget
+
+The [local X3WD fixture](../evidence/exact3-port-texture.md) found a different
+lifetime problem. A same-ID Rust remount retained the reader's duration and
+a stale reported arrival rate. A fresh Web graph used the new rate but reset
+the duration. Neither default knows which cells belong to the reader. Keep
+reported inputs revision-bound and restore compatible reader choices explicitly.
+Real device mounts, concurrent edits and account isolation remain unproved.

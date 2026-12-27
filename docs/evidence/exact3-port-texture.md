@@ -1,0 +1,234 @@
+# A live Texture about a port closure
+
+2026-12-27. Exploratory local experiment, uncalibrated. No shipping code changes.
+Use the existing Exact 3 preview pin `f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8`.
+Compared the [upstream guide](https://github.com/expo/exact/blob/06dacfbc52c086bb3b92cb9aa2b8560db1326868/docs/site/pages/server-driven-ui.md),
+`sdui/host/src/runtime.rs`, `sdui/server/src/jsonl.rs` and Web
+`surface-host.mjs` and `cell-graph.mjs` with upstream `06dacfbc52`.
+These five files were byte-identical. Only the pin ran here.
+
+## The editorial question
+
+How much cargo would wait if a port closed? Illustrative values throughout.
+While Autoradio discusses a port, show the article's map, then a chart.
+The reader changes the closure duration. A reporter corrects the arrival rate.
+An agent revises the model to include diversion through a second port.
+Can we change both data and logic while the reader is still exploring?
+The experiment exercises the calculator inside this proposed article.
+There is no map, audio integration, published article or network service in the probe.
+
+## Results and failure cases
+
+The upstream JSONL compiler emitted six frames. We mounted the final skeleton,
+not a progressive stream. Rust and the Web JS graph under Node consumed the
+same bytes. No model, fork, app recompile or downloaded native module was needed
+to change the expression. Both programs were compiled from data at run time.
+
+| Change | Days | Arrivals/day | Waiting |
+|---|---:|---:|---:|
+| Open A | 3 | 120 | 360 |
+| Reader explores | 7 | 120 | 840 |
+| Input corrected | 7 | 90 | 630 |
+| Reader explores again | 2 | 90 | 180 |
+| B subtracts 10 diverted/day and sets arrivals to 100, Rust automatic migration | 2 | 90 | 160 |
+| B fresh Web graph or different Rust identity | 3 | 100 | 270 |
+| B with the reader's duration and the new source | 2 | 100 | 180 |
+
+Rust [remount_preserving](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/sdui/host/src/runtime.rs#L414)
+copies matching cells by name and kind for the same message ID. It retained
+an obsolete input along with the intended choice. A truncated remount left
+the prior graph intact. A malformed calculation degraded to a placeholder
+with count 1. Reject such a publication before activation. The upstream
+[Web mount](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/web/sdui/src/surface-host.mjs#L569)
+constructs a fresh graph. We explicitly transferred only days. The two valid
+180s have different bases. Test the inputs and revision as well as the result.
+
+## Design for the first real client
+
+- Keep source, evidence, part IDs, revision and assets in Choir. Compile a
+  projection for the installed renderer. Never store X3WD as the only copy.
+  Upstream makes no cross-release compatibility guarantee. Retain text and
+  an accessible table for unsupported clients.
+- Keep source facts immutable per revision. Key local choices by viewer,
+  Texture, part and compatible input semantics, including units and range.
+  Rebuild the next graph offscreen, restore eligible choices, verify its
+  totals and series, then swap atomically. Keep the last good revision on
+  failure. Reject stale deliveries. A fork, account change or newly defined
+  unit must not inherit private state. Fixture indexes are fixed only here.
+- Use the existing article reader for media, transcripts and citations.
+  Use the playback clock and v4 cue IDs to select a part. Preserve manual
+  exploration through seek and pause until the listener resumes following.
+  No widget should gain raw session, file, mail or publication authority.
+- [X3RS and X3WD](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/docs/site/pages/sdui.md)
+  solve different tasks. X3RS arranges a limited screen with registered
+  islands and actions. X3WD handles local formulas, charts and controls.
+  Neither requires replacing the surrounding app. Test embedding a widget
+  in the Exact 2 reader separately from an unmodified Exact 3 app. Compare
+  the same input and revision with the existing v4 implementation.
+- The standard mobile remote screen shows a placeholder per upstream.
+  The demo uses custom native hosts. Linking the widget bridge alone proves
+  no working app integration. First verify actual Web and iOS stock widget
+  mounts, input, focus and theme changes, then Android. Record any native
+  glue separately. No claim of physical-device or browser proof here.
+- Before porting the shell, prove one persistent account-scoped runtime for
+  playback, sync, subscriptions, cancellation and logout across named calls.
+  Exercise every existing theme, stacked overlays, gestures and accessibility
+  without stage replacements. A widget success alone cannot clear a cutover.
+  Upstream maintenance of these preview surfaces remains uncertain.
+
+## Reproduce
+
+Run the following shell block from the Choir root on the lead Mac. It extracts
+the three fenced fixtures below into a temporary directory. Cargo uses the
+local pin and cached dependencies. Remove only that temporary directory after use.
+
+```sh
+set -eu
+X="${EXACT3:-$PWD/.lane/trees/qa-mac/mobile/.exact3-src}"
+export X RUSTUP_TOOLCHAIN=1.100.1
+test "$(git -C "$X" rev-parse HEAD)" = f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8
+D=$(mktemp -d)
+echo "$D"
+mkdir "$D/src"
+cp "$X/Cargo.lock" "$D/"
+python3 - "$D" <<'PY'
+import pathlib, re, sys
+s = pathlib.Path('docs/evidence/exact3-port-texture.md').read_text()
+for lang, path in [('jsonl','news.jsonl'),('rust','src/main.rs'),('js','web.mjs')]:
+    data = re.search(r'^\x60{3}'+lang+r'\n(.*?)^\x60{3}$', s, re.M|re.S).group(1)
+    (pathlib.Path(sys.argv[1])/path).write_text(data)
+PY
+cd "$D"
+cat >Cargo.toml <<EOF2
+[package]
+name="texture-probe"
+version="0.1.0"
+edition="2024"
+[dependencies]
+exact-core={path="$X/engine/core"}
+exact-sdui-server={path="$X/sdui/server"}
+exact-sdui-host={path="$X/sdui/host"}
+exact-sdui-wire={path="$X/sdui/wire"}
+EOF2
+/usr/bin/lockf -k -t 120 ~/.cache/autoradio-mac-build.lock cargo run --offline -j 3
+node web.mjs
+```
+
+```jsonl
+{"op":"init","id":"port","title":"How much cargo waits if a port closes? Illustrative data"}
+{"op":"cell","id":"days","kind":"number","value":3}
+{"op":"cell","id":"daily","kind":"number","value":120}
+{"op":"calc","id":"waiting","expr":"days * daily"}
+{"op":"series","id":"queue","var":"d","from":1,"to":"days","max":30,"x":"d","y":"daily * d"}
+{"op":"node","id":"duration","parent":"root","kind":"slider","cell":"days","min":1,"max":30}
+{"op":"node","id":"total","parent":"root","kind":"kpi","ref":"waiting","label":"Containers waiting"}
+{"op":"node","id":"history","parent":"root","kind":"chart","mark":"area","series":"queue"}
+{"op":"done"}
+```
+
+```rust
+use exact_core::sub_arena::{SubArenaId, SubArenaQuota};
+use exact_sdui_host::{WidgetHost, WidgetRegion};
+use exact_sdui_server::JsonlCompiler;
+use exact_sdui_wire::ScalarValue::Number;
+fn main() {
+    let source = std::fs::read_to_string("news.jsonl").unwrap();
+    let (frames, degraded) = JsonlCompiler::compile_document(&source).unwrap();
+    assert_eq!(degraded, 0);
+    let mut host = WidgetHost::new(1);
+    let mut region = WidgetRegion::new(SubArenaId(1), 101, 111, "Port");
+    let out = region
+        .mount_skeleton_frame(
+            &mut host,
+            &frames[frames.len() - 2].bytes,
+            SubArenaQuota::SANDBOXED_DEFAULT,
+        )
+        .unwrap();
+    println!("{} frames, {:?}", frames.len(), out.rendered_texts);
+    for (index, value, total, len) in [(0, 7., 840., 7), (1, 90., 630., 7), (0, 2., 180., 2)] {
+        let next = region.set_cell(&mut host, index, Number(value)).unwrap();
+        let g = region.graph.as_ref().unwrap();
+        let points = g.series_points(0).unwrap();
+        println!(
+            "{:?} {:?} {:?}",
+            g.cell_values(),
+            next.rendered_texts,
+            points.last()
+        );
+        assert_eq!(points.len(), len);
+        assert_eq!(points.last().unwrap().y, total);
+        assert_eq!(g.calc_value(0), Some(&Number(total)));
+    }
+    std::fs::write("a.bin", &frames[frames.len() - 2].bytes).unwrap();
+    let revised = source
+        .replace("120}", "100}")
+        .replace("days * daily", "days * (daily - 10)")
+        .replace("daily * d", "(daily - 10) * d");
+    let (b, d) = JsonlCompiler::compile_document(&revised).unwrap();
+    assert_eq!(d, 0);
+    let bytes = &b[b.len() - 2].bytes;
+    std::fs::write("b.bin", bytes).unwrap();
+    let q = SubArenaQuota::SANDBOXED_DEFAULT;
+    host.acknowledge_and_bless(101, 111);
+    region
+        .remount_preserving(&mut host, 101, 112, bytes, "Port", q)
+        .unwrap()
+        .unwrap();
+    let g = region.graph.as_ref().unwrap();
+    println!("same identity: {:?} {:?}", g.cell_values(), g.calc_value(0));
+    assert_eq!(g.calc_value(0), Some(&Number(160.)));
+    region.set_cell(&mut host, 1, Number(100.)).unwrap();
+    assert_eq!(
+        region.graph.as_ref().unwrap().calc_value(0),
+        Some(&Number(180.))
+    );
+    host.acknowledge_and_bless(101, 112);
+    assert!(region
+        .remount_preserving(&mut host, 101, 113, &bytes[..8], "broken", q)
+        .is_err());
+    assert_eq!(
+        region.graph.as_ref().unwrap().calc_value(0),
+        Some(&Number(180.))
+    );
+    region
+        .remount_preserving(&mut host, 102, 114, bytes, "Port", q)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        region.graph.as_ref().unwrap().calc_value(0),
+        Some(&Number(270.))
+    );
+    println!("refreshed 180, truncated revision retained 180, different identity 270");
+    let bad = source.replace("days * daily", "missing * daily");
+    let refused = match JsonlCompiler::compile_document(&bad) {
+        Ok((_, d)) => {
+            println!("bad formula degraded={d}");
+            d > 0
+        }
+        Err(_) => true,
+    };
+    assert!(refused);
+}
+```
+
+```js
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const base=process.env.X+"/web/sdui/src/";
+const {decodeFrame,MAGIC_X3WD}=await import(base+"host-core.mjs");
+const {WidgetCellGraph}=await import(base+"cell-graph.mjs");
+const load=file=>new WidgetCellGraph(decodeFrame(readFileSync(file),MAGIC_X3WD));
+function check(g,total){
+  assert.equal(g.calcVals[0].v,total);
+  assert.equal(g.seriesVals[0].at(-1)[1],total);
+  console.log("Web",g.vals.map(v=>v.v),total);
+}
+const a=load("a.bin");
+check(a,360);
+a.setCell(0,{k:0,v:7}); check(a,840);
+a.setCell(1,{k:0,v:90}); check(a,630);
+a.setCell(0,{k:0,v:2}); check(a,180);
+const b=load("b.bin");
+check(b,270);
+b.setCell(0,a.vals[0]); check(b,180);
+```

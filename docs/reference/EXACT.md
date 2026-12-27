@@ -938,3 +938,10 @@ authenticated session for that same account. Reload, cancel a second
 attempt, sign out and check the cookie session and desktop wipe after
 reload. Check that no browser request uses app key endpoints. Never log
 credentials. The local public relay cannot perform this proof.
+
+## Exact 3 research only, 2026-12-27
+
+The owner reopened feasibility research around a dynamic Texture. The shipping
+pin and parked cutover stand. See the [port closure experiment](../evidence/exact3-port-texture.md)
+for the X3WD reactive program, upstream sources, cross-runtime results and
+mobile proof still owed. Try upstream widget hosting before porting the shell.
