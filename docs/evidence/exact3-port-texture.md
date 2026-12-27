@@ -571,3 +571,9 @@ for(let days=1;days<=30;days++){
   }
 }
 ```
+
+The iPhone fixture served the same 220 bytes and the owner observed 770
+change to 630 with the slider untouched. Both phones converged despite
+different prior rates. This confirms the narrow K26-C4 experiment. The
+iPhone build still uses the single test hash. Do not ship that binding.
+No production article, persistent fork or public route changed.

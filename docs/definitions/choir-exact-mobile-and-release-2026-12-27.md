@@ -120,9 +120,9 @@ now:
     claim: Published constants in the calculation update while the reader keeps the selected duration.
     test: Require 630 at seven days on both phones and a second formula revision on Android.
     edge: missing_oracle
-    delta_o: Compare both prior rates against the same replacement payload without reinstalling.
+    delta_o: Both phones reached 630 with the same bytes. Android then moved to 720 and refreshed to 960 at eight days.
     scope_if_supported: Only the tested mobile widget and revision sequence.
-    status: testing
+    status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both phones kept seven days but also retained a stale rate. Content-specific quarantine allowed Android to mount a valid update after two rejections.
-    main_uncertainty: Can a published correction replace the old rate without resetting the slider?
-    next_observation: Send the same revised program to both mounted views. Re-entry and iPhone quarantine remain open.
+    believed_state: Both providers preserved seven days and accepted the corrected published formula. Android isolated rejected bytes by content. The iPhone test still uses one hash.
+    main_uncertainty: Can the reader reopen offline and recover from a bad revision on both platforms without losing or crossing documents?
+    next_observation: Verify content-specific quarantine on iPhone, then test offline re-entry and identity isolation. Capture the matched Exact 2 baseline in parallel.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
+  next_action: Review the public bindings and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
 ---
 
