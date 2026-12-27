@@ -59,3 +59,10 @@ incomplete errors and must not read as "no updates". The Go toolchain lag is
 reported but not upgraded here; upgrading `flake.nix`, `go.mod` toolchain and
 CI pins remains a separate reviewed change. `cmd/desktop` upgrades still need
 a Mac build and launch check outside Linux CI.
+
+### Landing runner compatibility
+
+At 004b6bddc9 the fixture passed directly but failed Bash syntax checking at
+line 17. The landing runner invokes every GitHub test with Bash. Keep Python
+fixtures behind a Bash entry point and exercise that invocation in gates.
+The complete fallback landing suite remains unverified.

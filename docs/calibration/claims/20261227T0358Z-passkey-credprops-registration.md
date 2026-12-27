@@ -6,7 +6,11 @@ kind: landing
 p: 0.85
 settle_by: 2026-12-30T00:00Z
 evidence_source: the GitHub Actions lane or integration CI auth test run for the commit carrying the credProps/PRF registration and recovery fix, read from the job log
-status: open
+status: settled
+settled: 2026-12-27T04:21Z
+outcome: false
+evidence: Superseded by 20261227T0408Z-passkey-recovery-credprops-only. CI 52054098852 gave no passing auth receipt. The locked auth suite on the corrected tree 004b6bddc9 rejects unsolicited recovery PRF and preserves the original salt. The predicted recovery capability was intentionally rejected. Lane evidence preceded main.
+brier: 0.7225
 ---
 Explicitly requesting `credProps` and the bare PRF probe in both normal
 registration begin and recovery verify, while keeping go-webauthn v0.18.2's
