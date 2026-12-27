@@ -40,8 +40,6 @@ object ClipFingerprint {
             r[i] = j
         }
     }
-    private val re = DoubleArray(frameLen)
-    private val im = DoubleArray(frameLen)
 
     data class Match(val pos: Int, val peak: Double, val second: Double) {
         val margin: Double get() = peak - second
@@ -54,6 +52,9 @@ object ClipFingerprint {
         if (pcm.size < frameLen) return ByteArray(0)
         val frames = (pcm.size - frameLen) / hop + 1
         val out = ByteArray(frames * bands)
+        // Per-call work buffers: ClipFingerprint is a process-wide singleton, so concurrent track calls must not share FFT state.
+        val re = DoubleArray(frameLen)
+        val im = DoubleArray(frameLen)
         var at = 0
         for (f in 0 until frames) {
             val start = f * hop

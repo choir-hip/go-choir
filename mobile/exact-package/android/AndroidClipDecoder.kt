@@ -15,7 +15,13 @@ import kotlin.math.sin
  * Native because only the platform has MediaExtractor/MediaCodec; the fingerprint and locator around it are shared Kotlin.
  */
 class AndroidClipDecoder : ClipDecoding {
+    companion object {
+        private const val MAX_SAMPLE_RATE = 384_000
+        private const val MAX_CHANNELS = 8
+    }
+
     override fun pcm16k(file: File): ShortArray {
+        if (file.length() > MAX_CLIP_WINDOW_BYTES.toLong()) throw IllegalStateException("clip window exceeds the 32 MiB cap")
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -42,7 +48,8 @@ class AndroidClipDecoder : ClipDecoding {
             var channels = intOf(format, MediaFormat.KEY_CHANNEL_COUNT, 2)
             var encoding = intOf(format, MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             val resampler = StreamingResampler()
-            if (sampleRate > 0 && channels > 0) resampler.configure(sampleRate)
+            checkFormat(sampleRate, channels)
+            resampler.configure(sampleRate)
             while (!outputDone) {
                 if (!inputDone) {
                     val inIndex = decoder.dequeueInputBuffer(10_000)
@@ -70,7 +77,8 @@ class AndroidClipDecoder : ClipDecoding {
                         sampleRate = intOf(outFormat, MediaFormat.KEY_SAMPLE_RATE, sampleRate)
                         channels = intOf(outFormat, MediaFormat.KEY_CHANNEL_COUNT, channels)
                         encoding = intOf(outFormat, MediaFormat.KEY_PCM_ENCODING, encoding)
-                        if (sampleRate > 0 && channels > 0) resampler.configure(sampleRate)
+                        checkFormat(sampleRate, channels)
+                        resampler.configure(sampleRate)
                         idle = 0
                     }
                     outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
@@ -103,6 +111,11 @@ class AndroidClipDecoder : ClipDecoding {
     private fun intOf(format: MediaFormat, key: String, fallback: Int): Int =
         if (format.containsKey(key)) runCatching { format.getInteger(key) }.getOrDefault(fallback) else fallback
 
+    private fun checkFormat(sampleRate: Int, channels: Int) {
+        if (sampleRate <= 0 || sampleRate > MAX_SAMPLE_RATE) throw IllegalStateException("unsupported audio sample rate in clip window")
+        if (channels <= 0 || channels > MAX_CHANNELS) throw IllegalStateException("unsupported channel count in clip window")
+    }
+
     /** Mono mix, then a 12-tap windowed-sinc low-pass to 16 kHz (bypassed at 16 kHz). */
     private class StreamingResampler {
         private var rate = 16_000
@@ -112,7 +125,7 @@ class AndroidClipDecoder : ClipDecoding {
         private var encoding = AudioFormat.ENCODING_PCM_16BIT
         private var carry = ByteArray(0)
         private val mono = FloatBuffer()
-        private val out = ShortBuffer()
+        private val out = ShortBuffer(MAX_CLIP_PCM_SAMPLES)
         private var buffer = FloatArray(0)
         private var bufferStart = 0L
         private var totalIn = 0L
@@ -250,11 +263,15 @@ class AndroidClipDecoder : ClipDecoding {
         fun toArray(): FloatArray = data.copyOf(size)
     }
 
-    private class ShortBuffer {
-        private var data = ShortArray(1 shl 16)
+    private class ShortBuffer(private val limit: Int) {
+        private var data = ShortArray(minOf(1 shl 16, limit.coerceAtLeast(1)))
         private var size = 0
         fun add(v: Short) {
-            if (size == data.size) data = data.copyOf(data.size * 2)
+            if (size >= limit) throw IllegalStateException("decoded audio exceeds the PCM cap")
+            if (size == data.size) {
+                val next = minOf(limit, maxOf(size + 1, data.size * 2))
+                data = data.copyOf(next)
+            }
             data[size++] = v
         }
         fun toArray(): ShortArray = data.copyOf(size)

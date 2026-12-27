@@ -4,9 +4,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -66,11 +71,15 @@ sealed class ClipLocation {
 interface ClipLocating {
     suspend fun locate(clip: PodcastClip): ClipLocation
     fun discard(clip: PodcastClip)
+    /** Discard one exact located file, never a newer file that reused the same clip id. */
+    fun discardLocated(located: LocatedClip) {}
     fun wipe() {}
 }
 
 const val MAX_PLAUSIBLE_TOTAL_BYTES: Long = 1L shl 40
 const val MAX_CLIP_WINDOW_BYTES: Int = 32 shl 20
+/** Conservative 16 kHz mono PCM bound: 30 minutes (28.8M samples, 57.6 MB), above the longest observed clip plus margins. */
+const val MAX_CLIP_PCM_SAMPLES: Int = 16_000 * 60 * 30
 
 /** The concrete total in a Content-Range header (a range or a star range, over total); null for a star total, implausible or malformed values. */
 fun contentRangeTotal(value: String?): Long? {
@@ -189,27 +198,91 @@ class ClipLocator(
     val container: ClipContainer = Mp3Container,
     val directory: File = File(System.getProperty("java.io.tmpdir") ?: ".", "autoradio-clips"),
     var margin: Double = 300.0,
+    var maxDecodedSamples: Int = MAX_CLIP_PCM_SAMPLES,
     var fetchDeadline: Double = 90.0,
     var log: (String) -> Unit = { println(it) },
     private val now: () -> Long = { System.currentTimeMillis() },
 ) : ClipLocating {
+    private data class FileTicket(val generation: Long, val token: Long)
+    private data class OwnedFile(val token: Long, val file: File)
+
+    private val filesLock = Any()
+    private var filesGeneration = 0L
+    private var nextFileToken = 0L
+    private val latestTokens = HashMap<String, Long>()
+    private val ownedFiles = HashMap<String, OwnedFile>()
+
     init {
-        runCatching { directory.deleteRecursively() }
-        directory.mkdirs()
+        synchronized(filesLock) {
+            runCatching { directory.deleteRecursively() }
+            directory.mkdirs()
+        }
     }
 
-    private fun path(id: String, ext: String): File {
+    private fun path(id: String, ext: String, token: Long): File {
         val safe = id.filter { it.isLetterOrDigit() || it == '-' }
-        return File(directory, "$safe.$ext")
+        return File(directory, "$safe-$token.$ext")
+    }
+
+    private fun beginTicket(clipID: String): FileTicket = synchronized(filesLock) {
+        val token = ++nextFileToken
+        latestTokens[clipID] = token
+        FileTicket(filesGeneration, token)
+    }
+
+    private fun keepFile(clipID: String, ext: String, bytes: ByteArray, ticket: FileTicket): File? = synchronized(filesLock) {
+        if (ticket.generation != filesGeneration || latestTokens[clipID] != ticket.token) return@synchronized null
+        directory.mkdirs()
+        val target = path(clipID, ext, ticket.token)
+        val tmp = File(directory, ".$clipID-${ticket.token}-${UUID.randomUUID()}.tmp")
+        try {
+            tmp.writeBytes(bytes)
+            try { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
+            catch (_: AtomicMoveNotSupportedException) { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+        } finally {
+            if (tmp.exists()) runCatching { tmp.delete() }
+        }
+        ownedFiles[clipID] = OwnedFile(ticket.token, target)
+        target
+    }
+
+    private fun discardTicket(clipID: String, ticket: FileTicket) {
+        synchronized(filesLock) {
+            if (latestTokens[clipID] == ticket.token) latestTokens.remove(clipID)
+            val owned = ownedFiles[clipID]
+            if (owned != null && owned.token == ticket.token) {
+                ownedFiles.remove(clipID)
+                runCatching { owned.file.delete() }
+            }
+        }
     }
 
     override fun discard(clip: PodcastClip) {
-        runCatching { path(clip.clipID, container.fileExtension).delete() }
+        synchronized(filesLock) {
+            latestTokens.remove(clip.clipID)
+            ownedFiles.remove(clip.clipID)?.let { runCatching { it.file.delete() } }
+        }
+    }
+
+    override fun discardLocated(located: LocatedClip) {
+        synchronized(filesLock) {
+            val file = located.file
+            val parent = runCatching { file.canonicalFile.parentFile }.getOrNull()
+            val ours = runCatching { parent == directory.canonicalFile }.getOrDefault(false)
+            if (ours) runCatching { file.delete() }
+            val it = ownedFiles.entries.iterator()
+            while (it.hasNext()) if (it.next().value.file == file) it.remove()
+        }
     }
 
     override fun wipe() {
-        runCatching { directory.deleteRecursively() }
-        directory.mkdirs()
+        synchronized(filesLock) {
+            filesGeneration += 1
+            latestTokens.clear()
+            ownedFiles.clear()
+            runCatching { directory.deleteRecursively() }
+            directory.mkdirs()
+        }
     }
 
     private sealed class Outcome {
@@ -232,14 +305,16 @@ class ClipLocator(
     )
 
     override suspend fun locate(clip: PodcastClip): ClipLocation {
+        val ticket = beginTicket(clip.clipID)
         return try {
-            withContext(Dispatchers.IO) { locateBlocking(clip) }
+            withContext(Dispatchers.IO) { locateBlocking(clip, ticket) }
         } catch (_: CancellationException) {
+            discardTicket(clip.clipID, ticket)
             ClipLocation.Refused("cancelled")
         }
     }
 
-    private suspend fun locateBlocking(clip: PodcastClip): ClipLocation {
+    private suspend fun locateBlocking(clip: PodcastClip, ticket: FileTicket): ClipLocation {
         val rec = clip.fingerprint
         if (rec == null || !rec.isUsable) return refuse(clip, "the clip has no usable fingerprint")
         val head = ClipFingerprint.unpack(rec.head) ?: return refuse(clip, "the clip has no usable fingerprint")
@@ -252,7 +327,7 @@ class ClipLocator(
         hi = minOf(hi, lo + MAX_CLIP_WINDOW_BYTES - 1)
         if (hi <= lo) return refuse(clip, "the window is empty")
 
-        var result = runWindow(clip, rec, head, tail, lo, hi, baseFrom, fetchDeadline)
+        var result = runWindow(clip, rec, head, tail, lo, hi, baseFrom, fetchDeadline, ticket)
         var shiftedDelta: Long? = null
         if (result.outcome is Outcome.Miss && currentCoroutineContext().isActive) {
             val liveTotal = result.liveTotalBytes
@@ -269,7 +344,7 @@ class ClipLocator(
                     val remaining = fetchDeadline - (now() - t0) / 1000.0
                     if (hi2 > lo2 && (lo2 != lo || hi2 != hi) && remaining > 0) {
                         shiftedDelta = delta
-                        result = runWindow(clip, rec, head, tail, lo2, hi2, from2, remaining)
+                        result = runWindow(clip, rec, head, tail, lo2, hi2, from2, remaining, ticket)
                     }
                 }
             }
@@ -287,7 +362,7 @@ class ClipLocator(
 
     private suspend fun runWindow(
         clip: PodcastClip, rec: ClipFingerprintRecord, head: ByteArray, tail: ByteArray,
-        lo: Long, hi: Long, from: Double, deadlineSeconds: Double,
+        lo: Long, hi: Long, from: Double, deadlineSeconds: Double, ticket: FileTicket,
     ): PassResult {
         val t0 = now()
         fun ms(since: Long): Int = (now() - since).toInt()
@@ -323,6 +398,9 @@ class ClipLocator(
             runCatching { tmp.delete() }
         }
         val decodeMs = ms(t1)
+        if (pcm.size > maxDecodedSamples) {
+            return PassResult(Outcome.Refused("decode failed (decoded audio exceeds the PCM cap)"), bytes = aligned.size, fetchMs = fetchMs, decodeMs = decodeMs, resolvedURL = resolved, liveTotalBytes = liveTotal)
+        }
         if (!currentCoroutineContext().isActive) {
             return PassResult(Outcome.Refused("cancelled"), bytes = aligned.size, fetchMs = fetchMs, decodeMs = decodeMs, resolvedURL = resolved, liveTotalBytes = liveTotal)
         }
@@ -376,10 +454,12 @@ class ClipLocator(
         if (!currentCoroutineContext().isActive) {
             return PassResult(Outcome.Refused("cancelled"), bytes = aligned.size, fetchMs = fetchMs, decodeMs = decodeMs, fpMs = fpMs, h = h, t = t, offset = est, resolvedURL = resolved, liveTotalBytes = liveTotal)
         }
-        val file = path(clip.clipID, container.fileExtension)
-        try { file.writeBytes(bytes) } catch (e: Exception) {
+        val file = try { keepFile(clip.clipID, container.fileExtension, bytes, ticket) } catch (e: Exception) {
             return fail("could not keep the clip (${e.message ?: e.javaClass.simpleName})", false)
-        }
+        } ?: return PassResult(
+            Outcome.Refused("cancelled"), bytes = aligned.size, fetchMs = fetchMs, decodeMs = decodeMs,
+            fpMs = fpMs, h = h, t = t, offset = est, resolvedURL = resolved, liveTotalBytes = liveTotal,
+        )
         val clipEnd = maxOf(0.0, rec.start + est + length)
         val located = LocatedClip(file, length, est, bytes.size, resolved, clipEnd)
         return PassResult(Outcome.Located(located), bytes = aligned.size, fetchMs = fetchMs, decodeMs = decodeMs, fpMs = fpMs, h = h, t = t, offset = est, resolvedURL = resolved, liveTotalBytes = liveTotal)
@@ -403,33 +483,40 @@ class HttpUrlClipFetcher(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) : ClipRangeFetching {
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "choir-clip-fetch").apply { isDaemon = true } }
+    private val watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "choir-clip-fetch-deadline").apply { isDaemon = true } }
 
     override suspend fun fetch(url: String, range: LongRange, deadlineSeconds: Double): ClipFetchResult {
+        if (!deadlineSeconds.isFinite() || deadlineSeconds <= 0) throw ClipFetchError(message = "deadline")
+        val rawBudgetMs = deadlineSeconds * 1000.0
+        val budgetMs = if (rawBudgetMs >= Long.MAX_VALUE / 4.0) Long.MAX_VALUE / 4 else maxOf(1L, rawBudgetMs.toLong())
         val began = now()
+        val deadlineAt = if (began > Long.MAX_VALUE - budgetMs) Long.MAX_VALUE else began + budgetMs
         var retried = false
         while (true) {
             currentCoroutineContext().ensureActive()
-            if (deadlineSeconds <= 0) throw ClipFetchError(message = "deadline")
+            val leftMs = deadlineAt - now()
+            if (leftMs <= 0) throw ClipFetchError(message = "deadline")
             try {
-                return attemptAsync(url, range, deadlineSeconds)
+                return attemptAsync(url, range, deadlineAt)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ClipFetchError) {
-                val elapsed = (now() - began) / 1000.0
-                if (!e.transient || retried || deadlineSeconds - elapsed <= retryBackoffMs / 1000.0 || !currentCoroutineContext().isActive) throw e
+                val remainingMs = deadlineAt - now()
+                if (remainingMs <= 0) throw ClipFetchError(message = "deadline")
+                if (!e.transient || retried || remainingMs <= retryBackoffMs || !currentCoroutineContext().isActive) throw e
                 retried = true
                 delay(retryBackoffMs)
             }
         }
     }
 
-    private suspend fun attemptAsync(url: String, range: LongRange, deadlineSeconds: Double): ClipFetchResult =
+    private suspend fun attemptAsync(url: String, range: LongRange, deadlineAt: Long): ClipFetchResult =
         suspendCancellableCoroutine { cont ->
             val connection = AtomicReference<HttpURLConnection?>(null)
             cont.invokeOnCancellation { runCatching { connection.get()?.disconnect() } }
             pool.execute {
                 try {
-                    val result = attemptBlocking(url, range, deadlineSeconds, connection)
+                    val result = attemptBlocking(url, range, deadlineAt, connection)
                     if (cont.isActive) cont.resume(result)
                 } catch (e: Throwable) {
                     if (cont.isActive) cont.resumeWithException(e)
@@ -437,14 +524,25 @@ class HttpUrlClipFetcher(
             }
         }
 
-    private fun attemptBlocking(url: String, range: LongRange, deadlineSeconds: Double, connection: AtomicReference<HttpURLConnection?>): ClipFetchResult {
-        val timeoutMs = (maxOf(10.0, minOf(deadlineSeconds, 60.0)) * 1000).toInt()
+    private fun attemptBlocking(url: String, range: LongRange, deadlineAt: Long, connection: AtomicReference<HttpURLConnection?>): ClipFetchResult {
+        val timedOut = AtomicBoolean(false)
+        val untilDeadline = deadlineAt - now()
+        if (untilDeadline <= 0) throw ClipFetchError(message = "deadline")
+        val alarm = watchdog.schedule({
+            timedOut.set(true)
+            runCatching { connection.get()?.disconnect() }
+        }, maxOf(1L, untilDeadline), TimeUnit.MILLISECONDS)
+        fun deadline(): Nothing = throw ClipFetchError(message = "deadline")
         var current = url
         var redirects = 0
         var active: HttpURLConnection? = null
         try {
             while (true) {
-                if (Thread.currentThread().isInterrupted) throw ClipFetchError(message = "deadline")
+                if (Thread.currentThread().isInterrupted) deadline()
+                if (timedOut.get() || now() >= deadlineAt) deadline()
+                val remainingMs = deadlineAt - now()
+                if (remainingMs <= 0) deadline()
+                val timeoutMs = minOf(remainingMs, Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
                 val u = try { URL(current) } catch (_: Exception) { throw ClipFetchError(message = "transport(bad url)") }
                 val conn = u.openConnection() as HttpURLConnection
                 active = conn
@@ -478,6 +576,7 @@ class HttpUrlClipFetcher(
                 conn.inputStream.use { input ->
                     val buf = ByteArray(8192)
                     while (read < limit) {
+                        if (timedOut.get() || now() >= deadlineAt) deadline()
                         val n = input.read(buf, 0, minOf(buf.size, limit - read))
                         if (n < 0) break
                         out.write(buf, 0, n)
@@ -485,13 +584,17 @@ class HttpUrlClipFetcher(
                     }
                 }
                 conn.disconnect()
+                if (timedOut.get() || now() >= deadlineAt) deadline()
                 return ClipFetchResult(out.toByteArray(), resolved, total)
             }
         } catch (e: ClipFetchError) {
+            if (timedOut.get() || now() >= deadlineAt) throw ClipFetchError(message = "deadline")
             throw e
         } catch (e: Exception) {
+            if (timedOut.get() || now() >= deadlineAt) throw ClipFetchError(message = "deadline")
             throw ClipFetchError(transient = true, message = "transport(${e.javaClass.simpleName}: ${e.message ?: ""})")
         } finally {
+            alarm.cancel(false)
             runCatching { active?.disconnect() }
             connection.set(null)
         }

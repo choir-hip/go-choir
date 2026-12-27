@@ -305,6 +305,98 @@ class DeckControllerClipTest {
         assertTrue(ended3.rendered)
     }
 
+    @Test fun seeksAndClearEndDuringLocateAreQueuedAndPreviousUsesMeasuredStart() = runBlocking {
+        val (served, rec) = shifted()
+        val gated = GatedFetch(served)
+        val r = rig(gated)
+        val playing = r.controller.playAsync(clipItem(rec))
+        gated.entered.await()
+        r.controller.act("seekTo", 20.0)
+        r.controller.act("seekBy", 5.0)
+        gated.release()
+        playing.join()
+        eventually("clip playing") { r.engine.played.any { it.id == "c1" } }
+        val local = r.engine.played.first { it.id == "c1" }
+        assertEquals(15.0, local.seconds, 0.2)                     // 25 episode - baseStart 10
+        assertEquals(25.0, r.controller.snapshot().seconds, 0.5)
+
+        val gated2 = GatedFetch(served)
+        val r2 = rig(gated2)
+        val p2 = r2.controller.playAsync(clipItem(rec, id = "c2"))
+        gated2.entered.await()
+        r2.controller.act("clearEnd")
+        gated2.release()
+        p2.join()
+        eventually("clip playing after queued clearEnd") { r2.engine.played.any { it.id == "c2" } }
+        assertEquals("", r2.controller.current?.clipRecord)
+        assertTrue("clearEnd during locate must be queued, not sent to the stopped engine", r2.engine.calls.none { it == "clearEnd" })
+        r2.engine.ended()
+        eventually("episode continued after queued clearEnd") { r2.engine.played.size == 2 }
+        assertEquals(rec.start + 7.3 + 30.0, r2.engine.played[1].seconds, 0.3)
+        r2.controller.remotePrevious()
+        assertEquals("seek:${rec.start + 7.3}", r2.engine.calls.last())
+    }
+
+    @Test fun prefetchIsBoundedToTheNextEligibleHeldClip() = runBlocking {
+        val (served, rec) = shifted()
+        val f = ServedFile(served)
+        val r = rig(f)
+        assertTrue(r.controller.play(speech("a")))
+        r.controller.enqueue(clipItem(rec, id = "c1"))
+        r.controller.enqueue(clipItem(rec, id = "c2"))
+        r.controller.enqueue(clipItem(rec, id = "c3"))
+        eventually("first prefetch done") { r.lines.any { it.contains("id=clip-c10000000000") && it.contains("ok=true") } }
+        delay(50)
+        assertEquals("only the next eligible held clip is prefetched", 1, f.calls)
+        r.engine.ended()
+        eventually("first clip playing") { r.engine.played.any { it.id == "c1" } }
+        eventually("next held clip prefetched") { f.calls == 2 }
+        delay(50)
+        assertEquals("later held clips wait until they are next", 2, f.calls)
+        assertTrue(r.lines.any { it.contains("id=clip-c20000000000") && it.contains("ok=true") })
+        assertTrue(r.lines.none { it.contains("id=clip-c30000000000") })
+    }
+
+    @Test fun endingAClipKeepsANextPrefetchThatReusesTheSameClipId() = runBlocking {
+        val (served, rec) = shifted()
+        val f = ServedFile(served)
+        val r = rig(f)
+        val sharedRecord = clipRecordJSON(rec, "clip-0000000000aa", "https://example.test/ep.mp3")
+        val first = clipItem(rec, id = "c1").copy(clipRecord = sharedRecord)
+        val second = clipItem(rec, id = "c2").copy(clipRecord = sharedRecord)
+        assertTrue(r.controller.play(speech("a")))
+        r.engine.sound()
+        delay(10)
+        r.controller.enqueue(first)
+        r.controller.enqueue(second)
+        eventually("first prefetch done") { f.calls == 1 }
+        r.engine.ended()
+        eventually("first clip playing") { r.engine.played.any { it.id == "c1" } }
+        r.engine.sound()
+        delay(10)
+        val firstFile = File(java.net.URI(r.engine.played.first { it.id == "c1" }.url))
+        eventually("next same-id clip prefetched") { f.calls == 2 }
+        eventually("second located file exists") { r.dir.listFiles().orEmpty().count { it.extension == "wav" } == 2 }
+        val nextFile = r.dir.listFiles().orEmpty().first { it.extension == "wav" && it != firstFile }
+        r.controller.skip()
+        eventually("second clip playing") { r.engine.played.any { it.id == "c2" } }
+        assertEquals("ending the old item must not discard the next same-id locate", 2, f.calls)
+        assertTrue("the next prefetched file survives the old item's cleanup", nextFile.isFile)
+        assertEquals(nextFile, File(java.net.URI(r.engine.played.first { it.id == "c2" }.url)))
+    }
+
+    @Test fun releaseCleansLocatedPrefetchFile() = runBlocking {
+        val (served, rec) = shifted()
+        val f = ServedFile(served)
+        val r = rig(f)
+        assertTrue(r.controller.play(speech("a")))
+        r.controller.enqueue(clipItem(rec))
+        eventually("prefetch done") { r.lines.any { it.contains("ok=true") } }
+        assertTrue("prefetched clip file exists before release", r.dir.listFiles().orEmpty().any { it.extension == "wav" })
+        r.controller.release()
+        assertTrue("release removes located clip files", r.dir.listFiles().orEmpty().isEmpty())
+    }
+
     @Test fun trimDropsPrefetchAndSkipRemovesActiveFile() = runBlocking {
         val (served, rec) = shifted()
         val f = ServedFile(served)

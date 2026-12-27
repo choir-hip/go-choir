@@ -24,11 +24,13 @@ class DeckController(
     private val locator: ClipLocating? = null,
 ) : DeckEngineHost {
     private val mutex = Mutex()
-    private data class Prefetch(val clip: PodcastClip, val result: Deferred<ClipLocation>)
+    private data class Prefetch(val clip: PodcastClip, val result: Deferred<ClipLocation>, val ownerItemId: String)
     private data class ActiveClip(val itemId: String, val clip: PodcastClip, val located: LocatedClip, var kept: Boolean)
+    private data class PendingClip(val generation: Long, val itemId: String, var seekTarget: Double? = null, var keepListening: Boolean = false)
     private data class Handoff(val item: DeckItem, val clip: PodcastClip, val clipEnd: Double, val url: String)
     private val prefetches = LinkedHashMap<String, Prefetch>()
     private var activeClip: ActiveClip? = null
+    private var pendingClip: PendingClip? = null
     private var continuedClipStart: Pair<String, Double>? = null
     var current: DeckItem? = null
         private set
@@ -82,30 +84,38 @@ class DeckController(
         return p.copy(seconds = base + p.seconds, duration = duration)
     }
 
-    private fun prefetchLocked(clip: PodcastClip): Prefetch {
+    private fun prefetchLocked(clip: PodcastClip, ownerItemId: String): Prefetch {
         prefetches[clip.clipID]?.let { return it }
         val loc = locator
         val result: Deferred<ClipLocation> =
             if (loc != null) scope.async { loc.locate(clip) }
             else scope.async { ClipLocation.Refused("locator unavailable") }
-        val task = Prefetch(clip, result)
+        val task = Prefetch(clip, result, ownerItemId)
         prefetches[clip.clipID] = task
         return task
     }
 
-    private fun prefetchHeldLocked() {
+    private fun nextPrefetchableHeldLocked(): Pair<DeckItem, PodcastClip>? {
         for (item in held) {
             val clip = clipOf(item) ?: continue
-            if (clip.isRelocatable) prefetchLocked(clip)
+            if (clip.isRelocatable) return item to clip
         }
+        return null
     }
 
-    /** Drop prefetched clips that are neither the item on air, its active cut, nor any held item. */
+    /** Prefetch at most the next eligible held clip, and not a second locate while the current clip is still locating. */
+    private fun prefetchHeldLocked() {
+        if (pendingClip != null) return
+        val (item, clip) = nextPrefetchableHeldLocked() ?: return
+        prefetchLocked(clip, item.id)
+    }
+
+    /** Drop prefetched clips that are neither the item on air, its active cut, nor the next eligible held clip. */
     private fun prunePrefetchedLocked() {
         val keep = HashSet<String>()
         clipOf(current)?.let { keep.add(it.clipID) }
         activeClip?.let { keep.add(it.clip.clipID) }
-        for (h in held) clipOf(h)?.takeIf { it.isRelocatable }?.let { keep.add(it.clipID) }
+        nextPrefetchableHeldLocked()?.let { keep.add(it.second.clipID) }
         for (id in prefetches.keys.toList()) {
             if (id in keep) continue
             val task = prefetches.remove(id) ?: continue
@@ -118,18 +128,17 @@ class DeckController(
         val active = activeClip ?: return
         if (itemId != null && active.itemId != itemId) return
         activeClip = null
-        locator?.discard(active.clip)
-        prefetches.remove(active.clip.clipID)?.let { task ->
-            task.result.cancel()
-            locator?.discard(task.clip)
-        }
+        locator?.discardLocated(active.located)
     }
 
     private fun cleanupItemClipsLocked(item: DeckItem) {
         discardActiveClipLocked(item.id)
+        pendingClip?.takeIf { it.itemId == item.id }?.let { pendingClip = null }
         val clip = clipOf(item)
         if (clip != null) {
-            prefetches.remove(clip.clipID)?.let { task ->
+            val task = prefetches[clip.clipID]
+            if (task != null && task.ownerItemId == item.id) {
+                prefetches.remove(clip.clipID)
                 task.result.cancel()
                 locator?.discard(clip)
             }
@@ -168,8 +177,18 @@ class DeckController(
     suspend fun trim(keeping: Int) {
         mutex.withLock {
             val n = keeping.coerceAtLeast(0)
-            if (held.size > n) { held = held.take(n); prunePrefetchedLocked(); changed() }
+            if (held.size > n) { held = held.take(n); prefetchHeldLocked(); prunePrefetchedLocked(); changed() }
         }
+    }
+
+    private fun locatingPendingLocked(cur: DeckItem): PendingClip? =
+        pendingClip?.takeIf { it.generation == generation && it.itemId == cur.id }
+
+    private fun episodeStartOf(item: DeckItem, clip: PodcastClip?): Double {
+        val base = clip?.fingerprint?.start ?: clip?.start ?: 0.0
+        val seconds = DeckContract.finite(item.seconds)
+        val start = DeckContract.finite(item.start)
+        return maxOf(base, if (seconds > 0) seconds else 0.0, start)
     }
 
     suspend fun act(op: String, value: Double = 0.0) {
@@ -187,10 +206,24 @@ class DeckController(
                     val local = if (v >= base) minOf(active.located.seconds, maxOf(0.0, v - base)) else 0.0
                     engine.seekTo(local)
                 } else {
-                    engine.seekTo(DeckContract.finite(value))
+                    val pending = cur?.let { locatingPendingLocked(it) }
+                    if (pending != null) pending.seekTarget = DeckContract.finite(value)
+                    else engine.seekTo(DeckContract.finite(value))
                 }
             }
-            "seekBy" -> if (current?.kind == "audio") engine.seekBy(DeckContract.finite(value))
+            "seekBy" -> {
+                val cur = current
+                if (cur != null && cur.kind == "audio") {
+                    val pending = locatingPendingLocked(cur)
+                    if (pending != null) {
+                        val clip = clipOf(cur)
+                        val baseline = pending.seekTarget ?: episodeStartOf(cur, clip)
+                        pending.seekTarget = maxOf(0.0, baseline + DeckContract.finite(value))
+                    } else {
+                        engine.seekBy(DeckContract.finite(value))
+                    }
+                }
+            }
             "trim" -> trim(DeckContract.count(value))
             "clearEnd" -> if (current?.kind == "audio") {
                 val active = activeClip
@@ -199,7 +232,9 @@ class DeckController(
                     active.kept = true
                     current = cur.copy(clipRecord = "")   // a heldSession retry must not re-locate and restart the clip
                 } else {
-                    engine.clearEnd()
+                    val pending = cur?.let { locatingPendingLocked(it) }
+                    if (pending != null) pending.keepListening = true
+                    else engine.clearEnd()
                 }
             }
         }
@@ -334,7 +369,9 @@ class DeckController(
                 val local = if (v >= base) minOf(active.located.seconds, maxOf(0.0, v - base)) else 0.0
                 engine.seekTo(local)
             } else {
-                engine.seekTo(DeckContract.finite(seconds))
+                val pending = cur?.let { locatingPendingLocked(it) }
+                if (pending != null) pending.seekTarget = DeckContract.finite(seconds)
+                else engine.seekTo(DeckContract.finite(seconds))
             }
             changed()
         }
@@ -353,14 +390,15 @@ class DeckController(
             retryCancel?.invoke(); retryCancel = null; generation += 1
             cancelGraceLocked()
             discardActiveClipLocked()
+            pendingClip = null
             for (task in prefetches.values) task.result.cancel()
             prefetches.clear()
+            locator?.wipe()
             continuedClipStart = null
             current = null; held = emptyList(); why = DeckWhy.EMPTY; sounded = false; silentRun = 0; lastHeard = false; attempts = 0
             systemCause = ""; systemMayResume = false
             journal.wipe(); changed()
         }
-        locator?.wipe()
         engine.stop(); engine.wipeCache()
     }
 
@@ -368,8 +406,11 @@ class DeckController(
         mutex.withLock {
             retryCancel?.invoke(); retryCancel = null; cancelGraceLocked(); generation += 1
             discardActiveClipLocked()
+            pendingClip = null
             for (task in prefetches.values) task.result.cancel()
-            prefetches.clear(); continuedClipStart = null
+            prefetches.clear()
+            locator?.wipe()
+            continuedClipStart = null
             current = null; held = emptyList(); why = DeckWhy.EMPTY; changed()
         }
         engine.stop(); engine.release()
@@ -427,9 +468,9 @@ class DeckController(
                 val item = current ?: return@withLock null
                 val base = active.clip.fingerprint?.start ?: active.clip.start
                 activeClip = null
+                // Retain the measured clip start in the served episode for Previous after the handoff.
                 continuedClipStart = itemID to (base + active.located.offsetSeconds)
-                locator?.discard(active.clip)
-                prefetches.remove(active.clip.clipID)?.let { it.result.cancel() }
+                locator?.discardLocated(active.located)
                 changed()
                 Handoff(item, active.clip, active.located.clipEndInEpisode, active.located.resolvedURL ?: active.clip.audioURL)
             }
@@ -513,7 +554,7 @@ class DeckController(
         val clip = PodcastClip.parse(item.clipRecord)
         if (clip == null || !clip.isRelocatable) return failStart(mine, item.id, "clip fingerprint unusable")
         val rec = clip.fingerprint!!
-        val task = mutex.withLock { prefetchLocked(clip) }
+        val task = mutex.withLock { prefetchLocked(clip, item.id) }
         // Stop the previous audio before a slow locate: its end must never be taken for this clip.
         try { engine.stopItem() } catch (_: Exception) { }
         val result = try {
@@ -525,23 +566,34 @@ class DeckController(
         }
         var refused: String? = null
         var located: LocatedClip? = null
+        var pendingSeekTarget: Double? = null
         val installed = mutex.withLock {
             if (mine != generation || current?.id != item.id) {
-                if (result is ClipLocation.Located) locator?.discard(clip)
+                if (result is ClipLocation.Located) locator?.discardLocated(result.clip)
                 if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)
                 return@withLock false
             }
+            val pending = pendingClip?.takeIf { it.generation == mine && it.itemId == item.id }
             when (result) {
                 is ClipLocation.Refused -> {
                     refused = result.why
-                    prefetches.remove(clip.clipID)
+                    pendingClip = null
+                    if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)
                     locator?.discard(clip)
                     false
                 }
                 is ClipLocation.Located -> {
                     located = result.clip
-                    activeClip = ActiveClip(item.id, clip, result.clip, kept = false)
+                    pendingSeekTarget = pending?.seekTarget
+                    val kept = pending?.keepListening == true
+                    activeClip = ActiveClip(item.id, clip, result.clip, kept = kept)
+                    if (kept) current = current?.takeIf { it.id == item.id }?.copy(clipRecord = "")
+                    pendingClip = null
+                    if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)
                     noteLocked("system", "clip-located offset_s=${String.format(Locale.ROOT, "%.2f", result.clip.offsetSeconds)}")
+                    prunePrefetchedLocked()
+                    prefetchHeldLocked()
+                    prunePrefetchedLocked()
                     changed()
                     true
                 }
@@ -551,13 +603,18 @@ class DeckController(
         if (!installed) return false
         val loc = located ?: return false
         val baseStart = rec.start
-        val clipStart = if (item.seconds > baseStart) minOf(maxOf(0.0, loc.seconds - 0.5), item.seconds - baseStart) else 0.0
+        val seekTarget = pendingSeekTarget
+        val clipStart = when {
+            seekTarget != null -> if (seekTarget >= baseStart) minOf(loc.seconds, maxOf(0.0, seekTarget - baseStart)) else 0.0
+            item.seconds > baseStart -> minOf(maxOf(0.0, loc.seconds - 0.5), item.seconds - baseStart)
+            else -> 0.0
+        }
         val localItem = item.copy(url = loc.file.toURI().toString(), start = 0.0, end = 0.0, seconds = clipStart, clipRecord = "")
         val ok = try { engine.play(localItem, mine) } catch (_: Exception) { false }
         if (!ok) {
             mutex.withLock {
-                if (activeClip?.itemId == item.id) { activeClip = null; locator?.discard(clip) }
-                prefetches.remove(clip.clipID)
+                if (activeClip?.itemId == item.id) { activeClip = null; locator?.discardLocated(loc) }
+                if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)?.result?.cancel()
             }
             return failStart(mine, item.id, "the engine could not start it")
         }
@@ -668,7 +725,10 @@ class DeckController(
         cancelGraceLocked()
         generation += 1
         current = item; sounded = false; why = DeckWhy.PLAYING; attempts = 0; systemCause = ""; systemMayResume = false
+        pendingClip = if (item.kind == "audio" && item.clipRecord.isNotEmpty()) PendingClip(generation, item.id) else null
         journal.append("started", item.id, item.block, item.seconds)
+        prefetchHeldLocked()
+        prunePrefetchedLocked()
         changed()
         logLocked("started")
         return generation
@@ -683,6 +743,7 @@ class DeckController(
         journal.append("ended", item.id, p.block, p.seconds, p.final, rendered, actual.wire, reason = fixedReason)
         log("ended item=${item.id} kind=${item.kind} end=${actual.wire} reason=$fixedReason held=${held.size}")
         cleanupItemClipsLocked(item)
+        pendingClip = null
         current = null; sounded = false; attempts = 0; generation += 1
         retryCancel?.invoke(); retryCancel = null
         lastHeard = actual == DeckEnd.FINISHED && rendered

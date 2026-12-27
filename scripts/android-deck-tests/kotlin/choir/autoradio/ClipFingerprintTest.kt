@@ -2,6 +2,10 @@ package choir.autoradio
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,6 +48,39 @@ class ClipFingerprintTest {
         assertEquals((loc["pos"] as Number).toInt(), m.pos)
         assertTrue(m.peak >= (loc["min_peak"] as Number).toDouble())
         assertTrue(m.found)
+    }
+
+    @Test fun concurrentTrackCallsDoNotShareMutableFftBuffers() {
+        val pcmA = synth(4.0, 11)
+        val pcmB = synth(4.0, 29)
+        val expectedA = ClipFingerprint.track(pcmA)
+        val expectedB = ClipFingerprint.track(pcmB)
+        assertFalse(expectedA.contentEquals(expectedB))
+        val threads = 4
+        val rounds = 12
+        val barrier = CyclicBarrier(threads)
+        val errors = Collections.synchronizedList(ArrayList<String>())
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            for (t in 0 until threads) pool.execute {
+                try {
+                    for (r in 0 until rounds) {
+                        barrier.await(10, TimeUnit.SECONDS)
+                        val a = (t + r) % 2 == 0
+                        val got = ClipFingerprint.track(if (a) pcmA else pcmB)
+                        val expected = if (a) expectedA else expectedB
+                        if (!got.contentEquals(expected)) errors += "thread=$t round=$r"
+                    }
+                } catch (e: Throwable) {
+                    errors += "thread=$t ${e.javaClass.simpleName}: ${e.message}"
+                }
+            }
+            pool.shutdown()
+            assertTrue("worker pool did not finish", pool.awaitTermination(30, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("concurrent track calls corrupted shared FFT buffers: $errors", errors.isEmpty())
     }
 
     @Test fun mp3ContainerFindsFramesMidStreamAndCutsWholeFrames() {

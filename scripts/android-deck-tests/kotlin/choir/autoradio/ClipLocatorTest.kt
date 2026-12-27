@@ -117,6 +117,56 @@ class ClipLocatorTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun wipeDuringDecodePreventsAStaleFileWrite() = runBlocking {
+        val source = synth(200.0, 7)
+        val rec = fpRecord(source)
+        val dir = tempDir()
+        val served = ServedFile(source)
+        lateinit var loc: ClipLocator
+        var wiped = false
+        val decoder = object : ClipDecoding {
+            override fun pcm16k(file: File): ShortArray {
+                val pcm = WavDecoder.pcm16k(file)
+                if (!wiped) { wiped = true; loc.wipe() }
+                return pcm
+            }
+        }
+        loc = ClipLocator(fetcher = served, decoder = decoder, container = PcmContainer, directory = dir, margin = 40.0)
+        val result = loc.locate(clipOf(rec))
+        assertTrue("a locate from before wipe must not write a file: $result", result is ClipLocation.Refused)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun decodedPcmOverTheLocatorCapIsRefused() = runBlocking {
+        val source = synth(200.0, 7)
+        val rec = fpRecord(source)
+        val dir = tempDir()
+        val decoder = object : ClipDecoding {
+            override fun pcm16k(file: File): ShortArray = ShortArray(2_000)
+        }
+        val capped = ClipLocator(
+            fetcher = ServedFile(source), decoder = decoder, container = PcmContainer,
+            directory = dir, margin = 40.0, maxDecodedSamples = 1_000,
+        )
+        val result = capped.locate(clipOf(rec))
+        assertTrue("PCM over the cap is refused: $result", result is ClipLocation.Refused && result.why.contains("PCM cap"))
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun repeatedLocateForSameClipIdKeepsNewerFileSafeFromStaleDiscard() = runBlocking {
+        val source = synth(200.0, 7)
+        val rec = fpRecord(source)
+        val dir = tempDir()
+        val loc = locator(ServedFile(source), dir = dir)
+        val first = (loc.locate(clipOf(rec)) as ClipLocation.Located).clip
+        val second = (loc.locate(clipOf(rec)) as ClipLocation.Located).clip
+        assertFalse("each locate owns a distinct file", first.file == second.file)
+        assertTrue(second.file.isFile)
+        loc.discardLocated(first)
+        assertTrue("stale discard must not delete the newer same-id file", second.file.isFile)
+        assertFalse("stale discard still deletes its own file", first.file.exists())
+    }
+
     @Test fun clipLongerThanMarginAndHalfHopPhaseShiftAreLocated() = runBlocking {
         val source = synth(260.0, 21)
         val rec = fpRecord(source, 60.0, 160.0)

@@ -15,7 +15,13 @@ import org.junit.Test
 
 /** The real Android/Java ranged fetcher over a local socket host: 206, refusal without reading, 416 total, redirects and one transient retry. */
 class HttpUrlClipFetcherTest {
-    private data class Reply(val status: Int, val headers: Map<String, String>, val body: ByteArray = ByteArray(0))
+    private data class Reply(
+        val status: Int,
+        val headers: Map<String, String>,
+        val body: ByteArray = ByteArray(0),
+        val delayBeforeMs: Long = 0,
+        val trickleMs: Long = 0,
+    )
 
     private class Host(private val replies: List<Reply>) : Closeable {
         private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -46,13 +52,23 @@ class HttpUrlClipFetcherTest {
             }
             val request = head.toString(Charsets.US_ASCII.name())
             requests += request
+            if (reply.delayBeforeMs > 0) Thread.sleep(reply.delayBeforeMs)
             val out = socket.getOutputStream()
             val headText = StringBuilder("HTTP/1.1 ${reply.status} X\r\n")
             for ((k, v) in reply.headers) headText.append(k).append(": ").append(v).append("\r\n")
             headText.append("Content-Length: ").append(reply.body.size).append("\r\nConnection: close\r\n\r\n")
             out.write(headText.toString().toByteArray(Charsets.US_ASCII))
-            out.write(reply.body)
             out.flush()
+            if (reply.trickleMs > 0) {
+                for (b in reply.body) {
+                    out.write(b.toInt())
+                    out.flush()
+                    Thread.sleep(reply.trickleMs)
+                }
+            } else {
+                out.write(reply.body)
+                out.flush()
+            }
         }
 
         override fun close() { runCatching { server.close() }; worker.join(2_000) }
@@ -89,6 +105,39 @@ class HttpUrlClipFetcherTest {
                 assertEquals(9876L, e.totalBytes)
             }
             assertEquals(1, host.requests.size)
+        }
+    }
+
+    @Test fun totalDeadlineBoundsATricklingBody() = runBlocking {
+        val body = ByteArray(30) { (it % 251).toByte() }
+        Host(listOf(Reply(206, mapOf("Content-Range" to "bytes 0-29/30"), body, trickleMs = 60))).use { host ->
+            val started = System.nanoTime()
+            try {
+                HttpUrlClipFetcher(retryBackoffMs = 0).fetch("http://127.0.0.1:${host.port}/ep.mp3", 0L..29L, 0.25)
+                fail("a trickling body outlived the total deadline")
+            } catch (e: ClipFetchError) {
+                assertTrue("expected deadline, got ${e.message}", e.message?.contains("deadline") == true)
+            }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("trickle deadline took ${elapsedMs} ms", elapsedMs < 1_200)
+        }
+    }
+
+    @Test fun totalDeadlineIncludesTheRetryAttemptAndBackoff() = runBlocking {
+        val body = ByteArray(10) { it.toByte() }
+        Host(listOf(
+            Reply(502, emptyMap()),
+            Reply(206, mapOf("Content-Range" to "bytes 0-9/10"), body, delayBeforeMs = 250),
+        )).use { host ->
+            val started = System.nanoTime()
+            try {
+                HttpUrlClipFetcher(retryBackoffMs = 150).fetch("http://127.0.0.1:${host.port}/ep.mp3", 0L..9L, 0.35)
+                fail("a retry outlived the fetch deadline")
+            } catch (e: ClipFetchError) {
+                assertTrue("expected deadline, got ${e.message}", e.message?.contains("deadline") == true)
+            }
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("retry deadline took ${elapsedMs} ms", elapsedMs < 1_200)
         }
     }
 
