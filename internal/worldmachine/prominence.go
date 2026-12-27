@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -55,9 +56,10 @@ const (
 	ProminenceValueMissing             = "missing"
 	ProminenceValueUnknown             = "unknown"
 
-	// ProminenceWitness* classify the provenance of every source that matched
-	// a met prominence forecast. Mixed or incomplete witness evidence is
-	// unknown, never independent.
+	// ProminenceWitness* are the class labels for met witness provenance.
+	// Without a full source pass only the earliest stored settlement witness is
+	// available, so the aggregate conservatively reports every met outcome as
+	// unknown instead of claiming own-search-only or independent exclusivity.
 	ProminenceWitnessOwnSearchOnly = "own_search_only"
 	ProminenceWitnessIndependent   = "independent"
 	ProminenceWitnessUnknown       = "unknown"
@@ -584,7 +586,7 @@ func prominenceCheckIndexed(snap *Snapshot, forecastEventID string, now time.Tim
 	if err != nil {
 		return ProminenceCheckResult{}, err
 	}
-	observed, witness, _ := idx.observe(fc, topical, now)
+	observed, witness := idx.observe(fc, topical, now)
 	if witness != nil {
 		res.WitnessSourceID = witness.id
 		res.WitnessEventID = witness.eventID
@@ -595,74 +597,15 @@ func prominenceCheckIndexed(snap *Snapshot, forecastEventID string, now time.Tim
 
 // prominenceSource is one source that may count toward a prominence forecast.
 type prominenceSource struct {
-	arrivedAt  time.Time
-	id         string
-	eventID    string
-	provenance string
+	arrivedAt time.Time
+	id        string
+	eventID   string
 }
 
-// prominence-source provenance values for witness classification.
-const (
-	prominenceSourceSearch      = "search"
-	prominenceSourceIndependent = "independent"
-	prominenceSourceUnknown     = "unknown"
-)
-
-// prominenceSourceProvenance reads search provenance only from actual source
-// metadata. The router marks search-discovered captures; feed polling carries
-// a non-web:read source_feed_id; a web:read source without a mark and any
-// ambiguous mark stay unknown.
-func prominenceSourceProvenance(src Source) string {
-	meta := src.Metadata
-	if strings.EqualFold(strings.TrimSpace(meta["search_provenance_unknown"]), "true") {
-		return prominenceSourceUnknown
-	}
-	switch strings.ToLower(strings.TrimSpace(meta["search_discovered"])) {
-	case "true":
-		return prominenceSourceSearch
-	case "false":
-		return prominenceSourceIndependent
-	}
-	if feed := strings.TrimSpace(meta["source_feed_id"]); feed != "" && feed != "web:read" {
-		return prominenceSourceIndependent
-	}
-	return prominenceSourceUnknown
-}
-
-type prominenceWitnessCounts struct {
-	search      int
-	independent int
-	unknown     int
-}
-
-func (c *prominenceWitnessCounts) add(provenance string) {
-	switch provenance {
-	case prominenceSourceSearch:
-		c.search++
-	case prominenceSourceIndependent:
-		c.independent++
-	default:
-		c.unknown++
-	}
-}
-
-// classifyProminenceWitnesses maps all matched witness sources to the
-// conservative three-way class: own-search-only when every witness is marked
-// search-discovered, independent when every witness is proven non-search, and
-// unknown for mixed, incomplete or absent evidence.
-func classifyProminenceWitnesses(c prominenceWitnessCounts) string {
-	if c.unknown > 0 || c.search+c.independent == 0 {
-		return ProminenceWitnessUnknown
-	}
-	switch {
-	case c.search > 0 && c.independent == 0:
-		return ProminenceWitnessOwnSearchOnly
-	case c.search == 0 && c.independent > 0:
-		return ProminenceWitnessIndependent
-	default:
-		return ProminenceWitnessUnknown
-	}
-}
+// prominenceSourceIndexBuilds counts full prominence source-index builds so a
+// test can prove the horizon sweep aggregate does not trigger one. It is a
+// test-visible counter only; it changes no behavior.
+var prominenceSourceIndexBuilds atomic.Int64
 
 type prominenceEntitySources struct {
 	sorted bool
@@ -683,6 +626,7 @@ type prominenceSourceIndex struct {
 }
 
 func newProminenceSourceIndex(snap *Snapshot) *prominenceSourceIndex {
+	prominenceSourceIndexBuilds.Add(1)
 	idx := &prominenceSourceIndex{byEntity: make(map[string]*prominenceEntitySources)}
 	for srcID, b := range snap.Backings {
 		src, ok := snap.Sources[srcID]
@@ -690,10 +634,7 @@ func newProminenceSourceIndex(snap *Snapshot) *prominenceSourceIndex {
 			continue
 		}
 		ord := int32(len(idx.sources))
-		idx.sources = append(idx.sources, prominenceSource{
-			arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID,
-			provenance: prominenceSourceProvenance(src),
-		})
+		idx.sources = append(idx.sources, prominenceSource{arrivedAt: src.ArrivedAt, id: src.ID, eventID: b.EventID})
 		for _, ent := range src.Mentions {
 			list := idx.byEntity[ent]
 			if list == nil {
@@ -744,9 +685,8 @@ func (idx *prominenceSourceIndex) window(ent string, fc Event, horizon, now time
 }
 
 // observe counts the distinct sources inside fc's bounds that mention any of
-// topical, returns the earliest of them (nil when none), and classifies all
-// matched witnesses by search provenance.
-func (idx *prominenceSourceIndex) observe(fc Event, topical []string, now time.Time) (int, *prominenceSource, prominenceWitnessCounts) {
+// topical, and returns the earliest of them (nil when none).
+func (idx *prominenceSourceIndex) observe(fc Event, topical []string, now time.Time) (int, *prominenceSource) {
 	if !now.IsZero() {
 		now = now.UTC()
 	}
@@ -754,7 +694,6 @@ func (idx *prominenceSourceIndex) observe(fc Event, topical []string, now time.T
 	idx.pass++
 	observed := 0
 	var witness *prominenceSource
-	var counts prominenceWitnessCounts
 	for _, ent := range topical {
 		ords := idx.window(ent, fc, horizon, now)
 		if len(ords) == 0 {
@@ -766,20 +705,16 @@ func (idx *prominenceSourceIndex) observe(fc Event, topical []string, now time.T
 			witness = first
 		}
 		if len(topical) == 1 {
-			for _, ord := range ords {
-				counts.add(idx.sources[ord].provenance)
-			}
-			return len(ords), witness, counts
+			return len(ords), witness
 		}
 		for _, ord := range ords {
 			if idx.seen[ord] != idx.pass {
 				idx.seen[ord] = idx.pass
 				observed++
-				counts.add(idx.sources[ord].provenance)
 			}
 		}
 	}
-	return observed, witness, counts
+	return observed, witness
 }
 
 func prominenceCountError(observed int, rangeMin, rangeMax *float64, effectiveMet bool) float64 {
@@ -1190,10 +1125,15 @@ type prominenceHorizonBucket struct {
 	superseded ProminenceStatusCounts
 }
 
-type prominenceMetForecast struct {
-	id        string
-	horizon   int
-	settledAt time.Time
+// prominenceSweepWork is the deterministic added-work counter for one sweep
+// aggregate pass. EventsObserved is the borrowed event-loop traversal (one per
+// event), ForecastsCounted is the measured prominence forecasts, and
+// WitnessLookups counts only keyed source lookups (none when witness
+// provenance cannot be established without a full source pass).
+type prominenceSweepWork struct {
+	EventsObserved   int
+	ForecastsCounted int
+	WitnessLookups   int
 }
 
 type prominenceSweepBuilder struct {
@@ -1201,12 +1141,12 @@ type prominenceSweepBuilder struct {
 	storyRevs       map[string]time.Time
 	forecastDocs    map[string]struct{}
 	horizons        map[int]*prominenceHorizonBucket
-	measured        map[string]struct{}
-	metForecasts    []prominenceMetForecast
 	taggedFloor     time.Time
 	taggedFloorSeen bool
 	forecasts       int
 	settled         int
+	eventsObserved  int
+	witnessLookups  int
 }
 
 func newProminenceSweepBuilder(now time.Time) *prominenceSweepBuilder {
@@ -1215,11 +1155,19 @@ func newProminenceSweepBuilder(now time.Time) *prominenceSweepBuilder {
 		storyRevs:    make(map[string]time.Time),
 		forecastDocs: make(map[string]struct{}),
 		horizons:     make(map[int]*prominenceHorizonBucket),
-		measured:     make(map[string]struct{}),
+	}
+}
+
+func (b *prominenceSweepBuilder) work() prominenceSweepWork {
+	return prominenceSweepWork{
+		EventsObserved:   b.eventsObserved,
+		ForecastsCounted: b.forecasts,
+		WitnessLookups:   b.witnessLookups,
 	}
 }
 
 func (b *prominenceSweepBuilder) observeEvent(snap *Snapshot, ev Event) {
+	b.eventsObserved++
 	if IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed {
 		return
 	}
@@ -1236,7 +1184,6 @@ func (b *prominenceSweepBuilder) observeEvent(snap *Snapshot, ev Event) {
 		return
 	}
 	id := ev.Envelope.ID
-	b.measured[id] = struct{}{}
 	prov := ProminenceValueProvenance(ev)
 	if (prov == ProminenceValueDeclared || prov == ProminenceValueDefault) && !ev.Envelope.CreatedAt.IsZero() {
 		if !b.taggedFloorSeen || ev.Envelope.CreatedAt.Before(b.taggedFloor) {
@@ -1259,7 +1206,6 @@ func (b *prominenceSweepBuilder) observeEvent(snap *Snapshot, ev Event) {
 		b.settled++
 		if st.Verdict == VerdictMet {
 			bucket.met.add(prov)
-			b.metForecasts = append(b.metForecasts, prominenceMetForecast{id: id, horizon: h, settledAt: st.SettledAt})
 		} else {
 			bucket.lapsed.add(prov)
 		}
@@ -1272,7 +1218,7 @@ func (b *prominenceSweepBuilder) observeEvent(snap *Snapshot, ev Event) {
 	bucket.pending.add(prov)
 }
 
-func (b *prominenceSweepBuilder) finish(snap *Snapshot) ProminenceSweepAggregate {
+func (b *prominenceSweepBuilder) finish() ProminenceSweepAggregate {
 	agg := ProminenceSweepAggregate{
 		Scope:                 ProminenceSweepScopePreSettle,
 		Forecasts:             b.forecasts,
@@ -1302,10 +1248,8 @@ func (b *prominenceSweepBuilder) finish(snap *Snapshot) ProminenceSweepAggregate
 		hours = append(hours, h)
 	}
 	sort.Ints(hours)
-	indexByHour := make(map[int]int, len(hours))
 	for _, h := range hours {
 		bucket := b.horizons[h]
-		indexByHour[h] = len(agg.Horizons)
 		agg.Horizons = append(agg.Horizons, ProminenceHorizonAggregate{
 			HorizonHours: h,
 			Total:        bucket.total,
@@ -1313,34 +1257,12 @@ func (b *prominenceSweepBuilder) finish(snap *Snapshot) ProminenceSweepAggregate
 			Met:          bucket.met,
 			Lapsed:       bucket.lapsed,
 			Superseded:   bucket.superseded,
+			// Only the earliest settlement witness is stored. Without a full
+			// source pass (a new scan) the provenance of all matched witnesses
+			// cannot be established, so every met outcome stays unknown rather
+			// than claiming own-search-only or independent.
+			MetWitness: ProminenceWitnessCounts{Unknown: bucket.met.Total},
 		})
-	}
-	if len(b.metForecasts) > 0 {
-		idx := newProminenceSourceIndex(snap)
-		for _, met := range b.metForecasts {
-			horizonIndex, ok := indexByHour[met.horizon]
-			if !ok {
-				continue
-			}
-			_, fc, topical, err := prominenceCheckStart(snap, met.id)
-			if err != nil {
-				agg.Horizons[horizonIndex].MetWitness.Unknown++
-				continue
-			}
-			at := met.settledAt
-			if at.IsZero() {
-				at = b.now
-			}
-			_, _, counts := idx.observe(fc, topical, at)
-			switch classifyProminenceWitnesses(counts) {
-			case ProminenceWitnessOwnSearchOnly:
-				agg.Horizons[horizonIndex].MetWitness.OwnSearchOnly++
-			case ProminenceWitnessIndependent:
-				agg.Horizons[horizonIndex].MetWitness.Independent++
-			default:
-				agg.Horizons[horizonIndex].MetWitness.Unknown++
-			}
-		}
 	}
 	return agg
 }
@@ -1353,6 +1275,7 @@ type HorizonSweepResult struct {
 	Errors            []string                 `json:"errors,omitempty"`
 	Aggregate         ProminenceSweepAggregate `json:"aggregate"`
 	ProminenceSettled int                      `json:"prominence_settled,omitempty"`
+	work              prominenceSweepWork
 }
 
 func isLaneCISpecializedForecast(ev Event) bool {
@@ -1390,6 +1313,7 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 
 	builder := newProminenceSweepBuilder(now)
 	var due []string
+	var dueProminence map[string]struct{}
 	for _, id := range evIDs {
 		ev := snap.Events[id]
 		builder.observeEvent(snap, ev)
@@ -1416,8 +1340,17 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 			continue
 		}
 		due = append(due, id)
+		// Reuse the existing due-selection traversal for the prominence
+		// transition flag; no separate pass or map over all forecasts remains.
+		if IsProminenceEvent(ev) {
+			if dueProminence == nil {
+				dueProminence = make(map[string]struct{})
+			}
+			dueProminence[id] = struct{}{}
+		}
 	}
-	res.Aggregate = builder.finish(snap)
+	res.Aggregate = builder.finish()
+	res.work = builder.work()
 
 	// Let go before settling so each settlement updates the cache in place.
 	release()
@@ -1433,7 +1366,7 @@ func SettleDueForecasts(ctx context.Context, wm *Store, now time.Time) (HorizonS
 			continue
 		}
 		res.Settled = append(res.Settled, st)
-		if _, isProminence := builder.measured[id]; isProminence {
+		if _, isProminence := dueProminence[id]; isProminence {
 			res.ProminenceSettled++
 		}
 	}

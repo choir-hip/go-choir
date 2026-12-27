@@ -284,13 +284,14 @@ Emitted defaults and declared horizons get a provenance tag at emission
 (`prominence_value:default` / `prominence_value:declared`); existing events
 have no tag and stay `missing`, while conflicting or unrecognised tags are
 `unknown`. No value is inferred from probability 0.5. Capture ingest carries
-the router's explicit `search_discovered` mark (and `search_provenance_unknown`;
-known feed polling is marked non-search) onto the source. A met outcome is
-classified from all matched sources in the existing snapshot's prominence
-source index (built only when at least one met prominence forecast exists; no
-extra storage query or schema change): every witness search-marked is
-own-search-only, every witness proven non-search is independent, and mixed,
-legacy or incomplete provenance is unknown.
+only explicit router marks onto the source: `search_provenance_unknown=true`
+wins over `search_discovered` true or false, and absent metadata or
+`search_provenance_known` alone invents no mark, so independence is never
+inferred from missing search metadata. A met outcome's witness class stays
+`unknown`: settlement stores only the earliest witness, and the aggregate does
+not re-observe historical forecasts or build a source index, so
+own-search-only and independent exclusivity cannot be proved without an extra
+scan. The transition count piggybacks the existing due-selection traversal.
 
 Explicit denominators are emitted: observed non-private story documents with a
 Texture revision event in this snapshot (`published_stories`, not the host
@@ -303,8 +304,10 @@ logged.
 
 Limits: this is a static lane build with tests written first; lane CI execution
 and two live deployed sweep passes are still owed, so no live counts exist
-here. The source index is one extra in-memory pass when met forecasts exist
-(no new storage scan); historical untagged forecasts stay missing and
-historical sources without explicit marks stay unknown unless they carry a
-non-`web:read` `source_feed_id`. The 3,990-row host cache scope above remains
-an audit input and is not re-read by this code.
+here. There is no new source/index pass or historical re-observation; added
+work is one borrowed event traversal plus forecast accounting, with synthetic
+high-cardinality tests and settlement-parity tests committed first. All met
+witness counts remain unknown rather than claiming exclusivity. Historical
+untagged forecasts stay missing and historical sources without explicit marks
+stay unknown. The 3,990-row host cache scope above remains an audit input and
+is not re-read by this code.
