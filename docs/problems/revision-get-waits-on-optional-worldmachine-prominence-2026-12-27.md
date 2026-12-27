@@ -75,28 +75,37 @@ failure even though the field is optional.
 
 Selected cognitive transforms (from `skills/cognitive-transform-portfolio`):
 
-1. **Boundary transform** — move the optional score across the response
-   deadline boundary. Required revision bytes, source evidence and auth are
-   synchronous; an optional derived score must not hold the required answer.
+1. **Boundary transform** — move the optional score off the required
+   revision bytes' failure path while preserving the score: required revision
+   bytes, source evidence and auth are synchronous, and a cold prominence score
+   is still awaited rather than omitted; cache-wide lock contention must not hold
+   the response budget.
 2. **State machine** — enumerate cache states: cold, load-in-flight, ready,
    invalidated/reset, rebuild/apply under mutex, failed. Each state needs an
-   explicit revision-GET answer; "wait for loading" is one bad transition in
-   the cold/in-flight states.
-3. **Invariant / counterexample search** — the invariants are explicit nil on
-   unavailable, never a fabricated default (0 or 0.5), exact ready score
-   including explicit 0, owner/computer scope isolation, invalidation never
-   serving stale state, auth before any score work, and evidence fields
-   unchanged. A bounded-wait or per-request goroutine counterexample still adds
-   latency or goroutine pressure under a stalled load.
-4. **Pareto / coverage-risk tradeoff** — without changing the response contract,
-   availability and prominence coverage on the very first cold read trade off
-   directly (see below).
+   explicit revision-GET answer; cold/in-flight states wait for the shared load
+   rather than omit the score, and the bad transition is waiting behind an
+   unrelated cache-wide derived rebuild or a stalled load long enough to exceed
+   the publication read budget.
+3. **Invariant / counterexample search** — the invariants are explicit nil only
+   when no prominence exists or a load genuinely failed, never a fabricated
+   default (0 or 0.5) and never cold omission, exact ready score including
+   explicit 0, owner/computer scope isolation, invalidation never serving stale
+   state, auth before any score work, and evidence fields unchanged. A
+   bounded-wait, ready-only omission or per-request goroutine counterexample
+   loses coverage or adds latency/goroutine pressure under a stalled load.
+4. **Pareto / coverage-risk tradeoff** — cold omission is not accepted; a
+   ready-only fallback can permanently lose a score for a version that would
+   have obtained one by waiting (the incident window's 2/13 first-version
+   coverage shows the loss). Availability must improve at the cache-wide mutex
+   and load path without dropping cold scores or serving stale/partial state.
 
 ### Invariants and hazards to preserve
 
-- **Optional nil on unavailable:** missing snapshot, load error, timeout,
-  invalidation, or a busy cache must omit `prominence`; it must not invent 0,
-  0.5, or another default. A stale score from before an invalidation must not
+- **Optional nil only when genuinely unavailable:** no prominence in a loaded
+  snapshot, or a snapshot load that actually failed, omits `prominence`; it must
+  not invent 0, 0.5, or another default. A cold scope that can load is not
+  "unavailable": its revision GET must wait for the shared load and return the
+  score rather than omit it. A stale score from before an invalidation must not
   serve.
 - **Ready score including explicit 0:** a ready snapshot with a normalized
   score, including a valid `0`, must return that exact pointer/value. `0` is a
@@ -107,23 +116,23 @@ Selected cognitive transforms (from `skills/cognitive-transform-portfolio`):
   `runLoad` holds it when applying pending writes and publishing an entry
   (`snapshot_cache.go:500-518`). `view` holds it while running its callback
   (`snapshot_cache.go:350-369`), so computing a score inside `view` would hold
-  the cache-wide mutex across scoring. A non-blocking score read must not wait
-  behind a long rebuild/copy or hold that mutex during scoring; if it cannot
-  safely read a ready entry without waiting, returning nil is preferable to
-  delaying the response or serving partial state.
+  the cache-wide mutex across scoring. A ready score read must not wait behind a
+  long derived rebuild/copy or hold that mutex during scoring; it must not
+  return nil or stale/partial state to avoid the wait. Cold misses keep waiting
+  for the shared load.
 - **Stale scope / invalidation:** cache entries are keyed by
   `Scope{OwnerID, ComputerID}` and guarded by `gens`/`reset`; writes call
   `ApplyObjects` or `Invalidate` (`snapshot_cache.go:97-120, 126-282`) and
-  `Reset` runs on Reopen (`internal/store/worldmachine.go:55-65`). A ready-only
+  `Reset` runs on Reopen (`internal/store/worldmachine.go:55-65`). Any ready
   path must check the same scope and generation/reset state, and must not serve
   a completed entry that has been reset or a snapshot from another owner or
   computer.
 - **No per-request detached leaks:** `SnapshotCache.get` already detaches the
   one shared load from the first caller (`context.WithoutCancel`, 90 s). A fix
   that launches a goroutine per request to wait for/trigger loading adds
-  goroutines proportional to stalled traffic. Prefer a cache-only read that
-  starts no work; if a load is triggered at all it must remain the existing
-  shared singleflight and not a per-request waiter.
+  goroutines proportional to stalled traffic. Keeping the cold wait must use
+  the existing shared singleflight, never a per-request detached waiter or a
+  cache-only omission.
 - **Auth, gates and evidence:** public revision GET requires authenticated
   owner identity (`authenticateUser`); internal GET requires
   `requireInternalRuntimeCaller` (host peer plus `X-Internal-Caller: true`) and
@@ -138,20 +147,21 @@ Selected cognitive transforms (from `skills/cognitive-transform-portfolio`):
 
 | Option | Cold/stalled revision latency | Availability | Prominence coverage | Residual risk |
 | --- | --- | --- | --- | --- |
-| Status quo: wait on `AcquireSharedSnapshot` | up to 90 s load / request deadline | proxy 502 at 30 s; publish cancellation | full when load completes | publication gaps, stacked handlers |
-| Bounded wait (e.g., ms timeout) | adds bounded wait to every cold read | better, still a deadline in the publication read | warm/quick loads only | timer/per-request wait; tail still fails under load |
-| Cache-only peek, nil if not ready | no added wait | revision GET and publication stay available | misses until another producer warms the scope | cold/early revisions publish without prominence; coverage must be measured |
-| Trigger shared background load and return nil | no added wait | available | warms after a load | request traffic starts expensive full-scope scans; must reuse singleflight, not per-request goroutines |
+| Status quo: wait on `AcquireSharedSnapshot` | up to 90 s load / request deadline, and waits behind cache-wide derived-rebuild mutex | proxy 502 at 30 s; publish cancellation | full when load completes | publication gaps, stacked handlers, cache-wide lock contention |
+| Bounded wait (e.g., ms timeout) | adds bounded wait to every cold read | better, still a deadline in the publication read | warm/quick loads only | timer/per-request wait; tail still fails under load and omits cold scores |
+| Cache-only peek, nil if not ready | no added wait | revision GET and publication stay available | misses until another producer warms the scope | cold/early revisions publish without prominence; rejected because cold omission is not accepted |
+| Trigger shared background load and return nil | no added wait | available | warms after a load | request traffic starts expensive full-scope scans and still omits cold score; rejected |
+| Ready read outside cache-wide derived-rebuild mutex; cold waits for shared load | ready reads do not wait behind derived rebuild; cold reads keep the load wait | no cache-wide rebuild stall; load latency still needs bounding | preserves cold and ready scores | implementation must keep scope/invalidation correctness and not add per-request waiters |
 
-The conservative direction requested here is: keep ready scores and explicit 0,
-return nil (omit the field) whenever a ready snapshot cannot be read without
-waiting, do not fabricate a default, and do not make publication wait on the
-optional field. The accepted coverage cost is that a publication whose revision
-is read before the scope is warm (or during a stalled rebuild) can carry no
-prominence value; that is preferable to a canceled corpusd POST and a permanent
-version gap. The tradeoff must be measured after any runtime fix (rate of
-revision GETs/publishes with nil prominence while cache cold or busy), and no
-runtime implementation is made or proved by this checkpoint.
+The earlier acceptance of cold omission is withdrawn: cold omission is **not
+accepted**. A revision GET with a cold scope must wait for the shared load and
+return its score rather than publishing without one; the matched windows show a
+ready-only change could permanently lose a score for a version that would have
+obtained one by waiting. The availability defect to fix is the wait on loads
+and on the cache-wide mutex during derived rebuild/copy, not permission to drop
+cold scores. A ready score read must not wait behind a derived-rebuild hold of
+`SnapshotCache.mu`, and a cold miss must not return nil/absent as a shortcut.
+No runtime implementation is made or proved by this checkpoint.
 
 ## Evidence plan (this checkpoint)
 
@@ -162,14 +172,22 @@ runtime implementation is made or proved by this checkpoint.
   full-scope `snapshotSem` slot. They assert prompt 200 with no `prominence`
   under a stalled snapshot, exact ready score (0.8 and explicit 0) without
   re-loading, no stale score after Reset/invalidation, and auth/evidence
-  preservation.
+  preservation. These stalled-snapshot expectations remain expected-red; the
+  omission behavior they currently test is a diagnostic of the wait, not the
+  accepted product contract once cold coverage is preserved.
 - The barrier is released and handler goroutines drained through `t.Cleanup` on
   every failure path; liveness timeouts are safety ceilings only, with barrier
   channels doing the synchronization (no sleeps to assume a state).
-- Not provable with the current black-box seam: a deterministic barrier that
-  holds `SnapshotCache.mu` inside a rebuild (needs an explicit test seam after a
-  design is chosen). That hazard is recorded above and must be covered by the
-  eventual runtime fix's review/tests.
+- A cache-boundary regression probe in `internal/worldmachine` holds the real
+  `SnapshotCache.mu` during a derived rebuild barrier and drives the same
+  `AcquireSharedSnapshot` + `StoryProminenceScore` boundary both
+  `storyProminence` callers converge on: a ready snapshot must return its score
+  without waiting on the cache-wide mutex, the ready control must return 0.8,
+  and a cold miss must wait for its load and return the score, never omit it.
+  The probe cannot drive both textureowner handlers while holding that
+  unexported lock without a production seam or unsafe tricks, so it asserts at
+  the shared cache boundary. Bounded cleanup releases the barrier and drains
+  the probe goroutine with diagnostics.
 - No local Go build or test was run in this lane; execution and the objective
   forecast settle in lane CI.
 
