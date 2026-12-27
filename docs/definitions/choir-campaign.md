@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main e4527fc5fd09378f507ace10dac19788e4f8f777
+  source_ref: origin/main c9739fc1018d113c1096618373c848bdd8397a1b
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C11
-    calibration_claim: 20261227T1051Z-exact3-scroll
-    claim: A shared Exact scroll makes the second chart reachable without native changes.
-    test: Swipe over the second chart and compare its full height, totals and names on Moto.
+    id: K26-C12
+    calibration_claim: 20261227T1100Z-exact3-moto-cycle
+    claim: A fresh Moto release fixture can keep a corrected chart across a rejected update and disconnected restart.
+    test: Fetch A, drag offline, apply B, reject truncated B, background, kill and restore without fixture access.
     edge: missing_oracle
-    delta_o: The original stayed clipped at 492 pixels. Scrolling exposed all 552 pixels above navigation.
-    scope_if_supported: Moto release fixture only. The revised scroll layout remains untested on iPhone.
+    delta_o: Both runs restored 630 then moved to 720. The first extra reads did not recur under tracing.
+    scope_if_supported: Moto local test key and fixture transport. The matching iPhone lifecycle is open.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The working Autoradio 1 spec separates observed workflows from proposed chat, player and window interactions.
-    main_uncertainty: Which proposed interactions should change before the rewrite, and can one fresh host prove the full lifecycle?
-    next_observation: Compare the spec with signed-in chat, two-window and queue journeys. Continue the fresh M1 fixture.
+    believed_state: The Android cycle works in isolation. Request duplication on the first launch remains unexplained.
+    main_uncertainty: Can an iPhone with empty fixture storage run the same sequence with two independent module views?
+    next_observation: Verify both frames on iPhone, including a rejected revision and disconnected cold restore.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Edit docs/design/autoradio-1.md before rewriting screens. Continue M0 and M1 in parallel.
+  next_action: Run the iPhone lifecycle and continue M0 against docs/design/autoradio-1.md before rewriting screens.
 receipts: []
 ---
 

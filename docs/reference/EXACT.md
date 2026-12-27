@@ -36,6 +36,15 @@ scroll above system bars. On the Moto, wrapping the column in a viewport
 scroll exposed the final 60 pixels of the lower chart. A hierarchy can
 contain every expected label while an illustration remains cut off.
 
+The [fresh Moto cycle](../evidence/exact3-port-texture.md#fresh-moto-revision-cycle)
+used stable article and comparison keys separate from display text.
+Validate a candidate offscreen with current reader input before replacing
+the visible tree. Keep the accepted frame and input together for recovery.
+A rejected refresh left the seven-day correction usable after process death.
+A drag alone did not persist. The probe used a new bridge per candidate,
+so it cannot prove retained quarantine, application-level revision ordering
+or account isolation. Do not infer a single fetch from a single mount.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

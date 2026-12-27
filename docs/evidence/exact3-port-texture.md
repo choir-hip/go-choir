@@ -973,3 +973,22 @@ starts work in its constructor and suppresses late delivery after destroy.
 Instance churn is a hypothesis. Trace create, attach, destroy and delivery
 before changing request ownership. The claim below concerns visible state
 and recovery, not request count.
+
+A second clean installation added instance tracing under another package
+ID. APK SHA-256
+`4b245939b740394c9692c6811d96bbb0842c2a502d52614ff814649b2c83d5e0`.
+PID 2654 showed one creation, fetch, attach, delivery and mount per key.
+There was no pre-mount destroy. The repeated seven-state sequence matched
+the table, including PID 3945 after stop. The first verifier invocation
+filtered on the previous package and found no controls. Correcting only
+the package name and replaying the saved XML passed all seven checks,
+distinct PIDs, nonzero refusal, restored B at seven days and exactly four
+source connections. The reads were article A, comparison B, article B
+and truncated article B. Initial order is immaterial.
+
+The extra reads remain unexplained. The source recorded connections and
+frame bytes, not caller identity. The trace does not justify changing the
+upstream host or assuming two instances on every launch. The first run's
+count check remains failed. Both runs used loopback with adb reverse and
+test-key packages. They do not demonstrate public transport, VoiceOver,
+TalkBack, autosave or the iPhone lifecycle.
