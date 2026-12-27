@@ -438,3 +438,33 @@ navigation, malformed frames and iOS parity remain open.
 4c3fda01ff4dc4206e4afc737639a81dfca7c440abd6541b2327742f1714b537  request sequence APK
 9ec78e866b2b8fe86b2c966b7cd8cb8bfed80fa74d000af16aa02417926a010e  stable identity APK
 ```
+
+### iPhone public module experiment
+
+The ordinary item-entry control built for a physical iPhone. Importing
+ExactAppModules in the app's provider exposed the view factory but left
+ExactSduiTreeView and ExactSduiSessionBridge out of scope. That is a Swift
+module boundary. The next test uses the device framework location documented
+in modules/AUTHORING.md at the pin.
+
+Use the same app.contract as on the Moto. Package the pinned SduiBridge.swift,
+ExactSduiTreeView.swift, ExactVectors and the arm64 release exact_sdui_host
+library in PortRenderer.framework under the module's ios/Frameworks/iphoneos.
+The Objective-C interface exposes a UIView and mount(Data). The sandboxed
+tree uses arena 2, message 1 and widget hash 0x1210 for this single fixture.
+The provider retains the view and session, fetches on first display and
+explicit Refresh, and sends the result through the shared contract event.
+An unavailable endpoint must leave the mounted chart interactive. No
+personal network address, signing material or compiled framework belongs in git.
+
+Port Live has a separate app identity. Check A at three days (360), disconnect
+the fixture, move to seven days (840), refresh while disconnected, then
+serve B and refresh at seven days (770). The two mobile frames are 198 and
+222 bytes. The earlier Rust input migration table uses a different sequence.
+
+The pinned mobile worker produced Port Live build 1, unsigned IPA SHA-256
+`fc8ae583c145201b4620527b9d70bebf2cb5985e2f51925d5052d1c1138e7a8a`.
+The device framework was present in the package. Development signing,
+strict deep verification, installation and launch succeeded. The owner
+confirmed a chart showing 360 on the iPhone. This resolves the linkage
+question without an upstream patch.

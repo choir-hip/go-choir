@@ -320,9 +320,9 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both stock apps showed the fallback. Both showcases rendered the chart. Android public view module showed 360, offline 840 and 770 on B with stable identity.
-    main_uncertainty: Can the ordinary iOS view provider link the renderer and retain interactive state across the same refresh?
-    next_observation: Compare the iOS item-entry control, renderer linkage and physical chart. Then test offline re-entry and malformed replacement.
+    believed_state: Both stock apps showed the fallback. Both showcases rendered the chart. Android public view module showed 360, offline 840 and 770 on B with stable identity. The iPhone provider linked and displayed 360.
+    main_uncertainty: Does the iPhone keep the reader input offline and across a change to the calculation?
+    next_observation: Confirm offline 840 and revised 770 on the iPhone. Then test offline re-entry and malformed replacement.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Run /goal docs/definitions/choir-exact-mobile-and-release-2026-12-27.md from its current card. P0 health interrupts take precedence.
 receipts: []
