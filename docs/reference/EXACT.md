@@ -31,6 +31,13 @@ view. Both providers assigned distinct native slider names. Android still
 discards the projected ariaLabel at this pin. Check assistive technology
 and control replacement before relying on that workaround.
 
+[Repeated offline edits](../evidence/exact3-port-texture.md#offline-edits-across-two-restarts)
+survived two restarts on each phone. Save edits independently of network
+refresh. Android touch-up and iPhone valueChanged were diagnostic hooks.
+On iPhone the [captured views](../evidence/exact3-port-texture.md#iphone-offline-edits-and-missing-totals)
+lost the visible totals at fixed height despite correct label state.
+Require visible text and a meaningful chart scale in addition to state.
+
 For the [Autoradio 1 spec](../design/autoradio-1.md), verify content can
 scroll above system bars. On the Moto, wrapping the column in a viewport
 scroll exposed the final 60 pixels of the lower chart. A hierarchy can

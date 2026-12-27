@@ -1599,3 +1599,71 @@ shared-label propagation nor TalkBack speech. The swipe began after
 replacement. Cancellation of an active gesture and focus transfer in the
 [working spec](../design/autoradio-1.md#when-a-live-page-changes) remain
 untested. Include these in the integrated mobile journey.
+
+### Offline edits across two restarts
+
+Fresh Moto install, release profile, package news.choir.k26edit,
+APK SHA-256 ae9459d3fc99e76b04481463576414fc75fcca0ebc14e397f0d78d996b4b364e.
+Use the earlier scrolling two-chart contract with fixed 287 dp views.
+Add the diagnostic accessibility delegate and post a save after touch-up.
+Check the instance is open and still hosts that tree and slider. Write the
+accepted frame and current days together through AtomicFile. The app uses
+a separate staging bridge per candidate and assumes the known days slot.
+It does not include the experimental sizing patch.
+
+| Moto observation | Article | Comparison |
+| --- | ---: | ---: |
+| Process 17471, initial A and B | 360 | 270 |
+| Remove both reverse routes, drag to seven, Refresh offline | 840 | 270 |
+| Reconnect, accept B, then reject 36 bytes with code -4 | 630 | 270 |
+| Stop server, drag to eight, Home and resume same process | 720 | 270 |
+| Force-stop and launch process 18084, cached | 720 | 270 |
+| Drag to nine without Refresh | 810 | 270 |
+| Force-stop and launch process 18237, cached | 810 | 270 |
+
+All nine hierarchy captures had Original days and Correction days.
+The server logged exactly A, comparison, B and truncated B, once each.
+The comparison chart crop was byte-identical throughout. The article
+crop at x=68..1012, y=710..1299 changed with each new day count and
+matched across each restart. Scrolling up 147 px exposed the bottom
+of the second chart above system navigation.
+
+**Scale ambiguity.** At seven days the article crop had the same RGB
+SHA-256 prefix b379fc7e43e0 at 840 and 630. Both series are proportional
+to day number, with different rates. Independent scaling could explain
+this. The unlabeled chart cannot establish numeric series correctness.
+Check projected series and expose units and scale in the reader.
+
+This replaces the earlier unsaved-drag result for touch release in this
+fixture only. Test accessibility and keyboard edits, cancellation and
+termination during a write before adopting a persistence design. A posted
+callback can be lost. Production should persist committed reader intent
+off the UI thread, tied to the correct account, branch and field.
+
+### iPhone offline edits and missing totals
+
+Port Live build 10, new snapshot namespace in an existing diagnostic
+installation. The packaged framework matched its supplied renderer.
+Unsigned IPA SHA-256 5d045503a1c35c9cb13042a3fdd45fb8f374506f7c680811c87bfbfeea7022d0.
+After accepting a frame or restoring it, attach a UIAction to valueChanged
+and atomically write the frame and days with complete file protection.
+
+Process 14557 began empty, accepted 196 bytes at 360, set seven days
+programmatically to 840, retained 840 on URLSession -1005, accepted the
+220-byte correction at 630 and refused its 36-byte prefix. The fixture
+logged three dropped connections for one disconnect step. The local
+eight-day change produced 720. Stop the fixture server before both
+subsequent launches. Process 14561 restored 720 then changed to 810.
+Process 14562 restored 810. The comparison stayed at 270 in the labels.
+The view PNGs were byte-identical across each restart at the same input.
+The first edit preceded server shutdown. The second occurred offline.
+
+**Visual failure.** Both final 1170 × 861 subtree captures show a slider
+and chart but no readable KPI. Compositing on black and white gave the
+same omission. Alpha was empty across rows 126–183. Nonempty UILabel
+text and an attached window were insufficient. These are drawHierarchy
+captures, not a physical display screenshot. The fixed 287-point height
+is below the earlier 336-point measured size. Compare actual label bounds
+and pixels in the same network fixture at measured height before assigning
+cause. This is a persistence pass only. Touch, VoiceOver, backgrounding
+and platform storage interruption remain separate checks.

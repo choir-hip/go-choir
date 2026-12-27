@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 6fd61ce3fd
+  source_ref: origin/main f4f8568b46
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C23
-    calibration_claim: 20261227T1219Z-exact3-real-replacement
-    claim: Replacing a module while its size is pending leaves the new named slider operable.
-    test: Check destroy and create, held and fresh verdicts, accessibility nodes and a swipe.
+    id: K26-C24
+    calibration_claim: 20261227T1227Z-exact3-iphone-offline-edit
+    claim: The iPhone restores two successive local edits after a damaged revision.
+    test: Compare in-window labels and rendered captures over three processes with the server stopped for both restarts.
     edge: missing_oracle
-    delta_o: Moto refused node 5 and accepted node 6. Updated days changed 270 to 1080 while Original days stayed at 810.
-    scope_if_supported: Embedded frames and native delegate. No screen-reader speech or in-progress gesture proof.
+    delta_o: Both phones restored 720 then 810 with comparison 270. The iPhone captures lacked visible totals.
+    scope_if_supported: Persistence in diagnostic packages only. Moto used touch and iPhone used valueChanged.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The diagnostic can replace and resize a sibling. Individual steps remain separate from release acceptance.
-    main_uncertainty: Will the connected release journey retain state, labels and reachable charts through failure and cold restart?
-    next_observation: Capture a complete mobile lifecycle with network revisions, offline interaction, rejection, background and reopen.
+    believed_state: Reader input survives these restarts but correct labels can be invisible in a fixed-height view.
+    main_uncertainty: Does sizing to measured content restore both visible totals in the iPhone network journey?
+    next_observation: Compare label bounds and rendered pixels at fixed and measured heights with the same frames.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Combine the tested paths into one release fixture and compare both phones with the edited Autoradio 1 journeys.
+  next_action: Resolve the iPhone visual failure, then check real touch, accessible names and chart meaning in the integrated journey.
 receipts: []
 ---
 

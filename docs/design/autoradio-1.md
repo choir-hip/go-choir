@@ -223,6 +223,12 @@ larger text and with the player visible. Check the bottom of each chart,
 the control names and the spoken values. A correct number hidden behind
 another view fails this journey.
 
+**When the underlying data changes.** Show units, scale and a readable
+summary. If the rate drops from 120 to 90 containers a day, a reader at
+seven days should understand why 840 became 630 even if the line keeps
+the same shape. Preserve the seven-day selection. A later offline edit
+must survive reopening without a manual refresh.
+
 **If the control itself changes.** While adjusting “Days closed”, let the
 author insert a new field before it. Keep the reader's value and focus on
 “Days closed” if the same field survives. Verify its spoken name, value and
