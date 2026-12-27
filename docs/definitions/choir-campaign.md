@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Active in parallel with K26. K9 supplies world-model primitives. K23 owns storage measurement and recovery gates. Begin matched replay and reader inventory together. No production migration by implication.'
+    note: 'Active in parallel with K26. K9 supplies world-model primitives. K23 owns storage measurement and recovery gates. Replay the Linux 7.5 triplicate and measure duplicate openings and false merges alongside the reader inventory. No production migration by implication.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -413,6 +413,17 @@ quality and total inference on the same arrivals. Couple K9 research with
 one reader inventory, replay proof and recovery boundary. K27 owns editorial
 outcomes. K23 owns physical storage changes. Neither waits for the other to
 finish before measuring.
+
+**K27 duplicate prevention.** Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
+from capture through publication. Record which candidates vector search,
+BM25 and graph lookups actually supplied, which reached the desk and why
+each new document opened. Replay the same evidence after 243 intervening
+publications and with concurrent arrivals. Require one story route for the
+same patch and finding, with new evidence revising that story. Keep the
+unrelated headset patch and genuinely distinct angles separate. Measure
+duplicate openings and false merges on a wider held-out sample. Verify the
+result on the front page and in Autoradio. Review existing duplicates for
+reversible consolidation that preserves old links and revision history.
 
 Work that is being done and has a real next step, coordinated under the
 **December 2026 → February 2027 horizon** in [big-picture.md](../big-picture.md)
