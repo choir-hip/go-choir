@@ -351,16 +351,18 @@ export function entryFrom(s: Incoming, look: Lookups): Entry | undefined {
 
 /** The least spoken time kept written ahead of the listener. */
 export const AHEAD_FLOOR_SECONDS = 180;
+export const AHEAD_STORIES = 7;
+export const shortOnStories = (ahead: Entry[]): boolean =>
+  ahead.filter(e => e.kind === 'story' || e.kind === 'page').length < AHEAD_STORIES;
 /** The write latency assumed until one has been measured. */
 export const UNMEASURED_LATENCY_SECONDS = 30;
 
 /** Writing ahead is the rule: ask when the spoken time ahead is under max(twice the measured write latency, the floor), or at once when fewer
- *  than two playable entries (transitions do not count) are ahead. */
+ *  than seven stories (clips and transitions do not count) are ahead. */
 export function shouldAskMore(ahead: Entry[], latencySeconds: number): boolean {
-  const playable = ahead.filter((e) => e.kind !== 'transition').length;
   const seconds = ahead.reduce((a, e) => a + e.est_seconds, 0);
   const estimate = latencySeconds > 0 ? latencySeconds : UNMEASURED_LATENCY_SECONDS;
-  return playable < 2 || seconds < Math.max(2 * estimate, AHEAD_FLOOR_SECONDS);
+  return shortOnStories(ahead) || seconds < Math.max(2 * estimate, AHEAD_FLOOR_SECONDS);
 }
 
 /** What an ask has to say to the listener, and what it changes, once it ended. `quietOn` is the entry on air when it added nothing (not asked

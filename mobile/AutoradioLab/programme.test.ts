@@ -241,8 +241,10 @@ describe('a segment becomes an entry (12, 22)', () => {
 describe('write ahead (23)', () => {
   const e = (id: string, secs: number, kind: Entry['kind'] = 'story'): Entry => ({ id, kind, placed_by: 'desk', state: 'ahead', title: id, text: 'w', est_seconds: secs, revision: 0 });
   test('three entries of 20 seconds ahead ask for more (60 s is under 180)', () => expect(shouldAskMore([e('a', 20), e('b', 20), e('c', 20)], 0)).toBe(true));
-  test('a full sheet does not ask; fewer than two playable entries asks at once, transitions not counting', () => {
-    expect(shouldAskMore([e('a', 100), e('b', 100)], 0)).toBe(false);
+  test('refill below seven stories even when long, ignoring clips and transitions', () => {
+    const six = Array.from({ length: 6 }, (_,i) => e(String(i), 100));
+    expect(shouldAskMore([...six,e('clip',300,'clip')],0)).toBe(true);
+    expect(shouldAskMore([...six,e('last',100,'page')],0)).toBe(false);
     expect(shouldAskMore([e('a', 500)], 0)).toBe(true);
     expect(shouldAskMore([e('a', 500), e('t', 500, 'transition')], 0)).toBe(true);
     expect(shouldAskMore([e('a', 100), e('b', 99)], 100)).toBe(true);        // twice a measured 100 s write is 200 s

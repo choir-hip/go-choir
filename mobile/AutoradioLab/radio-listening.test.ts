@@ -33,7 +33,7 @@ beforeEach(() => {
   rt = new RadioRuntime({ deck, now: () => NOW });
   posts = 0; textCalls = 0; offlineCalls = 0; mode = async () => 'listening';
   seenRoutes = new Set(); moreFrontFn = undefined; rankFn = undefined;
-  fr = { stories: Array.from({ length: 12 }, (_, i) => row(`/pub/s${i}`, 20 - i)) };
+  fr = { stories: Array.from({ length: 2 * LISTEN_BATCH }, (_, i) => row(`/pub/s${i}`, 20 - i)) };
   const d: WriterDeps = {
     rt, front: async () => fr, texts: async () => { textCalls += 1; return {}; }, takes: async () => ({ takes: [], kept: { ids: [], handle: '', muted: [] } }), edition: async () => '',
     post: async () => { posts += 1; return 'event: done\ndata: {}\n\n'; }, now: () => NOW, tz: () => 'UTC', requestId: () => 'r', generation: () => 1, mode: () => mode(),
@@ -48,7 +48,7 @@ beforeEach(() => {
 describe('listening only', () => {
   test('L1 the paper\'s own stories in the paper\'s order, nothing sent to a model, nothing said', async () => {
     w.open(); await settle();
-    expect(stories()).toEqual(['pub:/pub/s0', 'pub:/pub/s1', 'pub:/pub/s2', 'pub:/pub/s3'].slice(0, LISTEN_BATCH));
+    expect(stories()).toEqual(Array.from({length: LISTEN_BATCH}, (_,i) => 'pub:/pub/s' + i));
     expect(rt.store.sheet.entries.every((e) => e.placed_by === 'phone')).toBe(true);
     expect(posts).toBe(0); expect(textCalls).toBe(0); expect(w.notice).toBe('');
   });
@@ -88,7 +88,7 @@ describe('listening only', () => {
     for (let i = 0; i < 40; i++) seenRoutes.add(`pub/m${i}`);
     fr = { stories: many };
     w.open(); await settle();
-    expect(stories()).toEqual(['pub:/pub/m40', 'pub:/pub/m41', 'pub:/pub/m42', 'pub:/pub/m43']);
+    expect(stories()).toEqual(Array.from({length: LISTEN_BATCH}, (_,i) => 'pub:/pub/m' + (40+i)));
   });
   test('L7 moreFront deepens listening supply when unseen count drops below LISTEN_BATCH', async () => {
     fr = { stories: [row('/pub/p1', 10)] };
@@ -121,4 +121,41 @@ describe('listening only', () => {
     expect(new Set(canonical).size).toBe(canonical.length);
     expect(canonical).toEqual(['pub/s0', 'pub/s1', 'pub/s2', 'pub/s3']);
   });
+});
+
+// A clip must not displace a story, replay, or turn into an entire episode.
+import { parseClips } from './clips.ts';
+import { readFileSync } from 'node:fs';
+test('local listening queues eight stories plus a matched, relocatable clip without a desk call', async () => {
+  const clips = parseClips(JSON.parse(readFileSync(new URL('../fixtures/podcasts/clips.json', import.meta.url), 'utf8')));
+  (w as unknown as { d: WriterDeps }).d.clips = async () => [
+    { ...clips[0], route: 'pub/s0', fingerprint: null },
+    { ...clips[0], route: 'pub/s1' }, { ...clips[0], route: 'pub/s2' },
+  ];
+  w.open(); await settle();
+  expect(stories().length).toBeGreaterThanOrEqual(8);
+  const ahead = rt.store.ahead();
+  expect(ahead.filter(e => e.kind === 'clip' || e.kind === 'episode')).toHaveLength(1);
+  expect(ahead[2]).toMatchObject({ kind: 'clip', placed_by: 'phone', source: { clip_id: clips[0].clipID, start: clips[0].fingerprint!.start } });
+  expect(posts).toBe(0);
+});
+
+test('clip service failure preserves public stories and local-only playback', async () => {
+  (w as unknown as { d: WriterDeps }).d.clips = async () => { throw new Error('unavailable'); };
+  w.open(); await settle();
+  expect(stories()).toHaveLength(8);
+  expect(posts).toBe(0);
+  expect(w.notice).toBe('');
+});
+
+test('refill while six stories remain does not repeat or discard the previous batch', async () => {
+  w.open(); await settle();
+  const first = stories();
+  for (const e of rt.store.ahead().slice(0,2)) e.state = 'heard';
+  expect(w.checkAhead()).toBe(true);
+  await settle();
+  expect(stories().slice(0, first.length)).toEqual(first);
+  expect(new Set(stories()).size).toBe(stories().length);
+  expect(rt.store.ahead().length).toBeGreaterThanOrEqual(7);
+  expect(w.checkAhead()).toBe(false);
 });

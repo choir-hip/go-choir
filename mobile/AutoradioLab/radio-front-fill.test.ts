@@ -730,7 +730,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioWrite(storage, zeroClockNative as never);
     expect(requestedCursors).toContain('600');
     const refs = r.rt.store.sheet.entries.map((e) => e.source?.ref).filter((x): x is string => Boolean(x));
-    expect(refs).toEqual(['pub:/p/s600', 'pub:/p/s601', 'pub:/p/s602', 'pub:/p/s603']);
+    expect(refs).toEqual(Array.from({length: 8}, (_,i) => 'pub:/p/s' + (600+i)));
   });
 
   test('B4 explicit Technology: skip is never contradicted by tech_ai queues or completions in notebook carry', async () => {
@@ -1140,7 +1140,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     expect(afterCalls).toEqual([]);
   });
 
-  test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#10', async () => {
+  test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#13', async () => {
     const { Database } = await import('bun:sqlite');
     const { contentStore, forgetContent, localStories } = await import('./content-run.ts');
     const { TASTE_FILE } = await import('./radio-taste.ts');
@@ -1179,7 +1179,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     } as never;
 
     const cs = (await contentStore(storage))!;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 13; i++) {
       await cs.put({
         id: `c${i}`,
         kind: 'story',
@@ -1204,7 +1204,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioWrite(storage, native as never);
     await r.writer.settle();
     const titles = r.rt.store.sheet.entries.map((e) => e.title);
-    expect(titles).toEqual(['Cached 5', 'Cached 6', 'Cached 7', 'Cached 8', 'Cached 9']);
+    expect(titles).toEqual(['Cached 5', 'Cached 6', 'Cached 7', 'Cached 8', 'Cached 9', 'Cached 10', 'Cached 11', 'Cached 12']);
     await forgetContent();
   });
 

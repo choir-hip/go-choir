@@ -1,0 +1,3 @@
+# Autoradio runs out of stories and skips public clips
+
+The owner saw two local stories followed by an empty queue during Web playback. The shared writer accepted two long entries, selected four stories in listening mode and three at exhaustion, and skipped clips entirely outside desk mode. The three new regressions failed before changes. A live sample had 183 eligible clips among 200, with two matching the first eight radio-ranked stories. Local placement does not establish whether the signed-in desk is online. Verify its traces separately, and prove actual playback and continuity on deployed clients.

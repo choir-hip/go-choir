@@ -116,6 +116,14 @@ describe('placing', () => {
     expect(rt.view().notice).toBe("The desk can't be reached right now.");
     expect(rt.store.ahead().map((e) => e.id)).toEqual(['l-1']);
   });
+  test('W5 preserve two queued stories and refill from cache on desk failure', async () => {
+    reply = async () => { throw Object.assign(new Error('offline'), { kind: 'transport' }); };
+    const page = (n: number): Entry => ({ id: 'p-'+n, kind:'page', placed_by:'phone', state:'ahead', title:'Page '+n, est_seconds:180, revision:0, source:{ref:'pub:/pub/'+n,label:'Page '+n} });
+    for (const n of [1,2]) rt.store.place(page(n), 'end');
+    fill = [page(3),page(4),page(5),page(6),page(7)];
+    w.openAhead(); await settle();
+    expect(rt.store.ahead().map(e => e.id)).toEqual(['p-1','p-2','p-3','p-4','p-5','p-6','p-7']);
+  });
   test('W5 a front with nothing to tell is no failure the listener hears about', async () => {
     fr = front([]);
     w.openAhead(); await settle();
@@ -169,11 +177,11 @@ describe('the writer never hangs the radio dry', () => {
       if (w.wouldAsk()) w.checkAhead();
       await new Promise((r) => setTimeout(r, 0));
       while (seenCalls < bodies.length) { answerAt.set(seenCalls, t + 150); seenCalls += 1; }
-      for (const [n, at] of [...answerAt]) if (at <= t) { answerAt.delete(n); waiting[n](answer(longStory(`${n}a`), longStory(`${n}b`), longStory(`${n}c`))); await new Promise((r) => setTimeout(r, 40)); }
+      for (const [n, at] of [...answerAt]) if (at <= t) { answerAt.delete(n); waiting[n](answer(...Array.from({length:7}, (_,i) => longStory(`${n}-${i}`)))); await new Promise((r) => setTimeout(r, 40)); }
     }
     expect(bodies.length).toBeLessThan(5); expect(bodies.length).toBeLessThanOrEqual(2);
     const titles = rt.store.ahead().map((e) => e.title);
-    expect(titles.length).toBe(3); expect(new Set(titles).size).toBe(3);               // entries arrived, once: the second answer was dropped as older
+    expect(titles.length).toBe(7); expect(new Set(titles).size).toBe(7);               // entries arrived, once: the second answer was dropped as older
     await new Promise((r) => setTimeout(r, 40)); expect(w.inFlight).toBe(false);
   });
   test('W9 an ask that never answers is let go at twice the deadline and the radio is asked again', async () => {

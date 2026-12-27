@@ -11,7 +11,7 @@ import { ensureVoiceChoice } from './voice-choice.ts';
 import { currentWebSpeed } from './web-speed.ts';
 import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
-import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill, validRoute } from './radio-writer.ts';
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, FILL_STORIES, frontFill, validRoute } from './radio-writer.ts';
 import { canonicalRoute, toldCanonicalRoutes } from './programme-model.ts';
 import { freshTaste, markSeenOnly, predictMetaEngagement, rankStoriesForListening, readTasteStrict, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SeenOutcome, type SignalEvent, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
 import { parseSurvey, SURVEY_FILE, surveyWriteSeq, type Pick as SurveyPick } from './onboarding-survey.ts';
@@ -658,7 +658,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       const told = entries.filter((e) => e.state !== 'ahead').map((e) => e.title), held = new Set(entries.map((e) => e.id));
       const skip = toldCanonicalRoutes(entries);
       for (const k of seenRouteSet(state.taste)) skip.add(canonicalRoute(k));
-      return (await offlineStories(storage as never, { told, held, skip: (addr) => { const ck = canonicalRoute(addr); return ck !== '' && skip.has(ck); } }))
+      return (await offlineStories(storage as never, { told, held, limit: FILL_STORIES, skip: (addr) => { const ck = canonicalRoute(addr); return ck !== '' && skip.has(ck); } }))
         .map((l) => heldStory(l.id, l.title, l.text, l.address));
     },
     post: async (body) => {
