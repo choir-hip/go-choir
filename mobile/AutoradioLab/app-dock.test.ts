@@ -2,8 +2,8 @@
 //  D1 a page's paint changes with where or when it is docked, or two pages share one paint record.
 //  D2 the dock names a field of FieldPaint, so a change to the paint breaks it.
 //  D3 the row wraps or clips instead of scrolling sideways, or a long title pushes the others off.
-//  D4 a phone shows the dock while the menu is closed.
-//  D5 the room the desk keeps for the dock is not the dock's own height and gap.
+//  D4 an open-pages or minimized dock shows outside the Simplex menu, or the bar reserves room for a tray.
+//  D5 the desk keeps no minimized-dock tray or reserved tray room; minimized windows stay in the menu's open-pages dock.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dockPaintFor } from './app-dock.ts';
@@ -41,11 +41,19 @@ describe('App Dock', () => {
     expect(read('./launcher.contract').match(/OpenPagesDock\(\)/g)?.length).toBe(1);
     for (const f of ['./bar.contract', './app.contract', './pages.contract']) expect(read(f)).not.toContain('OpenPagesDock()');
     expect(read('./bar.contract')).toMatch(/if layer == "menu"\n\s+column testId="launcher"[^\n]*\n\s+Launcher\(\)/);
+    const bar = read('./bar.contract');
+    expect(bar).not.toContain('MinimizedDock');
+    expect(bar).not.toContain('deskMinimized');
+    for (const f of [dock, bar, read('./app.contract')]) expect(f).not.toContain('MinimizedDock');
   });
-  test('D5 the desk keeps the dock\'s 52px row, the bar column\'s 12px gap and the lens\'s measured height clear', () => {
+  test('D5 the desk keeps the dock\'s 52px row, the bar column\'s 12px gap and reserves no tray room', () => {
     expect(dock).toContain('row position="relative" height=52');
     expect(dock).toContain('min-width="100%" padding="10px 12px"');                 // the rims of the fields are inside the scroller, so it does not cut them
     expect(read('./bar.contract')).toMatch(/testId="bar-stack"[^\n]*\n[^\n]* gap=12 /);
-    expect(read('./members-deskstage.contract')).toContain('minimized > 0 ? max(84, ceil(lens) + 16 + 10 + 12 + 72 + 8 - 116) : 0');
+    const desk = read('./members-deskstage.contract');
+    expect(desk).not.toContain('deskDockSpace');
+    expect(desk).not.toContain('barLensH');
+    expect(desk).not.toContain('barSized');
+    expect(desk).toContain('derive deskShown = deskOn == false ? [] : deskFrames');
   });
 });

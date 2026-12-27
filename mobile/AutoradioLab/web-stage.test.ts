@@ -185,7 +185,7 @@ test('R9-2B cold 503 tagged cache close+commit persists durable delta, does not 
     // Close the nonfocused window externally and commit the surviving stage.
     await P.pagesClose(storage, 'pub:/pub/texture/background');
     const keep = boot.frames.filter((f) => f.address !== 'pub:/pub/texture/background');
-    const closed = { ...boot, frames: keep, floatFrames: keep, focus: 'radio:' };
+    const closed = { ...boot, frames: keep, focus: 'radio:' };
     expect(await session.commit(closed, view, { appliedToken: 1 })).toBe(true);
     await flushDesktopDeltaWrites();
 
@@ -266,7 +266,7 @@ test('R9-3B older restore resuming last cannot clobber newer owner digest, basel
   expect(older.frames).toEqual([]);
   expect((await session.commit(newer, view, { appliedToken: 1 }))).toBe(true);
   const moved = newer.frames.map((f) => (f.address === 'radio:' ? { ...f, x: 242 } : f));
-  expect(await session.commit({ ...newer, frames: moved, floatFrames: moved }, view, { appliedToken: 1 })).toBe(true);
+  expect(await session.commit({ ...newer, frames: moved }, view, { appliedToken: 1 })).toBe(true);
   await flushDesktopDeltaWrites();
   const delta = JSON.parse(new TextDecoder().decode(files.get('app:/data/desk-sync-delta.json')!));
   expect(delta.ownerDigest).toBe(ownerB);

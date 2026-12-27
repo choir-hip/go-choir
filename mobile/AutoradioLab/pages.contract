@@ -122,7 +122,6 @@ component PageStage
     deskOn: bool
     deskFrames: DeskFrame[]
     deskShown: DeskFrame[]
-    deskTiled: bool
     deskMinimized: string[]
     deskMaxAddr: string
     vp: StackVp
@@ -141,7 +140,7 @@ component PageStage
         column position="absolute" inset=0
           for g in shown key=g
             if deskMinimized.includes(g) == false or deskOn == false
-              DeskWindowChrome(f=deskFrameAt(deskShown, g), title=dockName(pfront, pg, g), focused=(g == pg.top), tiled=deskTiled, maximized=(g == deskMaxAddr))
+              DeskWindowChrome(f=deskFrameAt(deskShown, g), title=dockName(pfront, pg, g), focused=(g == pg.top), maximized=(g == deskMaxAddr))
                 PageFrame(address=g, onbd=onbd, paneW=(deskOn ? deskFrameAt(deskShown, g).w : vp.width), inWindow=deskOn)
           if deskOn
             DeskResizeGhost()

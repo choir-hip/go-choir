@@ -1,17 +1,16 @@
-// The WIMP desk's pure foundation (desk-layout.ts): breakpoint, frame geometry, tiling, sync, persistence, URL codec.
+// The WIMP desk's pure foundation (desk-layout.ts): breakpoint, frame geometry, sync, persistence, URL codec.
 // Failure list: L1-L10 and U1-U3 at the top of desk-layout.ts; one test per item below.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { nextGeneration, resetSeam } from './api.ts';
 import {
   clampFrame, defaultFrame, deskMode, DESK_BOTTOM_CLEARANCE, DESK_BREAKPOINT, DESK_FRAMES_FILE, DESK_FRAMES_MAX_BYTES, formatDeskURL,
-  FRAME_GAP, FRAME_MARGIN, FRAME_MIN_H, FRAME_MIN_W, loadDeskFrames, MAX_WINDOWS, moveFrame, parseDeskURL,
-  raiseFrame, resizeFrame, SAFE_PAGE_KINDS, saveDeskFrames, syncFrames, tileFrames, wipeDeskFrames,
+  FRAME_MARGIN, FRAME_MIN_H, FRAME_MIN_W, loadDeskFrames, MAX_WINDOWS, moveFrame, parseDeskURL,
+  raiseFrame, resizeFrame, SAFE_PAGE_KINDS, saveDeskFrames, syncFrames, wipeDeskFrames,
   type DeskFrame, type Viewport,
 } from './desk-layout.ts';
 
 const DESK: Viewport = { width: 1440, height: 900 };
-const WIDE: Viewport = { width: 840, height: 700 };
 const PHONE: Viewport = { width: 393, height: 852 };
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 
@@ -196,58 +195,18 @@ describe('L5 raiseFrame', () => {
   });
 });
 
-describe('L6 tileFrames', () => {
-  test('1 fills the work area; 2 is side by side', () => {
-    const one = tileFrames(['radio:'], DESK);
-    expect(one).toHaveLength(1);
-    expect(rect(one[0])).toEqual({ x: FRAME_MARGIN, y: FRAME_MARGIN, w: DESK.width - 2 * FRAME_MARGIN, h: DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE });
-    expect(aboveBar(one[0], DESK)).toBe(true);
-    const two = tileFrames(['paper:front', 'mailbox:inbox'], DESK);
-    expect(two.map((f) => f.address)).toEqual(['paper:front', 'mailbox:inbox']);
-    expect(two[0].y).toBe(two[1].y); expect(two[0].h).toBe(two[1].h);
-    expect(two[1].x - (two[0].x + two[0].w)).toBe(FRAME_GAP);
-    expect(two[0].w + two[1].w + FRAME_GAP).toBe(DESK.width - 2 * FRAME_MARGIN);
-    expect(overlaps(two[0], two[1])).toBe(false);
-    expect(two.every((f) => inside(f, DESK))).toBe(true);
-    expect(two.every((f) => aboveBar(f, DESK))).toBe(true);
-  });
-  test('3 is one tall left and two stacked right; 4+ is a balanced non-overlapping grid', () => {
-    const three = tileFrames(['radio:', 'paper:front', 'mailbox:inbox'], DESK);
-    expect(three.every((f) => inside(f, DESK))).toBe(true);
-    expect(three.every((f) => aboveBar(f, DESK))).toBe(true);
-    expect(three[0].h).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
-    expect(three[1].h + three[2].h + FRAME_GAP).toBe(DESK.height - 2 * FRAME_MARGIN - DESK_BOTTOM_CLEARANCE);
-    expect(three[1].x).toBe(three[2].x);
-    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(overlaps(three[i], three[j])).toBe(false);
-
-    const four = tileFrames(['a', 'b', 'c', 'd'], DESK);
-    expect(four).toHaveLength(4);
-    expect(four.map((f) => f.z)).toEqual([0, 1, 2, 3]);
-    expect(four.every((f) => inside(f, DESK) && f.w >= FRAME_MIN_W && f.h >= FRAME_MIN_H)).toBe(true);
-    for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) expect(overlaps(four[i], four[j])).toBe(false);
-    expect(four[0].y).toBe(four[1].y); expect(four[2].y).toBe(four[3].y);
-    expect(four[0].x).toBe(four[2].x); expect(four[1].x).toBe(four[3].x);
-    expect(four[1].x).toBeGreaterThan(four[0].x); expect(four[2].y).toBeGreaterThan(four[0].y);
-
-    const withGap = tileFrames(['a', 'b', 'c'], WIDE);
-    expect(withGap.every((f) => inside(f, WIDE))).toBe(true);
-    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) expect(overlaps(withGap[i], withGap[j])).toBe(false);
-  });
-  test('dedupes addresses, gives each a frame, and caps at 16', () => {
-    const deduped = tileFrames(['a', 'a', '', 'b'], DESK);
-    expect(deduped.map((f) => f.address)).toEqual(['a', 'b']);
-    const many = Array.from({ length: 20 }, (_, i) => `paper:s${i}`);
-    const tiled = tileFrames(many, DESK);
-    expect(tiled).toHaveLength(MAX_WINDOWS);
-    expect(tiled.every((f) => inside(f, DESK))).toBe(true);
-    expect(tileFrames([], DESK)).toEqual([]);
+describe('L6 tiling is retired', () => {
+  test('desk-layout has no tileFrames export or tiling geometry', () => {
+    const src = readFileSync(new URL('./desk-layout.ts', import.meta.url), 'utf8');
+    expect(src).not.toContain('tileFrames');
+    expect(src).not.toContain('FRAME_GAP');
   });
 });
 
 describe('L7 syncFrames', () => {
   test('keeps geometry of open frames, drops closed ones, adds default frames for new pages, caps at 16', () => {
     const vp = DESK;
-    const frames = tileFrames(['radio:', 'paper:front', 'textures:', 'file:/'], vp);
+    const frames: DeskFrame[] = ['radio:', 'paper:front', 'textures:', 'file:/'].map((address, i) => ({ address, ...defaultFrame(i, vp, address), z: i }));
     const snapshot = JSON.parse(JSON.stringify(frames)) as DeskFrame[];
     const next = syncFrames(frames, ['paper:front', 'file:/', 'mailbox:inbox', 'mailbox:inbox'], vp);
     expect(frames).toEqual(snapshot);

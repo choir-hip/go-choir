@@ -2,10 +2,10 @@
   PublicLanding — choir.news for a signed-out visitor at `/`.
 
   A broadsheet's first page, then the desktop below it. Above the fold: the
-  masthead, what Choir is in three departments (Autoputer, Autopaper,
-  Autoradio), the App Store link, and a prompt bar prefilled with the front
-  page. The bar is live: the default prompt paints the front list at once (the
-  public front route, no model call); the example chips and any words the
+  masthead, the Autoradio play card (Play/Pause at the top, Open Autoradio,
+  the first story and the App Store link), and a prompt bar prefilled with the
+  front page. The bar is live: the default prompt paints the front list at once
+  (the public front route, no model call); the example chips and any words the
   visitor types ask the paper (GET /api/platform/publications/ask: keyword and
   vector over published stories, no model call, a few hundred milliseconds) and
   lay the answer out as a custom edition whose stories link to their real
@@ -16,7 +16,7 @@
   This page is for `/` only and for a visitor who is not signed in; App.svelte
   decides that. Below the edition, the Choir desktop is one same-origin frame
   of `/exact/`, created only when it nears the view or when Play or Open is
-  pressed; the Autoradio section above it plays in that same frame.
+  pressed; the Autoradio play at the top plays in that same frame.
 -->
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
@@ -172,7 +172,6 @@
 
   let scroller: HTMLElement;
   let desktopSection: HTMLElement;
-  let autoradioSection: HTMLElement;
   let frameEl: HTMLIFrameElement | undefined;
 
   /** The one /exact/ frame is created only when something needs it (near a section, Play, Open); never on first load. */
@@ -656,7 +655,6 @@
   }
 
   onMount(() => {
-    let observer: IntersectionObserver | null = null;
     let deskObserver: IntersectionObserver | null = null;
     let gone = false;
     // A link to /#desktop opens at the desktop.
@@ -686,25 +684,10 @@
         { root: scroller, rootMargin: slow ? '0px' : '0px 0px 30% 0px' },
       );
       deskObserver.observe(desktopSection);
-      // The Autoradio section: near view on a capable machine only; a slow machine skips it.
-      if (!slow) {
-        observer = new IntersectionObserver(
-          (entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) {
-              ensureFrame('autoradio-near');
-              observer?.disconnect();
-              observer = null;
-            }
-          },
-          { root: scroller, rootMargin: '0px 0px 30% 0px' },
-        );
-        observer.observe(autoradioSection);
-      }
     });
     window.addEventListener('popstate', handlePopState);
     return () => {
       gone = true;
-      observer?.disconnect();
       deskObserver?.disconnect();
       window.removeEventListener('popstate', handlePopState);
       cancelBackSteps();
@@ -744,38 +727,61 @@
         </p>
       </header>
 
-      <section class="pl-hero" aria-label="What Choir is" data-landing-hero>
-        <p class="pl-lede">
-          Choir is a computer that keeps working when you are not looking at it: it writes the news
-          from primary sources, reads it to you, and builds more of itself under your supervision.
-        </p>
-        <ul class="pl-departments">
-          <li use:rothkoField={fk('dept', 'autoputer')}>
-            <p class="pl-dept-name">Autoputer</p>
-            <p class="pl-dept-body">Your persistent automatic computer. It keeps your files, mail and work, and improves itself in disposable capsules you can inspect and roll back.</p>
-          </li>
-          <li use:rothkoField={fk('dept', 'autopaper')}>
-            <p class="pl-dept-name">Autopaper</p>
-            <p class="pl-dept-body">Cited journalism composed from primary sources. Every story is a living page with its versions and its sources one click away.</p>
-          </li>
-          <li use:rothkoField={fk('dept', 'autoradio')}>
-            <p class="pl-dept-name">Autoradio</p>
-            <p class="pl-dept-body">A live personal radio made from your paper and your shows: a programme you can talk to, with the story behind every segment.</p>
-          </li>
-        </ul>
-        <p class="pl-actions">
-          <a
-            class="pl-button pl-button-primary"
-            href={AUTORADIO_APP_STORE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-landing-appstore
-            use:rothkoField={{ ...fk('cta', 'appstore'), tone: 'accent' }}
-          >Get Autoradio 1 on the App Store</a>
-          <button type="button" class="pl-button" data-landing-signin use:rothkoField={fk('cta', 'signin')} on:click={() => dispatch('signin')}>Sign in</button>
-          <button type="button" class="pl-button" data-landing-explore use:rothkoField={fk('cta', 'explore')} on:click={exploreDesktop}>Explore Desktop ↓</button>
-        </p>
+      <section class="pl-autoradio" aria-label="Autoradio" data-landing-autoradio>
+        <div class="pl-sheet">
+          <div class="pl-autoradio-card" use:rothkoField={autoradioField} data-landing-autoradio-card>
+            <div class="pl-autoradio-copy">
+              <h2 class="pl-dept-name" data-landing-autoradio-name>Autoradio</h2>
+              <p class="pl-autoradio-line">A live personal radio made from your paper and your shows.</p>
+              {#if firstAutoradioStory}
+                <p class="pl-autoradio-story" data-landing-autoradio-story>
+                  <span class="pl-autoradio-story-label">Up first</span>
+                  <span class="pl-autoradio-story-title">{firstAutoradioStory.title}</span>
+                </p>
+              {/if}
+            </div>
+            <div class="pl-autoradio-actions">
+              <button
+                type="button"
+                class="pl-button pl-button-primary"
+                data-landing-autoradio-play
+                data-state={view.state}
+                disabled={frameFailed}
+                aria-label={frameFailed ? 'Play Autoradio unavailable' : `${view.buttonLabel} Autoradio`}
+                use:rothkoField={{ ...fk('cta', 'autoradio-play'), tone: view.active ? 'field' : 'accent' }}
+                on:click={onAutoradioPrimary}
+              >{view.buttonLabel}</button>
+              <button
+                type="button"
+                class="pl-button"
+                data-landing-open-autoradio
+                disabled={frameFailed}
+                use:rothkoField={fk('cta', 'open-autoradio')}
+                on:click={openAutoradio}
+              >Open Autoradio</button>
+              <a
+                class="pl-link"
+                href={AUTORADIO_APP_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-landing-appstore
+              >Get Autoradio 1 on the App Store ↗</a>
+            </div>
+            <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
+              {#if frameFailed}
+                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_AUTORADIO_SRC}>Open /exact/</a></span>
+              {:else if noHookPrompt}
+                <span class="pl-status-text" data-landing-autoradio-no-hook>{EMBED_NO_HOOK_TEXT}</span>
+              {:else if view.status}
+                <span class="pl-status-text" data-state={view.state}>{view.status}</span>
+              {:else if frameSlow && !frameLoaded}
+                <span class="pl-status-text">Still loading the app…</span>
+              {/if}
+            </p>
+          </div>
+        </div>
       </section>
+
 
       <section class="pl-ask" aria-label="Compose an edition" data-landing-ask>
         <p class="pl-label">Your edition</p>
@@ -879,54 +885,6 @@
           {/if}
         {/if}
       </main>
-
-      <section class="pl-autoradio" bind:this={autoradioSection} aria-label="Autoradio" data-landing-autoradio>
-        <div class="pl-sheet">
-          <div class="pl-autoradio-card" use:rothkoField={autoradioField} data-landing-autoradio-card>
-            <div class="pl-autoradio-copy">
-              <h2 class="pl-dept-name" data-landing-autoradio-name>Autoradio</h2>
-              <p class="pl-autoradio-line">A live personal radio made from your paper and your shows.</p>
-              {#if firstAutoradioStory}
-                <p class="pl-autoradio-story" data-landing-autoradio-story>
-                  <span class="pl-autoradio-story-label">Up first</span>
-                  <span class="pl-autoradio-story-title">{firstAutoradioStory.title}</span>
-                </p>
-              {/if}
-            </div>
-            <div class="pl-autoradio-actions">
-              <button
-                type="button"
-                class="pl-button pl-button-primary"
-                data-landing-autoradio-play
-                data-state={view.state}
-                disabled={frameFailed}
-                aria-label={frameFailed ? 'Play Autoradio unavailable' : `${view.buttonLabel} Autoradio`}
-                use:rothkoField={{ ...fk('cta', 'autoradio-play'), tone: view.active ? 'field' : 'accent' }}
-                on:click={onAutoradioPrimary}
-              >{view.buttonLabel}</button>
-              <button
-                type="button"
-                class="pl-button"
-                data-landing-open-autoradio
-                disabled={frameFailed}
-                use:rothkoField={fk('cta', 'open-autoradio')}
-                on:click={openAutoradio}
-              >Open Autoradio</button>
-            </div>
-            <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
-              {#if frameFailed}
-                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_AUTORADIO_SRC}>Open /exact/</a></span>
-              {:else if noHookPrompt}
-                <span class="pl-status-text" data-landing-autoradio-no-hook>{EMBED_NO_HOOK_TEXT}</span>
-              {:else if view.status}
-                <span class="pl-status-text" data-state={view.state}>{view.status}</span>
-              {:else if frameSlow && !frameLoaded}
-                <span class="pl-status-text">Still loading the app…</span>
-              {/if}
-            </p>
-          </div>
-        </div>
-      </section>
 
       <footer class="pl-footer" data-landing-footer>
         <p>
@@ -1263,43 +1221,6 @@
     letter-spacing: 0;
   }
 
-  /* ---- hero ---- */
-
-  .pl-hero {
-    padding: 1.9rem 0 1.7rem;
-    border-bottom: 1px solid var(--pl-line, var(--choir-border));
-  }
-
-  .pl-lede {
-    max-width: 38em;
-    margin: 0 auto 1.5rem;
-    color: var(--choir-fg);
-    font-family: var(--choir-font-display, var(--ap-serif));
-    font-size: clamp(1.25rem, 4.6vw, 1.9rem);
-    line-height: 1.32;
-    text-align: center;
-    text-wrap: balance;
-  }
-
-  .pl-departments {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--pl-field-gap, 1rem) var(--ap-gap-x);
-    margin: 0 0 1.6rem;
-    padding: 0;
-    list-style: none;
-  }
-
-  .pl-departments li {
-    min-width: 0;
-    padding: var(--pl-field-pad, 1rem 1.15rem 1.15rem);
-    border: 1px solid var(--pl-card-border);
-    border-radius: var(--pl-card-radius);
-    background: var(--pl-card-bg);
-    box-shadow: var(--choir-shadow-soft);
-    backdrop-filter: blur(var(--choir-blur, 12px));
-  }
-
   .pl-dept-name {
     margin: 0 0 0.4rem;
     color: var(--choir-accent);
@@ -1309,15 +1230,6 @@
     text-transform: uppercase;
   }
 
-  .pl-dept-body {
-    margin: 0;
-    color: var(--choir-muted);
-    font-family: var(--choir-font-display, var(--ap-serif));
-    font-size: 1rem;
-    line-height: 1.5;
-  }
-
-  .pl-actions,
   .pl-desktop-actions {
     display: flex;
     flex-wrap: wrap;
@@ -1618,7 +1530,7 @@
   /* ---- the Autoradio section above the footer ---- */
 
   .pl-autoradio {
-    padding: 1.5rem 0 1.2rem;
+    padding: 1.2rem 0 0.6rem;
   }
 
   .pl-autoradio-card {
@@ -1910,10 +1822,6 @@
 
     .pl-edition {
       justify-content: space-between;
-    }
-
-    .pl-departments {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
     .pl-grid {

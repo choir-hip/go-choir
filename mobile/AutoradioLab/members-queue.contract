@@ -18,12 +18,6 @@ members Autoradio
   // An audio file from Files: the page has brought it to an app file (`local`, under app:/cache/files); the run sheet's player plays it from there.
   action queueFilePlay(mode: string, address: string, local: string, title: string)
     send qm = queueAdd(mode, "file", address, title, local)
-  // Signed out the radio reads the PUBLIC paper: the first story now (the native player), the second queued after it. The rows of the radio page play or queue their own.
-  action playPublic(first: string, firstTitle: string, second: string, secondTitle: string)
-    if first != ""
-      send racct = radioPlayStory(first, firstTitle)
-    if second != ""
-      send qm = queueAdd("add", "story", second, secondTitle, "")
   // toggle | pause (only when playing: the Shows page's YouTube player) | back15 | fwd15 | keep | remove | playAt | skip | clear | openWeb | closeWeb
   action queueDo(op: string, arg: string)
     send qm = queueAct(op, arg)

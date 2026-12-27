@@ -2326,8 +2326,7 @@ export function noteWebStageChanged(
       || (openSet !== undefined && openSet.has(addr))
       || (Array.isArray(stage.minimized) && stage.minimized.includes(addr))
       || (stage.maximized === addr)
-      || (Array.isArray(stage.maxSaved) && stage.maxSaved.some((f) => canonical(f.address) === addr))
-      || (Array.isArray(stage.floatFrames) && stage.floatFrames.some((f) => canonical(f.address) === addr));
+      || (Array.isArray(stage.maxSaved) && stage.maxSaved.some((f) => canonical(f.address) === addr));
     if (stage.frames.length === 0 || removed.some(stillReferenced)) {
       return { changed: false, passive: true };
     }

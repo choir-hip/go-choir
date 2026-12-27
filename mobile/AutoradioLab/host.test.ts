@@ -4,6 +4,7 @@
 //  H2 no handle at all (Android) is "none" only after the wait; "native" if a handle becomes usable inside the wait (a module that loads late).
 //  H3 a handle that is there but never answers the probe is "none" after the wait; a handle that throws NotSupported is "none".
 //  H4 before the decision the contract reads the answer as unknown ("" is neither): the contracts treat only "none" as no native, so unknown behaves as iOS does.
+import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { hostMode, resetHost } from './host.ts';
 import { adoptNative, resetSeam } from './api.ts';
@@ -34,7 +35,10 @@ describe('hostMode', () => {
   test('H4 the contracts read only "none" as no native (unknown is native)', async () => {
     const spine = await Bun.file(new URL('./spine.contract', import.meta.url)).text();
     expect(spine).toContain('derive noNative = hc.mode == "none"');
-    for (const f of ['radio.contract']) expect(await Bun.file(new URL(`./${f}`, import.meta.url)).text()).toContain('noNative');
+    const app = await Bun.file(new URL('./app.contract', import.meta.url)).text();
+    expect(app).toContain('noNative');                            // the spine derives it once and the root provides it; no other page reads hc.mode (account.contract reads the raw mode for its own message)
+    const contracts = readdirSync(new URL('.', import.meta.url)).filter((f) => f.endsWith('.contract') && !f.endsWith('.test.contract'));
+    for (const f of contracts.filter((f) => f !== 'spine.contract' && f !== 'account.contract')) expect(readFileSync(new URL(f, import.meta.url), 'utf8')).not.toContain('hc.mode');
     expect(spine).not.toContain('derive pg = pgn.top');          // the SET is never chosen by the native set's content; the native set's top page only tells the host fact that the package answered (hostCaps(pgn.top != ""))
   });
 });

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { adoptNative } from './api.ts';
 import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { radioHold, radioPulse, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+import { radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 
 const realFetch = globalThis.fetch;
 beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
@@ -62,6 +62,18 @@ describe('F1 a launch with a desk that never answers', () => {
     const set = calls.filter((c) => c.op === 'radioSet' && c.snapshot !== undefined).at(-1) as { candidates?: { route: string; title: string }[] } | undefined;
     expect(set?.candidates?.map((c) => c.route)).toEqual(['/p/s1', '/p/s2', '/p/s3', '/p/s4']);
     expect(set?.candidates?.map((c) => c.title)).toEqual(['Story 1', 'Story 2', 'Story 3', 'Story 4']);
+  });
+});
+
+describe('F1b the main Play control starts public listening when nothing is held', () => {
+  test('Play on a fresh signed-out launch opens the paper from the held front list with no desk ask', async () => {
+    setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50, frontWaitMs: 0 });
+    await radioPlayPause(undefined, native as never);
+    const r = await getRadio(undefined, native as never, false);
+    const air = r.rt.store.onAir();
+    expect(air?.kind).toBe('opening');
+    expect(air?.text).toContain('Story 1');
+    expect(r.rt.store.ahead().filter((e) => e.placed_by !== 'phone').length).toBe(0);
   });
 });
 

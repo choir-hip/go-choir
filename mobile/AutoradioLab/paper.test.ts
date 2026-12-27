@@ -603,4 +603,23 @@ describe('desktop front page arrangement', () => {
     expect(art).not.toContain('border');
     expect(contract()).toContain('derive cap = tall >= 200 ? 320 : 180');
   });
+  test('D7 the wide layout sizes lead cards to their stories and fills under the lead beside the rail', () => {
+    const c = contract();
+    const story = c.slice(c.indexOf('component Story\n'), c.indexOf('component BriefRow'));
+    expect(story).not.toContain('box flex=1');
+    const colead = c.slice(c.indexOf('if b.module == "colead" and cols > 1'), c.indexOf('// a column of a wide page'));
+    expect(colead).toContain('align-items="flex-start"');
+    expect(colead).toContain('fill=false');
+    expect(colead).not.toContain('align-items="stretch"');
+    const pair = c.slice(c.indexOf('if b.module == "pair" and b.side and cols == 1'), c.indexOf('if b.module == "pair" and (b.side == false'));
+    expect(pair).toContain('align-items="flex-start"');
+    expect(pair).toContain('fill=false');
+    const desk = c.slice(c.indexOf('component PaperDesk'), c.indexOf('component PaperPage'));
+    expect(desk).toContain('if cols == 3 and pfront.bands.filter(x => x.zone == "lead").length > 0 and pfront.bands.filter(x => x.zone == "rail").length > 0');
+    expect(desk).toContain('testId="paper-rail"');
+    expect(desk).toContain('x.zone == "grid" and x.col3 == 0');
+    expect(desk).toContain('x.zone == "grid" and x.col3 == 1');
+    expect(desk).toContain('x.zone == "grid" and x.col3 == 2');
+    expect(c).toContain('component PaperPage');
+  });
 });

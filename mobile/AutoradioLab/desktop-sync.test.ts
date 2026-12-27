@@ -3735,7 +3735,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     // External close path: pagesClose removes the nonfocused story; desk stage commits surviving frames with focus unchanged.
     await P.pagesClose(storage, 'pub:/pub/texture/r8-close');
     const keepClose = boot.frames.filter((f) => f.address !== 'pub:/pub/texture/r8-close');
-    const closed = { ...boot, frames: keepClose, floatFrames: keepClose, focus: 'radio:' };
+    const closed = { ...boot, frames: keepClose, focus: 'radio:' };
     await commitT(closed, DESK, { appliedToken: 1 });
     await new Promise((r) => setTimeout(r, 20));
 
@@ -3796,7 +3796,7 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     // Staged deskClose sends pagesClose and removes the nonfocused frame; focus stays radio:.
     await P.pagesClose(storage, 'pub:/pub/texture/r8-desk');
     const keepDesk = boot.frames.filter((f) => f.address !== 'pub:/pub/texture/r8-desk');
-    const closed = { ...boot, frames: keepDesk, floatFrames: keepDesk, focus: 'radio:' };
+    const closed = { ...boot, frames: keepDesk, focus: 'radio:' };
     await commitT(closed, DESK, { appliedToken: 1 });
     await new Promise((r) => setTimeout(r, 20));
     const deskAfter = await loadDesktop(storage, DESK);
@@ -3839,7 +3839,6 @@ describe('Round 8 blockers: ownership, snapshot ordering, and deletion invariant
     const partial = {
       ...boot,
       frames: boot.frames.slice(0, 3).map((f) => (f.address === 'radio:' ? { ...f, x: f.x + 7 } : f)),
-      floatFrames: boot.frames.slice(0, 3).map((f) => (f.address === 'radio:' ? { ...f, x: f.x + 7 } : f)),
       focus: 'radio:',
     };
     await commitT(partial, DESK, { appliedToken: 1 });

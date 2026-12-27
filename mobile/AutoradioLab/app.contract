@@ -49,7 +49,7 @@ component Autoradio
   members "./members-choirdesk.contract"      // Choir Desk (choir-desk.contract)
   members "./members-ground.contract"          // the painted ground of every surface (ground.contract)
   members "./members-dock.contract"            // the App Dock's paints (app-dock.contract)
-  members "./members-deskstage.contract"      // WIMP desk stage: wide-web windows, focus, tile and close (desk-stage.ts / desk-stage.contract)
+  members "./members-deskstage.contract"      // WIMP desk stage: wide-web windows, focus and close (desk-stage.ts / desk-stage.contract)
   members "./members-exactsync.contract"      // shared Exact desktop-sync recovery notice and explicit Discard/Reapply actions
   // ---- end of members ----
 
@@ -583,7 +583,6 @@ component Autoradio
     queuePlay
     queueLater
     queueFilePlay
-    playPublic
     queueDo
     scrubLive
     scrubShown
@@ -747,18 +746,14 @@ component Autoradio
     brushes
     brushed
     brushAsk
-    barSized
-    deskTiled
     deskMinimized
     deskMaxAddr
     deskFocus
-    deskTile
     deskClose
     deskDrag
     deskResize
     deskMaximize
     deskMinimize
-    deskRestore
     // ---- address-scoped background window resources ----
     rdocs
     fvInfos

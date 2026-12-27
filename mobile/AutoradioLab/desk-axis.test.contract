@@ -1,7 +1,7 @@
 // The sliding tracks (Reader, Paper, Shows, Radio) inside a desk window (owner, 2026-12-24: articles fail to load only in windowed mode).
 // Failure list, written first:
 //  T1 a story that is not first in the list is displaced by index * (viewport width - window width), so a later story's title-only pane is in the window.
-//  T2 it is displaced in one viewport or window size and not in another: a short wide phone in landscape, tiled, resized, maximized and restored.
+//  T2 it is displaced in one viewport or window size and not in another: a short wide phone in landscape, resized, maximized and restored.
 //  T3 two story windows: the one behind takes the index of the one in front, or moves with its drag, or is remade when a page that is no story is in front.
 //  T4 the Paper's own sections, in a window, are displaced the same way.
 //  T5 a swipe is measured against the browser's width, so 30% of the window does not turn the page.
@@ -46,7 +46,7 @@ test "T2 the story stays flush on a landscape phone"
   expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
   expect no failures
 
-test "T2 the story stays flush tiled, floated, maximized, restored and resized"
+test "T2 the story stays flush floated, maximized, restored and resized"
   clock data
   tap "bar-mark"
   clock settle
@@ -57,14 +57,6 @@ test "T2 the story stays flush tiled, floated, maximized, restored and resized"
   clock data
   clock settle
   expect state pg.top == "pub:/pub/texture/fourth-story"
-  tap "desk-window-tile-pub:/pub/texture/fourth-story"
-  clock settle
-  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
-  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
-  tap "desk-window-tile-pub:/pub/texture/fourth-story"
-  clock settle
-  expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1
-  expect layout "reader-scroll" width == layout "desk-window-body-pub:/pub/texture/fourth-story" width within 1
   tap "desk-window-maximize-pub:/pub/texture/fourth-story"
   clock settle
   expect layout "reader-scroll" left == layout "desk-window-body-pub:/pub/texture/fourth-story" left within 1

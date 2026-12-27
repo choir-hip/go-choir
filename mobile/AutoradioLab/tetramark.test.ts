@@ -385,7 +385,7 @@ describe('T1-T4 Simplex contract hook and native seams', () => {
     const radio = read('radio.contract');
     const app = read('app.contract');
     const mradio = read('members-radio.contract');
-    expect(radio).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false');
+    expect(radio).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error"');
     expect(radio).toContain('background-color=(simplexOn or deskOn ? "transparent" : th.paper) testId="radio-loading-slot"');
     expect(radio.indexOf('if loading')).toBeGreaterThan(-1);
     expect(radio.indexOf('if loading')).toBeLessThan(radio.indexOf('text "Nothing is on air."'));

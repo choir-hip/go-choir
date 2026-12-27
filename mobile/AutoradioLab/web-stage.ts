@@ -40,7 +40,6 @@ function remoteToStage(remote: NonNullable<ReturnType<typeof cachedRemoteDesktop
   return {
     ...emptyDeskStage(),
     frames,
-    floatFrames: frames,
     focus: remote.focus,
     minimized,
     maximized,
@@ -105,7 +104,7 @@ export function desktopSession(storage: Storage | undefined) {
           if (!current()) return emptyDeskStage();
           if (!claimRestore(seq)) return emptyDeskStage();
           const overlaidLocal = overlayPendingFramesOnLocal(saved, auth.digest, viewport);
-          const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
+          const stage = { ...emptyDeskStage(), ...overlaidLocal };
           loadedOwnerDigest = auth.digest;
           ensurePagesOpenSet(auth.digest, stage.frames.map((f) => f.address));
           seedDirectBaseline(stage, auth.digest);
@@ -128,17 +127,16 @@ export function desktopSession(storage: Storage | undefined) {
       const overlaidLocal = saved.ownerDigest !== ''
         ? overlayPendingFramesOnLocal(saved, saved.ownerDigest, viewport)
         : saved;
-      const stage = { ...emptyDeskStage(), ...overlaidLocal, floatFrames: overlaidLocal.frames };
+      const stage = { ...emptyDeskStage(), ...overlaidLocal };
       ensurePagesOpenSet(saved.ownerDigest, stage.frames.map((f) => f.address));
       seedDirectBaseline(stage, saved.ownerDigest);
       return stage;
     },
     commit(state: DeskStageState, viewport: Viewport, opts?: { appliedToken?: number }): Promise<boolean> {
       const frames = state.frames.map(frame => ({ ...frame }));
-      const floatFrames = state.floatFrames.map(frame => ({ ...frame }));
       const minimized = state.minimized.slice();
       const maxSaved = state.maxSaved.map(frame => ({ ...frame }));
-      const { focus, maximized, tiled } = state;
+      const { focus, maximized } = state;
       const size = { ...viewport };
       // Capture provenance digest and wipe epoch synchronously BEFORE queuing onto `pending`.
       const writeEpoch = currentDeskWipeEpoch();
@@ -152,7 +150,7 @@ export function desktopSession(storage: Storage | undefined) {
       const change = current()
         ? noteWebStageChanged(
             storage,
-            { frames, floatFrames, focus, tiled, minimized, maximized, maxSaved },
+            { frames, focus, minimized, maximized, maxSaved },
             size,
             generation,
             { appliedToken: opts?.appliedToken, loadedOwnerDigest },

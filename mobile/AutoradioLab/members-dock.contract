@@ -4,5 +4,5 @@ use DockPaint from "./app-dock-types.contract"
 use dockName from "./app-dock.contract"
 
 members Autoradio
-  derive dockAddrs = stackAddrs.concat(deskMinimized.filter(a => stackAddrs.includes(a) == false))
+  derive dockAddrs = stackAddrs
   resource dockPaints = dockPaintFor(a, dockName(pfront, pg, a), th) for a in dockAddrs key=a as shape DockPaint

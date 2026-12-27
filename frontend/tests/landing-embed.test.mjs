@@ -12,7 +12,9 @@
 //  E8 /exact/ missing (404, offline) says so in one line with a link, and the rest of the landing page is unharmed.
 //  E9 the app's bridge (app.json window.choirWeb) exposes press for a control, and shared radio code registers embed state/play/pause.
 //  E10 the Autoradio section names the first story it would play from the front list the page already holds.
+//  E11 the served Svelte landing puts the Autoradio Play at the top, keeps Sign in and the App Store link, and has no three-department explainer.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   EMBED_AUTORADIO_SRC,
@@ -111,4 +113,19 @@ test('E10: the first story the Autoradio section names is the first ranked front
   assert.equal(autoradioFirstStory([], (list) => list), null);
   assert.equal(autoradioFirstStory(null), null);
   assert.equal(autoradioFirstStory([{ publication_id: 'x', title: '  ' }]), null);
+});
+
+test('E11 the landing puts the Autoradio Play at the top and removes the department explainer', () => {
+  const src = readFileSync(new URL('../src/lib/PublicLanding.svelte', import.meta.url), 'utf8');
+  assert.equal(src.includes('data-landing-hero'), false);
+  assert.equal(src.includes('What Choir is'), false);
+  assert.equal(src.includes('Autoputer'), false);
+  assert.equal(src.includes('pl-departments'), false);
+  assert.ok(src.includes('data-landing-autoradio-play'));
+  assert.ok(src.includes('data-landing-autoradio'));
+  assert.ok(src.includes('data-landing-appstore'));
+  assert.ok(src.includes('data-landing-signin'));
+  assert.ok(src.indexOf('data-landing-masthead') < src.indexOf('data-landing-autoradio'));
+  assert.ok(src.indexOf('data-landing-autoradio-play') < src.indexOf('data-landing-ask'));
+  assert.ok(src.indexOf('data-landing-autoradio') < src.indexOf('data-landing-edition'));
 });

@@ -42,7 +42,7 @@ describe('Contract spellings that compile on Exact 2 and Exact 3', () => {
     expect(bad).toEqual([]);
   });
   test('X4 the loops this change re-keyed are keyed by what the record keeps', () => {
-    expect(read('radio.contract')).toContain('for r, i in pfront.routes.slice(0, 6) key=r');
+    expect(read('radio.contract')).toContain('for h in rp.heard key=h.id');
     expect(read('reader.contract')).toContain('for cell in r.cells key=cell.id');
     expect(read('reader.contract')).toContain('for w, i in bars key=w');
     const bad: string[] = [];

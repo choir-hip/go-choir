@@ -42,9 +42,8 @@ members Autoradio
   action ytOpenRadioVideo
     openURL(rp.videoWatchUrl)
   // True while the app hydrates its opening Autoradio run sheet (from frame 0 before `pages` arrives through `pg.top == "radio:"`
-  // until `rpfacts.ready`, something on air/ahead, an error, or a signed-out public paper arrives).
-  derive radioPublicPaper = (acs.state == "signedOut" or acs.state == "locked" or acs.state == "rejected" or acs.state == "noSignIn") and pfront.routes.length > 0
-  derive radioLoading = rpfacts.ready == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and radioPublicPaper == false
+  // until `rpfacts.ready`, something on air/ahead, or an error).
+  derive radioLoading = rpfacts.ready == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error"
   derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false
   // True on iOS where the native Simplex host drives the bar mark and the full-screen launch wash.
   derive simplexOn = match hpg.platform { case "ios" => true, else => false }

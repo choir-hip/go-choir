@@ -116,18 +116,19 @@ describe('design rules', () => {
     expect(bad).toEqual([]);
   });
 
-  // One accent use per list row (ui.contract). A general check would need the element tree with its branches (an if and an else both carry an accent), so
-  // the row that broke it is pinned: the public paper's rows on the radio carry at most one accent text (the Play word; Add is muted).
-  test('the radio public rows carry one accent use', () => {
+  // The retired duplicate public-paper panel (radio-public) is gone from the radio page; each Related row keeps one accent action.
+  test('the retired radio public rows are absent and Related rows carry one accent use', () => {
+    const radio = readFileSync(join(lab, 'radio.contract'), 'utf8');
+    expect(radio).not.toContain('radio-public-row-');
     let rows = 0; const bad: string[] = [];
     for (const els of allElements()) els.forEach((r, k) => {
-      if (r.file !== 'radio.contract' || !r.text.includes('testId=`radio-public-row-')) return;
+      if (r.file !== 'radio.contract' || !r.text.includes('testId=`radio-related-row-')) return;
       rows++;
       let n = 0;
       for (let j = k + 1; j < els.length && els[j].indent > r.indent; j++) if (els[j].text.startsWith('text ') && /color=th\.accent(?![A-Za-z])/.test(els[j].text)) n++;
-      if (n > 1) bad.push(`radio.contract:${r.line} a public row has ${n} accent texts`);
+      if (n > 1) bad.push(`radio.contract:${r.line} a related row has ${n} accent texts`);
     });
-    expect(bad).toEqual([]); expect(rows).toBe(1);
+    expect(bad).toEqual([]); expect(rows).toBeGreaterThanOrEqual(1);
   });
 
   // R4: the capsule button face is gone from ui.contract itself.

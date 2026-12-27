@@ -227,7 +227,7 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     const mradio = readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8');
     expect(contract).toContain('rpfacts: RadioPageFacts');
     expect(contract).toContain('derive hydrated = rpfacts.ready');
-    expect(contract).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error" and publicPaper == false');
+    expect(contract).toContain('derive loading = hydrated == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error"');
     expect(contract).toContain('testId="radio-loading-slot"');
     expect(mradio).toContain('derive launchLoading = (pg.top == "" or pg.top == "radio:") and radioLoading and onbd == false and authOpen == false');
     expect(app).toContain('testId="radio-loading"');
@@ -298,5 +298,27 @@ describe('the unified Autoradio page contract (owner design 2026-12-18)', () => 
     expect(contract).toContain('press=queueLater(rel.queueKind, rel.route, rel.title)');
     expect(contract).toContain('testId=`radio-related-open-${rel.id}`');
     expect(contract).toContain('testId=`radio-related-queue-${rel.id}`');
+  });
+  test('18e: the duplicate public-paper panel above the player is gone while main Play keeps public listening and Playing Next stays', () => {
+    expect(contract).not.toContain('radio-public');
+    expect(contract).not.toContain('radio-play-public');
+    expect(contract).not.toContain('Play the public paper');
+    expect(contract).not.toContain('playPublic');
+    expect(contract).not.toContain('playStory');
+    expect(contract).not.toContain('publicPaper');
+    expect(contract).not.toContain('pfront');
+    expect(contract).toContain('button press=radioPlay testId="radio-play"');
+    expect(contract).toContain('testId="radio-queue-card"');
+    expect(contract).toContain('testId="radio-up-next"');
+    const mradio = readFileSync(new URL('./members-radio.contract', import.meta.url), 'utf8');
+    expect(mradio).not.toContain('radioPublicPaper');
+    expect(mradio).toContain('derive radioLoading = rpfacts.ready == false and rp.onAir == false and rp.ahead.length == 0 and rp.state != "error"');
+    const queue = readFileSync(new URL('./members-queue.contract', import.meta.url), 'utf8');
+    expect(queue).not.toContain('playPublic');
+    expect(readFileSync(new URL('./app.contract', import.meta.url), 'utf8')).not.toContain('playPublic');
+    expect(readFileSync(new URL('./bar.contract', import.meta.url), 'utf8')).toContain('button testId="bar-play" press=radioPlay');
+    // Main Play: radioPlayPause starts the edition from the front list when nothing is held, and never replaces a saved queue.
+    const bridge = readFileSync(new URL('./radio-bridge.ts', import.meta.url), 'utf8');
+    expect(bridge).toContain("const how = await r.rt.toggle();\n  if (how === 'nothing') await openRadioOf(r);");
   });
 });

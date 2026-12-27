@@ -1,4 +1,4 @@
-// The choir.news Exact Web WIMP desk's pure foundation: breakpoint, frame geometry, tiling, persistence and URL routes.
+// The choir.news Exact Web WIMP desk's pure foundation: breakpoint, frame geometry, persistence and URL routes.
 // Shared Exact code (no Swift/Kotlin), dependency-free except the storage seam, runs under Bun tests and Exact Web.
 //
 // Geometry model: `DeskFrame` is `{ address, x, y, w, h, z }`; `frames` is ordered bottom-to-top (later paints above,
@@ -14,7 +14,6 @@
 //  L3  clampFrame pulls off-screen frames back, enforces size bounds, keeps the title bar on screen, and never emits non-finite coordinates.
 //  L4  moveFrame and resizeFrame clamp the moved/resized frame only and leave the input array untouched.
 //  L5  raiseFrame promotes the addressed frame to the top (end, highest z), deterministically.
-//  L6  tileFrames: 1 fills the work area, 2 is side by side, 3 is one tall left + two stacked right, 4+ is a grid.
 //  L7  syncFrames keeps geometry of open frames, drops closed ones, adds defaults for new ones, caps at 16 windows.
 //  L8  loadDeskFrames tolerates missing, corrupt, oversized and malformed files; saveDeskFrames stays <= 16 KB.
 //  L9  saveDeskFrames is generation-checked: a write that lands after a sign-out generation move is removed.
@@ -34,8 +33,7 @@ export const DESK_BREAKPOINT = 840;
 export const FRAME_MARGIN = 12;
 export const FRAME_MIN_W = 320;
 export const FRAME_MIN_H = 240;
-export const FRAME_GAP = 8;
-/** Space kept clear at the bottom of the desktop stage for the floating bar (and the minimized dock), mirrored in members-deskstage.contract. */
+/** Space kept clear at the bottom of the desktop stage for the floating bar, mirrored in members-deskstage.contract. */
 export const DESK_BOTTOM_CLEARANCE = 104;
 export const MAX_WINDOWS = 16;
 
@@ -142,53 +140,6 @@ export function raiseFrame(frames: readonly DeskFrame[], address: string): DeskF
   const [hit] = out.splice(i, 1);
   out.push(hit);
   return reindex(out);
-}
-
-/** Automatic tiling (`Mod+\`): fill for 1, side-by-side for 2, one tall + two stacked for 3, balanced grid for 4+. */
-export function tileFrames(addresses: readonly string[], viewport: Viewport): DeskFrame[] {
-  const unique: string[] = [];
-  for (const a of addresses) {
-    if (typeof a !== 'string' || a === '' || unique.includes(a)) continue;
-    unique.push(a);
-    if (unique.length >= MAX_WINDOWS) break;
-  }
-  const n = unique.length;
-  if (n === 0) return [];
-  const a = workArea(viewport);
-  const x0 = FRAME_MARGIN, y0 = FRAME_MARGIN, W = a.availW, H = a.availH, gap = FRAME_GAP;
-  const rects: FrameGeometry[] = [];
-  if (n === 1) {
-    rects.push({ x: x0, y: y0, w: W, h: H });
-  } else if (n === 2) {
-    const left = Math.round((W - gap) / 2);
-    const right = W - gap - left;
-    rects.push({ x: x0, y: y0, w: left, h: H }, { x: x0 + left + gap, y: y0, w: right, h: H });
-  } else if (n === 3) {
-    const left = Math.round((W - gap) / 2);
-    const right = W - gap - left;
-    const top = Math.round((H - gap) / 2);
-    const bottom = H - gap - top;
-    rects.push(
-      { x: x0, y: y0, w: left, h: H },
-      { x: x0 + left + gap, y: y0, w: right, h: top },
-      { x: x0 + left + gap, y: y0 + top + gap, w: right, h: bottom },
-    );
-  } else {
-    const maxCols = Math.max(1, Math.floor((W + gap) / (FRAME_MIN_W + gap)));
-    const cols = Math.max(1, Math.min(n, Math.min(Math.ceil(Math.sqrt(n)), maxCols)));
-    const rows = Math.ceil(n / cols);
-    const cellW = Math.max(1, Math.floor((W - gap * (cols - 1)) / cols));
-    const cellH = Math.max(1, Math.floor((H - gap * (rows - 1)) / rows));
-    for (let i = 0; i < n; i++) {
-      const col = i % cols, row = Math.floor(i / cols);
-      const x = x0 + col * (cellW + gap);
-      const y = y0 + row * (cellH + gap);
-      const w = col === cols - 1 ? W - col * (cellW + gap) : cellW;
-      const h = row === rows - 1 ? H - row * (cellH + gap) : cellH;
-      rects.push({ x, y, w: Math.max(1, w), h: Math.max(1, h) });
-    }
-  }
-  return rects.map((r, i) => clampFrame({ address: unique[i], ...r, z: i }, viewport));
 }
 
 /** Reconcile frames with the open page set: keep geometry of open frames, drop closed ones, add defaults, cap at 16. */
