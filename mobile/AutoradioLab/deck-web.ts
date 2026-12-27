@@ -290,6 +290,7 @@ type Current = {
   /** A seek asked while the clip was still locating (episode seconds). */
   pendingSeek?: number;
   /** The seconds to report if the Keep-listening handoff cannot start the full episode. */
+  continuedClipStart?: number;
   continuationSeconds?: number;
   /** Waiting for browser audio to be unlocked (no media started yet, why paused_listener). */
   pending?: boolean;
@@ -987,6 +988,7 @@ class WebDeckImpl implements WebDeck {
     if (cur.revokeURL) { try { cur.revokeURL(); } catch { /* gone */ } cur.revokeURL = undefined; }
     cur.clip = undefined;
     cur.item = { ...cur.item, clipRecord: '' };
+    cur.continuedClipStart = Math.max(0, rec.start + loc.offsetSeconds);
     cur.continuationSeconds = rec.start + loc.seconds;
     cur.episodeDuration = undefined;
     cur.end = 0;
@@ -1195,10 +1197,11 @@ class WebDeckImpl implements WebDeck {
         break;
       }
       // Speech has no seek: its position is the audio played, and the voice is not moved by moving a number.
+      case 'seekStart':
       case 'seekTo':
       case 'seekBy': {
         if (!cur || cur.kind !== 'audio') break;
-        const target = Math.max(0, op === 'seekTo' ? v : this.elapsedOf(cur) + v);
+        const target = Math.max(0, op === 'seekStart' ? (cur.continuedClipStart ?? cur.clip?.record.start ?? cur.item.start) : op === 'seekTo' ? v : this.elapsedOf(cur) + v);
         const dur = this.durationOf(cur);
         const t = dur > 0 ? Math.min(target, dur) : target;
         if (cur.clip?.phase === 'clip' && cur.audio) {

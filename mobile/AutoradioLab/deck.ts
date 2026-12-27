@@ -74,7 +74,7 @@ export type DeckState = {
 };
 
 /** `deckAct` operations. `clearEnd`: the clip playing no longer ends (the episode goes on from where it is). `value` is the seconds for `seekTo` and `seekBy`, and for `trim` how many held items to keep (the rest are dropped). */
-export type DeckOp = 'pause' | 'resume' | 'stop' | 'skip' | 'seekTo' | 'seekBy' | 'trim' | 'clearEnd';
+export type DeckOp = 'pause' | 'resume' | 'stop' | 'skip' | 'seekStart' | 'seekTo' | 'seekBy' | 'trim' | 'clearEnd';
 
 /** The deck's generated @choir/autoradio package names (interface/deck.json); each answers the deck's state. `deckState` is also the live source the contract reads and hands to the pulse. */
 export const DECK_NAMES = ['deckState', 'deckPlay', 'deckEnqueue', 'deckAct', 'deckAck', 'deckWipe'] as const;

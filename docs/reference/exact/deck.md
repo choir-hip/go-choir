@@ -123,3 +123,5 @@ the notification, a locked screen, and long-run battery/heat.
 Whether a journal line can cause an op to be posted on a locked iPhone with no touch (station X0's test). The design survives either
 answer: ops are posted when shared code next runs, with the journal's times. Everything about sound, the lock screen and interruptions
 is for ears (see the lane report).
+
+The shared bar uses `seekStart` for Previous. On a continued clip the deck seeks to the measured excerpt start in the served episode. Explicit `seekTo(0)` still means episode zero.

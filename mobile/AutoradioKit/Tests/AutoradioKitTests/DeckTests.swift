@@ -296,6 +296,9 @@ final class DeckTests: XCTestCase {
         d.remoteEnded(); await settle(); await settle()
         XCTAssertEqual(e.log.filter { $0.hasPrefix("remote:") }, ["remote:redirected.mp3:342.5:-1.0", "remote:ep.mp3:342.5:-1.0"], "one fallback to the record's own audio URL: \(e.log)")
         e.log = []
+        await d.act("seekStart")
+        XCTAssertEqual(e.log.last, "seekTo:40.0")
+        e.log = []
         d.remotePrevious()
         XCTAssertTrue(e.log.contains("seekTo:40.0"), "previous returns to the relocated clip start (baseStart 100 plus offset -60): \(e.log)")
         XCTAssertFalse(e.log.contains("seekTo:0.0")); XCTAssertFalse(e.log.contains("seekTo:100.0"))

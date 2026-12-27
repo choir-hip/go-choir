@@ -269,6 +269,10 @@ class DeckControllerClipTest {
         assertFalse(clipFile.exists())
         assertTrue(r.controller.journal.lines.none { it.type == "ended" && it.item == "c1" })
         assertEquals("c1", r.controller.snapshot().item)
+        r.controller.act("seekStart")
+        assertEquals("seek:17.3", r.engine.calls.last())
+        r.controller.act("seekTo", 0.0)
+        assertEquals("seek:0.0", r.engine.calls.last())
         // lock screen previous goes back to the measured clip start in the served episode
         r.controller.remotePrevious()
         assertEquals("seek:${10.0 + 7.3}", r.engine.calls.last())

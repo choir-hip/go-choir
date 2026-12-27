@@ -550,6 +550,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         case "skip":
             if current != nil { ended(.skipped, block: engine?.spokenPosition().block ?? 0, seconds: position().seconds, final: engine?.spokenReport().final ?? 0); stopEngine() }
             await playOn()
+        case "seekStart": if current?.kind == "audio" { previousItemPosition() }
         case "seekTo":
             if let c = clipOnAir() {
                 engine?.seekRemote(to: value >= c.baseStart ? max(0, min(c.located.seconds, value - c.baseStart)) : 0)
@@ -582,6 +583,10 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     /// which only shared code knows (the sheet's heard list): the line is journalled and shared code does it when it runs.
     public func remotePrevious() {
         note(remote: "previous")
+        previousItemPosition()
+    }
+
+    private func previousItemPosition() {
         guard let c = current else { return }
         let p = position()
         if c.kind == "audio" {

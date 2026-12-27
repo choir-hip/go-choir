@@ -197,18 +197,21 @@ class DeckController(
             "resume" -> resumed()
             "stop" -> stop()
             "skip" -> skip()
-            "seekTo" -> if (current?.kind == "audio") {
+            "seekStart", "seekTo" -> if (current?.kind == "audio") {
+                val target = if (op == "seekStart") {
+                    continuedClipStart?.takeIf { it.first == current?.id }?.second ?: current?.start ?: 0.0
+                } else DeckContract.finite(value)
                 val active = activeClip
                 val cur = current
                 if (active != null && cur != null && active.itemId == cur.id) {
                     val base = active.clip.fingerprint?.start ?: active.clip.start
-                    val v = DeckContract.finite(value)
+                    val v = target
                     val local = if (v >= base) minOf(active.located.seconds, maxOf(0.0, v - base)) else 0.0
                     engine.seekTo(local)
                 } else {
                     val pending = cur?.let { locatingPendingLocked(it) }
-                    if (pending != null) pending.seekTarget = DeckContract.finite(value)
-                    else engine.seekTo(DeckContract.finite(value))
+                    if (pending != null) pending.seekTarget = target
+                    else engine.seekTo(target)
                 }
             }
             "seekBy" -> {

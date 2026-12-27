@@ -22,3 +22,7 @@ Belief: direct fetch is enough for CORS-enabled hosts whose DAI shift stays insi
 Remaining error: live-host Web playback with a real CORS host, the proxy route, and Safari/Firefox `OfflineAudioContext` behavior are unproved. Android's platform decoder and a live-host probe are unproved on a device.
 
 Review found that Keep listening during location was silently ignored, the browser read an entire 206 response before truncation, retries could restart the timeout and every held clip could start a decoder. Test a delayed locator, oversized streaming response, exhausted retry deadline and multiple held clips. Publisher-direct playback remains required by the podcast rights decision. A proxy is not approved.
+
+### Previous after Keep listening
+
+The shared bar sends absolute zero after the cut hands off to the episode. The native remote controls know the relocated start, but the shared bar loses it. Test both positive and negative shifts, retaining ordinary absolute seek to zero as a distinct operation.

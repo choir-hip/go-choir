@@ -311,7 +311,7 @@ export class RadioRuntime {
     const st = await this.deck.state(); this.deckState = st;
     const air = this.store.onAir();
     const how = this.director.previous({ block: st.block, seconds: st.seconds, isRemoteAudio: air !== undefined && audioSpec(air) !== undefined });
-    if (how === 'seekStart') { if (air) this.note('seek', air.id, 'previous', { position: 0 }); await this.deck.act('seekTo', 0); }
+    if (how === 'seekStart') { if (air) this.note('seek', air.id, 'previous'); await this.deck.act('seekStart'); }
     else if (how === 'restart' && air) { this.note('recover', air.id, 'previous_restart'); const it = this.known.get(air.id); if (it) await this.deck.play(it); }
   }
   /** "Keep listening": the clip stops being a clip without restarting or rebuffering the stream (`clearEnd`); the episode goes on continuously from where it is. */

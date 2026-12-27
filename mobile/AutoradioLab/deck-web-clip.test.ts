@@ -351,6 +351,10 @@ describe('C6 Keep listening continues the episode at the measured end', () => {
     expect(ended(s, 'c1')).toBeUndefined();
     s = await r.deck.state();
     expect(s.seconds).toBeCloseTo(47.3, 1);
+    await r.deck.act('seekStart');
+    expect(ep.currentTime).toBeCloseTo(17.3, 1);
+    await r.deck.act('seekTo', 0);
+    expect(ep.currentTime).toBe(0);
     ep.currentTime = 80;
     ep.emit('ended');
     await settle();
