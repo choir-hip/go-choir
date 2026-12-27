@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 8fca2e6d28
+  source_ref: origin/main 1d9b07cbea
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C16
-    calibration_claim: 20261227T1135Z-exact3-name-reuse
-    claim: An isolated slider update can propagate names and clear them without replacing the control.
-    test: Compare object identity and names across three full scenes with an unchanged sibling.
+    id: K26-C17
+    calibration_claim: 20261227T1142Z-exact3-event-owner
+    claim: Input on the original native slider reaches the corrected program after same-bridge replacement.
+    test: Move to seven days, replace A with labelled B, then drive the original slider to eight days.
     edge: missing_oracle
-    delta_o: Both physical controls kept identity through Original days, Revised days and removal.
-    scope_if_supported: Full projected scenes in modified diagnostic renderers. No change to the pin.
+    delta_o: Both phones showed 840 then 630 then 720, sibling 270. Only Android acquired input focus.
+    scope_if_supported: Embedded frames and unchanged cell schema on diagnostic renderers. iPhone focus unresolved.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Shared authored labels have a narrow native remedy. Interaction ownership across revisions remains separate.
-    main_uncertainty: Can the active control write to the corrected program after a revision without losing its name or focus?
-    next_observation: Check actual input and corrected totals after a live labelled revision, including sibling isolation.
+    believed_state: Valid same-bridge updates work. Prior failure recovery used a separate candidate bridge.
+    main_uncertainty: Does a rejected in-place mount leave the corrected program able to receive events?
+    next_observation: Reject a truncated frame on the live bridge, then drive the original slider and inspect the resulting projection.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test event ownership across revisions and continue the Autoradio 1 workflow baseline.
+  next_action: Test refusal semantics before choosing the update strategy and continue the Autoradio 1 baseline.
 receipts: []
 ---
 

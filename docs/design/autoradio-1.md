@@ -157,6 +157,20 @@ path. A gesture always has a visible or keyboard equivalent.
   Scroll the final control above the keyboard and safe area. Verify the
   bottom of charts and long messages in pixels.
 
+**Window decisions to test.** Exact 2 [uses the address as window identity](../../mobile/AutoradioLab/desk-stage.ts#L186).
+Its [focus and close actions](../../mobile/AutoradioLab/members-deskstage.contract#L191)
+track a foreground address, and the [background cover](../../mobile/AutoradioLab/desk-stage.contract#L130)
+intercepts the first press. Keep the protection against accidental actions.
+Test the following separately from frame geometry.
+
+| Situation | Proposed result |
+|---|---|
+| Reopen the same pinned revision from search | Reveal its existing window and restore its reading position. A different pinned revision can open beside it. |
+| Press a background window over Send or Play | First press raises only. Indicate focus clearly. The next deliberate press can act. Keyboard focus cannot remain on the covered control. |
+| Close a background window while typing | Keep the active field, caret and unsent text. Closing the front window returns to the last visible one, skipping minimized windows. |
+| Shrink from 840 to 839 CSS pixels while resizing, then widen | Cancel the unfinished drag. Preserve the last committed frame, clamp it to the available space and remove any resize outline. |
+| Switch accounts while a workspace restore is pending | Never apply the prior account’s windows, drafts or focus to the new workspace. |
+
 **Acceptance scene.** Open two revisions side by side. Scroll and ask in
 one, resize the other, then narrow and widen the browser. Close the front
 window. Check both addresses, scroll positions, draft placement and focus

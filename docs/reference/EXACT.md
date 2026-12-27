@@ -66,6 +66,12 @@ It is experimental. Full scene replacement alone cannot transfer the
 underlying interaction session.
 Keep device checks free of post-mount naming when testing propagation.
 
+[Same-bridge replacement](../evidence/exact3-port-texture.md#same-bridge-event-ownership)
+kept both native sliders interactive with the new formula. Preserve the
+bridge, replay compatible input and render its full projection. Test the
+next event on the original control. Only Android acquired input focus.
+Check refusal recovery separately before adopting in-place replacement.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

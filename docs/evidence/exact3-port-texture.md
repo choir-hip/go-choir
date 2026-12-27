@@ -1205,3 +1205,37 @@ The following diagnostic diff applies only to disposable source copies.
              }
              if ((flags & (1 << 7)) != 0) {
 ```
+
+### Same-bridge event ownership
+
+Use the isolated label diff above. Compile corrected.jsonl with Revised
+days on duration. The 238-byte frame SHA-256 was
+`3d6ec4e6d00d0c9a3c7d41ee312ecaab04e89602f4e12e4e3b31e7661b353296`.
+Start on labelled A with an independent three-day B comparison.
+Keep the first slider reference. Drive it to seven, read its current
+days, mount labelled B on the **original** bridge with unchanged arena
+and message ID and the new content hash. Write saved days to cell zero,
+request a full projection at revision zero and render it on the original
+tree. Drive the saved slider reference to eight. An obsolete handler
+would give 960. Inspect the displayed KPI, name, attachment and identity.
+
+| Physical fixture | Before | Replacement | Next input | Focus |
+|---|---|---|---|---|
+| Port Live build 7, PID 14503, UIControl valueChanged | Original days 840 | Revised days 630 | Revised days 720 | becomeFirstResponder returned false before replacement. No continuity inference. |
+| Moto PID 10561, SeekBar ACTION_SET_PROGRESS | Original days 840 | Revised days 630 | Revised days 720 | hasFocus true at all four samples including final. |
+
+Both original controls remained attached with identical object references
+at each sample. The comparison stayed at 270. UI Automator confirmed
+Revised days at 720 and an adb swipe then gave 1710 with comparison 270.
+Sampled input focus cannot establish uninterrupted or screen-reader focus.
+
+Unsigned iOS payload SHA-256
+`93e0524621a23701b45cd611457d0767e7b6067edba1b0db36b9030889bb91d1`.
+Local Android APK SHA-256
+`ff95874489003037cbe2daa83ae731118e7425724ceba027613359a6f145d6b5`.
+
+The frames were embedded to isolate event routing. Both had identical
+cell order. This says nothing about changing cell schemas. The earlier
+rejection experiment staged a fresh bridge. Before combining the paths,
+check what a refused in-place mount leaves in the live bridge. A retained
+picture alone cannot prove that the next input still reaches B.
