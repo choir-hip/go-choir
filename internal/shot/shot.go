@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
@@ -93,6 +93,14 @@ func viewportFor(name string) viewport {
 	return viewport{1440, 900, 1}
 }
 
+// callCommand wraps a typed cdproto command as a chromedp action.
+func callCommand[P, R any](cmd cdp.Command[P, R], params P) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(ctx, t, cmd, params)
+		return err
+	})
+}
+
 var pressKeys = map[string]string{
 	"Enter": kb.Enter, "Tab": kb.Tab, "Escape": kb.Escape, "Backspace": kb.Backspace,
 	"ArrowDown": kb.ArrowDown, "ArrowUp": kb.ArrowUp, "ArrowLeft": kb.ArrowLeft, "ArrowRight": kb.ArrowRight,
@@ -160,11 +168,11 @@ func Run(ctx context.Context, opts Options) (results []Result, err error) {
 		chromedp.Flag("hide-scrollbars", true),
 		chromedp.Flag("force-color-profile", "srgb"),
 		chromedp.Flag("font-render-hinting", "none"),
-		// chromedp waits 20 s for the browser's debug socket by default; a
-		// loaded guest or a race-enabled CI runner can start Chromium slower
-		// than that ("websocket url timeout reached", three CI runs on
-		// 2026-11-07). The run's own deadlines still bound it.
-		chromedp.WSURLReadTimeout(browserStartTimeout),
+		// chromedp's pipe transport waits 30 s for the browser's first answer
+		// by default; a loaded guest or a race-enabled CI runner can start
+		// Chromium slower than that (three CI runs on 2026-11-07). The run's
+		// own deadlines still bound it.
+		chromedp.StartTimeout(browserStartTimeout),
 	)
 	if opts.Fontconfig != "" {
 		// chromedp.Env keeps its own process setup (Pdeathsig on Linux).
@@ -175,7 +183,7 @@ func Run(ctx context.Context, opts Options) (results []Result, err error) {
 	// The browser starts with the first context; keep it alive for the run.
 	browserCtx, browserCancel := chromedp.NewContext(allocCtx)
 	defer browserCancel()
-	if err := chromedp.Run(browserCtx); err != nil {
+	if err := chromedp.Do(browserCtx); err != nil {
 		return nil, fmt.Errorf("shot: browser did not start: %w", err)
 	}
 
@@ -271,17 +279,23 @@ func shootView(parent context.Context, base *url.URL, v capsule.ShotView, outDir
 	// Clear the origin's storage when the view ends (clearing it before the
 	// screencast starts stops Chrome from sending frames).
 	defer func() {
-		_ = chromedp.Run(vctx, storage.ClearDataForOrigin(base.Scheme+"://"+base.Host, "all"))
+		_ = chromedp.Do(vctx, callCommand(storage.ClearDataForOrigin, storage.ClearDataForOriginParams{
+			Origin: base.Scheme + "://" + base.Host, StorageTypes: "all",
+		}))
 	}()
 	vp := viewportFor(v.Viewport)
-	setup := chromedp.Tasks{
-		network.ClearBrowserCookies(),
-		emulation.SetDeviceMetricsOverride(vp.w, vp.h, vp.dpr, v.Viewport == capsule.ShotViewportPhone),
+	setup := []chromedp.Action[chromedp.Void]{
+		callCommand(network.ClearBrowserCookies, cdp.Empty{}),
+		callCommand(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+			Width: vp.w, Height: vp.h, DeviceScaleFactor: vp.dpr, Mobile: v.Viewport == capsule.ShotViewportPhone,
+		}),
 	}
 	if v.Theme != "" {
-		setup = append(setup, emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: v.Theme}}))
+		setup = append(setup, callCommand(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{
+			Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: v.Theme}},
+		}))
 	}
-	if err := chromedp.Run(vctx, setup); err != nil {
+	if err := chromedp.Do(vctx, setup...); err != nil {
 		return Result{}, fmt.Errorf("setup: %w", err)
 	}
 
@@ -291,20 +305,26 @@ func shootView(parent context.Context, base *url.URL, v capsule.ShotView, outDir
 			return Result{}, err
 		}
 		rec.dir = dir
-		chromedp.ListenTarget(vctx, func(ev any) {
+		if err := chromedp.Listen(vctx, func(ev any) {
 			fe, ok := ev.(*page.EventScreencastFrame)
 			if !ok {
 				return
 			}
-			raw, id := fe.Data, fe.SessionID
+			data, id := fe.Data, fe.SessionID
 			go func() { // never block the event loop
-				if data, err := base64.StdEncoding.DecodeString(raw); err == nil {
-					rec.add(data)
-				}
-				_ = chromedp.Run(vctx, page.ScreencastFrameAck(id))
+				rec.add(data)
+				_ = chromedp.Do(vctx, callCommand(page.ScreencastFrameAck, page.ScreencastFrameAckParams{SessionID: id}))
 			}()
-		})
-		err = chromedp.Run(vctx, page.StartScreencast().WithFormat(page.ScreencastFormatJpeg).WithQuality(80).WithEveryNthFrame(2).WithMaxWidth(1280))
+		}); err != nil {
+			return Result{}, fmt.Errorf("listen screencast: %w", err)
+		}
+		quality := int64(80)
+		err = chromedp.Do(vctx, callCommand(page.StartScreencast, page.StartScreencastParams{
+			Format:        page.StartScreencastFormatJpeg,
+			Quality:       &quality,
+			EveryNthFrame: 2,
+			MaxWidth:      1280,
+		}))
 		if err != nil {
 			return Result{}, fmt.Errorf("start screencast: %w", err)
 		}
@@ -313,7 +333,7 @@ func shootView(parent context.Context, base *url.URL, v capsule.ShotView, outDir
 
 	// Validate guarantees Path starts with a single "/", so the host is the base's.
 	target := base.Scheme + "://" + base.Host + v.Path
-	if err := chromedp.Run(vctx, chromedp.Navigate(target)); err != nil {
+	if err := chromedp.Do(vctx, chromedp.Navigate(target)); err != nil {
 		return Result{}, fmt.Errorf("navigate %s: %w", target, err)
 	}
 	for i, s := range v.Steps {
@@ -322,24 +342,21 @@ func shootView(parent context.Context, base *url.URL, v capsule.ShotView, outDir
 		}
 	}
 
-	var buf []byte
-	if err := chromedp.Run(vctx, chromedp.ActionFunc(func(c context.Context) (err error) {
-		buf, err = page.CaptureScreenshot().WithFormat(page.CaptureScreenshotFormatPng).Do(c)
-		return err
-	})); err != nil {
+	buf, err := chromedp.Run(vctx, chromedp.CaptureScreenshot())
+	if err != nil {
 		return Result{}, fmt.Errorf("capture: %w", err)
 	}
 
 	if rec != nil {
 		if hold := time.Duration(rec.minSeconds)*time.Second - time.Since(rec.start); hold > 0 {
-			if err := chromedp.Run(vctx, chromedp.Sleep(hold)); err != nil {
+			if err := chromedp.Do(vctx, chromedp.Sleep(hold)); err != nil {
 				return Result{}, fmt.Errorf("record hold: %w", err)
 			}
 		}
-		if err := chromedp.Run(vctx, page.StopScreencast()); err != nil {
+		if err := chromedp.Do(vctx, callCommand(page.StopScreencast, cdp.Empty{})); err != nil {
 			return Result{}, fmt.Errorf("stop screencast: %w", err)
 		}
-		_ = chromedp.Run(vctx, chromedp.Sleep(200*time.Millisecond)) // frames in flight
+		_ = chromedp.Do(vctx, chromedp.Sleep(200*time.Millisecond)) // frames in flight
 		// Chrome sends a screencast frame only when the page paints; a static
 		// page may send none. The capture then stands for the whole video.
 		rec.mu.Lock()
@@ -368,16 +385,16 @@ func shootView(parent context.Context, base *url.URL, v capsule.ShotView, outDir
 
 func runStep(ctx context.Context, s capsule.ShotStep) error {
 	if s.Op == capsule.ShotOpWaitMs {
-		return chromedp.Run(ctx, chromedp.Sleep(time.Duration(s.Ms)*time.Millisecond))
+		return chromedp.Do(ctx, chromedp.Sleep(time.Duration(s.Ms)*time.Millisecond))
 	}
 	sctx, cancel := context.WithTimeout(ctx, s.Timeout())
 	defer cancel()
-	var a chromedp.Action
+	var a chromedp.Action[chromedp.Void]
 	switch s.Op {
 	case capsule.ShotOpClick:
-		a = chromedp.Tasks{chromedp.WaitVisible(s.Selector, chromedp.ByQuery), chromedp.Click(s.Selector, chromedp.ByQuery)}
+		a = chromedp.Steps(chromedp.WaitVisible(chromedp.CSS(s.Selector)), chromedp.Click(chromedp.CSS(s.Selector)))
 	case capsule.ShotOpFill:
-		a = chromedp.Tasks{chromedp.WaitVisible(s.Selector, chromedp.ByQuery), chromedp.Clear(s.Selector, chromedp.ByQuery), chromedp.SendKeys(s.Selector, s.Text, chromedp.ByQuery)}
+		a = chromedp.Steps(chromedp.WaitVisible(chromedp.CSS(s.Selector)), chromedp.Clear(chromedp.CSS(s.Selector)), chromedp.SendKeys(chromedp.CSS(s.Selector), s.Text))
 	case capsule.ShotOpPress:
 		k, kerr := keyFor(s.Text)
 		if kerr != nil {
@@ -385,20 +402,20 @@ func runStep(ctx context.Context, s capsule.ShotStep) error {
 		}
 		a = chromedp.KeyEvent(k)
 	case capsule.ShotOpWaitFor:
-		a = chromedp.WaitVisible(s.Selector, chromedp.ByQuery)
+		a = chromedp.WaitVisible(chromedp.CSS(s.Selector))
 	case capsule.ShotOpScroll:
 		switch {
 		case s.Selector != "":
-			a = chromedp.ScrollIntoView(s.Selector, chromedp.ByQuery)
+			a = chromedp.ScrollIntoView(chromedp.CSS(s.Selector))
 		case s.Text == "top":
-			a = chromedp.Evaluate(`window.scrollTo(0,0)`, nil)
+			a = chromedp.Evaluate[chromedp.Void](`window.scrollTo(0,0)`)
 		default:
-			a = chromedp.Evaluate(`window.scrollTo(0,document.documentElement.scrollHeight)`, nil)
+			a = chromedp.Evaluate[chromedp.Void](`window.scrollTo(0,document.documentElement.scrollHeight)`)
 		}
 	default:
 		return fmt.Errorf("unknown op %q", s.Op)
 	}
-	if err := chromedp.Run(sctx, a); err != nil {
+	if err := chromedp.Do(sctx, a); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || sctx.Err() != nil {
 			return fmt.Errorf("%s %q timed out after %v", s.Op, s.Selector, s.Timeout())
 		}
