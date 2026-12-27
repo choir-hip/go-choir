@@ -293,6 +293,13 @@ and not yet observed. Disk read 86.2% at 09:49Z (claim
 
 ## Reduce the hot database fivefold, with tenfold as a stretch goal
 
+[K27, the persistent newsroom](choir-persistent-newsroom-2026-12-27.md)
+consumes this station’s sealed measurement and reader inventory. Include
+beat and front trajectories, subscriptions, incident links and editions.
+Before changing storage, compare incremental and rebuilt editorial outputs
+at the same head and clock. A successful restore that changes the lead or
+loses an outstanding prediction fails K27. Keep editorial policy in K27.
+
 The later December 22 reading put `state.db` at **99.46 GiB**, 94.7% of guest
 files. The volume was **88.72% used**, only **1.61 GiB** below the 90% gate.
 Tape and raw captures already live outside the guest in Corpus and S3.

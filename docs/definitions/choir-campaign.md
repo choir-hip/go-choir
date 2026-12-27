@@ -16,6 +16,12 @@ metamission:
     status: working
     depends_on: []
     note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.'
+  - id: K27
+    path: docs/definitions/choir-persistent-newsroom-2026-12-27.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'Active in parallel with K26. K9 supplies world-model primitives. K23 owns storage measurement and recovery gates. Begin matched replay and reader inventory together. No production migration by implication.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -394,6 +400,15 @@ launch.
 Use its current card first. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
+
+**Parallel — [K27, the persistent newsroom](choir-persistent-newsroom-2026-12-27.md).**
+Capture routes evidence to beats. Beat and front desks keep trajectories,
+subscribe through predictions and learn when to deliberate. Compare editorial
+quality and total inference on the same arrivals. Couple K9 research with
+[K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
+one reader inventory, replay proof and recovery boundary. K27 owns editorial
+outcomes. K23 owns physical storage changes. Neither waits for the other to
+finish before measuring.
 
 Work that is being done and has a real next step, coordinated under the
 **December 2026 → February 2027 horizon** in [big-picture.md](../big-picture.md)
