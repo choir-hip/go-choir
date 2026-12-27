@@ -82,6 +82,7 @@ go run ./cmd/choir-store-measure \
   --expected-computer <computer-id> \
   --expected-head-sequence <head-sequence> \
   --expected-head <canonical-event-head> \
+  --expected-sha256 <sha256-of-sealed-file> \
   --out /path/to/reading.json
 ```
 
@@ -211,7 +212,136 @@ copy: exact page/byte reconciliation, and logical payload shares of
 no growth claim from one reading and no physical kind-size claim. It is settled
 only by the filed report, not by this code change.
 
-## 5. What remains in the redesign (not built here)
+## 5. Redesign mechanisms implemented on the working branch (not activated)
+
+The combined storage redesign is implemented as separate, tested packages on
+one working branch before any PR. None is wired into production boot, a host
+route, a deploy or a live computer; no live Paper data was read or changed.
+Unknowns remain retained and there is no generic deletion or irreversible
+cutover.
+
+### Guest history catalog and opaque host lookup
+
+- `internal/historycatalog` is the guest-owned SQLite catalog keyed by
+  `(kind, schema, computer, owner, stream key)`, op ordinal `(tape_seq,
+  op_index)`, logical stream sequence and contiguous verified tape coverage
+  through a head. An entry records both pin receipt digests and is stored only
+  after both receipts verify. The guest stores one opaque handle and never a
+  host path, segment number or offset. Statuses are distinct: `ErrIncomplete`
+  (gap/lower head/unverified), `ErrAbsent` (verified coverage, no entry),
+  `ErrForbidden` (wrong capability/owner/computer) and `ErrUnavailable` /
+  `ErrCorrupt` for tape failures. A lost catalog is rebuilt only from verified
+  signed records into a new file; an existing catalog is never overwritten.
+- `internal/historyarchive` is the disposable host index: opaque handle ->
+  locator only (no logical identity, owner, key or plaintext). Lookup resolves
+  one opaque handle for one computer, reads the sealed event, encrypted
+  payload and both pin receipts through `tapestore` (including cold-tier
+  reads), verifies digests and signed receipts with the platform key resolver,
+  and returns the payload still encrypted. A lost host index rebuilds
+  deterministically to identical handles. Sealing/rotation/cold tiering
+  changes only locators.
+- Tests cover verified-receipt-only writes, contiguous coverage and gaps,
+  wrong owner/computer/capability, opaque-handle vocabulary, cross-computer
+  refusal, bad signatures, missing/cold/unavailable tape, corrupt records,
+  lost-host-index and lost-guest-catalog rebuild, and never leaking plaintext
+  or host vocabulary.
+
+### Run-events reader and duplicate migration
+
+- `internal/historyread` moves the first concrete historical reader,
+  `GET /api/runs/{id}/events`, onto the catalog and sealed tape. It preserves
+  legacy pagination (after/limit, default 200, max 1000, one-past-lookahead
+  `next_after`, seq then stream_seq order) and byte/field parity with
+  `Store.ListEventsAfter` on a real production-schema store whose events are
+  split across `og_objects` and `choir_events` with a duplicate legacy row.
+  Every returned record is independently re-verified by the guest: digests,
+  both receipts, canonical event digest, projection batch scope, guest-key
+  decryption of the private payload, object body digest and exact revision
+  identity. Incomplete coverage, unavailable tape and corruption are visible
+  refusals; a verified empty window is distinct from incomplete.
+- `PlanRunEventMigration` plans migration from both legacy table labels with
+  deterministic dedup (the `og_objects` copy wins, matching `unionEvents`),
+  counts duplicates by source, refuses conflicting duplicate bodies/ordinals,
+  requires one tape binding per planned event with both receipts, and never
+  edits or deletes store rows.
+- The API handler takes an optional dependency-injected `RunHistoryReader`.
+  When installed and covered through the projection head it serves sealed
+  tape; incomplete coverage falls back to the complete hot store for
+  reader-first rollout; unavailable/corrupt archive data returns HTTP 500
+  rather than an empty page. No production process installs one yet.
+
+### Content sharing and retained dependency controls
+
+- `internal/contentmanifest` writes immutable content blocks once by SHA-256
+  and describes revisions as ordered manifests. Two revisions sharing a block
+  write the block once; reads verify only the blocks named by the manifest and
+  refuse missing or corrupt blocks or tampered manifests. There is no delete
+  method.
+- `internal/retentiondeps` is the retained dependency ledger. A block or
+  record cannot be logically retired while any live dependent references it,
+  an unknown node or unresolved dependency exists, or an explicit hold is set.
+  Retirement is only a ledger mark with a receipt and deletes no bytes, rows
+  or tape.
+
+### Atomic cursor incremental replay and fixed-head clock witnesses
+
+- `internal/editorial` maintains a SQLite editorial projection where an Apply
+  batch writes events, recomputes only affected stories in canonical
+  `(sequence, op_id)` order, and updates the cursor in one transaction. A
+  conflicting duplicate or injected mid-apply failure rolls back everything;
+  identical duplicate delivery is idempotent; out-of-order arrivals produce
+  the same witness as full reconstruction. A witness is fixed to the exact
+  applied head (stale/future heads refused), explicit clock, calibration and
+  eligibility. Explicit zero and absent scores/forecasts are distinct; a
+  forecast binds only to its exact revision (a queued old revision cannot
+  inherit a later forecast); corrections, supersession, withdrawal, expiry
+  boundaries, ties and rendered historical references are deterministic. A
+  lost projection rebuilds from the event log.
+
+### Version fence and isolated migration rollback
+
+- `internal/versionfence` refuses unknown kind markers, unknown schemas,
+  markers requiring a newer reader, store floors above the reader epoch, and
+  restores that omit snapshot identity/head or name another head/computer,
+  with pre-replay checks.
+- `internal/isolatedmigration` copies a sealed production-schema store into a
+  fresh workspace, leaves the source untouched (verified by hash and logical
+  table fingerprint), runs a migration only on the working copy, records
+  before/after evidence, and rolls back to exact original bytes and
+  fingerprint while keeping the original backup and moving migration sidecars
+  into evidence (nothing deleted). Tests cover applied, failed and refused
+  rollback cases.
+
+## 6. Remaining limits and what is not built or activated
+
+- No production activation: no catalog is built at guest boot, no host index
+  route/service is deployed, no process installs `RunHistoryReader`, and no
+  deploy/CI/live proof exists. Only the working branch and local tests prove
+  these packages.
+- Only the run-events reader moved. Acceptance synthesis, Texture workflow
+  verifier, run-memory carry and cursors, model/search provenance, live-stream
+  catch-up, owner event scans, compaction summaries and other historical
+  readers remain on the hot store and are still listed in section 3.
+- No generic horizon deletion, horizon event, retirement loop integration or
+  reader-first production reclamation. Retention declarations for existing
+  kinds remain unclassified/retain and the reader/privacy/dependency inventory
+  is unknown/retained except where declared. `retentiondeps` is not wired into
+  existing retire ops.
+- Content manifests are not wired into Texture revision writes; no production
+  block-manifest revision writer or content store migration exists yet.
+- Editorial projection/witness is not wired to production beats/front, and
+  no production database or read model migration is activated.
+- Version fence is not yet wired into `store.Open`, updater boot, snapshot
+  restore or vmctl; the existing store epoch 7 still has no live per-kind
+  fence. Isolated migration tests use a production-schema fixture copy, not
+  the Paper store.
+- No isolated sealed measurement of the Paper has been run; the claim remains
+  open. Corpus typed Postgres tables, incremental world-machine aggregates and
+  the new projection epoch for the Paper are not built or activated here.
+- No independent two-seat review of the combined diff, no PR, no push to main,
+  no deploy, no production data access and no deletion.
+
+## 7. What remains in the original redesign beyond this branch (not built here)
 
 - **Opaque guest catalog and logical history identity.** A guest must not hold
   host segment offsets, content-addressed blobs or physical page addresses as

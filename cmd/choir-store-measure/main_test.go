@@ -78,4 +78,14 @@ func TestCLIWritesReportAndNeverWritesOnFailure(t *testing.T) {
 	if !strings.Contains(stderr.String(), "not expected") {
 		t.Fatalf("stderr = %s", stderr.String())
 	}
+	// Wrong expected file hash fails without writing output.
+	badHash := filepath.Join(t.TempDir(), "bad-hash.json")
+	stderr.Reset()
+	code = run([]string{"--db", path, "--snapshot-id", "snap-cli", "--expected-sha256", strings.Repeat("0", 64), "--out", badHash}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("content hash mismatch succeeded")
+	}
+	if _, err := os.Stat(badHash); !os.IsNotExist(err) {
+		t.Fatalf("failed content hash run wrote output: %v", err)
+	}
 }
