@@ -871,3 +871,49 @@ checkout build, a fresh install without snapshots or an App Store archive.
 The provider attempts a refresh independently of restoration. No network
 isolation claim follows. One item-entry still contains a native stack of
 two charts. Compare two distinct Exact view instances with Android next.
+
+### Shared two-view contract
+
+The Moto and Port Live build 3 used byte-identical app and module contracts.
+The app SHA-256 was
+`e48911fbcae89d3c71f029bb3758834e6056bcdceb585396f3dd97028255aae8`.
+
+```text
+use item-entry from "local/item-entry"
+component PortLab:
+  state label = "Port closure"
+  action enterCode(value: string):
+    label = value
+  view:
+    column padding=20 gap=12:
+      h1 label
+      item-entry(prompt="Original", entered=enterCode, width="100%", height=287)
+      item-entry(prompt="Correction", entered=enterCode, width="100%", height=287)
+```
+
+The module declares a string prompt and an entered event with a string
+value. Each provider resolves the prompt to one saved fixture. The iPhone
+build removed the native two-chart stack, network grant and refresh button.
+Each renderer read one snapshot into its own bridge. Build as in the direct
+package test with build number 3. Unsigned IPA SHA-256
+`fb9fbcde849001298900cca6683bc9234b7f76c067a026933c87cd5431f719aa`.
+After strict verification, PIDs 14203 and 14207 each reported two trees
+attached to a window at (20,123,390,287) and (20,422,390,287) points.
+Both runs restored 240 and 630. A programmatic slider event moved the first
+from two days to three for 360 and left the other at seven for 630.
+The UISlider labels remained Original days and Correction days.
+
+The prior Moto UI Automator dump showed two unnamed SeekBars. Set each
+contentDescription after mounting, build Android release profile direct
+and install over the fixture. Test-key APK SHA-256
+`a698ab5af7d3894e57557a63421ff0e9ba19ee11d270bcd77f169cfb92dd7209`.
+PID 30189 restored 240 and 630. A tap left both unchanged. Dragging the
+first slider from (145,550) to (183,550) produced 360 and 630. Without
+pressing Save, force-stop and relaunch restored 240 and 630 in PID 30645.
+UI Automator reported Original days and Correction days in all three dumps.
+
+The control names came from native providers. Neither VoiceOver nor TalkBack
+was exercised. The phone snapshots predated these builds. This proves
+independent restore and transient input in a shared layout. It leaves fresh
+download, saving edits, replacing controls and correcting bad revisions in
+this same build open. Do not use display text as identity in Autoradio.

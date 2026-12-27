@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 378c466de9607e9b75d65f4bad0f38a5c57742ee
+  source_ref: origin/main 60ea084e0cda15d919808914b35b61ce8ae24a2a
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C9
-    calibration_claim: 20261227T1037Z-exact3-direct-ipa
-    claim: The ordinary Exact iOS worker can package the pair renderer directly.
-    test: Compare unsigned executable bytes and verify restored and changed totals in a fresh signed device process.
+    id: K26-C10
+    calibration_claim: 20261227T1043Z-exact3-shared-pair
+    claim: One Exact layout can place two independently restored and named controls on both release hosts.
+    test: Compare contracts, restore 240 and 630, change only the first and inspect names across relaunch.
     edge: missing_oracle
-    delta_o: Port Live build 2 matched bytes. PID 14198 restored 240 and 630 then changed only the first to 360.
-    scope_if_supported: One iPhone module with two preseeded fixtures and development signing.
+    delta_o: Both restored and changed independently. The iPhone view frames preserved the 12 point gap.
+    scope_if_supported: Previously seeded fixtures, provider-assigned names, programmatic iOS input and Moto drag.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Direct packaging works. The iPhone still nests both charts inside a single native module view.
-    main_uncertainty: Can a single Exact layout control independent module instances on both release hosts?
-    next_observation: Drive two views from the same app.contract and verify distinct identities, persistence and accessible names.
+    believed_state: Shared layout works with two app-owned providers. No single clean installation has proved the full revision lifecycle.
+    main_uncertainty: Can the same binding fetch, reject and restore revisions without preseeded snapshots?
+    next_observation: Run a fresh two-view fixture through online seed, offline input, approved update, rejection and restart.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test the shared two-view contract in M1 and continue the M0 iPhone and Web journeys. Keep production routes unchanged.
+  next_action: Unify M1 lifecycle proof. Check actual screen readers and continue the M0 iPhone and Web journeys. Keep production routes unchanged.
 receipts: []
 ---
 
