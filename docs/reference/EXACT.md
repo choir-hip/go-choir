@@ -68,9 +68,14 @@ Keep device checks free of post-mount naming when testing propagation.
 
 [Same-bridge replacement](../evidence/exact3-port-texture.md#same-bridge-event-ownership)
 kept both native sliders interactive with the new formula. Preserve the
-bridge, replay compatible input and render its full projection. Test the
+bridge and render its full projection. Test the
 next event on the original control. Only Android acquired input focus.
-Check refusal recovery separately before adopting in-place replacement.
+The [native host checks](../evidence/exact3-port-texture.md#live-refusal-and-cell-migration)
+show that a truncated remount and its quarantined retry left B interactive.
+Keep the same logical message ID for live revisions. Exact migrates cells
+by name and scalar kind. Never replay an old numeric index across revisions.
+It overwrote a newly inserted field while leaving the displayed total correct.
+Cold restore and Web need their own checks.
 
 ### Autoradio 1 queue identity
 

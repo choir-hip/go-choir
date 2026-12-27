@@ -1239,3 +1239,129 @@ cell order. This says nothing about changing cell schemas. The earlier
 rejection experiment staged a fresh bridge. Before combining the paths,
 check what a refused in-place mount leaves in the live bridge. A retained
 picture alone cannot prove that the next input still reaches B.
+
+### Live refusal and cell migration
+
+**Correction to the phone recipe above.** Replaying seven into cell zero
+was redundant there and can silently corrupt a different input when fields
+move. Preserve the live host, arena and logical message across revisions.
+Let Exact migrate matching names and scalar kinds. Resolve the next event
+from the new binding. Use a new message for a different logical widget.
+Cold restore on a new host still needs separately saved reader state.
+
+The pinned Rust FFI ran locally without a phone. Arena 2 went from A at
+840 to labelled B at 630 before any replay. The 36-byte prefix of B with
+its own hash returned -4 and left the full JSON projection equal, including
+revision. Eight days yielded 720. The same prefix returned -6 (quarantined)
+on retry. Nine days yielded 810. Returning to A and entering ten gave 1200.
+Arena 3 remained identical at 270. A repeat with no replay passed all
+assertions. This covers truncated input on a populated host, not every
+failure mode or persistence across restart.
+
+In a second run, inserting Other before days moved days to index one.
+Seven days survived with Other at 11. The old replay changed Other to
+7 while the chart still showed 630. Writing eight at the new binding
+yielded 720. Switching message ID reset both fields to their defaults
+(three and 11). See remount_preserving in sdui/host/src/runtime.rs and
+migrate_from in sdui/wire/src/cells.rs. These observations do not prove
+that native event handlers update their captured cell index on reuse.
+
+To repeat in the scratch crate above, generate label.bin from original.jsonl
+with duration label Original days and event-label.bin from corrected.jsonl
+with duration label Revised days. Select the penultimate frame for each.
+Use the preceding recorded hashes. Save the two blocks under src/bin as
+refusal.rs and shift.rs, then run cargo run --offline --bin refusal and
+cargo run --offline --bin shift. The keys below are the first eight bytes
+of each fixture SHA-256, big-endian. The shift.bin digest must be
+`6d9855d6a28c24a5515e5cadfc396b86056d46e4d50d65a7616ac5805bab1ae0`.
+
+```rust
+use exact_sdui_host::ffi::*;
+fn main() { unsafe {
+ let h=exact_sdui_host_create(1,0,600.);
+ assert!(!h.is_null());
+ let mount=|id:u32,key:u64,data:&[u8]|exact_sdui_mount_x3wd_widget(h,id,id.into(),key,data.as_ptr(),data.len(),b"Unavailable".as_ptr(),11);
+ let set=|d|exact_sdui_widget_set_number_cell(h,2,0,d);
+ let scene=|id|{
+  let mut out=vec![0u8;131072];let mut len=0;
+  assert_eq!(exact_sdui_copy_arena_projected_scene_json(h,id,out.as_mut_ptr(),out.len(),&mut len),0);
+  serde_json::from_slice::<serde_json::Value>(&out[..len]).unwrap()
+ };
+ let a=std::fs::read("label.bin").unwrap();
+ let b=std::fs::read("event-label.bin").unwrap();
+ let c=std::fs::read("corrected.bin").unwrap();
+ let bad=||mount(2,0xda874d677510c80d,&b[..36]);
+ assert_eq!(mount(3,0x7f81d904041b5cca,&c),0);
+ let sibling=scene(3);
+ assert_eq!(mount(2,0x08f88f22bdd622d9,&a),0);
+ assert_eq!(set(7.),0);
+ let check=|id,name:&str,value:&str|{
+  let s=scene(id);
+  assert_eq!(s["nodes"][0]["label"],name);
+  assert_eq!(s["nodes"][1]["value"],value);
+ };
+ check(2,"Original days","840");
+ assert_eq!(mount(2,0x3d6ec4e6d00d0c9a,&b),0);
+ check(2,"Revised days","630");
+ let before=scene(2);
+ assert_eq!(bad(),-4);
+ assert_eq!(before,scene(2));
+ assert_eq!(set(8.),0);
+ check(2,"Revised days","720");
+ assert_eq!(bad(),-6);
+ assert_eq!(set(9.),0);
+ check(2,"Revised days","810");
+ assert_eq!(mount(2,0x08f88f22bdd622d9,&a),0);
+ assert_eq!(set(10.),0);
+ check(2,"Original days","1200");
+ assert_eq!(sibling,scene(3));
+ assert_eq!(sibling["nodes"][1]["value"],"270");
+ exact_sdui_host_destroy(h);
+}}
+
+```
+
+```rust
+use exact_sdui_host::ffi::*;
+fn main() { unsafe {
+ let h=exact_sdui_host_create(1,0,600.);
+ assert!(!h.is_null());
+ let mount=|id:u32,key:u64,data:&[u8]|exact_sdui_mount_x3wd_widget(h,id,id.into(),key,data.as_ptr(),data.len(),b"Unavailable".as_ptr(),11);
+ let set=|d|exact_sdui_widget_set_number_cell(h,2,0,d);
+ let scene=|id|{
+  let mut out=vec![0u8;131072];let mut len=0;
+  assert_eq!(exact_sdui_copy_arena_projected_scene_json(h,id,out.as_mut_ptr(),out.len(),&mut len),0);
+  serde_json::from_slice::<serde_json::Value>(&out[..len]).unwrap()
+ };
+ let a=std::fs::read("label.bin").unwrap();
+
+ let source=std::fs::read_to_string("corrected.jsonl").unwrap();
+ let mut lines:Vec<_>=source.lines().collect();
+ lines.insert(1,r#"{"op":"cell","id":"other","kind":"number","value":11}"#);
+ lines.insert(lines.len()-1,r#"{"op":"node","id":"extra","parent":"root","kind":"kpi","ref":"other","label":"Other"}"#);
+ let (frames,n)=exact_sdui_server::JsonlCompiler::compile_document(&(lines.join("\n")+"\n")).unwrap();
+ assert_eq!(n,0);
+ let b=&frames[frames.len()-2].bytes;
+ std::fs::write("shift.bin",b).unwrap();
+ let key=0x6d9855d6a28c24a5u64;
+ assert_eq!(mount(2,0x08f88f22bdd622d9,&a),0);
+ assert_eq!(set(7.),0);
+ assert_eq!(mount(2,key,b),0);
+ let check=|d:&str,k:&str,v:&str|{
+  let s=scene(2);let nodes=&s["nodes"];
+  println!("index={} days={} total={} other={}",nodes[0]["boundCell"],nodes[0]["value"],nodes[1]["value"],nodes[3]["value"]);
+  assert_eq!(nodes[0]["boundCell"],1);
+  assert_eq!(nodes[0]["value"],d);
+  assert_eq!(nodes[1]["value"],k);
+  assert_eq!(nodes[3]["value"],v);
+ };
+ check("7","630","11");
+ assert_eq!(set(7.),0);
+ check("7","630","7");
+ assert_eq!(exact_sdui_widget_set_number_cell(h,2,1,8.),0);
+ check("8","720","7");
+ assert_eq!(exact_sdui_mount_x3wd_widget(h,2,99,key,b.as_ptr(),b.len(),b"Unavailable".as_ptr(),11),0);
+ check("3","270","11");
+ exact_sdui_host_destroy(h);
+}}
+```

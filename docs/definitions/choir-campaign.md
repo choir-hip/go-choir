@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 1d9b07cbea
+  source_ref: origin/main 8a7a36b1d7
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C17
-    calibration_claim: 20261227T1142Z-exact3-event-owner
-    claim: Input on the original native slider reaches the corrected program after same-bridge replacement.
-    test: Move to seven days, replace A with labelled B, then drive the original slider to eight days.
+    id: K26-C18
+    calibration_claim: 20261227T1151Z-exact3-cell-migration
+    claim: The native host migrates days across reordered fields for the same logical message.
+    test: Insert a new first cell, remount, check both values and change message identity.
     edge: missing_oracle
-    delta_o: Both phones showed 840 then 630 then 720, sibling 270. Only Android acquired input focus.
-    scope_if_supported: Embedded frames and unchanged cell schema on diagnostic renderers. iPhone focus unresolved.
+    delta_o: Days moved to index one at 630. Replaying index zero overwrote Other. Truncation and retry left B interactive.
+    scope_if_supported: Local pinned host FFI with two arenas. Native view handlers after cell reordering remain open.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Valid same-bridge updates work. Prior failure recovery used a separate candidate bridge.
-    main_uncertainty: Does a rejected in-place mount leave the corrected program able to receive events?
-    next_observation: Reject a truncated frame on the live bridge, then drive the original slider and inspect the resulting projection.
+    believed_state: The live host preserves compatible named cells. A stale index can corrupt another field silently.
+    main_uncertainty: Do reused phone controls follow the new binding after refusal and cell reordering?
+    next_observation: Inspect both fields after input on the original phone slider, with no application replay.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test refusal semantics before choosing the update strategy and continue the Autoradio 1 baseline.
+  next_action: Combine cell reorder and refusal in the native fixture and continue the Autoradio 1 baseline.
 receipts: []
 ---
 
