@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Append Go toolchain currency and Go module update availability to Patch Watch's report.
+
+This is report-only availability information, kept separate from vulnerability
+status. It never edits go.mod/go.sum, never upgrades anything, and never changes
+the existing Patch Watch alert conditions.
+
+Source contracts (read 2026-12-27):
+  * https://go.dev/dl/?mode=json returns a JSON array of Go releases. Each entry
+    has "version" (for example "go1.27.5") and "stable" (boolean); the default
+    response lists the newest stable release lines and may include candidates.
+    We keep entries whose stable flag is true and choose the highest numeric
+    version.
+  * `go list -m -u -json all` run in a module directory reads that module's
+    go.mod and module graph, emits a stream of JSON Module objects (not a JSON
+    array), and adds an Update object only where a newer version is available.
+    Modules replaced by a local path can still print an upstream pseudo-version
+    Update; that is not an upgrade target for this checkout, so they are named
+    as skipped local replacements instead of listed as updates. The query runs
+    with GOFLAGS=-mod=readonly and GOTOOLCHAIN=local so it cannot edit module
+    files or auto-download another toolchain.
+
+A failed fetch, failed query, or malformed response is written as an explicit
+INCOMPLETE line and sets the incomplete output; it is never rendered as zero
+updates or as up to date.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+GO_RELEASES_URL = "https://go.dev/dl/?mode=json"
+USER_AGENT = "choir-patch-watch/1 (+https://choir.news)"
+GO_VERSION_RE = re.compile(r"^(?:go)?(\d+)\.(\d+)(?:\.(\d+))?$")
+
+
+class ModuleCheckError(Exception):
+    pass
+
+
+def normalize_go_version(value):
+    if not isinstance(value, str):
+        raise ValueError("Go version is not a string: %r" % (value,))
+    m = GO_VERSION_RE.match(value.strip())
+    if not m:
+        raise ValueError("not a numeric Go release version: %r" % value)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def latest_stable_go(releases):
+    if not isinstance(releases, list) or not releases:
+        raise ValueError("go.dev response has no releases")
+    stable = []
+    for release in releases:
+        if not isinstance(release, dict) or release.get("stable") is not True:
+            continue
+        version = release.get("version")
+        if not isinstance(version, str):
+            raise ValueError("stable go.dev entry has no version string")
+        stable.append((normalize_go_version(version), version))
+    if not stable:
+        raise ValueError("go.dev response has no stable release")
+    _, version = max(stable, key=lambda item: item[0])
+    return version if version.startswith("go") else "go" + version
+
+
+def go_version_state(declared, latest):
+    d = normalize_go_version(declared)
+    l = normalize_go_version(latest)
+    if d < l:
+        return "behind"
+    if d > l:
+        return "ahead"
+    return "matches"
+
+
+def fetch_releases(url, timeout):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        raw = response.read().decode("utf-8")
+    return json.loads(raw)
+
+
+def parse_go_list_json(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ModuleCheckError("go list -m -u printed no module records")
+    decoder = json.JSONDecoder()
+    records = []
+    i = 0
+    n = len(text)
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        try:
+            obj, i = decoder.raw_decode(text, i)
+        except json.JSONDecodeError as exc:
+            raise ModuleCheckError("invalid JSON from go list -m -u: %s" % exc)
+        if not isinstance(obj, dict):
+            raise ModuleCheckError("go list -m -u emitted a non-object record")
+        records.append(obj)
+    if not records:
+        raise ModuleCheckError("go list -m -u printed no module records")
+    return records
+
+
+def available_module_updates(modules):
+    updates = []
+    skipped_local = []
+    for module in modules:
+        if not isinstance(module, dict):
+            raise ModuleCheckError("module record is not an object")
+        if module.get("Main") or not module.get("Update"):
+            continue
+        update = module.get("Update")
+        if not isinstance(update, dict) or not isinstance(update.get("Version"), str) or not update["Version"]:
+            raise ModuleCheckError("invalid Update object for %s" % module.get("Path", "?"))
+        replace = module.get("Replace")
+        if isinstance(replace, dict) and not replace.get("Version"):
+            skipped_local.append(module.get("Path", "?"))
+            continue
+        path = module.get("Path")
+        current = module.get("Version")
+        if not isinstance(path, str) or not path or not isinstance(current, str) or not current:
+            raise ModuleCheckError("module record lacks Path or Version")
+        updates.append({
+            "path": path,
+            "current": current,
+            "update": update["Version"],
+            "kind": "indirect" if module.get("Indirect") else "direct",
+        })
+    updates.sort(key=lambda item: item["path"])
+    return updates, sorted(skipped_local)
+
+
+def run_module_check(module_dir, go_bin="go", timeout=180, env=None):
+    run_env = os.environ.copy()
+    if env:
+        run_env.update(env)
+    run_env["GOFLAGS"] = "-mod=readonly"
+    run_env["GOTOOLCHAIN"] = "local"
+    command = [go_bin, "list", "-m", "-u", "-json", "all"]
+    try:
+        proc = subprocess.run(
+            command, cwd=module_dir, env=run_env,
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except FileNotFoundError:
+        raise ModuleCheckError("go command not found: %s" % go_bin)
+    except subprocess.TimeoutExpired:
+        raise ModuleCheckError("go list -m -u timed out after %ss" % timeout)
+    except OSError as exc:
+        raise ModuleCheckError("go list -m -u could not start: %s" % exc)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else "no output"
+        raise ModuleCheckError("go list -m -u exited %d: %s" % (proc.returncode, tail))
+    try:
+        return parse_go_list_json(proc.stdout)
+    except ModuleCheckError:
+        raise
+
+
+def build_report(root, declared_go, releases_fetcher, go_bin="go", go_timeout=180, env=None):
+    lines = [
+        "## Go toolchain and module updates (not vulnerability status)",
+        "",
+        "Availability of newer versions only. This is not a vulnerability status and does not change the vulnerability findings or patch-sla alerts.",
+        "",
+    ]
+    info = {"incomplete": False, "latest_go": None, "modules": {}}
+
+    try:
+        releases = releases_fetcher(GO_RELEASES_URL, 30)
+        latest = latest_stable_go(releases)
+        state = go_version_state(declared_go, latest)
+        info["latest_go"] = latest
+        if state == "behind":
+            detail = "behind latest stable (%s < %s)" % (declared_go, latest)
+        elif state == "ahead":
+            detail = "ahead of latest stable (%s > %s)" % (declared_go, latest)
+        else:
+            detail = "matches latest stable"
+        lines.append("- latest stable Go (go.dev/dl): %s" % latest)
+        lines.append("- declared production Go (flake.nix choir-go): %s; %s" % (declared_go, detail))
+    except Exception as exc:
+        lines.append("- INCOMPLETE: latest stable Go could not be determined from go.dev: %s" % exc)
+        info["incomplete"] = True
+
+    lines.append("")
+
+    modules = [("repository root", root)]
+    desktop_dir = os.path.join(root, "cmd", "desktop")
+    modules.append(("cmd/desktop", desktop_dir))
+
+    for label, module_dir in modules:
+        lines.append("### Go module updates: %s" % label)
+        go_mod = os.path.join(module_dir, "go.mod")
+        if label == "cmd/desktop" and not os.path.isfile(go_mod):
+            lines.append("- not applicable: no cmd/desktop/go.mod in this checkout")
+            lines.append("")
+            continue
+        if not os.path.isfile(go_mod):
+            lines.append("- INCOMPLETE: no go.mod at %s" % os.path.relpath(go_mod, root))
+            lines.append("")
+            info["incomplete"] = True
+            continue
+        try:
+            records = run_module_check(module_dir, go_bin=go_bin, timeout=go_timeout, env=env)
+            updates, skipped = available_module_updates(records)
+            main = next((m for m in records if isinstance(m, dict) and m.get("Main")), {})
+            module_path = main.get("Path", "(unknown module)")
+            lines.append("- module: %s" % module_path)
+            lines.append("- checked %d modules with `go list -m -u -json all` (read-only; no files changed)" % len(records))
+            if skipped:
+                lines.append("- skipped local replacement: %s (not an upgrade target)" % ", ".join(skipped))
+            if updates:
+                lines.append("- %d update(s) available:" % len(updates))
+                for update in updates:
+                    lines.append("  - %s %s -> %s (%s)" % (
+                        update["path"], update["current"], update["update"], update["kind"]))
+            else:
+                lines.append("- no module updates available")
+            info["modules"][label] = {"updates": len(updates), "skipped_local": skipped}
+        except Exception as exc:
+            lines.append("- INCOMPLETE: module update check failed: %s" % exc)
+            info["incomplete"] = True
+        lines.append("")
+
+    return "\n".join(lines), info
+
+
+def run_report(root, declared_go, report_path, github_output=None, go_bin="go",
+               go_timeout=180, releases_fetcher=None, env=None):
+    fetcher = releases_fetcher or fetch_releases
+    text, info = build_report(
+        root=root, declared_go=declared_go, releases_fetcher=fetcher,
+        go_bin=go_bin, go_timeout=go_timeout, env=env,
+    )
+    with open(report_path, "a", encoding="utf-8") as report:
+        report.write(text)
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as out:
+            out.write("incomplete=%d\n" % (1 if info["incomplete"] else 0))
+            if info.get("latest_go"):
+                out.write("go_latest=%s\n" % info["latest_go"])
+    return info
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+    ap.add_argument("--declared-go", required=True)
+    ap.add_argument("--report", required=True)
+    ap.add_argument("--github-output", default="")
+    ap.add_argument("--go-bin", default="go")
+    ap.add_argument("--go-timeout", type=int, default=180)
+    args = ap.parse_args(argv)
+    run_report(
+        root=args.root,
+        declared_go=args.declared_go,
+        report_path=args.report,
+        github_output=args.github_output or None,
+        go_bin=args.go_bin,
+        go_timeout=args.go_timeout,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,9 +3,12 @@
 # and rollout step 1. Compares what main DECLARES (host and guest kernel,
 # Firecracker, the production Go toolchain, npm lock) against primary feeds:
 # kernel.org, the kernel CNA vulns repo, CISA KEV, Firecracker advisories,
-# the Go vulnerability database and npm advisories. It opens or updates one
-# `patch-sla` issue per finding class. It reads no secrets beyond the default
-# token, never touches Node B, never changes the repo, and never deploys.
+# the Go vulnerability database and npm advisories. It also reports, separately
+# from vulnerability status, the latest stable Go toolchain and available Go
+# module updates (repository root and cmd/desktop when present); reporting is
+# read-only and performs no upgrades. It opens or updates one `patch-sla`
+# issue per finding class. It reads no secrets beyond the default token, never
+# touches Node B, never changes the repo, and never deploys.
 # The RUNNING side (booted kernel) is checked on the host (design 4.2).
 name: Patch Watch
 
@@ -171,6 +174,18 @@ jobs:
             jq -r '.vulnerabilities[] | "- \(.name) \(.range): \(.severity)"' "$RUNNER_TEMP/npm-audit.json"; echo; } >> "$REPORT"
           echo "high=${high}" >> "$GITHUB_OUTPUT"
 
+      - name: Latest stable Go and available module updates (report-only, not vulnerability status)
+        id: versions
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          .github/scripts/patch-watch-versions --declared-go "${{ steps.declared.outputs.go }}" --report "$REPORT" --github-output "$GITHUB_OUTPUT" --root "$GITHUB_WORKSPACE" || status=$?
+          if [ "$status" -ne 0 ]; then
+            { echo "## Go toolchain and module updates (not vulnerability status)"; echo; echo "- INCOMPLETE: version report command failed (exit ${status})"; echo; } >> "$REPORT"
+            echo "incomplete=1" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish summary
         if: always()
         shell: bash
@@ -206,3 +221,8 @@ jobs:
         if: always() && steps.govuln.outputs.tool_error == '1'
         shell: bash
         run: 'echo "govulncheck did not run; see the summary" >&2; exit 1'
+
+      - name: Fail when version tracking did not complete
+        if: always() && steps.versions.outputs.incomplete == '1'
+        shell: bash
+        run: 'echo "Patch Watch version tracking is incomplete; see the summary" >&2; exit 1'
