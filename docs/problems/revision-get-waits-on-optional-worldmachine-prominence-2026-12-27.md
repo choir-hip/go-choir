@@ -224,3 +224,11 @@ rows lacked a cache entry. Eleven superseded versions had no current front
 comparison. The guest response field and per-request eligibility versus
 snapshot errors were unobservable. A ready-only change could permanently
 lose a score for a version that would have obtained one by waiting.
+
+## Diagnostic evidence only, 2026-12-27
+
+These probes were prepared on an isolated branch while main was held.
+No prediction was on main before execution. Exclude the results from
+calibration, including any local provisional score. Do not reuse these
+results as a future forecast outcome. Only genuinely unseen evidence after
+preregistration on main qualifies. The original test plans remain in git.
