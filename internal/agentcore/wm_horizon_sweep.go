@@ -461,7 +461,12 @@ func (rt *Runtime) SweepDueWorldMachineForecasts(ctx context.Context, ownerID, c
 	// owner-private witness source yields VerdictMet, and a skipped outcome
 	// lapses. Already-settled forecasts are skipped, so a crash restart and a
 	// repeat sweep are idempotent and never resume crashed work (Law L6).
-	return worldmachine.SettleDueForecasts(wmCtx, wm, now)
+	res, err := worldmachine.SettleDueForecasts(wmCtx, wm, now)
+	if err != nil {
+		return res, err
+	}
+	log.Printf("worldmachine: %s", res.Aggregate.LogLine(res.ProminenceSettled))
+	return res, nil
 }
 
 func (rt *Runtime) knownWorldMachineOwners(ctx context.Context) []string {

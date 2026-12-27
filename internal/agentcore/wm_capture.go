@@ -798,6 +798,46 @@ func (rt *Runtime) ingestCapturesWorldMachine(_ context.Context, ownerID, comput
 	})
 }
 
+// mergeWMCaptureProvenanceMetadata copies only the capture's search
+// provenance onto the world-machine source. The router's explicit
+// search_discovered/search_provenance_unknown marks win; a scheduled non-read
+// source with no mark is known feed provenance (not Choir search); a web:read
+// source with no mark stays unknown.
+func mergeWMCaptureProvenanceMetadata(metadata map[string]string, sourceID string, itemMetadata map[string]string) map[string]string {
+	search := strings.TrimSpace(itemMetadata["search_discovered"])
+	unknown := strings.EqualFold(strings.TrimSpace(itemMetadata["search_provenance_unknown"]), "true")
+	known := strings.EqualFold(strings.TrimSpace(itemMetadata["search_provenance_known"]), "true")
+	add := map[string]string{}
+	switch {
+	case strings.EqualFold(search, "true"):
+		add["search_discovered"] = "true"
+		if unknown {
+			add["search_provenance_unknown"] = "true"
+		}
+	case strings.EqualFold(search, "false"):
+		add["search_discovered"] = "false"
+	case unknown:
+		add["search_discovered"] = "true"
+		add["search_provenance_unknown"] = "true"
+	case known:
+		add["search_discovered"] = "false"
+	case strings.TrimSpace(sourceID) != "" && strings.TrimSpace(sourceID) != sourcegraph.ReadSourceID:
+		add["search_discovered"] = "false"
+	}
+	if len(add) == 0 {
+		return metadata
+	}
+	if metadata == nil {
+		metadata = map[string]string{}
+	}
+	for k, v := range add {
+		if _, exists := metadata[k]; !exists {
+			metadata[k] = v
+		}
+	}
+	return metadata
+}
+
 func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, computerID, sourceID string, captured []sourcegraph.CapturedItem, arrivedAt time.Time) error {
 	if rt == nil || rt.store == nil || len(captured) == 0 {
 		return nil
@@ -825,6 +865,7 @@ func (rt *Runtime) runWMCaptureIngestBatch(ctx context.Context, ownerID, compute
 			}
 			metadata["wire_origin"] = prov.WireOrigin
 		}
+		metadata = mergeWMCaptureProvenanceMetadata(metadata, sourceID, item.Metadata)
 		inputs = append(inputs, worldmachine.CaptureIngestInput{
 			CaptureID:        capID,
 			URL:              strings.TrimSpace(item.URL),
