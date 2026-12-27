@@ -161,6 +161,12 @@ test('untrusted frames are opaque and only YouTube retains origin',()=>{
       const frame=readFileSync(join(target,file+'.contract'),'utf8').split('\n').find(l=>l.includes('-web-frame"'));
       expect(frame).toContain('sandbox="allow-scripts allow-forms"');
     }
+    // Embedded source pages (reader/queue) and local PDF/mail documents (doc-frame/mail-original-frame)
+    // stay sandboxed; the scoped /exact3/ frame-src policy only widens which URLs may load, not what they can run.
+    const docs=readFileSync(join(target,'imported-docs.contract'),'utf8').split('\n').find(l=>l.includes('testId="doc-frame"'));
+    expect(docs).toContain('sandbox=""');
+    const mail=readFileSync(join(target,'mail.contract'),'utf8').split('\n').find(l=>l.includes('testId="mail-original-frame"'));
+    expect(mail).toContain('sandbox=""');
   } finally {rmSync(dir,{recursive:true});}
 });
 test('a generation change discards gestures and reseeds focus without resize',()=>{

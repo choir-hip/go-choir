@@ -42,6 +42,19 @@ export function relocate(dist: string, commit: string) {
   const rewritten = JSON.stringify(manifest);
 
   // Whatever still names an emitted file from the root, or builds a root asset address, is something this list does not know.
+  // Exact 3 writes frame-src for the app's preview origins only (YouTube here). Under /exact3/ the same
+  // document embeds arbitrary HTTPS source pages and local blob/same-origin PDF documents, so widen only
+  // this frame-src directive; keep the original preview origins and every other policy untouched.
+  const csp = /<meta http-equiv="Content-Security-Policy" content="frame-src ([^"]+)">/g;
+  const cspMatches = [...index.matchAll(csp)];
+  if (cspMatches.length !== 1) throw Error('Expected one frame-src Content-Security-Policy meta tag, found ' + cspMatches.length);
+  const existingFrames = cspMatches[0][1].trim().split(/\s+/).filter(Boolean);
+  if (existingFrames.length === 0 || existingFrames.some((s) => s === '*' || !/^https:\/\//.test(s))) {
+    throw Error('Unexpected frame-src policy: ' + cspMatches[0][1]);
+  }
+  const frames = [...new Set([...existingFrames, "'self'", 'https:', 'blob:'])].join(' ');
+  index = index.replace(cspMatches[0][0], `<meta http-equiv="Content-Security-Policy" content="frame-src ${frames}">`);
+
   const texts = new Map(files.filter((f) => f.endsWith('.mjs')).map((f) => [f, read(f)]));
   texts.set('index.html', index).set(manifests[0], rewritten);
   for (const [name, text] of texts) {

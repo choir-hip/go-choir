@@ -17,7 +17,9 @@ import { relocate } from './relocate.ts';
 
 const commit = 'a'.repeat(40);
 const manifestName = 'assets/app.111111111111.webmanifest';
+const cspMeta = '<meta http-equiv="Content-Security-Policy" content="frame-src https://www.youtube.com">';
 const index = '<!doctype html><html><head><meta charset="utf-8"><title>t</title>'
+  + cspMeta
   + '<script type="module" src="/exact-preview.222222222222.mjs"></script>'
   + '<link rel="icon" href="/assets/appicon/default.333333333333.png"><link rel="manifest" href="/' + manifestName + '">'
   + "<script>import('/exact-motion.444444444444.mjs');import(\"./exact-modules.555555555555.mjs\");"
@@ -54,6 +56,12 @@ test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
     for (const moved of ['src="/exact3/exact-preview.', 'href="/exact3/assets/appicon/', 'href="/exact3/' + manifestName,
       "import('/exact3/exact-motion.", "'/exact3/'+$imageAssets[k]", "'/exact3/'+$mediaAssets[k]"]) expect(html).toContain(moved);
     expect(read(dir, 'shell.html')).toBe(html);
+    // R10: scoped frame policy keeps the build's preview origin and adds only what embedded source
+    // pages (https), same-origin documents and local blob PDFs need; no wildcard or http frame source.
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy" content="frame-src https://www.youtube.com \'self\' https: blob:">');
+    expect(html).not.toContain('frame-src *');
+    expect(html).not.toContain('http:');
+    expect(html.match(/Content-Security-Policy/g)).toHaveLength(1);
     expect(existsSync(join(dir, '404.html'))).toBe(false);
     const manifest = JSON.parse(read(dir, manifestName));
     expect(manifest.start_url).toBe('/exact3/');
@@ -77,6 +85,10 @@ test('R4 R5 R8 a build this does not understand is refused untouched', () => {
     [{ 'index.html': index + "<script>fetch('/motion.666666666666.wasm')</script>" }, commit, 'Root reference'],
     [{ 'index.html': index + "<script>c='/'+$fontAssets[k]</script>" }, commit, 'Root reference'],
     [{ 'exact-modules.555555555555.mjs': 'import("/exact-app-modules/777777777777/index.mjs")' }, commit, 'Root reference'],
+    [{ 'index.html': index.replace(cspMeta, '') }, commit, 'Expected one frame-src Content-Security-Policy meta tag'],
+    [{ 'index.html': index + cspMeta }, commit, 'Expected one frame-src Content-Security-Policy meta tag'],
+    [{ 'index.html': index.replace('frame-src https://www.youtube.com', 'frame-src *') }, commit, 'Unexpected frame-src policy'],
+    [{ 'index.html': index.replace('frame-src https://www.youtube.com', 'frame-src http://www.youtube.com') }, commit, 'Unexpected frame-src policy'],
     [{}, 'abc', 'commit'],
   ];
   for (const [extra, id, message] of cases) {
