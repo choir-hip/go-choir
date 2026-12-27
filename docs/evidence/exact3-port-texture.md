@@ -939,3 +939,37 @@ The native modules compared identical. Direct release APK SHA-256
 `f5b0f84ad5f0043356e1c2690a8e06c0e8333c9dfd4c6b883d570c7c4e75ef75`.
 This follow-up changed the Moto fixture only. Verify scrolling on iPhone,
 large type and keyboard-open layouts separately.
+
+### Fresh Moto revision cycle
+
+The new Port Cycle package had no installed predecessor. APK SHA-256
+`70acea9d37976f8084fc1baa9398b0f565fd00e2fc744d440d57ae0e059063e0`.
+One direct release build, test signed. The two providers use separate
+article and comparison keys. Refresh stages a new tree with the current
+days. Only a successful mount and slider check replace the old tree. Save
+the accepted frame and days together. No formula runs in Kotlin.
+
+| Observation | Article | Comparison |
+| --- | ---: | ---: |
+| Fresh source frames A and B | 360 | 270 |
+| Remove both adb reverse routes, drag to seven days, refresh fails | 840 | 270 |
+| Reconnect and request B | 630 | 270 |
+| Serve only the first 36 bytes of B, mount returns −4 | 630 | 270 |
+| Background and return to PID 887 | 630 | 270 |
+| Remove routes, stop and relaunch as PID 1786 | 630 | 270 |
+| Drag to eight days disconnected | 720 | 270 |
+
+The names survived all seven captures. Screenshots after refusal and the
+last drag showed the charts. Device logs recorded a 220-byte article at
+seven days on reopen. This tests loss of the fixture connection only.
+The disconnected edit at eight days was not saved. Staging a fresh bridge
+does not establish cross-revision quarantine or authorization.
+
+**Unexpected duplicate reads.** The aggregate checker failed its exact
+request count. Two initial 196-byte A and two initial 220-byte comparison
+requests reached the fixture. There was only one initial mount log per
+key. The explicit B and damaged refresh each arrived once. The provider
+starts work in its constructor and suppresses late delivery after destroy.
+Instance churn is a hypothesis. Trace create, attach, destroy and delivery
+before changing request ownership. The claim below concerns visible state
+and recovery, not request count.
