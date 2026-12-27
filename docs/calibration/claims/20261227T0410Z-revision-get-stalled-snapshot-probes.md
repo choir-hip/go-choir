@@ -6,7 +6,11 @@ kind: diagnosis
 p: 0.9
 settle_by: 2026-12-30T00:00Z
 evidence_source: the first lane CI run of internal/textureowner on the commit carrying texture_revision_prominence_availability_test.go, read from the GitHub Actions job log
-status: open
+status: settled
+settled: 2026-12-27T04:43Z
+outcome: true
+evidence: First CI 52055187250 on 3bf37252a8. Jobs 160955429710, 160955429871 and 160955429817 timed out on both handlers as predicted. Job 160955429848 passed both ready values on both routes. No compile or cleanup failure. Separate static hang guard failed on an unbounded cleanup receive.
+brier: 0.01
 ---
 On that lane CI run, `TestRevisionGETProvidesNoProminenceWhileSnapshotStalled`
 fails both public and internal route subtests by not returning within the

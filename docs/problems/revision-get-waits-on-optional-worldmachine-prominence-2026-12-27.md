@@ -172,3 +172,37 @@ runtime implementation is made or proved by this checkpoint.
   eventual runtime fix's review/tests.
 - No local Go build or test was run in this lane; execution and the objective
   forecast settle in lane CI.
+
+## First CI and matched publication windows, 2026-12-27 UTC
+
+Run 52055187250 on 3bf37252a8 reproduced zero of three responses within
+two seconds on each handler while the snapshot slot was occupied. Both
+invalidated and other-scope tests timed out on both handlers. Ready 0.8,
+explicit zero and auth controls passed. The independent static hang guard
+failed on the unbounded fixture release. Commit 32dae88782 bounded the wait
+and passed that script locally. These runs do not split live mutex, load and
+score durations.
+
+| Window UTC | First versions with score | Updates with score |
+|---|---:|---:|
+| 03:07:01.512–03:35:35.256 | 15/15 | 7/7 |
+| 03:35:35.256–04:04:09 | 2/13 | 2/2 |
+| 04:07:30–04:36:03.744 | 15/16 | 13/13 |
+
+All 66 public automatic versions had external manifest bodies verified by
+size and hash. Inline SQL bodies were null throughout and cannot measure
+coverage. No explicit zero or null occurred. The middle window had 15 host
+publications from 22 paired attempts, six revision fetch timeouts and one
+cancellation, plus one unpaired load. At 03:58:16 a first version persisted
+but its acknowledgement failed. The guest error branch skips funnel
+accounting and the conditional entity export. The original 03:43 item had
+no host publication. At 03:59:46 another first version was acknowledged.
+
+After sweep recovery all 29 attempts were acknowledged without retries.
+Median source-graph load was 13 ms and median load-to-publication was 1.1 s.
+All 18 latest versions agreed with the front, including one absence with no
+late cache value. Two older cache revisions agreed numerically and four
+rows lacked a cache entry. Eleven superseded versions had no current front
+comparison. The guest response field and per-request eligibility versus
+snapshot errors were unobservable. A ready-only change could permanently
+lose a score for a version that would have obtained one by waiting.
