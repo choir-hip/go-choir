@@ -1,0 +1,271 @@
+{
+  "top25": [
+    {
+      "rank": 1,
+      "a": "/pub/texture/eu-fines-tiktok-1-91-billion-over-addictive-design-pubbbddeb3bd/v3",
+      "b": "/pub/texture/eu-fines-tiktok-1-91-billion-over-addictive-app-design-pubd856d2c15/v2",
+      "cosine": 0.90267,
+      "shared_urls": 1
+    },
+    {
+      "rank": 2,
+      "a": "/pub/texture/israeli-defense-minister-asks-attorney-general-to-weigh-criminal-probe-of-netanyahu-over-iran-st-pub3c63bbf53/v2",
+      "b": "/pub/texture/israeli-defense-minister-seeks-criminal-probe-of-netanyahu-over-iran-strike-order-pub446a19b79/v2",
+      "cosine": 0.89215,
+      "shared_urls": 1
+    },
+    {
+      "rank": 3,
+      "a": "/pub/texture/japan-adds-35-airports-and-ports-for-sdf-and-coast-guard-use-pub42ec4d024/v4",
+      "b": "/pub/texture/japan-designates-35-more-airports-and-seaports-for-self-defense-forces-and-coast-guard-use-pub59ed28f4e/v2",
+      "cosine": 0.88795,
+      "shared_urls": 0
+    },
+    {
+      "rank": 4,
+      "a": "/pub/texture/toray-and-aemc-plan-taiwan-joint-venture-for-semiconductor-polyimide-pub6915fd7b6/v3",
+      "b": "/pub/texture/toray-and-aemc-form-taiwan-semiconductor-materials-joint-venture-pub40c2e3e9f/v2",
+      "cosine": 0.88526,
+      "shared_urls": 1
+    },
+    {
+      "rank": 5,
+      "a": "/pub/texture/fire-at-são-paulo-nursing-home-kills-one-resident-and-injures-four-pub786fa72af/v3",
+      "b": "/pub/texture/fire-at-são-paulo-nursing-home-kills-78-year-old-woman-pub6585bf327/v2",
+      "cosine": 0.87822,
+      "shared_urls": 1
+    },
+    {
+      "rank": 6,
+      "a": "/pub/texture/iran-designates-australian-navy-a-terrorist-organisation-in-retaliation-for-irgc-listing-pubdd5ec3d30/v4",
+      "b": "/pub/texture/iran-designates-australian-navy-as-terrorist-organisation-in-retaliation-for-canberras-irgc-list-pubdc5b0103c/v3",
+      "cosine": 0.87266,
+      "shared_urls": 0
+    },
+    {
+      "rank": 7,
+      "a": "/pub/texture/at-least-21-killed-in-crush-before-tiakola-concert-in-cameroon-pubce1d1c3f2/v3",
+      "b": "/pub/texture/at-least-21-killed-in-yaoundé-stadium-crush-before-tiakola-concert-pub8afb1a2c4/v4",
+      "cosine": 0.86781,
+      "shared_urls": 0
+    },
+    {
+      "rank": 8,
+      "a": "/pub/texture/humain-signs-power-deals-with-saudi-energy-units-for-riyadh-ai-data-centers-pub96c5bd61a/v3",
+      "b": "/pub/texture/saudi-arabia-signs-power-deals-to-accelerate-humain-data-center-rollout-pubfa6a358e5/v3",
+      "cosine": 0.86368,
+      "shared_urls": 1
+    },
+    {
+      "rank": 9,
+      "a": "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub8dd73fbd5/v2",
+      "b": "/pub/texture/ebay-plans-24-9-megawatt-data-center-in-carson-city-puba9453e4ca/v3",
+      "cosine": 0.86248,
+      "shared_urls": 2
+    },
+    {
+      "rank": 10,
+      "a": "/pub/texture/thales-unit-s3ns-launches-google-powered-sovereign-cloud-in-germany-pub051129d44/v3",
+      "b": "/pub/texture/thales-launches-google-backed-sovereign-cloud-in-germany-pub4809125b3/v3",
+      "cosine": 0.85714,
+      "shared_urls": 2
+    },
+    {
+      "rank": 11,
+      "a": "/pub/texture/bipartisan-u-s-lawmakers-warn-trump-against-military-action-in-cuba-pub9e85b1eb2/v6",
+      "b": "/pub/texture/u-s-lawmakers-warn-white-house-against-military-strike-on-cuba-without-congress-pub9cf2b3707/v3",
+      "cosine": 0.85473,
+      "shared_urls": 0
+    },
+    {
+      "rank": 12,
+      "a": "/pub/texture/polish-fighters-intercept-russian-il-20-over-baltic-sea-pub21238d2f8/v4",
+      "b": "/pub/texture/polish-fighters-intercept-russian-il-20-reconnaissance-plane-over-baltic-sea-pub1f01824c9/v3",
+      "cosine": 0.85371,
+      "shared_urls": 0
+    },
+    {
+      "rank": 13,
+      "a": "/pub/texture/nearly-5000-flee-sudan-border-town-of-gallabat-in-a-day-as-army-and-rsf-clash-pub7d926c057/v3",
+      "b": "/pub/texture/nearly-5000-displaced-from-sudans-gallabat-in-one-day-as-fighting-shuts-ethiopia-crossing-puba17c2e814/v5",
+      "cosine": 0.82564,
+      "shared_urls": 0
+    },
+    {
+      "rank": 14,
+      "a": "/pub/texture/finland-says-russian-military-aircraft-suspected-of-violating-its-airspace-near-porvoo-pub81fd871ba/v2",
+      "b": "/pub/texture/finland-investigates-suspected-russian-aircraft-airspace-violation-near-porvoo-pubb24e15b68/v3",
+      "cosine": 0.81942,
+      "shared_urls": 0
+    },
+    {
+      "rank": 15,
+      "a": "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub12c992059/v3",
+      "b": "/pub/texture/ebay-plans-24-9-megawatt-data-center-in-carson-city-puba9453e4ca/v3",
+      "cosine": 0.81696,
+      "shared_urls": 1
+    },
+    {
+      "rank": 16,
+      "a": "/pub/texture/waltz-calls-cubas-government-shaky-amid-speculation-over-u-s-military-action-pub871e35a84/v2",
+      "b": "/pub/texture/waltz-calls-cubas-government-shaky-as-u-s-military-assets-move-closer-pub7fcaceb59/v3",
+      "cosine": 0.81317,
+      "shared_urls": 0
+    },
+    {
+      "rank": 17,
+      "a": "/pub/texture/at-least-21-killed-in-crowd-crush-before-tiakola-concert-in-yaoundé-pubf2c976521/v6",
+      "b": "/pub/texture/at-least-21-killed-in-crush-before-tiakola-concert-in-cameroon-pubce1d1c3f2/v3",
+      "cosine": 0.81312,
+      "shared_urls": 0
+    },
+    {
+      "rank": 18,
+      "a": "/pub/texture/eu-names-bruno-gencarelli-as-data-protection-supervisor-after-two-year-deadlock-pub10dc008be/v2",
+      "b": "/pub/texture/eu-names-bruno-gencarelli-as-european-data-protection-supervisor-after-two-year-deadlock-pubb35efe0b8/v3",
+      "cosine": 0.80938,
+      "shared_urls": 1
+    },
+    {
+      "rank": 19,
+      "a": "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub12c992059/v3",
+      "b": "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub8dd73fbd5/v2",
+      "cosine": 0.80703,
+      "shared_urls": 1
+    },
+    {
+      "rank": 20,
+      "a": "/pub/texture/megaport-in-talks-to-supply-140m-in-ai-infrastructure-through-latitude-sh-pubd69d7fcab/v2",
+      "b": "/pub/texture/megaport-in-talks-on-140-million-ai-infrastructure-deal-through-latitude-sh-pub2f0835a5a/v5",
+      "cosine": 0.80581,
+      "shared_urls": 1
+    },
+    {
+      "rank": 21,
+      "a": "/pub/texture/humain-signs-power-deals-to-supply-saudi-ai-data-centers-before-permanent-substations-pubcc4150295/v3",
+      "b": "/pub/texture/humain-signs-power-deals-with-saudi-energy-units-for-riyadh-ai-data-centers-pub96c5bd61a/v3",
+      "cosine": 0.79935,
+      "shared_urls": 1
+    },
+    {
+      "rank": 22,
+      "a": "/pub/texture/serbian-military-shoots-down-drone-near-prva-iskra-defense-plant-outside-belgrade-pub40888c3d2/v3",
+      "b": "/pub/texture/serbian-soldiers-shoot-down-drone-in-red-zone-near-prva-iskra-plant-in-barič-pubb2eb7b684/v2",
+      "cosine": 0.7962,
+      "shared_urls": 0
+    },
+    {
+      "rank": 23,
+      "a": "/pub/texture/finland-suspects-russian-military-aircraft-violated-its-airspace-on-christmas-evening-pubeeb6946aa/v2",
+      "b": "/pub/texture/finland-suspects-russian-military-aircraft-violated-its-airspace-on-christmas-day-pub3b7d51f88/v4",
+      "cosine": 0.79189,
+      "shared_urls": 0
+    },
+    {
+      "rank": 24,
+      "a": "/pub/texture/eu-names-bruno-gencarelli-as-data-protection-watchdog-after-two-year-deadlock-pub0b2777222/v2",
+      "b": "/pub/texture/eu-names-bruno-gencarelli-as-european-data-protection-supervisor-after-two-year-deadlock-pubb35efe0b8/v3",
+      "cosine": 0.79145,
+      "shared_urls": 1
+    },
+    {
+      "rank": 25,
+      "a": "/pub/texture/harry-potter-series-draws-biggest-uk-hbo-audience-since-game-of-thrones-finale-pub52d1f4162/v3",
+      "b": "/pub/texture/harry-potter-series-draws-2-7-million-uk-viewers-on-christmas-debut-hbos-biggest-in-seven-years-pub57ff2eeec/v3",
+      "cosine": 0.78975,
+      "shared_urls": 0
+    }
+  ],
+  "examples": [
+    {
+      "suggested_action": "repeat",
+      "reason": "Carson City, same 24.9 MW project and joint announcement",
+      "versions": [
+        "/pub/texture/ebay-plans-24-9mw-data-center-in-carson-city-nevada-pubc74cde784/v2",
+        "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub12c992059/v3",
+        "/pub/texture/ebay-plans-24-9mw-waterless-data-center-in-carson-city-nevada-pub8dd73fbd5/v2",
+        "/pub/texture/ebay-plans-24-9-megawatt-data-center-in-carson-city-puba9453e4ca/v3"
+      ]
+    },
+    {
+      "suggested_action": "repeat",
+      "reason": "Same two headset drivers and both source URLs",
+      "versions": [
+        "/pub/texture/linux-7-5-adds-hid-drivers-for-battery-status-on-select-hyperx-and-logitech-wireless-headsets-pub90db96120/v3",
+        "/pub/texture/linux-7-5-adds-battery-reporting-for-select-wireless-headsets-pub9becd1ead/v3",
+        "/pub/texture/linux-7-5-adds-battery-reporting-for-two-wireless-gaming-headsets-pub9f9a10c55/v2"
+      ]
+    },
+    {
+      "suggested_action": "repeat",
+      "reason": "Japan, same 18 airports and 17 ports, no shared URLs",
+      "versions": [
+        "/pub/texture/japan-adds-35-airports-and-ports-for-sdf-and-coast-guard-use-pub42ec4d024/v4",
+        "/pub/texture/japan-designates-35-more-airports-and-seaports-for-self-defense-forces-and-coast-guard-use-pub59ed28f4e/v2"
+      ]
+    },
+    {
+      "suggested_action": "repeat",
+      "reason": "Same EU decision and fine amount",
+      "versions": [
+        "/pub/texture/eu-fines-tiktok-1-91-billion-over-addictive-design-pubbbddeb3bd/v3",
+        "/pub/texture/eu-fines-tiktok-1-91-billion-over-addictive-app-design-pubd856d2c15/v2"
+      ]
+    },
+    {
+      "suggested_action": "update",
+      "reason": "Yaoundé, provisional toll rises from eight to nine to 21",
+      "versions": [
+        "/pub/texture/at-least-eight-killed-in-crowd-crush-at-tiakola-concert-in-yaoundé-pubf0bdfdacf/v3",
+        "/pub/texture/at-least-nine-killed-in-crowd-crush-before-tiakola-concert-in-yaoundé-pub810999a5d/v3",
+        "/pub/texture/at-least-21-killed-in-crowd-crush-before-tiakola-concert-in-yaoundé-pubf2c976521/v6"
+      ]
+    },
+    {
+      "suggested_action": "repeat",
+      "reason": "Yaoundé, three accounts reporting 21",
+      "versions": [
+        "/pub/texture/at-least-21-killed-in-crowd-crush-before-tiakola-concert-in-yaoundé-pubf2c976521/v6",
+        "/pub/texture/at-least-21-killed-in-crush-before-tiakola-concert-in-cameroon-pubce1d1c3f2/v3",
+        "/pub/texture/at-least-21-killed-in-yaoundé-stadium-crush-before-tiakola-concert-pub8afb1a2c4/v4"
+      ]
+    },
+    {
+      "suggested_action": "review",
+      "reason": "Yaoundé, nine reported and additional victim details",
+      "versions": [
+        "/pub/texture/at-least-nine-killed-in-crowd-crush-before-tiakola-concert-in-yaoundé-pub810999a5d/v3",
+        "/pub/texture/nine-women-die-in-crush-outside-yaounde-concert-stadium-pubd15f18f4f/v5"
+      ]
+    },
+    {
+      "suggested_action": "review",
+      "reason": "Ecuador, assess whether refinery shutdown merits independent coverage",
+      "versions": [
+        "/pub/texture/at-least-17-killed-in-ecuador-landslides-amid-heavy-rains-pubcc4868931/v2",
+        "/pub/texture/ecuador-floods-and-landslides-kill-at-least-17-as-refinery-shuts-pub70472e03a/v2",
+        "/pub/texture/at-least-17-killed-in-ecuador-landslides-as-christmas-rains-flood-communities-pub9a1a0ae4a/v5"
+      ]
+    },
+    {
+      "suggested_action": "review",
+      "reason": "Porvoo, compare incident date and diplomatic response before combining",
+      "versions": [
+        "/pub/texture/finland-says-russian-military-aircraft-suspected-of-violating-its-airspace-near-porvoo-pub81fd871ba/v2",
+        "/pub/texture/finland-reports-second-airspace-violation-as-tensions-rise-pub15c779e55/v3",
+        "/pub/texture/finland-investigates-suspected-russian-aircraft-airspace-violation-near-porvoo-pubb24e15b68/v3",
+        "/pub/texture/finland-suspects-russian-military-aircraft-violated-its-airspace-on-christmas-day-pub3b7d51f88/v4",
+        "/pub/texture/finland-suspects-russian-military-aircraft-violated-its-airspace-on-christmas-evening-pubeeb6946aa/v2"
+      ]
+    },
+    {
+      "suggested_action": "distinct",
+      "reason": "Linux 7.5 CPU workqueue, headset drivers and sound subsystem",
+      "versions": [
+        "/pub/texture/linux-7-5-trims-cpu-startup-time-on-large-systems-pub95802cba2/v3",
+        "/pub/texture/linux-7-5-adds-battery-reporting-for-two-wireless-gaming-headsets-pub9f9a10c55/v2",
+        "/pub/texture/linux-7-5-sound-update-brings-broad-driver-support-ai-authorship-unverified-pub956191c67/v4"
+      ]
+    }
+  ]
+}
