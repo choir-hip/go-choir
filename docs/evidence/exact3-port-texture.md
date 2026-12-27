@@ -835,3 +835,39 @@ previous terminal defect in the diagnostic only. The fixture used unique
 IDs and one foreground client. Repeated IDs need occurrence identity.
 No delayed event, network loss, decoder fault, background audio, arbitrary
 author action, iOS or production release host was verified here.
+
+### Direct iPhone package
+
+Port Live 1.0.1 build 2 at Exact f120c7b3c7 supersedes the packaging
+workaround in the earlier pair test. It kept the existing diagnostic app ID
+and the two saved snapshots. Start from the Port Live provider and module
+described above. Compile the pair renderer with the pinned Apple bridge,
+tree, ExactVectors and device static library before running the worker.
+Use the same volume for the scratch directory, output and checkout.
+
+```sh
+f=PortRenderer.framework/PortRenderer
+src="$app/modules/item-entry/ios/Frameworks/iphoneos/$f"
+python3 toolchain/mobile_worker.py ios-payload "$app" --version 1.0.1 \
+  --build-number 2 --out "$out" --rehearsal
+unzip -p "$out/unsigned.ipa" "Payload/Port Live.app/Frameworks/$f" | cmp "$src" -
+```
+
+The unsigned executable matched SHA-256
+`a8967b73b8df4b0f56eefa6cec91ba5fd370ba52955b1a9d68d394eaad60e11d`.
+The unsigned IPA SHA-256 was
+`a58a0a920d1c150b7ac178767cdbd2de88fff89f72ccdbc33e0a301477989da8`.
+Checked the bundle ID and build number. Embedded the development profile,
+signed frameworks then app, passed `codesign --verify --strict --deep`,
+installed and launched with devicectl. No executable was replaced.
+The phone receipt before installation was PID 14171. After installation
+PID 14198 reported restored days 2 and 7 with labels 240 and 630, then
+changed days 3 and 7 with labels 360 and 630. The first slider event was
+programmatic. These checks compared labels and process IDs, not pixels.
+
+The rehearsal used existing compiled dependencies and disposable sources.
+It proves packaging and upgrade restore. It does not reproduce a clean
+checkout build, a fresh install without snapshots or an App Store archive.
+The provider attempts a refresh independently of restoration. No network
+isolation claim follows. One item-entry still contains a native stack of
+two charts. Compare two distinct Exact view instances with Android next.

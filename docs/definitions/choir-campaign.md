@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 019d4df167178b47b1078cb0c833dcb10a721cbd
+  source_ref: origin/main 378c466de9607e9b75d65f4bad0f38a5c57742ee
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C8
-    calibration_claim: 20261227T1032Z-exact3-player-events
-    claim: A phone action changes playback order and player events drive truthful terminal states.
-    test: Promote reopening, let three tracks finish and separately request a missing resource.
+    id: K26-C9
+    calibration_claim: 20261227T1037Z-exact3-direct-ipa
+    claim: The ordinary Exact iOS worker can package the pair renderer directly.
+    test: Compare unsigned executable bytes and verify restored and changed totals in a fresh signed device process.
     edge: missing_oracle
-    delta_o: Six screen checks and ordered player events passed. One start per recording and zero for the missing asset.
-    scope_if_supported: Moto first-party showcase with muted packaged speech and a registered action.
+    delta_o: Port Live build 2 matched bytes. PID 14198 restored 240 and 630 then changed only the first to 360.
+    scope_if_supported: One iPhone module with two preseeded fixtures and development signing.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The queue interaction works in the showcase. Integration with the ordinary release host remains open.
-    main_uncertainty: Can both release hosts mount the same Texture through reproducible public module packaging?
-    next_observation: Compare the two module packaging paths and remove manual framework replacement from the iOS proof.
+    believed_state: Direct packaging works. The iPhone still nests both charts inside a single native module view.
+    main_uncertainty: Can a single Exact layout control independent module instances on both release hosts?
+    next_observation: Drive two views from the same app.contract and verify distinct identities, persistence and accessible names.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Return to M1 carrier integration and the M0 iPhone and Web journeys. Keep production routes unchanged.
+  next_action: Test the shared two-view contract in M1 and continue the M0 iPhone and Web journeys. Keep production routes unchanged.
 receipts: []
 ---
 
