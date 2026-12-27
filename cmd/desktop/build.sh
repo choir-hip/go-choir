@@ -21,7 +21,9 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cmd="${1:-build}"
-min_macos="12.0"
+# Go 1.27.5 requires macOS 13 Ventura or later (Wails's own generated build
+# files still target 12.0).
+min_macos="13.0"
 bundle="$here/bin/Choir.app"
 
 go_bin="$(command -v go || true)"
