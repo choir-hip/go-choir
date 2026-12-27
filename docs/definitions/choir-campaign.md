@@ -306,18 +306,18 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 8fb0fd5326
+  source_ref: origin/main a46b1067c0
   deploy_identity: staging and Paper 4b343dc37fdf
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C35
-    calibration_claim: 20261227T1548Z-exact3-iphone-branch-return
-    claim: Returning to the original Contract branch reuses node 5 without posting its held size.
-    test: Dispatch the old callback after switching away and back on iPhone.
+    id: K26-C36
+    calibration_claim: 20261227T1601Z-exact3-stock-android-bounds
+    claim: The bounded shared page exposes both plots in turn on Moto.
+    test: Compare UI bounds and captures before and after an upward swipe.
     edge: missing_oracle
-    delta_o: Returned as node 65537 generation 2. Two joint challenges and three staggered runs dropped the old work. One joint release was early.
-    scope_if_supported: Diagnostic host on a returning comparison branch only.
-    status: refuted
+    delta_o: Both plots reached 717 pixels. The separate iPhone XXXL prediction failed with identical captures.
+    scope_if_supported: Two bounded widgets on stock outer hosts with diagnostic providers. Scroll proved on Moto only.
+    status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -326,11 +326,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Branch return created a fresh native identity. Numeric reuse is unproved.
-    main_uncertainty: Can shared explicit layout keep both widgets visible on the unmodified release host?
-    next_observation: Inspect complete chart bounds and scrolling under narrow and large type layouts.
+    believed_state: Explicit chart geometry works for these fixtures. Local iPhone text enlargement failed.
+    main_uncertainty: Can scalable captions and totals reflow independently of the plot on a narrow screen?
+    next_observation: Log the effective text trait and compare a scaling control with the two widget labels.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test shared bounded chart slots and scrolling on stock hosts without the immediate delivery change.
+  next_action: Test accessible type and shared flowing text around a bounded plot without changing phone settings.
 receipts: []
 ---
 

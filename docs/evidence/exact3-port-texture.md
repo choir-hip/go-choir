@@ -1988,3 +1988,47 @@ mounts. Resolve the current mount when delivering a measurement. Do
 not treat a returning branch as a surviving view. The next release
 question is whether an unmodified host can avoid joint size loss
 using shared Exact layout with explicit bounds and scrolling.
+
+### Port Live 21 — bounded slots with the stock Apple host
+
+Use the same scrolling column, padding 20 and gap 12, with each
+item-entry set to width 280 and height 336. Omit the provider's
+intrinsicSize callback. Build the pinned unmodified iOS outer host
+via ios-payload rehearsal. The inner diagnostic framework still has
+the slider accessibility-label edit and buffered X3WD fixtures.
+Unsigned executable SHA-256
+`f53b74b5345b82ce36e46538609652edaf8a71eaa0ce088d23dc6a169861b644`.
+
+On iPhone, process 15004 at default and 15006 with the provider's local
+preferredContentSizeCategory override set to accessibility XXXL before
+binding both returned 280 by 336 at y 123 and 471. Both captures showed
+the slider, Containers waiting, totals 360 or 270 and the full plot.
+The PNGs for each slot were byte-identical between runs. Label heights
+remained 13 and 26 points. The prediction of visible enlargement failed.
+
+At the pinned sdui/apple/ExactSduiTreeView.swift KpiCardView initializer
+the value font is fixed at 22 points. The caption takes a preferred font
+at construction without specifying the receiving trait collection.
+The fixture did not log the effective inherited trait or alter device
+settings. These results establish neither device-wide Dynamic Type
+behavior nor accessible scaling. A view capture cannot establish scroll
+reachability. Treat 336 as a fixture measurement only.
+
+### Moto — same bounded Contract
+
+Release hybrid APK SHA-256
+`a6e6de93021a4d919dcfbd9f5676578cf160d5a8e50a3beb1bd5c266588bde45`,
+process 10724, 1080 by 2400 at effective density 540. The two
+app.contract files compared byte-equal. The Android provider used the
+earlier editing fixture with refresh controls and local frame transport.
+The standard outer hosts differ from the custom inner providers.
+
+The upper plot spanned y 737 to 1454. The lower plot initially showed
+only y 1911 to 2238. One upward swipe moved content 478 px and exposed
+y 1433 to 2150, the same full 717 px plot height, with 88 px remaining
+above navigation. UI hierarchies reported both totals 360 and 270 before
+and after. Screenshots confirmed the full upper and lower plots in turn.
+The previous scroll checker filtered a different package and expected both
+sliders simultaneously. These measurements use leaf View bounds directly
+from the k26bounds hierarchy. No Android type override or iPhone swipe
+was tested. The local fixture server and both port mappings were removed.

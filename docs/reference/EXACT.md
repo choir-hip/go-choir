@@ -1157,3 +1157,10 @@ returned to the original branch with a new node ID and generation.
 Keep Texture identity independent of the native view lifetime. A test
 for stale delivery must identify the recipient even when siblings share
 a height. Numeric ID reuse remains untested.
+
+[Port Live 21 and Moto](../evidence/exact3-port-texture.md#port-live-21--bounded-slots-with-the-stock-apple-host)
+showed both charts in explicit shared slots on stock outer hosts. The
+Moto reached the second plot by scrolling. On iPhone the local XXXL
+override left both captures unchanged. Keep chart geometry separate
+from scalable text in the next probe. Verify the effective trait, a
+scaling control and actual text bounds before claiming accessibility.
