@@ -1,0 +1,32 @@
+{
+  "name": "Autoradio",
+  "short_name": "Autoradio",
+  "lang": "en",
+  "id": "news.choir.autoradio.clean",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#3A070B",
+  "background_color": "#3A070B",
+  "app": {
+    "id": "news.choir.autoradio.clean",
+    "name": "Autoradio",
+    "version": "0.1.0"
+  },
+  "userInterfaceStyle": "dark",
+  "audio_session": "playback",
+  "host": {
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": [
+        "iphone",
+        "ipad"
+      ],
+      "backgroundModes": [
+        "audio"
+      ]
+    },
+    "android": {
+      "minSdkVersion": 29
+    }
+  }
+}
