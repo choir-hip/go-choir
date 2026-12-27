@@ -56,6 +56,11 @@ uses mountWidgetSurface on a fresh element, replays reader input and swaps
 only after acceptance. Supply distinct arena IDs. Inspect actual axes and
 slider names. A correct calculation can still produce unreadable labels.
 
+Author a slider with JSONL `label`. The [paired name control](../evidence/exact3-port-texture.md#slider-name-control)
+verified a native HTML label in Chromium. Neither ariaLabel spelling compiled.
+Mobile slider bindings at this pin do not visibly consume the same field in
+source. Keep device checks free of post-mount naming when testing propagation.
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

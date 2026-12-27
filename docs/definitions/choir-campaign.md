@@ -322,9 +322,9 @@ now:
   belief:
     believed_state: Three diagnostic hosts retained the correction. Shared authoring and release integration remain open.
     main_uncertainty: Can authored control names reach all three hosts without native view traversal?
-    next_observation: Trace an authored label through the binary frame and each accessibility tree.
+    next_observation: Chromium exposed the authored label. Check the 215-byte frame on both phones without post-mount naming.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test shared accessibility and continue the Autoradio 1 baseline before rewriting screens.
+  next_action: Verify native slider names against the Web control and continue the Autoradio 1 baseline.
 receipts: []
 ---
 

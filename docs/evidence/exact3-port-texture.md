@@ -1082,3 +1082,29 @@ window.loadFrame=async(key,file)=>{
 for(const [key,file] of [['article','original.bin'],['comparison','corrected.bin']])document.querySelector('output').textContent+=await loadFrame(key,localStorage.getItem(key)?null:file)+' '
 </script>
 ```
+
+### Slider name control
+
+The missing Web names above came from the fixture. In original.jsonl add
+`"label":"Original days"` to duration before min. Compile and select the
+penultimate frame as in published.rs. The frame grew from 196 to 215 bytes,
+with zero degradation and both the name and the KPI text present. Substituting
+ariaLabel or aria-label separately failed compilation. This falsifies the
+prediction that none of the three names would survive authoring.
+
+Serve the 215-byte frame as original.bin in the Chromium reproduction on a
+fresh origin. The accessibility snapshot exposed slider "Original days" at
+3 and the unmodified comparison slider at 3 without a name. The DOM wrapped
+the first range input and span in one label. No DOM repair was needed.
+
+**Mobile gap at f120c7b3c7, source inspection only.** jsonl.rs emits sink 1
+for label. scene_project.rs maps sink 1 to label and sink 4 to aria_label.
+The UISlider update in ExactSduiTreeView.swift around line 850 does not
+apply label. The generic assignment at line 940 reads ariaLabel. The
+SeekBar update in ExactSduiTreeView.java does not assign label as its
+content description and the decoder discards ariaLabel at line 835.
+Earlier native probes set names after mounting. Test the labelled frame
+without those assignments on physical devices before choosing a binding.
+Prefer a shared author label with a renderer fallback on the actual control.
+Keep an explicit accessibility name when provided. Check updates and removal
+on reused controls, including focus and spoken values.
