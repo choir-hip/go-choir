@@ -2467,9 +2467,9 @@ unsent draft input, a few synthetic inbox rows and playback state; three
 platform providers polled `/probe/layout` and played a real short tone. The
 list rows and layout JSON are clearly mock fixture data. Results are
 engineering lessons only ([EXACT.md](../reference/EXACT.md#exact-3-experiments-for-autoradio-1)),
-not product design. The claim is
-`20261227T1812Z-exact3-inbox-layout-probe` (true; p 0.65; Brier 0.1225; the
-claim file was entered after the directed probe ran and says so honestly).
+not product design. Treat `20261227T1812Z-exact3-inbox-layout-probe` as a
+retrospective observation only. The entry followed the experiment. The
+immutable ledger includes it, so exclude it when interpreting calibration.
 
 **Shared and native split.** Shared Exact rendered the rows, draft input,
 Play/Stop buttons and status, and owned draft/focus-independent state
@@ -2483,11 +2483,11 @@ over the prior test app) only to retain local-network permission; Moto used
 a fresh `news.choir.k26inbox` install. No production service, account,
 persistence or branch code was involved.
 
-**Formal runs (all three passed the core question).** Starting layout v1,
+**Recorded observations.** Starting layout v1,
 a draft was typed while the input was focused and a real tone was playing.
 The fixture server layout changed v1 to v2 (inserting a row above the
-composer), then to v3 after an interrupted request; neither layout change
-lost the draft, moved focus/caret or stopped/restarted playback.
+composer), then to v3 after an interrupted request; all three retained the
+draft and caret and reported playback active at both layout changes.
 - **Web (headless Chromium 390x844, Playwright).** All 21 checks passed with
   0 page errors: AudioContext `running` (1 oscillator start, 0 destroys),
   position `1643 -> 2243` then after interruption `3893 -> 5392 ms`, input
@@ -2513,9 +2513,11 @@ lost the draft, moved focus/caret or stopped/restarted playback.
 - **Moto (separate release APK
   `be4415e1c16f6730b1c642aca6c943ea1b457bd01470defbd9e67b0a3cd17ae3`, fresh
   install, real touches).** Real tap on Play tone started `MediaPlayer`
-  (`isPlaying=true duration=4000`); provider ticks ran from elapsed 59s
-  through 73s across the layout changes, with `mpPos` advancing and looping
-  (e.g. 1083 -> 1692 and 3539 -> 3996 -> 475 ms), one start and zero stops.
+  (`isPlaying=true duration=4000`); the retained playback ticks bracket the
+  layout changes at elapsed 57846 and 71354 ms. Both layout callbacks
+  report `playing=true`. No tick is retained between them, so a brief
+  interruption cannot be ruled out. Later positions 3539 → 3996 → 475 ms
+  show looping resumed or continued.
   Real adb tap and text input left the draft `unsent draft survives v2` at
   selection 24; after `layoutProp layout=2`/`focusCheck layout=2` and
   `layoutProp layout=3`/`focusCheck layout=3`, focus remained
@@ -2528,7 +2530,7 @@ to 5000 ms and layout file v3, a pending `/probe/layout` request was cut off
 by stopping the server before any response. Web logged a fetch failure,
 iPhone logged `poll error`/timeout after 2 s, and Moto logged `poll error no
 header`; all three still held the exact draft, focused input/caret and
-continuous playback. Restarting the server (no delay, layout v3) let the
+active playback at the recorded checks. Restarting the server (no delay, layout v3) let the
 next poll deliver v3; draft, focus and playback again survived. This tests
 interruption while a layout request is pending, not app death: there is no
 persistence protocol in this fixture and an app kill would lose the

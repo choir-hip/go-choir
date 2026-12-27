@@ -1220,7 +1220,8 @@ a real tone played. On Web AudioContext, iPhone AVAudioPlayer and Moto
 MediaPlayer, the draft text, focused input/caret and playback all survived;
 interrupting a 5 s delayed layout request before response produced poll
 errors/timeouts but left draft, focus and playback intact, and reconnect
-delivered v3 with the same state. Keep input identity/focus across inserted
+delivered v3 with the same state. Moto logged active playback at both layout
+callbacks but lacks intermediate ticks to prove continuity. Keep input identity/focus across inserted
 rows and keep playback owned outside tree rebuilds. This was fixture-only:
 no persistence protocol (unsent draft is in-memory and a kill loses it by
 design), no inbox/account/queue model, iPhone controls were programmatic,
