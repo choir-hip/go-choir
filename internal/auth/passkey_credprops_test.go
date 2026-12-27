@@ -396,7 +396,7 @@ func TestRecoveryKeepsOriginalPRFSaltAndOwnerRoot(t *testing.T) {
 	}
 	ids := map[string]bool{creds[0].ID: true, creds[1].ID: true}
 	if !ids[string(original.id)] || !ids[string(recovered.id)] {
-		t.Fatalf("credential ids = %q, want the raw ids of both passkeys", ids)
+		t.Fatal("expected the raw IDs of both passkeys after recovery")
 	}
 	capable, after, err := h.store.GetCredentialPRFInfo(string(original.id))
 	if err != nil || !capable || !bytes.Equal(after, salt) {
