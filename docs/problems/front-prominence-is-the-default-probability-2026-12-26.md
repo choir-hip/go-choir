@@ -1,4 +1,4 @@
-# The front's prominence is nearly constant, so it does not rank
+# The front's prominence is nearly constant
 
 Status: open. Record only; no runtime change. First written 2026-12-27T01:05Z,
 before the cause was settled and before the new measurement below.
@@ -56,7 +56,7 @@ Four things that are not one another:
 | Coverage: rows with the field | 199 of 200 |
 | Concentration | 198 at 0.5, 1 at 0.475, no other value |
 | Calibration against outcomes | not measured; no settlement is public |
-| Placement: does the value order anything | no, see below |
+| Placement | no effect observed in the two sampled top 30s; see below |
 
 - The 0.475 row is at revision 4, 1.3 h old, on three sources. All 200 rows are
   at revision 2 or more, so the revision part of the claim tested nothing.
@@ -84,7 +84,7 @@ Four things that are not one another:
   source *count* is compared with a *probability* to make "surprise".
 - Emission and reading. `RecordTextureWriteProminence` writes the forecasts
   just before publication; the score is read for that publication. Only sources
-  arriving after the write count, so almost none can.
+  arriving after the write count, so few can (see the second pass).
 - No feedback to the page. The score is stored in the version manifest
   (`internal/platform/publication_front.go`); the importance scorer copies it
   and does not recompute it. A later version writes new forecasts that
@@ -93,11 +93,13 @@ Four things that are not one another:
   story revised inside a horizon is never scored at it: the denominator is
   stories left unrevised. Wiring dates from Dec 21-22, so no 7 d or 30 d
   forecast can have settled yet.
-- Calibration cannot learn from the default. At 0.5 the Brier score is 0.25
-  whether the forecast is met or lapsed, hence exactly 0.95 and 0.475.
+- One forecast's score cannot learn from the default. At 0.5 the Brier score
+  is 0.25 whether met or lapsed, hence the 0.95 factor and 0.475. Aggregated
+  outcomes can still give a base rate, which a later forecast could use.
 - Beat feedback runs the other way only. A beat value forecast needs a story at
-  prominence 0.25 or more (`DefaultBeatValueMinProminence`), which the default
-  always meets, so that leg tests only that a scored story exists. Nothing in
+  prominence 0.25 or more (`DefaultBeatValueMinProminence`), which any freshly
+  scored default meets, so there the leg tests little more than that a scored
+  story exists. Nothing in
   `StoryProminenceScore` reads a beat's outcome.
 - Who ranks what. The web ranks its first 60 rows
   (`FRONT_FIRST_PAGE_SIZE`), the phone asks for 100, the digest 60. The web adds
@@ -120,11 +122,9 @@ has fetched, before any membership
   `LeadSearchOK` (`learning_record.go`), which set the router's probability
   that a search will succeed, hence whether it searches. That can change which
   stories exist, not the value of one once written.
-- **Possible indirect path, not verified.** `ProminenceCheck` excludes
-  owner-private and Choir-desk sources but has no search-discovered filter. If
-  search-fetched captures become world-machine sources, Choir's own search can
-  mark a forecast "met". Settle it by counting met prominence forecasts whose
-  witness is search-discovered.
+- **Indirect path, confirmed statically (second pass).** `ProminenceCheck` excludes
+  owner-private and Choir-desk sources but has no search-discovered filter, so
+  Choir's own search can mark a forecast "met". How often it has is unknown.
 
 243 against 121 is not by itself a failure rate, and nothing here shows that it
 changed any prominence or any order.
@@ -164,3 +164,95 @@ and a score must be able to move after publication.
   and how many carried the default.
 - Nothing shows that a different order would be a better one to a reader.
 - No code was run or tested; execution belongs to lane CI.
+
+# Second pass: host aggregates (2026-12-27, about 01:10Z)
+
+Read only over one `ssh node-b` at a time: read-only transactions with a
+statement timeout, the host scores file, and the Paper's retained console. No
+write. This section corrects the sections above where they differ.
+
+## Release
+
+`scripts/check-live-paper-health`: OK; staging `8f683c6b1f53` equals the Paper's.
+The cited source differs from `e3ad8eaa15` only in a test.
+
+## Values beyond the sample
+
+`front-importance/scores.json` (what the front attaches, over the manifest's
+own value when it has a row): 3,990 rows, 2,499 without the field.
+
+| Value | Scored rows |
+| --- | --- |
+| 0.5 | 1,448 |
+| 0.475 | 28 |
+| any other | 15 (11 below 0.5, 4 above) |
+
+So 1,476 of 1,491 (99.0%) are the two default-shaped values, and the sampled
+100% is not universal. Rows without the field fall from most of those scored
+on Dec 22 to 11 of 624 on Dec 26; "scored" is the scorer's time, not the
+story's.
+
+Explicit and fallback **cannot be told apart** from a value. A declared 0.5
+looks like the default, and a non-default value need not be declared: one is
+exactly `0.5 + 0.08 * ln(1.5)`, the lift for one arrival, and six are 0.4275,
+which a default ladder with a lapsed 1 h forecast gives
+(`(0.2 * 0.25 + 0.8 * 0.5) * 0.95`) and so would some declarations. Neither is
+proof of what happened to those rows.
+
+## A measurement that measured nothing
+
+A first query found no `prominence` in one-in-ten sampled manifests since
+Dec 21. That is **not zero**: manifest bodies are stored by `body_ref`, not in
+the database column (500 of the newest 500), and the blobs were not read.
+
+## Settlements: missing, not zero
+
+| Asked for | State |
+| --- | --- |
+| Forecasts by horizon | not observable |
+| Met, lapsed (the only non-met verdict), superseded unsettled | not observable |
+| Settlement sample, base rate, Brier | not computable |
+| Met by a search-discovered witness | not observable |
+| Beat value outcomes | not observable |
+
+Blocker: the Paper's world machine is in the guest's own `state.db`. The routes
+that read it (`/api/worldmachine/tree`, `/beats`) need the Paper owner's
+session, none returns settlement aggregates, and the sweep logs no counts.
+Forging the guest's owner header or opening the live disk image was not done.
+The retained console (5.25 h) has 35 emergent-beat sweep lines, no beat
+lifecycle change line and no sweep error; that says nothing about settlements.
+
+## Own search can settle (static)
+
+A new page read by the router goes through `HostEgress`, whose `OnCaptured`
+also calls `ingestCapturesWorldMachine` (`internal/agentcore/tool_profiles.go`).
+The source is labelled `world_untrusted` with no desk id, so `ProminenceCheck`
+and the beat value check count it if it mentions the entities after the
+forecast. No live instance was observed.
+
+## Next intervention (not built)
+
+Count before changing what is scored. In the horizon sweep, which already holds
+the snapshot, log one aggregate line per pass: per horizon, met, lapsed,
+superseded unsettled and pending; each split by default and declared; and met
+by a search-discovered witness. Tag new default forecasts at emission so the
+split is real, and carry the search mark onto the source. No rank, score, model
+call or prompt changes. Mutation class orange; rollback: revert.
+
+- Falsifier for the counter: two passes after deploy, the line is absent or its
+  buckets do not sum to the forecasts in the snapshot.
+- Decision it enables, fixed now: with at least 100 settled default 24 h
+  forecasts, a met rate above 0.9 or below 0.1 says "any mention" cannot
+  separate stories, and the outcome is redefined before writers are asked to
+  declare. Any search witness among the met is excluded from the outcome.
+- Risk: survivors only (superseded are unsettled), so the base rate describes
+  unrevised stories, not all stories.
+
+The declared-forecast fix above comes after this, not before.
+
+## Limits of the claim
+
+Separately from its result (claim
+`20261227T0106Z-front-prominence-is-the-default`, settled and not edited): its
+second part was vacuous, since every sampled row was at revision 2 or more; and
+it was committed only locally, so it was not on main before its evidence.
