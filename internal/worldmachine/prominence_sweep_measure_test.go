@@ -332,7 +332,7 @@ func TestProminenceSweepWitnessClassificationConservativelyHandlesMixedAndIncomp
 	// own-search-only and independent cannot be established for any met
 	// forecast; every met outcome stays conservatively unknown even when its
 	// source metadata is explicit search or explicitly non-search.
-	if h1.MetWitness.OwnSearchOnly != 0 || h1.MetWitness.Independent != 0 || h1.MetWitness.Unknown != 6 {
+	if h1.MetWitness.OwnSearchOnly != 0 || h1.MetWitness.NonSearch != 0 || h1.MetWitness.Unknown != 6 {
 		t.Fatalf("met witness = %+v, want search_only=0 independent=0 unknown=6", h1.MetWitness)
 	}
 }
@@ -373,8 +373,8 @@ func TestProminenceSweepStoryDenominatorsAndNewCoverageOnlyWhenObservable(t *tes
 	}
 	agg := res.Aggregate
 	sweepMeasureAssertPartition(t, agg)
-	if agg.PublishedStories != 5 {
-		t.Fatalf("published stories = %d, want 5", agg.PublishedStories)
+	if agg.ObservedTextureStories != 5 {
+		t.Fatalf("published stories = %d, want 5", agg.ObservedTextureStories)
 	}
 	if agg.Forecasts != 4 || agg.Settled != 0 {
 		t.Fatalf("forecasts/settled = %d/%d, want 4/0", agg.Forecasts, agg.Settled)
@@ -385,13 +385,13 @@ func TestProminenceSweepStoryDenominatorsAndNewCoverageOnlyWhenObservable(t *tes
 	if !agg.NewStoryCoverageObservable || agg.NewStoryDocsObserved != 2 || agg.NewStoryDocsWithForecast != 1 {
 		t.Fatalf("new-story coverage = observable=%v observed=%d forecast=%d, want true/2/1", agg.NewStoryCoverageObservable, agg.NewStoryDocsObserved, agg.NewStoryDocsWithForecast)
 	}
-	line := agg.LogLine(0)
+	line := agg.LogLine(0, worldmachine.ProminenceMetTransitionWitness{})
 	if strings.Contains(line, "\n") {
 		t.Fatalf("log line contains newline: %q", line)
 	}
 	for _, want := range []string{
 		"scope=" + worldmachine.ProminenceSweepScopePreSettle,
-		"published_stories=5", "forecasts=4", "settled=0",
+		"observed_texture_stories=5", "forecasts=4", "settled=0",
 		"story_docs_with_forecast=4", "covered_stories=3",
 		"new_story_coverage_observable=true", "new_stories_observed=2", "new_stories_with_forecast=1",
 		"transitions_settled_this_call=0", "h24",
@@ -421,13 +421,13 @@ func TestProminenceSweepNewStoryCoverageIsUnknownBeforeAnyTaggedForecast(t *test
 	}
 	agg := res.Aggregate
 	sweepMeasureAssertPartition(t, agg)
-	if agg.PublishedStories != 1 || agg.Forecasts != 1 {
-		t.Fatalf("denominators = %d/%d, want 1/1", agg.PublishedStories, agg.Forecasts)
+	if agg.ObservedTextureStories != 1 || agg.Forecasts != 1 {
+		t.Fatalf("denominators = %d/%d, want 1/1", agg.ObservedTextureStories, agg.Forecasts)
 	}
 	if agg.NewStoryCoverageObservable {
 		t.Fatalf("new-story coverage observable without any tagged forecast: %+v", agg)
 	}
-	line := agg.LogLine(0)
+	line := agg.LogLine(0, worldmachine.ProminenceMetTransitionWitness{})
 	for _, want := range []string{
 		"new_story_coverage_observable=false",
 		"new_stories_observed=unknown",
