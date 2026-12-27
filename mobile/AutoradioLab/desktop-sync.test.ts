@@ -5107,7 +5107,7 @@ describe('Shared Exact desktop sync contract UI wiring pins', () => {
     expect(signedout).toContain('TextBtn(label="Discard", wide=false)');
     expect(signedout).toContain('TextBtn(label="Reapply", wide=false)');
     expect(signedout).toContain('if dss.active');
-    expect(read('account.contract')).toContain('bannerOn = (acs.message != "" or dss.active)');
+    expect(read('account.contract')).toContain('bannerOn = (accountNoticeOn or dss.active)');
     const members = read('members-exactsync.contract');
     expect(members).toContain('resource dss = desktopSyncRecoveryView(`${signedOutTick}|${dsyncPullOkRev}|${pg.top}|${pg.count}|${dssTick}`)');
     expect(members).toContain('mutation dssDiscard as shape SettingsAck refreshes dss, pgs then bumpDss');

@@ -203,6 +203,8 @@ component Autoradio
     v4Set
     v4Reset
     bannerOn
+    accountNoticeOn
+    dismissInvitation
     dss
     desktopSyncDiscard
     desktopSyncReapply

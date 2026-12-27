@@ -1,6 +1,6 @@
 // Signed out (or locked, or refused) is a clear state with one way in, on every page (owner, 2026-11-20: "im logged out but no obvious way to sign in"). A slim card above the bar says what is true
 // (the sentence is account-state.ts, the app's one list) and, when signing in is the answer, the one plain action: the platform's passkey screen (`signIn`, or `createAccount`). A locked phone gets the sentence
-// and no action. The paper has no sign-in line of its own any more; this card is the one way in.
+// and no action. The paper has no sign-in line of its own any more; Settings keeps Sign in after dismissal.
 use Theme from "@choir/autoradio"
 use AccountView from "./account-state-types.contract"
 use DesktopSyncNotice from "./desktop-sync-types.contract"
@@ -12,13 +12,15 @@ component SignedOutBanner
     th: Theme
     acs: AccountView
     dss: DesktopSyncNotice
+    accountNoticeOn: bool
+    dismissInvitation: action
     signIn: action
     desktopSyncDiscard: action
     desktopSyncReapply: action
   view
-    if acs.message != "" or dss.active
+    if accountNoticeOn or dss.active
       column gap=10 pointer-events="auto"
-        if acs.message != ""
+        if accountNoticeOn
           // compact: the sentence (at most two lines) and the button side by side; no button where signing in is not possible or not the answer (a locked phone, a host with no native package)
           row testId="signedout-banner" pointer-events="auto" margin="0px" gap=10 padding="10px 18px" align-items="center" box-sizing="border-box" position="relative" z-index=0
             Ground(seed=acs.message, tone="card")
@@ -26,6 +28,9 @@ component SignedOutBanner
             if acs.action == "signIn"
               button press=signIn testId="signedout-signin" appearance="none" flex-shrink=0 aria-label="Sign in"
                 TextBtn(label="Sign in", wide=false)
+            if acs.state == "signedOut"
+              button press=dismissInvitation testId="signedout-dismiss" appearance="none" flex-shrink=0 aria-label="Dismiss sign-in reminder" width=44 height=44
+                image "symbol:close" color=th.fg
         if dss.active
           // Unconfirmed desktop layout change for THIS account only: explicit Discard or Reapply, never automatic.
           row testId="desktop-sync-recovery" pointer-events="auto" margin="0px" gap=10 padding="10px 18px" align-items="center" box-sizing="border-box" position="relative" z-index=0
