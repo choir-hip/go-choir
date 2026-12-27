@@ -896,6 +896,13 @@ references under `/exact3/`, adds `<base href="/exact3/">` and writes the
 Install and roll back with `scripts/deploy-exact-web --site exact3`; the site
 lives in `exact3-current`, apart from `/exact/`. The relocation was run on a
 copy of an earlier static output; no browser has loaded a relocated build yet.
+The route is code only: with no build installed `/exact3/` is 404. During
+relocation only `/exact3/`'s `frame-src` meta adds `'self'`, `https:` and
+`blob:` to the build's preview origins so HTTPS source pages and local/same-origin
+PDF or document frames load; missing/duplicate/wildcard/http frame policies
+refuse relocation and other CSP directives and sandboxes stay unchanged. The
+sweep, list budget, overrun recovery and browser checks required above have not
+been run on a relocated build; they are still required before one is installed.
 
 [src] At f120c7b3, web/src/commands.rs lines 683–685 consume the first
 argument of Contract saveFile(id, path, name) and call the app module with

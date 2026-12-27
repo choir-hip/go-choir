@@ -609,7 +609,9 @@ route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
 `scripts/deploy-exact-web` installs a build there by hand, not on a platform
 deploy (the live one carries `4359ebc64`: a multi-column Autopaper front page
 by window width and the expanding Rothko transclusion fields of `34e126389`,
-checked in a browser at 1440x900 on 2026-12-23). The voice files are served under
+checked in a browser at 1440x900 on 2026-12-23). The same code has a route for an
+Exact 3 build at `/exact3/`, installed apart with `--site exact3`; none is
+installed or proved yet. The voice files are served under
 `/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI
