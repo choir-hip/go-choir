@@ -84,7 +84,7 @@ Preregistered claim: `20261227T0244Z-go-1-27-5-and-go-json-v1-27-2`.
   workaround and still runs every fuzz target with a failing exit status.
 - F8: lightweight gates pass; no fabricated `Security-Effect-Reviewed-By`
   trailer is written. The real review for the `.github/workflows/ci.yml` gate
-  change is still required.
+  change was completed by DeepSeek in review 1.
 
 ## Red surfaces
 
@@ -97,8 +97,7 @@ receipt signer, capsule broker, updater, guest commands), so the proof plan
 below runs the whole Go suite in lane CI and the Nix evaluation gates.
 `.github/workflows/ci.yml` is a protected gate file (guest-security-epoch
 rule 6): the commit carries `Security-Effect: gate change; ...` and needs a
-real independent non-author review trailer before landing. That review has
-not happened in this local commit; none is fabricated. No path in
+real independent non-author review trailer before landing. DeepSeek review 1 approved the gate change. Commit fb5589d72e carries the receipt. No path in
 `nix/guest-security-surfaces.txt` is touched. `flake.nix`, `go.mod`,
 `go.sum` and `nix/` are on the guest floor/content digest, so the guest floor
 digest moves with the Go 1.27.5 recipe and older release-bound snapshots
