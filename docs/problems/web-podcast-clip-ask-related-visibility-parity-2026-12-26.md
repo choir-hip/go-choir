@@ -80,7 +80,16 @@ featured passages and positive visible controls.
 
 Confirmed by static call-chain and SQL reading only; no local Go build or test
 is run. Staging is not checked. Pre-fix browser or intermediate HTTP caches may
-retain an already-cached clip-bearing answer until its old `max-age` expires.
+retain an already-cached clip-bearing answer until its old `max-age` expires:
+complete Ask answers were cacheable for 60 s and complete Related answers for
+300 s. Partial/capped/vector-unanswered Ask answers and partial/off Related
+answers were already `no-store`; the new rule adds clip-bearing complete
+answers to `no-store` and leaves clip-free complete answers at 60 s/300 s.
+A visibility read failure in `hydrateFeaturedPodcastClips` drops clips (fail
+closed) without failing or marking partial the rest of the Ask/Related answer,
+so stories, takes, links and featured passages stay and the resulting
+clip-free answer follows the normal 60 s/300 s cache policy; a failed direct
+clip visibility read returns the read error (500) rather than clip fields.
 Article citation/anchor resolution and uploaded distribution-take target
 overrides are separate gaps; the explicit-route `ListPodcastClips` path and its
 30 s read cache are also outside this Ask/Related-and-direct-read port and are

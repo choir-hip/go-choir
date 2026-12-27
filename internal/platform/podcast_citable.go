@@ -339,6 +339,14 @@ func (s *Service) ReadPublishedPodcast(ctx context.Context, q PublishedPodcastQu
 		if err != nil {
 			return nil, err
 		}
+		// A clip was cut for a story and is public only while that story is.
+		public, err := s.filterPublicRoutes(ctx, og, []string{clip.row.StoryRoute})
+		if err != nil {
+			return nil, err
+		}
+		if len(public) == 0 {
+			return nil, errPodcastNotReadable
+		}
 		blocks := []PublishedPodcastBlock{{
 			ID:       "clip:0",
 			Kind:     "podcast_clip",

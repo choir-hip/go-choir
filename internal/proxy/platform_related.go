@@ -67,7 +67,11 @@ func (h *Handler) HandlePlatformPublicationRelated(w http.ResponseWriter, r *htt
 	if out.Links == nil {
 		out.Links = []platform.RelatedLink{}
 	}
-	if out.Partial || out.Basis.Mode == "off" {
+	// A partial or switched-off answer stays uncacheable. So does a complete
+	// answer carrying podcast clips: a clip is readable only while its story
+	// is, so a cached copy could disclose it after withdrawal. Clip-free
+	// complete answers keep their short cache.
+	if out.Partial || out.Basis.Mode == "off" || len(out.PodcastClips) > 0 {
 		w.Header().Set("Cache-Control", "no-store")
 	} else {
 		w.Header().Set("Cache-Control", relatedCacheControl)

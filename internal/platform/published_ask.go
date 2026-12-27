@@ -381,6 +381,27 @@ func (s *Service) hydrateFeaturedPodcastClips(ctx context.Context, og *ObjectGra
 	if len(cands) == 0 {
 		return nil
 	}
+	// A clip was cut for a story and is public only while that story is.
+	// Decide once over the distinct stored routes before any clip-derived field
+	// is returned; a failed visibility read drops clips (fail closed) without
+	// failing stories, links, takes or featured episode passages.
+	routes := make([]string, 0, len(cands))
+	seenRoute := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		if c.row.StoryRoute == "" || seenRoute[c.row.StoryRoute] {
+			continue
+		}
+		seenRoute[c.row.StoryRoute] = true
+		routes = append(routes, c.row.StoryRoute)
+	}
+	publicRoutes, err := s.filterPublicRoutes(ctx, og, routes)
+	if err != nil {
+		return nil
+	}
+	public := podcastSet(publicRoutes)
+	if len(public) == 0 {
+		return nil
+	}
 	depObjs, err := og.GetObjects(ctx, depIDs)
 	if err != nil {
 		return nil
@@ -389,6 +410,9 @@ func (s *Service) hydrateFeaturedPodcastClips(ctx context.Context, og *ObjectGra
 	for _, c := range cands {
 		if len(out) >= limit {
 			break
+		}
+		if !public[c.row.StoryRoute] {
+			continue
 		}
 		epObj, ok := depObjs[c.epCanonical]
 		if !ok || epObj.Tombstone || epObj.ObjectKind != ogKindPodcastEpisode || epObj.OwnerID != podcastOwner {
