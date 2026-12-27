@@ -45,6 +45,11 @@ is absent from stock Exact. After [scene settlement](../evidence/exact3-port-tex
 the Moto rejected a held report and accepted an identical size freshly
 measured for the current scene. Deduplicate against accepted measurements
 within the same binding lifetime. A pending report can still fail.
+The [replacement test](../evidence/exact3-port-texture.md#actual-comparison-replacement)
+confirmed disposal and rejection of the former node's report. Inspect the
+accessibility node after every update. On Android a delegate exposed names
+even when the slider property was null. This fixture still needs shared
+labels and screen-reader verification.
 
 The [fresh Moto cycle](../evidence/exact3-port-texture.md#fresh-moto-revision-cycle)
 used stable article and comparison keys separate from display text.

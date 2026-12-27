@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 093939cdcb
+  source_ref: origin/main 6fd61ce3fd
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C22
-    calibration_claim: 20261227T1216Z-exact3-staggered-size
-    claim: An attached sibling can recover a stale size through fresh measurement after settlement.
-    test: Hold the second report through settlement and compare stale, wrong-generation and fresh verdicts twice.
+    id: K26-C23
+    calibration_claim: 20261227T1219Z-exact3-real-replacement
+    claim: Replacing a module while its size is pending leaves the new named slider operable.
+    test: Check destroy and create, held and fresh verdicts, accessibility nodes and a swipe.
     edge: missing_oracle
-    delta_o: Both Moto launches refused stale and wrong-generation reports and accepted a fresh identical size. All three results were visible.
-    scope_if_supported: Diagnostic remeasurement with synthetic wrong generation. No actual replacement or accessibility proof.
+    delta_o: Moto refused node 5 and accepted node 6. Updated days changed 270 to 1080 while Original days stayed at 810.
+    scope_if_supported: Embedded frames and native delegate. No screen-reader speech or in-progress gesture proof.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: A pending measurement can fail and suppress a necessary equal-size update.
-    main_uncertainty: Can a removed binding be replaced without inheriting stale measurement or losing its accessible name?
-    next_observation: Remove and replace a live view with a report outstanding. Inspect bounds and accessible names.
+    believed_state: The diagnostic can replace and resize a sibling. Individual steps remain separate from release acceptance.
+    main_uncertainty: Will the connected release journey retain state, labels and reachable charts through failure and cold restart?
+    next_observation: Capture a complete mobile lifecycle with network revisions, offline interaction, rejection, background and reopen.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Exercise replacement and accessible control names in the mobile release journey.
+  next_action: Combine the tested paths into one release fixture and compare both phones with the edited Autoradio 1 journeys.
 receipts: []
 ---
 

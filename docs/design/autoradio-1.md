@@ -223,6 +223,15 @@ larger text and with the player visible. Check the bottom of each chart,
 the control names and the spoken values. A correct number hidden behind
 another view fails this journey.
 
+**If the control itself changes.** While adjusting “Days closed”, let the
+author insert a new field before it. Keep the reader's value and focus on
+“Days closed” if the same field survives. Verify its spoken name, value and
+range. If the author removes it, cancel the unfinished gesture and move
+focus to the nearest surviving section heading. A new control in the same
+position starts from its own state. It must never receive the old gesture
+or announce the removed field's name. Repeat with the same article open
+in another window and verify the other window keeps its place.
+
 Use the same test for a long reply arriving above a draft in chat. Keep
 the draft, selection and keyboard. Follow new text only when the reader
 was already at the end. Otherwise preserve the visible passage and offer

@@ -1568,3 +1568,34 @@ disabled deduplication are lab controls. Actual removal, replacement,
 bounded recovery from permanent refusal and changes during flight are
 still open. This forced stale case does not identify the original refusal
 as stale versus in flight.
+
+### Actual comparison replacement
+
+Moto process 16135, release-profile diagnostic APK SHA-256
+ed1aa1fca3aa64e7224a14c06d8654f2eb5e74ab1977885341b225116e54a228.
+Start with the grouped experiment. Hold the second initial report. In the
+shared contract render the comparison while the heading is Port closure.
+After 600 ms emit entered with Revised port, which changes the heading and
+selects the other branch with keyName replacement and prompt Updated.
+When the next size arrives, submit the captured report unchanged before
+the fresh one. Keep engine validation intact.
+
+The lifecycle trace destroyed comparison instance 212090141 before creating
+replacement 97601217. JNI refused revision 1 node 5, accepted revision 3
+node 6 and then accepted article growth on revision 4 node 4. All three
+generations were 1. This tests different node IDs, leaving same-ID reuse
+open. Final boxes measured 945 × 531 and 945 × 417 pixels.
+
+For each fixture slider a native AccessibilityDelegate called super then
+set the accessibility node description to the prompt followed by “days”.
+UI Automator exposed Original days and Updated days even though the View
+contentDescription property remained null. The lower slider occupied
+[68,1093] to [993,1154]. An adb swipe from x=160 to 420 at its midpoint
+over 450 ms changed 270 to 1080. Both names, 810 and Other 11 remained.
+The earlier grouped trace failed the replacement checker as expected.
+
+This is a native diagnostic using embedded frames. It proves neither
+shared-label propagation nor TalkBack speech. The swipe began after
+replacement. Cancellation of an active gesture and focus transfer in the
+[working spec](../design/autoradio-1.md#when-a-live-page-changes) remain
+untested. Include these in the integrated mobile journey.
