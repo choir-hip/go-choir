@@ -104,3 +104,25 @@ monotonic commit order with caller revision checks, and close deletions are
 recorded and cache-pruned without letting partial views delete unrelated
 windows. Staged `pages.ts` no longer reopens closed saved frames. Live staging
 and independent review remain open.
+
+## 2026-12-27 — Preview regressions and decision
+
+**Problem.** The preview lost visual and interaction fidelity. A source lifetime
+change also complicates the shared radio runtime. Treat these as separate issues.
+
+**Evidence.** On the owner's iPhone, IMG_1010–1017 show repeated blue swatches,
+dark labels over dark backgrounds and controls over article text. At Choir
+`821f577786`, `mobile/exact3-web/styles.ts` maps paint roles to two palettes
+and substitutes literal fonts. `prepare.ts` inserts the Reading mode button
+in place of a surface tap. These are preview transforms, separate from the
+earlier hostless probe. See [the reference](../reference/EXACT.md).
+
+**Belief.** The paint mapping explains the repeated swatches. It cannot
+represent the existing themes. The layer overlap needs its own rendering trace.
+There is no evidence here that compilation speed motivated those compromises.
+
+**Remaining error.** Exact 3 is parked. Preserve the reproduction and keep
+security maintenance for the reachable route. If retiring it, coordinate
+the proxy route, deployment tooling, preview assets, pin and adapter tests.
+Keep shared account sync, API and Exact 2 fixes. Verify the existing hosts
+and links independently before removing the route. No retirement was performed.

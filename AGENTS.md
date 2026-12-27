@@ -8,6 +8,11 @@ wins unless this file carries a newer, explicitly promoted update.
 
 ## Product
 
+- **Exact means pinned Exact 2 for shared Web, iOS and Android work** (owner,
+  2026-12-27). Fix bugs there. Exact 3 is parked, including the preview
+  cutover. Keep Texture programs and Choir APIs portable across renderers.
+  See [the client decision](docs/big-picture.md#programmable-textures-and-the-client).
+
 - The product is the automatic computer: a persistent computer for supervised
   self-development ([docs/choir-vision.md](docs/choir-vision.md)). Read
   [docs/computer-ontology.md](docs/computer-ontology.md) before changing VM,

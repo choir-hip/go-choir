@@ -151,6 +151,12 @@ of multiple ledgers, not a disposable autoputer and not a chat session.
 the canonical document and artifact control-plane core; other appagents own
 their own typed artifact domains.
 
+A Texture is a versioned program. Constant text is the simplest result.
+Its meaning, identity, evidence and permitted operations must remain intelligible
+through Choir APIs when a renderer changes. A view may request an effect.
+Rendering, replaying or forking a program confers no authority to perform it.
+See [the client decision](big-picture.md#programmable-textures-and-the-client).
+
 `C3 asserted` A persistent computer is identified by stable `ComputerID` plus
 its canonical event chain. Risky or long-running mutation *effects* execute in
 capsules and remain inert as frozen effect bundles until an authorized

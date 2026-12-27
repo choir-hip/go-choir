@@ -1,5 +1,10 @@
 # EXACT: the reference for building Autoradio's app on Exact
 
+**Supported baseline, 2026-12-27.** Use Exact 2 for Web, iOS and Android,
+including fixes and new shared work. The December 25 pivot below is historical.
+Do not advance the preview or change pins to follow upstream main. See the
+[client decision](../big-picture.md#programmable-textures-and-the-client).
+
 Pinned: `expo/exact` at commit `69f7664971408e43c69ccf5613ce195e65bc3f61`
 (upstream `exact2-release`, 2026-12-24 22:29 -0500; `mobile/exact.pin`), moved on 2026-12-25 from
 `0aaf1c7924f8e912208c3bc02447da2c58ce5e30`: see [Pin move, 2026-12-25](#pin-move-2026-12-25-0aaf1c792-to-69f766497).
@@ -31,8 +36,7 @@ is redesigned. The hostless probe found fresh module state on each call, no
 injected storage or secrets, no `fetch`, and a rejected `sqlite.open` grant.
 See the [problem record](../problems/autoradio-exact3-named-sources-lose-runtime-state-2026-12-19.md).
 
-**Exact 3 pivot, 2026-12-25.** Owner ruling: Exact 2 is a dead end for Web/iOS;
-stop polishing it there. Upstream `expo/exact` `main` is now Exact 3, a
+**Superseded trial, 2026-12-25.** Upstream `expo/exact` `main` is now Exact 3, a
 **disjoint rewrite** with no common ancestor to Exact 2: `exact2-final` was
 tagged on 2026-12-15 at `6c5aa5ea7c`; Exact 2 continues on `exact2-release`
 (`69f7664971` as fetched 2026-12-24, 124 commits after the tag, with nav
@@ -50,14 +54,12 @@ shared TS bundle in `local/autoradio` via JSC ~10–18 days; hybrid/native core
 if Exact 3 provides a production module/actor primitive). Web is portable via
 `"modules": ["app-sources"]` (generated named exports replacing
 `answer(source, ...)`, storage shim, browser passkeys; no `host.web.base`, so
-root cutover fits, `/exact/` would need a patch). **Android ships on Exact 2
-first then migrates to Exact 3** (pin move to `69f7664971` is in
-`t3/exact2-android-release-chrome`, ORANGE PASS; armv7 A13 spike succeeded;
-Play Console/$25 owner-side). The current `mobile/exact.pin` on main is still
-the Exact 2 pin `0aaf1c7924f8e912208c3bc02447da2c58ce5e30` until the Android
-pin-bump lane lands. See the
-[work plan](../design/choir-work-plan-2026-12-25.md) and
-[K25](../definitions/choir-vision-voice-and-discourse-2026-12-25.md).
+root cutover fits, `/exact/` would need a patch). The preview's
+[paint adapter](../../mobile/exact3-web/styles.ts) substitutes Gzhel or Rothko
+and forces Gzhel light for other preview cards. The [staging transform](../../mobile/exact3-web/prepare.ts)
+replaces a reader surface press with a visible Reading mode button. These are
+Choir port choices. The probe above concerns named source lifetime at a specific
+pin. Neither establishes a general limit on reactive UI or a compiler speed motive.
 
 Owner ruling (2026-11-10): the app shell is built on Exact, with no SwiftUI
 host ("no swiftui please. lets do all exact"). This page and the subpages are

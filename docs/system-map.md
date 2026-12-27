@@ -7,8 +7,9 @@ where it disagrees with [current-architecture.md](current-architecture.md),
 which is now the live one-page "what exists today".** Facts that changed since
 2026-11-22 include: two hosts (Node B home, Node A site running computers via
 the home seam) plus service VMs; Autoradio 1 is released on the App Store (v1.1,
-2026-12-21); Android has arm64 and armv7 lab builds and ships on Exact 2 first
-for Play then migrates to Exact 3 (owner 2026-12-25); `choir.news` is the Svelte
+2026-12-21); Android has arm64 and armv7 lab builds. Exact 2 remains the
+shared client baseline across Web, iOS and Android (owner 2026-12-27).
+The separate Exact 3 preview is parked. `choir.news` is the Svelte
 landing with `/exact/` Exact Web (sign-in, files, landing embed, Autoradio
 section) and `/pub/texture/...` server HTML; the Paper has a P0 health gate
 (`scripts/check-live-paper-health`) and a single Capture Router; podcast
@@ -610,8 +611,8 @@ route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
 deploy (the live one carries `4359ebc64`: a multi-column Autopaper front page
 by window width and the expanding Rothko transclusion fields of `34e126389`,
 checked in a browser at 1440x900 on 2026-12-23). The same code has a route for an
-Exact 3 build at `/exact3/`, installed apart with `--site exact3`; none is
-installed or proved yet. The voice files are served under
+Exact 3 build at `/exact3/`, installed apart with `--site exact3`. This preview is
+parked (owner iPhone trial, 2026-12-27). The voice files are served under
 `/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI

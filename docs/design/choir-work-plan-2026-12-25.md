@@ -19,11 +19,10 @@ frame. It changes no behavior (green; rollback: revert).
 - **Double down on Exact, keep the semantic core portable.** Exact's
   Contract/retained-scene/reducer model fits the symbolic-program direction
   better than a chat-interface product. Keep domain logic in shared Exact
-  TS/Go/texturedoc contracts; if Exact 3 stalls, swap hosts/renderers without
+  TS/Go/texturedoc contracts; allow swapping hosts/renderers without
   forking business logic.
-- **Exact 3 is the Web/iOS destination; Android ships on Exact 2 first and
-  migrates later.** Exact 2 polish stopped for Web/iOS; Exact 2's
-  `exact2-release` is maintained for Android Play until Android migrates.
+- **Revised 2026-12-27.** [Pinned Exact 2 and portable Texture programs](../big-picture.md#programmable-textures-and-the-client)
+  govern Web, iOS and Android. The preview is parked.
 - **Resource efficiency is a first-class goal.** We run on-device models and
   paint the UI; measure RSS, alloc space, bundle bytes and airtime, not only
   feature presence.
@@ -58,17 +57,9 @@ frame. It changes no behavior (green; rollback: revert).
 - **Target:** 3×–10× throughput; current measured 24 h 21.96/hr, 6 h
   35.83/hr, earlier burst 75/hr.
 
-### 2. Exact 3 pivot and Exact Web / landing
-- **Web:** Exact 3 Web is portable via `"modules": ["app-sources"]`
-  (generated named exports replacing `answer(source, ...)`, storage shim,
-  browser passkeys, root cutover; no `host.web.base`). Deliver Exact Web
-  parity + Exact default on `choir.news` concurrently.
-- **iOS:** Phase 0 spike (1–2 d) chooses Design A (stateless `app.ts` + native
-  providers; 20–35 agent-days) vs Design B (shared TS bundle in
-  `local/autoradio` via JSC; 10–18 d) vs a hybrid/native core when Exact 3
-  offers production module/actor support; judge on memory/launch, one source
-  of truth, on-device models, Textures and release risk. Android Exact 3
-  later (8–15 d) after Play ships on Exact 2.
+### 2. Exact 2 Web and mobile
+
+Fix the existing clients. No Exact 3 migration or default-route change.
 - **Landed / queued Exact 2 Web train:** `lane/exact-mobile-train-1`
   (`b06439201`) landed (Wave R1 bundle/perf + many-windows runner-poison fix,
   Wave R2 session-boot dedup, Android FGS stopgap, problem doc);
@@ -87,7 +78,7 @@ frame. It changes no behavior (green; rollback: revert).
   publication + web renderer + Exact contracts/views; 3 RED blockers fixed;
   Round-2 Seat 1 PASS, awaiting Seat 2.
 - **Next:** V4-2 Choir Desk conversion, V4-3 E2E acceptance proof; then V4
-  writers for all desks and K24 markdown retirement. `V-Host-2b` vector
+  writers with continued text support. `V-Host-2b` vector
   readers (`831e68b82`) and `choir-desk-live-health` (`687b3c7f3`) are ready
   and waiting behind P0.
 
@@ -144,8 +135,8 @@ frame. It changes no behavior (green; rollback: revert).
 - Personalization only in the user's readable files; no hidden dossiers.
 - Measure calibration (Brier) and the self-score vs external-score gap.
 
-### 7. Android Play on Exact 2 (then migrate)
-- **Strategy:** ship Android on Exact 2 first, migrate to Exact 3 later.
+### 7. Android Play on Exact 2
+- **Strategy:** ship Android on Exact 2.
 - **Built:** arm64 Motorola and armv7 Galaxy A13 lab builds; 32-bit spike
   built/installed/ran model-less armv7 APK in ~48 min (system TTS interim);
   `exact2-release` pin bump `69f7664971` with patches/armv7 fixes and dark
@@ -207,7 +198,7 @@ frame. It changes no behavior (green; rollback: revert).
    lanes; K25/V4/PD planning.
 4. **After P0 and queued landings:** V4-1 → V4-2 Choir Desk → V4-3; `VIS-1`
    → `VIS-2`; PD-1 → PD-2 → PD-3; V-Host-1b semantic clipping + vector
-   backfill; `exact2` combined AAB proof; Exact 3 Web parity then iOS Phase 0.
+   backfill; `exact2` combined AAB proof; Exact 2 client fixes.
 5. **Every behavior landing:** CI green, deploy, staging proof, change entry,
    health gate; every red change two non-author seats; docs gates for docs.
 

@@ -1,7 +1,7 @@
 ---
 definition_version: 7
-readiness: executable
-authority: Owner direction of 2026-12-22 quoted below.
+readiness: drafted
+authority: 'PARKED by owner direction 2026-12-27. Exact-only authoring and mandatory Markdown retirement superseded. Historical plan only. See docs/big-picture.md#programmable-textures-and-the-client before reuse.'
 review:
   reviewer: none
   frozen_ref: none

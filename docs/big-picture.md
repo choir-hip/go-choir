@@ -30,7 +30,7 @@ Each fact below says how it is known: **measured** (a command was run),
 | Computer | user computers, all on Node B | an organisation computer; a computer on a person's desktop |
 | Host | Node B (production). Node A (a Nix builder, an agents VM, a runner VM and the off-host backup target, all declared in the Mike repository) | Node A as a Choir host; a third machine; a person's desktop |
 | Service | Autopaper; podcast work; mail; the model gateway | a vault; pictures; transcription on a server; builders and landers as VMs the platform places |
-| Client | the web at choir.news (Svelte desktop plus `/exact/` Exact Web, landing Exact embed); Autoradio on iPhone (App Store v1.1, 2026-12-21); Autoradio on Android (Exact 2 first for Play: Motorola arm64 and Galaxy A13 armv7 lab builds, combined AAB lane; migrates to Exact 3 later — owner 2026-12-25; Play Console/$25 owner-side); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
+| Client | the web at choir.news (Svelte desktop plus `/exact/` Exact Web, landing Exact embed); Autoradio on iPhone (App Store v1.1, 2026-12-21); Autoradio on Android (Exact 2 first for Play: Motorola arm64 and Galaxy A13 armv7 lab builds, combined AAB lane; Play Console/$25 owner-side); the `choir` command; `choir mcp`; the Mac app in `cmd/desktop` (a window and a one-way follower; it runs no VM, read) | Mike, as a chat client; outside agents (Claude Code, Codex) through the command and MCP |
 
 A chatbot is one client among several (owner, the 2026-11-27 planning
 session): good for debugging a computer and for using it as a tool, and not
@@ -348,16 +348,60 @@ and R1 of [the multi-host design](design/multi-host-2026-12-02.md); the
 Mac as a site (A1) belongs with item 4. This order replaces the version
 table above where the two disagree.
 
-## The product sequence to marketing (owner, 2026-12-19)
+## Programmable Textures and the client
 
-**Android is on hold until marketing readiness.** *(Superseded on 2026-12-25:
-Android is no longer parked. It ships on Exact 2 first to the Play Store, then
-migrates to Exact 3; the Exact 3 cutover proceeds Web then iOS in parallel.
-See "Owner direction, 2026-12-25" below.)* That unblocks the immediate
-Exact 3 cutover on iOS and Web. The owner's refined product sequence to
-marketing:
+Owner decision, 2026-12-27. This supersedes the December 25 migration order.
+Support the pinned Exact 2 client on Web, iOS and Android. Fix bugs and ship
+there. Leave Exact 3 as a parked preview. No migration, replacement framework
+or new interpreter is a prerequisite for the learning engine, social publishing
+(including voice Textures), or Choir-in-Choir.
 
-1. **Design touches:** Exact 3 cutover plus continuous persistent GPU
+**A Texture is a program.** Start with a constant string or Markdown. The same
+work can acquire images, recorded speech, video, charts, reactive calculations
+and bespoke controls. Eventually a user and an agent should be able to edit
+Mail as a Texture while a draft is open. This is the design target. Today the
+typed blocks and v4 scene evaluator implement a subset. Keep text authoring
+and historical reads viable. Do not require every desk to emit Exact source.
+
+**What must survive a renderer change.** Choir owns stable object and part IDs,
+versioned source, evidence, references, shared state and the meaning of actions.
+Keep personal view state and temporary gestures distinct from published state.
+Expose reads, subscriptions and authorized operations through versioned APIs
+usable by other clients and agents. Preserve the basis of a published result
+when showing newer live data. The custodian validates writes. A replay must
+never resend mail or republish a take. A new renderer should reopen the same
+revision without migrating its meaning or inheriting the author's privileges.
+
+**Prefer live changes.** Judge a tool by what a person can change while using
+the computer. Measure latency, memory, energy and frame pacing where users
+feel them. Compiler speed alone cannot justify losing interaction or changing
+the publishing format. Keep the shared app and themes in Exact 2. Before
+depending on an independent fork, audit license and redistribution terms,
+preserve recoverable source and toolchains, reproduce patched builds on all
+three platforms and assign maintenance for security and OS updates. The pin
+and patches exist. A maintained fork and those guarantees do not.
+
+**First experiment, illustrated Autoradio.** Use the playback clock to select
+a cue, open the referenced Texture revision and focus its source, picture or
+chart. Seek, pause, change speed and replay. Let a reader take control without
+the next cue stealing focus. Continue audio if visual assets are unavailable.
+A proposed Autoputer desk could direct these views within user grants while
+management retains policy and Autoradio owns the programme. Live computational
+cinematography can combine local scenes and rendered footage.
+
+**Research separately.** Compare [OpenUI](https://github.com/thesysdev/openui)
+for incremental program edits and [Bloodshot](https://github.com/anomalyco/bloodshot)
+for authored scenes against the same task in Exact 2. Test a second renderer
+and a headless API reader. For a harder test, edit an inbox during composition,
+undo the edit and reopen on another device without losing the draft or sending
+twice. Reconsider the runtime on a demonstrated capability or maintenance gap.
+Review downloaded software separately under [Apple guidelines 2.5.2 and 4.7](https://developer.apple.com/app-store/review/guidelines/).
+Calling code content does not settle review. Start with bundled presentation
+capabilities and dynamic media. These experiments authorize no new code loader.
+
+## The product sequence to marketing (2026-12-19, revised 2026-12-27)
+
+1. **Design touches** on Exact 2 including continuous persistent GPU
    **Simplex** (`simplex.bin` cross-launch state).
 2. **App onboarding and on-device model configuration streamlining.**
 3. **Signed-out / no-Choir-computer local voice turns and retrieval.**
@@ -385,15 +429,7 @@ distribution channel.
 - **State is a symbolic program with content embedded in it**, not a chat
   prompt whose message list is the product model ("the message list of a single
   agent isnt the user experience model"). Exact's typed state / retained scene
-  is the best bet; keep domain logic in shared portable contracts so Exact 3
-  or another host remains swap-able.
-- **Exact 3 pivot.** Exact 2 is a dead end for Web/iOS; stop polishing it there.
-  Exact 3 is a separate rewrite (`exact2-final` tag, disjoint history, ibex3,
-  stateless named TS sources, app-owned providers). Web is portable via
-  `modules: ["app-sources"]`; iOS needs a Phase 0 Design A/B spike. Android
-  ships on Exact 2 first, then migrates. See
-  [EXACT.md](reference/EXACT.md) and
-  [K25](definitions/choir-vision-voice-and-discourse-2026-12-25.md).
+  is a useful client implementation. The client decision above governs portability.
 - **Vision and voice density.** Research and texture RLMs now get image input
   (`choir.ViewImage`, image-fit forecasts); story/editorial photos are never
   cropped and may overlap upward; Textures support multiple pictures and

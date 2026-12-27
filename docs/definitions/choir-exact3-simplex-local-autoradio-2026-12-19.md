@@ -1,7 +1,7 @@
 ---
 definition_version: 7
-readiness: executable
-authority: 'owner roadmap ruling 2026-12-19: "Android is on hold until marketing readiness"; product sequence to marketing starts with Exact 3 cutover + continuous persistent GPU Simplex (simplex.bin cross-launch state), onboarding and on-device model configuration streamlining, then signed-out / no-Choir-computer local voice turns and retrieval. Superseded in part by owner ruling 2026-12-25: Android is no longer parked; it ships on Exact 2 first (Play Store) then migrates to Exact 3; Exact 3 cutover proceeds Web then iOS in parallel.'
+readiness: drafted
+authority: 'PARKED by owner direction 2026-12-27. Exact 3 migration superseded. Historical plan only. See docs/big-picture.md#programmable-textures-and-the-client before reuse.'
 review:
   reviewer: none (owner roadmap ruling 2026-12-19 is the authority; station authored as docs-only registration)
   frozen_ref: none
