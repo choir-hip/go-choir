@@ -60,7 +60,10 @@ Author a slider with JSONL `label`. The [paired name control](../evidence/exact3
 verified a native HTML label in Chromium. Neither ariaLabel spelling compiled.
 The [native pair](../evidence/exact3-port-texture.md#native-slider-pair)
 confirmed missing names on physical iPhone and Moto controls at this pin.
-Keep the shared label. Test a fallback at slider update and removal on reuse.
+Keep the shared label. The [isolated renderer diff](../evidence/exact3-port-texture.md#native-slider-reuse)
+preserved slider identity across rename and removal on both devices.
+It is experimental. Full scene replacement alone cannot transfer the
+underlying interaction session.
 Keep device checks free of post-mount naming when testing propagation.
 
 ### Autoradio 1 queue identity

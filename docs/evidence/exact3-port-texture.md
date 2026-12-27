@@ -1138,3 +1138,70 @@ the same control, including a range change with focus held. Avoid walking
 the view hierarchy to relabel controls by position. No upstream edits
 were made. Platform defaults may still speak values. VoiceOver and
 TalkBack traversal, actual speech and focus remain unverified.
+
+### Native slider reuse
+
+An isolated change to the two renderer files at f120c7b3c7 passed on
+both phones. The pin and shipping clients are unchanged. Use the native
+pair above as the negative control. Keep the original slider reference.
+Compile the same duration node with Original days, Revised days, then
+omit label (215, 214, 196 bytes). Revised frame SHA-256
+`2619016887083400608d60cf82717956e863fa67c934c491f876179752b3824f`.
+
+For each replacement mount the compiled bytes in a fresh sandbox bridge,
+copy the full projected scene for arena 2 at revision zero and render that
+binary scene into the original tree. Compare references with identity,
+inspect the control's name and window attachment after every render, and
+sample again after removal. Leave the comparison tree alone.
+
+| Run | First control, same object and attached at every sample | Comparison |
+|---|---|---|
+| Port Live build 6, iPhone PID 14487 | Original days → Revised days → nil → nil, 360 throughout | Same unnamed slider, 270 at start and finish |
+| Moto PID 8729 | Original days → Revised days → null → null, final UI Automator dump confirmed empty name and 360 | Same unnamed slider, final dump 270 |
+
+Unsigned iOS IPA SHA-256
+`50b15dd264b25ec515c3f7d067fd18eeeeabd3394225d6cbcb4a04c188d05225`.
+Local Android APK SHA-256
+`fc9900d753f213ad1ad1b53e387232e9203162588aab6a07b4721f9e42720fa1`.
+
+This isolates full-scene presentation. A fresh source bridge does not
+transfer event ownership. Do not use this procedure to replace a live
+interactive session. Delta updates, explicit accessibility override,
+focus continuity, range changes and spoken output were not exercised.
+The Swift generic accessibility override still runs after slider update.
+The following diagnostic diff applies only to disposable source copies.
+
+```diff
+--- a/sdui/apple/ExactSduiTreeView.swift
++++ b/sdui/apple/ExactSduiTreeView.swift
+@@ -849,4 +849,5 @@
+     case "slider":
+       if let slider = view as? UISlider {
++        slider.accessibilityLabel = node.label?.isEmpty == false ? node.label : nil
+         let minV = Float(node.min ?? 0)
+         let maxV = Float(node.max ?? 100)
+--- a/sdui/android/ExactSduiTreeView.java
++++ b/sdui/android/ExactSduiTreeView.java
+@@ -118,5 +118,5 @@
+         int style;
+         String text;
+-        String label;
++        String label, ariaLabel;
+         String value;
+         boolean hasNumberValue;
+@@ -610,4 +610,6 @@
+             if (!(v instanceof SeekBar)) return;
+             SeekBar sb = (SeekBar) v;
++            String name = android.text.TextUtils.isEmpty(node.ariaLabel) ? node.label : node.ariaLabel;
++            sb.setContentDescription(android.text.TextUtils.isEmpty(name) ? null : name);
+             final double minV = node.hasRange ? node.min : 0.0;
+             final double maxV = node.hasRange ? node.max : 100.0;
+@@ -833,5 +835,6 @@
+             }
+             if ((flags & (1 << 6)) != 0) {
+-                if (readStr(bb) == null) return null; // ariaLabel
++                n.ariaLabel = readStr(bb);
++                if (n.ariaLabel == null) return null;
+             }
+             if ((flags & (1 << 7)) != 0) {
+```

@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 9611562ce03fa3646d43b176b9bbfbabfc7eb184
+  source_ref: origin/main 8fca2e6d28
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C15
-    calibration_claim: 20261227T1124Z-exact3-native-names
-    claim: Both native slider controls lose the authored label that Chromium exposes.
-    test: Inspect labelled A and unnamed B at 360 and 270 without post-mount naming.
+    id: K26-C16
+    calibration_claim: 20261227T1135Z-exact3-name-reuse
+    claim: An isolated slider update can propagate names and clear them without replacing the control.
+    test: Compare object identity and names across three full scenes with an unchanged sibling.
     edge: missing_oracle
-    delta_o: Both iPhone labels were nil. Both Moto SeekBars lacked text and content descriptions.
-    scope_if_supported: Physical diagnostic controls only. Screen reader speech remains open.
+    delta_o: Both physical controls kept identity through Original days, Revised days and removal.
+    scope_if_supported: Full projected scenes in modified diagnostic renderers. No change to the pin.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The shared label survives compilation. Both native slider renderers need a binding.
-    main_uncertainty: Can a narrow renderer change preserve names through update and clear them on reuse?
-    next_observation: Test labelled, renamed and unnamed states with the same control and an unchanged sibling.
+    believed_state: Shared authored labels have a narrow native remedy. Interaction ownership across revisions remains separate.
+    main_uncertainty: Can the active control write to the corrected program after a revision without losing its name or focus?
+    next_observation: Check actual input and corrected totals after a live labelled revision, including sibling isolation.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Probe the slider update path in isolation and continue the Autoradio 1 baseline.
+  next_action: Test event ownership across revisions and continue the Autoradio 1 workflow baseline.
 receipts: []
 ---
 
