@@ -143,3 +143,8 @@ hot store. Host replay page errors whose transport wraps neither JSON syntax
 nor type failures (for example an oversized page response from the HTTP client)
 remain transient because historyread cannot distinguish them from network
 failures without a typed transport error.
+
+A malformed source can stop catch-up before even one step is written.
+A behind-head reader then sees no unreadable step and can silently use hot
+fallback despite the worker having classified the source as corrupt.
+Test the reader during that refusal, then after a successful drain.

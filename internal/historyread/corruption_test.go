@@ -751,3 +751,46 @@ func TestCatchUpWorkerPermanentErrorWaitsForWakeAndRecovers(t *testing.T) {
 		}
 	})
 }
+
+func TestPermanentFailureBeforeFirstStepRefusesFallback(t *testing.T) {
+	fx := newCorruptionFixture(t)
+	reader := fx.reader()
+	w := &CatchUpWorker{catalog: fx.catalog, computerID: fx.computerID, wake: make(chan struct{}, 1), logf: func(string, ...any) {}}
+	reader = reader.WithWorker(w)
+	read := func() error {
+		_, err := reader.ReadRunEvents(t.Context(), fx.auth(), fx.runID, 0, 10, 1, testHex('f'))
+		return err
+	}
+	if err := read(); !errors.Is(err, historycatalog.ErrIncomplete) {
+		t.Fatal(err)
+	}
+	fail := true
+	w.head = func(context.Context) (*computerevent.Head, error) {
+		if fail {
+			return nil, historycatalog.ErrCorrupt
+		}
+		return nil, nil
+	}
+	drain := func() {
+		synctest.Test(t, func(t *testing.T) {
+			w.wake = make(chan struct{}, 1)
+			if err := w.Start(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			synctest.Wait()
+		})
+	}
+	drain()
+	if err := read(); !errors.Is(err, historycatalog.ErrCorrupt) || errors.Is(err, historycatalog.ErrIncomplete) {
+		t.Fatalf("known bad source allowed fallback: %v", err)
+	}
+	if _, _, err := reader.ReadLatestActorRunMemoryEntries(t.Context(), fx.auth(), fx.ownerID, fx.computerID, "desk", "", 1, testHex('f')); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("carry masked failure: %v", err)
+	}
+	fail = false
+	drain()
+	if err := read(); !errors.Is(err, historycatalog.ErrIncomplete) {
+		t.Fatalf("recovered source: %v", err)
+	}
+}

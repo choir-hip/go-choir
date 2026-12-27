@@ -41,6 +41,7 @@ type CatchUpWorker struct {
 	opMu sync.Mutex
 	mu   sync.Mutex
 
+	refusal error // protected by mu, cleared only by a successful drain
 	running bool
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -151,6 +152,14 @@ func (w *CatchUpWorker) run(ctx context.Context, done chan struct{}) {
 			if ctx.Err() != nil {
 				return
 			}
+			for _, class := range []error{historycatalog.ErrCorrupt, historycatalog.ErrConflict, historycatalog.ErrForbidden} {
+				if errors.Is(err, class) {
+					w.mu.Lock()
+					w.refusal = class
+					w.mu.Unlock()
+					break
+				}
+			}
 			w.logf("history catch-up worker: %v", err)
 			if catchUpPermanent(err) {
 				// Corruption, conflict or authorization refusal must not spin
@@ -178,6 +187,9 @@ func (w *CatchUpWorker) run(ctx context.Context, done chan struct{}) {
 			}
 			continue
 		}
+		w.mu.Lock()
+		w.refusal = nil
+		w.mu.Unlock()
 		backoff = catchUpInitialBackoff
 		// A notification that arrived while draining left a token here, so a
 		// commit during a paused fetch is never lost; the initial drain at

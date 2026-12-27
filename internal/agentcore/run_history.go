@@ -253,7 +253,7 @@ func (rt *Runtime) LatestActorRunMemoryEntries(ctx context.Context, ownerID, com
 				if err == nil {
 					return sourceRunID, entries, nil
 				}
-				if !errors.Is(err, historycatalog.ErrIncomplete) {
+				if !historyIncompleteOnly(err) {
 					return "", nil, err
 				}
 			}
@@ -286,7 +286,7 @@ func (rt *Runtime) MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID,
 				}
 				return cursor, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return 0, err
 			}
 		}

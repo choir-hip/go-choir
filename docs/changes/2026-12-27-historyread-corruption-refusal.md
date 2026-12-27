@@ -3,7 +3,12 @@ date: 2026-12-27
 title: Historyread permanent source failures, visible known-corruption refusal and replay-authority unreadable batches
 class: orange
 ---
-What: `historyread.ProjectionRecorder` and `BackfillProjectionHistory` now
+What: During a runtime session, a permanent catch-up failure before any catalog
+step now overrides incomplete coverage for the same computer until a successful
+drain. Verified reads remain available. Conversation carry and inbox cursor
+fallback require incomplete coverage alone. The refusal is held in memory and
+must be rediscovered after process restart.
+`historyread.ProjectionRecorder` and `BackfillProjectionHistory` now
 wrap malformed source record, non-canonical event/receipt, digest, scope,
 projection stream identity, catalog-entry validation and malformed replay-page
 JSON/type failures in permanent `historycatalog.ErrCorrupt` (target/head

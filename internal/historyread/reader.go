@@ -26,10 +26,18 @@ type HostLookup interface {
 // RunHistoryReader serves the run-events reader from the guest catalog and
 // sealed tape. It does not read the hot store.
 type RunHistoryReader struct {
+	worker  *CatchUpWorker
 	catalog *historycatalog.Catalog
 	lookup  HostLookup
 	cipher  *computerevent.PrivateArtifactCipher
 	keys    computerevent.KeyResolver
+}
+
+// WithWorker returns a reader that also sees a refusal before the first
+// catalog step can be written. Bind it before runtime publication.
+func (r RunHistoryReader) WithWorker(w *CatchUpWorker) *RunHistoryReader {
+	r.worker = w
+	return &r
 }
 
 func NewRunHistoryReader(catalog *historycatalog.Catalog, lookup HostLookup, cipher *computerevent.PrivateArtifactCipher, keys computerevent.KeyResolver) (*RunHistoryReader, error) {
@@ -114,6 +122,14 @@ func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalo
 func (r *RunHistoryReader) catalogReadError(ctx context.Context, computerID string, err error) error {
 	if err == nil || !errors.Is(err, historycatalog.ErrIncomplete) {
 		return err
+	}
+	if w := r.worker; w != nil && w.catalog == r.catalog && w.computerID == computerID {
+		w.mu.Lock()
+		refusal := w.refusal
+		w.mu.Unlock()
+		if refusal != nil {
+			return refusal
+		}
 	}
 	last, found, lastErr := r.catalog.LastTapeStep(ctx, computerID)
 	if lastErr != nil {
@@ -582,7 +598,7 @@ func (r *RunHistoryReader) ReadLatestActorRunMemoryEntries(ctx context.Context, 
 	}
 	records, err := r.catalog.LookupRunRecords(ctx, auth, ownerID, agentID, throughHead, headDigest)
 	if err != nil {
-		return "", nil, err
+		return "", nil, r.catalogReadError(ctx, computerID, err)
 	}
 	latest, err := r.verifyRunRecords(ctx, auth.ComputerID, ownerID, agentID, records)
 	if err != nil {

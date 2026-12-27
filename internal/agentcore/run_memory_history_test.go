@@ -221,7 +221,7 @@ func TestCarryUsesVerifiedArchiveWithIncompleteFallbackAndCorruptRefusal(t *test
 		t.Fatalf("fallback dst rows = %d err=%v", len(got), err)
 	}
 	// Corrupt archive data is a visible refusal, not a hot fallback.
-	fake.carryErr = fmt.Errorf("%w: damaged", historycatalog.ErrCorrupt)
+	fake.carryErr = errors.Join(historycatalog.ErrCorrupt, historycatalog.ErrIncomplete)
 	dst3 := newDst("carry-dst-corrupt")
 	m3 := newRunMemoryManager(rt.store, dst3, rt.cfg, nil).withHistoryReader(rt)
 	if err := m3.carryActorConversation(ctx, dst3.OwnerID, dst3.ComputerID, dst3.AgentID, dst3.RunID); !errors.Is(err, historycatalog.ErrCorrupt) {
@@ -303,7 +303,7 @@ func TestInboxCursorRuntimeStoreUsesVerifiedArchiveWithFallback(t *testing.T) {
 		t.Fatalf("incomplete cursor fallback = %d calls=%d err=%v, want 12/2", cursor, fake.calls, err)
 	}
 	// Corrupt archive data is a visible refusal, not a hot fallback.
-	fake.err = fmt.Errorf("%w: damaged", historycatalog.ErrCorrupt)
+	fake.err = errors.Join(historycatalog.ErrCorrupt, historycatalog.ErrIncomplete)
 	if _, err := LoadInboxCursorForDesk(ctx, rt.cursorStore(), ownerID, agentID, "chan-a"); !errors.Is(err, historycatalog.ErrCorrupt) {
 		t.Fatalf("corrupt cursor archive = %v, want ErrCorrupt", err)
 	}

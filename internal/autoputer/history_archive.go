@@ -75,7 +75,7 @@ func openHistoryArchive(catalogPath string, computerID string, db *store.Store, 
 	}
 	db.SetProjectionHistoryNotifier(worker)
 	return &historyArchiveRuntime{
-		Catalog: catalog, Recorder: recorder, Reader: reader, Worker: worker,
+		Catalog: catalog, Recorder: recorder, Reader: reader.WithWorker(worker), Worker: worker,
 		client: eventClient, computerID: computerID, db: db,
 	}, nil
 }
