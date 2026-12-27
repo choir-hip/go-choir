@@ -201,7 +201,9 @@ module that no desk reaches are not checked and are not loaded: a module's
    that differ from its curated hash, is published (tests: unlisted, wrong
    version, one byte changed).
 5. Our `h1:` differs from Go's, so the curated hash proves nothing (test: the
-   vendored go-humanize v1.0.1 hashes to its `go.sum` line exactly).
+   vendored go-humanize v1.0.1 hashes to its historical line in the
+   fixture-local `internal/gomodule/testdata/go.sum`, verified against the Go
+   checksum database independently of Choir's moving production `go.sum`).
 6. A stray Go file under `gomod/` outside a declared module is loaded (refused
    at publish; the worker's FS holds only reached packages).
 7. A cell imports a module package its desk did not declare, or an internal
