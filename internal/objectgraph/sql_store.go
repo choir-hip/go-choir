@@ -771,10 +771,10 @@ func (s *SQLStore) GetObject(ctx context.Context, id string) (Object, error) {
 	if err != nil {
 		return obj, err
 	}
-	if err := s.decodeObjectBody(ctx, s.db, &obj); err != nil {
+	if err := checkReadKind(ctx, obj.ObjectKind); err != nil {
 		return Object{}, err
 	}
-	if err := checkReadKind(ctx, obj.ObjectKind); err != nil {
+	if err := s.decodeObjectBody(ctx, s.db, &obj); err != nil {
 		return Object{}, err
 	}
 	return obj, nil

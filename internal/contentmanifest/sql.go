@@ -285,21 +285,9 @@ func SQLReadManifest(ctx context.Context, q SQLReader, ownerID, computerID, mani
 		strings.TrimSpace(manifestKey) == "" || !validDigest(digest) {
 		return Manifest{}, fmt.Errorf("%w: invalid manifest lookup scope", ErrCorrupt)
 	}
-	var (
-		raw                  string
-		schema, storedDigest string
-		total                int64
-		bodySHA              string
-	)
-	err := q.QueryRowContext(ctx,
-		`SELECT schema, digest, total_bytes, body_sha256, manifest_json
-		 FROM content_manifests WHERE owner_id = ? AND computer_id = ? AND manifest_key = ? AND digest = ?`,
-		ownerID, computerID, manifestKey, digest).Scan(&schema, &storedDigest, &total, &bodySHA, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Manifest{}, fmt.Errorf("%w: manifest %s", ErrUnavailable, manifestKey)
-	}
+	raw, schema, storedDigest, total, bodySHA, err := sqlReadManifestRow(ctx, q, ownerID, computerID, manifestKey, digest)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("content manifest: read manifest %s: %w", manifestKey, err)
+		return Manifest{}, err
 	}
 	var m Manifest
 	if err := json.Unmarshal([]byte(raw), &m); err != nil {
@@ -315,14 +303,47 @@ func SQLReadManifest(ctx context.Context, q SQLReader, ownerID, computerID, mani
 	return m, nil
 }
 
+func sqlReadManifestRow(ctx context.Context, q SQLReader, ownerID, computerID, manifestKey, digest string) (raw, schema, storedDigest string, total int64, bodySHA string, err error) {
+	err = q.QueryRowContext(ctx,
+		`SELECT schema, digest, total_bytes, body_sha256, manifest_json
+		 FROM content_manifests WHERE owner_id = ? AND computer_id = ? AND manifest_key = ? AND digest = ?`,
+		ownerID, computerID, manifestKey, digest).Scan(&schema, &storedDigest, &total, &bodySHA, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = fmt.Errorf("%w: manifest %s", ErrUnavailable, manifestKey)
+		return
+	}
+	if err != nil {
+		err = fmt.Errorf("content manifest: read manifest %s: %w", manifestKey, err)
+	}
+	return
+}
+
 // SQLReconstruct reconstructs the exact bytes of one manifest from the blocks
 // named by it only, verifying every block against its digest and length and
 // verifying the reconstructed body digest when supplied. Missing blocks are
 // ErrUnavailable; altered blocks/manifests are ErrCorrupt.
 func SQLReconstruct(ctx context.Context, q SQLReader, ownerID, computerID, manifestKey, digest, bodySHA256 string) (Manifest, []byte, error) {
-	m, err := SQLReadManifest(ctx, q, ownerID, computerID, manifestKey, digest)
+	if q == nil {
+		return Manifest{}, nil, errors.New("content manifest: nil sql handle")
+	}
+	if strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) != computerID ||
+		strings.TrimSpace(manifestKey) == "" || !validDigest(digest) {
+		return Manifest{}, nil, fmt.Errorf("%w: invalid manifest lookup scope", ErrCorrupt)
+	}
+	raw, schema, storedDigest, total, storedBodySHA, err := sqlReadManifestRow(ctx, q, ownerID, computerID, manifestKey, digest)
 	if err != nil {
 		return Manifest{}, nil, err
+	}
+	var m Manifest
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return Manifest{}, nil, fmt.Errorf("%w: decode manifest %s: %v", ErrCorrupt, manifestKey, err)
+	}
+	if err := m.Validate(); err != nil {
+		return Manifest{}, nil, fmt.Errorf("%w: manifest %s: %v", ErrCorrupt, manifestKey, err)
+	}
+	if schema != ManifestSchema || storedDigest != m.Digest || digest != m.Digest || total != m.TotalBytes ||
+		!validDigest(storedBodySHA) || (bodySHA256 != "" && storedBodySHA != bodySHA256) {
+		return Manifest{}, nil, fmt.Errorf("%w: manifest %s row disagrees with its body", ErrCorrupt, manifestKey)
 	}
 	blocks := make(map[string][]byte, len(m.Blocks))
 	for _, b := range m.Blocks {
