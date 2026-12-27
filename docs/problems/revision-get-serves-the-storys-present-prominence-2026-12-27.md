@@ -102,3 +102,11 @@ Tests: `internal/textureowner/texture_revision_prominence_basis_test.go`.
   path that produces the bundle call.
 - Legacy revisions have no basis; whether to backfill them is not decided.
 - Nothing here has been executed. No live frequency was measured.
+
+## Diagnostic evidence only, 2026-12-27
+
+These probes were prepared on an isolated branch while main was held.
+No prediction was on main before execution. Exclude the results from
+calibration, including any local provisional score. Do not reuse these
+results as a future forecast outcome. Only genuinely unseen evidence after
+preregistration on main qualifies. The original test plans remain in git.
