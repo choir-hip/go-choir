@@ -43,7 +43,9 @@ article to one point. Re-reporting across trees was insufficient. Trace
 fit, input acceptance and allocation separately. In the [buffered controls](../evidence/exact3-port-texture.md#buffered-arrival-order)
 the second size disappeared in four joint arrivals despite two successful
 nativeInput returns. Check delivered geometry even when the host reports
-success.
+success. [Grouping iPhone measurements](../evidence/exact3-port-texture.md#grouped-iphone-measurements)
+also lost the second allocation in five of seven launches. Trace delivery
+before caching an input as applied.
 
 For the [Autoradio 1 spec](../design/autoradio-1.md), verify content can
 scroll above system bars. On the Moto, wrapping the column in a viewport

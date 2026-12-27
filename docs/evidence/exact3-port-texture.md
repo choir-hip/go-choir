@@ -1761,3 +1761,33 @@ together. Compare one drain for both valid measurements against the
 existing per-input runPosted path. Keep generation checks and stale
 refusal. The stagger is a control only. The diagnostic adds file writes
 to the host path and cannot establish production frequency.
+
+## Grouped iPhone measurements
+
+Port Live 14, unsigned IPA SHA-256
+`184b37ebf19e1b67f76ffe945866f83e656a795a8d58963c365ab6c4517e2cc9`.
+Same buffered fixtures as build 13. A scratch Swift host posted intrinsic
+sizes immediately and scheduled one pending main-queue drain per session.
+It retained the nonce, view, generation and target checks. The verifier
+first rejected build 13's three-pixel second capture.
+
+| Physical launch | Drains | Final PNG heights in pixels |
+| --- | --- | --- |
+| Before attachment | 1 | 1008, 3 |
+| Together after attachment, three launches | 1 each | 1008, 3 |
+| Together after attachment, fourth launch | 2 | 1008, 3 |
+| Staggered in either order | 2 each | 1008, 1008 |
+
+Both posts returned true in every launch. Both staggered controls passed
+the title and total ink checks at 360 and 270. Even the previously good
+pre-attachment case lost a view. Discard this change. One pending drain
+does not guarantee one engine transaction. Capture delivery verdicts next.
+
+The structural issue is that Swift remembers a queued size while the
+engine can still decline it. In engine/core-engine/src/submit.rs,
+apply_native_size checks the displayed revision and generation before
+setting the size. No trace here proves which check ran. Correlate each
+target with its delivery verdict and the next scene bounds. A dropped
+target calls for remeasurement on a fresh displayed revision. An accepted
+one with missing bounds calls for tracing projection. Preserve refusal of
+stale targets in either case. Avoid arbitrary delays in the product.
