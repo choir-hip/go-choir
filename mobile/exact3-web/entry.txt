@@ -168,7 +168,7 @@ export async function desktopSave(
   if (sealingBlocked() || !session || at < 0 || at !== sessionToken || generation !== accountGeneration()) return {ok:false,message:"Account changed"};
   if (verifiedOwnerDigest() !== '' && (at % 2) === 0) return {ok:false,message:"Account changed"};
   const beforeSeq = desktopSyncDeltaSeq();
-  const ok = await session.commit({...emptyDeskStage(),frames,floatFrames:frames,focus,minimized,maximized,maxSaved},{width,height},{appliedToken:at});
+  const ok = await session.commit({...emptyDeskStage(),frames,focus,minimized,maximized,maxSaved},{width,height},{appliedToken:at});
   const afterSeq = desktopSyncDeltaSeq();
   const pushSeq = afterSeq !== beforeSeq ? afterSeq : (hasPendingDesktopDelta() && afterSeq > 0 ? afterSeq : 0);
   return {ok,message:ok ? String(pushSeq) : "Desktop could not be saved"};

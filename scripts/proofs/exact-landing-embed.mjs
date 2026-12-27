@@ -332,6 +332,11 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       check(!/Nothing on the front page yet/i.test(editionText), `${name}: front stories loaded before desktop screenshot`);
       check(errors.length === 0, `${name}: no page errors on first load (${errors.join('; ')})`);
       console.log(`     first load after: ${bytes.total} transfer bytes, ${bytes.count} requests`);
+      const play = await page.locator('[data-landing-autoradio-play]').boundingBox();
+      const edition = await page.locator('[data-landing-edition]').boundingBox();
+      check(play && edition && play.y >= 0 && play.y + play.height <= Math.min(height, edition.y),
+        name + ': Play is visible above the edition');
+      check(await page.locator('[data-landing-hero]').count() === 0, name + ': no department explainer');
       await page.locator('[data-landing-autoradio]').scrollIntoViewIfNeeded();
       await sleep(200);
       await shot(page, `${name}-landing-autoradio.png`, page.locator('[data-landing-autoradio]'));
@@ -352,9 +357,9 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
       await waitFront(page);
       // Bring the frame near the view first (capable machine), so the app is ready before the press.
-      await page.locator('[data-landing-autoradio]').scrollIntoViewIfNeeded();
+      await page.locator('[data-landing-desktop]').scrollIntoViewIfNeeded();
       const frame = await waitAppReady(page);
-      check((await page.locator('[data-landing-exact-frame]').count()) === 1, `${name}: one /exact/ frame after nearing the Autoradio section`);
+      check((await page.locator('[data-landing-exact-frame]').count()) === 1, `${name}: one /exact/ frame after nearing the desktop`);
       const story = await page.locator('[data-landing-autoradio-story]').innerText().catch(() => '');
       check(/Up first/i.test(story) && story.trim().length > 10, `${name}: the Autoradio section names the story it would play first (${JSON.stringify(story.trim().slice(0, 80))})`);
       await page.locator('[data-landing-autoradio-play]').click();
@@ -588,7 +593,7 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
         route.fulfill({ status: 404, contentType: 'text/html; charset=utf-8', body: '<!doctype html><title>Not found</title><h1>Not found</h1>' }));
       await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
       await waitFront(page);
-      await scrollAutoradioJustIntoView(page);
+      await page.locator('[data-landing-autoradio-play]').click();
       await page.waitForFunction(() => /could not open here/.test(document.querySelector('[data-landing-autoradio-status]')?.textContent || ''), { timeout: 15000 });
       const errorText = (await page.locator('[data-landing-autoradio-status]').innerText()).trim();
       const link = await page.locator('[data-landing-autoradio-status] a').getAttribute('href');
@@ -634,7 +639,7 @@ for (const [name, type, width, height] of CONFIGS.filter(([n]) => !ONLY.length |
       });
       await oldPage.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' });
       await waitFront(oldPage);
-      await oldPage.locator('[data-landing-autoradio]').scrollIntoViewIfNeeded();
+      await oldPage.locator('[data-landing-desktop]').scrollIntoViewIfNeeded();
       await waitAppReady(oldPage);
       await oldPage.locator('[data-landing-autoradio-play]').click();
       await oldPage.waitForSelector('[data-landing-autoradio-no-hook]', { timeout: 5000 });

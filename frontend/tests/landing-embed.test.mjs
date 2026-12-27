@@ -117,6 +117,7 @@ test('E10: the first story the Autoradio section names is the first ranked front
 
 test('E11 the landing puts the Autoradio Play at the top and removes the department explainer', () => {
   const src = readFileSync(new URL('../src/lib/PublicLanding.svelte', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /data-landing-autoradio>\s*<div class="pl-sheet">/);
   assert.equal(src.includes('data-landing-hero'), false);
   assert.equal(src.includes('What Choir is'), false);
   assert.equal(src.includes('Autoputer'), false);

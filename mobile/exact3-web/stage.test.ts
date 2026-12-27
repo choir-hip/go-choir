@@ -133,7 +133,7 @@ test('two separately loaded browser bundles share only committed files', async()
 
 // Failure list: size requests scan all keys per key, or tiling re-ranks
 // already dense z values by filtering the frame set for every window.
-test('Web size and tile handlers keep list scans out of per-item callbacks',()=>{
+test('Web size and ask handlers keep list scans out of per-item callbacks',()=>{
   const dir=mkdtempSync(join(tmpdir(),'choir-steps-'));
   try {
     const target=join(dir,'app');
@@ -142,10 +142,9 @@ test('Web size and tile handlers keep list scans out of per-item callbacks',()=>
     const ground=read('members-ground');
     expect(ground).toContain('keys.filter(o => groundOf(o, seed)).slice(0 - 5)');
     expect(ground).toContain('keys.filter(k => groundOf(k, seed) == false or keep.includes(k))');
-    const tile=read('members-deskstage').match(/fn deskTileOpen[^\n]+\n +(.+)/)?.[1];
-    expect(tile).toBe('frames.map((f, i) => DeskFrame(deskTileFrame(f.address, i, frames.length, vw, vh), z=f.z))');
+    expect(read('members-deskstage')).not.toMatch(/deskTile|deskFloatFrames/);
     for (const source of [ground,read('ground'),read('members-deskstage')]) {
-      for (const handler of source.matchAll(/^  action (?:sized|groundAsk|deskTile)\b.*(?:\n    .*)*/gm))
+      for (const handler of source.matchAll(/^  action (?:sized|groundAsk)\b.*(?:\n    .*)*/gm))
         expect(handler[0]).not.toMatch(/\.(?:map|filter)\(.*=>.*\.filter\(/);
     }
   } finally {rmSync(dir,{recursive:true});}
@@ -198,13 +197,14 @@ test('a generation change discards gestures and reseeds focus without resize',()
     expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('verifiedOwnerDigest()');
     expect(readFileSync(join(target,'app.ts'),'utf8')).toContain('hasPendingDesktopDelta()');
     const reset=src.split('action deskReconcileNow')[1].split('let base =')[0];
-    for(const field of ['deskTiled = false','deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
+    for(const field of ['deskMinimized = []','deskMaxAddr = ""','deskMaxSaved = []','deskDragAddr = ""'])
       expect(reset).toContain(field);
     // A named launch (pg.top) must beat the cached desktop's previous focus.
     expect(src).toContain('let want = deskOpenAddrs.includes(pg.top) ? pg.top : (deskOpenAddrs.includes(deskSaved.focus) ? deskSaved.focus : deskTopAddress(base))');
-    const restore=src.split('  action deskRestore(address: string)')[1].split('  action deskClose')[0];
-    expect(restore).not.toContain('if pg.top != address');
+    const restore=readFileSync(join(target,'members-stack.contract'),'utf8').split('  action focusPage(address: string)')[1].split('  action focusShownPage')[0];
+    expect(restore).toContain('deskShow(canonicalAddr(address))');
     expect(restore).toContain('focusShownPage(address)');
+    expect(src).toContain('deskMinimized = deskMinimized.filter(a => a != address)');
     expect(src).not.toContain('rair.id, ds.block');
   } finally {rmSync(dir,{recursive:true});}
 });
@@ -371,7 +371,7 @@ test('R9-2B staged runtime: cold 503 tagged cache close+commit is durable, reloa
       "  await P.pagesView(storage as any);",
       "  const bootCommit = await session.commit(boot, view, { appliedToken: 1 });",
       "  const keep = boot.frames.filter((f: any) => f.address !== 'pub:/pub/texture/background');",
-      "  const stage = { ...boot, frames: keep, floatFrames: keep, focus: 'radio:' };",
+      "  const stage = { ...boot, frames: keep, focus: 'radio:' };",
       "  const closed = await P.pagesClose(storage as any, 'pub:/pub/texture/background');",
       "  const closedCommit = await session.commit(stage, view, { appliedToken: 1 });",
       "  out = { phase, scenario, bootFrames: boot.frames.map((f: any) => f.address), closeRows: closed.rows.map((r: any) => r.address), closeTop: closed.top, bootCommit, closedCommit, deltaSeq: DS.desktopSyncDeltaSeq(), hasPending: DS.hasPendingDesktopDelta(), snapshot: snapshot() };",

@@ -48,12 +48,6 @@ export const RADIO =`],
     ['showFile(src, title=name)','saveFile("original", src, name)'],
   ]);
   rewrite('members-deskstage.contract',[
-    // The previous minimize may still be publishing a different pg.top.
-    ['      if pg.top != address\n        focusShownPage(address)\n\n  // Close a non-fixed window',
-     '      focusShownPage(address)\n\n  // Close a non-fixed window'],
-    // Tiling changes geometry only. Reuse the same frame's rank by value.
-    ['deskRanked(deskTileFrames(frames.map(f => f.address), vw, vh).map(t => DeskFrame(t, z=deskZOf(frames, t.address))))',
-     'frames.map((f, i) => DeskFrame(deskTileFrame(f.address, i, frames.length, vw, vh), z=f.z))'],
     ['members Autoradio',`use ReaderDoc, SettingsAck from "./choir-types.contract"
 use TextureBlocks from "./texture-blocks.contract"
 use ScnView, V4View from "./texture-block-views.contract"
@@ -70,7 +64,6 @@ members Autoradio`],
       '  task deskSync when deskOn and deskSaved.generation >= 0 and deskSaved.generation == deskGeneration key=`${deskSaved.generation}|'],
     ['  action deskReconcileNow',`  action deskReconcileNow
     if deskOn and deskRestored != deskSaved.generation
-      deskTiled = false
       deskMinimized = []
       deskMaxAddr = ""
       deskMaxSaved = []
@@ -84,7 +77,6 @@ members Autoradio`],
       let raised = want != "" and deskTopAddress(base) != want ? deskRaiseFrames(base, want) : base
       let filled = maxAddr != "" ? deskFilledFrames(raised, maxAddr, vp.width, vp.height) : raised
       let frames = want != "" and deskTopAddress(filled) != want ? deskRaiseFrames(filled, want) : filled
-      deskFloatFrames = raised
       deskMinimized = mins
       deskMaxAddr = maxAddr
       deskMaxSaved = savedMax

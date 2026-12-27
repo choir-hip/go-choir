@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { adoptNative } from './api.ts';
 import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+import { queueAct, queueAdd, radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 
 const realFetch = globalThis.fetch;
 beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
@@ -75,6 +75,25 @@ describe('F1b the main Play control starts public listening when nothing is held
     expect(air?.text).toContain('Story 1');
     expect(r.rt.store.ahead().filter((e) => e.placed_by !== 'phone').length).toBe(0);
   });
+});
+
+test('window close pause keeps the current item and the ordered Playing Next queue', async () => {
+  const deck = native as never;
+  await radioPlayPause(undefined, deck);
+  await queueAdd(undefined, deck, 'next', 'story', '/p/s2', 'Story 2', '');
+  await queueAdd(undefined, deck, 'next', 'story', '/p/s3', 'Story 3', '');
+  const { rt } = await getRadio(undefined, deck, false);
+  const air = rt.store.onAir()?.id;
+  const ahead = () => rt.store.ahead().map(e => e.id);
+  const saved = ahead();
+  expect(air).toBeTruthy();
+  expect(saved.length).toBeGreaterThanOrEqual(2);
+  calls = [];
+  await queueAct(undefined, deck, 'pause', '');
+  expect(calls.filter(c => c.name === 'deckAct').map(c => c.args?.op)).toEqual(['pause']);
+  expect(calls.some(c => c.name === 'deckPlay')).toBe(false);
+  expect(rt.store.onAir()?.id).toBe(air);
+  expect(ahead()).toEqual(saved);
 });
 
 describe('F2 logged-out cursor deepening and persistent seen dedupe', () => {

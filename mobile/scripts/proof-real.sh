@@ -564,7 +564,7 @@ LEFT=$(printf '%s' "$LEFT_FILES" | grep -c . | tr -d ' ')
 case "$DRIVES_FAILED" in *drill*) echo "note: the sign-out drill failed, so the app below is still signed in: read the drill's failure first, not the signed-out checks";; esac
 
 # ---- 3h. SIGNED-OUT TOUR (the drill above left the Keychain empty): launch with no key. The first screen (the radio) says what is true and offers the one way in; the paper lists the public stories and a
-# story reads; the radio offers to read the public paper; Settings > Account has a Sign in button. Nothing here needs the owner's computer.
+# story reads; the main radio control starts public listening; Settings > Account has a Sign in button. Nothing here needs the owner's computer.
 export NOKEY=1
 unset SEED_ONB_DONE          # the signed-out tour is a first launch: the kept progress is removed below and not put back
 fresh_paper pick-signedout
@@ -584,7 +584,7 @@ place paper 2500; view real-51-so-paper 3500
 for i in 1 2 3 4 5 6; do step "tap paper-scroll drag 0 -1500"; wait_ 300; done; view real-51b-so-paper-end 900; for i in 1 2 3 4 5 6; do step "tap paper-scroll drag 0 1500"; wait_ 300; done
 [ -n "$STORY_SO" ] && { to_top; step "tap \"$STORY_SO\""; view real-52-so-story 4000; step "tap reader-menu"; wait_ 900; place radio 1500; view real-52b-so-after-sheet 2500; }
 place radio 1500; view real-53-so-radio 2500
-step "tap radio-play-public"; wait_ 6000; step tree; shot real-53b-so-playing
+step "tap radio-play"; wait_ 6000; step tree; shot real-53b-so-playing
 place settings 900; step "tap settings-nav-account"; view real-54-so-account 3000
 place files 900; view real-55-so-files 2500
 place textures 900; view real-56-so-textures 2500
@@ -820,15 +820,16 @@ chk "signed in: Files has Add a file" '\[files-upload\]' "$SV"
 chk "signed out: the first-run page is the first screen" 'Make it yours' "$SO1"
 chk "signed out: the first screen has the banner" '\[signedout-banner\]' "$SO1"
 chk "signed out: the first screen has the one way in" '\[signedout-signin\]' "$SO1"
-chk "signed out: the radio says what it is" 'This is the public paper. Sign in to hear your own programme.' "$SO"
 chk "signed out: the paper lists public stories" '\[paper-story-/pub/' "$SO"
 [ -n "$STORY_SO" ] && chk "signed out: a story reads" '\[reader-block-' "$SO"
-chk "signed out: the radio offers the public paper" '\[radio-play-public\]' "$SO"
-# public playback was STARTED: the now-playing line names one of the public stories listed on the radio page
-T0=$(awk '/\[radio-public-play-0\]/{f=1; next} f && /Text#[0-9]+ "/{ t=$0; f=0 } /tapped .*"radio-play-public"/{ exit } END{}  { if (t != "") last=t } END{ print last }' "$SO" | grep -o 'Text#[0-9]* "[^"]*"' | head -1 | sed -E 's/^Text#[0-9]+ "//; s/"$//' | cut -c1-24)   # the first public row as the LAST dump before the tap showed it (the paper's front changes live: the first dump of the drive can be minutes old)
-if [ -n "$T0" ] && grep -E 'NOW PLAYING|Now playing,' "$SO" | grep -qF "$T0"; then echo "ok: signed out: public playback started (now playing: a public story)"; else echo "MISSING: signed out: public playback started (title '$T0')"; FAILS="$FAILS [public playback]"; fi
+chk "signed out: the main player offers Play" '\[radio-play\]' "$SO"
+bad "signed out: duplicate public panel" '\[radio-public\]|\[radio-play-public\]' "$SO"
+# A signed-out run starts with the opening. Inspect only the tree after Play.
 # the tree a screenshot was taken of: the lines between the previous screenshot line and this one
 seg() { awk -v m="$1" '/^screenshot /{ if (index($0, m)) { printf "%s", buf; exit } buf=""; next } { buf = buf $0 "\n" }' "$SO"; }
+seg real-53b-so-playing > "$SHOTS/so-playing.txt"
+chk "signed out: main Play started playback" 'NOW PLAYING|Now playing,' "$SHOTS/so-playing.txt"
+chk "signed out: on-air item has a title" '\[radio-onair-title\] "[^"]{3,}"' "$SHOTS/so-playing.txt"
 seg real-51b-so-paper-end > "$SHOTS/seg-paper-end.txt"; seg real-52b-so-after-sheet > "$SHOTS/seg-after-sheet.txt"
 chk "signed out: the end of the paper shows its last line (the count)" 'stories . pull down to refresh' "$SHOTS/seg-paper-end.txt"
 chk "signed out: the card is there at the end of the paper" '\[signedout-banner\]' "$SHOTS/seg-paper-end.txt"

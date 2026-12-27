@@ -38,3 +38,11 @@ The dead space has three separable causes with one fix each: equal-height stretc
 - The full `bun exact.mjs test web --no-cache` run fails the same unrelated contract suites on this lane and on an untouched `origin/main` checkout (`paper.test.contract`, `signin.test.contract`, `chat.test.contract`, `consent.test.contract`, `pages-perf.test.contract`, `activity.test.contract`, `unfolding-transclusion.test.contract`); the affected layout/window/bar contracts pass.
 - Live `choir.news` acceptance (landing in Svelte, `/exact/` served build, desktop/mobile windows and playback) is the lead's after landing and deploy. The Autoradio page was checked for the same card-stretch rule (none exists there) and its duplicate public panel was removed; visual device proof remains open.
 - The radio close pause path is proven by contract/source tests and the shared `queueAct('pause')` (`pauseIfPlaying`) implementation, not by a live sounding deck in a browser.
+
+### Dependent consumers
+
+Independent review found that removing tile and restore actions left the
+parked preview rewriting absent source. Running bun test stage.test.ts
+failed on the former close-window comment. Landing, documents and native
+proofs also addressed retired controls. Verify staging and public playback
+separately. A green lane alone cannot demonstrate either interaction.

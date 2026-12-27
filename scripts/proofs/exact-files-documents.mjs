@@ -395,9 +395,8 @@ async function scenario(browserName, browserType, width, height) {
       await page.waitForFunction(() => (document.querySelector('[data-testid="desk-window-file:/Documents/book.epub"] [data-testid="doc-scroll"]')?.textContent || '').includes('The harbour at dawn.'), null, { timeout: 10000 });
       await check((await page.locator('[data-testid="desk-window-file:/Documents/report.pdf"] [data-testid="doc-frame"]').count()) === 1, 'PDF desk window lost its frame');
       await check(!(await page.locator('[data-testid="desk-window-file:/Documents/report.pdf"]').innerText()).includes('The harbour at dawn.'), 'PDF desk window shows the EPUB text');
-      // Tile the two open windows so both documents are visible at once in the screenshot.
-      await page.click('[data-testid="desk-window-tile-file:/Documents/book.epub"]');
-      await page.waitForTimeout(400);
+      await check(await page.locator('[data-testid^="desk-window-tile-"]').count() === 0, 'retired tile control still visible');
+      await check(await page.locator('[data-testid="desk-window-file:/Documents/book.epub"]').isVisible(), 'EPUB window missing');
       await page.screenshot({ path: join(shots, `${label}-two-windows.png`), fullPage: false });
     }
     await check(pageErrors.length === 0, 'page errors: ' + pageErrors.join('; '));

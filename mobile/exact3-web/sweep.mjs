@@ -76,8 +76,7 @@ async function sweep(engine) {
       opened.push(address);
       if ([2,4,6,8,10,12,16].includes(opened.length)) {
         const control=op=>id('desk-window-'+op+'-'+address);
-        await control('tile').click();
-        await control('tile').click();
+        assert.equal(await control('tile').count(),0);
         const before=await frame(address).boundingBox();
         await drag(control('focus'),-32,18);
         await drag(control('resize-se'),42,28);
@@ -86,7 +85,10 @@ async function sweep(engine) {
         await control('maximize').click();
         await control('maximize').click();
         await control('minimize').click();
-        await id('desk-restore-'+address).click();
+        await frame(address).waitFor({state:'hidden'});
+        await id('bar-mark').click();
+        await id('launcher-open-'+address).click();
+        await frame(address).waitFor({state:'visible'});
         await frame(address).hover();
         await page.mouse.wheel(0,500);
         await health();

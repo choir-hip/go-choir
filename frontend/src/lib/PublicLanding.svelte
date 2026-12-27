@@ -728,57 +728,55 @@
       </header>
 
       <section class="pl-autoradio" aria-label="Autoradio" data-landing-autoradio>
-        <div class="pl-sheet">
-          <div class="pl-autoradio-card" use:rothkoField={autoradioField} data-landing-autoradio-card>
-            <div class="pl-autoradio-copy">
-              <h2 class="pl-dept-name" data-landing-autoradio-name>Autoradio</h2>
-              <p class="pl-autoradio-line">A live personal radio made from your paper and your shows.</p>
-              {#if firstAutoradioStory}
-                <p class="pl-autoradio-story" data-landing-autoradio-story>
-                  <span class="pl-autoradio-story-label">Up first</span>
-                  <span class="pl-autoradio-story-title">{firstAutoradioStory.title}</span>
-                </p>
-              {/if}
-            </div>
-            <div class="pl-autoradio-actions">
-              <button
-                type="button"
-                class="pl-button pl-button-primary"
-                data-landing-autoradio-play
-                data-state={view.state}
-                disabled={frameFailed}
-                aria-label={frameFailed ? 'Play Autoradio unavailable' : `${view.buttonLabel} Autoradio`}
-                use:rothkoField={{ ...fk('cta', 'autoradio-play'), tone: view.active ? 'field' : 'accent' }}
-                on:click={onAutoradioPrimary}
-              >{view.buttonLabel}</button>
-              <button
-                type="button"
-                class="pl-button"
-                data-landing-open-autoradio
-                disabled={frameFailed}
-                use:rothkoField={fk('cta', 'open-autoradio')}
-                on:click={openAutoradio}
-              >Open Autoradio</button>
-              <a
-                class="pl-link"
-                href={AUTORADIO_APP_STORE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-landing-appstore
-              >Get Autoradio 1 on the App Store ↗</a>
-            </div>
-            <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
-              {#if frameFailed}
-                <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_AUTORADIO_SRC}>Open /exact/</a></span>
-              {:else if noHookPrompt}
-                <span class="pl-status-text" data-landing-autoradio-no-hook>{EMBED_NO_HOOK_TEXT}</span>
-              {:else if view.status}
-                <span class="pl-status-text" data-state={view.state}>{view.status}</span>
-              {:else if frameSlow && !frameLoaded}
-                <span class="pl-status-text">Still loading the app…</span>
-              {/if}
-            </p>
+        <div class="pl-autoradio-card" use:rothkoField={autoradioField} data-landing-autoradio-card>
+          <div class="pl-autoradio-copy">
+            <h2 class="pl-dept-name" data-landing-autoradio-name>Autoradio</h2>
+            <p class="pl-autoradio-line">A live personal radio made from your paper and your shows.</p>
+            {#if firstAutoradioStory}
+              <p class="pl-autoradio-story" data-landing-autoradio-story>
+                <span class="pl-autoradio-story-label">Up first</span>
+                <span class="pl-autoradio-story-title">{firstAutoradioStory.title}</span>
+              </p>
+            {/if}
           </div>
+          <div class="pl-autoradio-actions">
+            <button
+              type="button"
+              class="pl-button pl-button-primary"
+              data-landing-autoradio-play
+              data-state={view.state}
+              disabled={frameFailed}
+              aria-label={frameFailed ? 'Play Autoradio unavailable' : `${view.buttonLabel} Autoradio`}
+              use:rothkoField={{ ...fk('cta', 'autoradio-play'), tone: view.active ? 'field' : 'accent' }}
+              on:click={onAutoradioPrimary}
+            >{view.buttonLabel}</button>
+            <button
+              type="button"
+              class="pl-button"
+              data-landing-open-autoradio
+              disabled={frameFailed}
+              use:rothkoField={fk('cta', 'open-autoradio')}
+              on:click={openAutoradio}
+            >Open Autoradio</button>
+            <a
+              class="pl-link"
+              href={AUTORADIO_APP_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-landing-appstore
+            >Get Autoradio 1 on the App Store ↗</a>
+          </div>
+          <p class="pl-status pl-autoradio-status" role="status" aria-live="polite" data-landing-autoradio-status>
+            {#if frameFailed}
+              <span class="pl-status-text pl-status-error" data-landing-autoradio-error>{EMBED_ERROR_TEXT} <a class="pl-link" href={EMBED_AUTORADIO_SRC}>Open /exact/</a></span>
+            {:else if noHookPrompt}
+              <span class="pl-status-text" data-landing-autoradio-no-hook>{EMBED_NO_HOOK_TEXT}</span>
+            {:else if view.status}
+              <span class="pl-status-text" data-state={view.state}>{view.status}</span>
+            {:else if frameSlow && !frameLoaded}
+              <span class="pl-status-text">Still loading the app…</span>
+            {/if}
+          </p>
         </div>
       </section>
 
@@ -1527,7 +1525,7 @@
     font-style: italic;
   }
 
-  /* ---- the Autoradio section above the footer ---- */
+  /* ---- the Autoradio section below the masthead ---- */
 
   .pl-autoradio {
     padding: 1.2rem 0 0.6rem;
