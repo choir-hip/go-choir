@@ -16,7 +16,7 @@ extension StageRegistry {
         var c = LabConfiguration(name: "listener", stages: [
             .micSource: .init(id: "builtin"), .addressing: .init(id: "open"), .speechBounds: heard.bounds,
             .speakerCheck: .init(id: "none"), .transcriber: heard.transcriber, .yieldPolicy: .init(id: "dip-then-pause"),
-            .system1: .init(id: ChoirSystem1.stageID), .holder: .init(id: SavedAnswerHolder.stageID), .voice: voice,
+            .system1: .init(id: ChoirSystem1.stageID), .holder: .init(id: SavedAnswerHolder.stageID), .voice: VoiceChoiceStore.normalized(voice),
             .desk: .init(id: AutoradioDeskStage.stageID), .programme: .init(id: RadioProgramme.stageID),
         ])
         c.audioPolicy = .alwaysTalking          // hands-free: voice processing for the whole session, so the radio's voice is cancelled from the microphone
@@ -207,7 +207,7 @@ public final class ChoirApp: @unchecked Sendable {
     private func signOutOnce() async {
         await runtime.closeVoiceForSignOut()                     // first, before the wait and the key: the microphone closes, the turn is cancelled; the old key is still held for the post below
         lock.lock(); loading = false; lock.unlock(); runtime.player.pause(reason: "sign out")
-        runtime.player.clearQueue(); runtime.player.setDocument(ProgrammeDocument(id: "none", title: "", blocks: []))
+        runtime.player.resetForAccountSwitch()
         await MainActor.run { Deck.shared.engine?.stopSpoken(); Deck.shared.engine?.stopRemote() }; RadioBridge.shared.send("stopAll")      // shared code's run sheet leaves the air (`left`) and posts, then the account wipe runs
         await RadioBridge.shared.waitSignedOut(seconds: 5)      // until shared code says it is done (its own wait for the route is 3 s), with the old key still held
         await signIn.signOut(); lock.lock(); message = ""; lock.unlock(); onChange?()

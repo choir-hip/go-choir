@@ -28,6 +28,7 @@ final class OnAirSoundTests: XCTestCase {
         r.register(.voice, MuteVoice.self) { MuteVoice($0) }
         r.register(.voice, StubVoice.self) { StubVoice($0) }
         r.register(.voice, SystemStandIn.self) { SystemStandIn($0) }
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "bundled stand-in")) { SystemStandIn($0) }
         var cfg = StageRegistry.defaultConfiguration()
         cfg.set(.voice, .init(id: voice))
         return ProgrammePlayer(audio: virtualAudio(), registry: r, log: EventLog(clock: LabClock()), configuration: cfg,

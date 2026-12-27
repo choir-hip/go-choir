@@ -115,18 +115,14 @@ extension AutoradioModule {
 }
 
 extension AutoradioModule {
-    /// Shared code chooses per-segment Mesm voices with voice-choice.ts; native reports the listener's saved preference and bundled cast only.
+    /// Shared code chooses per-segment Mesm voices with voice-choice.ts; native reports the listener's saved preference and the
+    /// Mesm voices actually present in this app's resources (not a hard-coded cast), including an explicit empty list.
     func radioVoiceFacts() -> [String: Any] {
         let voice = runtime.configuration.setting(.voice) ?? VoiceCatalog.defaultOption.setting
         var preference = "auto"
         if voice.id == VoiceCatalog.bundledStageID, case .string(let value)? = voice.params["voice"], !value.isEmpty { preference = value }
-        let available = VoiceCatalog.bundledMesmCast
-        var out: [String: Any] = ["voiceCompact": true]
-        if !available.isEmpty {
-            if preference != "auto" && !available.contains(preference) { preference = "auto" }
-            out["voicePreference"] = preference
-            out["voiceAvailable"] = available
-        }
-        return out
+        let available = MesmResources.availableVoices()
+        if preference != "auto" && !available.contains(preference) { preference = "auto" }
+        return ["voiceCompact": true, "voicePreference": preference, "voiceAvailable": available]
     }
 }

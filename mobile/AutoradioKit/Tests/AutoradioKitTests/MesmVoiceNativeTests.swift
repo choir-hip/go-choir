@@ -129,6 +129,59 @@ final class MesmVoiceNativeTests: XCTestCase {
         XCTAssertFalse(log.finished.contains { $0.voice == "alpha" && $0.text == "Second block waits." })
     }
 
+    func testAccountResetRemovesCompletedPrefetchedPCMAndDocumentVoiceWithNoDeckCurrent() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let beta = StageSetting(id: "rec-voice", params: ["voice": .string("beta")])
+        let old = ProgrammeDocument(id: "old", title: "Old", blocks: [.speech(text: "Old account words.")])
+        let p = player(log, voice: beta, doc: old)
+        p.setDocument(old, voice: alpha)
+        p.prefetchFirstSentence(of: ["Hello there."], voice: alpha)
+        let completed = await poll(10) { log.finished.contains { $0.voice == "alpha" && $0.text == "Hello there." } }
+        XCTAssertTrue(completed, "prefetch completed into the ahead PCM cache")
+        XCTAssertTrue(p.hasAheadForTesting)
+        p.resetForAccountSwitch()
+        XCTAssertFalse(p.hasAheadForTesting, "completed prefetched PCM is removed by account reset")
+        XCTAssertEqual(p.document.id, "none")
+        XCTAssertTrue(p.document.blocks.isEmpty, "document is cleared even with no deck current")
+        XCTAssertEqual(p.voiceKey, String(describing: Optional(beta)), "document voice is cleared back to the configured voice")
+        XCTAssertNil(p.renderPosition(), "playhead/PCM position is cleared")
+        // The same text now has to synthesize again: the old completed PCM was not reused.
+        p.setDocument(ProgrammeDocument(id: "new", title: "New", blocks: [.speech(text: "Hello there.")]), voice: alpha)
+        p.begin(at: 0)
+        let again = await poll(10) { log.finished.filter { $0.voice == "alpha" && $0.text == "Hello there." }.count >= 2 }
+        XCTAssertTrue(again, "the completed prefetch PCM was dropped, so the line was synthesized afresh")
+        p.resetForAccountSwitch()
+    }
+
+    func testAccountResetCancelsInFlightPrefetchWithNoDeckCurrentAndNextSynthesisWorks() async {
+        let log = VoiceLog()
+        let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])
+        let p = player(log, voice: alpha, doc: ProgrammeDocument(id: "none", title: "", blocks: []))
+        p.prefetchFirstSentence(of: ["Still being synthesized."], voice: alpha)
+        let started = await poll(5) { log.started.contains { $0.voice == "alpha" && $0.text == "Still being synthesized." } }
+        XCTAssertTrue(started)
+        XCTAssertTrue(p.hasAheadForTesting)
+        p.resetForAccountSwitch()
+        XCTAssertFalse(p.hasAheadForTesting, "in-flight prefetch is removed from ahead")
+        let cancelled = await poll(2) { log.cancelled >= 1 }
+        XCTAssertTrue(cancelled, "the in-flight prefetch task was cancelled")
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        XCTAssertFalse(log.finished.contains { $0.text == "Still being synthesized." }, "a cancelled prefetch yields nothing after reset")
+        let made = await p.synthesize("After reset.")
+        XCTAssertNotNil(made, "synthesis works after account reset")
+    }
+
+    @MainActor func testDeckWipeStopsEngineEvenWithNoCurrentItem() {
+        let deck = Deck(journal: DeckJournal())
+        let engine = FakeEngine()
+        deck.engine = engine
+        XCTAssertNil(deck.current)
+        deck.wipe()
+        XCTAssertTrue(engine.log.contains("stopSpoken"), "wipe stops spoken audio independent of Deck.current")
+        XCTAssertTrue(engine.log.contains("stopRemote"), "wipe stops remote audio independent of Deck.current")
+    }
+
     @MainActor func testAccountSwitchClearsVoiceChoiceConfigAndHeldDeckButKeepsModels() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("voice-wipe-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -149,6 +202,9 @@ final class MesmVoiceNativeTests: XCTestCase {
         _ = await deck.play(item)
         var held = DeckItem(id: "old-b", kind: "speech"); held.paragraphs = "Still old."
         deck.enqueue(held)
+        rt.player.setDocument(ProgrammeDocument(id: "old-player", title: "Old", blocks: [.speech(text: "Old account.")]),
+                             voice: StageSetting(id: "mesm", params: ["voice": .string("miles")]))
+        rt.player.prefetchFirstSentence(of: ["Old account."], voice: StageSetting(id: "mesm", params: ["voice": .string("miles")]))
         let wipe = AccountWipe()
         wipe.registerStandard(legacyTakeFiles: [], tempDirectory: dir.appendingPathComponent("tmp"), deck: deck, voiceReset: { rt.resetVoiceForAccountSwitch() })
         await wipe.run()
@@ -157,6 +213,10 @@ final class MesmVoiceNativeTests: XCTestCase {
         XCTAssertEqual(rt.player.queuedTexts, [], "queued read-aloud documents of the old account are cleared")
         XCTAssertEqual(deck.snapshot().held, [], "the deck's held queue is cleared")
         XCTAssertNil(deck.current, "nothing of the old account stays on the deck")
+        XCTAssertEqual(rt.player.document.id, "none", "the player document is cleared independent of the deck")
+        XCTAssertTrue(rt.player.document.blocks.isEmpty)
+        XCTAssertFalse(rt.player.hasAheadForTesting, "no lookahead/prefetch PCM survives an account switch")
+        XCTAssertEqual(rt.player.voiceKey, String(describing: Optional(VoiceCatalog.defaultOption.setting)), "document voice is cleared back to the default")
         XCTAssertTrue(FileManager.default.fileExists(atPath: models.path), "downloaded model files stay")
     }
 }

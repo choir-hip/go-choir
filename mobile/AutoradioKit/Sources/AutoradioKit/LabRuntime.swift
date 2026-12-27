@@ -60,6 +60,7 @@ public final class LabRuntime: @unchecked Sendable {
     public var onChange: (@Sendable () -> Void)?
 
     private let lock = NSLock()
+    private let voiceWriteLock = NSLock()
     private var config: LabConfiguration
     private var snap = LabSnapshot()
     private var records: [String: TurnRecord] = [:]
@@ -366,6 +367,8 @@ public final class LabRuntime: @unchecked Sendable {
         if c.setting(.holder)?.id == "fixed-lines" { c.set(.holder, StageSetting(id: LocalAckHolder.stageID)) }
         // The local holder now answers first from the saved stories (and says what it looks up when they hold nothing).
         if c.setting(.holder)?.id == LocalAckHolder.stageID { c.set(.holder, StageSetting(id: SavedAnswerHolder.stageID)) }
+        // Direct configurations (restored state, callers that bypass VoiceChoiceStore) cannot select a retired voice stage.
+        if let v = c.setting(.voice) { c.set(.voice, VoiceChoiceStore.normalized(v)) }
         lock.lock(); config = c; snap.configName = c.name; lock.unlock()
         let policyChanged = policyBox.value != c.audio
         policyBox.value = c.audio
@@ -424,26 +427,42 @@ public final class LabRuntime: @unchecked Sendable {
     }
 
     public func setStage(_ kind: StageKind, id: String) {
+        if kind == .voice {
+            let generation = voiceStore.generation
+            voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
+            guard voiceStore.generation == generation else { return }                  // account wipe won the race: this save is stale
+            let setting = VoiceChoiceStore.normalized(StageSetting(id: id))
+            var c = configuration
+            c.set(.voice, setting)
+            setConfiguration(c)
+            voiceStore.save(setting, expecting: generation)                            // a voice picked anywhere is the voice from now on
+            return
+        }
         var c = configuration
         c.set(kind, StageSetting(id: id))
         setConfiguration(c)
-        if kind == .voice, let v = c.setting(.voice) { voiceStore.save(v) }       // a voice picked anywhere is the voice from now on
     }
     /// The listener picked a voice (the cards, setup): it speaks everything from now on and after a relaunch.
     public func setVoice(_ o: VoiceOption) {
+        let generation = voiceStore.generation
+        voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
+        guard voiceStore.generation == generation else { return }                      // account wipe won the race: this save is stale
+        let setting = VoiceChoiceStore.normalized(o.setting)
         var c = configuration
-        c.set(.voice, o.setting)
+        c.set(.voice, setting)
         setConfiguration(c)
-        voiceStore.save(o.setting)
+        voiceStore.save(setting, expecting: generation)
     }
-    /// Account switch: clear the saved voice file and return the live configuration to bundled Mesm natural rotation. Downloaded
-    /// model files stay (device data); held audio is cleared by the deck's own wipe and the read-aloud queue is cleared here.
+    /// Account switch: serialize against stale voice saves, clear the saved choice and return the live configuration to bundled
+    /// Mesm natural rotation; cancel/remove all synthesized audio, prefetches and player state even with no current deck item.
+    /// Downloaded model files stay (device data).
     public func resetVoiceForAccountSwitch() {
+        voiceWriteLock.lock(); defer { voiceWriteLock.unlock() }
         voiceStore.wipe()
         var c = configuration
         c.set(.voice, VoiceCatalog.defaultOption.setting)
         setConfiguration(c)
-        player.clearQueue()
+        player.resetForAccountSwitch()
     }
     // MARK: Turns
 

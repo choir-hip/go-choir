@@ -3,14 +3,32 @@
 // checked asset root). Produces 24 kHz Float32 PCM from local pinned bytes.
 //
 // One shared JS context/runtime: the Heart v3 front end/engine is created once
-// for every voice; each installed Phonon voice gets one engine lazily. This
-// matches mesm-tts.ts and avoids duplicating the Heart engine per voice.
+// for every voice. Only the currently selected voice may keep a Phonon (pv)
+// engine: switching voices drops the previous pv engine (Swift calls
+// JSGarbageCollect after selectVoice reports an eviction), so memory never
+// grows with the number of voices used. The pv dummy warmup is skipped because
+// JavaScriptCore has no V8-style tier-up to warm.
 import './polyfills.mjs';
 import { loadParadee } from './v3/paradee.mjs';
 import { createEngine as createPvEngine, relaxedSimdSupported } from './pv/engine/pdn.mjs';
 
 let heartRuntime = null;
-const pvEngines = new Map();
+let selectedVoice = 'heart';
+let activePv = null;
+
+const normVoice = (voice) => (!voice || voice === 'heart' ? 'heart' : String(voice));
+
+// Called synchronously from Swift before the synthesis promise starts. Returns
+// true when an old pv engine was dropped so Swift can collect it before loading
+// the next one.
+function selectVoice(voice) {
+  const v = normVoice(voice);
+  if (v === selectedVoice) return false;
+  const hadPv = activePv != null;
+  activePv = null;
+  selectedVoice = v;
+  return hadPv;
+}
 
 async function ensureHeart() {
   if (!heartRuntime) {
@@ -26,19 +44,21 @@ async function ensureHeart() {
 
 async function engineFor(voice) {
   const heart = await ensureHeart();
-  if (!voice || voice === 'heart') return heart.engine;
-  let p = pvEngines.get(voice);
-  if (!p) {
-    p = (async () => {
-      const pvWasm = __bytesFromBase64(__mesmReadBase64('/pv/engine/pdn.wasm'));
-      const weight = __bytesFromBase64(__mesmReadBase64('/voices/' + voice + '.pdn'));
-      // JavaScriptCore has no V8-style tier-up to warm in effect here; the dummy warmup synthesis only doubles cold Phonon load.
-      return createPvEngine(weight, { wasm: pvWasm, int8: false, relaxed: false, warmup: false });
-    })();
-    pvEngines.set(voice, p);
-    p.catch(() => { if (pvEngines.get(voice) === p) pvEngines.delete(voice); });
+  const v = normVoice(voice);
+  if (v !== selectedVoice) selectVoice(v);
+  if (v === 'heart') return heart.engine;
+  if (!activePv) {
+    const pvWasm = __bytesFromBase64(__mesmReadBase64('/pv/engine/pdn.wasm'));
+    const weight = __bytesFromBase64(__mesmReadBase64('/voices/' + v + '.pdn'));
+    try {
+      activePv = await createPvEngine(weight, { wasm: pvWasm, int8: false, relaxed: false, warmup: false });
+    } catch (e) {
+      activePv = null;
+      if (selectedVoice === v) selectedVoice = 'heart';
+      throw e;
+    }
   }
-  return p;
+  return activePv;
 }
 
 async function synth(voice, text, rate) {
@@ -71,7 +91,8 @@ async function synthBase64(voice, text, rate) {
 }
 
 globalThis.MesmNative = {
+  selectVoice,
   synthBase64,
   relaxedSimdSupported,
-  engineCount: () => pvEngines.size + (heartRuntime ? 1 : 0),
+  engineCount: () => (heartRuntime ? 1 : 0) + (activePv ? 1 : 0),
 };

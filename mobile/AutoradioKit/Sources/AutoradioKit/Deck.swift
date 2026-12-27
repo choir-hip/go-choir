@@ -447,9 +447,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         for t in prefetchedClips.values { t.task.cancel() }
         prefetchedClips = [:]
         activeClip = nil; continuedClipStart = nil
-        let wasPlaying = current != nil
         current = nil; held = []; why = .empty; sounded = false; commanded = false; silentRun = 0; lastHeard = false; attempts = 0
-        if wasPlaying { stopEngine() }
+        stopEngine()                                          // unconditionally: a voice/programme can still be sounding with no current item
         locator.wipe()
         journal.wipe()
         changed()

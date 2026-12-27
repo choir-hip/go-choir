@@ -13,6 +13,99 @@ import Foundation
 //  8. Other stages (such as a fixture) are returned as they are. Apple speech is not a stage.
 //  9. Two speakers at once: each one is its own object, and the models are shared through the stage's own slot.
 
+public enum MesmResources {
+    /// The checked asset tree {v3,pv,voices,LICENSE,NOTICE} and the generated JS glue, which stays outside that tree:
+    /// the signed app has ExactResources/Resources/Mesm (verified assets) and ExactResources/Resources/MesmGlue/mesm.bundle.js.
+    public static func locate() -> (root: URL, assets: URL, bundle: URL)? {
+        let fm = FileManager.default
+        let main = Bundle.main.bundleURL
+        var assetCandidates: [URL] = []
+        var envRoot: URL?
+        if let env = ProcessInfo.processInfo.environment["MESM_RESOURCE_ROOT"], !env.isEmpty {
+            let r = URL(fileURLWithPath: env, isDirectory: true)
+            envRoot = r
+            assetCandidates.append(r.appendingPathComponent("Mesm", isDirectory: true))
+            assetCandidates.append(r)
+            assetCandidates.append(r.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
+        }
+        assetCandidates.append(main.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
+        assetCandidates.append(main.appendingPathComponent("Resources/Mesm", isDirectory: true))
+        assetCandidates.append(main.appendingPathComponent("Mesm", isDirectory: true))
+        if let res = Bundle.main.resourceURL {
+            assetCandidates.append(res.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
+            assetCandidates.append(res.appendingPathComponent("Resources/Mesm", isDirectory: true))
+            assetCandidates.append(res.appendingPathComponent("Mesm", isDirectory: true))
+        }
+        func validAssets(_ dir: URL) -> Bool {
+            fm.fileExists(atPath: dir.appendingPathComponent("v3/models/v3.pdn").path)
+                && fm.fileExists(atPath: dir.appendingPathComponent("v3/frontend/tokenizer.json").path)
+        }
+        func validBundle(_ u: URL) -> Bool {
+            guard let attrs = try? fm.attributesOfItem(atPath: u.path),
+                  let size = attrs[.size] as? NSNumber else { return false }
+            return size.intValue > 0
+        }
+        var seen = Set<String>()
+        let parent = { (assets: URL) -> URL in assets.deletingLastPathComponent() }
+        for assets in assetCandidates where validAssets(assets) {
+            if seen.contains(assets.path) { continue }
+            seen.insert(assets.path)
+            let p = parent(assets)
+            var bundles: [URL] = [
+                p.appendingPathComponent("MesmGlue/mesm.bundle.js"),
+                p.appendingPathComponent("glue/mesm.bundle.js"),
+                p.appendingPathComponent("mesm.bundle.js"),
+            ]
+            if let e = envRoot {
+                bundles.append(contentsOf: [
+                    e.appendingPathComponent("MesmGlue/mesm.bundle.js"),
+                    e.appendingPathComponent("glue/mesm.bundle.js"),
+                    e.appendingPathComponent("mesm.bundle.js"),
+                ])
+            }
+            if let b = bundles.first(where: validBundle) {
+                return (p, assets, b)
+            }
+        }
+        return nil
+    }
+
+    /// Voices that can actually be synthesized from the resources present now: the Heart v3 stack must be complete, and a
+    /// Phonon voice also needs the pv engine files and its own weight file. The native facts report exactly this list.
+    public static func availableVoices() -> [String] {
+        guard let r = locate() else { return [] }
+        let fm = FileManager.default
+        func file(_ rel: String) -> Bool {
+            var isDir: ObjCBool = false
+            let path = r.assets.appendingPathComponent(rel).path
+            return fm.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+        }
+        let heartFiles = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
+                          "v3/frontend/us.plx2", "v3/frontend/misaki_lite.mjs", "v3/frontend/misaki.js", "v3/frontend/espeak_chain.mjs",
+                          "v3/frontend/tokenizer.mjs", "v3/frontend/tokenizer.json", "v3/models/v3.pdn"]
+        guard heartFiles.allSatisfy(file) else { return [] }
+        let pv = file("pv/engine/pdn.mjs") && file("pv/engine/pdn.wasm")
+        return MesmCast.bundled.filter { v in
+            if v == "heart" { return true }
+            return pv && file("voices/\(v).pdn")
+        }
+    }
+}
+
+public enum MesmCast {
+    /// The compact rotation cast bundled in the app (shared COMPACT_ROTATION_CAST).
+    public static let bundled: [String] = VoiceCatalog.bundledMesmCast
+    public static let labels: [String: String] = [
+        "heart": "Heart", "miles": "Miles", "maeve": "Maeve", "hadley": "Hadley",
+        "wren": "Wren", "everly": "Everly", "trevor": "Trevor", "bryony": "Bryony",
+        "edwin": "Edwin", "hugh": "Hugh",
+    ]
+    public static func normalized(_ raw: String) -> String {
+        let v = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return labels[v] != nil ? v : "heart"
+    }
+}
+
 /// One voice the listener can pick: a stage of the registry and its `voice` parameter, with a short friendly sample.
 public struct VoiceOption: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -101,7 +194,20 @@ public final class VoiceChoiceStore: @unchecked Sendable {
     public static let retiredStageIDs: Set<String> = ["avspeech", "tiny-voca"]
     public let file: URL
     private let lock = NSLock()
+    private var stateGeneration: UInt64 = 0
     public init(file: URL) { self.file = file }
+
+    /// Normalize one setting used directly (boot, listener configuration, speaker, preview, per-item resolution): retired stages
+    /// fall back to bundled natural rotation; a bare Mesm setting (no voice parameter) means "auto"; every other setting is kept.
+    public static func normalized(_ setting: StageSetting) -> StageSetting {
+        guard !retiredStageIDs.contains(setting.id) else { return VoiceCatalog.defaultOption.setting }
+        var out = setting
+        if out.id == VoiceCatalog.bundledStageID {
+            if case .string(let v)? = out.params["voice"], !v.isEmpty { return out }
+            out.params["voice"] = .string("auto")
+        }
+        return out
+    }
 
     /// What was saved, nil when nothing usable is there (no file, garbage, an empty stage id).
     public func saved() -> StageSetting? {
@@ -112,22 +218,25 @@ public final class VoiceChoiceStore: @unchecked Sendable {
     /// The setting to speak with: the saved one if it is not retired and the registry knows its stage, else the bundled Mesm default.
     /// A bare StageSetting(id: "mesm") (the Components page saved no voice parameter) means natural rotation ("auto"), never a silent single Heart pin.
     public func current(knownStages: Set<String>? = nil) -> StageSetting {
-        if let s = saved(), !Self.retiredStageIDs.contains(s.id), knownStages?.contains(s.id) ?? true {
-            var out = s
-            if out.id == VoiceCatalog.bundledStageID {
-                if case .string(let v)? = out.params["voice"], !v.isEmpty { return out }
-                out.params["voice"] = .string("auto")
-            }
-            return out
-        }
+        if let s = saved(), !Self.retiredStageIDs.contains(s.id), knownStages?.contains(s.id) ?? true { return Self.normalized(s) }
         return VoiceCatalog.defaultOption.setting
     }
-    /// Account switch: forget the saved choice file (downloaded models are model-store data and stay).
-    public func wipe() { try? FileManager.default.removeItem(at: file) }
-    public func save(_ s: StageSetting) {
+    /// The wipe generation: a save that started before an account wipe carries an older generation and is refused, so a stale
+    /// in-flight save can never resurrect the previous account's choice after `wipe()`.
+    public var generation: UInt64 { lock.lock(); defer { lock.unlock() }; return stateGeneration }
+    /// Account switch: forget the saved choice file (downloaded models are model-store data and stay), serialized with saves.
+    public func wipe() {
         lock.lock(); defer { lock.unlock() }
+        stateGeneration &+= 1
+        try? FileManager.default.removeItem(at: file)
+    }
+    @discardableResult
+    public func save(_ s: StageSetting, expecting generation: UInt64? = nil) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let generation, generation != stateGeneration { return false }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(s) { try? d.write(to: file, options: .atomic) }
+        guard let d = try? JSONEncoder().encode(s) else { return false }
+        do { try d.write(to: file, options: .atomic); return true } catch { return false }
     }
 }
 
@@ -359,10 +468,11 @@ public extension StageRegistry {
     func makeSpeaker(_ config: LabConfiguration, log: EventLog, readiness: VoiceReadiness = Voices.readiness,
                      firstSoundSeconds: Double = Voices.firstSoundSeconds, allowFallback: Bool = true) throws -> Voice {
         if LabEnvironment.virtualAudio { return VirtualSpeech() }
+        var config = config
+        if let v = config.setting(.voice) { config.set(.voice, VoiceChoiceStore.normalized(v)) }      // direct retired settings cannot reach a retired stage
         var bundled = config
         bundled.set(.voice, VoiceCatalog.defaultOption.setting)
         let fallback: () throws -> Voice = { [self] in try make(.voice, as: Voice.self, bundled) }
-        if config.setting(.voice)?.id == "avspeech" { return try fallback() }
         guard let s = config.setting(.voice), VoiceCatalog.neuralStageIDs.contains(s.id) else { return try make(.voice, as: Voice.self, config) }
         let name = VoiceCatalog.option(matching: s)?.id ?? s.id
         guard let registered = stages(.voice).first(where: { $0.id == s.id }) else {
@@ -398,7 +508,7 @@ public extension ChoirApp {
     }
 
     static func resolveVoiceSetting(_ preference: StageSetting, requested: String) -> StageSetting {
-        var out = preference
+        var out = VoiceChoiceStore.normalized(preference)
         if out.id == VoiceCatalog.bundledStageID {
             let current = mesmVoiceParam(out)
             if current == nil || current == "auto" || current == "" {

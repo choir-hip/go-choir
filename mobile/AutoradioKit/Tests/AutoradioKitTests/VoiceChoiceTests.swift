@@ -83,6 +83,42 @@ final class VoiceChoiceTests: XCTestCase {
         XCTAssertEqual(s.current(), StageRegistry.listenerConfiguration().setting(.voice))
         XCTAssertFalse(StageRegistry.builtIn().stages(.voice).contains { $0.id == "avspeech" })
     }
+    func testWipeRefusesStaleSavesAndAllowsAFreshChoice() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        let s = VoiceChoiceStore(file: f)
+        let miles = StageSetting(id: "mesm", params: ["voice": .string("miles")])
+        XCTAssertTrue(s.save(miles))
+        let oldGeneration = s.generation
+        s.wipe()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.path))
+        XCTAssertFalse(s.save(miles, expecting: oldGeneration), "a save begun before the wipe is refused")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.path), "the stale save did not resurrect the file")
+        XCTAssertEqual(s.current(), VoiceCatalog.defaultOption.setting)
+        XCTAssertTrue(s.save(miles, expecting: s.generation), "a choice made after the wipe is saved")
+        XCTAssertEqual(s.current(), miles)
+    }
+
+    func testDirectRetiredConfigurationsAndSpeakersAreNormalizedToBundledRotation() throws {
+        let tiny = StageSetting(id: "tiny-voca", params: ["voice": .string("F2")])
+        let apple = StageSetting(id: "avspeech")
+        XCTAssertEqual(VoiceChoiceStore.normalized(tiny), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(VoiceChoiceStore.normalized(apple), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(VoiceChoiceStore.normalized(StageSetting(id: VoiceCatalog.bundledStageID)), StageSetting(id: VoiceCatalog.bundledStageID, params: ["voice": .string("auto")]))
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: tiny).setting(.voice), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: apple).setting(.voice), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: StageSetting(id: VoiceCatalog.bundledStageID)).setting(.voice)?.params["voice"], .string("auto"))
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        var c = rt.configuration; c.set(.voice, tiny); rt.setConfiguration(c)
+        XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "a direct retired configuration normalizes in setConfiguration")
+        let bundled = FakeVoice(.ok)
+        let r = registry(neural: nil, bundled: bundled)
+        XCTAssertTrue(try r.makeSpeaker(config(tiny), log: log(), readiness: MemoryReadiness()) === bundled)
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(tiny, requested: "miles").id, VoiceCatalog.bundledStageID)
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(tiny, requested: "miles").params["voice"], .string("miles"))
+    }
+
     func testBareSavedMesmSettingNormalizesToNaturalRotationAtBoot() throws {
         let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("voice-choice.json")

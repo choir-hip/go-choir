@@ -14,7 +14,7 @@ import { accountGeneration, nativeLater } from './api.ts';
 import { kickSearch, testSearch } from './search-kick.ts';
 import { clock } from './clock.ts';   // the time a data source may know: the device's own, handed in as a fact
 import { noVoice, type ModelTest, type VoiceFacts } from './onboarding.ts';
-import { deviceMemoryLabel, forFirstRun, needsForDevice, requiredStorageBytes, selectForDevice, setupBytes, sizeLabel, storageHeadroom, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
+import { deviceMemoryLabel, fitsDeviceMemory, forFirstRun, needsForDevice, requiredStorageBytes, selectForDevice, setupBytes, sizeLabel, storageHeadroom, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
 
 export { sizeLabel };
 export type ModelRow = {
@@ -193,13 +193,19 @@ export function modelsView(f: VoiceFacts, searchPresent: boolean | null, rev: nu
   const deviceParts = [deviceTierLabel, free > 0 ? `About ${sizeLabel(free)} of storage is free` : ''].filter((x) => x !== '');
   const deviceNote = deviceParts.length > 0 ? `${deviceParts.join(' · ')}.` : '';
   const voiceJob = offers.find((j) => j.job === 'voice');
-  const voiceFirst = voiceJob ? forFirstRun([voiceJob])[0] : undefined;
-  const rec = voiceFirst ? selectForDevice(voiceFirst, picks, f.memoryBytes) : undefined;
+  // The signed-out welcome's larger-voice offer is an explicit opt-in list, not the automatic first run: it includes withheld
+  // library voices (which forFirstRun keeps out of setup) when they fit this phone and can be pressed now, each with its size.
+  const voiceOffer: ModelRow[] = voiceJob
+    ? voiceJob.options
+      .filter((o) => !o.ready && fitsDeviceMemory(o, f.memoryBytes))
+      .map((o) => row(f, voiceJob, o, 'voice', blocked))
+      .filter((r) => r.canDownload)
+    : [];
   return {
     jobs, rev, voiceReady: f.voiceReady, includedVoice: f.includedVoice === true, hearingReady: f.hearingReady, setupTotal: first.total, lines: first.lines,
     deviceNote, storageWarning: storageHeadroom(offers, picks, f.freeStorageBytes, f.memoryBytes).warning,
     voiceNote: offers.some((j) => j.job === 'voice') && !forFirstRun(offers).some((j) => j.job === 'voice') ? (f.includedVoice === true ? MESM_VOICE_NOTE : VOICE_NOTE) : '',
-    voiceOffer: voiceJob && rec ? [row(f, voiceJob, rec, 'voice', blocked)] : [],
+    voiceOffer,
     state, status, statusNote,
     need: offering ? need.files.map((x) => ({ id: x.id, text: `${joined(x.titles)}, ${sizeLabel(x.bytes)}`, credit: '' })) : [],
     needIds: offering && headroom.fits ? needed.join(',') : '',

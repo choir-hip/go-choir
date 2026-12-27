@@ -1121,6 +1121,29 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// Forget what was queued behind the programme (sign-out: the previous account's texts must not play).
     public func clearQueue() { lock.lock(); queue.removeAll(); lock.unlock() }
     public var queuedTexts: [String] { lock.lock(); defer { lock.unlock() }; return queue.map(\.id) }
+    /// Account switch/sign-out: cancel any lookahead or prefetch (including a docGen-nil prefetch), drop completed synthesized
+    /// PCM in `ahead`, clear queue/document/document voice, stop the nodes and clear the playhead — unconditionally, whether or
+    /// not any deck item is current. Installed voice models are untouched.
+    public func resetForAccountSwitch() {
+        let old = st.write { s -> Task<Void, Never>? in
+            let o = s.loop; s.loop = nil; s.epoch += 1
+            s.document = ProgrammeDocument(id: "none", title: "", blocks: [])
+            s.blockIndex = 0; s.resumeAt = nil; s.jumpTo = nil; s.level = .play; s.userPaused = true; s.systemPause = false
+            s.docGen += 1; s.remainderCache = nil; s.artworkDoc = ""; s.artworkURL = ""
+            return o
+        }
+        old?.cancel()
+        cancelAllLookahead()
+        lock.lock(); documentVoice = nil; queue.removeAll(); lock.unlock()
+        lastBlockEnd.write { $0 = nil }
+        setFailure(nil)
+        audio.stopVoice()
+        audio.programmeStop()
+        audio.clearPlayhead()
+        onChange?()
+    }
+    /// Tests: whether any synthesized PCM task (completed or in flight) is still cached for the next block.
+    var hasAheadForTesting: Bool { ahead.read { $0 != nil } }
     private func dequeue() -> ProgrammeDocument? { lock.lock(); defer { lock.unlock() }; return queue.isEmpty ? nil : queue.removeFirst() }
 
     func playBlock(_ b: ProgrammeBlock) async { _ = await playBlock(b, index: blockIndex) }
@@ -1256,10 +1279,11 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a?.task; a = Ahead(key: key, docGen: gen, task: task); return o }
         old?.cancel()
     }
-    private func cancelLookahead() {
+    private func cancelAllLookahead() {
         let old = ahead.write { a -> Ahead? in let o = a; a = nil; return o }
         old?.task.cancel()
     }
+    private func cancelLookahead() { cancelAllLookahead() }
     /// A new document cancels lookaheads for the previous document; a prefetch (`docGen` nil) for the incoming one stays.
     private func cancelDocLookahead() {
         let old = ahead.write { a -> Ahead? in

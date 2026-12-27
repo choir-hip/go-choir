@@ -322,7 +322,41 @@ describe('device-aware models', () => {
     expect(v.voiceOffer.map((o) => o.id)).toEqual(['voice-small']);
     const unknown = firstRunLines({ ...f, offers: withMemory() }, {});
     expect(unknown.lines.map((x) => x.text)).toEqual(['Big voice, 800 MB', 'Ear, 500 MB']);
-    expect(view({ ...f, offers: withMemory() }).voiceOffer.map((o) => o.id)).toEqual(['voice-big']);
+    expect(view({ ...f, offers: withMemory() }).voiceOffer.map((o) => o.id)).toEqual(['voice-big', 'voice-small'], 'explicit opt-in lists every compatible downloadable voice');
+  });
+  test('signed-out fresh install voiceOffer opens withheld larger voices with sizes and no automatic fetch', async () => {
+    const withheldVoice: OfferJob = { job: 'voice', group: 'voice', host: 'Hugging Face', options: [
+      opt('kokoro-82m-ane', 'Kokoro 82M ANE v3 (Core ML)', 362_000_000, { withheld: true, credit: 'Kokoro credit' }),
+      opt('phonon-31m', 'Phonon 31M (Gradium, Core ML)', 173_000_000, { withheld: true }),
+      opt('pocket-tts', 'PocketTTS 100M (Kyutai, Core ML)', 300_000_000, { withheld: true }),
+    ] };
+    const facts: VoiceFacts = { ...f, includedVoice: true, offers: [...offers().filter((j) => j.job !== 'voice'), withheldVoice] };
+    const v = view(facts);
+    expect(v.voiceOffer.map((o) => [o.id, o.size, o.canDownload, o.state, o.line, o.tag])).toEqual([
+      ['kokoro-82m-ane', '362 MB', true, 'none', 'Not downloaded', 'Optional'],
+      ['phonon-31m', '173 MB', true, 'none', 'Not downloaded', 'Optional'],
+      ['pocket-tts', '300 MB', true, 'none', 'Not downloaded', 'Optional'],
+    ]);
+    expect(v.needIds.split(',')).not.toContain('kokoro-82m-ane');
+    expect(v.needIds.split(',')).not.toContain('phonon-31m');
+    expect(v.needIds.split(',')).not.toContain('pocket-tts');
+    expect(firstRunLines(facts, {}).lines.map((x) => x.text)).not.toContain('Kokoro 82M ANE v3 (Core ML), 362 MB');
+    expect(v.voiceNote).toContain('included Mesm voices');
+    expect(calls).toEqual([]); expect(files.size).toBe(0);       // drawing the offer starts nothing
+    // An explicit press is the only thing that starts one voice.
+    await modelsAct('download', 'voice', 'phonon-31m', facts, storage);
+    expect(begins().length).toBe(1);
+    expect(begins()[0]).toMatchObject({ op: 'obSetupBegin', only: true, stages: ['voice'], picks: { voice: 'phonon-31m' } });
+  });
+  test('signed-out voiceOffer only lists compatible, downloadable voices', () => {
+    const g: VoiceFacts = { ...f, memoryBytes: 4 * GIB, offers: offers().map((j) => j.job === 'voice' ? { ...j, options: [
+      opt('too-big', 'Too big', 800_000_000, { withheld: true, minMemoryBytes: 8 * GIB }),
+      opt('fits', 'Fits', 200_000_000, { withheld: true, minMemoryBytes: 2 * GIB }),
+      opt('ready-one', 'Already here', 100_000_000, { withheld: false, ready: true }),
+    ] } : j) };
+    expect(view(g).voiceOffer.map((o) => o.id)).toEqual(['fits']);
+    const tight: VoiceFacts = { ...g, memoryBytes: undefined, freeStorageBytes: requiredStorageBytes(200_000_000) - 1 };
+    expect(view(tight).voiceOffer.map((o) => o.id)).toEqual([], 'a voice needing more free space than the phone has is not actionable');
   });
   test('M21 a blocked download records no agreement; after sign-out and with fresh facts without device telemetry the page behaves as before', async () => {
     const tight: VoiceFacts = { ...f, freeStorageBytes: requiredStorageBytes(351_000_000) - 1 };

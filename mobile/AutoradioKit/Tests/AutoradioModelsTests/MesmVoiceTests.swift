@@ -55,13 +55,46 @@ final class MesmVoiceTests: XCTestCase {
         }
     }
 
+    func testAvailableVoicesReportsOnlyCompleteAssets() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("mesm-assets-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let assets = root.appendingPathComponent("Mesm")
+        let files = ["v3/paradee.mjs", "v3/engine/pdn.mjs", "v3/engine/pdn.wasm", "v3/frontend/plx2.mjs", "v3/frontend/plx2_nn.wasm",
+                     "v3/frontend/us.plx2", "v3/frontend/misaki_lite.mjs", "v3/frontend/misaki.js", "v3/frontend/espeak_chain.mjs",
+                     "v3/frontend/tokenizer.mjs", "v3/frontend/tokenizer.json", "v3/models/v3.pdn",
+                     "pv/engine/pdn.mjs", "pv/engine/pdn.wasm", "voices/miles.pdn", "voices/maeve.pdn", "voices/hadley.pdn"]
+        for rel in files {
+            let u = assets.appendingPathComponent(rel)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: u)
+        }
+        try fm.createDirectory(at: root.appendingPathComponent("glue"), withIntermediateDirectories: true)
+        try Data("glue".utf8).write(to: root.appendingPathComponent("glue/mesm.bundle.js"))
+        let old = getenv("MESM_RESOURCE_ROOT").map { String(cString: $0) }
+        setenv("MESM_RESOURCE_ROOT", root.path, 1)
+        defer {
+            if let old { setenv("MESM_RESOURCE_ROOT", old, 1) } else { unsetenv("MESM_RESOURCE_ROOT") }
+        }
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart", "miles", "maeve", "hadley"])
+        try fm.removeItem(at: assets.appendingPathComponent("voices/maeve.pdn"))
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart", "miles", "hadley"], "a missing weight removes that voice from the reported cast")
+        try fm.removeItem(at: assets.appendingPathComponent("pv/engine/pdn.wasm"))
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), ["heart"], "without the pv engine only the Heart voice is available")
+        try fm.removeItem(at: assets.appendingPathComponent("v3/frontend/us.plx2"))
+        XCTAssertEqual(MesmRuntime.shared.bundledVoices(), [], "a broken Heart stack reports no available voices")
+    }
+
     func testAllFourCompactVoicesSynthesizeOnTheSharedWorker() async throws {
         try XCTSkipIf(unstaged, "MESM_RESOURCE_ROOT is not staged")
-        for v in ["heart", "miles", "maeve", "hadley"] {
+        let worker = try MesmRuntime.shared.worker(for: "heart")
+        for v in ["heart", "miles", "maeve", "hadley", "heart"] {
             let (samples, rate, _) = try await MesmVoice.synthesizeOnce("Ready.", voice: v)
             XCTAssertEqual(rate, 24_000)
             XCTAssertGreaterThan(samples.count, 0, "\(v) should synthesize on the shared Mesm worker")
             XCTAssertTrue(samples.allSatisfy { $0.isFinite }, "\(v) samples are finite")
+            let engines = await worker.debugEngineCount()
+            XCTAssertEqual(engines, v == "heart" ? 1 : 2, "one shared Heart engine plus only the active PV engine for \(v)")
         }
     }
 

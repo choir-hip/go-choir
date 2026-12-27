@@ -11,8 +11,10 @@ import AutoradioKit
 // from verified app resources by the native block __mesmReadBase64(path).
 //
 // Memory: one JSContext and one Heart/front-end runtime are shared by all
-// voices (only one Phonon engine is created per installed Phonon voice), so
-// Rotating voices does not duplicate the Heart engine; matches mesm-tts.ts.
+// voices, and only the currently selected voice may keep a Phonon (pv) engine:
+// switching voices drops the previous pv engine and collects it before loading
+// the next, so rotating voices does not duplicate the Heart engine or keep
+// inactive PV engines resident.
 
 public enum MesmError: Error, CustomStringConvertible, LocalizedError {
     case resourcesMissing(String)
@@ -32,78 +34,6 @@ public enum MesmError: Error, CustomStringConvertible, LocalizedError {
         }
     }
     public var errorDescription: String? { description }
-}
-
-public enum MesmResources {
-    /// The checked asset tree {v3,pv,voices,LICENSE,NOTICE} and the generated JS glue, which stays outside that tree:
-    /// the signed app has ExactResources/Resources/Mesm (verified assets) and ExactResources/Resources/MesmGlue/mesm.bundle.js.
-    public static func locate() -> (root: URL, assets: URL, bundle: URL)? {
-        let fm = FileManager.default
-        let main = Bundle.main.bundleURL
-        var assetCandidates: [URL] = []
-        var envRoot: URL?
-        if let env = ProcessInfo.processInfo.environment["MESM_RESOURCE_ROOT"], !env.isEmpty {
-            let r = URL(fileURLWithPath: env, isDirectory: true)
-            envRoot = r
-            assetCandidates.append(r.appendingPathComponent("Mesm", isDirectory: true))
-            assetCandidates.append(r)
-            assetCandidates.append(r.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
-        }
-        assetCandidates.append(main.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
-        assetCandidates.append(main.appendingPathComponent("Resources/Mesm", isDirectory: true))
-        assetCandidates.append(main.appendingPathComponent("Mesm", isDirectory: true))
-        if let res = Bundle.main.resourceURL {
-            assetCandidates.append(res.appendingPathComponent("ExactResources/Resources/Mesm", isDirectory: true))
-            assetCandidates.append(res.appendingPathComponent("Resources/Mesm", isDirectory: true))
-            assetCandidates.append(res.appendingPathComponent("Mesm", isDirectory: true))
-        }
-        func validAssets(_ dir: URL) -> Bool {
-            fm.fileExists(atPath: dir.appendingPathComponent("v3/models/v3.pdn").path)
-                && fm.fileExists(atPath: dir.appendingPathComponent("v3/frontend/tokenizer.json").path)
-        }
-        func validBundle(_ u: URL) -> Bool {
-            guard let attrs = try? fm.attributesOfItem(atPath: u.path),
-                  let size = attrs[.size] as? NSNumber else { return false }
-            return size.intValue > 0
-        }
-        var seen = Set<String>()
-        let parent = { (assets: URL) -> URL in assets.deletingLastPathComponent() }
-        for assets in assetCandidates where validAssets(assets) {
-            if seen.contains(assets.path) { continue }
-            seen.insert(assets.path)
-            let p = parent(assets)
-            var bundles: [URL] = [
-                p.appendingPathComponent("MesmGlue/mesm.bundle.js"),
-                p.appendingPathComponent("glue/mesm.bundle.js"),
-                p.appendingPathComponent("mesm.bundle.js"),
-            ]
-            if let e = envRoot {
-                bundles.append(contentsOf: [
-                    e.appendingPathComponent("MesmGlue/mesm.bundle.js"),
-                    e.appendingPathComponent("glue/mesm.bundle.js"),
-                    e.appendingPathComponent("mesm.bundle.js"),
-                ])
-            }
-            if let b = bundles.first(where: validBundle) {
-                return (p, assets, b)
-            }
-        }
-        return nil
-    }
-}
-
-public enum MesmCast {
-    /// The compact rotation cast bundled in the app (shared COMPACT_ROTATION_CAST).
-    public static let bundled: [String] = VoiceCatalog.bundledMesmCast
-    public static let labels: [String: String] = [
-        "heart": "Heart", "miles": "Miles", "maeve": "Maeve", "hadley": "Hadley",
-        "wren": "Wren", "everly": "Everly", "trevor": "Trevor", "bryony": "Bryony",
-        "edwin": "Edwin", "hugh": "Hugh",
-    ]
-    public static func normalized(_ raw: String) -> String {
-        let v = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return labels[v] != nil ? v : "heart"
-    }
 }
 
 /// Per-voice level and join settings, matching `voice-choice.ts` `VOICES` (the publisher's voices.json).
@@ -352,6 +282,12 @@ final class MesmWorker: @unchecked Sendable {
         let voiceJSON = scriptString(voice)
         let textJSON = scriptString(text)
         let speed = max(0.5, min(3.0, Double(rate)))
+        // Select the voice first (dropping any previous Phonon engine), then collect before loading the next engine.
+        let evicted = ctx.evaluateScript("MesmNative.selectVoice(\(voiceJSON))")
+        if !lastError.isEmpty { let e = lastError; lastError = ""; resetContext(); throw MesmError.script(e) }
+        if evicted?.isBoolean == true, evicted?.toBool() == true {
+            JSGarbageCollect(ctx.jsGlobalContextRef)
+        }
         let script = """
         globalThis.__mesmErr = null; globalThis.__mesmOut = null; globalThis.__mesmBusy = true;
         MesmNative.synthBase64(\(voiceJSON), \(textJSON), \(speed)).then(b64 => { globalThis.__mesmOut = b64; globalThis.__mesmBusy = false; },
@@ -392,6 +328,17 @@ final class MesmWorker: @unchecked Sendable {
             }
         }, onCancel: { flag.cancel() })
     }
+
+    /// Tests: JS-side engine count (1 shared Heart, plus at most 1 active Phonon engine).
+    func debugEngineCount() async -> Int {
+        ensureThread()
+        return await withCheckedContinuation { (cont: CheckedContinuation<Int, Never>) in
+            enqueue { [self] in
+                let v = ctx?.evaluateScript("MesmNative.engineCount()")
+                cont.resume(returning: Int(v?.toInt32() ?? 0))
+            }
+        }
+    }
 }
 
 public final class MesmRuntime: @unchecked Sendable {
@@ -399,23 +346,16 @@ public final class MesmRuntime: @unchecked Sendable {
     private let lock = NSLock()
     private var workerInstance: MesmWorker?
 
-    public func bundledVoices() -> [String] {
-        guard let r = MesmResources.locate() else { return [] }
-        let fm = FileManager.default
-        return MesmCast.bundled.filter { v in
-            v == "heart" || fm.fileExists(atPath: r.assets.appendingPathComponent("voices/\(v).pdn").path)
-        }
-    }
+    public func bundledVoices() -> [String] { MesmResources.availableVoices() }
 
     func worker(for voice: String) throws -> MesmWorker {
         let v = MesmCast.normalized(voice)
         guard let r = MesmResources.locate() else {
             throw MesmError.resourcesMissing("Resources/Mesm and Resources/MesmGlue (v3/, pv/, voices/, LICENSE, NOTICE, mesm.bundle.js)")
         }
-        let fm = FileManager.default
-        guard v == "heart" || fm.fileExists(atPath: r.assets.appendingPathComponent("voices/\(v).pdn").path) else {
-            throw MesmError.voiceNotInstalled(v)
-        }
+        let available = MesmResources.availableVoices()
+        if !available.contains("heart") { throw MesmError.resourcesMissing("the Heart Mesm assets (v3 engine/model/frontend) are incomplete") }
+        guard available.contains(v) else { throw MesmError.voiceNotInstalled(v) }
         lock.lock(); defer { lock.unlock() }
         if let w = workerInstance { return w }
         let w = MesmWorker(root: r.root, assets: r.assets, bundle: r.bundle)
