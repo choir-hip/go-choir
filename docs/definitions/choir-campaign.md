@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 8c7be4daac
+  source_ref: origin/main 9b27d6b7fc
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C29
-    calibration_claim: 20261227T1319Z-exact3-iphone-engine-verdict
-    claim: A simultaneous iPhone collapse corresponds to a dropped delivery in apply_native_size.
-    test: Match process and node across engine verdicts and final image heights.
+    id: K26-C30
+    calibration_claim: 20261227T1442Z-exact3-iphone-layout-ack
+    claim: Waiting for applied height before measuring the next view keeps both iPhone charts visible.
+    test: Four simultaneous arrivals, both stagger orders and before attachment. Check pixels and post counts.
     edge: missing_oracle
-    delta_o: Four joint losses matched revision 1 against scene 2. All six control measurements were accepted.
-    scope_if_supported: Instrumented physical iPhone using buffered frames.
+    delta_o: Seven physical launches had both 336 pt charts, label ink and exactly two posts each.
+    scope_if_supported: One iPhone window, unconstrained intrinsic sizes, buffered fixture.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Swift caches queued sizes even when the displayed revision advances before engine delivery.
-    main_uncertainty: Can a live mount recover its size without stale replay or a publication loop?
-    next_observation: Compare fresh-revision sizing with both stagger controls and replacement.
+    believed_state: Applied layout can pace measurements while retaining the engine revision check.
+    main_uncertainty: Can a constrained or replaced view strand another widget?
+    next_observation: Measure the second chart while the first cannot reach its intrinsic height.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test fresh measurement for the surviving mount while preserving stale refusal.
+  next_action: Test constrained sizing and removal before relying on provider coordination.
 receipts: []
 ---
 

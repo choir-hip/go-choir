@@ -1125,3 +1125,9 @@ The owner reopened feasibility research around a dynamic Texture. The shipping
 pin and parked cutover stand. See the [port closure experiment](../evidence/exact3-port-texture.md)
 for the X3WD reactive program, upstream sources, cross-runtime results and
 mobile proof still owed. Try upstream widget hosting before porting the shell.
+
+On iPhone at f120c7b3c7, a successful native size post only proves
+enqueue. Another measurement can advance the displayed revision before
+delivery. Preserve stale rejection. Waiting for applied layout worked in
+seven unconstrained [Port Live 16 trials](../evidence/exact3-port-texture.md#port-live-16-waiting-for-layout-on-iphone).
+A constrained view may never acknowledge its requested height.

@@ -6,7 +6,11 @@ kind: experiment
 p: 0.7
 settle_by: 2026-12-30T14:00Z
 evidence_source: Port Live 16 physical iPhone captures with Swift post counts
-status: open
+status: settled
+settled: 2026-12-27T14:54Z
+outcome: true
+evidence: Port Live 16 ack-check.py passed seven physical launches, 14 full allocations with label ink and 14 posts.
+brier: 0.09
 ---
 
 A provider that waits for the first requested height to reach layout

@@ -1822,3 +1822,22 @@ after a drop. Preserve the engine check. Test a fresh measurement on the
 new displayed revision for the same live mount, rejecting replacement,
 removal and superseded values. Check for redundant publication loops.
 The trace does not establish production frequency or prove recovery.
+
+### Port Live 16, waiting for layout on iPhone
+
+At f120c7b3c7 the provider queued the latest fit per attached view in
+one window. After posting a height it waited for layout within half a
+point of that height or a width change. Detach released the slot.
+The engine revision check stayed intact. The Swift trace counts posts,
+not engine acceptance. The evidence of application is the final capture.
+
+Four joint launches (14812, 14835, 14836, 14837), forward (14827),
+reverse (14829) and before attachment (14830) passed the same check.
+Each had two posts, one per view, and two 1170 × 1008 pixel captures
+at y 123 and 471 points. The title and 360/270 label regions had ink.
+This checks geometry and nonempty regions, not OCR or accessibility.
+The previous four joint launches each lost one allocation.
+
+These are buffered frames in a diagnostic provider. A view that stays
+attached at a constrained height could block unrelated work indefinitely.
+Test that boundary before adopting the queue. No release host decision.
