@@ -200,6 +200,12 @@ func stateSplitNeeded(dbPath string) (bool, error) {
 
 func migrateHeaderBodySplitIfNeeded(dbPath string, progress func(uint64)) error {
 	statePath := StateDBPath(dbPath)
+	// Version compatibility fence before split recovery/migration mutates the
+	// file: a future/unknown marker or malformed marker refuses before any
+	// rename/stage/floor write; legacy schema v1 and an interrupted swap pass.
+	if err := checkStoreVersionFenceBeforeOpen(statePath, deriveTextureWorkspacePath(dbPath)); err != nil {
+		return fmt.Errorf("store: header-body-split: version compatibility fence: %w", err)
+	}
 	// The state phase reports rows copied; the partition phase continues the
 	// same monotone counter from where it ended, so the gate's progress never
 	// stalls between the two.

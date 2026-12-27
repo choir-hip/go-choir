@@ -218,6 +218,13 @@ func openStore(dbPath string) (*Store, error) {
 	priorReceipt, priorFound, priorReadErr := storeschema.Read(filepath.Join(sidecar, storeschema.File))
 	priorHadData := !freshStore || workspaceHoldsData(sidecar)
 
+	// Version compatibility fence before any mutation: real store markers,
+	// prior-writer receipt and floor are read-only checked before split
+	// recovery, SQLite open, DDL or receipt/floor writes. Genesis passes; a
+	// legacy pre-receipt workspace and pre-split schema v1 are migratable.
+	if err := checkStoreVersionFenceBeforeOpen(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
+	}
 	// The store floor (storeschema/floor.go): a binary below it never opens
 	// the store, and refuses before any DDL or receipt write.
 	if err := storeschema.CheckFloor(sidecar); err != nil {
@@ -229,6 +236,9 @@ func openStore(dbPath string) (*Store, error) {
 	// older snapshot) and every boot pass here; a split file is a cheap check.
 	if err := migrateHeaderBodySplitIfNeeded(dbPath, nil); err != nil {
 		return nil, err
+	}
+	if err := checkStoreVersionFenceAfterSplit(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
 	}
 
 	doneOpen := objectgraph.BootPhase("store: open", "workspace-open")

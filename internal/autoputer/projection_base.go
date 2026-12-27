@@ -3,7 +3,6 @@ package autoputer
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/recoveryplan"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 // Guest planner refusal kinds. The host maps these onto its durable recovery
@@ -199,23 +199,39 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		return recoveryplan.RecoveryPlan{Action: recoveryplan.RecoveryResume, TargetSequence: targetSeq, TailEvents: targetSeq, Reason: "no snapshot; bounded genesis replay"}, false, nil
 	}
 
-	// Install the snapshot as the state file. The empty store opened by the
-	// caller is closed and its (empty) files removed first.
+	// Version compatibility fence before any live mutation: the live
+	// workspace's receipt/floor must be compatible with this reader, and the
+	// snapshot's own markers/captured floor/head are checked inside Verify on
+	// the staging copy before it is installed or the live state is touched.
+	workspace := choirstore.TextureWorkspacePath(storePath)
 	if live != nil {
-		if err := live.Close(); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: close empty store before snapshot restore: %w", err)
-		}
+		workspace = live.TexturePath()
 	}
-	for _, name := range []string{statePath, statePath + "-wal", statePath + "-shm"} {
-		if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: clear empty state before snapshot restore: %w", err)
-		}
+	fenceReg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return recoveryplan.RecoveryPlan{}, false, err
 	}
+	if err := versionfence.CheckWorkspacePath(ctx, workspace, fenceReg); err != nil {
+		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore version fence: "+err.Error(), 0)
+	}
+	// Install into staging files first; the live empty store and its state
+	// file are only closed/replaced after the snapshot is fully verified. A
+	// refused fence/head/marker leaves the original live store untouched.
+	stagingState := filepath.Join(storeDir, "restore-staging-"+filepath.Base(statePath))
+	stagingPartitions := filepath.Join(storeDir, "restore-staging-partitions")
+	cleanupStaging := func() {
+		for _, name := range []string{stagingState, stagingState + "-wal", stagingState + "-shm"} {
+			_ = os.Remove(name)
+		}
+		_ = os.RemoveAll(stagingPartitions)
+	}
+	cleanupStaging()
 	rcfg := snapshot.RestoreConfig{
-		ComputerID: computerID, DestPath: statePath, Source: events, Chunks: chunks, Cipher: cipher,
+		ComputerID: computerID, DestPath: stagingState, Source: events, Chunks: chunks, Cipher: cipher,
 		MaxSequence: targetSeq,
-		// The store's partitions: emptied, then the snapshot's installed.
-		PartitionDir: choirstore.TelemetryPartitionDir(storePath),
+		// The snapshot's partitions go to a staging directory and are swapped
+		// into the store only after the snapshot is verified and installed.
+		PartitionDir: stagingPartitions,
 		// The chunks are authenticated by their seal; this checks the restored
 		// file against the record: a version 1 record's logical witness, a
 		// version 2 record's head row (its page digest is checked by the install
@@ -231,11 +247,62 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 	}
 	record, err := snapshot.Install(ctx, rcfg, candidates)
 	if err != nil {
+		cleanupStaging()
+		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
+	}
+	// The snapshot installed into staging: close the empty live store and
+	// swap state/partitions into place, rolling the old state back if the
+	// state rename fails.
+	if live != nil {
+		if err := live.Close(); err != nil {
+			cleanupStaging()
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: close empty store before snapshot restore: %w", err)
+		}
+	}
+	backupState := statePath + ".restore-old"
+	for _, name := range []string{backupState, backupState + "-wal", backupState + "-shm"} {
+		_ = os.Remove(name)
+	}
+	movedOld := false
+	if _, statErr := os.Lstat(statePath); statErr == nil {
+		if err := os.Rename(statePath, backupState); err != nil {
+			cleanupStaging()
+			if live != nil {
+				_ = live.Reopen(storePath)
+			}
+			return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore: move old state aside: "+err.Error(), 0)
+		}
+		movedOld = true
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, statErr := os.Lstat(statePath + suffix); statErr == nil {
+				_ = os.Rename(statePath+suffix, backupState+suffix)
+			}
+		}
+	}
+	if err := os.Rename(stagingState, statePath); err != nil {
+		if movedOld {
+			_ = os.Rename(backupState, statePath)
+		}
+		cleanupStaging()
 		if live != nil {
 			_ = live.Reopen(storePath)
 		}
-		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
+		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore: install state file: "+err.Error(), 0)
 	}
+	actualPartitions := choirstore.TelemetryPartitionDir(storePath)
+	_ = os.RemoveAll(actualPartitions)
+	if _, statErr := os.Stat(stagingPartitions); statErr == nil {
+		if err := os.MkdirAll(filepath.Dir(actualPartitions), 0o755); err != nil {
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: create partition directory: %w", err)
+		}
+		if err := os.Rename(stagingPartitions, actualPartitions); err != nil {
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: install snapshot partitions: %w", err)
+		}
+	}
+	for _, name := range []string{backupState, backupState + "-wal", backupState + "-shm"} {
+		_ = os.Remove(name)
+	}
+	cleanupStaging()
 	if live != nil {
 		if err := live.Reopen(storePath); err != nil {
 			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: reopen restored store: %w", err)

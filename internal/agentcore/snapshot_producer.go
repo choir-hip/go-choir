@@ -898,9 +898,14 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 			if walLimit <= 0 {
 				return snapshot.Ref{}, fmt.Errorf("snapshot: no free space above the %d-byte floor for the pinned log to grow into", snapshotFreeFloor)
 			}
+			floor, err := store.StoreFloor()
+			if err != nil {
+				return snapshot.Ref{}, fmt.Errorf("snapshot: read store floor: %w", err)
+			}
 			ref, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
 				ComputerID: computerID,
 				DB:         store.ReadDB(),
+				StoreFloor: floor,
 				// The head is the first statement of the read transaction that
 				// streams the pages; the restore reads the head row of the
 				// installed file and compares it with this one.

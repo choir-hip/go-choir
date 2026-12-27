@@ -456,7 +456,23 @@ cutover.
   content table, future floor/receipt, missing/ambiguous projection head and
   wrong snapshot identity/computer/head/sequence refuse; migrated shared
   revisions reopen with exact byte parity and rollback restores exact original
-  bytes and fingerprint.
+  bytes and fingerprint. The store schema marker (legacy migratable v1 and
+  current v2, reader epoch 7) is separate from the persisted writer receipt: a
+  prior-writer receipt at or below the reader is a safe legacy upgrade, a
+  future receipt/floor refuses, a nil registry returns `ErrMalformed`, and an
+  empty `content_sharing` marker is malformed. `store.Open`/`Reopen` and split
+  recovery enforce the real boundary read-only before split/DDL/receipt/floor
+  mutation (preserving genesis, legacy v1 and interrupted split recovery);
+  `updater.Apply`/`restorePrior` enforce it before staging/swapping/restart;
+  boot snapshot restore stages state/partitions and verifies markers, exact
+  snapshot identity/head and captured `StoreFloor` before touching the live
+  store, and staged rematerialize checks the live store before staging.
+  `EnableTextureContentSharing` writes the floor at reader epoch 7 before its
+  marker/tables/first shared reference so an older epoch/release is refused.
+  Local disposable fixtures prove caller refusals leave original and running
+  state untouched plus old/current/reopen/snapshot+tail controls. The fence is
+  still not deployed or proved live, vmctl is not wired, and a same-epoch (7)
+  pre-marker binary is not distinguishable by floor alone.
 - `internal/isolatedmigration` copies a sealed production-schema store into a
   fresh workspace, leaves the source untouched (verified by hash and logical
   table fingerprint), runs a migration only on the working copy, records
@@ -563,12 +579,16 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   only when the caller supplies an immutable snapshot; production continues
   reading the live host file, and the front clock seam defaults to wall time.
 - Version fence is verified at real isolated restore/reopen boundaries with a
-  production-schema disposable fixture (future schema/marker/floor/receipt,
-  missing/ambiguous head, wrong snapshot identity/head refusal, migrated
-  reopen parity and exact rollback), but the fence is not yet wired into
-  `store.Open`, updater boot, snapshot restore or vmctl as a production boot
-  gate; the existing store epoch 7 still has no live per-kind fence. Isolated
-  migration tests use a production-schema fixture copy, not the Paper store.
+  production-schema disposable fixture and is now enforced locally in
+  `store.Open`/`Reopen`, split recovery, updater `Apply`/`restorePrior`, boot
+  snapshot restore and staged rematerialize (fake/synthetic updater receipt
+  fixtures without a state file keep their prior receipt/floor checks; the
+  fence also reads real store markers when a state file is present). It is
+  still not deployed or proved live, vmctl is not wired, and the existing
+  store epoch 7 still has no live per-kind fence beyond store/content markers;
+  a same-epoch (7) binary predating content sharing is not distinguishable by
+  floor alone. Isolated migration and restore tests use production-schema
+  disposable fixture copies, not the Paper store.
 - No isolated sealed measurement of the Paper has been run; the claim remains
   open. Corpus typed Postgres tables, incremental world-machine aggregates and
   the new projection epoch for the Paper are not built or activated here.
@@ -596,11 +616,13 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   and a store/epoch fence that refuses a binary or restore that does not know a
   kind's marker/schema, instead of reading it as empty. The version fence now
   reads real store/workspace markers and snapshot identity/head and is proven
-  on isolated restore/reopen fixtures, but wiring it into production boot/
-  restore paths and per-kind declarations beyond the store/content markers is
-  still not done. Restore must name the snapshot identity/head and verify it
-  before replay; the sealed-copy diagnostic refuses ambiguity rather than
-  guessing.
+  on isolated restore/reopen fixtures; it is wired into local `store.Open`/
+  `Reopen`, updater apply/recovery, boot snapshot restore and staged restore
+  fixtures, but not deployed, not wired into vmctl, and per-kind declarations
+  beyond the store/content markers are still not done. Restore names the
+  snapshot identity/head and verifies markers, identity and captured floor
+  before mutation/replay; the sealed-copy diagnostic refuses ambiguity rather
+  than guessing.
 - **Ranking parity at a fixed head and clock.** Moving corpus/read models
   (front ranking, prominence, corrections, expiry) to host tables or archive
   reads must be provably identical at the same tape head and an explicit

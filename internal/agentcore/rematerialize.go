@@ -21,6 +21,7 @@ import (
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/storeschema"
 	"github.com/yusefmosiah/go-choir/internal/updater"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 var ErrRematerializeUnavailable = errors.New("tape rematerialize unavailable")
@@ -89,6 +90,17 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	originalWorkspace := strings.TrimSpace(rt.store.TexturePath())
 	if originalMarker == "" || originalWorkspace == "" {
 		return report, fmt.Errorf("%w: original realization paths are required", ErrRematerializeUnavailable)
+	}
+	// Version compatibility fence before staging or flipping anything: the
+	// live state markers/receipt/floor must be compatible with this reader;
+	// the restored snapshot is fenced inside VerifySnapshotFile before the
+	// staged file is installed.
+	fenceReg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return report, err
+	}
+	if err := versionfence.CheckStorePath(ctx, rt.store.StatePath(), originalWorkspace, fenceReg); err != nil {
+		return report, fmt.Errorf("rematerialize: live store version fence: %w", err)
 	}
 	stagingRoot := filepath.Join(filepath.Dir(originalMarker), "rematerialize-staging-"+time.Now().UTC().Format("20060102T150405.000000000Z"))
 	stagedMarker := filepath.Join(stagingRoot, filepath.Base(originalMarker))

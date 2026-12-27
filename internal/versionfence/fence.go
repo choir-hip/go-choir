@@ -51,22 +51,27 @@ func (m KindMarker) Validate() error {
 // schema instead of reading it as empty.
 type Registry struct {
 	Epoch uint64
-	kinds map[string]KindSpec
+	// kinds maps a kind to every schema this reader knows for it, so a
+	// legacy migratable schema (for example guest-store v1) and the current
+	// schema (v2) can both be declared without accepting an unknown v3.
+	kinds map[string][]KindSpec
 }
 
 func NewRegistry(epoch uint64, specs []KindSpec) (*Registry, error) {
 	if epoch == 0 {
 		return nil, fmt.Errorf("%w: reader epoch must be positive", ErrMalformed)
 	}
-	r := &Registry{Epoch: epoch, kinds: map[string]KindSpec{}}
+	r := &Registry{Epoch: epoch, kinds: map[string][]KindSpec{}}
 	for _, s := range specs {
 		if strings.TrimSpace(s.Kind) == "" || strings.TrimSpace(s.Schema) == "" || s.MinReaderEpoch == 0 {
 			return nil, fmt.Errorf("%w: incomplete kind spec %+v", ErrMalformed, s)
 		}
-		if _, dup := r.kinds[s.Kind]; dup {
-			return nil, fmt.Errorf("%w: duplicate kind %q", ErrMalformed, s.Kind)
+		for _, existing := range r.kinds[s.Kind] {
+			if existing.Schema == s.Schema {
+				return nil, fmt.Errorf("%w: duplicate kind/schema %q/%q", ErrMalformed, s.Kind, s.Schema)
+			}
 		}
-		r.kinds[s.Kind] = s
+		r.kinds[s.Kind] = append(r.kinds[s.Kind], s)
 	}
 	return r, nil
 }
@@ -82,21 +87,30 @@ func (r *Registry) CheckMarker(m KindMarker) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	spec, ok := r.kinds[m.Kind]
+	specs, ok := r.kinds[m.Kind]
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrUnknownKind, m.Kind)
 	}
-	if m.Schema != spec.Schema {
-		return fmt.Errorf("%w: %s marker schema %q, reader knows %q", ErrUnknownSchema, m.Kind, m.Schema, spec.Schema)
+	var spec *KindSpec
+	known := make([]string, 0, len(specs))
+	for i := range specs {
+		known = append(known, specs[i].Schema)
+		if specs[i].Schema == m.Schema {
+			spec = &specs[i]
+			break
+		}
+	}
+	if spec == nil {
+		return fmt.Errorf("%w: %s unknown marker schema %q (newer than this build or unsupported); reader knows %s", ErrUnknownSchema, m.Kind, m.Schema, strings.Join(known, ", "))
 	}
 	if spec.MinReaderEpoch > r.Epoch {
 		return fmt.Errorf("%w: %s requires reader epoch %d, this is %d", ErrFutureSchema, m.Kind, spec.MinReaderEpoch, r.Epoch)
 	}
+	// The marker version is the schema revision carried by the marker, not
+	// the reader's store epoch (the guest store marker is v2 while the
+	// current reader epoch is 7). It must not be a future reader epoch.
 	if m.Version > r.Epoch {
 		return fmt.Errorf("%w: %s marker version %d is above reader epoch %d", ErrFutureSchema, m.Kind, m.Version, r.Epoch)
-	}
-	if m.Version < spec.MinReaderEpoch {
-		return fmt.Errorf("%w: %s marker version %d is below schema reader floor %d", ErrFutureSchema, m.Kind, m.Version, spec.MinReaderEpoch)
 	}
 	return nil
 }
@@ -123,8 +137,11 @@ func (r *Registry) CheckMarkers(markers []KindMarker, required []string) error {
 }
 
 // StoreFence is the fence checked before opening an existing store or
-// restoring one. Floor is the store's recorded floor; Epoch is the reader's
-// build epoch. A floor above the reader refuses. Markers must all check.
+// restoring one. Epoch is the persisted schema receipt's writer epoch (0 when
+// no receipt exists — a legacy workspace before the receipt contract); it
+// describes the prior writer, not the current reader. A prior writer receipt
+// at or below the reader is a safe legacy upgrade; a future receipt or a
+// floor above the reader refuses. Markers must all check.
 type StoreFence struct {
 	Epoch   uint64
 	Floor   uint64
@@ -132,8 +149,11 @@ type StoreFence struct {
 }
 
 func (r *Registry) CheckStore(f StoreFence) error {
-	if r == nil || f.Epoch == 0 || f.Epoch != r.Epoch {
-		return fmt.Errorf("%w: store epoch %d does not match reader %d", ErrStoreEpoch, f.Epoch, r.Epoch)
+	if r == nil {
+		return fmt.Errorf("%w: nil registry", ErrMalformed)
+	}
+	if f.Epoch > r.Epoch {
+		return fmt.Errorf("%w: store writer receipt epoch %d is above reader epoch %d", ErrStoreEpoch, f.Epoch, r.Epoch)
 	}
 	if f.Floor > r.Epoch {
 		return fmt.Errorf("%w: store floor %d is above reader epoch %d", ErrStoreEpoch, f.Floor, r.Epoch)
@@ -194,8 +214,8 @@ func (r *Registry) CheckRestore(manifest RestoreManifest, expected SnapshotRef) 
 		return fmt.Errorf("%w: manifest head %s/%d is not expected %s/%d", ErrRestoreHead,
 			manifest.Snapshot.CanonicalHead, manifest.Snapshot.Sequence, expected.CanonicalHead, expected.Sequence)
 	}
-	if manifest.Epoch != r.Epoch {
-		return fmt.Errorf("%w: restore epoch %d is not reader epoch %d", ErrStoreEpoch, manifest.Epoch, r.Epoch)
+	if manifest.Epoch > r.Epoch {
+		return fmt.Errorf("%w: restore writer receipt epoch %d is above reader epoch %d", ErrStoreEpoch, manifest.Epoch, r.Epoch)
 	}
 	if manifest.Floor > r.Epoch {
 		return fmt.Errorf("%w: restore floor %d is above reader epoch %d", ErrStoreEpoch, manifest.Floor, r.Epoch)

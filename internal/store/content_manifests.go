@@ -13,6 +13,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/contentmanifest"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/storeschema"
 )
 
 const (
@@ -189,6 +190,13 @@ func (s *Store) EnableTextureContentSharing(ctx context.Context) (ContentSharing
 	report := ContentSharingReport{SchemaVersion: contentSharingTextureV1}
 	if s == nil || s.db == nil {
 		return report, fmt.Errorf("content sharing: nil store")
+	}
+	// Raise the store floor to this reader's epoch BEFORE writing the marker,
+	// tables or any shared reference: the derived representation is not
+	// readable by an older binary, and the floor is durable before the first
+	// mutation so a crash or failed migration cannot leave an unfloored copy.
+	if err := storeschema.WriteFloor(s.texturePath, storeschema.Version, "shared Texture content manifests (texture_revision_manifests_v1)"); err != nil {
+		return report, fmt.Errorf("content sharing: write activation floor: %w", err)
 	}
 	if err := contentmanifest.EnsureSQLSchema(ctx, s.db); err != nil {
 		return report, err

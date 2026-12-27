@@ -19,6 +19,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 // restoreTape is what recovery reads: the computer's own tape, and the sealed
@@ -212,6 +213,30 @@ func telemetryPartitionSource(store *choirstore.Store) *snapshot.PartitionSource
 // restored file is read and compared with the record's head. No logical witness
 // is computed for it.
 func VerifySnapshotFile(ctx context.Context, record snapshot.Record, path string) error {
+	// Version compatibility fence before the snapshot is installed or any
+	// live state is replaced: the unsealed file's store markers, the record's
+	// captured source floor and the exact single head row must agree with the
+	// current reader before replay.
+	reg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return fmt.Errorf("version fence: %w", err)
+	}
+	snapshotID := strings.TrimSpace(record.Manifest.Root)
+	hasHead := record.StoreHeadSequence > 0 || strings.TrimSpace(record.StoreHead) != ""
+	if hasHead {
+		if record.StoreHeadSequence == 0 || strings.TrimSpace(record.StoreHead) == "" {
+			return fmt.Errorf("version fence: %w: snapshot record has a partial head identity", versionfence.ErrRestoreIdentity)
+		}
+		expected := versionfence.SnapshotRef{
+			SnapshotID: snapshotID, ComputerID: record.ComputerID,
+			CanonicalHead: record.StoreHead, Sequence: record.StoreHeadSequence,
+		}
+		if err := versionfence.CheckRestoreStorePath(ctx, path, "", snapshotID, expected, record.StoreFloor, reg); err != nil {
+			return fmt.Errorf("version fence: %w", err)
+		}
+	} else if err := versionfence.CheckRestoreMarkersPath(ctx, path, "", record.StoreFloor, reg); err != nil {
+		return fmt.Errorf("version fence: %w", err)
+	}
 	db, err := dbx.OpenSQLite(path, dbx.SQLiteOptions{ReadConns: 1})
 	if err != nil {
 		return fmt.Errorf("open unsealed snapshot: %w", err)
