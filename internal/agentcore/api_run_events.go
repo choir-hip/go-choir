@@ -2,12 +2,14 @@ package agentcore
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/historycatalog"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -69,8 +71,36 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 		writeAPIJSON(w, http.StatusNotFound, apiError{Error: "run not found"})
 		return
 	}
+	readCtx := store.WithReadConsistency(r.Context(), store.ReadRelaxed)
+	// Reader-first archive path: when an archive reader is installed and its
+	// verified guest catalog covers this run through the projection head, serve
+	// the page from sealed tape. Incomplete coverage falls back to the hot
+	// store; unavailable or corrupt tape is a visible refusal.
+	if history := h.rt.runHistoryReader(); history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
+		if head, herr := h.rt.Store().Head(readCtx, h.rt.cfg.ComputerID); herr == nil && head != nil {
+			auth := historycatalog.Authz{ComputerID: h.rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
+			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit+1, head.Sequence, head.CanonicalEventHead)
+			if aerr == nil {
+				resp := runEventsResponse{Events: page.Events}
+				if len(page.Events) > limit {
+					resp.Events = page.Events[:limit]
+					resp.NextAfter = resp.Events[limit-1].Seq
+				}
+				if resp.Events == nil {
+					resp.Events = []types.EventRecord{}
+				}
+				writeAPIJSON(w, http.StatusOK, resp)
+				return
+			}
+			if !errors.Is(aerr, historycatalog.ErrIncomplete) {
+				log.Printf("runtime api: archive run events: %v", aerr)
+				writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
+				return
+			}
+		}
+	}
 	// Read one past the page to learn whether another page exists.
-	events, err := h.rt.Store().ListEventsAfter(store.WithReadConsistency(r.Context(), store.ReadRelaxed), runID, after, limit+1)
+	events, err := h.rt.Store().ListEventsAfter(readCtx, runID, after, limit+1)
 	if err != nil {
 		log.Printf("runtime api: list run events: %v", err)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
