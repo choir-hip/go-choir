@@ -218,7 +218,7 @@ public final class ChoirApp: @unchecked Sendable {
     private func registerAccountWipe() {
         let kept = runtime.store
         // Registered at once (not in a later task): a sign-out before the main actor ran a task would wipe nothing.
-        onMainThread { [accountWipe] in accountWipe.registerStandard(keptTurns: kept) }
+        onMainThread { [accountWipe, runtime] in accountWipe.registerStandard(keptTurns: kept, voiceReset: { runtime.resetVoiceForAccountSwitch() }) }
         signIn.onSignOut = { [accountWipe] in await accountWipe.run() }
     }
 

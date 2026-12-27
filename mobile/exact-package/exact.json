@@ -213,7 +213,8 @@
       "runStages": "string[]",
       "enrol": "EnrolView",
       "modelRuns": "ModelRunView[]",
-      "modelTests": "ModelTestView[]"
+      "modelTests": "ModelTestView[]",
+      "includedVoice": "bool"
     },
     "OfferJobView": {
       "job": "string",
@@ -945,7 +946,8 @@
             "reason": ""
           },
           "modelRuns": [],
-          "modelTests": []
+          "modelTests": [],
+          "includedVoice": false
         }
       }
     },

@@ -1108,3 +1108,37 @@ describe('shared voice selection for the native deck (voice-choice.ts)', () => {
     expect(deck.played[0].voice).toBe('heart');
   });
 });
+
+describe('voice pin and availability changes invalidate the native held queue', () => {
+  const compact = ['heart', 'miles', 'maeve', 'hadley'];
+  async function startHeld(): Promise<void> {
+    facts.voiceCompact = true; facts.voiceAvailable = compact;
+    rt.play(story('a', { placed_by: 'listener' }));
+    for (const id of ['b', 'c']) rt.director.applyFromDesk(placeOp(story(id)), 'extend');
+    await idle(); await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.id)).toEqual(['b', 'c']);
+    expect(deck.held.map((h) => h.voice)).toEqual(['miles', 'maeve']);
+  }
+  test('a pin change re-sends the held items with the pinned voice', async () => {
+    await startHeld();
+    facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => [h.id, h.voice])).toEqual([['b', 'hadley'], ['c', 'hadley']]);
+  });
+  test('availability changes re-send the held items and explicit empty availability means no voice', async () => {
+    await startHeld();
+    facts.voiceAvailable = ['heart']; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['heart', 'heart']);
+    facts.voiceAvailable = []; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['', ''], 'an explicit empty installed-cast list never falls back to Heart');
+    facts.voiceAvailable = compact; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['heart', 'heart']);
+  });
+});

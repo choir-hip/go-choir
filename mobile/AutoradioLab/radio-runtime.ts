@@ -188,6 +188,9 @@ export class RadioRuntime {
   private itemVoices = new Map<string, string>();
   private lastAssignedVoice = '';
   private castIndex = 0;
+  /** Voice-fact signature last seen; a pin/availability/cast change invalidates the held queue so keepHeld re-sends its items. */
+  private voiceSignature: string | undefined;
+  private voiceChanged = false;
   /** Cached 1.0x word-count prior for the current entry's handed text so 2 Hz polls never re-split the whole story. */
   private spokenPriorCache: { id: string; text: string; sec: number } = { id: '', text: '', sec: 0 };
   /** One-shot launch milestone markers (device ms) to prove first-sound latency in diagnostic reports. */
@@ -384,7 +387,7 @@ export class RadioRuntime {
     return run.then(async () => { let c: Promise<unknown>; do { c = this.chain; await c; } while (c !== this.chain); });
   }
 
-  private async refreshFacts(): Promise<void> { if (this.native) { try { this.facts = await this.native.facts(); } catch { /* keep the last */ } } }
+  private async refreshFacts(): Promise<void> { if (this.native) { try { this.noteFacts(await this.native.facts()); } catch { /* keep the last */ } } }
 
   /** Current playback position for the entry on air (used when voice turnOps skip an entry outside director.next). */
   airReport(): AirReport { return this.report(); }
@@ -631,10 +634,21 @@ export class RadioRuntime {
     try { return firstArtwork(this.resolvers.artwork?.(spec.episode_id, spec.show)); } catch { return ''; }
   }
 
+  private voiceFactsKey(f: NativeFacts): string {
+    const avail = f.voiceAvailable === undefined ? '*' : [...f.voiceAvailable].sort().join(',');
+    return `${f.voicePreference ?? ''}|${avail}|${f.voiceCompact === true ? 1 : 0}`;
+  }
+  private noteFacts(f: NativeFacts): void {
+    const key = this.voiceFactsKey(f);
+    if (this.voiceSignature !== undefined && key !== this.voiceSignature) this.voiceChanged = true;
+    this.voiceSignature = key;
+    this.facts = f;
+  }
+
   /** Choose the speaking voice id for a speech item with shared voice-choice.ts (pin wins, remembered per item id, else natural rotation through the installed cast). Native only speaks the id. */
   private withVoice(item: DeckItem): DeckItem {
     if (item.kind !== 'speech') return item;
-    const available = this.facts.voiceAvailable && this.facts.voiceAvailable.length > 0 ? new Set(this.facts.voiceAvailable) : undefined;
+    const available = this.facts.voiceAvailable === undefined ? undefined : new Set(this.facts.voiceAvailable);
     const allowed = (id: string): boolean => available === undefined || available.has(id);
     const rawPreference = this.facts.voicePreference ?? currentVoicePreference();
     const pinned = VOICES.find((v) => v.id === rawPreference && allowed(v.id));
@@ -920,7 +934,7 @@ export class RadioRuntime {
     return Math.max(1, secPerChar * totalChars);
   }
   /** The native facts a caller has just read (the bridge's `getRadio`): kept as `refreshFacts` would keep them. */
-  useFacts(f: NativeFacts): void { this.facts = f; this.factsFresh = true; }
+  useFacts(f: NativeFacts): void { this.noteFacts(f); this.factsFresh = true; }
   /** One read of the deck and the native facts, no more (a mutation's last look, `radioHold`): the pump is `radioHold`'s. */
   /** The route of the on-air story whose words are not held, if any. The plan (not the entry's kind)
    *  says what is a story: `plan` turns a `page` whose ref is `pub:` into a story. */
@@ -1040,6 +1054,7 @@ export class RadioRuntime {
     else if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     if (this.leadOn(this.deckState)) return false;      // the welcome-back line speaks with the entry held right behind it: the held list is not the sheet's next entries until the entry plays
+    if (this.voiceChanged && this.deckState && !parked && (!air || this.deckState.item === air.id)) return true;      // a pin or installed-cast change makes the held items' voices stale
     // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
     const wanted = !parked && (this.director.wants || air) ? this.holdableIds() : [];
     const held = this.deckState?.held ?? [];
@@ -1060,8 +1075,11 @@ export class RadioRuntime {
     for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
     for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
     for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
+    // A voice-fact change (pin, available cast, compactness) invalidates every item the deck already holds: force heldPlan to stop at the first id and re-enqueue all wanted items.
+    if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
     try {
       await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);
+      if (this.voiceChanged) this.voiceChanged = false;
     } catch { /* the deck did not answer: the next pump holds again */ }
   }
 

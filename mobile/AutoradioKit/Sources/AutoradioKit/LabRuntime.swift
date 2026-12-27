@@ -77,9 +77,13 @@ public final class LabRuntime: @unchecked Sendable {
         self.log = log
         let voiceStore = VoiceChoiceStore(file: supportDir.appendingPathComponent("voice-choice.json"))
         self.voiceStore = voiceStore
-        // The saved voice, or on a fresh install the bundled default. The model stages register after this runs, so the stage is not checked
-        // here: `makeSpeaker` falls back to the bundled Mesm voices for a stage that is not registered.
-        let cfg = StageRegistry.listenerConfiguration(voice: voiceStore.current(), registry: registry, readiness: readiness)
+        // The saved voice, or on a fresh install the bundled default. Normalize a saved 1.1 Tiny Voca/unknown/retired choice against the
+        // registered voice stages and persist the normalized setting so warmVoice, turn/answers and previews all see a usable stage.
+        let knownStages = Set(registry.stages(.voice).map(\.id))
+        let savedVoice = voiceStore.saved()
+        let initialVoice = voiceStore.current(knownStages: knownStages)
+        if let savedVoice, savedVoice != initialVoice { voiceStore.save(initialVoice) }
+        let cfg = StageRegistry.listenerConfiguration(voice: initialVoice, registry: registry, readiness: readiness)
         self.config = cfg
         let policyBox = PolicyBox(cfg.audio)
         self.policyBox = policyBox
@@ -431,6 +435,15 @@ public final class LabRuntime: @unchecked Sendable {
         c.set(.voice, o.setting)
         setConfiguration(c)
         voiceStore.save(o.setting)
+    }
+    /// Account switch: clear the saved voice file and return the live configuration to bundled Mesm natural rotation. Downloaded
+    /// model files stay (device data); held audio is cleared by the deck's own wipe and the read-aloud queue is cleared here.
+    public func resetVoiceForAccountSwitch() {
+        voiceStore.wipe()
+        var c = configuration
+        c.set(.voice, VoiceCatalog.defaultOption.setting)
+        setConfiguration(c)
+        player.clearQueue()
     }
     // MARK: Turns
 

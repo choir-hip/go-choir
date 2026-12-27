@@ -21,6 +21,8 @@
 //  M19 A row whose option's own headroom does not fit known free space cannot download, says how much space is needed, and pressing it records no agreement and starts nothing.
 //  M20 First-run lines and the signed-out voice offer follow the device-aware selection when memory is known, and stay exactly as before when it is not.
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { modelsAct, modelsPage, modelsView, firstRunLines, forgetModelTests } from './models.ts';
 import { onKickSearch, onTestSearch } from './search-kick.ts';
 import { consentPicks, forgetConsent, modelsAgreement, CONSENT_FILE, NOT_RECORDED_LINE } from './consent.ts';
@@ -55,6 +57,30 @@ beforeEach(() => {
 });
 const view = (g: VoiceFacts = f, search: boolean | null = false, picks: Record<string, string> = {}) => modelsView(g, search, 0, picks);
 const row = (v: ReturnType<typeof view>, section: string, id: string) => v.jobs.find((j) => j.section === section)!.options.find((o) => o.id === id)!;
+
+describe('host-scoped included voice copy and signed-out larger voices', () => {
+  test('Mesm inclusion follows the host capability fact, not every platform', () => {
+    const off = view({ ...f, includedVoice: false });
+    const on = view({ ...f, includedVoice: true });
+    expect(off.includedVoice).toBe(false); expect(on.includedVoice).toBe(true);
+    expect(off.statusNote).not.toContain('Mesm'); expect(on.statusNote).toContain('included Mesm voices');
+    const withheld = offers().map((j) => (j.job === 'voice' ? { ...j, options: j.options.map((o) => ({ ...o, withheld: true })) } : j));
+    expect(view({ ...f, offers: withheld, includedVoice: false }).voiceNote).not.toContain('Mesm');
+    expect(view({ ...f, offers: withheld, includedVoice: true }).voiceNote).toContain('Mesm');
+  });
+  test('signed-out onboarding offers an explicit larger voice download and the Settings voice path', () => {
+    const onboarding = readFileSync(join(import.meta.dir, 'onboarding.contract'), 'utf8');
+    const start = onboarding.indexOf('if (ob.step == "welcome" or ob.step == "skipped") and au.signedIn == false');
+    const end = onboarding.indexOf('if (ob.step == "welcome" or ob.step == "skipped") and au.signedIn', start + 10);
+    const signedOut = onboarding.slice(start, end);
+    expect(signedOut).toContain('if dl.includedVoice');
+    expect(signedOut).toContain('if not dl.includedVoice');
+    expect(signedOut).toContain('ModelsVoiceOffer()');
+    expect(signedOut).toContain('Nothing downloads unless you press Download.');
+    expect(signedOut).toContain('openPage("settings:voice", "Voice and models")');
+    expect(signedOut).toContain('testId="ob-voice-settings"');
+  });
+});
 
 describe('All models', () => {
   test('M15 one list, the jobs as headings, no tabs; a job with nothing on offer is not drawn', () => {
@@ -365,7 +391,7 @@ describe('P1 the status', () => {
     expect(none.state).not.toBe('ready'); expect(none.needIds).toBe('');
   });
   test('it says what works meanwhile', () => {
-    expect(view().statusNote).toContain('included Mesm voices'); expect(view().statusNote).toContain('cannot talk');
+    expect(view().statusNote).toContain('reads to you'); expect(view().statusNote).toContain('cannot talk');
     expect(view(withReady(['ear-two', 'gate'])).statusNote).toContain('You can talk to the radio');
   });
 });

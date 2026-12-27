@@ -97,6 +97,8 @@ public enum VoiceCatalog {
 
 /// The voice stage setting that survives a relaunch. A fresh install has none, and gets the catalog's default.
 public final class VoiceChoiceStore: @unchecked Sendable {
+    /// Stage ids from retired builds that must upgrade to the bundled Mesm default instead of being spoken.
+    public static let retiredStageIDs: Set<String> = ["avspeech", "tiny-voca"]
     public let file: URL
     private let lock = NSLock()
     public init(file: URL) { self.file = file }
@@ -107,11 +109,21 @@ public final class VoiceChoiceStore: @unchecked Sendable {
         guard let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(StageSetting.self, from: d), !s.id.isEmpty else { return nil }
         return s
     }
-    /// The setting to speak with: the saved one if the registry knows its stage, else the default.
+    /// The setting to speak with: the saved one if it is not retired and the registry knows its stage, else the bundled Mesm default.
+    /// A bare StageSetting(id: "mesm") (the Components page saved no voice parameter) means natural rotation ("auto"), never a silent single Heart pin.
     public func current(knownStages: Set<String>? = nil) -> StageSetting {
-        if let s = saved(), s.id != "avspeech", knownStages?.contains(s.id) ?? true { return s }
+        if let s = saved(), !Self.retiredStageIDs.contains(s.id), knownStages?.contains(s.id) ?? true {
+            var out = s
+            if out.id == VoiceCatalog.bundledStageID {
+                if case .string(let v)? = out.params["voice"], !v.isEmpty { return out }
+                out.params["voice"] = .string("auto")
+            }
+            return out
+        }
         return VoiceCatalog.defaultOption.setting
     }
+    /// Account switch: forget the saved choice file (downloaded models are model-store data and stay).
+    public func wipe() { try? FileManager.default.removeItem(at: file) }
     public func save(_ s: StageSetting) {
         lock.lock(); defer { lock.unlock() }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -387,8 +399,11 @@ public extension ChoirApp {
 
     static func resolveVoiceSetting(_ preference: StageSetting, requested: String) -> StageSetting {
         var out = preference
-        if preference.id == VoiceCatalog.bundledStageID, let current = mesmVoiceParam(preference), current == "auto" || current.isEmpty, !requested.isEmpty {
-            out.params["voice"] = .string(requested)
+        if out.id == VoiceCatalog.bundledStageID {
+            let current = mesmVoiceParam(out)
+            if current == nil || current == "auto" || current == "" {
+                out.params["voice"] = .string(requested.isEmpty ? "auto" : requested)
+            }
         }
         return out
     }

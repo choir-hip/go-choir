@@ -50,7 +50,7 @@ public final class AccountWipe: @unchecked Sendable {
         keptTurns: KeptTurnStore? = nil,
         voice: SpeakerGate = .shared,
         deck: Deck = .shared,
-        oldBuildFiles: [URL] = AccountWipe.oldBuildFiles()
+        oldBuildFiles: [URL] = AccountWipe.oldBuildFiles(), voiceReset: (@Sendable () -> Void)? = nil
     ) {
         register("turn-history") { turnHistory.clear() }
         register("takes") {
@@ -71,7 +71,7 @@ public final class AccountWipe: @unchecked Sendable {
         register("voice-profile") { voice.forget() }
         if let keptTurns { register("kept-turns") { keptTurns.wipe() } }
         register("old-build-files") { AccountWipe.removeFiles(oldBuildFiles) }      // a phone upgraded from the Swift run sheet may still hold them (removed at boot too)
-        register("retrieval-bridge") { RetrievalBridge.shared.clear() }     // the last turn's record and a pending ask belong to the account that left
+        register("retrieval-bridge") { RetrievalBridge.shared.clear() }; if let voiceReset { register("voice-choice") { voiceReset() } }      // the last turn's record and a pending ask belong to the account that left; voice-choice.json plus live configuration/pin (downloaded models stay)
     }
 
     /// The files of the Swift build's run sheet, steer queue, held rest of a cut passage (`local-entries.json`), written-ahead opening (audio and text), front titles and user themes (`themes/`: the old choice and files are never read). This build never reads or writes them (shared code keeps its own under `app:/data`),

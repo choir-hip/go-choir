@@ -308,25 +308,56 @@ policy. Kobo work remains parked.
 
 The iOS lane took the in-process JavaScriptCore route rather than a native
 library or `wasm2c`: the unmodified publisher JS front end and WebAssembly
-engines run in one `JSContext` per voice on its own serial queue (no WebView,
-no WebContent process), fed by app-bundled compact weights read through a
-native block. The compact cast (Heart, Miles, Maeve, Hadley; 21 files,
-19,496,443 bytes) is mapped as `Resources/Mesm` and verified by
-`mobile/scripts/check-mesm-assets.py`; the generated glue (`mesm.bundle.js`,
-68,278 bytes) is staged outside the checked tree as `Resources/MesmGlue`.
-Simulator proof (build `15d67a9619`): voice warm 752 ms, first story on air
-424,200 samples at 101 ms first audio; all four compact voices synthesize and
-play. Shared `radio-runtime.ts` assigns `DeckItem.voice` with `voice-choice.ts`
+engines run inside one shared `JSContext` on one dedicated thread (no WebView,
+no WebContent process; a serial GCD queue does not pin JavaScriptCore's
+thread-affine run-loop timers to one OS thread), fed by app-bundled compact weights read through a native
+block. One Heart v3 front end/engine is created for all voices and each
+installed Phonon voice lazily gets one PV engine, so rotating voices does not
+duplicate the Heart engine (matching `mesm-tts.ts`); PV engines skip the
+optional dummy warmup synthesis because JavaScriptCore has no V8-style tier-up
+to warm (and it halves cold Phonon load in the interpreter). The compact cast (Heart,
+Miles, Maeve, Hadley; 21 files, 19,496,443 bytes) is mapped as
+`Resources/Mesm` and verified by `mobile/scripts/check-mesm-assets.py`; the
+generated glue (`mesm.bundle.js`, 69,933 bytes) is staged outside the checked
+tree as `Resources/MesmGlue`. The checker now rebuilds the expected glue with
+`build-mesm-glue.sh` from the verified publisher tree and this checkout's
+adapter, comparing bytes instead of only presence.
+
+Native synthesis mirrors the web adapter's text and audio layer: the publisher
+`splitSentences` abbreviation rule, punctuation-only/no-word sentence skipping,
+`firstLoud`/three-silent-run handling, 10 ms-frame `edges` trimming, leading
+silence and tail-gap scaling, fades, per-voice `gainDb` and soft clipping from
+the shared `VOICES` profiles. Cancellation is a real in-flight flag passed to
+the worker; a cancelled synthesis resets the JS context and the next request
+rebuilds it, so stale work never yields frames. Saved voice choices are
+boot-normalized against registered stages (`avspeech` and `tiny-voca`, a bare
+`mesm` setting means natural rotation `auto`), account switch wipes
+`voice-choice.json`, the live voice configuration/pin and the held/read-aloud
+queues while keeping downloaded models, and shared onboarding/models copy only
+promises Mesm voices on a host that reports `includedVoice`; signed-out
+onboarding also offers the explicit larger-voice download and Settings path.
+
+Shared `radio-runtime.ts` assigns `DeckItem.voice` with `voice-choice.ts`
 (pin wins, stable per-item replay, compact rotation, bounded map reset with the
 radio runtime on sign-out); native `ChoirApp.voiceSetting` applies that id only
 while the saved Mesm voice is on natural rotation, preserving pins and other
-parameters. TinyVoca sources, bundled resources, setup/fallback code and the
-old archive gate are removed; `check-store-ipa.py` now verifies the Mesm tree
-and checks the glue sits outside it. Optional larger voices remain explicit
-downloads (existing Kokoro/Phonon/Pocket model offers, no automatic large
-voice download); the other six Mesm Phonon weights are not bundled or
-downloaded by v1.2. Physical iPhone, locked-screen/background synthesis and
-store archive proof remain open on the lane.
+parameters. A pin or availability-fact change invalidates the native held
+queue (including an explicit empty availability, which means no voice rather
+than unknown), so held items are re-enqueued with the new voice. TinyVoca
+sources, bundled resources, setup/fallback code and the old archive gate are
+removed; `check-store-ipa.py` verifies the Mesm tree and checks the glue sits
+outside it. Optional larger voices remain explicit downloads (existing
+Kokoro/Phonon/Pocket model offers, no automatic large voice download); the
+other six Mesm Phonon weights are not bundled or downloaded by v1.2.
+
+Simulator proof only: earlier simulator build `15d67a9619` warmed voice in
+752 ms and put a story on air with 424,200 samples at 101 ms first audio; the
+shared-context rewrite is covered by targeted Swift tests against the staged
+cast (all four compact voices synthesize, cancellation drops in-flight work
+and recovers, joins/gain match web, boot normalization and account wipe).
+Physical iPhone signed-device SIMD/JSC cold and warm synthesis for all four
+voices, peak memory, locked-screen/background playback and archive signing
+verification remain open and are not proved by simulator tests.
 
 ### Checking a compact iOS resource directory
 

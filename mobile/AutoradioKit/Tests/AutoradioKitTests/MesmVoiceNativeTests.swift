@@ -66,6 +66,10 @@ final class MesmVoiceNativeTests: XCTestCase {
         let pinned = StageSetting(id: VoiceCatalog.bundledStageID, params: ["voice": .string("maeve"), "speed": .number(1.25)])
         XCTAssertEqual(ChoirApp.resolveVoiceSetting(pinned, requested: "miles"), pinned, "an explicit pin wins over the shared rotation id")
 
+        let bare = StageSetting(id: VoiceCatalog.bundledStageID)
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(bare, requested: "miles").params["voice"], .string("miles"), "a bare StageSetting(mesm) from Components means natural rotation, not Heart")
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(bare, requested: "").params["voice"], .string("auto"))
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(bare, requested: "auto").params["voice"], .string("auto"))
         let downloaded = StageSetting(id: "kokoro", params: ["voice": .string("af_heart")])
         XCTAssertEqual(ChoirApp.resolveVoiceSetting(downloaded, requested: "miles"), downloaded, "a platform-only downloaded voice stays configured")
     }
@@ -123,5 +127,36 @@ final class MesmVoiceNativeTests: XCTestCase {
         let cancelled = await poll(5) { log.cancelled >= 1 }
         XCTAssertTrue(cancelled, "old lookahead was cancelled")
         XCTAssertFalse(log.finished.contains { $0.voice == "alpha" && $0.text == "Second block waits." })
+    }
+
+    @MainActor func testAccountSwitchClearsVoiceChoiceConfigAndHeldDeckButKeepsModels() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("voice-wipe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let choice = dir.appendingPathComponent("voice-choice.json")
+        try Data(#"{"id":"mesm","params":{"voice":"miles"}}"#.utf8).write(to: choice)
+        let models = dir.appendingPathComponent("models/kokoro.bin")
+        try FileManager.default.createDirectory(at: models.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("weights".utf8).write(to: models)
+        let r = StageRegistry.builtIn()
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Mesm")) { _ in FakeVoice(.ok) }
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: r)
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("miles"), "the saved pin is active before the account switch")
+        let deck = Deck(journal: DeckJournal(storage: dir.appendingPathComponent("deck.json")))
+        let engine = FakeEngine()
+        deck.engine = engine
+        var item = DeckItem(id: "old-a", kind: "speech"); item.paragraphs = "Old account."
+        _ = await deck.play(item)
+        var held = DeckItem(id: "old-b", kind: "speech"); held.paragraphs = "Still old."
+        deck.enqueue(held)
+        let wipe = AccountWipe()
+        wipe.registerStandard(legacyTakeFiles: [], tempDirectory: dir.appendingPathComponent("tmp"), deck: deck, voiceReset: { rt.resetVoiceForAccountSwitch() })
+        await wipe.run()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: choice.path), "voice-choice.json is cleared at account switch")
+        XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "the live runtime configuration returns to bundled natural rotation")
+        XCTAssertEqual(rt.player.queuedTexts, [], "queued read-aloud documents of the old account are cleared")
+        XCTAssertEqual(deck.snapshot().held, [], "the deck's held queue is cleared")
+        XCTAssertNil(deck.current, "nothing of the old account stays on the deck")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: models.path), "downloaded model files stay")
     }
 }
