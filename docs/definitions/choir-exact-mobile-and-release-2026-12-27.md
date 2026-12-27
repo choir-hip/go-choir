@@ -115,13 +115,13 @@ now:
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C4
-    calibration_claim: 20261227T0957Z-exact3-published-inputs
-    claim: Published constants in the calculation update while the reader keeps the selected duration.
-    test: Require 630 at seven days on both phones and a second formula revision on Android.
+    id: K26-C5
+    calibration_claim: 20261227T1015Z-exact3-autoradio-structure
+    claim: The Android showcase can change layout over a live stream while preserving draft text and queue order.
+    test: Move the note above Playing Next while the process and draft remain live.
     edge: missing_oracle
-    delta_o: Both phones reached 630 with the same bytes. Android then moved to 720 and refreshed to 960 at eight days.
-    scope_if_supported: Only the tested mobile widget and revision sequence.
+    delta_o: A new layout appeared by 705 ms. The draft survived and focus was lost.
+    scope_if_supported: Only the Android first-party showcase and synthetic queue.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,9 +131,9 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both providers preserved seven days and accepted the corrected published formula. Both platforms isolated rejected bytes by content and accepted a valid update.
+    believed_state: Both phone fixtures reopened independently. An Android structural edit preserved text and queue order but lost focus.
     main_uncertainty: Can an Autoradio Texture change layout live while preserving the current activity and queue?
-    next_observation: Measure a live Autoradio edit and record the result in EXACT.md. Match the Moto walk on iPhone and Web.
+    next_observation: Trace focus through a structural update and compare a data-only edit. Verify real audio separately. Match the Moto walk on iPhone and Web.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Review the public bindings and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []

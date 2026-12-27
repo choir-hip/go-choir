@@ -19,6 +19,17 @@ production client. A successful demo answers only the question it exercised.
 | What if a download is damaged? | Reusing one widget hash quarantined good revisions too. A hash derived from actual bytes let a good revision follow two refusals on both devices. | Separate logical identity, content identity and request order. A quarantine key alone grants no trust. |
 | Can the phone reopen offline? | Two fixture documents restored 240 and 630 after process death. Moving one produced 360 and 630. The hosts used separate local files and bridge sessions. | A cached frame plus explicit interaction state can work. Keep canonical source, revision, owner and branch in Choir. Account separation, schema migration and shared-host isolation remain unproved. |
 
+### Structural updates on Android
+
+On the pinned first-party X3RS showcase, moving a note above Playing Next
+by editing a local layout file appeared within 705 ms in one capture.
+The draft and queue order survived, but the field lost focus. An invalid
+layout was refused and left focus intact. See the [procedure and limits](../evidence/exact3-port-texture.md#autoradio-live-layout-on-android).
+Treat text, focus, selection and ongoing work as distinct tests. The
+first-party host registers its components in advance. A user fork cannot
+inherit first-party privileges. This test rearranged three compiled blocks.
+It did not exercise arbitrary authored programs, real audio or a Choir API.
+
 ### Design the screen as a Texture
 
 Start with the task a person is doing. Autoradio, Autopaper, Notebook and
@@ -36,7 +47,7 @@ approval. Keep temporary gestures separate. If a screen needs a compiled
 exception, record the missing capability, the same input and action
 contract, and a test for removing the exception. Avoid a second domain model.
 
-**Next experiment.** Open Autoradio mid-segment. Give the player priority
+**Next experiment with live playback.** Open Autoradio mid-segment. Give the player priority
 and show one Playing Next queue. Keep public listening and enqueue actions
 available. Omit the duplicate “Play the public paper” panel above the player.
 Edit the layout while listening, then change the queue. Measure from saving

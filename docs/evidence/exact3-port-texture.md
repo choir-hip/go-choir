@@ -686,3 +686,56 @@ explicit accessible name. The pinned Android ExactSduiTreeView.java also
 reads and discards the projected ariaLabel (line 835). The Swift tree applies
 it (line 941). Verify an explicitly labelled control end to end before
 choosing the binding. Actual screen-reader use remains untested.
+
+The independent DeepSeek re-review accepted the limited cold-pair diagnostic
+after the separate iOS provider, servers and Android packaging were supplied.
+It reviewed source, screenshots and receipts. It did not independently run
+the phones or observe server shutdown. This leaves M1 integration open.
+
+### Autoradio live layout on Android
+
+**Question.** Can an edit move real controls in a running screen while a
+reader is writing? This was a first-party X3RS experiment in the pinned
+Android showcase. It used a synthetic player and queue. No Choir account,
+canonical Texture store, audio service or content authority was connected.
+
+**Reproduce.** Use the pinned sdui/server/examples/sdui_demo_server.rs
+in disposable local storage. Retain its envelope and push transport.
+Compile an overview ScreenTemplate with three blocks. The player card
+contains “The port at dawn” and a fixed 02:16 / 08:30 readout. The queue
+column has one Playing Next heading and two numbered items, The diverted
+ships and The cost of waiting. Use the registered NoteScratchpad island
+with stable slot scratch and island_status text “Listening note”.
+Keep the same screen name, envelope, revision 1 and note identity throughout.
+
+Read radio.json every 20 ms in the test server. Require a permutation of
+the three names and compile it before calling PushHub.attach_session on
+overview. Reject invalid input without replacing the active session. Serve
+on loopback 18804 via adb reverse. Start the demo Activity with the
+sdui_base_url extra pointing at that port. Type K26draft, dismiss the
+keyboard and leave the input focused. Atomically replace the file:
+
+| Order | Observation |
+|---|---|
+| player, queue, note | Initial Android screen, PID 21990. |
+| player, note, queue | New structure visible by 705 ms. Text and queue order survived. Input lost focus. |
+| player, queue, queue | Refocus before this edit. Server refused it. UI Automator still showed the focused draft, both entries and unchanged bounds. |
+| player, queue, note | Valid layout returned. Draft and queue survived, focus changed from true to false. Same process. |
+
+The first replacement changed the screen skeleton to 11871560340095888793.
+The return produced 9712425814446685807. Local compile and attach took 182
+and 190 microseconds. The 705 ms figure is the elapsed time to receive the
+first screenshot containing the edit, including adb capture and transfer.
+The first screenshot returned at 349 ms still showed the old order. These
+samples do not identify the exact paint time. No manual refresh, server
+restart, app rebuild or client restart occurred between edits.
+
+**Problem.** Text continuity alone misses interruption. On the return edit,
+K26draft moved from y=1266–1506 to 1704–1944 and lost focus. At this pin
+sdui/android/ExactSduiTreeView.java reconcileChildren removes and reattaches
+children when order changes. That is a candidate cause. Trace detach and
+focus events before changing it. A valid test must retain caret, selection,
+keyboard and scroll anchor, respect manual focus changes, and avoid playback
+commands when replaying a view. The demo hardcodes the three blocks in Rust.
+Only their order is editable here. A general authored layout and continuous
+playback are separate proofs.
