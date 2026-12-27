@@ -10,12 +10,18 @@ review:
 metamission:
   stations:
   # Earlier stations (K1, M4, K3, K4, K5, K6, K7, K8) were streamlined out of the active list on 2026-12-16 and bridged into docs/changes/2026-12-16-campaign-streamlined-to-world-machine-and-docs-cleanup.md (following the 2026-12-01 precedent). K10, K11 and K12 (complete) and the 2026-12-19/20 landings were graduated on 2026-12-20 into docs/changes/2026-12-20-campaign-advancement-and-rename.md; their goal files stay. Parked phone/host items remain in the table below. Station notes below say what is LIVE and what is only landed in code; the abstraction levels are defined in the body.
+  - id: K26
+    path: docs/definitions/choir-exact-mobile-and-release-2026-12-27.md
+    readiness: executable
+    status: working
+    depends_on: []
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Clean Exact 3 mobile proof, parity decision and current-feature iOS 1.2 and Android Play releases.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop. UPDATE 2026-12-23 09:45Z (14d829f50): WM11 deleted the legacy intake routers (b22cb0f3f); router throughput and origins fixed (58c3ce73b: route_ms 26.3 min to 29-80s, jev_ms 7.3 min to 11-168s); total intake closure (c7eacfe5f) swept all 1,508 retired intake tasks to remaining=0; corroboration searches run off the router guard (9d6372feb). Paper funnel on 09668398b over 79 min: captures=454 events_routed=323 corroboration_started=40 found=40 two_outlet_ready=8 texture_started=8 distinct_published=22 (16.7 distinct stories/hour), 0 OOMs, 0 open alerts. Desk learning against throughput is still to be measured. UPDATE 2026-12-25: paper-train-3 (`b21829d33`, deployed 32fe2e29a803) cut minute-11 total alloc_space 140.30 -> 55.84 GB (2.51x), live heap 1,558 -> 898 MB, detectEmergentBeatsIndexed 39.81 -> 2.36 GB (16.9x), ProminenceCheck 0.024%; claims 20261225T0704Z false and 0717Z true settled. P0 OOM risk remains in `textureSourceSetRetirePlan` (2.44-3.03 GiB during StartTelemetryRetirement); `lane/texture-retire-streaming` streaming fix is both-seat ACCEPT and waiting on CI/P0 slot. Next: land streaming fix, profile Wave P3 (`IngestCapturesBatch`/copyMaps, `json.literalStore`), measure distinct useful stories/hour and desk learning, and add K25 vision/podcast adaptive prioritization.'
+    note: 'Continuing learning mission (previous primary, 2026-12-16): the unified four-stroke world-machine learning engine across one shared hypergraph primitive. As of 2026-12-22 14:15Z: WM0/WM1/WM4/WM9 proved; the 7-day lane-CI clock on d@e scores after 2026-12-24T04:02:10Z. LIVE on origin/main: prominence front loop (`0253e6a3d`; 12/30 front stories with `prominence: 0.5` at 12:46Z, 0 `friedrich-merz` sweep errors, claim 20261222T0745Z true), Paper disk relief (`ae6e46e72`, disk effect unscored), Choir Desk v0 (`b5328d527`), and `cmd/choir` default-computer selection (`e1d4d29e8`). UPDATE 17:09Z: WM10 + TE1 landed solo (`bcca62ac9`, red) and a boot-time stall it introduced was fixed (`d0ae2c171`, `wm_newsroom_bootstrap` 10ms); both deployed, `LIVE PAPER HEALTH: OK`, 0 legacy `management_task` intake runs, 22/30 front stories with prominence. UPDATE 2026-12-23 01:28Z (6d7410ff0): flushes restored (e2f03a868); duplicate-story prevention, version-churn control and empirical Research-gap odds are deployed (df56acf26, 23c71437b, 9ce406f95). Next: measure learning across desks and whether duplicates stop. UPDATE 2026-12-23 09:45Z (14d829f50): WM11 deleted the legacy intake routers (b22cb0f3f); router throughput and origins fixed (58c3ce73b: route_ms 26.3 min to 29-80s, jev_ms 7.3 min to 11-168s); total intake closure (c7eacfe5f) swept all 1,508 retired intake tasks to remaining=0; corroboration searches run off the router guard (9d6372feb). Paper funnel on 09668398b over 79 min: captures=454 events_routed=323 corroboration_started=40 found=40 two_outlet_ready=8 texture_started=8 distinct_published=22 (16.7 distinct stories/hour), 0 OOMs, 0 open alerts. Desk learning against throughput is still to be measured. UPDATE 2026-12-25: paper-train-3 (`b21829d33`, deployed 32fe2e29a803) cut minute-11 total alloc_space 140.30 -> 55.84 GB (2.51x), live heap 1,558 -> 898 MB, detectEmergentBeatsIndexed 39.81 -> 2.36 GB (16.9x), ProminenceCheck 0.024%; claims 20261225T0704Z false and 0717Z true settled. P0 OOM risk remains in `textureSourceSetRetirePlan` (2.44-3.03 GiB during StartTelemetryRetirement); `lane/texture-retire-streaming` streaming fix is both-seat ACCEPT and waiting on CI/P0 slot. Next: land streaming fix, profile Wave P3 (`IngestCapturesBatch`/copyMaps, `json.literalStore`), measure distinct useful stories/hour and desk learning, and add K25 vision/podcast adaptive prioritization.'
   - id: K13
     path: docs/definitions/choir-exact3-simplex-local-autoradio-2026-12-19.md
     readiness: drafted
@@ -162,6 +168,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-27
+  decision: K26 is the primary active campaign mission
+  said: 'Great. Make this a throughline mission and make it the active mission in campaign'
+  read_as: 'Start K26 before expanding product scope. Preserve K9 and the Paper P0 interrupt. K13 and K24 remain parked.'
+- on: 2026-12-27
   decision: Keep Exact 2 and decouple Texture programs from any client
   said: 'The owner parked Exact 3, prioritized dynamism and asked to document the decision.'
   read_as: 'Supersedes the December 25 migration and Exact-only K24 target. Resume fixes, learning, user and voice publishing and Choir-in-Choir. See docs/big-picture.md#programmable-textures-and-the-client.'
@@ -285,38 +295,32 @@ owner_rulings:
   said: "my role becomes answering questions posed by the agents that cant be answered without me, approvals for irreversible decisions, and communicating with the system naturally as part of my expression and co-understanding with it."
 now:
   status: working
-  slice: 'P0 recovery first (lane/texture-retire-streaming); K25 vision/voice/discourse in lanes; queued Exact Web and host-only landings behind P0; work plan docs in docs-work-plan-2026-12-25.'
-  source_ref: origin/main b06439201
-  deploy_identity: 'staging and Paper VM 32fe2e29a803 (health gate BROKEN again during StartTelemetryRetirement; streaming fix awaits CI/landing); Autoradio 1 v1.1 on the App Store.'
-  candidate:
-    id: none
-    state: none
-    ref: none
-    base: none
-    digest: none
-    scope: []
+  slice: 'K26'
+  source_ref: origin/main 06e317d800ebd2c62f2a7702b8ab63e652bdabcc
+  deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
+  candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K-C1
-    calibration_claim: 20261222T0756Z-paper-disk-relief-7d-carry-reclaims-run-memory
-    claim: see K9 (WM-1, claim 20261216T0746Z-world-machine-phase1-beats-base-rate-on-lane-ci), K23 (disk relief, claim 20261222T0756Z), K22 (claim 20261222T0732Z) and the other station conjectures; this campaign file makes no separate claim of its own
-    test: scripts/check-live-paper-health plus each station's proofs
-    edge: independence
-    delta_o: one verified phase at a time with real receipts before locking the next; a station is not called live until its live counts are non-zero and scripts/check-live-paper-health exits 0
-    scope_if_supported: none of its own
+    id: K26-C1
+    calibration_claim: 20261227T0843Z-exact3-stock-mobile-widget
+    claim: Stock Exact 3 release hosts on both phones can run a remotely supplied interactive article widget without custom native mounting code.
+    test: Compare ordinary builds and hand-written upstream controls on the same devices using the same X3WD frames, offline slider and online revision swap.
+    edge: missing_oracle
+    delta_o: Record frame hashes, mounted pixels, gesture results and network traces by device and build, including the failing control path.
+    scope_if_supported: Only the tested widget, devices and pin. Full shell parity requires separate evidence.
     status: active
-    evidence_refs: []
+    evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: 'Campaign active list follows the December 22 ruling on D3. Kobo and compute credits are parked. Desk learning remains active.'
-    kind: architecture
+    what: Evaluate clean Exact 3 first. Preserve Exact 2 as release fallback. Ship existing features before additions.
+    kind: operational
     status: settled
-    evidence_ref: docs/big-picture.md
-    owner_ratification_ref: owner rulings 2026-12-19, 2026-12-20, 2026-12-21, and 2026-12-22
+    evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
+    owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: 'paper-train-3 cut alloc_space 2.51x and emergent-beat allocations 16.9x on the Paper, but the historical texture source-set retirement still pins 2.44-3.03 GiB (66% of live heap) during StartTelemetryRetirement. Podcast transcripts are 99.7% current for 500 feeds while discourse objects/articles and RLM image input are zero and podcast airtime share is far below the 50% target.'
-    main_uncertainty: 'Whether the streaming retirement fix lands before another OOM, and whether vision-aware image choice and value-ranked podcast prioritization improve real listen/citation outcomes without raising Paper load or cost.'
-    next_observation: 'Live health after lane/texture-retire-streaming lands, post-recovery pprof, the first live choir.ViewImage run and podcast-discourse Texture, and measured podcast share/voice rotation after deploy.'
-  blocker_or_risk: 'P0 BROKEN (RSS 5.21-5.39 GiB during StartTelemetryRetirement); all pushes frozen except the reserved streaming fix. Podcast/take vector backfill is pending, Omny 404 clips are dead, and Play Console/$25 remains owner-side.'
-  next_action: 'Land lane/texture-retire-streaming when CI is green; prove health OK; then land exact-web-ci, host-only vectors/live-health lanes, one /exact/ publish; promote V4-1, VIS-1 and PD-0/1; deploy K25 stations.'
+    believed_state: Headless computation works. Physical mobile mounting in an ordinary app is unproved.
+    main_uncertainty: Does each installed host connect to the widget without replicating app logic in native code?
+    next_observation: Same-frame control and clean release app on an iPhone, then Android under the Mac lock.
+  blocker_or_risk: Device access, signing and Play account readiness are unverified. A placeholder or simulator alone cannot decide feasibility.
+  next_action: Run /goal docs/definitions/choir-exact-mobile-and-release-2026-12-27.md from its current card. P0 health interrupts take precedence.
 receipts: []
 ---
 
@@ -381,6 +385,11 @@ Seam 2 and Seam 3 contracts below; it is the media-team engine for the marketing
 launch.
 
 ## Active
+
+**Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
+Use its current card first. Keep incident response ahead of feature work.
+The previous migration remains parked. Other stations retain their evidence
+and yield release priority to K26.
 
 Work that is being done and has a real next step, coordinated under the
 **December 2026 → February 2027 horizon** in [big-picture.md](../big-picture.md)
