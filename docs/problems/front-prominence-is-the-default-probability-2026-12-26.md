@@ -383,7 +383,17 @@ unchanged, and transitions use the existing due-selection traversal.
 Explicit denominators are emitted: observed non-private, non-sealed story documents with a
 Texture revision event in this snapshot (`observed_texture_stories`, not the
 host scores cache or platform publication table), measured forecast events
-(`forecasts`), and settled forecast events (`settled`). Coverage of new stories
+(`forecasts`), and settled forecast events (`settled`). The denominator key was
+renamed exactly from `published_stories` to `observed_texture_stories`; claim
+`20261227T0119Z-prominence-sweep-aggregate-sums` is preserved verbatim and not
+retroactively settled (its criterion names the old key), and corrected claim
+`20261227T0151Z-prominence-sweep-aggregate-corrected` was precommitted before
+execution. Current producers never emit explicit `search_discovered=false`, so
+zero `non_search` transition witnesses is not evidence that non-search
+witnesses are absent; natural/unmarked sources stay unknown. A sealed event
+cannot persist a cleartext Claim payload, so a valid persisted sealed event is
+not `IsProminenceEvent`; the measurement predicate excludes sealed even for a
+synthetic in-memory prominence event. Coverage of new stories
 is emitted only after the first observed provenance-tagged forecast; before
 that it prints `unknown`, not zero, and its window starts at that first tagged
 forecast time in the snapshot, not at a deploy time. No raw IDs or text are
