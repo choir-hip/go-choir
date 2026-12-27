@@ -69,14 +69,14 @@ func TestRunEventsRouteUsesArchiveReaderWithFallbackAndVisibleRefusal(t *testing
 	if err != nil || len(all) < 3 {
 		t.Fatalf("seed events = %d, %v", len(all), err)
 	}
-	fake := &fakeRunHistory{page: historyread.RunHistoryPage{Events: all[:2], NextAfter: all[1].Seq}}
+	fake := &fakeRunHistory{page: historyread.RunHistoryPage{Events: all[:1], NextAfter: all[0].Seq}}
 	rt.SetRunHistoryReader(fake)
 	code, page, body := getRunEventsPage(t, handler, fmt.Sprintf("/api/runs/%s/events?limit=1", run.RunID), "user-alice")
 	if code != http.StatusOK {
 		t.Fatalf("archive page status=%d body=%s", code, body)
 	}
-	if fake.calls != 1 || fake.lastLim != 2 || len(page.Events) != 1 || page.NextAfter != all[0].Seq {
-		t.Fatalf("archive page = %+v calls=%d limit=%d", page, fake.calls, fake.lastLim)
+	if fake.calls != 1 || fake.lastLim != 1 || len(page.Events) != 1 || page.NextAfter != all[0].Seq {
+		t.Errorf("archive page = %+v calls=%d limit=%d", page, fake.calls, fake.lastLim)
 	}
 	// Incomplete coverage falls back to the hot store (complete truth).
 	fake.err = fmt.Errorf("%w: no coverage yet", historycatalog.ErrIncomplete)
@@ -90,6 +90,15 @@ func TestRunEventsRouteUsesArchiveReaderWithFallbackAndVisibleRefusal(t *testing
 	code, page, body = getRunEventsPage(t, handler, fmt.Sprintf("/api/runs/%s/events?after=999999", run.RunID), "user-alice")
 	if code != http.StatusOK || len(page.Events) != 0 || fake.calls != 3 {
 		t.Fatalf("empty archive page code=%d calls=%d body=%s", code, fake.calls, body)
+	}
+	// At the maximum size the archive cannot return an extra row.
+	fake.page = historyread.RunHistoryPage{Events: make([]types.EventRecord, maxRunEventsLimit), NextAfter: maxRunEventsLimit}
+	for i := range fake.page.Events {
+		fake.page.Events[i].Seq = int64(i + 1)
+	}
+	code, page, _ = getRunEventsPage(t, handler, fmt.Sprintf("/api/runs/%s/events?limit=1000", run.RunID), "user-alice")
+	if code != http.StatusOK || page.NextAfter != maxRunEventsLimit {
+		t.Errorf("lost full-page cursor: %d", page.NextAfter)
 	}
 	// Unavailable/corrupt archive is a visible refusal, not an empty list.
 	fake.err = fmt.Errorf("%w: tape missing", historycatalog.ErrUnavailable)

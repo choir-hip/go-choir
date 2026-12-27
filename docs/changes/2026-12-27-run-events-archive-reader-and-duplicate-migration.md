@@ -8,3 +8,9 @@ Why: Moving the first reader unblocks eventual hot-store retirement; incomplete 
 Proof: Local `go test ./internal/historyread` passes production-schema pagination parity, duplicate migration and conflict refusal, guest re-verification, wrong-key/mutated-record refusal, incomplete/unavailable/absent distinction; targeted `GOTOOLCHAIN=go1.26.10 go test ./internal/agentcore -run TestRunEventsRoute` passes the dependency path, fallback and 500 refusal. No production process installs a reader and nothing was deployed or proved live.
 Replaced: The run-events route still defaults to the existing hot-store reader when no archive reader is installed; no runtime data was changed.
 Undo: Revert the commit; packages and optional hook are additive and unwired in production.
+
+The catalog now rejects an uncovered tail and excludes later ordinals
+before computing page continuation. The route forwards the archive
+reader's cursor even at the 1000-row maximum. Local Go 1.26.10 catalog,
+historyread and TestRunEventsRoute checks passed after reproducing the
+prefix, missing-tail and cursor failures. No live activation.

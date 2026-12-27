@@ -79,13 +79,10 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 	if history := h.rt.runHistoryReader(); history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
 		if head, herr := h.rt.Store().Head(readCtx, h.rt.cfg.ComputerID); herr == nil && head != nil {
 			auth := historycatalog.Authz{ComputerID: h.rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
-			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit+1, head.Sequence, head.CanonicalEventHead)
+			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit, head.Sequence, head.CanonicalEventHead)
 			if aerr == nil {
-				resp := runEventsResponse{Events: page.Events}
-				if len(page.Events) > limit {
-					resp.Events = page.Events[:limit]
-					resp.NextAfter = resp.Events[limit-1].Seq
-				}
+				// The archive reader owns lookahead, including at its maximum limit.
+				resp := runEventsResponse{Events: page.Events, NextAfter: page.NextAfter}
 				if resp.Events == nil {
 					resp.Events = []types.EventRecord{}
 				}

@@ -671,6 +671,9 @@ func (c *Catalog) CoverageStatus(ctx context.Context, auth Authz, identity Logic
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	if next <= throughHead {
+		return fmt.Errorf("%w: missing coverage from tape sequence %d through %d", ErrIncomplete, next, throughHead)
+	}
 	if coveredHead < throughHead {
 		return fmt.Errorf("%w: verified coverage reaches head %d, requested %d", ErrIncomplete, coveredHead, throughHead)
 	}
@@ -695,6 +698,9 @@ func (c *Catalog) EntryAt(ctx context.Context, auth Authz, identity LogicalIdent
 	}
 	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
 		return Entry{}, err
+	}
+	if ordinal.TapeSeq > throughHead {
+		return Entry{}, fmt.Errorf("%w: ordinal beyond requested head", ErrAbsent)
 	}
 	var e Entry
 	err := c.db.QueryRowContext(ctx, `SELECT tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle FROM history_catalog_entries WHERE identity_key=? AND tape_seq=? AND op_index=?`,
@@ -739,8 +745,8 @@ func (c *Catalog) LookupPage(ctx context.Context, auth Authz, identity LogicalId
 		return Page{}, err
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle
-		FROM history_catalog_entries WHERE identity_key=? AND logical_seq > ?
-		ORDER BY logical_seq ASC, stream_seq ASC, tape_seq ASC, op_index ASC LIMIT ?`, identity.Key(), afterSeq, limit+1)
+		FROM history_catalog_entries WHERE identity_key=? AND logical_seq > ? AND tape_seq <= ?
+		ORDER BY logical_seq ASC, stream_seq ASC, tape_seq ASC, op_index ASC LIMIT ?`, identity.Key(), afterSeq, throughHead, limit+1)
 	if err != nil {
 		return Page{}, fmt.Errorf("history catalog: page query: %w", err)
 	}

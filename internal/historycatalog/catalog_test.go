@@ -333,3 +333,34 @@ func TestLookupPageIsBounded(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// A verified prefix must not expose staged future entries or claim a missing tail.
+func TestHistoryReadStopsAtVerifiedHead(t *testing.T) {
+	ctx := context.Background()
+	cat, err := Open(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cat.Close()
+	i := testIdentity("cutoff")
+	auth := testAuth(i)
+	e := testEntry(1, "")
+	v := &fakeVerifier{}
+	recordTestEntry(t, cat, i, e, v)
+	future := testEntry(2, "")
+	recordTestEntry(t, cat, i, future, v)
+	cov := Coverage{Identity: i, FromTapeSeq: 1, ToTapeSeq: 1, ThroughHeadSequence: 2, ThroughHeadDigest: hex64('a'), StartReceiptDigest: e.EventReceiptDigest, EndReceiptDigest: e.EventReceiptDigest, Verified: true}
+	if err := cat.RecordCoverage(ctx, auth, cov); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.CoverageStatus(ctx, auth, i, 2, hex64('a')); !errors.Is(err, ErrIncomplete) {
+		t.Errorf("missing tail accepted: %v", err)
+	}
+	page, err := cat.LookupPage(ctx, auth, i, 0, 1, 1, "")
+	if err != nil || len(page.Entries) != 1 || page.More {
+		t.Errorf("prefix leaks future page: count=%d more=%v err=%v", len(page.Entries), page.More, err)
+	}
+	if _, err := cat.EntryAt(ctx, auth, i, future.Ordinal, 1, ""); !errors.Is(err, ErrAbsent) {
+		t.Errorf("future ordinal visible: %v", err)
+	}
+}

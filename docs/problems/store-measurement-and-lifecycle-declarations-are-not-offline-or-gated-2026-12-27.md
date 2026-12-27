@@ -85,3 +85,19 @@ separate the legacy `dolt` registration label from the physical store; and the
 lifecycle inventory carries privacy, hot lookback, historical readers and
 dependency fields (unknown retained), with the K27 editorial inventory checked
 in.
+
+## Reader boundary assessment, 2026-12-27
+
+At 4e71d99e71 the archive prototype mixed three independent boundaries.
+A range ending at 1 with an observed head of 2 passed coverage through
+2. Staged ordinal 2 could also appear at head 1 through direct lookup
+or a page continuation. At the HTTP boundary, a reader already returning
+a continuation lost it when the route requested 1001 events and the reader
+capped the page at 1000. The new tests reproduced all three failures.
+
+The verified interval must reach the requested head. Both queries must
+respect the tape cutoff before pagination. Only the archive reader owns
+lookahead for an archive page. The existing hot reader keeps its own
+lookahead. Still open are producer completeness, point-in-time digest
+retention across merged ranges, consistent reads during rebuild and
+multi-reader production recovery. The runtime installs no archive reader.
