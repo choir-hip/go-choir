@@ -256,7 +256,10 @@ func (h *Handler) HandlePlatformPublishedAsk(w http.ResponseWriter, r *http.Requ
 	}
 	// A capped or partial answer (the index still building, rows unread) is
 	// not cacheable: a thin answer must not outlive the moment that made it.
-	if out.Capped || out.Partial != "" || out.Vector != "answered" {
+	// An answer carrying podcast clips is not cacheable either: a clip is
+	// readable only while its story is, so a cached copy could disclose it
+	// after withdrawal. Clip-free complete answers keep their short cache.
+	if out.Capped || out.Partial != "" || out.Vector != "answered" || len(out.PodcastClips) > 0 {
 		w.Header().Set("Cache-Control", "no-store")
 	} else {
 		w.Header().Set("Cache-Control", publicAskCacheControl)
