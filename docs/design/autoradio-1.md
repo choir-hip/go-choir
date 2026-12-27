@@ -77,6 +77,24 @@ wired desk. The server has additional routes. A route alone gives no proof
 that a reply reaches this client. See [current architecture](../current-architecture.md#7-autoradio-phone-web-desks-and-chat-checked-2026-12-25)
 and [the client target list](../../mobile/AutoradioLab/chat.ts).
 
+**What changes at Send.** The [compact bar](../../mobile/AutoradioLab/spine.contract#L179)
+opens a bare URL before considering the chat layer. Plain questions can
+bypass [expanded Send](../../mobile/AutoradioLab/members-chat.contract#L151).
+Both paths pass the current page to choirAsk and clear the draft at dispatch.
+Expanded Send clears attachments too. The upload folder uses a sequence
+starting at zero. These are source observations. Delivery after an interrupted
+send still needs a live test.
+
+Use one send decision in both presentations. Proposed cases for review:
+
+| Input and intention | Expected result |
+|---|---|
+| Paste a URL into the navigation bar | Offer Open. Keep a separate Ask draft intact. |
+| Paste that URL into a question | Keep it in the text. Send asks about the link without navigating. |
+| Start on article A, expand while B is playing | Both composers show A and the same attachment. Only an explicit context change can select B. |
+| Send A, immediately type B, then lose the connection | A stays recoverable with its file and delivery state. A late acknowledgement never clears B. |
+| Restart with delivery uncertain | Reconcile A by a durable turn identifier. An upload folder name cannot establish delivery. If the service cannot reconcile, show uncertainty and preserve the text for copying. |
+
 **Proposed interaction.** Open Ask from the current object or selection.
 Keep the object visible. Show a short, removable context line such as
 “About · Port closure · version 2” and a separate recipient, initially
