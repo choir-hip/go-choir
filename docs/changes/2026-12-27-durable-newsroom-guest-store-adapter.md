@@ -1,0 +1,76 @@
+---
+date: 2026-12-27
+title: Durable guest-store newsroom trajectories and production-shaped capture adapter
+class: yellow
+---
+What: Extend `internal/newsroom` past the scripted-fixture/offline-prefix replay
+with an additive durable adapter: `OpenDurable` opens a real disposable or
+persisted guest store (`internal/store.OpenFresh`/`Open` SQLite state.db) and
+backed worldmachine (`Store.WorldMachine`), persists Sports/Geography beat and
+front editor `choir.trajectory` records plus snapshot checkpoints through the
+existing learning inbox (`types.LearningRecord` with optional
+`DeskTrajectorySnapshot`) and commitment-record ledger (`AppendCommitmentRecord`
+for deduped research precommitment/reports), and loads the latest checkpoint
+rather than replaying processed batches. `CaptureAdapter.Submit` accepts
+production-shaped `worldmachine.CaptureIngestInput` batches, normalizes them
+through the existing batch validators, routes them through the same
+deterministic desk policy, and persists capture title/body/kind/questions in
+guest worldmachine source metadata. Research now uses a deterministic
+`EvidenceResearchExecutor` over durable captures instead of
+`Scenario.Research` fixture answers; cross-desk equivalent questions produce
+one deduped precommitment record and attributed per-desk reports. Clean reopen
+writes nothing and performs no research call; persisted open obligations close
+once as `interrupted by a restart` without resuming. Revision identity and
+prediction subscription matches come from restored guest state, so duplicate
+captures/reposts after reopen add no wake, revision, research call, or
+duplicate match. `internal/editorial.Projection.Events` adds a read-only
+canonical event-log reload for reproducible earlier-edition witnesses after
+reopen. No new object kind, custodian, package desk activation, boot wiring,
+network/provider call or live write is added.
+Why: K27 N1/N2 require durable Sports/front desk trajectories, subscription
+matched capture deltas, deduped cross-desk research precommitment and revision
+identity before any paired holdout or production wiring. The offline replay
+still depended on fixture answers and an in-memory prefix rebuild; see
+[docs/problems/durable-newsroom-trajectories-are-fixture-and-in-memory-2026-12-27.md](../problems/durable-newsroom-trajectories-are-fixture-and-in-memory-2026-12-27.md).
+Proof: Local bounded tests only, no provider/network call or live data:
+`GOTOOLCHAIN=go1.26.10 GOMAXPROCS=2 GOFLAGS=-mod=mod go test -p 2 -count=1 ./internal/newsroom ./internal/editorial ./internal/types`
+passes the original offline suite plus five durable tests with disposable guest
+stores: `TestDurableGuestStorageTrajectoriesResearchAndRevisionIdentity`,
+`TestDurableStopReopenIncrementalParityNoHistoryReplay`,
+`TestDurableInterruptedObligationClosesWithoutRestoreOrRepeat`,
+`TestProductionCaptureAdapterWithDisposableStore` and
+`TestDurableSubscriptionMatchesOnlyCaptureDeltasAfterReopen` (plus existing
+`TestSportsGeographyAndSeparateEventControls` and the rest of the original
+suite). They prove guest SQLite persistence of worldmachine sources/events/
+citations/settlements and revision events, Sports/front `choir.trajectory`
+records pointing to learning-record snapshots, deduped one-cast cross-desk
+research with attributed reports/reuse persisted in commitment records,
+capture-derived (non-fixture) answers, clean reopen with no new
+learning/worldmachine writes and no executor calls, exact receipt parity
+between uninterrupted and stop/reopen incremental runs, witness reproduction
+after reopen, persisted open-obligation closure as interrupted by a restart
+without repeat, production-shaped adapter receipt parity against the scenario
+path on a separate disposable store, and duplicate batch/capture/repost no-ops
+after reopen including subscription matches only for new capture deltas. Not
+proved: production boot/routing activation, PostgreSQL host parity, live
+model-driven Research/front policy quality, paired holdout savings, K23
+recovery proof, and N1/N2 two-seat review. Claim
+`20261227T2210Z-k27-durable-newsroom-guest-store` remains open.
+Replaced: The in-memory-only durable path of the offline replay for durable
+mode; the original offline `Open`/`Resume` remains unchanged for backwards
+compatible offline receipts. No production code path was replaced or wired.
+Undo: Revert this change's commit; `OpenDurable`/`CaptureAdapter` and durable
+state helpers are additive in `internal/newsroom`, the optional
+`DeskTrajectory` field on `types.LearningRecord` is omitempty, and
+`editorial.Projection.Events` is a read-only helper.
+Protected surfaces: local disposable or test-chosen SQLite guest store and
+editorial projection paths only; existing kernel-commons kinds
+(`choir.trajectory`, `choir.commitment_record`, `choir.wm_*`) under their
+existing writers; no tape/evidence, canonical Texture writes, route projection,
+acceptance, provider calls, auth or privacy changes.
+Limitations: The durable adapter remains offline/deterministic. There is no
+live provider/model call, no production capture worker or boot hook, no
+PostgreSQL platform parity, no live migration/activation, and no new package
+desk or custodian. The durable engine relies on a clean stop between batch
+checkpoint commits; an interrupted mid-batch partial worldmachine/projection
+write is refused by cursor comparison on reopen rather than silently resumed.

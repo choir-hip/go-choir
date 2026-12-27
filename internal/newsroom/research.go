@@ -27,6 +27,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 	if len(bs.questions) == 0 {
 		return nil
 	}
+	if e.durable != nil {
+		return e.processDurableResearchRequests(ctx, bs)
+	}
 	byKey := map[string][]pendingQuestion{}
 	var keyOrder []string
 	for _, pq := range bs.questions {

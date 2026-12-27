@@ -290,6 +290,43 @@ func (p *Projection) Close() error {
 
 func (p *Projection) Path() string { return p.path }
 
+// Events returns the applied production projection event log in canonical
+// (sequence, event_id) order. It is a read-only resume helper: a durable caller
+// can rebuild earlier witnesses from the persisted log without replaying input
+// batches or guessing the order.
+func (p *Projection) Events(ctx context.Context) ([]Event, error) {
+	if p == nil || p.db == nil {
+		return nil, errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var ev Event
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return nil, fmt.Errorf("editorial: decode event: %w", err)
+		}
+		if err := ev.Validate(); err != nil {
+			return nil, fmt.Errorf("editorial: stored event invalid: %w", err)
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SetClock sets the clock used only for Cursor.UpdatedAt. It never changes the
 // reducer or witness; witnesses take an explicit clock in WitnessOptions.
 func (p *Projection) SetClock(now func() time.Time) {

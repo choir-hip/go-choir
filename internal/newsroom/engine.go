@@ -16,6 +16,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/editorial"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
@@ -82,6 +83,20 @@ type Engine struct {
 	obligationOrder []string
 
 	restart *RestartRecord
+
+	// Durable guest-store adapter state (nil for the original in-memory
+	// offline replay). guest is the disposable or persisted internal/store
+	// SQLite state.db; durable owns paths/executor/trajectory indexes.
+	guest         *choirstore.Store
+	durable       *durableRuntime
+	currentBatch  string
+	processedIDs  map[string]bool
+	batchDigests  map[string]string
+	persistVer    uint64
+	commitmentIDs map[string]bool
+	// batchWakeStart indexes wakes appended in the current batch so durable
+	// learning records do not scan the full wake history on each wake.
+	batchWakeStart int
 }
 
 // LoadScenarioFile reads and validates one sealed scenario JSON file.
@@ -309,6 +324,9 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		front:             newFrontState(),
 		openObligations:   map[string]Obligation{},
 		lessonSeen:        map[string]bool{},
+		processedIDs:      map[string]bool{},
+		batchDigests:      map[string]string{},
+		commitmentIDs:     map[string]bool{},
 	}
 	policies := map[string]BeatPolicy{}
 	for _, p := range sc.Policies {
@@ -371,11 +389,20 @@ func RunOffline(ctx context.Context, sc Scenario, opts RunOptions) (Receipt, err
 }
 
 func (e *Engine) Close() error {
-	if e == nil || e.proj == nil {
+	if e == nil {
 		return nil
 	}
-	err := e.proj.Close()
-	e.proj = nil
+	var err error
+	if e.proj != nil {
+		err = e.proj.Close()
+		e.proj = nil
+	}
+	if e.guest != nil {
+		if gerr := e.guest.Close(); err == nil {
+			err = gerr
+		}
+		e.guest = nil
+	}
 	return err
 }
 
@@ -395,8 +422,22 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 	if idx < 0 || idx >= len(e.sc.Batches) {
 		return fmt.Errorf("batch index %d out of range", idx)
 	}
-	batch := e.sc.Batches[idx]
+	return e.processScenarioBatch(ctx, e.sc.Batches[idx])
+}
+
+// processScenarioBatch is ProcessBatch's body split out so the durable
+// adapter can process an incremental production-shaped batch through the same
+// deterministic policy and persistence boundary.
+func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if batch.ID != "" && e.processedIDs[batch.ID] {
+		return nil
+	}
 	at := batch.At.UTC()
+	e.currentBatch = batch.ID
+	e.batchWakeStart = len(e.wakes)
 	bs := &batchState{batch: batch, at: at, changes: map[string]*batchDesk{}}
 
 	for _, d := range batch.Deliveries {
@@ -449,8 +490,25 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 			Reason: "batch had no material delivery, tick or edition",
 		})
 	}
-	e.processedBatches = idx + 1
+	e.processedBatches++
 	e.lastBatchAt = at
+	if batch.ID != "" {
+		if e.processedIDs == nil {
+			e.processedIDs = map[string]bool{}
+		}
+		e.processedIDs[batch.ID] = true
+		if e.batchDigests == nil {
+			e.batchDigests = map[string]string{}
+		}
+		e.batchDigests[batch.ID] = shaHex(mustJSON(batch))
+	}
+	e.currentBatch = ""
+	if e.durable != nil {
+		if err := e.persistDurable(ctx, batch); err != nil {
+			return fmt.Errorf("persist durable batch %s: %w", batch.ID, err)
+		}
+	}
+	e.batchWakeStart = 0
 	return nil
 }
 
@@ -665,6 +723,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 			"url":          d.URL,
 			"available_at": availableAt.Format(time.RFC3339Nano),
 			"delivery_id":  d.DeliveryID,
+			"title":        d.Title,
+			"body":         d.Body,
+			"kind":         d.Kind,
+			"questions":    string(mustJSON(d.Questions)),
+			"delivered_at": deliveredAt.Format(time.RFC3339Nano),
 		},
 	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
 		return err
@@ -1280,6 +1343,9 @@ func (e *Engine) processFrontInbox(at time.Time) {
 }
 
 func (e *Engine) currentBatchID() string {
+	if e.currentBatch != "" {
+		return e.currentBatch
+	}
 	if e.processedBatches >= 0 && e.processedBatches < len(e.sc.Batches) {
 		return e.sc.Batches[e.processedBatches].ID
 	}

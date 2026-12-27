@@ -99,15 +99,15 @@ func captureInputFromDelivery(d Delivery) worldmachine.CaptureIngestInput {
 		meta["questions"] = string(raw)
 	}
 	return worldmachine.CaptureIngestInput{
-		CaptureID:          d.CaptureID,
-		URL:                d.URL,
-		Title:              d.Title,
-		Summary:            d.Body,
-		OriginPublisher:    d.Publisher,
-		ExtraMetadata:      meta,
-		ArrivedAt:          d.DeliveredAt,
-		PublishedAt:        d.AvailableAt.UTC().Format(time.RFC3339Nano),
-		Mentions:           append([]string(nil), d.Entities...),
+		CaptureID:       d.CaptureID,
+		URL:             d.URL,
+		Title:           d.Title,
+		Summary:         d.Body,
+		OriginPublisher: d.Publisher,
+		ExtraMetadata:   meta,
+		ArrivedAt:       d.DeliveredAt,
+		PublishedAt:     d.AvailableAt.UTC().Format(time.RFC3339Nano),
+		Mentions:        append([]string(nil), d.Entities...),
 	}
 }
 
@@ -208,6 +208,9 @@ func TestDurableGuestStorageTrajectoriesResearchAndRevisionIdentity(t *testing.T
 	}
 	if len(run.Reports) != 2 || len(run.Attributions) != 2 {
 		t.Fatalf("durable research reports=%d attributions=%d, want 2 each", len(run.Reports), len(run.Attributions))
+	}
+	if len(run.Reuses) < 1 || len(run.Requests) < 3 {
+		t.Fatalf("durable research reuse not persisted: reuses=%d requests=%d", len(run.Reuses), len(run.Requests))
 	}
 	cast := run.Casts[0]
 	if cast.Kind != types.CommitmentKindPrecommit || cast.Precommit == nil {
@@ -534,11 +537,11 @@ func TestProductionCaptureAdapterWithDisposableStore(t *testing.T) {
 		At: time.Date(2026, 12, 27, 13, 35, 0, 0, time.UTC),
 		Captures: []worldmachine.CaptureIngestInput{captureInputFromDelivery(Delivery{
 			DeliveryID: "d-sports-3-dup-adapter", CaptureID: "cap-sports-3", Publisher: "la-times",
-			URL: "https://example.invalid/la-times/correction-lakers-celtics-score",
-			Title: "Correction: Lakers beat Celtics 112-110 in NBA final",
-			Body: "Correction: an earlier report said 112-108. The final score was 112-110.",
+			URL:      "https://example.invalid/la-times/correction-lakers-celtics-score",
+			Title:    "Correction: Lakers beat Celtics 112-110 in NBA final",
+			Body:     "Correction: an earlier report said 112-108. The final score was 112-110.",
 			Entities: []string{"entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics", "entity:venue:crypto-arena"},
-			Kind: "correction",
+			Kind:     "correction",
 		})},
 	}); err != nil {
 		t.Fatalf("duplicate capture Submit: %v", err)
@@ -556,6 +559,58 @@ func TestProductionCaptureAdapterWithDisposableStore(t *testing.T) {
 	}
 	if err := adReopen.Close(); err != nil {
 		t.Fatalf("close adapter: %v", err)
+	}
+}
+
+func TestDurableSubscriptionMatchesOnlyCaptureDeltasAfterReopen(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	eng := openDurableTest(t, sc, dir, true, nil)
+	defer func() { _ = eng.Close() }()
+	// Through b02: the sports corroboration prediction is open with no matches.
+	for i := 0; i < 2; i++ {
+		if err := eng.ProcessBatch(ctx, i); err != nil {
+			t.Fatalf("prefix ProcessBatch %s: %v", sc.Batches[i].ID, err)
+		}
+	}
+	sportsFinal := findIncident(t, eng.BuildReceipt(), "sports", "Lakers beat Celtics")
+	predBefore := findPrediction(t, eng.BuildReceipt(), "corroboration", sportsFinal.IncidentID)
+	if predBefore.Status != "open" || len(predBefore.Matches) != 0 {
+		t.Fatalf("prefix sports corroboration = %+v, want open with no matches", predBefore)
+	}
+	if err := eng.Close(); err != nil {
+		t.Fatalf("close prefix: %v", err)
+	}
+	// Reopen: the forecast subscription is durable in guest worldmachine.
+	reopen := openDurableTest(t, sc, dir, false, nil)
+	defer func() { _ = reopen.Close() }()
+	snap, err := reopen.wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatalf("snapshot after reopen: %v", err)
+	}
+	if _, ok := snap.Events[predBefore.EventID]; !ok {
+		t.Fatalf("subscription %s did not survive guest-store reopen", predBefore.EventID)
+	}
+	// b03 delivers the new corroborating capture; only that delta matches.
+	if err := reopen.ProcessBatch(ctx, 2); err != nil {
+		t.Fatalf("b03 after reopen: %v", err)
+	}
+	r := reopen.BuildReceipt()
+	predAfter := findPrediction(t, r, "corroboration", sportsFinal.IncidentID)
+	if len(predAfter.Matches) != 1 || predAfter.Matches[0].CaptureID != "cap-sports-2" || predAfter.Status != "open_matched" {
+		t.Fatalf("subscription delta match after reopen = %+v, want one cap-sports-2 match and open_matched", predAfter)
+	}
+	// Duplicate capture and duplicate batch after reopen add no matches/calls.
+	if err := reopen.ProcessBatch(ctx, 3); err != nil {
+		t.Fatalf("b04 duplicate after reopen: %v", err)
+	}
+	dup := reopen.BuildReceipt()
+	if len(findPrediction(t, dup, "corroboration", sportsFinal.IncidentID).Matches) != 1 {
+		t.Fatalf("duplicate capture added a subscription match: %+v", findPrediction(t, dup, "corroboration", sportsFinal.IncidentID).Matches)
+	}
+	if got := wakesInBatch(dup, "b04-duplicate-sports"); len(got) != 0 {
+		t.Fatalf("duplicate capture woke desk after reopen: %+v", got)
 	}
 }
 
