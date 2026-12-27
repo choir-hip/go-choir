@@ -297,3 +297,44 @@ from, so carried and declared cannot be told apart.
 **Live occurrence is unconfirmed.** No paired raw manifest and served row
 exists in the public samples or the host aggregates above. Nothing shows that
 this loop produced any observed 0.5.
+
+# Correction: scorer input reads the current manifest (2026-12-27T01:44Z)
+
+Context: lane `paper-front-prominence-evidence`, before the correction commit at
+`2da9cc44b59f8556aa07854e7e9fa1e4fd535922`. CI run 52036920357 job 160898245058
+reproduced `TestProminenceCacheAcrossRevisions/cached/distinct`: revision 2's
+manifest declares 0.3, but after rescoring the cache row and the served front
+still showed 0.8. This settles claim
+`20261227T0115Z-front-prominence-cache-self-feed` true.
+
+Class: orange (runtime behavior in the host scorer and its internal front
+route); rollback: revert the correction commit.
+
+Scope:
+
+- The host front-importance scorer asks corpusd's internal front route with an
+  internal-only opt-out header (`X-Choir-Front-Manifest-Only: 1`) that skips
+  the scores-file overlay. Its input is the latest version manifest's current
+  prominence, independent of any prior cache or overlay row.
+- The public front overlay contract is unchanged: a scores row still replaces
+  the manifest value by publication id regardless of revision until the scorer
+  rewrites it, and public wire shapes are unchanged. The render record still
+  observes public requests, not the scorer's manifest-only read.
+- A same-revision cache row whose classifier fields are already current asks no
+  Jev questions; its prominence is still repaired from an explicit current
+  manifest value, including explicit 0. The scorer makes no additional Jev call
+  for this.
+- Explicit 0 is a present value, not absence: pointer presence distinguishes
+  it from an omitted field through the route, scores file and overlay.
+- Existing absence policy is kept and tested: an absent (nil) incoming
+  prominence preserves an existing valid score on a row that is kept, deferred
+  or failed; a fresh row with absent incoming has no score; an invalid incoming
+  value preserves an existing valid score and an invalid existing value is
+  dropped. A rescored new revision with absent manifest has no carried old
+  overlay value (matching the no-overlay loop); which value an absent new
+  revision should show remains undecided and unmeasured.
+
+Not changed: Jev calls or prompts, front-rank formula or order, shrink knobs,
+public wire shape, horizon sweep, measurement counters, or the policy for
+absent values. Not proved live: only lane CI can execute the new tests; this
+correction is static until then.
