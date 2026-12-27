@@ -91,7 +91,7 @@
       # Next point release: bump version + hash here and in the service copy,
       # `toolchain` in go.mod and cmd/desktop/go.mod, and the go-version pins
       # in .github/workflows/ci.yml; recompute commonGoArgs.vendorHash with
-      # scripts/cutover/vendor-hash.sh when go.mod or go.sum changes.
+      # the developer vendor-hash helper when go.mod or go.sum changes.
       choirGoRelease = {
         version = "1.27.5";
         hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
