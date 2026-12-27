@@ -403,7 +403,7 @@ func orderByPrevious(list []schemaTree, prev *Reading) ([]schemaTree, func(schem
 	return out, w
 }
 
-func readHeader(ctx context.Context, db *sql.DB) Header {
+func readHeader(ctx context.Context, db Queryer) Header {
 	var h Header
 	for _, p := range []struct {
 		q   string
@@ -425,7 +425,7 @@ func readHeader(ctx context.Context, db *sql.DB) Header {
 
 // readSchema lists the tables and indexes, tables first (they are weighted
 // more, and the reading is read top to bottom).
-func readSchema(ctx context.Context, db *sql.DB) ([]schemaTree, error) {
+func readSchema(ctx context.Context, db Queryer) ([]schemaTree, error) {
 	rows, err := db.QueryContext(ctx, `SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_schema WHERE type IN ('table', 'index') ORDER BY type DESC, name`)
 	if err != nil {
 		return nil, err
@@ -447,7 +447,7 @@ func readSchema(ctx context.Context, db *sql.DB) ([]schemaTree, error) {
 
 // walkTree reads one tree's pages through dbstat, for at most share. The
 // pages seen before a cut are kept: Partial says they are a floor.
-func walkTree(ctx context.Context, db *sql.DB, tr *Tree, share time.Duration) {
+func walkTree(ctx context.Context, db Queryer, tr *Tree, share time.Duration) {
 	started := time.Now()
 	wctx, cancel := context.WithTimeout(ctx, share)
 	defer cancel()
@@ -502,7 +502,7 @@ func finishWalk(wctx context.Context, tr *Tree, err error) {
 
 // readExtents reads a rowid table's smallest and largest rowid: two edge
 // reads of its b-tree.
-func readExtents(ctx context.Context, db *sql.DB, tr *Tree, deadline time.Time) {
+func readExtents(ctx context.Context, db Queryer, tr *Tree, deadline time.Time) {
 	left := time.Until(deadline)
 	if left <= 0 {
 		return

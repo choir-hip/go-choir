@@ -91,12 +91,16 @@ restore of a sealed snapshot (the mission's own acceptance step 0). Adoption is:
    growth claim.
 
 This slice does not run that measurement, does not copy the live store and does
-not change K23's goal file.
+not change K23's goal file. K27 station S0 ([persistent newsroom](../definitions/choir-persistent-newsroom-2026-12-27.md))
+consumes the same isolated sealed measurement and reader inventory; K27 owns
+editorial outcomes and the fixed-head/fixed-clock ranking comparison, while K23
+owns physical storage changes. Neither migration nor a production ranking
+change is implied by this slice.
 
 ## 2. Nonruntime lifecycle baseline and gate
 
 Code: `internal/storagelifecycle`, with the generated baseline at
-`internal/storagelifecycle/testdata/baseline.json`.
+[`docs/evidence/storage-lifecycle-baseline-2026-12-27.json`](../evidence/storage-lifecycle-baseline-2026-12-27.json).
 
 The baseline is derived, not hand-authored:
 
