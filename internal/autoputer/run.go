@@ -348,6 +348,7 @@ func Run() {
 		// fileObjectDigestKey derives the file object's HMAC key from the
 		// computer's DEK in the guest; nil until the credential block sets it.
 		fileObjectDigestKey func(context.Context) ([]byte, error)
+		historyArchive      *historyArchiveRuntime
 	)
 	if credentialPath := strings.TrimSpace(os.Getenv("CHOIR_COMPUTER_CREDENTIAL_FILE")); credentialPath != "" {
 		computerID := strings.TrimSpace(os.Getenv("CHOIR_COMPUTER_ID"))
@@ -534,6 +535,17 @@ func Run() {
 			// (decision 8).
 			err = db.SetProjectionSealer(privateCipher)
 			db.SetEventSource(eventClient)
+		}
+		if err == nil {
+			archive, herr := openHistoryArchive(HistoryCatalogPath(rtCfg.StorePath), computerID, db, eventClient, privateCipher, credentials.KeyResolver())
+			if herr != nil {
+				log.Printf("autoputer: history archive unavailable (hot store remains authoritative): %v", herr)
+			} else {
+				historyArchive = archive
+				coreOpts = append(coreOpts, archive.RuntimeOption())
+				s.AddShutdownHook(func(context.Context) { _ = archive.Close() })
+				log.Printf("autoputer: guest history catalog and authorized opaque host transport wired (%s)", HistoryCatalogPath(rtCfg.StorePath))
+			}
 		}
 		if err == nil {
 			// Provisioned genesis (SA slice 0): a computer whose recovery plan
@@ -757,6 +769,7 @@ func Run() {
 	bootMark("runtime_built")
 	runtimeHandler := agentcore.NewAPIHandler(rt.Runtime)
 	apiHandler := apihandler.NewHandler(rt.Runtime.Store())
+	apiHandler.SetOwnerEventReader(rt.Runtime)
 	apihandler.RegisterRoutes(s, runtimeHandler, textureHandler, apiHandler, desktopHandler, contentService, mediaHandler, rtRuntimeCfg.EnableTestAPIs)
 	// SMG: the management desk reaches the product API in-cell via
 	// choir.ProductAPI (broker ActionProductAPI); the typed
@@ -820,6 +833,16 @@ func Run() {
 		boot.setGate(gate)
 		bootMark("replay_begin")
 		go runReplayPhase(boot, gate, replayAppender, replayClient, replayCredentials, replayComputerID, rtCfg.StorePath, db, replayBootstrapCtx, replayBootstrapCancel, func() error {
+			if historyArchive != nil {
+				head, headErr := db.Head(ctx, replayComputerID)
+				if headErr != nil {
+					log.Printf("autoputer: history catalog backfill head unavailable: %v", headErr)
+				} else if head != nil {
+					if bfErr := historyArchive.Backfill(ctx, replayComputerID, head.Sequence, head.CanonicalEventHead); bfErr != nil {
+						log.Printf("autoputer: history catalog backfill incomplete at seq=%d: %v", head.Sequence, bfErr)
+					}
+				}
+			}
 			if fileSyncService != nil {
 				restored, err := fileSyncService.HydrateIfNeeded(ctx)
 				if err != nil {

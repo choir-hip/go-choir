@@ -132,6 +132,40 @@ func DeriveOpaqueHandle(secret []byte, computerID, identityKey string, ordinal h
 	return token, nil
 }
 
+// RecordHandle returns the stable, path-free, segment-free opaque token for
+// one canonical tape event (shared by all of its op ordinals). It is derived
+// from the event's content digest only: the guest already holds that digest on
+// its signed receipt, and the host needs no logical identity to resolve it.
+// Re-segmentation, sealing and cold tiering never change it, and a lost host
+// index resolves the same token deterministically.
+func RecordHandle(eventDigest string) (string, error) {
+	if !shaRE.MatchString(eventDigest) {
+		return "", errors.New("history archive: record handle needs a lowercase SHA-256 event digest")
+	}
+	raw, err := hex.DecodeString(eventDigest)
+	if err != nil || len(raw) != 32 {
+		return "", errors.New("history archive: record handle digest is invalid")
+	}
+	body := append([]byte{1}, raw...)
+	token := base64.RawURLEncoding.EncodeToString(body)
+	if !historycatalog.ValidOpaqueHandle(token) {
+		return "", errors.New("history archive: derived record handle failed opaque validation")
+	}
+	return token, nil
+}
+
+// RecordDigestFromHandle reverses RecordHandle's versioned token so a host
+// with a lost disposable index can rebuild the locator from the event digest
+// and the canonical append receipt. A token not in this format is not one of
+// these handles.
+func RecordDigestFromHandle(token string) (string, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) != 33 || raw[0] != 1 {
+		return "", false
+	}
+	return hex.EncodeToString(raw[1:]), true
+}
+
 type indexFile struct {
 	Schema  string             `json:"schema"`
 	Entries map[string]Locator `json:"entries"`
@@ -174,6 +208,51 @@ func (ix *Index) AddSeed(seed Seed) (string, error) {
 		return token, nil
 	}
 	ix.m[token] = seed.Locator
+	return token, nil
+}
+
+// AddLocator stores one host locator under an already-derived opaque token.
+// It is used by the production host lookup, whose token is derived from the
+// event digest by RecordHandle; conflict and opaque-token checks are identical
+// to AddSeed. The index still stores no logical identity.
+func (ix *Index) AddLocator(computerID, token string, loc Locator) error {
+	if ix == nil {
+		return errors.New("history archive: nil index")
+	}
+	if strings.TrimSpace(computerID) == "" || !historycatalog.ValidOpaqueHandle(token) {
+		return errors.New("history archive: computer and opaque handle are required")
+	}
+	if err := loc.Validate(); err != nil {
+		return err
+	}
+	if loc.ComputerID != computerID {
+		return ErrForbidden
+	}
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if existing, ok := ix.m[token]; ok {
+		if existing != loc {
+			return fmt.Errorf("%w: %s", ErrConflict, token[:8])
+		}
+		return nil
+	}
+	ix.m[token] = loc
+	return nil
+}
+
+// AddRecord derives the production record handle for eventDigest and stores
+// the event-level locator under it.
+func (ix *Index) AddRecord(computerID, eventDigest string, loc Locator) (string, error) {
+	token, err := RecordHandle(eventDigest)
+	if err != nil {
+		return "", err
+	}
+	if loc.ComputerID != computerID || loc.EventDigest != eventDigest {
+		return "", errors.New("history archive: record locator does not match its handle")
+	}
+	if err := ix.AddLocator(computerID, token, loc); err != nil {
+		return "", err
+	}
 	return token, nil
 }
 

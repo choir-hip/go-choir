@@ -89,7 +89,7 @@ func (rt *Runtime) SynthesizeRunAcceptance(ctx context.Context, ownerID string, 
 		return trajectoryRuns[i].CreatedAt.Before(trajectoryRuns[j].CreatedAt)
 	})
 
-	events, err := rt.store.ListEventsByTrajectory(ctx, ownerID, in.TrajectoryID, 3000)
+	events, err := rt.ListTrajectoryEvents(ctx, ownerID, in.TrajectoryID, 3000)
 	if err != nil {
 		return types.RunAcceptanceRecord{}, fmt.Errorf("synthesize run acceptance: list trajectory events: %w", err)
 	}

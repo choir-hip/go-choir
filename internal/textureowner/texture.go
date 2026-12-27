@@ -1910,7 +1910,14 @@ func (h *Handler) HandleTextureDiagnosis(w http.ResponseWriter, r *http.Request)
 			resp.ErrorMatches = append(resp.ErrorMatches, run.RunID+": Incorrect string value")
 		}
 	}
-	if events, err := h.Store.ListEventsByOwner(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit); err == nil {
+	var ownerEvents []types.EventRecord
+	var ownerEventsErr error
+	if h.Core != nil {
+		ownerEvents, ownerEventsErr = h.Core.ListOwnerEventsNewest(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit)
+	} else {
+		ownerEvents, ownerEventsErr = h.Store.ListEventsByOwner(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit)
+	}
+	if events, err := ownerEvents, ownerEventsErr; err == nil {
 		resp.Events = events
 		for _, ev := range events {
 			if strings.Contains(string(ev.Payload), "Incorrect string value") {

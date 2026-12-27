@@ -137,6 +137,14 @@ type Entry struct {
 	PrivacyClass         string    `json:"privacy_class"`
 	OpaqueHandle         string    `json:"opaque_handle"`
 	RecordedAt           time.Time `json:"recorded_at,omitempty"`
+	// Logical event metadata carried beside the tape projection entry. The
+	// event id/kind here are the application event record's, distinct from
+	// EventID/EventKind (the canonical computer event that carried the op).
+	LogicalEventID  string    `json:"logical_event_id,omitempty"`
+	LogicalKind     string    `json:"logical_kind,omitempty"`
+	TrajectoryID    string    `json:"trajectory_id,omitempty"`
+	EventTimestamp  time.Time `json:"event_timestamp,omitempty"`
+	ObjectUpdatedAt time.Time `json:"object_updated_at,omitempty"`
 }
 
 func (e Entry) Validate() error {
@@ -280,10 +288,34 @@ CREATE TABLE IF NOT EXISTS history_catalog_entries (
   privacy_class TEXT NOT NULL,
   opaque_handle TEXT NOT NULL,
   recorded_at TEXT NOT NULL,
+  logical_event_id TEXT NOT NULL DEFAULT '',
+  logical_kind TEXT NOT NULL DEFAULT '',
+  trajectory_id TEXT NOT NULL DEFAULT '',
+  event_timestamp_unix_nano INTEGER NOT NULL DEFAULT 0,
+  object_updated_at_unix_nano INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (identity_key, tape_seq, op_index),
   UNIQUE (identity_key, canonical_id)
 );
 CREATE INDEX IF NOT EXISTS idx_history_catalog_entries_seq ON history_catalog_entries(identity_key, logical_seq, stream_seq, tape_seq, op_index);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_entries_kind ON history_catalog_entries(identity_key, logical_kind, event_timestamp_unix_nano, logical_event_id);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_entries_stream ON history_catalog_entries(identity_key, stream_seq, logical_seq, tape_seq, op_index);
+CREATE TABLE IF NOT EXISTS history_catalog_tape_steps (
+  computer_id TEXT NOT NULL,
+  tape_seq INTEGER NOT NULL,
+  event_id TEXT NOT NULL,
+  event_digest TEXT NOT NULL,
+  previous_head TEXT NOT NULL,
+  event_kind TEXT NOT NULL,
+  privacy_class TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,
+  event_head_receipt_digest TEXT NOT NULL,
+  event_pin_receipt_digest TEXT NOT NULL,
+  payload_pin_receipt_digest TEXT NOT NULL,
+  op_count INTEGER NOT NULL,
+  unreadable INTEGER NOT NULL DEFAULT 0,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (computer_id, tape_seq)
+);
 CREATE TABLE IF NOT EXISTS history_catalog_coverage (
   identity_key TEXT NOT NULL,
   identity_json TEXT NOT NULL,
@@ -321,6 +353,18 @@ func Open(path string) (*Catalog, error) {
 	if _, err := db.Exec(catalogDDL); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history catalog: schema: %w", err)
+	}
+	for _, col := range []struct{ name, decl string }{
+		{"logical_event_id", "TEXT NOT NULL DEFAULT ''"},
+		{"logical_kind", "TEXT NOT NULL DEFAULT ''"},
+		{"trajectory_id", "TEXT NOT NULL DEFAULT ''"},
+		{"event_timestamp_unix_nano", "INTEGER NOT NULL DEFAULT 0"},
+		{"object_updated_at_unix_nano", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := ensureColumn(db, "history_catalog_entries", col.name, col.decl); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("history catalog: schema column %s: %w", col.name, err)
+		}
 	}
 	c := &Catalog{db: db, path: path}
 	if _, err := db.Exec(`INSERT INTO history_catalog_meta(key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, SchemaName); err != nil {
@@ -417,21 +461,50 @@ func (c *Catalog) RecordEntryWithReceipts(ctx context.Context, auth Authz, verif
 }
 
 func (c *Catalog) insertEntry(ctx context.Context, identity LogicalIdentity, entry Entry) error {
-	identityJSON, err := json.Marshal(identity)
-	if err != nil {
-		return err
-	}
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := insertEntryTx(ctx, tx, identity, entry); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func normalizeEntryTimes(entry Entry) Entry {
+	if entry.EventTimestamp.IsZero() {
+		entry.EventTimestamp = time.Time{}
+	} else {
+		entry.EventTimestamp = entry.EventTimestamp.UTC()
+	}
+	if entry.ObjectUpdatedAt.IsZero() {
+		entry.ObjectUpdatedAt = time.Time{}
+	} else {
+		entry.ObjectUpdatedAt = entry.ObjectUpdatedAt.UTC()
+	}
+	entry.RecordedAt = time.Time{}
+	return entry
+}
+
+func insertEntryTx(ctx context.Context, tx *sql.Tx, identity LogicalIdentity, entry Entry) error {
+	identityJSON, err := json.Marshal(identity)
+	if err != nil {
+		return err
+	}
 	var existing Entry
 	var existingIdentity string
-	err = tx.QueryRowContext(ctx, `SELECT identity_json, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle FROM history_catalog_entries WHERE identity_key=? AND (canonical_id=? OR (tape_seq=? AND op_index=?)) LIMIT 1`,
-		identity.Key(), entry.CanonicalID, entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex).Scan(&existingIdentity, &existing.Ordinal.TapeSeq, &existing.Ordinal.OpIndex, &existing.LogicalSeq, &existing.StreamSeq, &existing.CanonicalID, &existing.EventID, &existing.EventKind, &existing.EventDigest, &existing.PayloadDigest, &existing.EventReceiptDigest, &existing.PayloadReceiptDigest, &existing.ContentSHA256, &existing.PrivacyClass, &existing.OpaqueHandle)
+	var existingEventNanos, existingUpdatedNanos int64
+	err = tx.QueryRowContext(ctx, `SELECT identity_json, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, logical_event_id, logical_kind, trajectory_id, event_timestamp_unix_nano, object_updated_at_unix_nano FROM history_catalog_entries WHERE identity_key=? AND (canonical_id=? OR (tape_seq=? AND op_index=?)) LIMIT 1`,
+		identity.Key(), entry.CanonicalID, entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex).Scan(&existingIdentity, &existing.Ordinal.TapeSeq, &existing.Ordinal.OpIndex, &existing.LogicalSeq, &existing.StreamSeq, &existing.CanonicalID, &existing.EventID, &existing.EventKind, &existing.EventDigest, &existing.PayloadDigest, &existing.EventReceiptDigest, &existing.PayloadReceiptDigest, &existing.ContentSHA256, &existing.PrivacyClass, &existing.OpaqueHandle, &existing.LogicalEventID, &existing.LogicalKind, &existing.TrajectoryID, &existingEventNanos, &existingUpdatedNanos)
+	if existingEventNanos != 0 {
+		existing.EventTimestamp = time.Unix(0, existingEventNanos).UTC()
+	}
+	if existingUpdatedNanos != 0 {
+		existing.ObjectUpdatedAt = time.Unix(0, existingUpdatedNanos).UTC()
+	}
 	if err == nil {
-		if existing == entry && existingIdentity == string(identityJSON) {
+		if normalizeEntryTimes(existing) == normalizeEntryTimes(entry) && existingIdentity == string(identityJSON) {
 			return nil
 		}
 		return fmt.Errorf("%w: %s at %d:%d", ErrConflict, entry.CanonicalID, entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex)
@@ -447,12 +520,319 @@ func (c *Catalog) insertEntry(ctx context.Context, identity LogicalIdentity, ent
 		recorded = time.Now().UTC()
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO history_catalog_entries
-		(identity_key, identity_json, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, recorded_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		identity.Key(), string(identityJSON), entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex, entry.LogicalSeq, entry.StreamSeq, entry.CanonicalID, entry.EventID, entry.EventKind, entry.EventDigest, entry.PayloadDigest, entry.EventReceiptDigest, entry.PayloadReceiptDigest, entry.ContentSHA256, entry.PrivacyClass, entry.OpaqueHandle, recorded.Format(time.RFC3339Nano)); err != nil {
+		(identity_key, identity_json, tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, recorded_at, logical_event_id, logical_kind, trajectory_id, event_timestamp_unix_nano, object_updated_at_unix_nano)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		identity.Key(), string(identityJSON), entry.Ordinal.TapeSeq, entry.Ordinal.OpIndex, entry.LogicalSeq, entry.StreamSeq, entry.CanonicalID, entry.EventID, entry.EventKind, entry.EventDigest, entry.PayloadDigest, entry.EventReceiptDigest, entry.PayloadReceiptDigest, entry.ContentSHA256, entry.PrivacyClass, entry.OpaqueHandle, recorded.Format(time.RFC3339Nano), entry.LogicalEventID, entry.LogicalKind, entry.TrajectoryID, nanosOrZero(entry.EventTimestamp), nanosOrZero(entry.ObjectUpdatedAt)); err != nil {
 		return fmt.Errorf("history catalog: insert entry: %w", err)
 	}
+	return nil
+}
+
+func ensureColumn(db *sql.DB, table, column, decl string) error {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + decl)
+	return err
+}
+
+// TapeStep is one verified canonical tape event in the computer's history,
+// including its exact lineage and how many projection ops it carried. A step
+// is recorded only after the event head receipt and (for a projection batch)
+// both pin receipts verified. Empty batches and batches with no matching
+// stream rows still record a step, so contiguous coverage proves there is no
+// unseen row between two entries.
+type TapeStep struct {
+	ComputerID              string    `json:"computer_id"`
+	Sequence                uint64    `json:"tape_seq"`
+	EventID                 string    `json:"event_id"`
+	EventDigest             string    `json:"event_digest"`
+	PreviousHead            string    `json:"previous_head"`
+	EventKind               string    `json:"event_kind"`
+	PrivacyClass            string    `json:"privacy_class"`
+	PayloadDigest           string    `json:"payload_digest"`
+	EventHeadReceiptDigest  string    `json:"event_head_receipt_digest"`
+	EventPinReceiptDigest   string    `json:"event_pin_receipt_digest,omitempty"`
+	PayloadPinReceiptDigest string    `json:"payload_pin_receipt_digest,omitempty"`
+	OpCount                 int       `json:"op_count"`
+	Unreadable              bool      `json:"unreadable,omitempty"`
+	RecordedAt              time.Time `json:"recorded_at,omitempty"`
+}
+
+var zeroHead = strings.Repeat("0", 64)
+
+func (s TapeStep) Validate() error {
+	if strings.TrimSpace(s.ComputerID) == "" || strings.TrimSpace(s.EventID) == "" || !identRE.MatchString(s.EventKind) {
+		return errors.New("history catalog: tape step computer, event id and kind are required")
+	}
+	if s.Sequence == 0 {
+		return errors.New("history catalog: tape step sequence must be positive")
+	}
+	for name, v := range map[string]string{
+		"event_digest": s.EventDigest, "previous_head": s.PreviousHead, "payload_digest": s.PayloadDigest,
+		"event_head_receipt_digest": s.EventHeadReceiptDigest,
+	} {
+		if !sha256RE.MatchString(v) {
+			return fmt.Errorf("history catalog: tape step %s must be lowercase SHA-256", name)
+		}
+	}
+	if s.EventPinReceiptDigest != "" && !sha256RE.MatchString(s.EventPinReceiptDigest) {
+		return errors.New("history catalog: tape step event pin receipt digest must be lowercase SHA-256")
+	}
+	if s.PayloadPinReceiptDigest != "" && !sha256RE.MatchString(s.PayloadPinReceiptDigest) {
+		return errors.New("history catalog: tape step payload pin receipt digest must be lowercase SHA-256")
+	}
+	if strings.TrimSpace(s.PrivacyClass) == "" {
+		return errors.New("history catalog: tape step privacy class is required")
+	}
+	if s.OpCount < 0 {
+		return errors.New("history catalog: tape step op count must not be negative")
+	}
+	if s.Unreadable && s.OpCount != 0 {
+		return errors.New("history catalog: unreadable tape step cannot claim ops")
+	}
+	if s.Sequence == 1 && s.PreviousHead != zeroHead {
+		return errors.New("history catalog: tape step 1 must follow the zero head")
+	}
+	if s.Sequence > 1 && s.PreviousHead == zeroHead {
+		return errors.New("history catalog: tape step after 1 cannot follow the zero head")
+	}
+	return nil
+}
+
+// BatchEntry is one verified catalog entry in a batch, with the receipt
+// bytes the catalog verifies before inserting.
+type BatchEntry struct {
+	Identity           LogicalIdentity
+	Entry              Entry
+	EventReceiptJSON   []byte
+	PayloadReceiptJSON []byte
+}
+
+// RecordBatch atomically verifies the receipts for a projection batch and
+// records its entries and its tape step in one transaction. For a projection
+// batch both pin receipts are required even when the batch yields no entries
+// (an empty or unrelated batch): coverage may not advance on an unverified
+// receipt. Non-batch tape events have no payload pin and record a lineage step
+// whose signed event head receipt the producer has already verified. The
+// step must follow the previous recorded step's digest exactly; a gap or a
+// conflicting existing step is refused.
+func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, step TapeStep, eventReceiptJSON, payloadReceiptJSON []byte, entries []BatchEntry) error {
+	if err := step.Validate(); err != nil {
+		return err
+	}
+	if verifier == nil {
+		return fmt.Errorf("%w: a receipt verifier is required", ErrForbidden)
+	}
+	if step.RecordedAt.IsZero() {
+		step.RecordedAt = time.Now().UTC()
+	}
+	hasProof := len(eventReceiptJSON) > 0 || len(payloadReceiptJSON) > 0
+	if hasProof {
+		if len(eventReceiptJSON) == 0 || len(payloadReceiptJSON) == 0 {
+			return fmt.Errorf("%w: both pin receipts are required", ErrCorrupt)
+		}
+		if !sha256RE.MatchString(step.EventPinReceiptDigest) || !sha256RE.MatchString(step.PayloadPinReceiptDigest) {
+			return fmt.Errorf("%w: tape step is missing pin receipt digests", ErrCorrupt)
+		}
+		if sha256Sum(eventReceiptJSON) != step.EventPinReceiptDigest || sha256Sum(payloadReceiptJSON) != step.PayloadPinReceiptDigest {
+			return fmt.Errorf("%w: receipt bytes do not match tape step digests", ErrCorrupt)
+		}
+		proofEntry := Entry{
+			Ordinal: OpOrdinal{TapeSeq: step.Sequence, OpIndex: 0}, LogicalSeq: int64(step.Sequence), StreamSeq: int64(step.Sequence),
+			CanonicalID: step.EventID, EventID: step.EventID, EventKind: step.EventKind,
+			EventDigest: step.EventDigest, PayloadDigest: step.PayloadDigest,
+			EventReceiptDigest: step.EventPinReceiptDigest, PayloadReceiptDigest: step.PayloadPinReceiptDigest,
+			ContentSHA256: sha256Sum(eventReceiptJSON), PrivacyClass: step.PrivacyClass,
+			OpaqueHandle: "opaqueHandleProof0001",
+		}
+		if err := verifier.VerifyHistoryReceipt(ctx, proofEntry, eventReceiptJSON); err != nil {
+			return fmt.Errorf("%w: event receipt verification: %v", ErrCorrupt, err)
+		}
+		if err := verifier.VerifyHistoryReceipt(ctx, proofEntry, payloadReceiptJSON); err != nil {
+			return fmt.Errorf("%w: payload receipt verification: %v", ErrCorrupt, err)
+		}
+	} else if step.EventKind == "projection_batch_recorded" || len(entries) > 0 {
+		return fmt.Errorf("%w: a projection batch step requires both signed pin receipts", ErrCorrupt)
+	}
+	ordinals := map[OpOrdinal]string{}
+	for i, be := range entries {
+		if err := be.Identity.Validate(); err != nil {
+			return fmt.Errorf("history catalog: batch entry %d identity: %w", i, err)
+		}
+		if be.Identity.ComputerID != step.ComputerID {
+			return fmt.Errorf("%w: batch entry %d computer does not match tape step", ErrForbidden, i)
+		}
+		if err := be.Entry.Validate(); err != nil {
+			return fmt.Errorf("history catalog: batch entry %d: %w", i, err)
+		}
+		if be.Entry.Ordinal.TapeSeq != step.Sequence || be.Entry.Ordinal.OpIndex < 0 || be.Entry.Ordinal.OpIndex >= step.OpCount {
+			return fmt.Errorf("%w: batch entry %d ordinal is outside the step's op range", ErrConflict, i)
+		}
+		if be.Entry.EventDigest != step.EventDigest || be.Entry.PayloadDigest != step.PayloadDigest || be.Entry.PrivacyClass != step.PrivacyClass {
+			return fmt.Errorf("%w: batch entry %d does not match tape step event", ErrConflict, i)
+		}
+		if hasProof {
+			if sha256Sum(be.EventReceiptJSON) != be.Entry.EventReceiptDigest || sha256Sum(be.PayloadReceiptJSON) != be.Entry.PayloadReceiptDigest {
+				return fmt.Errorf("%w: batch entry %d receipt bytes do not match entry digests", ErrCorrupt, i)
+			}
+			if be.Entry.EventReceiptDigest != step.EventPinReceiptDigest || be.Entry.PayloadReceiptDigest != step.PayloadPinReceiptDigest {
+				return fmt.Errorf("%w: batch entry %d receipt digests do not match tape step", ErrConflict, i)
+			}
+			if err := verifier.VerifyHistoryReceipt(ctx, be.Entry, be.EventReceiptJSON); err != nil {
+				return fmt.Errorf("%w: batch entry %d event receipt: %v", ErrCorrupt, i, err)
+			}
+			if err := verifier.VerifyHistoryReceipt(ctx, be.Entry, be.PayloadReceiptJSON); err != nil {
+				return fmt.Errorf("%w: batch entry %d payload receipt: %v", ErrCorrupt, i, err)
+			}
+		}
+		if prev, ok := ordinals[be.Entry.Ordinal]; ok && prev != be.Entry.CanonicalID {
+			return fmt.Errorf("%w: two batch entries share ordinal %d:%d", ErrConflict, be.Entry.Ordinal.TapeSeq, be.Entry.Ordinal.OpIndex)
+		}
+		ordinals[be.Entry.Ordinal] = be.Entry.CanonicalID
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var prevDigest string
+	var maxSeq uint64
+	err = tx.QueryRowContext(ctx, `SELECT tape_seq, event_digest FROM history_catalog_tape_steps WHERE computer_id=? ORDER BY tape_seq DESC LIMIT 1`, step.ComputerID).Scan(&maxSeq, &prevDigest)
+	hasPrev := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var existing TapeStep
+	var unreadable int
+	err = tx.QueryRowContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq=?`, step.ComputerID, step.Sequence).Scan(&existing.ComputerID, &existing.Sequence, &existing.EventID, &existing.EventDigest, &existing.PreviousHead, &existing.EventKind, &existing.PrivacyClass, &existing.PayloadDigest, &existing.EventHeadReceiptDigest, &existing.EventPinReceiptDigest, &existing.PayloadPinReceiptDigest, &existing.OpCount, &unreadable)
+	if err == nil {
+		existing.Unreadable = unreadable != 0
+		if existing.ComputerID != step.ComputerID || existing.Sequence != step.Sequence || existing.EventID != step.EventID || existing.EventDigest != step.EventDigest || existing.PreviousHead != step.PreviousHead || existing.EventKind != step.EventKind || existing.PrivacyClass != step.PrivacyClass || existing.PayloadDigest != step.PayloadDigest || existing.EventHeadReceiptDigest != step.EventHeadReceiptDigest || existing.EventPinReceiptDigest != step.EventPinReceiptDigest || existing.PayloadPinReceiptDigest != step.PayloadPinReceiptDigest || existing.OpCount != step.OpCount || existing.Unreadable != step.Unreadable {
+			return fmt.Errorf("%w: conflicting tape step at sequence %d", ErrConflict, step.Sequence)
+		}
+	} else if errors.Is(err, sql.ErrNoRows) {
+		if step.Sequence > 1 {
+			if !hasPrev || maxSeq != step.Sequence-1 || prevDigest != step.PreviousHead {
+				return fmt.Errorf("%w: tape step %d has no contiguous predecessor at %d", ErrIncomplete, step.Sequence, step.Sequence-1)
+			}
+		}
+		if hasPrev && step.Sequence <= maxSeq {
+			return fmt.Errorf("%w: tape step %d would fill a gap behind %d", ErrIncomplete, step.Sequence, maxSeq)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO history_catalog_tape_steps
+			(computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable, recorded_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			step.ComputerID, step.Sequence, step.EventID, step.EventDigest, step.PreviousHead, step.EventKind, step.PrivacyClass, step.PayloadDigest, step.EventHeadReceiptDigest, step.EventPinReceiptDigest, step.PayloadPinReceiptDigest, step.OpCount, boolInt(step.Unreadable), step.RecordedAt.UTC().Format(time.RFC3339Nano)); err != nil {
+			return fmt.Errorf("history catalog: insert tape step: %w", err)
+		}
+	} else {
+		return err
+	}
+	for _, be := range entries {
+		if err := insertEntryTx(ctx, tx, be.Identity, be.Entry); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+// LastTapeStep returns the newest contiguous verified tape step for a
+// computer. A catalog with a gap or broken lineage is corrupted and refused.
+func (c *Catalog) LastTapeStep(ctx context.Context, computerID string) (TapeStep, bool, error) {
+	rows, err := c.db.QueryContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? ORDER BY tape_seq ASC`, computerID)
+	if err != nil {
+		return TapeStep{}, false, err
+	}
+	defer rows.Close()
+	var last TapeStep
+	var count uint64
+	for rows.Next() {
+		var s TapeStep
+		var unreadable int
+		if err := rows.Scan(&s.ComputerID, &s.Sequence, &s.EventID, &s.EventDigest, &s.PreviousHead, &s.EventKind, &s.PrivacyClass, &s.PayloadDigest, &s.EventHeadReceiptDigest, &s.EventPinReceiptDigest, &s.PayloadPinReceiptDigest, &s.OpCount, &unreadable); err != nil {
+			return TapeStep{}, false, err
+		}
+		s.Unreadable = unreadable != 0
+		if err := s.Validate(); err != nil {
+			return TapeStep{}, false, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		}
+		if s.Sequence != count+1 {
+			return TapeStep{}, false, fmt.Errorf("%w: tape step gap at %d after %d", ErrCorrupt, count+1, count)
+		}
+		if s.Sequence > 1 && s.PreviousHead != last.EventDigest {
+			return TapeStep{}, false, fmt.Errorf("%w: tape step %d lineage does not match step %d", ErrCorrupt, s.Sequence, s.Sequence-1)
+		}
+		last = s
+		count = s.Sequence
+	}
+	if err := rows.Err(); err != nil {
+		return TapeStep{}, false, err
+	}
+	if count == 0 {
+		return TapeStep{}, false, nil
+	}
+	return last, true, nil
+}
+
+// TapeCoverageStatus proves contiguous verified lineage from tape sequence 1
+// through throughHead and that the step at throughHead has headDigest. An
+// unreadable projection batch in the covered range is refused as incomplete.
+func (c *Catalog) TapeCoverageStatus(ctx context.Context, computerID string, throughHead uint64, headDigest string) error {
+	if throughHead == 0 {
+		return fmt.Errorf("%w: head must be positive", ErrIncomplete)
+	}
+	last, found, err := c.LastTapeStep(ctx, computerID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: no verified tape steps for %s", ErrIncomplete, computerID)
+	}
+	if last.Sequence < throughHead {
+		return fmt.Errorf("%w: verified tape coverage reaches head %d, requested %d", ErrIncomplete, last.Sequence, throughHead)
+	}
+	var step TapeStep
+	var unreadable int
+	err = c.db.QueryRowContext(ctx, `SELECT computer_id, tape_seq, event_id, event_digest, previous_head, event_kind, privacy_class, payload_digest, event_head_receipt_digest, event_pin_receipt_digest, payload_pin_receipt_digest, op_count, unreadable FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq=?`, computerID, throughHead).Scan(&step.ComputerID, &step.Sequence, &step.EventID, &step.EventDigest, &step.PreviousHead, &step.EventKind, &step.PrivacyClass, &step.PayloadDigest, &step.EventHeadReceiptDigest, &step.EventPinReceiptDigest, &step.PayloadPinReceiptDigest, &step.OpCount, &unreadable)
+	if err != nil {
+		return fmt.Errorf("%w: tape step %d unavailable: %v", ErrIncomplete, throughHead, err)
+	}
+	if headDigest != "" && step.EventDigest != headDigest {
+		return fmt.Errorf("%w: verified head digest does not match requested %s", ErrIncomplete, headDigest)
+	}
+	var unreadableCount int
+	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_catalog_tape_steps WHERE computer_id=? AND tape_seq<=? AND unreadable=1`, computerID, throughHead).Scan(&unreadableCount); err != nil {
+		return err
+	}
+	if unreadableCount > 0 {
+		return fmt.Errorf("%w: %d unreadable projection batch step(s) in covered range", ErrIncomplete, unreadableCount)
+	}
+	return nil
 }
 
 func ensureStreamOwnerTx(ctx context.Context, tx *sql.Tx, identity LogicalIdentity) error {
@@ -633,6 +1013,13 @@ func (c *Catalog) CoverageStatus(ctx context.Context, auth Authz, identity Logic
 	if throughHead == 0 {
 		return fmt.Errorf("%w: head must be positive", ErrIncomplete)
 	}
+	var stepCount int
+	if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_catalog_tape_steps WHERE computer_id=?`, identity.ComputerID).Scan(&stepCount); err != nil {
+		return fmt.Errorf("history catalog: read tape steps: %w", err)
+	}
+	if stepCount > 0 {
+		return c.TapeCoverageStatus(ctx, identity.ComputerID, throughHead, headDigest)
+	}
 	rows, err := c.db.QueryContext(ctx, `SELECT from_tape_seq, to_tape_seq, through_head_sequence, through_head_digest, verified FROM history_catalog_coverage WHERE identity_key=? AND verified=1 ORDER BY from_tape_seq`, identity.Key())
 	if err != nil {
 		return fmt.Errorf("history catalog: read coverage: %w", err)
@@ -703,8 +1090,13 @@ func (c *Catalog) EntryAt(ctx context.Context, auth Authz, identity LogicalIdent
 		return Entry{}, fmt.Errorf("%w: ordinal beyond requested head", ErrAbsent)
 	}
 	var e Entry
-	err := c.db.QueryRowContext(ctx, `SELECT tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle FROM history_catalog_entries WHERE identity_key=? AND tape_seq=? AND op_index=?`,
-		identity.Key(), ordinal.TapeSeq, ordinal.OpIndex).Scan(&e.Ordinal.TapeSeq, &e.Ordinal.OpIndex, &e.LogicalSeq, &e.StreamSeq, &e.CanonicalID, &e.EventID, &e.EventKind, &e.EventDigest, &e.PayloadDigest, &e.EventReceiptDigest, &e.PayloadReceiptDigest, &e.ContentSHA256, &e.PrivacyClass, &e.OpaqueHandle)
+	var eventNanos, updatedNanos int64
+	err := c.db.QueryRowContext(ctx, entrySelectColumns+` FROM history_catalog_entries WHERE identity_key=? AND tape_seq=? AND op_index=?`,
+		identity.Key(), ordinal.TapeSeq, ordinal.OpIndex).Scan(entryScanDest(&e, &eventNanos, &updatedNanos)...)
+	if err == nil {
+		e.EventTimestamp = timeFromNanos(eventNanos)
+		e.ObjectUpdatedAt = timeFromNanos(updatedNanos)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return Entry{}, fmt.Errorf("%w: no entry at %d:%d", ErrAbsent, ordinal.TapeSeq, ordinal.OpIndex)
 	}
@@ -712,6 +1104,138 @@ func (c *Catalog) EntryAt(ctx context.Context, auth Authz, identity LogicalIdent
 		return Entry{}, fmt.Errorf("history catalog: entry lookup: %w", err)
 	}
 	return e, nil
+}
+
+const entrySelectColumns = `tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle, logical_event_id, logical_kind, trajectory_id, event_timestamp_unix_nano, object_updated_at_unix_nano`
+
+func entryScanDest(e *Entry, eventNanos, updatedNanos *int64) []any {
+	return []any{&e.Ordinal.TapeSeq, &e.Ordinal.OpIndex, &e.LogicalSeq, &e.StreamSeq, &e.CanonicalID, &e.EventID, &e.EventKind, &e.EventDigest, &e.PayloadDigest, &e.EventReceiptDigest, &e.PayloadReceiptDigest, &e.ContentSHA256, &e.PrivacyClass, &e.OpaqueHandle, &e.LogicalEventID, &e.LogicalKind, &e.TrajectoryID, eventNanos, updatedNanos}
+}
+
+func nanosOrZero(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UTC().UnixNano()
+}
+
+func timeFromNanos(n int64) time.Time {
+	if n == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, n).UTC()
+}
+
+func (c *Catalog) queryEntries(ctx context.Context, query string, args ...any) ([]Entry, error) {
+	rows, err := c.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("history catalog: entry query: %w", err)
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		var e Entry
+		var eventNanos, updatedNanos int64
+		if err := rows.Scan(entryScanDest(&e, &eventNanos, &updatedNanos)...); err != nil {
+			return nil, err
+		}
+		e.EventTimestamp = timeFromNanos(eventNanos)
+		e.ObjectUpdatedAt = timeFromNanos(updatedNanos)
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// LookupRunEventsOfKind returns all entries of one logical event kind in a
+// verified run stream, ordered as Store.ListRunEventsOfKind (timestamp, then
+// event id).
+func (c *Catalog) LookupRunEventsOfKind(ctx context.Context, auth Authz, identity LogicalIdentity, kind string, throughHead uint64, headDigest string) ([]Entry, error) {
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	if err := auth.Authorize(identity); err != nil {
+		return nil, err
+	}
+	if err := c.authorizeStreamOwner(ctx, identity); err != nil {
+		return nil, err
+	}
+	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
+		return nil, err
+	}
+	return c.queryEntries(ctx, `SELECT `+entrySelectColumns+` FROM history_catalog_entries WHERE identity_key=? AND logical_kind=? AND tape_seq<=? ORDER BY event_timestamp_unix_nano ASC, logical_event_id ASC, tape_seq ASC, op_index ASC`, identity.Key(), kind, throughHead)
+}
+
+// LookupTrajectoryWindow returns the newest eventTrajectoryWindow entries of a
+// verified trajectory stream ordered newest first, matching the legacy
+// trajectory window before the reader's owner filter and cut.
+func (c *Catalog) LookupTrajectoryWindow(ctx context.Context, auth Authz, identity LogicalIdentity, window int, throughHead uint64, headDigest string) ([]Entry, error) {
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	if err := auth.Authorize(identity); err != nil {
+		return nil, err
+	}
+	if err := c.authorizeStreamOwner(ctx, identity); err != nil {
+		return nil, err
+	}
+	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
+		return nil, err
+	}
+	if window <= 0 {
+		window = 10000
+	}
+	return c.queryEntries(ctx, `SELECT `+entrySelectColumns+` FROM history_catalog_entries WHERE identity_key=? AND tape_seq<=? ORDER BY object_updated_at_unix_nano DESC, stream_seq DESC, tape_seq DESC, op_index DESC LIMIT ?`, identity.Key(), throughHead, window)
+}
+
+// LookupOwnerEventsAfter returns owner-stream entries with stream_seq >
+// afterSeq ordered by stream_seq, the legacy SSE catch-up read.
+func (c *Catalog) LookupOwnerEventsAfter(ctx context.Context, auth Authz, identity LogicalIdentity, afterSeq int64, limit int, throughHead uint64, headDigest string) ([]Entry, error) {
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	if err := auth.Authorize(identity); err != nil {
+		return nil, err
+	}
+	if err := c.authorizeStreamOwner(ctx, identity); err != nil {
+		return nil, err
+	}
+	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > DefaultPageMax {
+		limit = DefaultPageMax
+	}
+	return c.queryEntries(ctx, `SELECT `+entrySelectColumns+` FROM history_catalog_entries WHERE identity_key=? AND stream_seq>? AND tape_seq<=? ORDER BY stream_seq ASC, logical_seq ASC, tape_seq ASC, op_index ASC LIMIT ?`, identity.Key(), afterSeq, throughHead, limit)
+}
+
+// LookupOwnerEventsNewest returns owner-stream entries newest first (timestamp,
+// then stream_seq), the legacy ListEventsByOwner read.
+func (c *Catalog) LookupOwnerEventsNewest(ctx context.Context, auth Authz, identity LogicalIdentity, limit int, throughHead uint64, headDigest string) ([]Entry, error) {
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	if err := auth.Authorize(identity); err != nil {
+		return nil, err
+	}
+	if err := c.authorizeStreamOwner(ctx, identity); err != nil {
+		return nil, err
+	}
+	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > DefaultPageMax {
+		limit = DefaultPageMax
+	}
+	return c.queryEntries(ctx, `SELECT `+entrySelectColumns+` FROM history_catalog_entries WHERE identity_key=? AND tape_seq<=? ORDER BY event_timestamp_unix_nano DESC, stream_seq DESC, tape_seq DESC, op_index DESC LIMIT ?`, identity.Key(), throughHead, limit)
 }
 
 // Page is one bounded page of verified-coverage entries ordered by logical
@@ -744,22 +1268,10 @@ func (c *Catalog) LookupPage(ctx context.Context, auth Authz, identity LogicalId
 	if err := c.CoverageStatus(ctx, auth, identity, throughHead, headDigest); err != nil {
 		return Page{}, err
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT tape_seq, op_index, logical_seq, stream_seq, canonical_id, event_id, event_kind, event_digest, payload_digest, event_receipt_digest, payload_receipt_digest, content_sha256, privacy_class, opaque_handle
+	out, err := c.queryEntries(ctx, `SELECT `+entrySelectColumns+`
 		FROM history_catalog_entries WHERE identity_key=? AND logical_seq > ? AND tape_seq <= ?
 		ORDER BY logical_seq ASC, stream_seq ASC, tape_seq ASC, op_index ASC LIMIT ?`, identity.Key(), afterSeq, throughHead, limit+1)
 	if err != nil {
-		return Page{}, fmt.Errorf("history catalog: page query: %w", err)
-	}
-	defer rows.Close()
-	var out []Entry
-	for rows.Next() {
-		var e Entry
-		if err := rows.Scan(&e.Ordinal.TapeSeq, &e.Ordinal.OpIndex, &e.LogicalSeq, &e.StreamSeq, &e.CanonicalID, &e.EventID, &e.EventKind, &e.EventDigest, &e.PayloadDigest, &e.EventReceiptDigest, &e.PayloadReceiptDigest, &e.ContentSHA256, &e.PrivacyClass, &e.OpaqueHandle); err != nil {
-			return Page{}, err
-		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
 		return Page{}, err
 	}
 	more := len(out) > limit

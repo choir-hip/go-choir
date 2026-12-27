@@ -170,7 +170,12 @@ type Service struct {
 	// (EnableTapeSealCompaction; corpusd sets it, tests do not).
 	tapeSealCompaction atomic.Bool
 	tapeCount          tapeCounters
-	graphStore         *PublicationGraphStore // graph-native dual-write target
+	// historyIndexMu guards historyIndexes, the disposable host opaque index
+	// per computer (history_archive.go). The index maps a handle to a locator
+	// only; losing it rebuilds from the canonical append receipt and tape.
+	historyIndexMu sync.Mutex
+	historyIndexes map[string]cachedHistoryIndex
+	graphStore     *PublicationGraphStore // graph-native dual-write target
 	// captureBodies reads cited captures' blocks at publish, to pin them.
 	captureBodies *CaptureBodyStore
 	// vecIdle is what the last complete vector story walk saw (vector_worker.go).

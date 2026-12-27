@@ -153,7 +153,8 @@ func VerifyRecord(ctx context.Context, keys computerevent.KeyResolver, cipher *c
 		return VerifiedRunEvent{}, fmt.Errorf("%w: returned record digest does not match catalog entry", historycatalog.ErrCorrupt)
 	}
 	loc := rec.Locator
-	if loc.ComputerID != computerID || loc.TapeSeq != entry.Ordinal.TapeSeq || loc.OpIndex != entry.Ordinal.OpIndex ||
+	if loc.ComputerID != computerID || loc.TapeSeq != entry.Ordinal.TapeSeq ||
+		(loc.OpIndex != entry.Ordinal.OpIndex && loc.OpIndex != 0) ||
 		loc.EventID != entry.EventID || loc.EventKind != entry.EventKind ||
 		loc.EventDigest != entry.EventDigest || loc.PayloadDigest != entry.PayloadDigest ||
 		loc.EventReceiptDigest != entry.EventReceiptDigest || loc.PayloadReceiptDigest != entry.PayloadReceiptDigest ||
@@ -262,8 +263,20 @@ func VerifyRecord(ctx context.Context, keys computerevent.KeyResolver, cipher *c
 	if matched.Seq != entry.LogicalSeq || matched.StreamSeq != entry.StreamSeq {
 		return VerifiedRunEvent{}, fmt.Errorf("%w: run event seq %d/%d does not match catalog %d/%d", historycatalog.ErrCorrupt, matched.Seq, matched.StreamSeq, entry.LogicalSeq, entry.StreamSeq)
 	}
-	if matched.RunID == "" || matched.OwnerID == "" {
-		return VerifiedRunEvent{}, fmt.Errorf("%w: run event lacks run or owner identity", historycatalog.ErrCorrupt)
+	if matched.OwnerID == "" {
+		return VerifiedRunEvent{}, fmt.Errorf("%w: event lacks owner identity", historycatalog.ErrCorrupt)
+	}
+	if entry.LogicalEventID != "" && entry.LogicalEventID != matched.EventID {
+		return VerifiedRunEvent{}, fmt.Errorf("%w: logical event id does not match catalog entry", historycatalog.ErrCorrupt)
+	}
+	if entry.LogicalKind != "" && entry.LogicalKind != string(matched.Kind) {
+		return VerifiedRunEvent{}, fmt.Errorf("%w: logical event kind does not match catalog entry", historycatalog.ErrCorrupt)
+	}
+	if entry.LogicalEventID != "" && entry.TrajectoryID != matched.TrajectoryID {
+		return VerifiedRunEvent{}, fmt.Errorf("%w: trajectory does not match catalog entry", historycatalog.ErrCorrupt)
+	}
+	if !entry.EventTimestamp.IsZero() && !entry.EventTimestamp.Equal(matched.Timestamp) {
+		return VerifiedRunEvent{}, fmt.Errorf("%w: event timestamp does not match catalog entry", historycatalog.ErrCorrupt)
 	}
 	return VerifiedRunEvent{Event: *matched, Entry: entry, Ordinal: entry.Ordinal}, nil
 }
@@ -272,4 +285,147 @@ func sameRecord(a, b types.EventRecord) bool {
 	ab, _ := json.Marshal(a)
 	bb, _ := json.Marshal(b)
 	return string(ab) == string(bb)
+}
+
+// VerifiedProjectionRecord is one host-verified projection-batch event whose
+// signed pin receipts, encrypted payload and decrypted projection batch the
+// guest has independently verified. The producer uses it to record catalog
+// entries only from verified tape records; the reader uses VerifyRecord for a
+// specific catalog entry.
+type VerifiedProjectionRecord struct {
+	Event              computerevent.Event
+	Batch              computerevent.ProjectionBatch
+	EventJSON          []byte
+	PayloadEnvelope    []byte
+	EventReceiptJSON   []byte
+	PayloadReceiptJSON []byte
+	Locator            historyarchive.Locator
+}
+
+// VerifyProjectionRecord verifies one opaque host record against its
+// expected event digest and computer, both signed pin receipts, the private
+// envelope, and the decrypted projection batch. It does not trust the host
+// and never returns bytes that failed any digest, scope or signature check.
+func VerifyProjectionRecord(ctx context.Context, keys computerevent.KeyResolver, cipher *computerevent.PrivateArtifactCipher, computerID, wantEventDigest string, rec *historyarchive.VerifiedRecord) (VerifiedProjectionRecord, error) {
+	if keys == nil || cipher == nil || rec == nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: keys, cipher and record are required", historycatalog.ErrCorrupt)
+	}
+	if computerID == "" || !computerevent.IsSHA256(wantEventDigest) {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: computer and event digest are required", historycatalog.ErrForbidden)
+	}
+	loc := rec.Locator
+	if loc.ComputerID != computerID || loc.EventDigest != wantEventDigest || loc.TapeSeq == 0 || loc.OpIndex < 0 {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: returned locator does not match requested event", historycatalog.ErrCorrupt)
+	}
+	if shaHex(rec.EventJSON) != loc.EventDigest || shaHex(rec.PayloadEnvelope) != loc.PayloadDigest ||
+		shaHex(rec.EventReceiptJSON) != loc.EventReceiptDigest || shaHex(rec.PayloadReceiptJSON) != loc.PayloadReceiptDigest {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: returned record digest does not match locator", historycatalog.ErrCorrupt)
+	}
+	event, err := computerevent.DecodeHistoricEvent(rec.EventJSON)
+	if err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: decode event: %v", historycatalog.ErrCorrupt, err)
+	}
+	eventDigest, err := event.Digest()
+	if err != nil || eventDigest != wantEventDigest {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: event canonical digest mismatch", historycatalog.ErrCorrupt)
+	}
+	if event.ComputerID != computerID || event.EventID != loc.EventID || string(event.EventKind) != loc.EventKind ||
+		event.PrivacyClass != loc.PrivacyClass || event.PayloadCommitment != loc.PayloadDigest {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: event scope mismatch", historycatalog.ErrCorrupt)
+	}
+	proof := historycatalog.Entry{
+		Ordinal:    historycatalog.OpOrdinal{TapeSeq: loc.TapeSeq, OpIndex: loc.OpIndex},
+		LogicalSeq: int64(loc.TapeSeq), StreamSeq: int64(loc.TapeSeq), CanonicalID: loc.EventID,
+		EventID: event.EventID, EventKind: string(event.EventKind),
+		EventDigest: loc.EventDigest, PayloadDigest: loc.PayloadDigest,
+		EventReceiptDigest: loc.EventReceiptDigest, PayloadReceiptDigest: loc.PayloadReceiptDigest,
+		ContentSHA256: loc.EventDigest, PrivacyClass: event.PrivacyClass, OpaqueHandle: "opaqueHandleVerify0001",
+	}
+	verifier := GuestReceiptVerifier{ComputerID: computerID, Keys: keys}
+	if err := verifier.VerifyHistoryReceipt(ctx, proof, rec.EventReceiptJSON); err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: event receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	if err := verifier.VerifyHistoryReceipt(ctx, proof, rec.PayloadReceiptJSON); err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: payload receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	var eventReceipt computerevent.Receipt
+	if err := json.Unmarshal(rec.EventReceiptJSON, &eventReceipt); err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: decode event receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	if eventReceipt.KindFields["request_commitment"] != event.RequestCommitment {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: event receipt commitment mismatch", historycatalog.ErrCorrupt)
+	}
+	var payloadReceipt computerevent.Receipt
+	if err := json.Unmarshal(rec.PayloadReceiptJSON, &payloadReceipt); err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: decode payload receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	if !receiptLengthMatches(eventReceipt.KindFields["length"], len(rec.EventJSON)) ||
+		!receiptLengthMatches(payloadReceipt.KindFields["length"], len(rec.PayloadEnvelope)) {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: pin receipt length does not match returned bytes", historycatalog.ErrCorrupt)
+	}
+	plaintext := rec.PayloadEnvelope
+	if event.PrivacyClass == "private" {
+		md, err := computerevent.InspectPrivateArtifactEnvelope(rec.PayloadEnvelope)
+		if err != nil {
+			return VerifiedProjectionRecord{}, fmt.Errorf("%w: private envelope: %v", historycatalog.ErrCorrupt, err)
+		}
+		if md.ComputerID != computerID || md.EventID != event.EventID || md.MediaType != computerevent.ProjectionBatchMediaType {
+			return VerifiedProjectionRecord{}, fmt.Errorf("%w: private envelope scope mismatch", historycatalog.ErrCorrupt)
+		}
+		plaintext, _, err = cipher.Decrypt(ctx, rec.PayloadEnvelope, computerID, event.EventID)
+		if err != nil {
+			return VerifiedProjectionRecord{}, fmt.Errorf("%w: decrypt private payload: %v", historycatalog.ErrCorrupt, err)
+		}
+	}
+	batch, err := computerevent.DecodeProjectionBatch(plaintext)
+	if err != nil {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: decode projection batch: %v", historycatalog.ErrCorrupt, err)
+	}
+	if batch.ComputerID != computerID || batch.EventID != event.EventID {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: projection batch scope mismatch", historycatalog.ErrCorrupt)
+	}
+	if batch.EventDigest == "" {
+		batch.EventDigest = wantEventDigest
+	} else if batch.EventDigest != wantEventDigest {
+		return VerifiedProjectionRecord{}, fmt.Errorf("%w: projection batch event digest mismatch", historycatalog.ErrCorrupt)
+	}
+	return VerifiedProjectionRecord{
+		Event: event, Batch: batch, EventJSON: rec.EventJSON, PayloadEnvelope: rec.PayloadEnvelope,
+		EventReceiptJSON: rec.EventReceiptJSON, PayloadReceiptJSON: rec.PayloadReceiptJSON, Locator: loc,
+	}, nil
+}
+
+// VerifyProjectionRecordDigestsOnly verifies the event, both signed pin
+// receipts and artifact digests of an unreadable sealed projection batch
+// without requiring the envelope plaintext to parse. The producer records the
+// step as unreadable so coverage refuses to claim absence through it.
+func VerifyProjectionRecordDigestsOnly(ctx context.Context, keys computerevent.KeyResolver, computerID string, rec *historyarchive.VerifiedRecord) error {
+	if keys == nil || rec == nil || computerID == "" {
+		return fmt.Errorf("%w: keys, computer and record are required", historycatalog.ErrCorrupt)
+	}
+	loc := rec.Locator
+	if loc.ComputerID != computerID || shaHex(rec.EventJSON) != loc.EventDigest || shaHex(rec.PayloadEnvelope) != loc.PayloadDigest ||
+		shaHex(rec.EventReceiptJSON) != loc.EventReceiptDigest || shaHex(rec.PayloadReceiptJSON) != loc.PayloadReceiptDigest {
+		return fmt.Errorf("%w: returned record digest does not match locator", historycatalog.ErrCorrupt)
+	}
+	event, err := computerevent.DecodeHistoricEvent(rec.EventJSON)
+	if err != nil || event.ComputerID != computerID || event.EventID != loc.EventID {
+		return fmt.Errorf("%w: event scope mismatch", historycatalog.ErrCorrupt)
+	}
+	proof := historycatalog.Entry{
+		Ordinal:    historycatalog.OpOrdinal{TapeSeq: loc.TapeSeq, OpIndex: loc.OpIndex},
+		LogicalSeq: int64(loc.TapeSeq), StreamSeq: int64(loc.TapeSeq), CanonicalID: loc.EventID,
+		EventID: event.EventID, EventKind: string(event.EventKind),
+		EventDigest: loc.EventDigest, PayloadDigest: loc.PayloadDigest,
+		EventReceiptDigest: loc.EventReceiptDigest, PayloadReceiptDigest: loc.PayloadReceiptDigest,
+		ContentSHA256: loc.EventDigest, PrivacyClass: event.PrivacyClass, OpaqueHandle: "opaqueHandleVerify0001",
+	}
+	verifier := GuestReceiptVerifier{ComputerID: computerID, Keys: keys}
+	if err := verifier.VerifyHistoryReceipt(ctx, proof, rec.EventReceiptJSON); err != nil {
+		return fmt.Errorf("%w: event receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	if err := verifier.VerifyHistoryReceipt(ctx, proof, rec.PayloadReceiptJSON); err != nil {
+		return fmt.Errorf("%w: payload receipt: %v", historycatalog.ErrCorrupt, err)
+	}
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -313,156 +314,176 @@ func trustedRecordedEventTime(preparedEvent sql.NullString, receipt computereven
 }
 
 func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest string, receipt computerevent.Receipt, batch *computerevent.ProjectionBatch, allowLegacyTextureBootstrap bool) error {
-	if s == nil || s.db == nil {
-		return fmt.Errorf("computer event projection: nil store")
-	}
-	receiptEventDigest, _ := receipt.KindFields["event_digest"].(string)
-	if receipt.ReceiptKind != "EventHeadReceipt" || receiptEventDigest != eventDigest {
-		return fmt.Errorf("computer event projection: receipt does not bind event")
-	}
-	receiptJSON, err := receipt.CanonicalBytes()
-	if err != nil {
-		return err
-	}
-	receiptDigest := computerevent.DigestBytes(receiptJSON)
-	s.eventMu.Lock()
-	defer s.eventMu.Unlock()
-	// Prepared before the transaction: the write pool's one connection is the
-	// transaction's once it begins, so a first prepare inside it would wait forever.
-	stmts := s.projectionStmts(ctx)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var sequence, nextReducerVersion, nextCredentialRevocationEpoch uint64
-	var previousHead, status, desiredHead, effectiveHead, desiredCommitment, effectiveCommitment string
-	var pending sql.NullString
-	var eventKind string
-	var preparedEvent sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT sequence, previous_head, status, event_kind, prepared_event_json, next_desired_event_head, next_effective_event_head, next_pending_transition_ref, next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch FROM computer_event_index WHERE computer_id=? AND event_digest=?`, computerID, eventDigest).Scan(&sequence, &previousHead, &status, &eventKind, &preparedEvent, &desiredHead, &effectiveHead, &pending, &desiredCommitment, &effectiveCommitment, &nextReducerVersion, &nextCredentialRevocationEpoch)
-	if err != nil {
-		return fmt.Errorf("computer event projection: load prepared event: %w", err)
-	}
-	if status == "finalized" {
-		return nil
-	}
-	if status != "prepared" {
-		return fmt.Errorf("computer event projection: cannot finalize status %q", status)
-	}
-	if eventKind == string(computerevent.EventProjectionBatchRecorded) {
-		if batch == nil {
-			return fmt.Errorf("computer event projection: projection_batch_recorded requires a resolved batch")
+	var historyRecord *ProjectionHistoryRecord
+	if err := func() error {
+		if s == nil || s.db == nil {
+			return fmt.Errorf("computer event projection: nil store")
 		}
-	} else if batch != nil {
-		return fmt.Errorf("computer event projection: batch requires projection_batch_recorded")
-	}
-	if batch != nil {
-		if err := batch.Validate(); err != nil {
+		receiptEventDigest, _ := receipt.KindFields["event_digest"].(string)
+		if receipt.ReceiptKind != "EventHeadReceipt" || receiptEventDigest != eventDigest {
+			return fmt.Errorf("computer event projection: receipt does not bind event")
+		}
+		receiptJSON, err := receipt.CanonicalBytes()
+		if err != nil {
 			return err
 		}
-		if batch.ComputerID != computerID || batch.EventDigest != eventDigest {
-			return fmt.Errorf("%w: batch identity", computerevent.ErrProjectionBatchInvalid)
+		receiptDigest := computerevent.DigestBytes(receiptJSON)
+		s.eventMu.Lock()
+		defer s.eventMu.Unlock()
+		// Prepared before the transaction: the write pool's one connection is the
+		// transaction's once it begins, so a first prepare inside it would wait forever.
+		stmts := s.projectionStmts(ctx)
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
 		}
-	}
-	var currentSequence uint64
-	var currentHead string
-	headErr := tx.QueryRowContext(ctx, `SELECT sequence, canonical_event_head FROM computer_event_projection_heads WHERE computer_id=?`, computerID).Scan(&currentSequence, &currentHead)
-	// A missing projection head means this computer has never been projected
-	// in this store: a from-scratch reconstruction, which is when the
-	// versioned replayed-deposit upcast activates (vocab_upcast_deposit.go).
-	storeWasEmpty := errors.Is(headErr, sql.ErrNoRows)
-	err = headErr
-	if storeWasEmpty {
-		if sequence != 1 || previousHead != computerevent.ZeroHead {
-			return computerevent.ErrProjectionMismatch
+		defer tx.Rollback()
+		var sequence, nextReducerVersion, nextCredentialRevocationEpoch uint64
+		var previousHead, status, desiredHead, effectiveHead, desiredCommitment, effectiveCommitment string
+		var pending sql.NullString
+		var eventKind string
+		var preparedEvent sql.NullString
+		err = tx.QueryRowContext(ctx, `SELECT sequence, previous_head, status, event_kind, prepared_event_json, next_desired_event_head, next_effective_event_head, next_pending_transition_ref, next_desired_state_commitment, next_effective_state_commitment, next_reducer_version, next_credential_revocation_epoch FROM computer_event_index WHERE computer_id=? AND event_digest=?`, computerID, eventDigest).Scan(&sequence, &previousHead, &status, &eventKind, &preparedEvent, &desiredHead, &effectiveHead, &pending, &desiredCommitment, &effectiveCommitment, &nextReducerVersion, &nextCredentialRevocationEpoch)
+		if err != nil {
+			return fmt.Errorf("computer event projection: load prepared event: %w", err)
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO computer_event_projection_heads (computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, reducer_version, credential_revocation_epoch, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, computerID, sequence, eventDigest, desiredHead, effectiveHead, nullableEventString(pending.String), desiredCommitment, effectiveCommitment, nextReducerVersion, nextCredentialRevocationEpoch, time.Now().UTC())
-	} else if err == nil {
-		if currentSequence+1 != sequence || currentHead != previousHead {
-			return computerevent.ErrProjectionMismatch
+		if status == "finalized" {
+			return nil
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE computer_event_projection_heads SET sequence=?, canonical_event_head=?, desired_event_head=?, effective_event_head=?, pending_transition_ref=?, desired_state_commitment=?, effective_state_commitment=?, reducer_version=?, credential_revocation_epoch=?, updated_at=? WHERE computer_id=? AND sequence=? AND canonical_event_head=?`, sequence, eventDigest, desiredHead, effectiveHead, nullableEventString(pending.String), desiredCommitment, effectiveCommitment, nextReducerVersion, nextCredentialRevocationEpoch, time.Now().UTC(), computerID, currentSequence, currentHead)
-	}
-	if err != nil {
-		return fmt.Errorf("computer event projection: update head: %w", err)
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE computer_event_index SET status='finalized', prepared_event_json=NULL, event_head_receipt_digest=?, finalized_at=? WHERE computer_id=? AND event_digest=? AND status='prepared'`, receiptDigest, time.Now().UTC(), computerID, eventDigest)
-	if err != nil {
-		return fmt.Errorf("computer event projection: finalize event: %w", err)
-	}
-	if rows, rowsErr := result.RowsAffected(); rowsErr != nil || rows != 1 {
-		return fmt.Errorf("computer event projection: finalize CAS lost")
-	}
-	// Versioned projection-deposit upcast: the event, receipt, payload digest
-	// and reducer commitment were verified upstream; only the resolved deposit
-	// view is transformed, in canonical event order. The decision is resolved
-	// on every finalize (including the batchless genesis) so a from-scratch
-	// reconstruction is detected while its missing head row is still
-	// observable (vocab_upcast_deposit.go).
-	if err := s.upcastProjectionDeposit(batch, allowLegacyTextureBootstrap, storeWasEmpty, true); err != nil {
-		return err
-	}
-	if allowLegacyTextureBootstrap {
-		// Replay bypasses the OG write guard: record what it writes, and
-		// durably mark a fenced store before the first deposit commits
-		// (vocab_replay_fence.go).
-		if err := s.noteVocabReplayDeposit(batch, sequence); err != nil {
+		if status != "prepared" {
+			return fmt.Errorf("computer event projection: cannot finalize status %q", status)
+		}
+		if eventKind == string(computerevent.EventProjectionBatchRecorded) {
+			if batch == nil {
+				return fmt.Errorf("computer event projection: projection_batch_recorded requires a resolved batch")
+			}
+		} else if batch != nil {
+			return fmt.Errorf("computer event projection: batch requires projection_batch_recorded")
+		}
+		if batch != nil {
+			if err := batch.Validate(); err != nil {
+				return err
+			}
+			if batch.ComputerID != computerID || batch.EventDigest != eventDigest {
+				return fmt.Errorf("%w: batch identity", computerevent.ErrProjectionBatchInvalid)
+			}
+		}
+		var currentSequence uint64
+		var currentHead string
+		headErr := tx.QueryRowContext(ctx, `SELECT sequence, canonical_event_head FROM computer_event_projection_heads WHERE computer_id=?`, computerID).Scan(&currentSequence, &currentHead)
+		// A missing projection head means this computer has never been projected
+		// in this store: a from-scratch reconstruction, which is when the
+		// versioned replayed-deposit upcast activates (vocab_upcast_deposit.go).
+		storeWasEmpty := errors.Is(headErr, sql.ErrNoRows)
+		err = headErr
+		if storeWasEmpty {
+			if sequence != 1 || previousHead != computerevent.ZeroHead {
+				return computerevent.ErrProjectionMismatch
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO computer_event_projection_heads (computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, pending_transition_ref, desired_state_commitment, effective_state_commitment, reducer_version, credential_revocation_epoch, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, computerID, sequence, eventDigest, desiredHead, effectiveHead, nullableEventString(pending.String), desiredCommitment, effectiveCommitment, nextReducerVersion, nextCredentialRevocationEpoch, time.Now().UTC())
+		} else if err == nil {
+			if currentSequence+1 != sequence || currentHead != previousHead {
+				return computerevent.ErrProjectionMismatch
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE computer_event_projection_heads SET sequence=?, canonical_event_head=?, desired_event_head=?, effective_event_head=?, pending_transition_ref=?, desired_state_commitment=?, effective_state_commitment=?, reducer_version=?, credential_revocation_epoch=?, updated_at=? WHERE computer_id=? AND sequence=? AND canonical_event_head=?`, sequence, eventDigest, desiredHead, effectiveHead, nullableEventString(pending.String), desiredCommitment, effectiveCommitment, nextReducerVersion, nextCredentialRevocationEpoch, time.Now().UTC(), computerID, currentSequence, currentHead)
+		}
+		if err != nil {
+			return fmt.Errorf("computer event projection: update head: %w", err)
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE computer_event_index SET status='finalized', prepared_event_json=NULL, event_head_receipt_digest=?, finalized_at=? WHERE computer_id=? AND event_digest=? AND status='prepared'`, receiptDigest, time.Now().UTC(), computerID, eventDigest)
+		if err != nil {
+			return fmt.Errorf("computer event projection: finalize event: %w", err)
+		}
+		if rows, rowsErr := result.RowsAffected(); rowsErr != nil || rows != 1 {
+			return fmt.Errorf("computer event projection: finalize CAS lost")
+		}
+		// Versioned projection-deposit upcast: the event, receipt, payload digest
+		// and reducer commitment were verified upstream; only the resolved deposit
+		// view is transformed, in canonical event order. The decision is resolved
+		// on every finalize (including the batchless genesis) so a from-scratch
+		// reconstruction is detected while its missing head row is still
+		// observable (vocab_upcast_deposit.go).
+		if err := s.upcastProjectionDeposit(batch, allowLegacyTextureBootstrap, storeWasEmpty, true); err != nil {
+			return err
+		}
+		if allowLegacyTextureBootstrap {
+			// Replay bypasses the OG write guard: record what it writes, and
+			// durably mark a fenced store before the first deposit commits
+			// (vocab_replay_fence.go).
+			if err := s.noteVocabReplayDeposit(batch, sequence); err != nil {
+				return fmt.Errorf("computer event projection: %w", err)
+			}
+		}
+		pb := s.newPartitionBatch(false)
+		if batch != nil {
+			recordedAt := trustedRecordedEventTime(preparedEvent, receipt)
+			var projectErr error
+			if allowLegacyTextureBootstrap {
+				// Replay keeps the side table in step in its transaction, as the
+				// live projector does, so a replayed tail (a compact rebase, a
+				// snapshot restore, a crash between a pin and its finalize)
+				// leaves no family stale (docs/design/derived-key-marks-2026-11-01.md).
+				projectErr = projectBatchForReplay(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
+			} else {
+				projectErr = projectBatch(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
+			}
+			if projectErr != nil {
+				return projectErr
+			}
+		}
+		// This transaction moved the head: the derived-key marks follow it, for
+		// the families readable now, in the same commit.
+		s.derivedKeys().StampMarks(ctx, tx)
+		if err := s.trimProjectionBatchIndexTx(ctx, tx, computerID, sequence); err != nil {
+			return err
+		}
+		// The partitions commit first: a head in the state file implies its
+		// rows in the partitions (telemetry_partition.go). A crash here leaves
+		// rows above the head, which Open drops and the replay writes again.
+		if err := pb.flush(ctx); err != nil {
 			return fmt.Errorf("computer event projection: %w", err)
 		}
-	}
-	pb := s.newPartitionBatch(false)
-	if batch != nil {
-		recordedAt := trustedRecordedEventTime(preparedEvent, receipt)
-		var projectErr error
-		if allowLegacyTextureBootstrap {
-			// Replay keeps the side table in step in its transaction, as the
-			// live projector does, so a replayed tail (a compact rebase, a
-			// snapshot restore, a crash between a pin and its finalize)
-			// leaves no family stale (docs/design/derived-key-marks-2026-11-01.md).
-			projectErr = projectBatchForReplay(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
-		} else {
-			projectErr = projectBatch(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
+		if hook := partitionFlushedHook; hook != nil {
+			if err := hook(sequence); err != nil {
+				return err
+			}
 		}
-		if projectErr != nil {
-			return projectErr
-		}
-	}
-	// This transaction moved the head: the derived-key marks follow it, for
-	// the families readable now, in the same commit.
-	s.derivedKeys().StampMarks(ctx, tx)
-	if err := s.trimProjectionBatchIndexTx(ctx, tx, computerID, sequence); err != nil {
-		return err
-	}
-	// The partitions commit first: a head in the state file implies its
-	// rows in the partitions (telemetry_partition.go). A crash here leaves
-	// rows above the head, which Open drops and the replay writes again.
-	if err := pb.flush(ctx); err != nil {
-		return fmt.Errorf("computer event projection: %w", err)
-	}
-	if hook := partitionFlushedHook; hook != nil {
-		if err := hook(sequence); err != nil {
+		if err := tx.Commit(); err != nil {
 			return err
 		}
-	}
-	if err := tx.Commit(); err != nil {
+		pb.committed()
+		if batch != nil {
+			s.observeRunMemoryBatchAfterCommit(batch)
+			s.observeWorldMachineBatchAfterCommit(batch)
+			s.observeStoryBatchAfterCommit(batch)
+		}
+		// The guest keeps no event bodies once an event is final (build sheet
+		// decision 8): remember this one for the lookups that follow, and let the
+		// tape serve it after that.
+		if preparedEvent.Valid && preparedEvent.String != "" {
+			if event, decodeErr := computerevent.DecodeHistoricEvent([]byte(preparedEvent.String)); decodeErr == nil {
+				s.eventBodies.putEvent(computerID, eventDigest, event)
+				historyRecord = &ProjectionHistoryRecord{
+					ComputerID: computerID, Sequence: sequence, EventID: event.EventID,
+					EventDigest: eventDigest, EventKind: string(event.EventKind), PreviousHead: event.PreviousHead,
+					PrivacyClass: event.PrivacyClass, PayloadCommitment: event.PayloadCommitment,
+					EventJSON: []byte(preparedEvent.String), EventHeadReceiptJSON: receiptJSON,
+					Batch: batch,
+				}
+			}
+		}
+		s.eventBodies.putReceipt(computerID, eventDigest, receipt)
+		return nil
+	}(); err != nil {
 		return err
 	}
-	pb.committed()
-	if batch != nil {
-		s.observeRunMemoryBatchAfterCommit(batch)
-		s.observeWorldMachineBatchAfterCommit(batch)
-		s.observeStoryBatchAfterCommit(batch)
-	}
-	// The guest keeps no event bodies once an event is final (build sheet
-	// decision 8): remember this one for the lookups that follow, and let the
-	// tape serve it after that.
-	if preparedEvent.Valid && preparedEvent.String != "" {
-		if event, decodeErr := computerevent.DecodeHistoricEvent([]byte(preparedEvent.String)); decodeErr == nil {
-			s.eventBodies.putEvent(computerID, eventDigest, event)
+	if historyRecord != nil {
+		if recorder := s.projectionHistoryRecorder(); recorder != nil {
+			if herr := recorder.RecordProjectionHistory(ctx, *historyRecord); herr != nil {
+				log.Printf("store: projection history record seq=%d: %v", historyRecord.Sequence, herr)
+			}
 		}
 	}
-	s.eventBodies.putReceipt(computerID, eventDigest, receipt)
 	return nil
 }
 

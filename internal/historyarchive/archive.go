@@ -24,13 +24,13 @@ type TapeReader interface {
 // receipts the host verified. Private payloads stay encrypted: the host
 // never decrypts them.
 type VerifiedRecord struct {
-	Locator            Locator
-	EventJSON          []byte
-	EventReceiptJSON   []byte
-	PayloadEnvelope    []byte
-	PayloadReceiptJSON []byte
-	PrivacyClass       string
-	ReadSource         tapestore.Source
+	Locator            Locator          `json:"locator"`
+	EventJSON          []byte           `json:"event_json"`
+	EventReceiptJSON   []byte           `json:"event_receipt_json"`
+	PayloadEnvelope    []byte           `json:"payload_envelope"`
+	PayloadReceiptJSON []byte           `json:"payload_receipt_json"`
+	PrivacyClass       string           `json:"privacy_class"`
+	ReadSource         tapestore.Source `json:"read_source,omitempty"`
 }
 
 // Archive is the host lookup path. It has no logical-identity lookup and no

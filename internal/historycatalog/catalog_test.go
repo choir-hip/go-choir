@@ -364,3 +364,117 @@ func TestHistoryReadStopsAtVerifiedHead(t *testing.T) {
 		t.Errorf("future ordinal visible: %v", err)
 	}
 }
+
+// Failure list for the verified batch/coverage producer seam:
+//   - record a projection batch step without both signed pin receipts, even
+//     when the batch yields no entries for a stream;
+//   - accept a step that skips a sequence, breaks the previous-head lineage,
+//     or conflicts with an already recorded step;
+//   - mark coverage complete when the requested head is past coverage, the
+//     requested digest differs, or a step is unreadable.
+func TestRecordBatchRequiresVerifiedReceiptsAndExactLineage(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	cat, err := Open(filepath.Join(dir, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cat.Close()
+	verifier := &recordingBatchVerifier{failEventID: ""}
+	eventJSON := []byte("event-1")
+	payloadJSON := []byte("payload-1")
+	eventDigest := digest(eventJSON)
+	payloadDigest := digest(payloadJSON)
+	step := TapeStep{
+		ComputerID: "computer-1", Sequence: 1, EventID: "ev-1", EventDigest: hex64('a'),
+		PreviousHead: strings.Repeat("0", 64), EventKind: "projection_batch_recorded",
+		PrivacyClass: "private", PayloadDigest: hex64('b'), EventHeadReceiptDigest: hex64('c'),
+		EventPinReceiptDigest: eventDigest, PayloadPinReceiptDigest: payloadDigest, OpCount: 2,
+	}
+	if err := cat.RecordBatch(ctx, verifier, step, nil, nil, nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("empty batch without receipts accepted: %v", err)
+	}
+	// A batch with ops that yields no entries still requires and verifies both
+	// signed pin receipts before recording coverage.
+	if err := cat.RecordBatch(ctx, verifier, step, eventJSON, []byte("wrong"), nil); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("mismatched payload receipt accepted: %v", err)
+	}
+	if err := cat.RecordBatch(ctx, verifier, step, eventJSON, payloadJSON, nil); err != nil {
+		t.Fatalf("verified empty-for-stream batch refused: %v", err)
+	}
+	if verifier.calls != 2 {
+		t.Fatalf("verifier calls = %d, want 2 for the accepted batch", verifier.calls)
+	}
+	if err := cat.TapeCoverageStatus(ctx, "computer-1", 1, hex64('a')); err != nil {
+		t.Fatalf("step 1 coverage: %v", err)
+	}
+	if err := cat.TapeCoverageStatus(ctx, "computer-1", 2, hex64('a')); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("missing tail accepted: %v", err)
+	}
+	if err := cat.TapeCoverageStatus(ctx, "computer-1", 1, hex64('f')); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("wrong head digest accepted: %v", err)
+	}
+	// A gap (step 3 without step 2) is refused.
+	step3 := step
+	step3.Sequence = 3
+	step3.EventID = "ev-3"
+	step3.EventDigest = hex64('d')
+	step3.PreviousHead = hex64('e')
+	step3.OpCount = 1
+	if err := cat.RecordBatch(ctx, verifier, step3, eventJSON, payloadJSON, nil); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("gap step accepted: %v", err)
+	}
+	// Broken lineage at step 2 is refused.
+	step2 := step
+	step2.Sequence = 2
+	step2.EventID = "ev-2"
+	step2.EventDigest = hex64('d')
+	step2.PreviousHead = hex64('9')
+	step2.OpCount = 1
+	if err := cat.RecordBatch(ctx, verifier, step2, eventJSON, payloadJSON, nil); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("broken lineage accepted: %v", err)
+	}
+	// Exact lineage step 2 is accepted; a conflicting replay is refused; an
+	// unreadable step makes coverage refuse.
+	step2.PreviousHead = step.EventDigest
+	if err := cat.RecordBatch(ctx, verifier, step2, eventJSON, payloadJSON, nil); err != nil {
+		t.Fatalf("contiguous step 2 refused: %v", err)
+	}
+	conflict := step2
+	conflict.EventDigest = hex64('f')
+	if err := cat.RecordBatch(ctx, verifier, conflict, eventJSON, payloadJSON, nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("conflicting step accepted: %v", err)
+	}
+	if err := cat.TapeCoverageStatus(ctx, "computer-1", 2, step2.EventDigest); err != nil {
+		t.Fatalf("contiguous lineage coverage: %v", err)
+	}
+	unreadable := step2
+	unreadable.Sequence = 3
+	unreadable.EventID = "ev-3"
+	unreadable.EventDigest = hex64('e')
+	unreadable.PreviousHead = step2.EventDigest
+	unreadable.OpCount = 0
+	unreadable.Unreadable = true
+	if err := cat.RecordBatch(ctx, verifier, unreadable, eventJSON, payloadJSON, nil); err != nil {
+		t.Fatalf("unreadable step record: %v", err)
+	}
+	if err := cat.TapeCoverageStatus(ctx, "computer-1", 3, unreadable.EventDigest); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("unreadable batch counted as complete: %v", err)
+	}
+}
+
+type recordingBatchVerifier struct {
+	failEventID string
+	calls       int
+}
+
+func (v *recordingBatchVerifier) VerifyHistoryReceipt(_ context.Context, e Entry, receipt []byte) error {
+	v.calls++
+	if v.failEventID != "" && e.EventID == v.failEventID {
+		return errors.New("bad signature")
+	}
+	if len(receipt) == 0 {
+		return errors.New("empty receipt")
+	}
+	return nil
+}

@@ -224,27 +224,61 @@ cutover.
 
 - `internal/historycatalog` is the guest-owned SQLite catalog keyed by
   `(kind, schema, computer, owner, stream key)`, op ordinal `(tape_seq,
-  op_index)`, logical stream sequence and contiguous verified tape coverage
-  through a head. An entry records both pin receipt digests and is stored only
-  after both receipts verify. The guest stores one opaque handle and never a
-  host path, segment number or offset. Statuses are distinct: `ErrIncomplete`
-  (gap/lower head/unverified), `ErrAbsent` (verified coverage, no entry),
-  `ErrForbidden` (wrong capability/owner/computer) and `ErrUnavailable` /
-  `ErrCorrupt` for tape failures. A lost catalog is rebuilt only from verified
-  signed records into a new file; an existing catalog is never overwritten.
+  op_index)`, logical stream sequence and verified tape steps. Each tape step
+  records the canonical event id/digest, previous head, signed event-head
+  receipt digest, both projection pin receipt digests, op count (including
+  batches with no matching stream rows) and unreadable marker; steps must be
+  contiguous from sequence 1 with exact previous-head lineage. Coverage is the
+  contiguous verified step range through the exact requested head digest. An
+  entry records both pin receipt digests and is stored only after both
+  receipts verify (including batches that yield no entries for a stream). The
+  guest stores one opaque handle and never a host path, segment number or
+  offset. Statuses are distinct: `ErrIncomplete` (gap/lower head/unverified),
+  `ErrAbsent` (verified coverage, no entry), `ErrForbidden` (wrong
+  capability/owner/computer) and `ErrUnavailable` / `ErrCorrupt` for tape
+  failures. A lost catalog is rebuilt only from verified signed records into a
+  new file; an existing catalog is never overwritten.
 - `internal/historyarchive` is the disposable host index: opaque handle ->
-  locator only (no logical identity, owner, key or plaintext). Lookup resolves
-  one opaque handle for one computer, reads the sealed event, encrypted
-  payload and both pin receipts through `tapestore` (including cold-tier
-  reads), verifies digests and signed receipts with the platform key resolver,
-  and returns the payload still encrypted. A lost host index rebuilds
-  deterministically to identical handles. Sealing/rotation/cold tiering
-  changes only locators.
-- Tests cover verified-receipt-only writes, contiguous coverage and gaps,
-  wrong owner/computer/capability, opaque-handle vocabulary, cross-computer
-  refusal, bad signatures, missing/cold/unavailable tape, corrupt records,
-  lost-host-index and lost-guest-catalog rebuild, and never leaking plaintext
-  or host vocabulary.
+  locator only (no logical identity, owner, key or plaintext). The production
+  handle is derived from the canonical event digest (shared by every op in
+  the batch); the host route accepts only that handle and the authorized
+  computer id, resolves the locator from the canonical append receipt when a
+  local index file is missing, reads the sealed event, encrypted payload and
+  both pin receipts through `tapestore.Reader` (including cold-tier fetch),
+  verifies digests and signed receipts with the platform key resolver, and
+  returns the payload still encrypted. The host index file holds only handles
+  and physical locators and rebuilds deterministically to identical handles.
+  Sealing/rotation/cold tiering changes only locators.
+- The production guest integration is in `internal/store/projection_history.go`,
+  `internal/historyread/producer.go`, `internal/historyread/backfill.go`,
+  `internal/historyread/transport.go` and `internal/autoputer/history_archive.go`:
+  every finalized guest projection event (live apply, replay and catch-up)
+  hands the canonical event bytes, signed event-head receipt and resolved
+  batch to the guest producer; the producer verifies the event-head receipt
+  and the opaque host record, verifies both signed projection pin receipts
+  (even for batches with no matching rows) and decrypts the private batch on
+  the guest, extracts run/trajectory/owner event rows, and records entries and
+  one tape step atomically. When a catalog is absent or behind, backfill
+  replays the canonical durable events from the host replay page through the
+  same recorder and opaque lookup. Autoputer builds the catalog, real
+  `historyread.RunHistoryReader` and authorized opaque HTTP transport during
+  runtime construction (no fake injection), and backfills after boot replay.
+  Readers moved onto the verified archive when coverage is complete through
+  the projection head: `GET /api/runs/{id}/events`, run-kind reads (model
+  provenance, search summaries, learning telemetry), trajectory reads (run
+  acceptance, Texture workflow verification), owner catch-up/newest reads
+  (live WebSocket catch-up, cost anomaly, Texture diagnosis, API costs). All
+  fall back to the complete hot store only on incomplete coverage; unavailable
+  or corrupt archive data is a visible refusal.
+- Tests cover verified-receipt-only writes, contiguous coverage and lineage,
+  gaps, wrong head digest, empty-for-stream and multi-op batches, signed
+  event-head receipts, wrong owner/computer/capability, opaque-handle
+  vocabulary, cross-computer refusal, bad signatures, missing/cold/unavailable
+  tape, corrupt records, lost-host-index and lost-guest-catalog rebuild,
+  runtime-construction path parity across pagination, replay apply producing
+  the catalog, hot and cold-tiered tape reads, tape/index corruption visible
+  refusal and recovery, and never leaking plaintext, logical identity or host
+  vocabulary through the host index/route.
 
 ### Run-events reader and duplicate migration
 
@@ -314,14 +348,21 @@ cutover.
 
 ## 6. Remaining limits and what is not built or activated
 
-- No production activation: no catalog is built at guest boot, no host index
-  route/service is deployed, no process installs `RunHistoryReader`, and no
-  deploy/CI/live proof exists. Only the working branch and local tests prove
-  these packages.
-- Only the run-events reader moved. Acceptance synthesis, Texture workflow
-  verifier, run-memory carry and cursors, model/search provenance, live-stream
-  catch-up, owner event scans, compaction summaries and other historical
-  readers remain on the hot store and are still listed in section 3.
+- No live activation or deployment: the guest integration is built and
+  tested locally on the working branch only; nothing is deployed to the Paper
+  or staging, no live catalog is built on a production computer, no host
+  index file is created on a host, and no deploy/CI/live proof exists. Live
+  activation, retirement, migration and deployment remain on hold.
+- Run-events, run-kind, trajectory and owner-event readers have archive paths
+  wired through runtime construction; run-memory carry/cursors, compaction
+  summaries, the direct store-only readers and other historical readers in
+  section 3 remain on the hot store.
+- Host index loss rebuilds a requested handle from the canonical append
+  receipt, event, payload and receipts; append receipts archived to S3 by the
+  existing receipt archive are not yet read back by that locator rebuild,
+  and the host index file is written when first created rather than on every
+  new handle (later handles resolve lazily while the process lives and rebuild
+  from the append receipt after restart).
 - No generic horizon deletion, horizon event, retirement loop integration or
   reader-first production reclamation. Retention declarations for existing
   kinds remain unclassified/retain and the reader/privacy/dependency inventory

@@ -196,6 +196,8 @@ type Store struct {
 	mediaStateSeededTape *projectionTape
 	sessionPresence      map[string]types.DesktopSessionContext
 	projectionTape       *projectionTape
+	projectionHistoryMu  sync.RWMutex
+	projectionHistory    ProjectionHistoryRecorder
 	og                   *objectgraph.Service
 	ogStore              *objectgraph.SQLStore
 	ogReadStore          *objectgraph.SQLStore

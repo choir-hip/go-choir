@@ -591,7 +591,7 @@ func (rt *Runtime) learningRunCallTelemetry(ctx context.Context, ownerID, runID 
 	if rt == nil || rt.store == nil || strings.TrimSpace(runID) == "" {
 		return "", "", 0, 0, 0
 	}
-	if evs, err := rt.store.ListRunEventsOfKind(ctx, ownerID, runID, types.EventModelServed); err == nil {
+	if evs, err := rt.ListRunEventsOfKind(ctx, ownerID, runID, types.EventModelServed); err == nil {
 		bestCalls := 0
 		for _, ev := range evs {
 			var rec types.ModelServedRecord
