@@ -55,3 +55,23 @@ PostgreSQL host parity. The research executor is a deterministic local
 evidence reader in tests, not a model-driven Research desk; real model-driven
 editions, paired holdout scoring, K23 recovery proof and two-seat review of
 N1/N2 remain before production wiring.
+
+## Integration review at 3d0e810518
+
+On the combined storage branch, the uncached newsroom, editorial and types
+packages passed on disposable stores. These results are local observations.
+The lane claim was absent from main at test time and cannot count as a
+prospective forecast for this run.
+
+Two issues block a live capture worker. First, persistDurable writes the
+engine record and individual trajectory pointers separately, after world
+and editorial writes. A crash can leave different recovery positions.
+Second, captureEngineSnapshot serializes all prior wakes, editions, captures
+and publications under a new record ID every batch. With a fixed amount of
+new evidence per batch, repeatedly copying the entire growing prefix can
+produce quadratic cumulative writes. No production cost has been measured.
+
+Inject a failure at every write boundary and compare reopened evidence,
+commitments and edition witnesses. Measure stored bytes and new research
+calls as batch count doubles. Require one durable disposition per accepted
+capture and no replay of a crashed research call before live integration.
