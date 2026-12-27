@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 9b27d6b7fc
+  source_ref: origin/main ef2a762fb
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C30
-    calibration_claim: 20261227T1442Z-exact3-iphone-layout-ack
-    claim: Waiting for applied height before measuring the next view keeps both iPhone charts visible.
-    test: Four simultaneous arrivals, both stagger orders and before attachment. Check pixels and post counts.
+    id: K26-C31
+    calibration_claim: 20261227T1455Z-exact3-constrained-fit
+    claim: A constrained first layout can starve the second until detach.
+    test: Replay twenty layout callbacks at height 200 for a 336 request, then detach. Compare width and height controls.
     edge: missing_oracle
-    delta_o: Seven physical launches had both 336 pt charts, label ink and exactly two posts each.
-    scope_if_supported: One iPhone window, unconstrained intrinsic sizes, buffered fixture.
+    delta_o: Second fit ran only after detach. Both controls advanced before detach.
+    scope_if_supported: Swift provider logic with synthetic bounds, no device frequency estimate.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Applied layout can pace measurements while retaining the engine revision check.
-    main_uncertainty: Can a constrained or replaced view strand another widget?
-    next_observation: Measure the second chart while the first cannot reach its intrinsic height.
+    believed_state: Waiting for a height match helped joint arrivals but can block an unrelated view.
+    main_uncertainty: Can the host expose the size delivery verdict or acknowledge a constrained layout independently of height?
+    next_observation: Trace the host commit callback and mount identity on constrained and replaced views.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test constrained sizing and removal before relying on provider coordination.
+  next_action: Check for a per-mount delivery signal before designing another provider workaround.
 receipts: []
 ---
 

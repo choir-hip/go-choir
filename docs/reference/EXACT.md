@@ -1131,3 +1131,6 @@ enqueue. Another measurement can advance the displayed revision before
 delivery. Preserve stale rejection. Waiting for applied layout worked in
 seven unconstrained [Port Live 16 trials](../evidence/exact3-port-texture.md#port-live-16-waiting-for-layout-on-iphone).
 A constrained view may never acknowledge its requested height.
+
+A synthetic Swift replay confirmed that a constrained first height blocks
+the second fit until detach. Do not adopt that queue for general layouts.

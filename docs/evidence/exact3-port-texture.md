@@ -1841,3 +1841,15 @@ The previous four joint launches each lost one allocation.
 These are buffered frames in a diagnostic provider. A view that stays
 attached at a constrained height could block unrelated work indefinitely.
 Test that boundary before adopting the queue. No release host decision.
+
+### Constrained provider replay
+
+A standalone Swift replay used the same FitReports and laidOut closure,
+with a synthetic attached box at width 390 and height 200. Request 336,
+queue the second view and deliver 20 layouts, draining the main run loop
+between them. The second view ran zero times before detach and once
+after. With applied height 336 or width changed to 350 it ran once before
+detach and never again. This isolates a dependency in the provider logic.
+It does not show that UIKit encounters this constraint in the current app.
+Do not serialize unrelated widgets behind an exact height match. Look for
+a host delivery result tied to mount identity and scene revision.

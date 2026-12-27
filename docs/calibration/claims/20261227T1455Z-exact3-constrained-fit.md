@@ -6,7 +6,11 @@ kind: experiment
 p: 0.9
 settle_by: 2026-12-30T14:00Z
 evidence_source: Swift replay of the Port Live 16 queue and layout callback with synthetic bounds
-status: open
+status: settled
+settled: 2026-12-27T14:56Z
+outcome: true
+evidence: Swift synthetic replay observed second-fit counts 0 then 1 after detach, both controls 1 then 1.
+brier: 0.01
 ---
 
 With first height constrained to 200 instead of 336 at unchanged width,
