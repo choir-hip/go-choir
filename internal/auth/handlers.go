@@ -723,13 +723,9 @@ func (h *Handler) HandleLoginBegin(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if capable {
-			loginOptions = append(loginOptions, webauthn.WithAssertionExtensions(protocol.AuthenticationExtensions{
-				"prf": map[string]any{
-					"eval": map[string]any{
-						"first": base64.RawURLEncoding.EncodeToString(salt),
-					},
-				},
-			}))
+			loginOptions = append(loginOptions, webauthn.WithAssertionExtensions(
+				webauthn.WithExtensionPRF(protocol.PRFValues{First: protocol.URLEncodedBase64(salt)}),
+			))
 			break
 		}
 	}
@@ -1127,29 +1123,21 @@ func loginRequestsRootUnwrap(body []byte) bool {
 }
 
 func passkeyPRFEnabled(results protocol.AuthenticationExtensionsClientOutputs) bool {
-	prf, ok := results["prf"].(map[string]any)
-	if !ok {
-		return false
-	}
-	enabled, _ := prf["enabled"].(bool)
-	return enabled
+	return results.PRF != nil && results.PRF.Enabled != nil && *results.PRF.Enabled
 }
 
 func prfResultFirst(results protocol.AuthenticationExtensionsClientOutputs) ([]byte, error) {
-	prf, ok := results["prf"].(map[string]any)
-	if !ok {
+	if results.PRF == nil {
 		return nil, errors.New("PRF extension result missing")
 	}
-	prfResults, ok := prf["results"].(map[string]any)
-	if !ok {
+	if results.PRF.Results == nil {
 		return nil, errors.New("PRF result values missing")
 	}
-	first, ok := prfResults["first"].(string)
-	if !ok {
+	secret := []byte(results.PRF.Results.First)
+	if len(secret) == 0 {
 		return nil, errors.New("PRF first result missing")
 	}
-	secret, err := base64.RawURLEncoding.DecodeString(first)
-	if err != nil || len(secret) != 32 {
+	if len(secret) != 32 {
 		return nil, errors.New("PRF first result invalid")
 	}
 	return secret, nil

@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
 )
@@ -320,9 +319,9 @@ func (h *Handler) HandleRegisterBegin(w http.ResponseWriter, r *http.Request) {
 		webauthn.WithAuthenticatorSelection(
 			webauthn.SelectAuthenticator("platform", nil, "required"),
 		),
-		webauthn.WithExtensions(protocol.AuthenticationExtensions{
-			"prf": map[string]any{},
-		}),
+		webauthn.WithExtensions(
+			webauthn.WithExtensionPRFSupport(),
+		),
 	)
 	if err != nil {
 		log.Printf("[auth] operation=register_begin email_hash=%s result=error step=begin_registration error=%q", emailHash, err)
