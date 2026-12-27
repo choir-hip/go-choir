@@ -19,6 +19,15 @@ production client. A successful demo answers only the question it exercised.
 | What if a download is damaged? | Reusing one widget hash quarantined good revisions too. A hash derived from actual bytes let a good revision follow two refusals on both devices. | Separate logical identity, content identity and request order. A quarantine key alone grants no trust. |
 | Can the phone reopen offline? | Two fixture documents restored 240 and 630 after process death. Moving one produced 360 and 630. The hosts used separate local files and bridge sessions. | A cached frame plus explicit interaction state can work. Keep canonical source, revision, owner and branch in Choir. Account separation, schema migration and shared-host isolation remain unproved. |
 
+### Autoradio 1 queue identity
+
+Project Playing Next from the same ordered track IDs that the player
+consumes. Keep titles for display. The [Moto queue experiment](../evidence/exact3-port-texture.md#queue-edit-during-playback)
+changed the next recording during playback without restarting the intro.
+It also exposed a boundary. Selecting an ID does not prove playback began.
+Use the player’s start, failure and end events to drive the visible status.
+An empty queue has zero track rows. Keep one Playing Next section.
+
 ### Structural updates on Android
 
 For Autoradio 1 keep playback independent of the rendered tree. Give a

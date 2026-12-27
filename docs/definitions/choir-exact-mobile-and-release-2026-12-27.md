@@ -111,17 +111,17 @@ owner_rulings:
 now:
   status: working
   slice: 'M1 mobile proof and M0 baseline capture'
-  source_ref: origin/main 1e5151cd673567f947baf7c1abe56a78785a1791
+  source_ref: origin/main 875be7b61347b72e9cec8212d531e31b043727f8
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C6
-    calibration_claim: 20261227T1024Z-exact3-focus-return
-    claim: A synchronous host guard can restore the same draft editor and cursor across a reorder.
-    test: Insert at offset six after moving the queue, leave the field and reverse the move during playback.
+    id: K26-C7
+    calibration_claim: 20261227T1029Z-exact3-queue
+    claim: An edit to a shared queue during playback changes both the next visible row and the next recording.
+    test: Move reopening ahead of diversion and refuse an unknown item before natural completion.
     edge: missing_oracle
-    delta_o: Insertion landed at six. The editor stayed unfocused after Tab. Button focus was lost.
-    scope_if_supported: Moto diagnostic with one editor and a separate muted player.
+    delta_o: Reopening started 64 ms after the intro completion callback. The terminal screen was stale.
+    scope_if_supported: One foreground Moto with muted local assets and an external edit.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,11 +131,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both cold pairs passed limited review. Android restored the editor with the keyboard visible.
-    main_uncertainty: Can the Texture drive actual queue transitions without disrupting playback or editing?
-    next_observation: Change the next item during playback and verify which track actually starts. Match the Moto walk on iPhone and Web.
+    believed_state: The queue drove playback. Final completion left two placeholder rows and the last title under Now Playing.
+    main_uncertainty: Can a reader edit the queue from the Texture and see truthful player state through final completion?
+    next_observation: Exercise an in-page action and distinguish selected, playing and ended states using player acknowledgments.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test queue identity across an edit and capture matched Exact 2 journeys. Keep production routes unchanged.
+  next_action: Test the action and completion loop. Continue matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
 ---
 

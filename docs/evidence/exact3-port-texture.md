@@ -772,3 +772,33 @@ five returned and inserting Q yielded K26drQaZft.
 This guard could override deliberate button focus within the same render.
 No production fix shipped. IME composition, accessibility focus, background
 playback, audible continuity and actual queue control remain untested.
+
+### Queue edit during playback
+
+On the Moto, Queue Lab APK SHA256
+`a827ef3e69d6a41337959d4af3975e618b578d956aa84c72c3c5be62eb2ea263`
+used the first-party Android showcase and three distinct local speech
+assets with player volume zero. A loopback Rust fixture held current and
+two next IDs under one mutex. It projected titles into X3RS slots current,
+one and two. The activity fetched the current ID and reported natural
+completion with the ID. Each successful response selected a packaged
+resource by ID. No text on screen dictated playback.
+
+1. UI Automator saw The port at dawn, The diverted ships, Port reopened.
+2. During the 22-second intro, POST /radio/reopening swapped the next IDs.
+   POST /radio/missing returned 409 and preserved that order. The screen
+   put Port reopened first while the intro was still playing.
+3. MediaPlayer started the intro once and completed at 22013 ms. Elapsed
+   clock 2977303006 to 2977303070 ms separates that callback and the start
+   of the 14-second reopening asset. It advanced to 1612 ms. UI Automator
+   saw Port reopened as current and The diverted ships next. Diversion
+   subsequently started, advanced and completed.
+
+**Problem.** Final completion returned 409 because the fixture required a
+successor. The screen retained The diverted ships under Now Playing and
+showed End of queue twice because both empty slots used that label.
+The server also published selection before the phone confirmed playback.
+Test an explicit ended state, zero remaining rows and a failed start before
+using this design. The successful prediction covers the first transition.
+The edit came from the Mac. No in-page action, background service, audible
+gap measurement, Choir transport, release build or iPhone parity proved.
