@@ -1,0 +1,74 @@
+// Move an Exact 3 static build under /exact3/. Exact 3 has no host.web.base: it names its own files from the origin's root, where the desktop at /
+// would answer. Every rewrite must match exactly once and no other root reference may remain; nothing is written unless all of that holds.
+// The output has the layout internal/proxy/exact_web.go serves and scripts/deploy-exact-web installs. Failure list: relocate.test.ts.
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
+
+export const BASE = '/exact3/';
+
+export function relocate(dist: string, commit: string) {
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw Error('Expected a full commit id, got ' + JSON.stringify(commit));
+  const files = readdirSync(dist, { recursive: true }).map(String)
+    .filter((f) => statSync(join(dist, f)).isFile()).map((f) => f.split(sep).join('/')).sort();
+  if (files.includes('routes.json')) throw Error('This build is already relocated');
+  const read = (file: string) => readFileSync(join(dist, file), 'utf8');
+
+  let index = read('index.html');
+  const edits: [string, string][] = [
+    ['<meta charset="utf-8">', `<meta charset="utf-8"><base href="${BASE}">`],
+    [' src="/exact-preview.', ` src="${BASE}exact-preview.`],
+    ['href="/assets/appicon/', `href="${BASE}assets/appicon/`],
+    ['href="/assets/app.', `href="${BASE}assets/app.`],
+    ["import('/exact-motion.", `import('${BASE}exact-motion.`],
+    ["'/'+$imageAssets[k]", `'${BASE}'+$imageAssets[k]`],
+    ["'/'+$mediaAssets[k]", `'${BASE}'+$mediaAssets[k]`],
+  ];
+  for (const [before, after] of edits) {
+    const parts = index.split(before);
+    if (parts.length !== 2) throw Error('Expected one ' + before + ' in index.html, found ' + (parts.length - 1));
+    index = parts.join(after);
+  }
+
+  const manifests = files.filter((f) => f.endsWith('.webmanifest'));
+  if (manifests.length !== 1) throw Error('Expected one web manifest, found ' + manifests.length);
+  const manifest = JSON.parse(read(manifests[0]));
+  if (manifest.start_url !== '/' || !manifest.icons?.every((i: { src: string }) => i.src.startsWith('/assets/'))) {
+    throw Error('Expected a manifest for the origin root');
+  }
+  Object.assign(manifest, {
+    id: manifest.id + '.exact3', start_url: BASE, scope: BASE,
+    icons: manifest.icons.map((i: { src: string }) => ({ ...i, src: BASE + i.src.slice(1) })),
+  });
+  const rewritten = JSON.stringify(manifest);
+
+  // Whatever still names an emitted file from the root, or builds a root asset address, is something this list does not know.
+  const texts = new Map(files.filter((f) => f.endsWith('.mjs')).map((f) => [f, read(f)]));
+  texts.set('index.html', index).set(manifests[0], rewritten);
+  for (const [name, text] of texts) {
+    const unknown = /['"`]\/['"`]\s*\+\s*\$\w*Assets/.exec(text)?.[0]
+      ?? files.flatMap((f) => [`"/${f}`, `'/${f}`, '`/' + f, `(/${f}`]).find((ref) => text.includes(ref));
+    if (unknown) throw Error('Root reference left in ' + name + ': ' + unknown);
+  }
+
+  // A rewritten file keeps the name its old bytes gave it, so only untouched files may be cached for good.
+  const named: Record<string, string> = {};
+  for (const file of files) {
+    if (file === manifests[0]) continue;
+    const match = /^(.*)\.[0-9a-f]{12}(\.[a-z0-9]+)$/.exec(file);
+    if (match) named[match[1] + match[2]] = file;
+    else if (/^exact-app-modules\/[0-9a-f]{12}\/index\.mjs$/.test(file)) named['exact-app-modules/index.mjs'] = file;
+  }
+
+  writeFileSync(join(dist, 'index.html'), index);
+  writeFileSync(join(dist, 'shell.html'), index);
+  writeFileSync(join(dist, manifests[0]), rewritten);
+  writeFileSync(join(dist, 'routes.json'), JSON.stringify({ base: BASE, files: named }) + '\n');
+  writeFileSync(join(dist, 'app.version.json'), JSON.stringify({ commit }) + '\n');
+  rmSync(join(dist, '404.html'), { force: true });
+}
+
+if (import.meta.main) {
+  const [dist, commit] = process.argv.slice(2);
+  if (!dist || !commit) throw Error('Usage: relocate.ts DIST COMMIT');
+  relocate(dist, commit);
+}

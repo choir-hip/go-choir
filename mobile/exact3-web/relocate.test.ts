@@ -1,0 +1,92 @@
+// The Exact 3 static build assumes the origin's root; choir.news serves it under /exact3/. Failure list:
+//  R1 every root-absolute reference to an emitted file moves under /exact3/ (preview script, icon, manifest, motion import, image and media
+//     lookups): one left at the root would load from the desktop at /.
+//  R2 <base href="/exact3/"> once, before any URL, so relative module imports and page addresses work from a deep link.
+//  R3 the manifest starts, scopes and finds icons under /exact3/, with an install identity of its own.
+//  R4 upstream drift (an expected reference not found exactly once) refuses and writes nothing.
+//  R5 a root reference this list does not know refuses and writes nothing.
+//  R6 shell.html equals index.html (the proxy answers page addresses with it); 404.html is dropped.
+//  R7 routes.json lists only content-named files whose bytes were not rewritten (they are cached for good).
+//  R8 app.version.json names the built commit; anything but a full commit id is refused.
+//  R9 a second run refuses.
+import { expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { relocate } from './relocate.ts';
+
+const commit = 'a'.repeat(40);
+const manifestName = 'assets/app.111111111111.webmanifest';
+const index = '<!doctype html><html><head><meta charset="utf-8"><title>t</title>'
+  + '<script type="module" src="/exact-preview.222222222222.mjs"></script>'
+  + '<link rel="icon" href="/assets/appicon/default.333333333333.png"><link rel="manifest" href="/' + manifestName + '">'
+  + "<script>import('/exact-motion.444444444444.mjs');import(\"./exact-modules.555555555555.mjs\");"
+  + "a='/'+$imageAssets[k];b='/'+$mediaAssets[k]</script></head></html>";
+
+function build(extra: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'choir-relocate-'));
+  const files: Record<string, string> = {
+    'index.html': index,
+    '404.html': '<a href="/assets/appicon/default.333333333333.png">',
+    'exact-preview.222222222222.mjs': 'p',
+    'exact-motion.444444444444.mjs': "new URL('motion.666666666666.wasm', import.meta.url)",
+    'exact-modules.555555555555.mjs': 'm',
+    'motion.666666666666.wasm': 'w',
+    'exact-app-modules/777777777777/index.mjs': 'export const a = "/api/files";',
+    'assets/appicon/default.333333333333.png': 'png',
+    [manifestName]: JSON.stringify({ id: 'news.choir.autoradio', start_url: '/', icons: [{ src: '/assets/appicon/default.333333333333.png' }] }),
+    ...extra,
+  };
+  for (const [name, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), body);
+  }
+  return dir;
+}
+const read = (dir: string, name: string) => readFileSync(join(dir, name), 'utf8');
+
+test('R1 R2 R3 R6 R7 R8 the build moves under /exact3/', () => {
+  const dir = build();
+  try {
+    relocate(dir, commit);
+    const html = read(dir, 'index.html');
+    expect(html).toContain('<meta charset="utf-8"><base href="/exact3/">');
+    for (const moved of ['src="/exact3/exact-preview.', 'href="/exact3/assets/appicon/', 'href="/exact3/' + manifestName,
+      "import('/exact3/exact-motion.", "'/exact3/'+$imageAssets[k]", "'/exact3/'+$mediaAssets[k]"]) expect(html).toContain(moved);
+    expect(read(dir, 'shell.html')).toBe(html);
+    expect(existsSync(join(dir, '404.html'))).toBe(false);
+    const manifest = JSON.parse(read(dir, manifestName));
+    expect(manifest.start_url).toBe('/exact3/');
+    expect(manifest.scope).toBe('/exact3/');
+    expect(manifest.id).toBe('news.choir.autoradio.exact3');
+    expect(manifest.icons[0].src).toBe('/exact3/assets/appicon/default.333333333333.png');
+    const routes = JSON.parse(read(dir, 'routes.json'));
+    expect(routes.base).toBe('/exact3/');
+    expect(Object.values(routes.files).sort()).toEqual([
+      'assets/appicon/default.333333333333.png', 'exact-app-modules/777777777777/index.mjs', 'exact-modules.555555555555.mjs',
+      'exact-motion.444444444444.mjs', 'exact-preview.222222222222.mjs', 'motion.666666666666.wasm',
+    ]);
+    expect(JSON.parse(read(dir, 'app.version.json'))).toEqual({ commit });
+    expect(() => relocate(dir, commit)).toThrow('already relocated');
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('R4 R5 R8 a build this does not understand is refused untouched', () => {
+  const cases: [Record<string, string>, string, string][] = [
+    [{ 'index.html': index.replace("import('/exact-motion.", "import('./exact-motion.") }, commit, 'Expected one'],
+    [{ 'index.html': index + "<script>fetch('/motion.666666666666.wasm')</script>" }, commit, 'Root reference'],
+    [{ 'index.html': index + "<script>c='/'+$fontAssets[k]</script>" }, commit, 'Root reference'],
+    [{ 'exact-modules.555555555555.mjs': 'import("/exact-app-modules/777777777777/index.mjs")' }, commit, 'Root reference'],
+    [{}, 'abc', 'commit'],
+  ];
+  for (const [extra, id, message] of cases) {
+    const dir = build(extra);
+    try {
+      const before = read(dir, 'index.html');
+      expect(() => relocate(dir, id)).toThrow(message);
+      expect(read(dir, 'index.html')).toBe(before);
+      expect(existsSync(join(dir, 'shell.html'))).toBe(false);
+      expect(existsSync(join(dir, '404.html'))).toBe(true);
+    } finally { rmSync(dir, { recursive: true }); }
+  }
+});

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """deploy-exact-web: install a built Exact Web site as <root>/exact-current, or roll it back.
 
-  scripts/deploy-exact-web --dist DIR [--ssh HOST] [--remote-root /var/www/go-choir]
-  scripts/deploy-exact-web --rollback [--ssh HOST] [--remote-root /var/www/go-choir]
+  scripts/deploy-exact-web --dist DIR [--site exact|exact3] [--ssh HOST] [--remote-root /var/www/go-choir]
+  scripts/deploy-exact-web --rollback [--site exact|exact3] [--ssh HOST] [--remote-root /var/www/go-choir]
   scripts/deploy-exact-web --selftest
 
 DIR is what `scripts/build-exact-web --out DIR` writes (not a --local build).
@@ -10,6 +10,10 @@ DIR is what `scripts/build-exact-web --out DIR` writes (not a --local build).
   --verify-url URL   site to check after the swap (default https://choir.news)
   --no-verify        skip that check
   --local-root DIR   operate on a local directory instead of over ssh (no check unless --verify-url)
+
+--site exact3 installs what `scripts/build-exact3-web --out DIR` writes: everything named "exact" below
+(directories, lock, /exact/) is then "exact3", and the build needs an app module where Exact 2 needs a plan.
+The two sites share no directory or lock, and a build for one is refused by the other.
 
 The proxy (internal/proxy/exact_web.go) opens its root on every request, so a swap takes
 effect at once and no service restarts. Only exact-current and exact-previous are written;
@@ -34,6 +38,8 @@ Failure list (--selftest):
   F16 the check reads /exact/, a page address, a .wasm, a .plan and /
   F17 the check fails on a wrong status, type, cache header or a stale build
   F18 the same swap works through ssh, with a root that needs quoting
+  F19 --site exact3 installs, checks and rolls back exact3-current without touching exact-current
+  F20 a build for one site is refused by the other
 """
 import argparse
 import hashlib
@@ -60,20 +66,24 @@ class Refused(Exception):
 DEFAULT_SSH = "node-b"
 DEFAULT_ROOT = "/var/www/go-choir"
 DEFAULT_URL = "https://choir.news"
-BASE = "/exact/"
+# what each site's build must hold, with the media type the live check expects
+SITES = {
+    "exact": (("wasm", "application/wasm"), ("plan", "application/vnd.exact.plan")),
+    "exact3": (("wasm", "application/wasm"), ("mjs", "text/javascript")),
+}
 TIMEOUT = 30
 
 # The swap, run by `sh -c` on the host over ssh, or here for --local-root:
-#   $1 root  $2 deploy|rollback  $3 id; for deploy also
-#   $4 file count  $5 total bytes  $6 sha256 of shell.html  $7 sha256 of routes.json
-# with the tar of the build on stdin. It writes only exact-current, exact-previous
-# and its own .exact-* names under root.
+#   $1 root  $2 deploy|rollback  $3 id  $4 site; for deploy also
+#   $5 file count  $6 total bytes  $7 sha256 of shell.html  $8 sha256 of routes.json
+# with the tar of the build on stdin. It writes only <site>-current, <site>-previous
+# and its own .<site>-* names under root.
 SWAP = r'''
 set -eu
 umask 022
-root=$1 action=$2 id=$3
-current=$root/exact-current previous=$root/exact-previous
-next=$root/.exact-next.$id aside=$root/.exact-swap.$id lock=$root/.exact-lock
+root=$1 action=$2 id=$3 site=$4
+current=$root/$site-current previous=$root/$site-previous
+next=$root/.$site-next.$id aside=$root/.$site-swap.$id lock=$root/.$site-lock
 die() { echo "refused: $*" >&2; exit 1; }
 sha() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi | cut -d' ' -f1
@@ -97,18 +107,18 @@ if [ "$action" = deploy ]; then
   tar -xf - -C "$next" || die "the upload did not unpack"
   for f in shell.html index.html routes.json; do regular "$next/$f" || die "the upload has no $f"; done
   [ -z "$(find "$next" ! -type f ! -type d)" ] || die "the upload holds a link or special file"
-  [ "$(find "$next" -type f | wc -l | tr -d ' ')" = "$4" ] || die "the upload has the wrong number of files"
-  [ "$(find "$next" -type f -exec cat {} + | wc -c | tr -d ' ')" = "$5" ] || die "the upload has the wrong size"
-  [ "$(sha "$next/shell.html")" = "$6" ] || die "shell.html changed in the upload"
-  [ "$(sha "$next/routes.json")" = "$7" ] || die "routes.json changed in the upload"
+  [ "$(find "$next" -type f | wc -l | tr -d ' ')" = "$5" ] || die "the upload has the wrong number of files"
+  [ "$(find "$next" -type f -exec cat {} + | wc -c | tr -d ' ')" = "$6" ] || die "the upload has the wrong size"
+  [ "$(sha "$next/shell.html")" = "$7" ] || die "shell.html changed in the upload"
+  [ "$(sha "$next/routes.json")" = "$8" ] || die "routes.json changed in the upload"
   find "$next" -type d -exec chmod 0755 {} +
   find "$next" -type f -exec chmod 0644 {} +
   rm -rf "$previous"
   if [ -e "$current" ]; then moved=$previous; mv "$current" "$previous"; fi
   mv "$next" "$current"
 else
-  [ -d "$previous" ] && [ ! -L "$previous" ] || die "there is no exact-previous to roll back to"
-  regular "$previous/shell.html" || die "exact-previous has no shell.html"
+  [ -d "$previous" ] && [ ! -L "$previous" ] || die "there is no $site-previous to roll back to"
+  regular "$previous/shell.html" || die "$site-previous has no shell.html"
   if [ -e "$current" ]; then moved=$aside; mv "$current" "$aside"; fi
   mv "$previous" "$current"
   if [ -n "$moved" ]; then mv "$aside" "$previous"; fi
@@ -119,7 +129,7 @@ moved=""
 for f in index.html shell.html; do
   if regular "$current/$f"; then echo "sha $f $(sha "$current/$f")"; fi
 done
-for ext in wasm plan; do
+for ext in wasm plan mjs; do
   f=$(cd "$current" && find . -type f -name "*.$ext" | LC_ALL=C sort | head -n 1)
   if [ -n "$f" ]; then echo "$ext ${f#./}"; fi
 done
@@ -130,7 +140,7 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def preflight(dist):
+def preflight(dist, site="exact"):
     """The manifest of a build that may be deployed; Refused otherwise."""
     dist = os.path.realpath(dist)
     if not os.path.isdir(dist):
@@ -161,9 +171,10 @@ def preflight(dist):
         with open(os.path.join(dist, name), "rb") as f:
             return f.read()
 
+    prefix = "/%s/" % site
     for page in ("shell.html", "index.html"):
-        if b'<base href="/exact/">' not in read(page):
-            raise Refused("%s does not have the base /exact/ (a --local build cannot be deployed)" % page)
+        if b'<base href="%s">' % prefix.encode() not in read(page):
+            raise Refused("%s does not have the base %s (a --local build cannot be deployed)" % (page, prefix))
     routes = read("routes.json")
     try:
         table = json.loads(routes)
@@ -171,15 +182,15 @@ def preflight(dist):
         named = list(named.values())
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Refused("routes.json is not a JSON object with a base and a files map")
-    if base != BASE:
-        raise Refused("routes.json has base %r, not %s" % (base, BASE))
+    if base != prefix:
+        raise Refused("routes.json has base %r, not %s" % (base, prefix))
     if not named:
         raise Refused("routes.json names no content-named files")
     for name in named:
         if not isinstance(name, str) or name not in files:
             raise Refused("routes.json files names %s, which is not in the build" % name)
     picked = {}
-    for ext in ("wasm", "plan"):
+    for ext, _ in SITES[site]:
         found = [n for n in files if n.endswith("." + ext)]
         if not found:
             raise Refused("the build has no .%s file" % ext)
@@ -228,9 +239,9 @@ def pack(dist, files):
     return out.getvalue()
 
 
-def run_remote(action, root, ssh, payload=b"", expect=()):
+def run_remote(action, root, ssh, payload=b"", expect=(), site="exact"):
     """Run the swap on ssh host `ssh`, or here when it is None; what is then installed."""
-    command = ["sh", "-c", SWAP, "sh", root, action, "%d-%s" % (os.getpid(), os.urandom(4).hex()), *expect]
+    command = ["sh", "-c", SWAP, "sh", root, action, "%d-%s" % (os.getpid(), os.urandom(4).hex()), site, *expect]
     if ssh:
         command = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "--", ssh,
                    " ".join(shlex.quote(part) for part in command)]
@@ -244,7 +255,7 @@ def run_remote(action, root, ssh, payload=b"", expect=()):
         if kind == "sha":
             name, _, value = rest.partition(" ")
             installed["sha"][name] = value
-        elif kind in ("wasm", "plan"):
+        elif kind in ("wasm", "plan", "mjs"):
             installed[kind] = rest
     return installed
 
@@ -268,15 +279,16 @@ def fetch(url, encoding):
         return None, {}, str(error).encode()
 
 
-def verify(url, installed):
+def verify(url, installed, site="exact"):
     """Read the site as a browser would; print each answer and return what was wrong."""
     url = url.rstrip("/")
     sha, problems = installed["sha"], []
-    checks = [("/exact/", "text/html", "index.html" if "index.html" in sha else "shell.html"),
-              ("/exact/p/choir-desk:root", "text/html", "shell.html")]
-    for kind, content_type in (("wasm", "application/wasm"), ("plan", "application/vnd.exact.plan")):
+    prefix = "/%s/" % site
+    checks = [(prefix, "text/html", "index.html" if "index.html" in sha else "shell.html"),
+              (prefix + "p/choir-desk:root", "text/html", "shell.html")]
+    for kind, content_type in SITES[site]:
         if kind in installed:
-            checks.append(("/exact/" + urllib.parse.quote(installed[kind]), content_type, None))
+            checks.append((prefix + urllib.parse.quote(installed[kind]), content_type, None))
         else:
             problems.append("the installed build has no .%s file" % kind)
     checks.append(("/", None, None))
@@ -294,7 +306,7 @@ def verify(url, installed):
             continue
         if content_type and got != content_type:
             problems.append("%s has Content-Type %r, not %s" % (path, got, content_type))
-        if path == "/exact/" and headers.get("Cache-Control") != "no-store":
+        if path == prefix and headers.get("Cache-Control") != "no-store":
             problems.append("%s has Cache-Control %r, not no-store" % (path, headers.get("Cache-Control")))
         if page and sha256(body) != sha.get(page):
             problems.append("%s is not the installed %s" % (path, page))
@@ -308,6 +320,7 @@ def parse_args(argv):
     what.add_argument("--dist")
     what.add_argument("--rollback", action="store_true")
     what.add_argument("--selftest", action="store_true")
+    parser.add_argument("--site", choices=sorted(SITES), default="exact")
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--ssh", metavar="HOST")
     where.add_argument("--local-root", metavar="DIR")
@@ -334,6 +347,7 @@ def parse_args(argv):
 
 
 def plan(args, manifest):
+    site = args.site
     where = "%s:%s" % (args.host, args.root) if args.host else args.root
     print("swap plan on %s (dry run, nothing touched):" % where)
     if manifest:
@@ -347,6 +361,7 @@ def plan(args, manifest):
                  "mv exact-previous exact-current",
                  "mv .exact-swap.<id> exact-previous"]
     for i, step in enumerate(steps, 1):
+        step = step.replace("exact-", site + "-").replace(".exact-", "." + site + "-")
         print("  %d. %s" % (i, step))
     print("then check %s" % args.verify_url if args.verify_url else "then no live check")
 
@@ -354,7 +369,7 @@ def plan(args, manifest):
 def run(args):
     manifest = None
     if args.dist:
-        manifest = preflight(args.dist)
+        manifest = preflight(args.dist, args.site)
         print("build %s: commit %s, %d files, %d bytes" % (
             manifest["dist"], manifest["commit"], len(manifest["files"]), manifest["bytes"]))
         for name in ("shell.html", "routes.json"):
@@ -364,23 +379,23 @@ def run(args):
         return 0
     if manifest:
         installed = run_remote("deploy", args.root, args.host,
-                               pack(manifest["dist"], manifest["files"]), expected(manifest))
+                               pack(manifest["dist"], manifest["files"]), expected(manifest), args.site)
         # the check is held to the local build, not to what the host says it has
-        installed = {"sha": manifest["sha"], "wasm": manifest["wasm"], "plan": manifest["plan"]}
-        print("installed exact-current; the build it replaced is exact-previous")
+        installed = {"sha": manifest["sha"], **{kind: manifest[kind] for kind, _ in SITES[args.site]}}
+        print("installed %s-current; the build it replaced is %s-previous" % (args.site, args.site))
     else:
-        installed = run_remote("rollback", args.root, args.host)
-        print("rolled back: exact-previous is now exact-current")
+        installed = run_remote("rollback", args.root, args.host, site=args.site)
+        print("rolled back: %s-previous is now %s-current" % (args.site, args.site))
     if not args.verify_url:
         print("live check skipped")
         return 0
     print("checking %s" % args.verify_url)
-    problems = verify(args.verify_url, installed)
+    problems = verify(args.verify_url, installed, args.site)
     if problems:
         for problem in problems:
             print("FAILED: " + problem, file=sys.stderr)
-        print("The new build stays installed. To undo: scripts/deploy-exact-web --rollback"
-              " (with the same --ssh and root options)", file=sys.stderr)
+        print("The new build stays installed. To undo: scripts/deploy-exact-web --rollback --site %s"
+              " (with the same --ssh and root options)" % args.site, file=sys.stderr)
         return 1
     print("live check passed")
     return 0
@@ -460,6 +475,7 @@ def selftest():
 
     class Mock(http.server.BaseHTTPRequestHandler):
         root = None
+        prefix = "exact"
         fault = None
         seen = []
 
@@ -475,18 +491,18 @@ def selftest():
                 if Mock.fault == "desktop":
                     status = 502
             else:
-                name = path[len("/exact/"):]
+                name = path[len("/%s/" % Mock.prefix):]
                 if name == "":
                     name = "index.html"
                 elif name.startswith(("p/", "pub/")):
                     name = "shell.html"
                 try:
-                    with open(os.path.join(Mock.root, "exact-current", name), "rb") as f:
+                    with open(os.path.join(Mock.root, Mock.prefix + "-current", name), "rb") as f:
                         body = f.read()
                 except OSError:
                     status, body = 404, b"not found"
                 ext = os.path.splitext(name)[1]
-                kind = {".html": "text/html; charset=utf-8", ".wasm": "application/wasm",
+                kind = {".html": "text/html; charset=utf-8", ".wasm": "application/wasm", ".mjs": "text/javascript",
                         ".plan": "application/vnd.exact.plan"}.get(ext, "application/octet-stream")
                 if Mock.fault == "type" and ext == ".wasm":
                     kind = "application/octet-stream"
@@ -647,6 +663,35 @@ def selftest():
         code, out = cli("--rollback", "--ssh", "test-host", "--remote-root", odd, "--no-verify", env=env)
         check("F18 deploy and rollback through ssh",
               code == 0 and "v1" in read("odd root $(x) 'q'", "exact-current", "shell.html"), out)
+
+        other = snapshot(os.path.join(root, "exact-current"))
+        three = [at("e3-1"), at("e3-2")]
+        for n, path in enumerate(three, 1):
+            make_dist(path, "e3%d" % n, base="/exact3/")
+            os.remove(os.path.join(path, "app.plan"))
+            os.makedirs(os.path.join(path, "exact-app-modules", "abc"))
+            edit(os.path.join(path, "exact-app-modules", "abc", "index.mjs"), "mjs %d" % n)
+        site = ("--site", "exact3")
+        Mock.prefix, Mock.seen = "exact3", []
+        codes = [deploy(three[0], *site, "--no-verify")]
+        codes.append(deploy(three[1], *site, "--verify-url", url))
+        seen = list(Mock.seen)
+        codes.append(rollback(*site, "--verify-url", url))
+        check("F19 exact3 installs, checks and rolls back beside exact",
+              [c for c, _ in codes] == [0, 0, 0]
+              and seen == ["/exact3/", "/exact3/p/choir-desk:root", "/exact3/motion-e32.wasm",
+                           "/exact3/exact-app-modules/abc/index.mjs", "/"]
+              and "e31" in read("root", "exact3-current", "shell.html")
+              and "e32" in read("root", "exact3-previous", "shell.html")
+              and snapshot(os.path.join(root, "exact-current")) == other, str(codes) + str(seen))
+        Mock.prefix = "exact"
+        held = snapshot(root)
+        code, out = deploy(v1, *site)
+        check("F20 an exact build is refused by exact3",
+              code == 1 and "/exact3/" in out and snapshot(root) == held, out)
+        code, out = deploy(three[0])
+        check("F20 an exact3 build is refused by exact",
+              code == 1 and "/exact/" in out and snapshot(root) == held, out)
 
         check("F11 frontend-current is untouched",
               snapshot(os.path.join(root, "frontend-current")) == frontend)
