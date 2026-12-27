@@ -513,3 +513,61 @@ but failed its numerical criterion. Test compiling published rates directly
 into the KPI and series expressions. The only live cell needed is days.
 This is a choice of representation within one Texture. User-authored
 changes still fork the whole Texture on the user's computer.
+
+### Reproducing a publisher correction
+
+Use the same crate and news.jsonl above. Save this as src/bin/published.rs
+and run `cargo run --offline --bin published`. Only days remains mutable.
+Both the number and graph use the published rate. These are synthetic
+examples. A real authoring system should derive both from one fact.
+
+```rust
+use exact_sdui_server::JsonlCompiler;
+fn main() {
+    let source = std::fs::read_to_string("news.jsonl").unwrap();
+    for (file, rate) in [("corrected", "(100 - 10)"), ("original", "120")] {
+        let article = source
+            .lines()
+            .filter(|l| !l.contains("\"id\":\"daily\""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("daily", rate)
+            + "\n";
+        let (frames, degraded) = JsonlCompiler::compile_document(&article).unwrap();
+        assert_eq!(degraded, 0);
+        std::fs::write(format!("{file}.jsonl"), article).unwrap();
+        std::fs::write(format!("{file}.bin"), &frames[frames.len() - 2].bytes).unwrap();
+    }
+}
+```
+
+| Frame | Bytes | SHA-256 |
+|---|---:|---|
+| corrected.bin | 220 | `7f81d904041b5cca055849f5af646c7760fd2c17ded65c476de548992facd07a` |
+| original.bin | 196 | `d9366edca716476edf21e6175263c87c3b48e35b29f3e42b3e39723008d344f6` |
+
+The Moto continued in the same process, from 700 to 630 at seven days.
+Moving to eight days produced 720. Refresh with original.bin produced
+960 and both mounts returned 0. No client rebuild between these steps.
+A straight line on autoscaled axes cannot independently prove its values.
+
+For a separate Web graph check, retain the imports, load and check helpers
+from web.mjs above, then replace the test body with the following. Node
+passed 60 totals and all 930 point pairs for the two byte-identical mobile
+payloads. The harness passes days explicitly. It proves neither automatic
+state transfer on Web nor browser rendering.
+
+```js
+const revised=load("corrected.bin"), initial=load("original.bin");
+for(let days=1;days<=30;days++){
+  revised.setCell(0,{k:0,v:days});
+  initial.setCell(0,revised.vals[0]);
+  check(revised,days*90);
+  check(initial,days*120);
+  for(const [g,rate] of [[revised,90],[initial,120]]){
+    assert.equal(g.vals.length,1);
+    assert.equal(g.seriesVals[0].length,days);
+    g.seriesVals[0].forEach(([x,y],i)=>assert.deepEqual([x,y],[i+1,(i+1)*rate]));
+  }
+}
+```
