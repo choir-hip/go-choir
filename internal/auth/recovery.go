@@ -286,11 +286,10 @@ func (h *Handler) HandleRecoveryVerify(w http.ResponseWriter, r *http.Request) {
 			webauthn.SelectAuthenticator("platform", nil, "required"),
 		),
 		// Apple always answers credProps.rk=true on registration; go-webauthn
-		// v0.18 rejects unrequested outputs. Keep the bare PRF probe too.
-		webauthn.WithExtensions(
-			webauthn.WithExtensionCredProps(),
-			webauthn.WithExtensionPRFSupport(),
-		),
+		// v0.18 rejects unrequested outputs. No PRF probe: login begin sends one
+		// salt, the first capable passkey's, so a recovered passkey must not
+		// become a second PRF-capable one.
+		webauthn.WithExtensions(webauthn.WithExtensionCredProps()),
 	)
 	if err != nil {
 		log.Printf("[auth] operation=recovery_verify email_hash=%s user_id=%s result=error step=begin_registration error=%q", emailHash, user.ID, err)

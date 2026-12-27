@@ -18,8 +18,10 @@ Part of [EXACT.md](../EXACT.md). Read against the pinned checkout `f53347503` (`
   `largeBlob.supported` only when `largeBlob` was requested (`:461`) and `prf.enabled` only when `prf` was requested (`:462`). Android
   `Passkeys.kt:292-296` strips only `clientExtensionResults.prf.results` from Credential Manager's answer, and Web `web/index.js:77-103` strips only
   `prf.results` from the browser's `toJSON()`/`getClientExtensionResults()`; neither invents other outputs. The server therefore requests
-  `credProps` explicitly with the bare `prf` probe on both registration begin and recovery verify, while go-webauthn v0.18.2 keeps rejecting
-  any truly unsolicited output (for example an unrequested `largeBlob` or unknown extension).
+  `credProps` with the bare `prf` probe at registration begin, and `credProps` alone at recovery verify (login begin sends one PRF salt, so a recovered
+  passkey must not become a second PRF-capable one). go-webauthn v0.18.2 keeps rejecting any unsolicited output (for example `prf` on recovery, an
+  unrequested `largeBlob` or an unknown extension). A ceremony that straddles the upgrade deploy can fail at finish; the challenge is then spent, so a new
+  account needs a fresh mailed code and a recovery a fresh mailed link.
 - Origin: the package's manifest says what it reports as the client's origin: `"clientOrigin": {"ios": "https://{rpId}", "macos": "https://{rpId}"}` (`exact.json`, both calls) [src]. The clientDataJSON
   itself is written by AuthenticationServices (`rawClientDataJSON`, `Passkeys.swift:455,486`); Apple's own text for the origin value was not found (a developer-forum answer says "https://" plus the
   relying party id, which the package's manifest repeats). The package's checklist asks a device run to record it ("the origin it names is the one AuthenticationServices writes: record it", `packages/passkeys/test/checklist.md` step 2) [unrun].

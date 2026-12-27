@@ -1,6 +1,6 @@
 # go-webauthn v0.18.2 rejects pinned Exact Apple passkey registration credProps output (2026-12-27)
 
-Status: blocker found after the Go module upgrade integrated; fix pushed for lane CI, lane CI proof owed.
+Status: blocker found after the Go module upgrade integrated; recovery narrowed to `credProps` after review; test proof owed.
 
 ## Problem
 
@@ -65,19 +65,21 @@ serializes the same JSON field as the `protocol.SessionExtensions` struct
 (`{"requested":[...],...}`). A challenge begun before the deploy and finished
 after it decodes with an empty `Requested` list, so a reply carrying any
 extension output (PRF or Apple `credProps`) fails the unsolicited check and is
-refused. Challenges live five minutes (`SessionChallengeTTL`); the client must
-retry begin after the deploy. No stored credential, PRF capability, owner root
-or session format changes.
+refused. Challenges live five minutes (`SessionChallengeTTL`). The failed
+finish has consumed the challenge, so calling `begin` again is not enough for
+registration: a new account needs a fresh mailed code, and a recovery needs a
+fresh mailed recovery link. A login needs only a new `begin`. No stored
+credential, PRF capability, owner root or session format changes.
 
 ## Belief
 
-Requesting `WithExtensionCredProps()` together with
-`WithExtensionPRFSupport()` in both normal registration begin and recovery
-verify records both outputs as solicited, keeps the production strict
-rejection of truly unsolicited outputs and all existing origin, user-handle,
-user-verification, address-proof and owner checks, and preserves PRF
-capability/root-unwrap behavior. Omitting `credProps` or all extension outputs
-from a client answer remains valid because go-webauthn checks present outputs
+Normal registration begin requests `WithExtensionCredProps()` with
+`WithExtensionPRFSupport()`. Recovery verify requests `credProps` alone
+(`docs/problems/passkey-recovery-prf-probe-splits-login-salt-2026-12-27.md`
+says why the probe this record first added there was removed). Both keep the
+strict rejection of unsolicited outputs and all existing origin, user-handle,
+user-verification, address-proof and owner checks. Omitting `credProps` or all
+extension outputs remains valid because go-webauthn checks present outputs
 rather than requiring every requested output. No dependency change or broad
 `ExtensionsUnsolicitedOutputPolicyIgnore` policy is needed.
 
@@ -95,9 +97,9 @@ needed.
 
 ## Remaining error
 
-No local Go test, build or heavy gate was run because the Mac was overloaded;
-the failure-first tests-only checkpoint was pushed to
-`origin/lane/go-1275-passkey-red` and the implementation was pushed at `8078b26960`. Lane
-CI or integration CI must run the targeted `internal/auth` tests and the whole
-auth package green before landing; the exact regression claim is
-`20261227T0358Z-passkey-credprops-registration`.
+No Go test has been run for the final code. The tests from `536d972ba9`
+compared stored credential ids with the base64url wire form and could not
+pass; they are corrected. Lane or integration CI must run the whole
+`internal/auth` package green before landing. Claims
+`20261227T0358Z-passkey-credprops-registration` and
+`20261227T0408Z-passkey-recovery-credprops-only` stay open until then.
