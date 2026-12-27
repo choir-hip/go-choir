@@ -19,6 +19,45 @@ Keep the good mobile layouts and themes. Make Textures the unit of work.
 The interaction details below are proposals unless identified as existing
 requirements. The experiments can continue while we edit this draft.
 
+## What to preserve and where to invent
+
+**Owner direction, 27 December.** Autoradio and Autopaper set the visual
+standard. Keep their layout, typography, theme materials and motion. Give
+the other surfaces a coherent first design before owner QA. Exact Textures
+are the common way to build these surfaces. The proposed interactions below
+are editable, and the existing workflows in the release inventory still apply.
+
+Start with Play → Playing Next → open the source article → return. Compare
+the same segment, queue and article in both clients at matched sizes. Capture
+short recordings alongside stills so we can judge how the player contracts,
+how the article enters and how Back restores the previous place. Check that
+the selected material follows the transition without flashing a default
+background. Check reduced motion separately. Preserve the queue, playback
+position and reading position throughout. Fix clipping and empty gaps even
+when the old client has them.
+
+Build from the canonical Texture and its revision. Keep controls, layout and
+actions in shared Exact wherever possible. For each surface identify the
+source Texture, the state the reader keeps locally and the API that performs
+each authorized action. If a capability is missing, record the specific gap
+and how to test removing any temporary special case. A mock document or a
+screen with a Texture label does not establish this.
+
+| Surface | First design to try | What a reviewer should be able to do |
+|---|---|---|
+| Texture writing | Open directly into a quiet writing surface. Keep title and save state visible. Reveal history, preview and publishing when needed. | Type offline, leave immediately, reopen the same draft and return to the caret. Show local durability separately from sync and publication. |
+| Chat | Open beside the article or selection with the subject visible. Expand into a thread without replacing the draft. | Change tracks while a reply arrives and still know which passage it answers. Retry a failed send once without duplicating it. |
+| Settings | Group by the task a person wants to do. Show current values in the list and give every nested page a visible Back action. | Open a deep setting, change it and return to the same row. A direct link with no history returns to its logical parent. |
+| Onboarding and models | Let a visitor listen first. Ask for setup at the action that needs it. Show the current model, what it does and whether it is usable before advanced options. | Skip setup, resume it later and recover from an unavailable model without losing choices or exposing credentials. |
+| Shows | Lead with unfinished listening and followed shows. Put discovery and search together. Keep episode actions beside the episode. | Resume a show or queue a different episode without replacing the current programme. |
+| Files | Keep a visible location, a short path back and a preview that preserves the file list. | Inspect a file, return to the same folder and selection, then attach it without navigating again. |
+| Mail | Use a readable thread with a nearby reply composer. On wide screens keep the inbox visible when space permits. | Switch threads and return to a saved reply with attachments intact. A layout change must never send it. |
+
+For owner QA, deliver runnable journeys with a short list of intentional
+differences and known gaps. Include a narrow phone, a wide window and a
+large-type pass. Check Back, dismissal, keyboard focus and reachable controls
+on every nested route. Use owner notes to refine the first design.
+
 ## First pass to edit
 
 | Question | Proposed default | What to try before settling it |
@@ -32,7 +71,7 @@ requirements. The experiments can continue while we edit this draft.
 
 | Existing behavior | Rewrite decision |
 |---|---|
-| The [public card](../../mobile/AutoradioLab/radio.contract) calls [playPublic](../../mobile/AutoradioLab/members-queue.contract), which starts headline one and queues headline two. | Retire the card. When signed out with no current item or saved queue, the main Play action should do that job once. Never overwrite an existing queue on entry. Keep individual Play and Add in Paper. |
+| The [main player](../../mobile/AutoradioLab/radio.contract) exposes radio-play. The duplicate public-paper card has been removed. | When signed out with no current item or saved queue, the main Play action should do that job once. Never overwrite an existing queue on entry. Keep individual Play and Add in Paper. |
 | The [bar](../../mobile/AutoradioLab/bar.contract) grows on focus and [Expand](../../mobile/AutoradioLab/members-chat.contract) opens the thread. Drafts are keyed by recipient. | Preserve quick entry and explicit expansion. Redesign context, reply placement and recovery together. |
 | The launcher exposes Autoradio, My notebook, Paper, Textures, Files, Mail, Imported documents, Shows and Settings. Wide Web can open multiple resources. | Keep all destinations reachable. On desktop make the relationship between windows and their documents visible. |
 | The Moto showed distinct theme materials. At large type the Default label collided with its contrast badge. | Reuse the palettes and materials. Reflow the labels. Inspect every preview under Light, Dark and System. |
