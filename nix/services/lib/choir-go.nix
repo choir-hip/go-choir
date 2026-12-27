@@ -5,12 +5,12 @@
 # differs from flake.nix's. Evaluates to mkChoirGo: a function of a package set.
 let
   choirGoRelease = {
-    version = "1.26.10";
-    hash = "sha256-/WPog7ovK/ypPBZGsx6+9j4rHk0rMXyXidl2po2B828=";
+    version = "1.27.5";
+    hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
   };
   mkChoirGo = p:
-    if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
-    else p.go_1_26.overrideAttrs (_: {
+    if p.lib.versionAtLeast p.go_1_27.version choirGoRelease.version then p.go_1_27
+    else p.go_1_27.overrideAttrs (_: {
       inherit (choirGoRelease) version;
       src = p.fetchurl {
         url = "https://go.dev/dl/go${choirGoRelease.version}.src.tar.gz";

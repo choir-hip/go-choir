@@ -12,9 +12,10 @@ appendix author the same day, not re-opened here); **relayed-unverified**.
 
 ## 1. Go standard library
 
-Our pin: `go 1.26.2`, `toolchain go1.26.10` (go.mod:3,5; **verified**,
-read in the lane). So `crypto/mldsa` is **not available to us** until a
-toolchain bump to 1.27.
+Our pin: `go 1.26.2`, `toolchain go1.27.5` (go.mod:3,5; **verified**,
+read in the lane 2026-12-27). The toolchain is Go 1.27.5, so `crypto/mldsa`
+and the ML-DSA support in `crypto/x509` and `crypto/tls` are **available to
+us**; the language floor remains `go 1.26.2`.
 
 | Package or setting | Since | Fact | Mark |
 |---|---|---|---|
@@ -57,7 +58,8 @@ CMVP #5247, CAVP A6650, in Go 1.24.8, 1.25.2, 1.26; v1.26.0, CMVP #5581,
 CAVP A8028, in Go 1.26.12, 1.27.5, 1.28. v1.26.0 "Implemented ML-DSA"; the
 page does not mention ML-KEM (the Go blog post of 2025-07-15 says the ML-KEM
 exchange is validated: **verified-appendix**). Select with
-`GOFIPS140=v1.26.0`. Our toolchain 1.26.10 predates 1.26.12.
+`GOFIPS140=v1.26.0`. Our toolchain 1.27.5 carries v1.26.0; the 1.26 line
+first carries it in 1.26.12.
 
 ### Sizes (bytes)
 
@@ -195,8 +197,9 @@ None yet. Two researcher disagreements this page settles:
 
 ## Sources, with fetch dates
 
-All fetched 2026-12-09.
+All fetched 2026-12-09; Go pin and 1.27.5 facts re-read 2026-12-27.
 
+- https://go.dev/dl/?mode=json (go1.27.5 source hash, 2026-12-27)
 - https://go.dev/doc/go1.24 ; /doc/go1.26 ; /doc/go1.27
 - https://go.dev/doc/security/fips140
 - https://pkg.go.dev/crypto/mldsa ; https://pkg.go.dev/crypto/hpke (go1.27.5)

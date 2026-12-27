@@ -74,25 +74,31 @@
       choirKernelModule = mkChoirKernelModule system;
 
       # Go toolchain lane (docs/archive/reports/patch-lanes-plan-2026-10-15.md,
-      # slice 3). Go point releases carry only security and critical fixes,
-      # and they are the cheapest patch in the inventory: 1.26.9 closed 22
-      # reachable standard-library govulncheck findings that the base's
-      # 1.26.4 ships; 1.26.10 closes GO-2026-6809 (crypto/x509), reachable
-      # (docs/problems/patch-watch-silent-and-open-security-findings-2026-10-26.md). The base's go_1_26 recipe with a newer version and
-      # source hash (the same recipe nixos-unstable uses for 1.26.8, which
-      # differs only in those two fields). It applies only while the given
-      # nixpkgs is older, so the weekly base bump retires it. One compiler
-      # everywhere: every Choir Go build, the dev shells, the host's and the
-      # guest's `go`, and CI (go.mod's toolchain directive, ci.yml's pins).
-      # Next point release: bump version + hash here, `toolchain` in go.mod,
-      # and the go-version pins in .github/workflows/ci.yml.
+      # slice 3). Go releases carry security and critical fixes, and they are
+      # the cheapest patch in the inventory: 1.26.9 closed 22 reachable
+      # standard-library govulncheck findings, 1.26.10 closed GO-2026-6809
+      # (crypto/x509), and Go 1.27.5 is the current stable release
+      # (docs/problems/go-toolchain-and-go-json-pins-are-behind-2026-12-27.md).
+      # The locked nixpkgs's go_1_27 recipe with a newer version and source
+      # hash (the same recipe nixos-unstable uses for Go 1.27.5, which
+      # differs only in those two fields; both use the bootstrap124.nix
+      # bootstrap). It applies only while the given nixpkgs is older, so the
+      # weekly base bump retires it. One compiler everywhere: every Choir Go
+      # build, the dev shells, the host's and the guest's `go`, the service
+      # images (nix/services/lib/choir-go.nix, kept equal by
+      # scripts/check-service-worker-image-inputs), and CI (go.mod's toolchain
+      # directive, ci.yml's explicit pins).
+      # Next point release: bump version + hash here and in the service copy,
+      # `toolchain` in go.mod and cmd/desktop/go.mod, and the go-version pins
+      # in .github/workflows/ci.yml; recompute commonGoArgs.vendorHash with
+      # scripts/cutover/vendor-hash.sh when go.mod or go.sum changes.
       choirGoRelease = {
-        version = "1.26.10";
-        hash = "sha256-/WPog7ovK/ypPBZGsx6+9j4rHk0rMXyXidl2po2B828=";
+        version = "1.27.5";
+        hash = "sha256-cri6xmlmaxpycG8HA7q/iTbzFhg6/UzcR5rbKlmzR3k=";
       };
       mkChoirGo = p:
-        if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
-        else p.go_1_26.overrideAttrs (_: {
+        if p.lib.versionAtLeast p.go_1_27.version choirGoRelease.version then p.go_1_27
+        else p.go_1_27.overrideAttrs (_: {
           inherit (choirGoRelease) version;
           src = p.fetchurl {
             url = "https://go.dev/dl/go${choirGoRelease.version}.src.tar.gz";
@@ -228,7 +234,7 @@
 
       # Common buildGoModule args for all Go services
       commonGoArgs = {
-        vendorHash = "sha256-3HRkiT/D+zv/QZj3yFXWvwRF71ytOiDQOze1dMz116w=";
+        vendorHash = "sha256-dXG5zy1+QnaFElZV2gRZr6/5GyqszBABW7jIwp4qt0Y=";
         nativeBuildInputs = [ pkgs.pkg-config ];
         ldflags = [
           "-X github.com/yusefmosiah/go-choir/internal/buildinfo.Version=${goModuleVersion}"
