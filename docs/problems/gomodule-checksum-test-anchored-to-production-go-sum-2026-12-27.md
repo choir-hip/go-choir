@@ -48,9 +48,11 @@ permissions.
 
 ## Remaining error
 
-Local targeted tests and repo gates are the proof available before lane CI; no
-full lane suite, build, push, or deploy was run here. Adding a curated module
-later must add its verified line to the fixture-local `go.sum` as well as
-`curated.txt`. The `scripts/check-curated-go-modules --list` path argument is
-resolved after it changes into its temporary work directory, so fixture-file
-verification used an absolute path; the checker itself was left unchanged.
+Local targeted tests and `scripts/gates --ci` (85 portable checks with Homebrew
+GNU coreutils on `PATH`) passed; the 4 local-only and 16 nix gates were not run
+under the no-heavy-build instruction, and no full lane suite, build, push, or
+deploy was run here. Adding a curated module later must add its verified line
+to the fixture-local `go.sum` as well as `curated.txt`. The
+`scripts/check-curated-go-modules --list` path argument is resolved after it
+changes into its temporary work directory, so fixture-file verification used
+an absolute path; the checker itself was left unchanged.
