@@ -102,12 +102,12 @@ func (p *softPasskey) signedAppleRegistration(t *testing.T, options map[string]a
 		"id": b64(p.id), "rawId": b64(p.id), "type": "public-key",
 		"authenticatorAttachment": "platform",
 		"response": map[string]any{
-			"clientDataJSON":      b64(cdBytes),
-			"attestationObject":   b64(att),
-			"authenticatorData":   b64(auth),
-			"transports":          []string{"internal", "hybrid"},
-			"publicKeyAlgorithm":  -7,
-			"publicKey":           b64(spki),
+			"clientDataJSON":     b64(cdBytes),
+			"attestationObject":  b64(att),
+			"authenticatorData":  b64(auth),
+			"transports":         []string{"internal", "hybrid"},
+			"publicKeyAlgorithm": -7,
+			"publicKey":          b64(spki),
 		},
 		"clientExtensionResults": results,
 	})

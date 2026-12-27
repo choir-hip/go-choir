@@ -1,6 +1,6 @@
 # go-webauthn v0.18.2 rejects pinned Exact Apple passkey registration credProps output (2026-12-27)
 
-Status: blocker found after the Go module upgrade integrated; fix local, lane CI proof owed.
+Status: blocker found after the Go module upgrade integrated; fix pushed for lane CI, lane CI proof owed.
 
 ## Problem
 
@@ -53,7 +53,7 @@ Read in upstream `go-webauthn/webauthn` v0.18.2:
 
 The package `webauthn` was not downgraded; v0.18.2 remains pinned. Apple is the
 one durable client that emits `credProps` without it being requested; Android
-and Web only forward requested extension outputs. `largeBlob` is not requested
+and Web forward provider results. Third-party providers may add unexpected outputs, which have not been tested on device. `largeBlob` is not requested
 by the server, so an unsolicited `largeBlob` (or an unmodelled extension)
 remains unrelated and rejected.
 
@@ -97,7 +97,7 @@ needed.
 
 No local Go test, build or heavy gate was run because the Mac was overloaded;
 the failure-first tests-only checkpoint was pushed to
-`origin/lane/go-1275-passkey-red` and the implementation is local only. Lane
+`origin/lane/go-1275-passkey-red` and the implementation was pushed at `8078b26960`. Lane
 CI or integration CI must run the targeted `internal/auth` tests and the whole
 auth package green before landing; the exact regression claim is
 `20261227T0358Z-passkey-credprops-registration`.
