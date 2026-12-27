@@ -11,4 +11,4 @@ Proof: Local lightweight checks only (no heavy Go build or full suite): `GOFLAGS
 
 Replaced: Old chromedp v0.14.2/cdproto pseudo-version, map-based webauthn PRF extension calls, gopkg.in/yaml.v2 imports, and the stale direct/transitive module pins listed above; no schema, feature switch, or test weakening.
 
-Undo: Revert the grouped commits in reverse order (or `git revert` the range from `216d6d3b8e`); the module changes, shot migration, typed PRF extension fix, yaml import move and tests revert together with no data migration.
+Undo: Revert the grouped module-upgrade commits in reverse order: the contiguous integrated range from the commit subject `test(deps): pin passkey PRF wire outputs, draft rebase, and shot fill step` through `docs: add Go module upgrade change entry and integration hash boundary` (`git revert --no-commit d535a5a1ab^..98ab203d4c`, then commit; on a rebased tree use the same first/last subjects in reverse order). The module changes, shot migration, typed PRF extension fix, yaml import move and tests revert together with no data migration; the separate Go 1.27.5 toolchain commit and combined integration commit are outside this range.
