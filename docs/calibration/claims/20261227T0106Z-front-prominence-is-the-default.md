@@ -6,7 +6,11 @@ kind: diagnosis
 p: 0.65
 settle_by: 2026-12-28T01:00Z
 evidence_source: public GETs of https://choir.news/api/platform/publications/front, first page at limit=100 and one next_cursor page
-status: open
+status: settled
+settled: 2026-12-27T01:06Z
+outcome: true
+evidence: two public front GETs, 199 of 199 present values in {0.5, 0.475}, the one 0.475 row at latest_revision 4, first-page top 30 overlap 30 of 30; part 2 was vacuous (all 200 rows at revision 2 or more)
+brier: 0.1225
 ---
 All three hold on the next read. (1) At least 95% of present `prominence`
 values on the two pages are exactly 0.5 or 0.475. (2) Every row at 0.475 has
