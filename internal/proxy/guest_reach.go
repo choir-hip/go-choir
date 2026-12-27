@@ -154,11 +154,13 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	// fixed-schema 16 KiB route that validates strictly, checks opt-in on
 	// personal computers, and strips caller identity before forwarding to corpusd.
 	s.HandleFunc(types.WorldMachineAnonAggregatesPath, h.HandleGuestAnonAggregate)
-	// The Exact Web build beside the desktop, and the server-rendered story
+	// The Exact Web builds beside the desktop, and the server-rendered story
 	// pages (exact_web.go, public_texture_page.go). Both are public reads of
 	// host files and published stories; neither reaches a computer.
 	s.HandleFunc("/exact", h.HandleExactWeb)
 	s.HandleFunc(exactWebPrefix, h.HandleExactWeb)
+	s.HandleFunc("/exact3", h.HandleExact3Web)
+	s.HandleFunc(exact3WebPrefix, h.HandleExact3Web)
 	// Allowlisted Apache-2.0 mesm-tts voice assets from host disk beside
 	// /exact/; public read-only files, never reaches a computer.
 	s.HandleFunc(mesmTTSPrefix, h.HandleMesmTTS)

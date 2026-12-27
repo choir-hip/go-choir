@@ -1,10 +1,12 @@
 package proxy
 
-// The Exact Web build of mobile/AutoradioLab, served under /exact/ beside the
-// Svelte desktop at /. It is a public static site (the shell, like
+// The Exact Web builds of mobile/AutoradioLab, served beside the Svelte desktop
+// at /: the Exact 2 build under /exact/ and the Exact 3 build under /exact3/,
+// each from its own installed directory. Each is a public static site (the shell, like
 // frontend-current, needs no sign-in); owner data stays behind /api/*. The
-// layout is the one scripts/build-exact-web writes: index.html, shell.html,
-// routes.json (whose `files` names the content-named files) and the app's files.
+// layout is the one scripts/build-exact-web and scripts/build-exact3-web write:
+// index.html, shell.html, routes.json (whose `files` names the content-named
+// files) and the app's files.
 // Failure list: exact_web_test.go.
 
 import (
@@ -23,8 +25,9 @@ import (
 )
 
 const (
-	exactWebPrefix = "/exact/"
-	exactWebShell  = "shell.html"
+	exactWebPrefix  = "/exact/"
+	exact3WebPrefix = "/exact3/"
+	exactWebShell   = "shell.html"
 )
 
 var exactWebContentTypes = map[string]string{
@@ -52,18 +55,39 @@ var exactWebContentTypes = map[string]string{
 	".webm":  "video/webm",
 	".vtt":   "text/vtt",
 	".txt":   "text/plain; charset=utf-8",
+
+	".webmanifest": "application/manifest+json",
 }
 
-// HandleExactWeb serves /exact and everything under it. A path with no file and
-// no extension, and every page address under p/ and pub/, is the app shell.
+// HandleExactWeb serves /exact and everything under it.
 func (h *Handler) HandleExactWeb(w http.ResponseWriter, r *http.Request) {
+	var dir string
+	if h != nil && h.cfg != nil {
+		dir = h.cfg.ExactWebRoot
+	}
+	serveExactSite(w, r, exactWebPrefix, dir)
+}
+
+// HandleExact3Web serves /exact3 and everything under it.
+func (h *Handler) HandleExact3Web(w http.ResponseWriter, r *http.Request) {
+	var dir string
+	if h != nil && h.cfg != nil {
+		dir = h.cfg.Exact3WebRoot
+	}
+	serveExactSite(w, r, exact3WebPrefix, dir)
+}
+
+// serveExactSite serves the build installed in dir under prefix. A path with no
+// file and no extension, and every page address under p/ and pub/, is the app
+// shell.
+func serveExactSite(w http.ResponseWriter, r *http.Request, prefix, dir string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Path == strings.TrimSuffix(exactWebPrefix, "/") {
-		target := exactWebPrefix
+	if r.URL.Path == strings.TrimSuffix(prefix, "/") {
+		target := prefix
 		if r.URL.RawQuery != "" {
 			target += "?" + r.URL.RawQuery
 		}
@@ -71,12 +95,12 @@ func (h *Handler) HandleExactWeb(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target, http.StatusPermanentRedirect)
 		return
 	}
-	name, ok := strings.CutPrefix(r.URL.Path, exactWebPrefix)
+	name, ok := strings.CutPrefix(r.URL.Path, prefix)
 	if !ok || strings.ContainsAny(name, "\\\x00") || hasSegment(name, func(s string) bool { return s == "." || s == ".." }) {
 		exactWebNotFound(w)
 		return
 	}
-	root, err := h.openExactWeb()
+	root, err := openExactWeb(dir)
 	if err != nil {
 		exactWebNotFound(w)
 		return
@@ -124,11 +148,11 @@ func hasSegment(name string, match func(string) bool) bool {
 
 // openExactWeb opens the installed build. os.Root refuses every name and
 // symlink that leaves the directory. A build without its shell is not installed.
-func (h *Handler) openExactWeb() (*os.Root, error) {
-	if h == nil || h.cfg == nil || strings.TrimSpace(h.cfg.ExactWebRoot) == "" {
+func openExactWeb(dir string) (*os.Root, error) {
+	if strings.TrimSpace(dir) == "" {
 		return nil, fs.ErrNotExist
 	}
-	root, err := os.OpenRoot(strings.TrimSpace(h.cfg.ExactWebRoot))
+	root, err := os.OpenRoot(strings.TrimSpace(dir))
 	if err != nil {
 		return nil, err
 	}

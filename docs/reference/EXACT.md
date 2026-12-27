@@ -887,6 +887,16 @@ rectangles and stacking order. Inspect pixels too. The first bake left
 a launch mark over interactive controls during an exit transition.
 This local harness cannot establish cookie or passkey acceptance.
 
+[run] The static output names its own files from the origin root
+(`/exact-preview.*`, `/assets/*`, the motion import, image and media lookups)
+and Exact 3 has no `host.web.base`. `scripts/build-exact3-web --out DIR` (lead,
+Mac) stages, builds and runs `mobile/exact3-web/relocate.ts`, which moves those
+references under `/exact3/`, adds `<base href="/exact3/">` and writes the
+`shell.html`/`routes.json` layout the proxy serves. It refuses upstream drift.
+Install and roll back with `scripts/deploy-exact-web --site exact3`; the site
+lives in `exact3-current`, apart from `/exact/`. The relocation was run on a
+copy of an earlier static output; no browser has loaded a relocated build yet.
+
 [src] At f120c7b3, web/src/commands.rs lines 683–685 consume the first
 argument of Contract saveFile(id, path, name) and call the app module with
 (path, name). Keep that two-argument export and recheck account generation

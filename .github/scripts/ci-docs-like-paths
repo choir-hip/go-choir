@@ -56,8 +56,8 @@ ci_go_script_path() {
     scripts/chaos/*) return 0 ;;
     # internal/agentcore/desk_cell_sig_test.go runs it on the hashes the runtime prints.
     scripts/match-cell-sig) return 0 ;;
-    # Named by internal/proxy/exact_web.go; builds the Exact Web static bundle served under /exact/.
-    scripts/build-exact-web) return 0 ;;
+    # Named by internal/proxy/exact_web.go; they build the static bundles served under /exact/ and /exact3/.
+    scripts/build-exact-web|scripts/build-exact3-web) return 0 ;;
   esac
   return 1
 }

@@ -15,6 +15,9 @@ package proxy
 //  X9  no build installed (no root, or no shell.html) is a clean 404, and / still serves the Svelte shell.
 //  X10 only GET and HEAD; HEAD has the headers and no body.
 //  X11 /exact/ takes nothing from /, /assets/, /api/ or look-alike paths such as /exactly.
+//  X12 /exact3/ serves its own installed build by the same rules (redirect, index, page shell, immutable
+//      names, manifest type); neither /exact/ nor /exact3/ ever answers with the other's files.
+//  X13 either build may be missing: its own path is 404 and the other one, and /, still answer.
 
 import (
 	"net/http"
@@ -351,5 +354,65 @@ func TestLoadConfigExactWebRoot(t *testing.T) {
 	t.Setenv("PROXY_EXACT_WEB_ROOT", "/srv/exact")
 	if cfg, err = LoadConfig(); err != nil || cfg.ExactWebRoot != "/srv/exact" {
 		t.Fatalf("ExactWebRoot %q err %v", cfg.ExactWebRoot, err)
+	}
+}
+
+func TestExact3WebIsIndependentOfExactWeb(t *testing.T) {
+	s := newExactSite(t)
+	root := filepath.Join(t.TempDir(), "exact3-current")
+	for name, body := range map[string]string{
+		"index.html":                           "<html>exact3-index</html>",
+		"shell.html":                           "<html>exact3-shell</html>",
+		"routes.json":                          `{"base":"/exact3/","files":{"motion.wasm":"motion.0123456789ab.wasm"}}`,
+		"motion.0123456789ab.wasm":             "wasm3",
+		"assets/app.0123456789ab.webmanifest":  `{}`,
+		"exact-app-modules/0123456789ab/a.mjs": "mjs3",
+	} {
+		writeFile(t, filepath.Join(root, filepath.FromSlash(name)), body)
+	}
+	s.handler.cfg.Exact3WebRoot = root
+
+	rec := s.get("/exact3?page=paper")
+	if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != "/exact3/?page=paper" {
+		t.Fatalf("/exact3: status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	for target, want := range map[string]string{
+		"/exact3/":              "<html>exact3-index</html>",
+		"/exact3/p/paper":       "<html>exact3-shell</html>",
+		"/exact3/pub/texture/a": "<html>exact3-shell</html>",
+		"/exact/":               "<html>exact-index</html>",
+		"/exact/p/paper":        "<html>exact-shell</html>",
+		"/":                     "<html>svelte-shell</html>",
+	} {
+		if rec := s.get(target); rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Fatalf("%s: status=%d body=%q", target, rec.Code, rec.Body.String())
+		}
+	}
+	if got := s.get("/exact3/motion.0123456789ab.wasm").Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("named file cache %q", got)
+	}
+	if got := s.get("/exact3/assets/app.0123456789ab.webmanifest").Header().Get("Content-Type"); got != "application/manifest+json" {
+		t.Fatalf("manifest type %q", got)
+	}
+	for _, target := range []string{"/exact3/app.plan", "/exact/motion.0123456789ab.wasm", "/exact3/../exact/shell.html"} {
+		if rec := s.get(target); rec.Code == http.StatusOK {
+			t.Fatalf("%s answered %q", target, rec.Body.String())
+		}
+	}
+
+	s.handler.cfg.ExactWebRoot = filepath.Join(root, "absent")
+	if rec := s.get("/exact/"); rec.Code != http.StatusNotFound {
+		t.Fatalf("/exact/ with no build: %d", rec.Code)
+	}
+	if rec := s.get("/exact3/"); rec.Code != http.StatusOK {
+		t.Fatalf("/exact3/ without /exact/: %d", rec.Code)
+	}
+	s.handler.cfg.ExactWebRoot = s.root
+	s.handler.cfg.Exact3WebRoot = filepath.Join(root, "absent")
+	if rec := s.get("/exact3/"); rec.Code != http.StatusNotFound {
+		t.Fatalf("/exact3/ with no build: %d", rec.Code)
+	}
+	if rec := s.get("/exact/"); rec.Code != http.StatusOK {
+		t.Fatalf("/exact/ without /exact3/: %d", rec.Code)
 	}
 }
