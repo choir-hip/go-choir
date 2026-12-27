@@ -174,7 +174,7 @@ type Service struct {
 	// per computer (history_archive.go). The index maps a handle to a locator
 	// only; losing it rebuilds from the canonical append receipt and tape.
 	historyIndexMu sync.Mutex
-	historyIndexes map[string]cachedHistoryIndex
+	historyIndexes map[string]*historyIndexSlot
 	graphStore     *PublicationGraphStore // graph-native dual-write target
 	// captureBodies reads cited captures' blocks at publish, to pin them.
 	captureBodies *CaptureBodyStore

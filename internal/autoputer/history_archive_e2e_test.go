@@ -656,12 +656,16 @@ func mustJSON(t *testing.T, v any) string {
 
 // historyColdFetcher serves tiered segments from a memory map keyed by s3_key.
 type historyColdFetcher struct {
-	objects map[string][]byte
-	fetches int
+	beforeFirst func()
+	objects     map[string][]byte
+	fetches     int
 }
 
 func (f *historyColdFetcher) Fetch(_ context.Context, s3Key, dstPath, expectedSHA256 string) (int64, error) {
 	f.fetches++
+	if f.fetches == 1 && f.beforeFirst != nil {
+		f.beforeFirst()
+	}
 	raw, ok := f.objects[s3Key]
 	if !ok {
 		return 0, fmt.Errorf("cold object %s missing", s3Key)
@@ -809,8 +813,38 @@ func TestRuntimeHistoryArchiveColdTieredSegmentParity(t *testing.T) {
 	if cerr != nil || len(coldEntries.Entries) == 0 {
 		t.Fatalf("cold catalog page = %+v err=%v", coldEntries, cerr)
 	}
-	if _, lerr := fx.platform.svc.LookupHistoryRecord(ctx, computerID, coldEntries.Entries[0].OpaqueHandle); lerr != nil {
-		t.Fatalf("direct cold host lookup: %v", lerr)
+	// Failure case: one computer fetching cold data must not block another's lookup.
+	handle := coldEntries.Entries[0].OpaqueHandle
+	entered, release := make(chan struct{}), make(chan struct{})
+	fetcher.beforeFirst = func() { close(entered); <-release }
+	coldDone := make(chan error, 1)
+	go func() { _, err := fx.platform.svc.LookupHistoryRecord(ctx, computerID, handle); coldDone <- err }()
+	select {
+	case <-entered:
+	case err := <-coldDone:
+		t.Fatalf("cold fetch skipped: %v", err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("cold fetch never started")
+	}
+	otherDone := make(chan error, 1)
+	go func() { _, err := fx.platform.svc.LookupHistoryRecord(ctx, "computer-other", handle); otherDone <- err }()
+	select {
+	case err := <-otherDone:
+		if !errors.Is(err, historyarchive.ErrForbidden) {
+			t.Errorf("wrong scope result: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("unrelated computer stalled behind cold history fetch")
+	}
+	close(release)
+	select {
+	case err := <-coldDone:
+		if err != nil {
+			t.Fatalf("direct cold host lookup: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("cold fetch did not finish")
 	}
 	// The route read must fetch the tiered segment through the cold store.
 	_, handler := fx.runtimeHandler()

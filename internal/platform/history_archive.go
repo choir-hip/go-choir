@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"crypto/ed25519"
@@ -93,6 +94,66 @@ func historyIndexFileMatches(cached *cachedHistoryIndex, path string) bool {
 	return info.Size() == cached.size && info.ModTime().Equal(cached.modTime)
 }
 
+// Only cache membership uses the service lock. File loading and first
+// publication serialize per computer. Index entries have their own lock.
+type historyIndexSlot struct {
+	mu     sync.Mutex
+	cached *cachedHistoryIndex
+}
+
+func (s *Service) historySlot(id string) *historyIndexSlot {
+	s.historyIndexMu.Lock()
+	defer s.historyIndexMu.Unlock()
+	if s.historyIndexes == nil {
+		s.historyIndexes = make(map[string]*historyIndexSlot)
+	}
+	if s.historyIndexes[id] == nil {
+		s.historyIndexes[id] = &historyIndexSlot{}
+	}
+	return s.historyIndexes[id]
+}
+
+func (slot *historyIndexSlot) load(s *Service, id, path string) (*historyarchive.Index, error) {
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if c := slot.cached; c != nil {
+		if c.exists && historyIndexFileMatches(c, path) {
+			return c.index, nil
+		}
+		if !c.exists {
+			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+				return c.index, nil
+			} else if err != nil {
+				return nil, err
+			}
+		}
+	}
+	c, _, err := s.historyIndexFor(id)
+	if err != nil {
+		return nil, err
+	}
+	slot.cached = c
+	return c.index, nil
+}
+
+func (slot *historyIndexSlot) persistFirst(ix *historyarchive.Index, path string) error {
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	c := slot.cached
+	if c.index != ix || c.exists {
+		return nil
+	}
+	if err := ix.Save(path); err != nil {
+		return fmt.Errorf("%w: save history index: %v", historyarchive.ErrUnavailable, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	c.exists, c.size, c.modTime = true, info.Size(), info.ModTime()
+	return nil
+}
+
 // LookupHistoryRecord is the host side of the authorized opaque history
 // transport. The guest presents one opaque handle and its computer id; the
 // host resolves only that handle to a locator, reads the hot or cold sealed
@@ -111,56 +172,31 @@ func (s *Service) LookupHistoryRecord(ctx context.Context, computerID, token str
 	if keys == nil {
 		return nil, historyarchive.ErrUnavailable
 	}
-	s.historyIndexMu.Lock()
-	defer s.historyIndexMu.Unlock()
-	cached, ok := s.historyIndexes[computerID]
 	path, err := s.historyIndexPath(computerID)
 	if err != nil {
 		return nil, err
 	}
-	needLoad := !ok
-	if ok {
-		if cached.exists {
-			needLoad = !historyIndexFileMatches(&cached, path)
-		} else if _, statErr := os.Stat(path); statErr == nil {
-			// Another process or a previous run wrote the disposable file.
-			needLoad = true
-		} else if !errors.Is(statErr, os.ErrNotExist) {
-			return nil, statErr
-		}
+	slot := s.historySlot(computerID)
+	ix, err := slot.load(s, computerID, path)
+	if err != nil {
+		return nil, err
 	}
-	if needLoad {
-		loaded, _, lerr := s.historyIndexFor(computerID)
+	if _, err = ix.LookupLocator(token, computerID); errors.Is(err, historyarchive.ErrNotFound) {
+		// Resolve against the receipt store and tape outside both cache locks.
+		loc, lerr := s.resolveHistoryLocator(ctx, computerID, token)
 		if lerr != nil {
 			return nil, lerr
 		}
-		cached = *loaded
-	}
-	loc, lerr := cached.index.LookupLocator(token, computerID)
-	if errors.Is(lerr, historyarchive.ErrNotFound) {
-		loc, lerr = s.resolveHistoryLocator(ctx, computerID, token)
-		if lerr != nil {
-			return nil, lerr
-		}
-		if err := cached.index.AddLocator(computerID, token, loc); err != nil {
+		if err := ix.AddLocator(computerID, token, loc); err != nil {
 			return nil, err
 		}
-		if !cached.exists {
-			if err := cached.index.Save(path); err != nil {
-				return nil, fmt.Errorf("%w: save history index: %v", historyarchive.ErrUnavailable, err)
-			}
-			if info, err := os.Stat(path); err == nil {
-				cached.exists, cached.size, cached.modTime = true, info.Size(), info.ModTime()
-			}
+		if err := slot.persistFirst(ix, path); err != nil {
+			return nil, err
 		}
-	} else if lerr != nil {
-		return nil, lerr
+	} else if err != nil {
+		return nil, err
 	}
-	if s.historyIndexes == nil {
-		s.historyIndexes = map[string]cachedHistoryIndex{}
-	}
-	s.historyIndexes[computerID] = cached
-	archive, aerr := historyarchive.NewArchive(s.tapeReader(), cached.index, keys)
+	archive, aerr := historyarchive.NewArchive(s.tapeReader(), ix, keys)
 	if aerr != nil {
 		return nil, aerr
 	}

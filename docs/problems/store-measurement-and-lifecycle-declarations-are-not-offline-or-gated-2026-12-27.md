@@ -101,3 +101,23 @@ lookahead for an archive page. The existing hot reader keeps its own
 lookahead. Still open are producer completeness, point-in-time digest
 retention across merged ranges, consistent reads during rebuild and
 multi-reader production recovery. The runtime installs no archive reader.
+
+## Cross-computer archive blocking and amplification
+
+At da21eecb10 the platform held historyIndexMu over receipt queries,
+tape reads, cold fetches and verification. In the real guest/archive
+integration fixture, blocking the cold fetch prevented the other computer
+from receiving its scope refusal in two seconds. The control uses a
+synthetic cold object and a real local service. It does not measure live
+latency. Restrict the global lock to slot membership, serialize disposable
+file initialization per computer and resolve records outside both locks.
+
+Other blockers remain. CoverageStatus counts the computer's steps and
+TapeCoverageStatus invokes LastTapeStep, decoding every row for every
+page. The reader also performs a host lookup per entry, including repeated
+handles. The synchronous recorder waits on the host after the canonical
+commit. Startup backfills before runtime start. Do not cut over with
+these costs. Verify contiguous history during bounded rebuild and
+incremental append, preserve corruption refusal on reopen and concurrent
+mutation, prove indexed request work, and exercise outage and catch-up
+without delaying guest readiness or holding up committed writes.
