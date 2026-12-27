@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-30T12:00Z
 evidence_source: Android UI Automator focus and exact text after live screen changes on Moto, paired with Rust session log
-status: open
+status: settled
+settled: 2026-12-27T10:21Z
+outcome: true
+evidence: Moto PID 22697 UI Automator showed K26draft focused after a title delta and nested row addition, then unfocused with text intact after reorder. Additional insertion above also lost focus.
+brier: 0.1225
 ---
 In one Android showcase process place the scratchpad before a stable queue
 container. A queue text slot delta and a new skeleton adding a nested queue
