@@ -115,7 +115,7 @@ func TestOpenRefusesAFloorAboveItsEpoch(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := storeschema.WriteFloor(workspace, storeschema.Version+1, "a later binary stamped"); err != nil {
+	if err := storeschema.WriteFloor(workspace, storeschema.ReaderEpoch()+1, "a later binary stamped"); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := Open(path); err == nil {

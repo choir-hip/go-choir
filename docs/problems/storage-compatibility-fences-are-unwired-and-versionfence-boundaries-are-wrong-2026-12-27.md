@@ -115,3 +115,8 @@ and old/current/reopen/snapshot+tail controls pass. Remaining holes: not
 deployed or proved live, vmctl not wired, per-kind markers beyond
 store/content not declared, a same-epoch (7) pre-sharing binary cannot be
 distinguished by floor alone, and there is no independent two-seat review.
+Follow-up 2026-12-27: the same-epoch shared-body gap is closed by the
+permanent shared-reader epoch 8 (see
+[shared-content-reader-epoch-and-boot-restore-swap-2026-12-27.md](shared-content-reader-epoch-and-boot-restore-swap-2026-12-27.md)),
+vmctl's recovery verifier guards the observed guest floor, and the boot
+restore swap is journaled and crash-recoverable.

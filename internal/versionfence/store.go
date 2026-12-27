@@ -30,16 +30,17 @@ const (
 )
 
 // ProductionStoreRegistry is the reader declaration for the current guest
-// store: storeschema.Version is the reader/store epoch; a store marker is the
-// store_meta schema version contract (v1 legacy pre-split is migratable, v2
-// is current) and a content-sharing marker is the explicit content-manifest
-// reference schema, which requires the current reader epoch that knows the
-// shared-body codec.
+// store: storeschema.ReaderEpoch() is the highest reader epoch this build
+// understands (general schema Version plus permanent feature floors); a store
+// marker is the store_meta schema version contract (v1 legacy pre-split is
+// migratable, v2 is current) and a content-sharing marker is the explicit
+// content-manifest reference schema, which requires the permanent shared
+// reader epoch above every pre-shared binary.
 func ProductionStoreRegistry() (*Registry, error) {
-	return NewRegistry(storeschema.Version, []KindSpec{
+	return NewRegistry(storeschema.ReaderEpoch(), []KindSpec{
 		{Kind: StoreKind, Schema: StoreSchemaV1, MinReaderEpoch: 1},
 		{Kind: StoreKind, Schema: StoreSchemaV2, MinReaderEpoch: 2},
-		{Kind: ContentSharingKind, Schema: ContentSharingSchema, MinReaderEpoch: storeschema.Version},
+		{Kind: ContentSharingKind, Schema: ContentSharingSchema, MinReaderEpoch: storeschema.SharedReaderEpoch},
 	})
 }
 
@@ -83,10 +84,33 @@ func openReadOnly(ctx context.Context, statePath string) (*sql.DB, error) {
 	return db, nil
 }
 
-func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
+func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, bool, error) {
+	var hasMeta int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'store_meta'`).Scan(&hasMeta); err != nil {
+		return nil, false, fmt.Errorf("%w: inspect store_meta: %v", ErrMalformed, err)
+	}
+	if hasMeta == 0 {
+		legacy, legacyErr := legacyPresplitStore(ctx, db)
+		if legacyErr != nil {
+			return nil, false, fmt.Errorf("%w: inspect legacy store layout: %v", ErrMalformed, legacyErr)
+		}
+		if legacy {
+			return []KindMarker{{Kind: StoreKind, Schema: StoreSchemaV1, Version: 1}}, false, nil
+		}
+		var known int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('og_objects','choir_events','events','content_blocks','content_manifests','computer_event_projection_heads')`).Scan(&known); err != nil {
+			return nil, false, fmt.Errorf("%w: inspect store tables: %v", ErrMalformed, err)
+		}
+		if known > 0 {
+			return nil, false, fmt.Errorf("%w: store_meta table is missing beside existing store tables", ErrMalformed)
+		}
+		// A non-empty seed file before bootstrap (for example auto_vacuum seed
+		// metadata) has no store_meta yet: genesis, with only workspace bounds.
+		return nil, true, nil
+	}
 	rows, err := db.QueryContext(ctx, `SELECT key, value FROM store_meta`)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read store_meta: %v", ErrMalformed, err)
+		return nil, false, fmt.Errorf("%w: read store_meta: %v", ErrMalformed, err)
 	}
 	defer rows.Close()
 	var schemaRaw, contentMarker string
@@ -94,7 +118,7 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
-			return nil, fmt.Errorf("%w: scan store_meta: %v", ErrMalformed, err)
+			return nil, false, fmt.Errorf("%w: scan store_meta: %v", ErrMalformed, err)
 		}
 		switch key {
 		case "schema_version":
@@ -104,16 +128,16 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("%w: iterate store_meta: %v", ErrMalformed, err)
+		return nil, false, fmt.Errorf("%w: iterate store_meta: %v", ErrMalformed, err)
 	}
 	var markers []KindMarker
 	if !haveSchema {
 		legacy, legacyErr := legacyPresplitStore(ctx, db)
 		if legacyErr != nil {
-			return nil, fmt.Errorf("%w: inspect legacy store layout: %v", ErrMalformed, legacyErr)
+			return nil, false, fmt.Errorf("%w: inspect legacy store layout: %v", ErrMalformed, legacyErr)
 		}
 		if !legacy {
-			return nil, fmt.Errorf("%w: store_meta schema_version marker is missing", ErrMalformed)
+			return nil, false, fmt.Errorf("%w: store_meta schema_version marker is missing", ErrMalformed)
 		}
 		// The frozen pre-split schema (old body columns, no schema_version
 		// row) is the legacy migratable v1 store; the split migration writes
@@ -122,7 +146,7 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
 	} else {
 		version, err := strconv.Atoi(strings.TrimSpace(schemaRaw))
 		if err != nil || version <= 0 {
-			return nil, fmt.Errorf("%w: store_meta schema_version %q is invalid", ErrMalformed, schemaRaw)
+			return nil, false, fmt.Errorf("%w: store_meta schema_version %q is invalid", ErrMalformed, schemaRaw)
 		}
 		markers = append(markers, KindMarker{
 			Kind: StoreKind, Schema: fmt.Sprintf("choir.guest-store.v%d", version), Version: uint64(version),
@@ -130,7 +154,7 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
 	}
 	if haveContent {
 		if strings.TrimSpace(contentMarker) == "" {
-			return nil, fmt.Errorf("%w: store_meta content_sharing marker is empty", ErrMalformed)
+			return nil, false, fmt.Errorf("%w: store_meta content_sharing marker is empty", ErrMalformed)
 		}
 		schema := contentSharingStorage + contentMarker
 		if contentMarker == contentSharingMarker {
@@ -139,16 +163,16 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, error) {
 				var name string
 				err := db.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name)
 				if errors.Is(err, sql.ErrNoRows) {
-					return nil, fmt.Errorf("%w: content sharing marker present but table %s is missing", ErrMalformed, table)
+					return nil, false, fmt.Errorf("%w: content sharing marker present but table %s is missing", ErrMalformed, table)
 				}
 				if err != nil {
-					return nil, fmt.Errorf("%w: check content table %s: %v", ErrMalformed, table, err)
+					return nil, false, fmt.Errorf("%w: check content table %s: %v", ErrMalformed, table, err)
 				}
 			}
 		}
 		markers = append(markers, KindMarker{Kind: ContentSharingKind, Schema: schema, Version: 1})
 	}
-	return markers, nil
+	return markers, false, nil
 }
 
 func legacyPresplitStore(ctx context.Context, db *sql.DB) (bool, error) {
@@ -164,13 +188,13 @@ func legacyPresplitStore(ctx context.Context, db *sql.DB) (bool, error) {
 	return false, nil
 }
 
-func storeMarkersFromPath(ctx context.Context, statePath string) ([]KindMarker, error) {
+func storeMarkersFromPath(ctx context.Context, statePath string) ([]KindMarker, bool, error) {
 	if strings.TrimSpace(statePath) == "" {
-		return nil, fmt.Errorf("%w: state path is required", ErrMalformed)
+		return nil, false, fmt.Errorf("%w: state path is required", ErrMalformed)
 	}
 	db, err := openReadOnly(ctx, statePath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open state: %v", ErrMalformed, err)
+		return nil, false, fmt.Errorf("%w: open state: %v", ErrMalformed, err)
 	}
 	defer db.Close()
 	return readStoreMarkers(ctx, db)
@@ -200,6 +224,44 @@ func readWorkspaceBounds(workspacePath string) (epoch, floorVersion uint64, err 
 	return epoch, floorVersion, nil
 }
 
+// RequiredRestoreFloor returns the minimum workspace floor a restored store
+// must carry before it is opened: the greater of the snapshot's captured floor
+// and the feature floors required by markers that demand a reader epoch above
+// the general storeschema.Version (currently the shared-body content marker).
+// Inline stores do not acquire the shared floor; a captured floor is carried
+// unchanged. It reads the sealed state file read-only and refuses malformed,
+// unknown, future markers or a captured floor above this reader.
+func RequiredRestoreFloor(ctx context.Context, statePath string, capturedFloor uint64, r *Registry) (uint64, error) {
+	if r == nil {
+		return 0, fmt.Errorf("%w: nil registry", ErrMalformed)
+	}
+	if capturedFloor > r.Epoch {
+		return 0, fmt.Errorf("%w: captured floor %d is above reader epoch %d", ErrStoreEpoch, capturedFloor, r.Epoch)
+	}
+	markers, _, err := storeMarkersFromPath(ctx, statePath)
+	if err != nil {
+		return 0, err
+	}
+	if err := r.CheckMarkers(markers, nil); err != nil {
+		return 0, err
+	}
+	floor := capturedFloor
+	for _, marker := range markers {
+		for _, spec := range r.kinds[marker.Kind] {
+			if spec.Schema != marker.Schema {
+				continue
+			}
+			if spec.MinReaderEpoch > storeschema.Version && spec.MinReaderEpoch > floor {
+				floor = spec.MinReaderEpoch
+			}
+		}
+	}
+	if floor > r.Epoch {
+		return 0, fmt.Errorf("%w: required floor %d is above reader epoch %d", ErrStoreEpoch, floor, r.Epoch)
+	}
+	return floor, nil
+}
+
 // StoreFenceFromStore reads the real store/workspace version state at an
 // open, restore or reopen boundary: store_meta schema/enabled content-sharing
 // markers from the SQLite state file, the persisted schema receipt epoch and
@@ -211,7 +273,7 @@ func StoreFenceFromStore(ctx context.Context, statePath, workspacePath string) (
 	if strings.TrimSpace(workspacePath) == "" {
 		workspacePath = WorkspaceForStatePath(statePath)
 	}
-	markers, err := storeMarkersFromPath(ctx, statePath)
+	markers, genesis, err := storeMarkersFromPath(ctx, statePath)
 	if err != nil {
 		return StoreFence{}, err
 	}
@@ -219,7 +281,7 @@ func StoreFenceFromStore(ctx context.Context, statePath, workspacePath string) (
 	if err != nil {
 		return StoreFence{}, err
 	}
-	return StoreFence{Epoch: epoch, Floor: floorVersion, Markers: markers}, nil
+	return StoreFence{Epoch: epoch, Floor: floorVersion, Markers: markers, Genesis: genesis}, nil
 }
 
 // CheckWorkspacePath checks only the workspace receipt and floor (for a
@@ -321,7 +383,7 @@ func CheckRestoreStorePath(ctx context.Context, statePath, workspacePath, snapsh
 	if r == nil {
 		return fmt.Errorf("%w: nil registry", ErrMalformed)
 	}
-	markers, err := storeMarkersFromPath(ctx, statePath)
+	markers, genesis, err := storeMarkersFromPath(ctx, statePath)
 	if err != nil {
 		return err
 	}
@@ -337,6 +399,14 @@ func CheckRestoreStorePath(ctx context.Context, statePath, workspacePath, snapsh
 		return err
 	}
 	manifest := RestoreManifest{Snapshot: ref, Epoch: epoch, Floor: floor, Markers: markers}
+	if genesis {
+		if floor > r.Epoch {
+			return fmt.Errorf("%w: restore floor %d is above reader epoch %d", ErrStoreEpoch, floor, r.Epoch)
+		}
+		if epoch > r.Epoch {
+			return fmt.Errorf("%w: restore writer receipt epoch %d is above reader epoch %d", ErrStoreEpoch, epoch, r.Epoch)
+		}
+	}
 	return r.CheckRestore(manifest, expected)
 }
 
@@ -347,7 +417,7 @@ func CheckRestoreMarkersPath(ctx context.Context, statePath, workspacePath strin
 	if r == nil {
 		return fmt.Errorf("%w: nil registry", ErrMalformed)
 	}
-	markers, err := storeMarkersFromPath(ctx, statePath)
+	markers, genesis, err := storeMarkersFromPath(ctx, statePath)
 	if err != nil {
 		return err
 	}
@@ -358,7 +428,7 @@ func CheckRestoreMarkersPath(ctx context.Context, statePath, workspacePath strin
 	if extraFloor > floor {
 		floor = extraFloor
 	}
-	return r.CheckStore(StoreFence{Epoch: epoch, Floor: floor, Markers: markers})
+	return r.CheckStore(StoreFence{Epoch: epoch, Floor: floor, Markers: markers, Genesis: genesis})
 }
 
 // CheckRestorePath verifies a real isolated restore: the manifest is read

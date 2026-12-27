@@ -233,6 +233,19 @@ func Run() {
 	if scratchErr != nil {
 		log.Printf("autoputer: %v", scratchErr)
 	}
+	// A boot restore swap interrupted between renames is recovered before any
+	// store open (which would otherwise create a fresh state over a missing
+	// swapped file): uncommitted restores the exact original, committed keeps
+	// the complete restored state and cleans backups.
+	doneRestoreSwap := objectgraph.BootPhase("autoputer: startup", "restore-swap-recovery")
+	recoveredRestoreSwap, restoreSwapErr := store.RecoverRestoreSwap(rtCfg.StorePath)
+	doneRestoreSwap(restoreSwapErr)
+	if restoreSwapErr != nil {
+		boot.fatalf("autoputer: recover interrupted restore swap: %v", restoreSwapErr)
+	}
+	if recoveredRestoreSwap {
+		log.Printf("autoputer: recovered an interrupted boot restore swap before store open")
+	}
 	// A compact copy staged while the computer ran is swapped in on a planned
 	// boot, before the store opens; the tape replay below brings it to the
 	// canonical head (store/compact.go). A crash between its renames is

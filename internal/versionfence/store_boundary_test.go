@@ -437,7 +437,7 @@ func TestVersionFenceAtRealIsolatedRestoreAndReopenBoundaries(t *testing.T) {
 	if err := os.MkdirAll(floorWorkspace, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := storeschema.WriteFloor(floorWorkspace, storeschema.Version+1, "later binary"); err != nil {
+	if err := storeschema.WriteFloor(floorWorkspace, storeschema.ReaderEpoch()+1, "later binary"); err != nil {
 		t.Fatal(err)
 	}
 	if err := versionfence.CheckStorePath(ctx, futureFloor, floorWorkspace, reg); !errors.Is(err, versionfence.ErrStoreEpoch) {
@@ -455,7 +455,7 @@ func TestVersionFenceAtRealIsolatedRestoreAndReopenBoundaries(t *testing.T) {
 	if err := os.MkdirAll(receiptWorkspace, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	badReceipt, _ := json.Marshal(storeschema.Receipt{Schema: storeschema.Name, Version: storeschema.Version + 1})
+	badReceipt, _ := json.Marshal(storeschema.Receipt{Schema: storeschema.Name, Version: storeschema.ReaderEpoch() + 1})
 	if err := os.WriteFile(filepath.Join(receiptWorkspace, storeschema.File), badReceipt, 0o644); err != nil {
 		t.Fatal(err)
 	}

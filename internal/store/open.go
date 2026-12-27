@@ -193,6 +193,13 @@ func Open(dbPath string) (*Store, error) {
 // the receiver, so a goroutine started on the scratch would read a zeroed
 // store.
 func openStore(dbPath string) (*Store, error) {
+	// A boot restore swap interrupted between renames is recovered before any
+	// state is opened or created; an uncommitted journal restores the exact
+	// original, a committed one cleans backups. Direct callers of Open get the
+	// same guarantee as the boot path's explicit pre-open recovery.
+	if _, err := RecoverRestoreSwap(dbPath); err != nil {
+		return nil, fmt.Errorf("runtime store: recover interrupted restore swap: %w", err)
+	}
 	statePath := StateDBPath(dbPath)
 	donePrepare := objectgraph.BootPhase("store: open", "prepare-path")
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
@@ -229,6 +236,12 @@ func openStore(dbPath string) (*Store, error) {
 	// the store, and refuses before any DDL or receipt write.
 	if err := storeschema.CheckFloor(sidecar); err != nil {
 		return nil, err
+	}
+	// A restored or imported shared store carries the content marker; raise
+	// its permanent shared-reader floor before split recovery, SQLite open, or
+	// any shared reference could be read.
+	if err := ensureRequiredFloorBeforeOpen(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
 	}
 	// The header/body split (header_body_split.go): an old-layout file is
 	// migrated, and a swap a crash interrupted is finished or undone, before

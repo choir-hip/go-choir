@@ -457,7 +457,8 @@ cutover.
   wrong snapshot identity/computer/head/sequence refuse; migrated shared
   revisions reopen with exact byte parity and rollback restores exact original
   bytes and fingerprint. The store schema marker (legacy migratable v1 and
-  current v2, reader epoch 7) is separate from the persisted writer receipt: a
+  current v2; general schema epoch 7, shared-body content marker minimum
+  reader epoch 8) is separate from the persisted writer receipt: a
   prior-writer receipt at or below the reader is a safe legacy upgrade, a
   future receipt/floor refuses, a nil registry returns `ErrMalformed`, and an
   empty `content_sharing` marker is malformed. `store.Open`/`Reopen` and split
@@ -467,12 +468,32 @@ cutover.
   boot snapshot restore stages state/partitions and verifies markers, exact
   snapshot identity/head and captured `StoreFloor` before touching the live
   store, and staged rematerialize checks the live store before staging.
-  `EnableTextureContentSharing` writes the floor at reader epoch 7 before its
-  marker/tables/first shared reference so an older epoch/release is refused.
-  Local disposable fixtures prove caller refusals leave original and running
-  state untouched plus old/current/reopen/snapshot+tail controls. The fence is
-  still not deployed or proved live, vmctl is not wired, and a same-epoch (7)
-  pre-marker binary is not distinguishable by floor alone.
+  `EnableTextureContentSharing` writes the permanent minimum shared-reader
+  epoch (`storeschema.SharedReaderEpoch = 8`, distinct from the general
+  schema `Version = 7`) before its marker/tables/first shared reference, so
+  real epoch-7 binaries without the shared-body reader refuse at `CheckFloor`
+  before opening SQLite or touching shared data. `store.Open` raises that
+  floor from a restored/imported shared marker before opening SQLite; the
+  snapshot producer captures at least the shared floor; boot and staged
+  restore carry the captured minimum (and marker-required shared floor) into
+  the restored workspace before the first shared reference; builder/capsule
+  releases declare `storeschema.ReaderEpoch() = 8` so the updater refuses an
+  older epoch-7 release on a floor-8 shared store while normal inline
+  receipt-7 downgrade still works; and the vmctl recovery verifier refuses a
+  guest reporting a store floor above this host's reader epoch before route
+  publication. Boot restore uses a durable journaled staged swap
+  (`internal/store/restore_swap.go`, recovered before store open in
+  `autoputer.Run`, `store.Open` and `materializeProjectionBaseIfNeeded`):
+  state + WAL/SHM + partitions + floor move as groups with backups kept until
+  `Reopen` succeeds and the journal commits, rename errors (including WAL/SHM)
+  are returned and rolled back, and every interrupted step recovers to exact
+  original or complete committed new state/partitions/floor. Local disposable
+  production-schema fixtures prove caller refusals leave original and running
+  state untouched, old/current/reopen/snapshot+tail controls, the crash matrix
+  at every rename/floor/commit step, preserved backups on Reopen/rename
+  errors, and partition/state parity. The fence is still not deployed or
+  proved live. The vmctl guard checks observed guest floors, not arbitrary
+  guest data images before boot.
 - `internal/isolatedmigration` copies a sealed production-schema store into a
   fresh workspace, leaves the source untouched (verified by hash and logical
   table fingerprint), runs a migration only on the working copy, records
@@ -584,11 +605,13 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   snapshot restore and staged rematerialize (fake/synthetic updater receipt
   fixtures without a state file keep their prior receipt/floor checks; the
   fence also reads real store markers when a state file is present). It is
-  still not deployed or proved live, vmctl is not wired, and the existing
-  store epoch 7 still has no live per-kind fence beyond store/content markers;
-  a same-epoch (7) binary predating content sharing is not distinguishable by
-  floor alone. Isolated migration and restore tests use production-schema
-  disposable fixture copies, not the Paper store.
+  still not deployed or proved live; per-kind fence declarations beyond
+  store/content markers are still absent. The permanent shared-reader epoch 8
+  now separates shared-body stores from epoch-7 binaries; the vmctl recovery
+  verifier guards observed guest floors against the host reader epoch but
+  cannot inspect arbitrary guest disks before boot. Isolated migration and
+  restore tests use production-schema disposable fixture copies, not the
+  Paper store.
 - No isolated sealed measurement of the Paper has been run; the claim remains
   open. Corpus typed Postgres tables, incremental world-machine aggregates and
   the new projection epoch for the Paper are not built or activated here.
@@ -617,9 +640,12 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   kind's marker/schema, instead of reading it as empty. The version fence now
   reads real store/workspace markers and snapshot identity/head and is proven
   on isolated restore/reopen fixtures; it is wired into local `store.Open`/
-  `Reopen`, updater apply/recovery, boot snapshot restore and staged restore
-  fixtures, but not deployed, not wired into vmctl, and per-kind declarations
-  beyond the store/content markers are still not done. Restore names the
+  `Reopen`, updater apply/recovery, vmctl recovery verification, boot
+  snapshot restore and staged restore fixtures, but not deployed and
+  per-kind declarations beyond the store/content markers are still not done.
+  Shared-body content has its own permanent reader epoch above general
+  schema Version, and boot restore carries the captured minimum into the
+  restored workspace before the first shared reference. Restore names the
   snapshot identity/head and verifies markers, identity and captured floor
   before mutation/replay; the sealed-copy diagnostic refuses ambiguity rather
   than guessing.

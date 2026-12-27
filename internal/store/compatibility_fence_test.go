@@ -183,7 +183,7 @@ func TestOpenRefusesIncompatibleExistingStoreBeforeMutation(t *testing.T) {
 		{
 			name: "future writer receipt",
 			mutate: func(t *testing.T, _, workspace string) {
-				compatibilityWriteReceipt(t, workspace, storeschema.Version+1)
+				compatibilityWriteReceipt(t, workspace, storeschema.ReaderEpoch()+1)
 			},
 			wantErr: versionfence.ErrStoreEpoch,
 		},
@@ -199,7 +199,7 @@ func TestOpenRefusesIncompatibleExistingStoreBeforeMutation(t *testing.T) {
 		{
 			name: "future floor",
 			mutate: func(t *testing.T, _, workspace string) {
-				if err := storeschema.WriteFloor(workspace, storeschema.Version+1, "a later binary"); err != nil {
+				if err := storeschema.WriteFloor(workspace, storeschema.ReaderEpoch()+1, "a later binary"); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -343,9 +343,9 @@ func TestEnableTextureContentSharingFloorsBeforeFirstReference(t *testing.T) {
 		_ = s.Close()
 		t.Fatalf("activation floor found=%v err=%v", found, err)
 	}
-	if floor.Version != storeschema.Version {
+	if floor.Version != storeschema.SharedReaderEpoch {
 		_ = s.Close()
-		t.Fatalf("activation floor = %d, want reader epoch %d before the first shared reference", floor.Version, storeschema.Version)
+		t.Fatalf("activation floor = %d, want permanent shared-reader epoch %d before the first shared reference", floor.Version, storeschema.SharedReaderEpoch)
 	}
 	statePath := s.StatePath()
 	if err := s.Close(); err != nil {
@@ -357,5 +357,95 @@ func TestEnableTextureContentSharingFloorsBeforeFirstReference(t *testing.T) {
 	}
 	if err := versionfence.CheckStorePath(ctx, statePath, workspace, reg); err != nil {
 		t.Fatalf("version fence refused the floored shared-body copy: %v", err)
+	}
+}
+
+func TestOldEpoch7ReaderRefusesSharedStoreBeforeTouchingState(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenFresh(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnableTextureContentSharing(ctx); err != nil {
+		_ = s.Close()
+		t.Fatal(err)
+	}
+	statePath, workspace := s.StatePath(), s.TexturePath()
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	workspaceBefore := compatibilityWorkspaceHashes(t, workspace)
+	stateBefore := compatibilityFileSHA(t, statePath)
+	sidecarsBefore := map[string]bool{}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_, err := os.Lstat(statePath + suffix)
+		sidecarsBefore[suffix] = err == nil
+	}
+
+	// The real epoch-7 reader's floor check (compiled Version=7) refuses the
+	// shared floor before store.Open would open SQLite or touch the state.
+	if err := storeschema.CheckFloorForEpoch(workspace, storeschema.Version); err == nil || !strings.Contains(err.Error(), "floor") {
+		t.Fatalf("epoch-%d reader accepted shared floor %d: err=%v", storeschema.Version, storeschema.SharedReaderEpoch, err)
+	}
+	if got := compatibilityFileSHA(t, statePath); got != stateBefore {
+		t.Fatal("old reader floor refusal changed the shared state file")
+	}
+	if got := compatibilityWorkspaceHashes(t, workspace); !compatibilitySameHashes(got, workspaceBefore) {
+		t.Fatalf("old reader floor refusal changed workspace files: got %v want %v", got, workspaceBefore)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		_, err := os.Lstat(statePath + suffix)
+		if (err == nil) != sidecarsBefore[suffix] {
+			t.Fatalf("old reader floor refusal touched SQLite sidecar %s", suffix)
+		}
+	}
+}
+
+func TestOpenSharedStoreWithoutWorkspaceFloorRaisesSharedFloorBeforeUse(t *testing.T) {
+	ctx := context.Background()
+	source, err := OpenFresh(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.EnableTextureContentSharing(ctx); err != nil {
+		_ = source.Close()
+		t.Fatal(err)
+	}
+	sourceState := source.StatePath()
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A restored/imported shared state file arrives without its sidecar floor.
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state")
+	statePath := StateDBPath(storePath)
+	raw, err := os.ReadFile(sourceState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	workspace := TextureWorkspacePath(storePath)
+	if _, _, err := storeschema.ReadFloor(filepath.Join(workspace, storeschema.FloorFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(filepath.Join(workspace, storeschema.FloorFile)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("shared state copied with a floor already: %v", statErr)
+	}
+	opened, err := Open(storePath)
+	if err != nil {
+		t.Fatalf("open shared store without workspace floor: %v", err)
+	}
+	defer func() { _ = opened.Close() }()
+	if !opened.TextureContentSharingEnabled() {
+		t.Fatal("opened shared store lost its content-sharing marker")
+	}
+	floor, found, err := storeschema.ReadFloor(filepath.Join(opened.TexturePath(), storeschema.FloorFile))
+	if err != nil || !found || floor.Version != storeschema.SharedReaderEpoch {
+		t.Fatalf("open did not raise shared floor before opening shared data: floor=%+v found=%v err=%v", floor, found, err)
+	}
+	if err := storeschema.CheckFloorForEpoch(opened.TexturePath(), storeschema.Version); err == nil {
+		t.Fatal("old epoch-7 reader would still open the shared copy after Open")
 	}
 }

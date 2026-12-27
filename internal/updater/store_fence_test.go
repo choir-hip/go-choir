@@ -190,7 +190,7 @@ func TestUpdaterApplyRefusesIncompatibleRealStoreBeforeMutation(t *testing.T) {
 			updaterFenceMutateState(t, statePath, `INSERT INTO store_meta (key, value) VALUES ('content_sharing', '')`)
 		}},
 		{"future writer receipt", func(t *testing.T, _, workspace string) {
-			updaterFenceWriteReceipt(t, workspace, storeschema.Version+1)
+			updaterFenceWriteReceipt(t, workspace, storeschema.ReaderEpoch()+1)
 		}},
 		{"malformed writer receipt", func(t *testing.T, _, workspace string) {
 			if err := os.WriteFile(filepath.Join(workspace, storeschema.File), []byte("{not json"), 0o644); err != nil {
@@ -198,7 +198,7 @@ func TestUpdaterApplyRefusesIncompatibleRealStoreBeforeMutation(t *testing.T) {
 			}
 		}},
 		{"future floor", func(t *testing.T, _, workspace string) {
-			if err := storeschema.WriteFloor(workspace, storeschema.Version+1, "a later binary"); err != nil {
+			if err := storeschema.WriteFloor(workspace, storeschema.ReaderEpoch()+1, "a later binary"); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -265,7 +265,7 @@ func TestUpdaterRestorePriorRefusesIncompatibleStoreBeforeSwapOrRestart(t *testi
 			return nil
 		}, "schema"},
 		{"future floor", func(t *testing.T, _, workspace string) error {
-			return storeschema.WriteFloor(workspace, storeschema.Version+1, "a later binary")
+			return storeschema.WriteFloor(workspace, storeschema.ReaderEpoch()+1, "a later binary")
 		}, "floor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,5 +312,84 @@ func TestUpdaterAcceptsRealStoreWithOlderWriterReceiptAndCurrentStore(t *testing
 	result, err = rig.engine.Apply(context.Background(), current)
 	if err != nil || result.Outcome != "applied" {
 		t.Fatalf("apply on real current store = %+v err=%v", result, err)
+	}
+}
+
+func TestUpdaterGuardsPermanentSharedReaderFloorAndPreservesInlineDowngrade(t *testing.T) {
+	ctx := context.Background()
+	rig := newUpdaterFenceRig(t)
+	initial := rig.release(t, "shared-reader", storeschema.ReaderEpoch())
+	if result, err := rig.engine.Apply(ctx, initial); err != nil || result.Outcome != "applied" {
+		t.Fatalf("initial shared-reader release apply = %+v err=%v", result, err)
+	}
+	// A shared store raises its floor to the permanent shared-reader epoch.
+	if err := storeschema.WriteFloor(rig.workspace, storeschema.SharedReaderEpoch, "shared Texture content manifests"); err != nil {
+		t.Fatal(err)
+	}
+	stateBefore := updaterFenceFileHash(t, rig.statePath)
+	workspaceBefore := updaterFenceWorkspaceHashes(t, rig.workspace)
+	old := rig.release(t, "old-epoch-release", storeschema.Version)
+	result, err := rig.engine.Apply(ctx, old)
+	if err == nil || result.Outcome != "refused" || !strings.Contains(err.Error(), "below the guest store floor") {
+		t.Fatalf("old release on shared floor = %+v err=%v, want store floor refusal", result, err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(rig.root, "releases", old.Manifest.ContentDigest)); !os.IsNotExist(statErr) {
+		t.Fatal("old release was staged on a shared floor")
+	}
+	if got := updaterFenceFileHash(t, rig.statePath); got != stateBefore {
+		t.Fatal("old release refusal changed the shared state file")
+	}
+	if got := updaterFenceWorkspaceHashes(t, rig.workspace); len(got) != len(workspaceBefore) {
+		t.Fatalf("old release refusal changed workspace files: %v want %v", got, workspaceBefore)
+	}
+	if _, err := os.Stat(filepath.Join(rig.root, "releases", initial.Manifest.ContentDigest)); err != nil {
+		t.Fatalf("initial release missing after refusal: %v", err)
+	}
+	newRelease := rig.release(t, "current-shared-reader", storeschema.ReaderEpoch())
+	if result, err := rig.engine.Apply(ctx, newRelease); err != nil || result.Outcome != "applied" {
+		t.Fatalf("shared-reader release on shared floor = %+v err=%v", result, err)
+	}
+
+	// restorePrior refuses an old prior release on the shared floor before swap or restart.
+	priorRig := newUpdaterFenceRig(t)
+	priorOld := priorRig.release(t, "old-prior", storeschema.Version)
+	if result, err := priorRig.engine.Apply(ctx, priorOld); err != nil || result.Outcome != "applied" {
+		t.Fatalf("old prior inline apply = %+v err=%v", result, err)
+	}
+	broken := priorRig.release(t, "new-failing", storeschema.ReaderEpoch())
+	priorRig.prober.failDigest = broken.Manifest.ContentDigest
+	priorRig.prober.mutate = func() error {
+		return storeschema.WriteFloor(priorRig.workspace, storeschema.SharedReaderEpoch, "shared Texture content manifests")
+	}
+	result, err = priorRig.engine.Apply(ctx, broken)
+	if !priorRig.prober.called || err == nil || result.Outcome != "failed" || result.RecoveryReceipt != nil {
+		t.Fatalf("old-prior recovery on shared floor = %+v err=%v", result, err)
+	}
+	if !strings.Contains(err.Error(), "below the guest store floor") {
+		t.Fatalf("restorePrior refusal = %v, want store floor refusal", err)
+	}
+	if got, _, curErr := priorRig.engine.currentRelease(); curErr != nil || got != broken.Manifest.ContentDigest {
+		t.Fatalf("current after refused recovery = %q err=%v, want failed release kept %q", got, curErr, broken.Manifest.ContentDigest)
+	}
+	if priorRig.service.recoveries != 0 {
+		t.Fatalf("refused recovery restarted guest %d times", priorRig.service.recoveries)
+	}
+
+	// Normal inline downgrade: receipt stays epoch 7, old release still applies.
+	inline := newUpdaterFenceRig(t)
+	inlineOld := inline.release(t, "inline-old", storeschema.Version)
+	if result, err := inline.engine.Apply(ctx, inlineOld); err != nil || result.Outcome != "applied" {
+		t.Fatalf("inline old release apply = %+v err=%v", result, err)
+	}
+	inlineNew := inline.release(t, "inline-new", storeschema.ReaderEpoch())
+	if result, err := inline.engine.Apply(ctx, inlineNew); err != nil || result.Outcome != "applied" {
+		t.Fatalf("inline new release apply = %+v err=%v", result, err)
+	}
+	if receipt, found, rerr := storeschema.Read(inline.schema); rerr != nil || !found || receipt.Version != storeschema.Version {
+		t.Fatalf("inline receipt = %+v found=%v err=%v, want %d", receipt, found, rerr, storeschema.Version)
+	}
+	inlineRollback := inline.release(t, "inline-rollback-old", storeschema.Version)
+	if result, err := inline.engine.Apply(ctx, inlineRollback); err != nil || result.Outcome != "applied" {
+		t.Fatalf("inline downgrade to epoch-%d release = %+v err=%v", storeschema.Version, result, err)
 	}
 }

@@ -146,6 +146,10 @@ type StoreFence struct {
 	Epoch   uint64
 	Floor   uint64
 	Markers []KindMarker
+	// Genesis marks a non-empty seed file that predates store_meta (for
+	// example a SQLite auto_vacuum seed table): Open's bootstrap creates the
+	// schema. It has no kind markers yet and only the workspace bounds apply.
+	Genesis bool
 }
 
 func (r *Registry) CheckStore(f StoreFence) error {
@@ -157,6 +161,9 @@ func (r *Registry) CheckStore(f StoreFence) error {
 	}
 	if f.Floor > r.Epoch {
 		return fmt.Errorf("%w: store floor %d is above reader epoch %d", ErrStoreEpoch, f.Floor, r.Epoch)
+	}
+	if f.Genesis && len(f.Markers) == 0 {
+		return nil
 	}
 	// A store opened by this reader must carry at least one kind marker; an
 	// empty marker set cannot prove compatibility and is refused rather than

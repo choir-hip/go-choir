@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/selfdevprotocol"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/storeschema"
 	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
@@ -175,6 +177,26 @@ func (rt *Runtime) openStagedStore(ctx context.Context, tape restoreTape, stagin
 	}, plan.candidates)
 	if err != nil {
 		return nil, snapshot.Record{}, fmt.Errorf("%w: install snapshot: %w", recoveryplan.ErrBaseRefused, err)
+	}
+	// Carry the snapshot's captured minimum reader floor (and any permanent
+	// feature floor its markers require, such as the shared-content reader)
+	// into the restored workspace before Open can read a shared reference.
+	fenceReg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return nil, snapshot.Record{}, fmt.Errorf("%w: version fence: %v", recoveryplan.ErrBaseRefused, err)
+	}
+	requiredFloor, err := versionfence.RequiredRestoreFloor(ctx, choirstore.StateDBPath(marker), record.StoreFloor, fenceReg)
+	if err != nil {
+		return nil, snapshot.Record{}, fmt.Errorf("%w: version fence: %v", recoveryplan.ErrBaseRefused, err)
+	}
+	if requiredFloor > 0 {
+		workspace := choirstore.TextureWorkspacePath(marker)
+		if err := os.MkdirAll(workspace, 0o755); err != nil {
+			return nil, snapshot.Record{}, fmt.Errorf("%w: restore floor workspace: %v", recoveryplan.ErrBaseRefused, err)
+		}
+		if err := storeschema.WriteFloor(workspace, requiredFloor, "snapshot restore minimum reader floor"); err != nil {
+			return nil, snapshot.Record{}, fmt.Errorf("%w: restore floor: %v", recoveryplan.ErrBaseRefused, err)
+		}
 	}
 	staged, err := choirstore.Open(marker)
 	if err != nil {

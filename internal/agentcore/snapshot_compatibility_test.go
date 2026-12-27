@@ -54,7 +54,7 @@ func TestRematerializeRefusesFutureFloorSnapshotLeavingLiveStoreUntouched(t *tes
 	const computerID = "computer-staged-floor"
 	rt, fake, checkpoint, _ := rematerializeSeededWithFrontend(t, computerID)
 	rec := fake.record
-	rec.StoreFloor = storeschema.Version + 1
+	rec.StoreFloor = storeschema.ReaderEpoch() + 1
 	plaintext, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
@@ -97,5 +97,38 @@ func TestRematerializeRefusesFutureFloorSnapshotLeavingLiveStoreUntouched(t *tes
 	}
 	if _, err := rt.store.Head(ctx, computerID); err != nil {
 		t.Fatalf("live store unusable after refused staged restore: %v", err)
+	}
+}
+
+func TestRematerializeCarriesCapturedMinimumIntoRestoredWorkspace(t *testing.T) {
+	ctx := context.Background()
+	const computerID = "computer-staged-shared-floor"
+	rt, fake, checkpoint, _ := rematerializeSeededWithFrontend(t, computerID)
+	rec := fake.record
+	rec.StoreFloor = storeschema.SharedReaderEpoch
+	plaintext, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, _, err := rt.privateArtifactCipher.Encrypt(ctx, computerID, fake.snapshotEventID, snapshot.RecordMediaType, "private", plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := computerevent.DigestBytes(envelope)
+	fake.mu.Lock()
+	fake.record = rec
+	fake.snapshotDigest = digest
+	fake.payloads = map[string][]byte{digest: envelope}
+	fake.mu.Unlock()
+
+	if _, err := rt.RematerializeFromTape(ctx, computerID, checkpoint); err != nil {
+		t.Fatalf("staged restore carrying shared-reader capture refused: %v", err)
+	}
+	floor, found, err := storeschema.ReadFloor(filepath.Join(rt.store.TexturePath(), storeschema.FloorFile))
+	if err != nil || !found || floor.Version != storeschema.SharedReaderEpoch {
+		t.Fatalf("restored workspace floor = %+v found=%v err=%v, want %d", floor, found, err, storeschema.SharedReaderEpoch)
+	}
+	if err := storeschema.CheckFloorForEpoch(rt.store.TexturePath(), storeschema.Version); err == nil {
+		t.Fatal("old epoch-7 reader would open the restored workspace")
 	}
 }

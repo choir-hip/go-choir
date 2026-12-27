@@ -1,6 +1,7 @@
 package autoputer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -174,7 +175,7 @@ func TestMaterializeBootRestoreRefusesFutureWorkspaceFloorBeforeMutation(t *test
 	storePath := filepath.Join(t.TempDir(), "runtime.db")
 	live, _, _ := snapshotCompatLive(t, storePath)
 	defer func() { _ = live.Close() }()
-	if err := storeschema.WriteFloor(live.TexturePath(), storeschema.Version+1, "a later binary"); err != nil {
+	if err := storeschema.WriteFloor(live.TexturePath(), storeschema.ReaderEpoch()+1, "a later binary"); err != nil {
 		t.Fatal(err)
 	}
 	stateBefore := snapshotCompatHash(t, live.StatePath())
@@ -302,7 +303,7 @@ func TestMaterializeBootRestoreRefusesFutureCapturedFloorBeforeMutation(t *testi
 		Cipher:     cipher,
 		Chunks:     snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
 		Appender:   &snapshotTape{platform: platform},
-		StoreFloor: storeschema.Version + 1,
+		StoreFloor: storeschema.ReaderEpoch() + 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -327,5 +328,105 @@ func TestMaterializeBootRestoreRefusesFutureCapturedFloorBeforeMutation(t *testi
 		if gotWorkspace[k] != v {
 			t.Fatalf("refused future captured floor restore changed workspace file %s", k)
 		}
+	}
+}
+
+func TestMaterializeBootRestoreCarriesSharedMinimumBeforeSharedState(t *testing.T) {
+	const computerID = "computer-restore"
+	ctx := context.Background()
+	source := snapshotSourceStore(t, `CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO notes VALUES (1, 'kept')`)
+	if _, err := source.EnableTextureContentSharing(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sourceFloor, err := source.StoreFloor()
+	if err != nil || sourceFloor != storeschema.SharedReaderEpoch {
+		t.Fatalf("shared source floor = %d err=%v, want %d", sourceFloor, err, storeschema.SharedReaderEpoch)
+	}
+	platform := newBootServer(&computerevent.Head{ComputerID: computerID, Sequence: 12, CanonicalEventHead: strings.Repeat("c", 64)})
+	server := httptest.NewServer(platform)
+	defer server.Close()
+	keyPath := writePrivacyKey(t, computerID)
+	cipher, err := computerevent.LoadGuestPrivateArtifactCipher(keyPath, computerID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHOIR_PRIVACY_KEY_FILE", keyPath)
+	if _, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
+		ComputerID: computerID, DB: source.ReadDB(),
+		Head: func(ctx context.Context, tx *sql.Tx) (*computerevent.Head, error) {
+			return source.HeadTx(ctx, tx, computerID)
+		},
+		Cipher:     cipher,
+		Chunks:     snapshot.HTTPChunks{BaseURL: server.URL, ComputerID: computerID, Capability: testCapability},
+		Appender:   &snapshotTape{platform: platform},
+		StoreFloor: sourceFloor,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(t.TempDir(), "runtime.db")
+	live, _, _ := snapshotCompatLive(t, storePath)
+	if err := storeschema.WriteFloor(live.TexturePath(), 5, "telemetry partitions"); err != nil {
+		t.Fatal(err)
+	}
+	workspace := live.TexturePath()
+	oldFloor, err := os.ReadFile(filepath.Join(workspace, storeschema.FloorFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stateBefore := snapshotCompatHash(t, choirstore.StateDBPath(storePath))
+	crash := errors.New("simulated crash after installing shared state")
+	_, materialized, err := materializeProjectionBaseIfNeeded(ctx, storePath, computerID, server.URL, testCapability, nil,
+		withRestoreSwapHook(func(step string) error {
+			if step == "installed-state" {
+				return crash
+			}
+			return nil
+		}))
+	if err == nil || !strings.Contains(err.Error(), crash.Error()) || materialized {
+		t.Fatalf("crash after installing shared state = materialized=%v err=%v", materialized, err)
+	}
+	// The permanent shared-reader floor is already durable before the shared
+	// state file appears at the live path: an old epoch-7 reader refuses.
+	floor, found, err := storeschema.ReadFloor(filepath.Join(choirstore.TextureWorkspacePath(storePath), storeschema.FloorFile))
+	if err != nil || !found || floor.Version != storeschema.SharedReaderEpoch {
+		t.Fatalf("floor before shared state live = %+v found=%v err=%v, want %d", floor, found, err, storeschema.SharedReaderEpoch)
+	}
+	if err := storeschema.CheckFloorForEpoch(choirstore.TextureWorkspacePath(storePath), storeschema.Version); err == nil {
+		t.Fatal("old epoch-7 reader would open the crashed shared restore point")
+	}
+	// Recovery restores the original state, partitions and floor exactly.
+	if handled, err := choirstore.RecoverRestoreSwap(storePath); err != nil || !handled {
+		t.Fatalf("recover interrupted shared restore = handled %v err=%v", handled, err)
+	}
+	if got := snapshotCompatHash(t, choirstore.StateDBPath(storePath)); got != stateBefore {
+		t.Fatal("recovered original state differs after shared-floor crash")
+	}
+	restoredFloor, err := os.ReadFile(filepath.Join(choirstore.TextureWorkspacePath(storePath), storeschema.FloorFile))
+	if err != nil || !bytes.Equal(restoredFloor, oldFloor) {
+		t.Fatalf("recovered floor = %q err=%v, want original %q", restoredFloor, err, oldFloor)
+	}
+
+	// Retry succeeds, carries the floor, and reopens the shared snapshot.
+	plan, materialized, err := materializeProjectionBaseIfNeeded(ctx, storePath, computerID, server.URL, testCapability, nil)
+	if err != nil || !materialized || plan.TailEvents != 5 {
+		t.Fatalf("shared snapshot retry = plan %+v materialized=%v err=%v", plan, materialized, err)
+	}
+	live2, err := choirstore.Open(storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = live2.Close() }()
+	if !live2.TextureContentSharingEnabled() {
+		t.Fatal("reopened shared snapshot lost the content-sharing marker")
+	}
+	floor, found, err = storeschema.ReadFloor(filepath.Join(live2.TexturePath(), storeschema.FloorFile))
+	if err != nil || !found || floor.Version != storeschema.SharedReaderEpoch {
+		t.Fatalf("restored shared workspace floor = %+v found=%v err=%v, want %d", floor, found, err, storeschema.SharedReaderEpoch)
+	}
+	if err := storeschema.CheckFloorForEpoch(live2.TexturePath(), storeschema.Version); err == nil {
+		t.Fatal("old epoch-7 reader would open the restored shared workspace")
 	}
 }

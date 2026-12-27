@@ -191,11 +191,12 @@ func (s *Store) EnableTextureContentSharing(ctx context.Context) (ContentSharing
 	if s == nil || s.db == nil {
 		return report, fmt.Errorf("content sharing: nil store")
 	}
-	// Raise the store floor to this reader's epoch BEFORE writing the marker,
-	// tables or any shared reference: the derived representation is not
-	// readable by an older binary, and the floor is durable before the first
-	// mutation so a crash or failed migration cannot leave an unfloored copy.
-	if err := storeschema.WriteFloor(s.texturePath, storeschema.Version, "shared Texture content manifests (texture_revision_manifests_v1)"); err != nil {
+	// Raise the store floor to the permanent shared-reader epoch BEFORE
+	// writing the marker, tables or any shared reference: epoch 7 binaries
+	// predate the shared-body reader, and the floor is durable before the
+	// first mutation so a crash or failed migration cannot leave unfloored
+	// shared data.
+	if err := storeschema.WriteFloor(s.texturePath, storeschema.SharedReaderEpoch, "shared Texture content manifests (texture_revision_manifests_v1)"); err != nil {
 		return report, fmt.Errorf("content sharing: write activation floor: %w", err)
 	}
 	if err := contentmanifest.EnsureSQLSchema(ctx, s.db); err != nil {

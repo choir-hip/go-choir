@@ -104,6 +104,20 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 	if storeDir == "" || storeDir == "." || filepath.Base(storePath) == "." || filepath.Base(storePath) == "/" || computerID == "" || platformURL == "" || capability == nil {
 		return recoveryplan.RecoveryPlan{}, false, nil
 	}
+	// A crash between the boot restore renames is recovered before anything
+	// inspects or opens the store. An uncommitted swap restores the exact
+	// original state, partitions and floor; a committed one keeps the complete
+	// restored files and only drops the backups.
+	if handled, recoverErr := choirstore.RecoverRestoreSwap(storePath); recoverErr != nil {
+		return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: recover interrupted restore swap: %w", recoverErr)
+	} else if handled && live != nil {
+		if err := live.Close(); err != nil {
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: close store for restore swap recovery: %w", err)
+		}
+		if err := live.Reopen(storePath); err != nil {
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: reopen store after restore swap recovery: %w", err)
+		}
+	}
 	sweepStagingArtifacts(storeDir)
 	statePath := choirstore.StateDBPath(storePath)
 
@@ -250,64 +264,50 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 		cleanupStaging()
 		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, err.Error(), 0)
 	}
-	// The snapshot installed into staging: close the empty live store and
-	// swap state/partitions into place, rolling the old state back if the
-	// state rename fails.
+	// Carry the captured minimum reader floor (and the permanent shared-body
+	// floor when the restored store carries its marker) into the restored
+	// workspace before the shared state can be opened.
+	requiredFloor, err := versionfence.RequiredRestoreFloor(ctx, stagingState, record.StoreFloor, fenceReg)
+	if err != nil {
+		cleanupStaging()
+		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore version fence: "+err.Error(), 0)
+	}
+	// The snapshot installed into staging: close the empty live store, then
+	// swap state, WAL/SHM, partitions and minimum floor into place through the
+	// durable journaled swap. Backups stay until Reopen succeeds and commits.
 	if live != nil {
 		if err := live.Close(); err != nil {
 			cleanupStaging()
 			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: close empty store before snapshot restore: %w", err)
 		}
 	}
-	backupState := statePath + ".restore-old"
-	for _, name := range []string{backupState, backupState + "-wal", backupState + "-shm"} {
-		_ = os.Remove(name)
-	}
-	movedOld := false
-	if _, statErr := os.Lstat(statePath); statErr == nil {
-		if err := os.Rename(statePath, backupState); err != nil {
+	swapErr := choirstore.SwapRestoredStore(choirstore.RestoreSwapConfig{
+		StorePath:         storePath,
+		StagingState:      stagingState,
+		StagingPartitions: stagingPartitions,
+		RequiredFloor:     requiredFloor,
+		FloorReason:       "snapshot restore minimum reader floor",
+		Reopen: func() error {
+			if live != nil {
+				return live.Reopen(storePath)
+			}
+			return nil
+		},
+		StepHook: o.restoreSwapHook,
+	})
+	if swapErr != nil {
+		if !choirstore.RestoreSwapPending(storePath) {
+			// The swap rolled back to the original; its staging is spent.
 			cleanupStaging()
 			if live != nil {
-				_ = live.Reopen(storePath)
-			}
-			return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore: move old state aside: "+err.Error(), 0)
-		}
-		movedOld = true
-		for _, suffix := range []string{"-wal", "-shm"} {
-			if _, statErr := os.Lstat(statePath + suffix); statErr == nil {
-				_ = os.Rename(statePath+suffix, backupState+suffix)
+				if reopenErr := live.Reopen(storePath); reopenErr != nil {
+					return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: reopen original store after restore swap refusal: %w", reopenErr)
+				}
 			}
 		}
-	}
-	if err := os.Rename(stagingState, statePath); err != nil {
-		if movedOld {
-			_ = os.Rename(backupState, statePath)
-		}
-		cleanupStaging()
-		if live != nil {
-			_ = live.Reopen(storePath)
-		}
-		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore: install state file: "+err.Error(), 0)
-	}
-	actualPartitions := choirstore.TelemetryPartitionDir(storePath)
-	_ = os.RemoveAll(actualPartitions)
-	if _, statErr := os.Stat(stagingPartitions); statErr == nil {
-		if err := os.MkdirAll(filepath.Dir(actualPartitions), 0o755); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: create partition directory: %w", err)
-		}
-		if err := os.Rename(stagingPartitions, actualPartitions); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: install snapshot partitions: %w", err)
-		}
-	}
-	for _, name := range []string{backupState, backupState + "-wal", backupState + "-shm"} {
-		_ = os.Remove(name)
+		return recoveryplan.RecoveryPlan{}, false, refuse(BootRefusalKindBaseUnavailable, "snapshot restore swap: "+swapErr.Error(), 0)
 	}
 	cleanupStaging()
-	if live != nil {
-		if err := live.Reopen(storePath); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: reopen restored store: %w", err)
-		}
-	}
 	plan, err := recoveryplan.PlanRecovery(true, 0, true, record.StoreHeadSequence, targetSeq)
 	if err != nil {
 		return recoveryplan.RecoveryPlan{}, false, refuse(projectionBaseRefusalKind(record.StoreHeadSequence, targetSeq), plan.Reason, record.StoreHeadSequence)
@@ -371,6 +371,10 @@ type baseOptions struct {
 	beginRestore func() (func(snapshot.RestoreProgress), func())
 	// restoreConfig adjusts the install's configuration (tests).
 	restoreConfig func(*snapshot.RestoreConfig)
+	// restoreSwapHook runs after each durable restore swap step; an error
+	// stops the swap there as a crash would, leaving the journal/backups for
+	// recovery (tests only; nil in production).
+	restoreSwapHook func(string) error
 }
 
 func withRestoreGate(begin func() (func(snapshot.RestoreProgress), func())) baseOption {
@@ -379,4 +383,8 @@ func withRestoreGate(begin func() (func(snapshot.RestoreProgress), func())) base
 
 func withRestoreConfig(f func(*snapshot.RestoreConfig)) baseOption {
 	return func(o *baseOptions) { o.restoreConfig = f }
+}
+
+func withRestoreSwapHook(hook func(string) error) baseOption {
+	return func(o *baseOptions) { o.restoreSwapHook = hook }
 }
