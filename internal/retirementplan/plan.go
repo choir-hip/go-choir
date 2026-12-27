@@ -35,51 +35,72 @@ const (
 )
 
 // Reader is one real reader hold. Kind may be empty for a lifecycle-wide
-// unknown hold; otherwise it applies to one object/event kind.
+// unknown hold; otherwise it applies to one object/event kind. Consumers names
+// the real production call sites bound to this reader hold (source path and
+// function/method symbol); the retirement package's source-audit test fails
+// when a hot-reader call site is missing from or stale in this inventory.
 type Reader struct {
-	Name   string      `json:"name"`
-	Kind   string      `json:"kind,omitempty"`
-	State  ReaderState `json:"state"`
-	Reason string      `json:"reason,omitempty"`
+	Name      string      `json:"name"`
+	Kind      string      `json:"kind,omitempty"`
+	State     ReaderState `json:"state"`
+	Reason    string      `json:"reason,omitempty"`
+	Consumers []string    `json:"consumers,omitempty"`
 }
 
-// KnownReaders is the code-audited reader inventory from
-// docs/design/storage-redesign-first-slice-2026-12-27.md section 3 plus the
-// derived content and storage readers. The hot-store fallbacks that still
-// exist (archive incomplete fallback, live run writes, Texture revision
-// readers, raw SQL storage tools) are live or unsupported and therefore block
-// retirement. Only a future verified cutover may mark a reader supported.
-var KnownReaders = []Reader{
-	{Name: "run.events_api", Kind: "choir.event", State: ReaderLive, Reason: "incomplete archive coverage falls back to the hot store"},
-	{Name: "run.acceptance_synthesis", Kind: "choir.event", State: ReaderLive, Reason: "trajectory events and acceptance reads still use hot fallback"},
-	{Name: "texture.workflow_verifier", Kind: "choir.event", State: ReaderLive, Reason: "trajectory event verification still uses hot fallback"},
-	{Name: "run_memory.carry", Kind: "run_memory_entries", State: ReaderLive, Reason: "passivated carry reads live run records and holder order"},
-	{Name: "run_memory.live_runs", Kind: "run_memory_entries", State: ReaderLive, Reason: "live and resumed runs read hot entries"},
-	{Name: "run_memory.agent_cursor", Kind: "run_memory_entries", State: ReaderLive, Reason: "agent cursor reads and hot cache fallback"},
-	{Name: "run_memory.inbox_cursor_cache", Kind: "run_memory_entries", State: ReaderLive, Reason: "hot inbox-cursor cache for direct store callers"},
-	{Name: "model_provenance", Kind: "choir.event", State: ReaderLive, Reason: "run-kind provenance reads hot fallback"},
-	{Name: "search_run_summary", Kind: "choir.event", State: ReaderLive, Reason: "loop.started summary reads hot fallback"},
-	{Name: "live_ws_catchup", Kind: "choir.event", State: ReaderLive, Reason: "owner stream catch-up reads hot fallback"},
-	{Name: "costs_texture_owner_events", Kind: "choir.event", State: ReaderLive, Reason: "newest owner event readers use hot store"},
-	{Name: "compaction_summary", Kind: "choir.event", State: ReaderLive, Reason: "compaction summary reads hot fallback"},
-	{Name: "texture.revision_read", Kind: "choir.texture_revision", State: ReaderLive, Reason: "GetRevision/GetLifecycleRevision and publish/oped/calibration readers"},
-	{Name: "texture.revision_history", Kind: "choir.texture_revision", State: ReaderLive, Reason: "history list, diff/blame, editor and next-turn base"},
-	{Name: "texture.source_set_retire", Kind: "choir.texture_revision", State: ReaderLive, Reason: "source-set retirement loads revision bodies"},
-	{Name: "texture.story_search", Kind: "choir.texture_revision", State: ReaderLive, Reason: "head revision search reads full documents"},
-	{Name: "storage.object_graph_witness", Kind: "choir.texture_revision", State: ReaderLive, Reason: "logical witness reconstructs shared revision bodies before hashing; it still reads the hot store"},
-	{Name: "storage.object_graph_fingerprint", Kind: "choir.texture_revision", State: ReaderLive, Reason: "replay diagnostics reconstruct revision bodies"},
-	{Name: "storage.vocab_migration_and_residue_import", Kind: "choir.texture_revision", State: ReaderLive, Reason: "migration, fence, revert and residue import decode shared revision bodies; they still read the hot store"},
-	{Name: "storage.offline_measurement", Kind: "choir.texture_revision", State: ReaderLive, Reason: "offline logical measurement reconstructs shared revision bodies and requires content tables; still reads the store copy"},
-	{Name: "content_manifest.reconstruct", Kind: "choir.content_manifest", State: ReaderLive, Reason: "revision reconstruction reads named blocks and manifests"},
-	{Name: "content_block.reconstruct", Kind: "choir.content_block", State: ReaderLive, Reason: "manifest reconstruction reads shared blocks by owner"},
+// auditedReaders is the immutable real-consumer inventory, derived from the
+// audited hot-reader call sites (docs/design/storage-redesign-first-slice-
+// 2026-12-27.md section 3 plus the content and storage readers). The planner
+// reads this private list, never a mutable caller-supplied copy. Only a future
+// verified cutover with audited proof may mark a reader supported in this
+// list; while any incomplete fallback or hot row remains the reader stays live
+// and blocks retirement.
+var auditedReaders = []Reader{
+	{Name: "run.events_api", Kind: "choir.event", State: ReaderLive, Reason: "incomplete archive coverage falls back to the hot store", Consumers: []string{"internal/agentcore/api_run_events.go ListEventsAfter", "internal/agentcore/api.go ListRunEvents", "internal/agentcore/run_history.go ListEventsAfter", "internal/store/store.go ListEventsAfter"}},
+	{Name: "run.acceptance_synthesis", Kind: "choir.event", State: ReaderLive, Reason: "trajectory events and acceptance reads still use hot fallback", Consumers: []string{"internal/agentcore/run_acceptance.go ListTrajectoryEvents", "internal/agentcore/run_history.go ListEventsByTrajectory"}},
+	{Name: "texture.workflow_verifier", Kind: "choir.event", State: ReaderLive, Reason: "trajectory event verification still uses hot fallback", Consumers: []string{"internal/textureowner/texture_workflow_verifier.go ListTrajectoryEvents", "internal/textureowner/texture_workflow_verifier.go ListEventsByTrajectory"}},
+	{Name: "run_memory.carry", Kind: "run_memory_entries", State: ReaderLive, Reason: "verified run-record/run-memory carry path falls back to the hot store on incomplete coverage; retirement selection stays hot", Consumers: []string{"internal/agentcore/run_memory.go LatestActorRunMemoryEntries", "internal/agentcore/texture_lifecycle_api.go LatestActorRunMemoryEntries", "internal/agentcore/run_history.go LatestActorRunMemoryEntries", "internal/store/run_memory.go ListRunMemoryEntries", "internal/store/run_memory.go carryCandidates"}},
+	{Name: "run_memory.live_runs", Kind: "run_memory_entries", State: ReaderLive, Reason: "live and resumed runs read hot fallback; incomplete coverage and direct store callers use the hot store", Consumers: []string{"internal/agentcore/run_history.go ListRunMemoryEntries", "internal/agentcore/run_memory.go ListRunMemoryEntries", "internal/agentcore/desk_shots.go ListRunMemoryEntries", "internal/agentcore/management_controller.go ListRunMemoryEntries", "internal/agentcore/management_tasks.go ListRunMemoryEntries", "internal/agentcore/research_brief.go ListRunMemoryEntries", "internal/agentcore/rlm_reduce.go ListRunMemoryEntries", "internal/agentcore/texture_frame.go ListRunMemoryEntries", "internal/agentcore/tools_engineering_assignment.go ListRunMemoryEntries", "internal/textureowner/texture_cell_author.go ListRunMemoryEntries", "internal/textureowner/texture_controller.go ListRunMemoryEntries"}},
+	{Name: "run_memory.agent_cursor", Kind: "run_memory_entries", State: ReaderLive, Reason: "agent cursor reads fall back to the hot store on incomplete coverage", Consumers: []string{"internal/agentcore/run_history.go ListRunMemoryEntriesForAgent", "internal/agentcore/rlm_reduce.go ListRunMemoryEntriesForAgent"}},
+	{Name: "run_memory.inbox_cursor_cache", Kind: "run_memory_entries", State: ReaderLive, Reason: "hot inbox-cursor cache fallback for direct store callers, incomplete coverage and runtimes with no archive reader", Consumers: []string{"internal/agentcore/rlm_reduce.go MaxInboxCursorForAgent", "internal/agentcore/run_history.go MaxInboxCursorForAgent", "internal/store/run_memory_inbox_cursor.go ListRunMemoryEntriesForAgent"}},
+	{Name: "run_memory.lifecycle_source", Kind: "run_memory_entries", State: ReaderLive, Reason: "source-run memory is validated inside the atomic lifecycle store transaction; no archived reader or network lookup is safe inside the canonical write lock", Consumers: []string{"internal/store/lifecycle.go ListRunMemoryEntries"}},
+	{Name: "run_memory.retirement_selection", Kind: "run_memory_entries", State: ReaderLive, Reason: "run-memory retirement selection reads run records and entries as live write authority; recorded retires only apply to archive reads", Consumers: []string{"internal/store/run_memory_retire.go carryCandidates", "internal/store/run_memory_retire.go selectRunMemoryPlan"}},
+	{Name: "model_provenance", Kind: "choir.event", State: ReaderLive, Reason: "run-kind provenance and learning telemetry reads fall back to the hot store", Consumers: []string{"internal/agentcore/model_provenance.go ListRunEventsOfKind", "internal/agentcore/learning_record.go ListRunEventsOfKind", "internal/agentcore/learning_record.go ListRunEvents", "internal/agentcore/run_history.go ListRunEventsOfKind"}},
+	{Name: "search_run_summary", Kind: "choir.event", State: ReaderLive, Reason: "loop.started summary reads fall back to the hot store", Consumers: []string{"internal/agentcore/search_run_summary.go ListRunEventsOfKind"}},
+	{Name: "live_ws_catchup", Kind: "choir.event", State: ReaderLive, Reason: "owner stream catch-up reads fall back to the hot store", Consumers: []string{"internal/agentcore/live_ws.go ListOwnerEventsAfter", "internal/agentcore/run_history.go ListEventsByOwnerAfter"}},
+	{Name: "costs_texture_owner_events", Kind: "choir.event", State: ReaderLive, Reason: "newest owner event readers and handler fallbacks still read the hot store", Consumers: []string{"internal/apihandler/costs.go ListOwnerEventsNewest", "internal/apihandler/costs.go ListEventsByOwner", "internal/textureowner/texture.go ListOwnerEventsNewest", "internal/textureowner/texture.go ListEventsByOwner", "internal/agentcore/cost_anomaly.go ListOwnerEventsNewest", "internal/agentcore/run_history.go ListEventsByOwner"}},
+	{Name: "compaction_summary", Kind: "choir.event", State: ReaderLive, Reason: "compaction summary reads fall back to the hot store", Consumers: []string{"internal/agentcore/run_memory.go ListRunEvents", "internal/agentcore/run_memory.go ListEventsAfter"}},
+	{Name: "texture.revision_read", Kind: "choir.texture_revision", State: ReaderLive, Reason: "GetRevision/GetLifecycleRevision and publish/oped/calibration readers", Consumers: []string{"internal/store/texture.go GetRevision", "internal/store/lifecycle.go GetLifecycleRevision"}},
+	{Name: "texture.revision_history", Kind: "choir.texture_revision", State: ReaderLive, Reason: "history list, diff/blame, editor and next-turn base", Consumers: []string{"internal/store/texture.go GetRevision", "internal/store/texture.go ListRevisionsByDoc", "internal/store/texture.go ListRevisionsByScope"}},
+	{Name: "texture.source_set_retire", Kind: "choir.texture_revision", State: ReaderLive, Reason: "source-set retirement loads revision bodies", Consumers: []string{"internal/store/texture_source_set_retire.go loadTextureSourceSetRetireRevision"}},
+	{Name: "texture.story_search", Kind: "choir.texture_revision", State: ReaderLive, Reason: "head revision search reads full documents", Consumers: []string{"internal/store/texture.go searchHeadRevision", "internal/store/texture.go TextureSearchUnderLease"}},
+	{Name: "storage.object_graph_witness", Kind: "choir.texture_revision", State: ReaderLive, Reason: "logical witness reconstructs shared revision bodies before hashing; it still reads the hot store", Consumers: []string{"internal/objectgraph/witness_tables.go decodeObjectsWitnessRow"}},
+	{Name: "storage.object_graph_fingerprint", Kind: "choir.texture_revision", State: ReaderLive, Reason: "replay diagnostics reconstruct revision bodies", Consumers: []string{"internal/store/object_graph_fingerprints.go listObjectGraphFingerprints"}},
+	{Name: "storage.vocab_migration_and_residue_import", Kind: "choir.texture_revision", State: ReaderLive, Reason: "migration, fence, revert and residue import decode shared revision bodies; they still read the hot store", Consumers: []string{"internal/store/vocab_migrate_og.go decodeSharedOGObjectBody", "internal/store/residue_import.go snapshotResidueObjects"}},
+	{Name: "storage.offline_measurement", Kind: "choir.texture_revision", State: ReaderLive, Reason: "offline logical measurement reconstructs shared revision bodies and requires content tables; still reads the store copy", Consumers: []string{"internal/storeoffline/logical.go collectLogical"}},
+	{Name: "content_manifest.reconstruct", Kind: "choir.content_manifest", State: ReaderLive, Reason: "revision reconstruction reads named blocks and manifests", Consumers: []string{"internal/contentmanifest/sql.go SQLReadManifest", "internal/contentmanifest/sql.go SQLReconstruct", "internal/store/content_manifests.go decodeStoredRevisionBody", "internal/objectgraph/body_codec.go DecodeContentBodyReference"}},
+	{Name: "content_block.reconstruct", Kind: "choir.content_block", State: ReaderLive, Reason: "manifest reconstruction reads shared blocks by owner", Consumers: []string{"internal/contentmanifest/sql.go SQLReconstruct", "internal/objectgraph/body_codec.go DecodeContentBodyReference"}},
 	{Name: "content_manifest.no_reader_audit", Kind: "choir.content_manifest", State: ReaderUnknown, Reason: "future direct content readers are not yet inventoried"},
+}
+
+// KnownReaders holds a copy of the real audited reader inventory. Mutating
+// this exported slice cannot change the planner's immutable inventory.
+var KnownReaders = copyReaders(auditedReaders)
+
+func copyReaders(in []Reader) []Reader {
+	out := make([]Reader, len(in))
+	for i, r := range in {
+		r.Consumers = append([]string(nil), r.Consumers...)
+		out[i] = r
+	}
+	return out
 }
 
 // KnownReadersForKind returns a copy of the audited reader holds for one kind.
 func KnownReadersForKind(kind string) []Reader {
 	var out []Reader
-	for _, r := range KnownReaders {
+	for _, r := range auditedReaders {
 		if r.Kind == kind {
+			r.Consumers = append([]string(nil), r.Consumers...)
 			out = append(out, r)
 		}
 	}
@@ -89,10 +110,10 @@ func KnownReadersForKind(kind string) []Reader {
 
 // Plan is the pure retirement decision for one target. Allowed is true only
 // when the lifecycle is declared with bounded retention and no unknown
-// inventory, every real reader hold is supported, and the dependency ledger
-// allows the target (known, no live dependent, no unresolved dependency, no
-// explicit hold). ReceiptDigest is set only when Execute actually marks it
-// logically retired in the ledger.
+// inventory, the kind has audited real consumers, every real reader hold is
+// supported, and the dependency ledger allows the target (known, no live
+// dependent, no unresolved dependency, no explicit hold). ReceiptDigest is set
+// only when Execute actually marks it logically retired in the ledger.
 type Plan struct {
 	Allowed       bool                   `json:"allowed"`
 	Kind          string                 `json:"kind"`
@@ -143,9 +164,33 @@ func LifecycleHolds(life storagelifecycle.Lifecycle, kind string) []Reader {
 }
 
 // Plan computes the retirement decision without mutating the ledger or any
-// stored data. inputReaders add or override reader holds supplied by a
-// caller; KnownReadersForKind and LifecycleHolds are always included.
+// stored data. inputReaders may add or tighten holds, but a caller cannot
+// upgrade an audited reader (or add a new claimed reader) to supported: such
+// an unproved claim fails closed as unknown. KnownReadersForKind,
+// LifecycleHolds and the audited inventory are always included.
 func (p *Planner) Plan(kind, target string, life storagelifecycle.Lifecycle, inputReaders []Reader) (Plan, error) {
+	return p.planWithInventory(kind, target, life, inputReaders, auditedReaders)
+}
+
+// PlanEvaluated uses the existing storagelifecycle authority result: an
+// invalid evaluation or a kind absent from the evaluated authority is refused
+// and never replaced by a fabricated lifecycle.
+func (p *Planner) PlanEvaluated(ev storagelifecycle.Evaluation, kind, target string, inputReaders []Reader) (Plan, error) {
+	if p == nil || p.ledger == nil {
+		return Plan{Kind: kind, Target: target}, errors.New("retirementplan: nil planner")
+	}
+	if !ev.OK {
+		return Plan{Kind: kind, Target: target, Reasons: []string{"lifecycle_evaluation_not_ok"}}, nil
+	}
+	for _, evaluated := range ev.Kinds {
+		if evaluated.Kind == kind {
+			return p.Plan(kind, target, evaluated.Lifecycle, inputReaders)
+		}
+	}
+	return Plan{Kind: kind, Target: target, Reasons: []string{"lifecycle_kind_not_evaluated"}}, nil
+}
+
+func (p *Planner) planWithInventory(kind, target string, life storagelifecycle.Lifecycle, inputReaders []Reader, inventory []Reader) (Plan, error) {
 	plan := Plan{Kind: kind, Target: target}
 	if p == nil || p.ledger == nil {
 		return plan, errors.New("retirementplan: nil planner")
@@ -186,23 +231,43 @@ func (p *Planner) Plan(kind, target string, life storagelifecycle.Lifecycle, inp
 		}
 	}
 
-	// Effective readers: known code-audited readers, lifecycle unknown holds,
-	// lifecycle named readers, then caller additions/overrides by name.
+	// Effective readers: bounded audited inventory for this kind, lifecycle
+	// unknown holds, lifecycle named readers, then caller additions. A kind
+	// with no audited inventory fails closed instead of being assumed safe.
 	effective := map[string]Reader{}
+	knownByName := map[string]Reader{}
+	for _, r := range inventory {
+		knownByName[r.Name] = r
+	}
 	add := func(r Reader) {
 		if r.Name == "" {
-			return
-		}
-		if r.Kind != "" && kind != "" && r.Kind != kind {
 			return
 		}
 		if r.State == "" {
 			r.State = ReaderUnknown
 		}
+		if existing, ok := effective[r.Name]; ok {
+			// Never allow a caller or later entry to weaken a stricter audited
+			// state; merge to the stricter of the two.
+			if stateRank(r.State) > stateRank(existing.State) {
+				r.Kind = existing.Kind
+				effective[r.Name] = r
+			}
+			return
+		}
 		effective[r.Name] = r
 	}
-	for _, r := range KnownReadersForKind(kind) {
-		add(r)
+	auditedForKind := 0
+	for _, r := range inventory {
+		if r.Kind == kind {
+			r.Consumers = append([]string(nil), r.Consumers...)
+			add(r)
+			auditedForKind++
+		}
+	}
+	if auditedForKind == 0 {
+		add(Reader{Name: "inventory.kind_unaudited", Kind: kind, State: ReaderUnknown, Reason: "no audited consumer inventory exists for this kind; unknown means retain"})
+		block("inventory_kind_unaudited")
 	}
 	for _, r := range LifecycleHolds(life, kind) {
 		add(r)
@@ -212,15 +277,48 @@ func (p *Planner) Plan(kind, target string, life storagelifecycle.Lifecycle, inp
 		if name == "" || name == storagelifecycle.InventoryUnknown {
 			continue
 		}
-		if _, known := effective[name]; !known {
-			if r, ok := lookupKnownReader(name); ok {
-				add(r)
-			} else {
-				add(Reader{Name: name, Kind: kind, State: ReaderUnknown, Reason: "named lifecycle reader has no audited retirement support"})
-			}
+		if _, known := effective[name]; known {
+			continue
+		}
+		if r, ok := knownByName[name]; ok {
+			r.Kind = kind
+			add(r)
+		} else {
+			add(Reader{Name: name, Kind: kind, State: ReaderUnknown, Reason: "named lifecycle reader has no audited retirement support"})
 		}
 	}
 	for _, r := range inputReaders {
+		r.Name = strings.TrimSpace(r.Name)
+		if r.Name == "" {
+			continue
+		}
+		if r.State == "" {
+			r.State = ReaderUnknown
+		}
+		if r.Kind != "" && kind != "" && r.Kind != kind {
+			continue
+		}
+		if existing, ok := effective[r.Name]; ok {
+			if r.State == ReaderSupported && existing.State != ReaderSupported {
+				block("unproved_reader_override:" + r.Name)
+				continue
+			}
+			if stateRank(r.State) > stateRank(existing.State) {
+				r.Kind = existing.Kind
+				effective[r.Name] = r
+			}
+			continue
+		}
+		if _, audited := knownByName[r.Name]; audited {
+			r.Kind = kind
+			add(r)
+			continue
+		}
+		if r.State == ReaderSupported {
+			r.State = ReaderUnknown
+			r.Reason = "caller-supplied supported state has no audited consumer proof"
+			block("unproved_reader_support:" + r.Name)
+		}
 		add(r)
 	}
 	names := make([]string, 0, len(effective))
@@ -247,19 +345,30 @@ func (p *Planner) Plan(kind, target string, life storagelifecycle.Lifecycle, inp
 	return plan, nil
 }
 
-func lookupKnownReader(name string) (Reader, bool) {
-	for _, r := range KnownReaders {
-		if r.Name == name {
-			return r, true
-		}
+// stateRank orders reader states from weakest (supported) to strictest
+// (unknown); merging keeps the stricter hold so a claim cannot weaken a known
+// block.
+func stateRank(s ReaderState) int {
+	switch s {
+	case ReaderSupported:
+		return 0
+	case ReaderLive:
+		return 1
+	case ReaderUnsupported:
+		return 2
+	default:
+		return 3
 	}
-	return Reader{}, false
 }
 
 // Execute plans and, only when allowed, marks the node logically retired in
 // the ledger with a receipt. It never deletes blocks, rows, tape or files.
 func (p *Planner) Execute(kind, target string, life storagelifecycle.Lifecycle, inputReaders []Reader) (Plan, error) {
-	plan, err := p.Plan(kind, target, life, inputReaders)
+	return p.executeWithInventory(kind, target, life, inputReaders, auditedReaders)
+}
+
+func (p *Planner) executeWithInventory(kind, target string, life storagelifecycle.Lifecycle, inputReaders []Reader, inventory []Reader) (Plan, error) {
+	plan, err := p.planWithInventory(kind, target, life, inputReaders, inventory)
 	if err != nil {
 		return plan, err
 	}

@@ -11,6 +11,8 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/historyarchive"
 	"github.com/yusefmosiah/go-choir/internal/historycatalog"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -551,4 +553,181 @@ func runMemoryEntryFromVerified(verified VerifiedProjectionRecord, record histor
 		entry.Details = map[string]any{}
 	}
 	return entry, nil
+}
+
+// ReadLatestActorRunMemoryEntries is the verified archive implementation of
+// Store.LatestActorRunMemoryEntries: it selects the newest completed or
+// passivated run of the computer-scoped agent from the verified run-record
+// stream, takes the first candidate that holds a message or compaction entry
+// through the verified run-memory reader, and applies recorded retirements
+// through the exact requested head. The candidate copies, state filter and
+// total order are the store's own shared rules. Incomplete coverage is
+// ErrIncomplete so the runtime may fall back to the complete hot store;
+// unavailable or corrupt data is a visible refusal. No source is
+// store.ErrNotFound, matching the hot reader.
+func (r *RunHistoryReader) ReadLatestActorRunMemoryEntries(ctx context.Context, auth historycatalog.Authz, ownerID, computerID, agentID, excludeRunID string, throughHead uint64, headDigest string) (string, []types.RunMemoryEntry, error) {
+	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
+		return "", nil, errors.New("history read: reader is not configured")
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	agentID, excludeRunID = strings.TrimSpace(agentID), strings.TrimSpace(excludeRunID)
+	if auth.Capability != historycatalog.CapabilityRead || auth.OwnerID != ownerID || auth.ComputerID != computerID ||
+		ownerID == "" || computerID == "" || agentID == "" {
+		return "", nil, fmt.Errorf("%w: run record carry read scope", historycatalog.ErrForbidden)
+	}
+	records, err := r.catalog.LookupRunRecords(ctx, auth, ownerID, agentID, throughHead, headDigest)
+	if err != nil {
+		return "", nil, err
+	}
+	latest, err := r.verifyRunRecords(ctx, auth.ComputerID, ownerID, agentID, records)
+	if err != nil {
+		return "", nil, err
+	}
+	best := map[string]types.RunRecord{}
+	for _, rec := range latest {
+		if rec.RunID == "" || rec.OwnerID != ownerID || rec.ComputerID != computerID || rec.RunID == excludeRunID {
+			continue
+		}
+		prev, have := best[rec.RunID]
+		best[rec.RunID] = store.ResolveRunCopies(prev, have, rec)
+	}
+	candidates := make([]types.RunRecord, 0, len(best))
+	for _, rec := range best {
+		if store.CarrySourceState(rec.State) {
+			candidates = append(candidates, rec)
+		}
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		return store.CarryRunBefore(store.RunCarryFinishedAt(candidates[i]), candidates[i].RunID,
+			store.RunCarryFinishedAt(candidates[j]), candidates[j].RunID)
+	})
+	for _, candidate := range candidates {
+		entries, err := r.ReadRunMemoryEntries(ctx, auth, ownerID, candidate.RunID, throughHead, headDigest)
+		if err != nil {
+			return "", nil, err
+		}
+		if store.RunMemoryHasCarryBody(entries) {
+			return candidate.RunID, entries, nil
+		}
+	}
+	return "", nil, store.ErrNotFound
+}
+
+// verifyRunRecords verifies every run-record catalog row against its sealed
+// tape record and returns the latest decoded live record per canonical id.
+// A tombstone or an undecodable latest body removes that canonical id from
+// the active set (matching the hot store's skip of tombstone/undecodable
+// rows) instead of falling through to an older version. Same-batch ops share
+// one host lookup and one decrypted batch at a time.
+func (r *RunHistoryReader) verifyRunRecords(ctx context.Context, computerID, ownerID, agentID string, records []historycatalog.RunRecord) ([]types.RunRecord, error) {
+	if len(records) == 0 {
+		return nil, nil
+	}
+	latest := map[string]*types.RunRecord{}
+	var currentHandle string
+	var verified VerifiedProjectionRecord
+	haveVerified := false
+	for _, record := range records {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if record.OwnerID != ownerID || record.MetadataAgentID != agentID {
+			return nil, fmt.Errorf("%w: run record catalog scope mismatch", historycatalog.ErrCorrupt)
+		}
+		if !haveVerified || record.OpaqueHandle != currentHandle {
+			hostRecord, err := r.lookup.Lookup(ctx, computerID, record.OpaqueHandle)
+			if err != nil {
+				return nil, mapHostError(err)
+			}
+			if hostRecord == nil {
+				return nil, fmt.Errorf("%w: host returned an empty record for handle", historycatalog.ErrCorrupt)
+			}
+			loc := hostRecord.Locator
+			if loc.ComputerID != computerID || loc.TapeSeq != record.TapeSeq ||
+				(loc.OpIndex != record.OpIndex && loc.OpIndex != 0) ||
+				loc.EventID != record.EventID || loc.EventKind != record.EventKind ||
+				loc.EventDigest != record.EventDigest || loc.PayloadDigest != record.PayloadDigest ||
+				loc.EventReceiptDigest != record.EventReceiptDigest || loc.PayloadReceiptDigest != record.PayloadReceiptDigest ||
+				loc.PrivacyClass != record.PrivacyClass {
+				return nil, fmt.Errorf("%w: returned locator does not match run record", historycatalog.ErrCorrupt)
+			}
+			verified, err = VerifyProjectionRecord(ctx, r.keys, r.cipher, computerID, record.EventDigest, hostRecord)
+			if err != nil {
+				return nil, err
+			}
+			currentHandle = record.OpaqueHandle
+			haveVerified = true
+		} else {
+			loc := verified.Locator
+			if record.TapeSeq != loc.TapeSeq || record.EventID != loc.EventID || record.EventKind != loc.EventKind ||
+				record.EventDigest != loc.EventDigest || record.PayloadDigest != loc.PayloadDigest ||
+				record.EventReceiptDigest != loc.EventReceiptDigest || record.PayloadReceiptDigest != loc.PayloadReceiptDigest ||
+				record.PrivacyClass != loc.PrivacyClass {
+				return nil, fmt.Errorf("%w: catalog run record does not match batch event", historycatalog.ErrCorrupt)
+			}
+		}
+		if record.OpIndex < 0 || record.OpIndex >= len(verified.Batch.Ops) {
+			return nil, fmt.Errorf("%w: run record op ordinal is outside the projection batch", historycatalog.ErrCorrupt)
+		}
+		op := verified.Batch.Ops[record.OpIndex]
+		if strings.TrimSpace(op.Kind) != computerevent.ProjectionOpObject {
+			return nil, fmt.Errorf("%w: run record ordinal names op kind %q", historycatalog.ErrCorrupt, op.Kind)
+		}
+		var obj objectgraph.Object
+		if err := json.Unmarshal(op.Body, &obj); err != nil {
+			return nil, fmt.Errorf("%w: decode run object: %v", historycatalog.ErrCorrupt, err)
+		}
+		if obj.CanonicalID != record.CanonicalID || string(obj.ObjectKind) != choirRunObjectKind ||
+			strings.TrimSpace(obj.OwnerID) != record.OwnerID {
+			return nil, fmt.Errorf("%w: run object identity does not match catalog record", historycatalog.ErrCorrupt)
+		}
+		if shaHex(obj.Body) != record.ContentSHA256 {
+			return nil, fmt.Errorf("%w: run object body digest does not match catalog record", historycatalog.ErrCorrupt)
+		}
+		updated := obj.UpdatedAt.UTC()
+		if updated.IsZero() {
+			updated = obj.CreatedAt.UTC()
+		}
+		if !updated.Equal(record.ObjectUpdatedAt) || obj.Tombstone != record.Tombstone {
+			return nil, fmt.Errorf("%w: run object update metadata does not match catalog record", historycatalog.ErrCorrupt)
+		}
+		var metadata map[string]any
+		if err := json.Unmarshal(obj.Metadata, &metadata); err != nil {
+			return nil, fmt.Errorf("%w: decode run object metadata: %v", historycatalog.ErrCorrupt, err)
+		}
+		actualAgent, _ := metadata["agent_id"].(string)
+		if strings.TrimSpace(actualAgent) != record.MetadataAgentID {
+			return nil, fmt.Errorf("%w: run object metadata agent does not match catalog stream", historycatalog.ErrCorrupt)
+		}
+		if obj.Tombstone {
+			latest[record.CanonicalID] = nil
+			continue
+		}
+		var rec types.RunRecord
+		if err := json.Unmarshal(obj.Body, &rec); err != nil || rec.RunID == "" {
+			// The hot carry reader skips a row that does not decode; a latest
+			// invalid version also must not fall back to an older version.
+			latest[record.CanonicalID] = nil
+			continue
+		}
+		if record.RunID != "" && rec.RunID != record.RunID {
+			return nil, fmt.Errorf("%w: run object body id does not match catalog record", historycatalog.ErrCorrupt)
+		}
+		cp := rec
+		latest[record.CanonicalID] = &cp
+	}
+	out := make([]types.RunRecord, 0, len(latest))
+	for _, rec := range latest {
+		if rec != nil {
+			out = append(out, *rec)
+		}
+	}
+	return out, nil
 }

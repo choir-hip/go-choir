@@ -484,6 +484,7 @@ func TestOpenRefusesUnknownCatalogBeforeMutation(t *testing.T) {
 	for _, q := range []string{
 		"UPDATE history_catalog_meta SET value='future' WHERE key='schema'",
 		"UPDATE history_catalog_meta SET value='future' WHERE key='run_memory_schema'",
+		"UPDATE history_catalog_meta SET value='future' WHERE key='run_record_schema'",
 		"DELETE FROM history_catalog_meta WHERE key='schema'",
 		"DROP TABLE history_catalog_meta",
 	} {

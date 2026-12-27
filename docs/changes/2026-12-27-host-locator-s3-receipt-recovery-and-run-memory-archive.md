@@ -119,3 +119,13 @@ once and uses one SQLite connection; run-memory catalog rows store metadata and
 digests, not bodies; old catalogs without the run-memory marker need a verified
 rebuild for run-memory archive reads; carry/lifecycle/cache holds remain on the
 hot store until their own parity work lands.
+
+Follow-up 2026-12-27 (`history-reader-carry-and-consumer-retirement-gate`):
+passivated carry and the runtime max-cursor path now use verified archive
+readers with incomplete-only fallback (the run-record stream has its own
+legacy-catalog `ErrIncomplete` marker); both remain live holds while that
+fallback or a direct-store/retirement-selection path reads hot rows.
+`store/lifecycle.go` source-run memory, run-memory retirement selection, the
+hot cursor cache for direct store callers and handler fallbacks remain explicit
+hot holds, now named in the source-audit-bound consumer inventory. No retention
+rule or retire op changed.

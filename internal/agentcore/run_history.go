@@ -186,6 +186,10 @@ type runMemoryHistoryReader interface {
 	ReadRunMemoryEntriesForAgent(ctx context.Context, auth historycatalog.Authz, ownerID, agentID string, kinds []string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error)
 }
 
+type runMemoryCarryHistoryReader interface {
+	ReadLatestActorRunMemoryEntries(ctx context.Context, auth historycatalog.Authz, ownerID, computerID, agentID, excludeRunID string, throughHead uint64, headDigest string) (string, []types.RunMemoryEntry, error)
+}
+
 // ListRunMemoryEntries reads one run's durable run memory from the verified
 // archive when a reader is installed and coverage is complete through the
 // exact projection head, falling back to the complete hot store only on
@@ -231,6 +235,65 @@ func (rt *Runtime) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, ag
 	return rt.store.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, kinds)
 }
 
+// LatestActorRunMemoryEntries selects a prior inactive activation's durable
+// memory log from the verified run-record and run-memory archive when a
+// reader is installed and coverage is complete through the exact projection
+// head, falling back to the complete hot store only on incomplete coverage.
+// Unavailable or corrupt archive data is a visible refusal.
+func (rt *Runtime) LatestActorRunMemoryEntries(ctx context.Context, ownerID, computerID, agentID, excludeRunID string) (string, []types.RunMemoryEntry, error) {
+	if rt == nil || rt.store == nil {
+		return "", nil, errors.New("runtime: store unavailable")
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	agentID, excludeRunID = strings.TrimSpace(agentID), strings.TrimSpace(excludeRunID)
+	if ownerID != "" && computerID != "" && agentID != "" {
+		if reader, ok := rt.runHistoryReader().(runMemoryCarryHistoryReader); ok {
+			if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
+				sourceRunID, entries, err := reader.ReadLatestActorRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, computerID, agentID, excludeRunID, headSeq, headDigest)
+				if err == nil {
+					return sourceRunID, entries, nil
+				}
+				if !errors.Is(err, historycatalog.ErrIncomplete) {
+					return "", nil, err
+				}
+			}
+		}
+	}
+	return rt.store.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, excludeRunID)
+}
+
+// MaxInboxCursorForAgent reads the desk agent's greatest durable cursor for a
+// channel from the verified run-memory archive when covered through the exact
+// head, falling back to the complete hot store/cursor cache only on
+// incomplete coverage. Unavailable or corrupt archive data is a visible refusal.
+func (rt *Runtime) MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID, channelID string) (uint64, error) {
+	if rt == nil || rt.store == nil {
+		return 0, errors.New("runtime: store unavailable")
+	}
+	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
+	if strings.TrimSpace(agentID) == "" {
+		return 0, nil
+	}
+	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" {
+		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
+			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, []string{"rlm_inbox_cursor"}, headSeq, headDigest)
+			if err == nil {
+				var cursor uint64
+				for _, entry := range entries {
+					if v, ok := inboxCursorValue(entry, channelID); ok && v > cursor {
+						cursor = v
+					}
+				}
+				return cursor, nil
+			}
+			if !errors.Is(err, historycatalog.ErrIncomplete) {
+				return 0, err
+			}
+		}
+	}
+	return rt.store.MaxInboxCursorForAgent(ctx, ownerID, agentID, channelID)
+}
+
 // ListRunEvents reads a run's events (the compaction-summary event-ledger
 // read among others) from the verified archive when covered, falling back to
 // the hot store only on incomplete coverage.
@@ -268,6 +331,10 @@ func (s runtimeCursorStore) ListRunMemoryEntries(ctx context.Context, ownerID, r
 
 func (s runtimeCursorStore) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, agentID string, kinds []string) ([]types.RunMemoryEntry, error) {
 	return s.rt.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, kinds)
+}
+
+func (s runtimeCursorStore) MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID, channelID string) (uint64, error) {
+	return s.rt.MaxInboxCursorForAgent(ctx, ownerID, agentID, channelID)
 }
 
 func (rt *Runtime) cursorStore() rlmCursorStore {

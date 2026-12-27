@@ -191,10 +191,11 @@ func (s *Store) observeRunMemoryBatchAfterCommit(batch *computerevent.Projection
 // MaxInboxCursorForAgent returns the greatest durable cursor for the channel
 // among the desk agent's rlm_inbox_cursor entries, scoped to ownerID when
 // non-empty (the same scoping as ListRunMemoryEntriesForAgent and
-// LoadInboxCursorForDesk). Dependency hold: runtime reductions with an
-// installed archive reader use runtimeCursorStore and the verified archive
-// cursor path; this hot cache remains the fallback for direct store callers
-// and for a runtime with no archive reader installed. The first lookup for an
+// LoadInboxCursorForDesk). Runtime reductions with an installed archive reader
+// use runtimeCursorStore and the verified archive cursor path; this hot cache
+// remains the complete-store fallback on incomplete archive coverage, for a
+// runtime with no archive reader installed, and for direct store callers. The
+// first lookup for an
 // (ownerID, agentID) scans
 // once on the read pool; every later lookup, and every cursor committed by
 // this process before the query, is served from the write-through cache.

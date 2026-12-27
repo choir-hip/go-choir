@@ -499,10 +499,11 @@ func (s *Store) carryCandidates(ctx context.Context, ownerID, computerID, agentI
 
 // LatestActorRunMemoryEntries returns the most recent durable memory log for a
 // prior inactive activation of the same computer-scoped actor identity.
-// Dependency hold: guest run-memory rows have a verified archive reader, but
-// carry selection enumerates live run records and state (carryCandidates) and
-// shares the retirement holder-safety ordering; moving carry requires those
-// authoritative run records in the verified archive and retirement-path parity.
+// Runtime construction uses the verified archive carry reader when coverage
+// is complete through the exact projection head and falls back to this
+// complete hot store only on incomplete coverage. Retirement selection stays
+// hot live write authority; this store method remains the complete-store
+// fallback and the direct-store API.
 func (s *Store) LatestActorRunMemoryEntries(ctx context.Context, ownerID, computerID, agentID, excludeRunID string) (string, []types.RunMemoryEntry, error) {
 	ownerID = strings.TrimSpace(ownerID)
 	computerID = strings.TrimSpace(computerID)

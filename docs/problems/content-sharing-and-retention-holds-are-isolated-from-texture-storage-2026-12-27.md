@@ -107,3 +107,17 @@ against real isolated restore/reopen boundaries on a production-schema sealed
 fixture (valid, future/unknown/missing markers, future floor/receipt,
 missing/ambiguous head, wrong restore identity/head, migrated shared reopen
 parity and exact rollback); they still are not a production boot/restore gate.
+
+## Integration follow-up — consumer inventory binding (2026-12-27)
+
+`internal/retirementplan` now uses a private immutable consumer inventory
+(`auditedReaders`; `KnownReaders` returns a copy) bound by a source-audit test
+to real hot-reader call sites, including the lifecycle transaction source-run
+memory and retirement selection holds. `PlanEvaluated` consumes the existing
+`storagelifecycle.Evaluation` authority; unaudited kinds, unproved
+caller-supplied `supported` overrides and unproved new supported readers fail
+closed. The allowed path remains only a logical ledger receipt with no row or
+block deletion; production retirement loops and live retention are unchanged.
+See [direct-hot-readers-and-unbound-retirement-consumer-inventory-2026-12-27.md](../problems/direct-hot-readers-and-unbound-retirement-consumer-inventory-2026-12-27.md)
+and the 2026-12-27 change entry
+`history-reader-carry-and-consumer-retirement-gate`.

@@ -59,3 +59,7 @@ func (r *RefusingHistoryReader) ReadRunMemoryEntries(context.Context, historycat
 func (r *RefusingHistoryReader) ReadRunMemoryEntriesForAgent(context.Context, historycatalog.Authz, string, string, []string, uint64, string) ([]types.RunMemoryEntry, error) {
 	return nil, r.Error()
 }
+
+func (r *RefusingHistoryReader) ReadLatestActorRunMemoryEntries(context.Context, historycatalog.Authz, string, string, string, string, uint64, string) (string, []types.RunMemoryEntry, error) {
+	return "", nil, r.Error()
+}

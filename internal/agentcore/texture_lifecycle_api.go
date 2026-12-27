@@ -244,10 +244,10 @@ func (rt *Runtime) LatestTextureActorMemorySourceRun(ctx context.Context, ownerI
 	if ownerID == "" || agentID == "" {
 		return "", false, nil
 	}
-	// Dependency hold: carry-source selection reads live run records and the
-	// retirement holder-safety ordering, not only run-memory rows; it stays on
-	// the hot store until verified run-record archive coverage exists.
-	sourceRunID, _, err := rt.store.LatestActorRunMemoryEntries(ctx, ownerID, rt.TextureComputerID(), agentID, "")
+	// Carry-source selection reads the verified run-record and run-memory
+	// archive when runtime coverage is complete and falls back to the held hot
+	// store only on incomplete coverage.
+	sourceRunID, _, err := rt.LatestActorRunMemoryEntries(ctx, ownerID, rt.TextureComputerID(), agentID, "")
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", false, nil

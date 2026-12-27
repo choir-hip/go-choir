@@ -198,7 +198,11 @@ func (m *runMemoryManager) carryActorConversation(ctx context.Context, ownerID, 
 	}
 	if len(priorEntries) == 0 {
 		var err error
-		sourceRunID, priorEntries, err = m.store.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, runID)
+		if m.history != nil {
+			sourceRunID, priorEntries, err = m.history.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, runID)
+		} else {
+			sourceRunID, priorEntries, err = m.store.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, runID)
+		}
 		if err != nil {
 			if errors.Is(err, runtimestore.ErrNotFound) {
 				return nil

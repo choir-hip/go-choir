@@ -24,6 +24,10 @@ import (
 const (
 	RunEventsKind   = "run_events"
 	RunEventsSchema = "choir.run_events.v1"
+	// RunRecordsKind/Schema name the verified historical choir.run object
+	// stream used by passivated carry selection.
+	RunRecordsKind   = "run_records"
+	RunRecordsSchema = "choir.run_records.v1"
 	// RunEventsDefaultLimit and RunEventsMaxLimit are the legacy API bounds.
 	RunEventsDefaultLimit = 200
 	RunEventsMaxLimit     = 1000

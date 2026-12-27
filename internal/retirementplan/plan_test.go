@@ -84,22 +84,22 @@ func TestUnknownLiveUnsupportedReadersBlockRetirement(t *testing.T) {
 	if err != nil || plan.Allowed {
 		t.Fatalf("unknown lifecycle plan allowed=%v err=%v reasons=%v", plan.Allowed, err, plan.Reasons)
 	}
-	// Supported readers allow only a logical ledger mark with a receipt; no
-	// data is deleted by the planner.
+	// A caller-supplied supported state for an unaudited kind or reader is not
+	// proof: the audited inventory fails closed and no ledger mark is made.
 	plan, err = planner.Plan("test.kind", "block:shared", life, []retirementplan.Reader{
 		{Name: "real.reader", Kind: "test.kind", State: retirementplan.ReaderSupported},
 	})
-	if err != nil || !plan.Allowed {
-		t.Fatalf("supported plan allowed=%v err=%v reasons=%v", plan.Allowed, err, plan.Reasons)
+	if err != nil || plan.Allowed {
+		t.Fatalf("unproved supported plan allowed=%v err=%v reasons=%v", plan.Allowed, err, plan.Reasons)
 	}
 	plan, err = planner.Execute("test.kind", "block:shared", life, []retirementplan.Reader{
 		{Name: "real.reader", Kind: "test.kind", State: retirementplan.ReaderSupported},
 	})
-	if err != nil || !plan.Allowed || plan.ReceiptDigest == "" {
-		t.Fatalf("supported execute = %+v err=%v", plan, err)
+	if err == nil || plan.Allowed || plan.ReceiptDigest != "" {
+		t.Fatalf("unproved supported execute = %+v err=%v", plan, err)
 	}
-	if len(planner.Ledger().Retired()) != 1 {
-		t.Fatal("logical retirement receipt missing")
+	if len(planner.Ledger().Retired()) != 0 {
+		t.Fatal("unproved supported plan mutated the ledger")
 	}
 }
 
@@ -237,19 +237,20 @@ func TestActualContentTablesAndLifecycleGateBlockRetirement(t *testing.T) {
 	if err != nil || plan.Allowed {
 		t.Fatalf("block with live audited readers allowed=%v err=%v", plan.Allowed, err)
 	}
-	// Only overriding every audited reader with a verified supported state
-	// allows a logical mark; the actual content rows are untouched.
+	// A caller cannot downgrade the audited live content-block reader to
+	// supported; the unproved override is refused and the actual content rows
+	// remain untouched.
 	plan, err = planner.Plan("choir.content_block", sharedBlock, blockLife, []retirementplan.Reader{
 		{Name: "content_block.reconstruct", Kind: "choir.content_block", State: retirementplan.ReaderSupported},
 	})
-	if err != nil || !plan.Allowed {
-		t.Fatalf("supported content block plan allowed=%v err=%v reasons=%v", plan.Allowed, err, plan.Reasons)
+	if err != nil || plan.Allowed {
+		t.Fatalf("unproved content block plan allowed=%v err=%v reasons=%v", plan.Allowed, err, plan.Reasons)
 	}
 	plan, err = planner.Execute("choir.content_block", sharedBlock, blockLife, []retirementplan.Reader{
 		{Name: "content_block.reconstruct", Kind: "choir.content_block", State: retirementplan.ReaderSupported},
 	})
-	if err != nil || plan.ReceiptDigest == "" {
-		t.Fatalf("logical content block retire = %+v err=%v", plan, err)
+	if err == nil || plan.Allowed || plan.ReceiptDigest != "" {
+		t.Fatalf("unproved logical content block retire = %+v err=%v", plan, err)
 	}
 	var blocks, manifestsRows int
 	if err := s.ReadDB().QueryRow(`SELECT COUNT(*) FROM content_blocks`).Scan(&blocks); err != nil {
@@ -323,5 +324,164 @@ func TestRawSQLSharedBodyReadersAreLiveAndStillBlockRetirement(t *testing.T) {
 	}
 	if plan.Allowed {
 		t.Fatalf("plan allowed while live shared-body readers exist: %+v", plan)
+	}
+}
+
+// Failure list, written before the consumer inventory binding:
+//   - an unaudited kind or a caller-supplied "supported" override allows a
+//     retirement plan without any audited proof;
+//   - the real lifecycle source-run memory and run-memory retirement selection
+//     consumers are absent from the audited reader inventory;
+//   - the audited inventory is a mutable list a caller can replace or a list
+//     that does not match actual hot-reader call sites;
+//   - a logical allowed plan deletes content rows.
+func TestRunMemoryConsumerInventoryBlocksRetirement(t *testing.T) {
+	names := map[string]retirementplan.Reader{}
+	for _, r := range retirementplan.KnownReaders {
+		names[r.Name] = r
+	}
+	for _, want := range []struct {
+		name  string
+		state retirementplan.ReaderState
+	}{
+		{"run_memory.lifecycle_source", retirementplan.ReaderLive},
+		{"run_memory.retirement_selection", retirementplan.ReaderLive},
+		{"run_memory.carry", retirementplan.ReaderLive},
+		{"run_memory.agent_cursor", retirementplan.ReaderLive},
+		{"run_memory.inbox_cursor_cache", retirementplan.ReaderLive},
+	} {
+		r, ok := names[want.name]
+		if !ok {
+			t.Fatalf("missing audited run-memory reader %s", want.name)
+		}
+		if r.State != want.state {
+			t.Fatalf("%s state = %s, want %s", want.name, r.State, want.state)
+		}
+		if len(r.Consumers) == 0 {
+			t.Fatalf("%s has no real consumer call sites bound", want.name)
+		}
+	}
+	life := declaredLifecycle("run_memory_entries")
+	planner, err := retirementplan.NewPlanner([]retentiondeps.Node{{ID: "run:1", Kind: "run_memory_entries"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.Plan("run_memory_entries", "run:1", life, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("run-memory retirement allowed with live hot consumers: %+v", plan)
+	}
+	foundLifecycle, foundSelection := false, false
+	for _, reason := range plan.Reasons {
+		if reason == "reader_live:run_memory.lifecycle_source" {
+			foundLifecycle = true
+		}
+		if reason == "reader_live:run_memory.retirement_selection" {
+			foundSelection = true
+		}
+	}
+	if !foundLifecycle || !foundSelection {
+		t.Fatalf("plan reasons do not name lifecycle/selection holds: %v", plan.Reasons)
+	}
+	// A caller cannot downgrade an audited live reader to supported.
+	overrides := []retirementplan.Reader{
+		{Name: "run_memory.lifecycle_source", Kind: "run_memory_entries", State: retirementplan.ReaderSupported},
+		{Name: "run_memory.retirement_selection", Kind: "run_memory_entries", State: retirementplan.ReaderSupported},
+		{Name: "run_memory.carry", Kind: "run_memory_entries", State: retirementplan.ReaderSupported},
+	}
+	plan, err = planner.Plan("run_memory_entries", "run:1", life, overrides)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("unproved reader override allowed run-memory retirement: %+v", plan)
+	}
+}
+
+func TestUnauditedKindAndUnprovedSupportOverrideBlock(t *testing.T) {
+	planner, err := retirementplan.NewPlanner([]retentiondeps.Node{{ID: "n1", Kind: "test.unaudited"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unaudited := declaredLifecycle("test.unaudited")
+	plan, err := planner.Plan("test.unaudited", "n1", unaudited, []retirementplan.Reader{
+		{Name: "made.up.reader", Kind: "test.unaudited", State: retirementplan.ReaderSupported},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("unaudited kind with unproved supplied reader allowed: %+v", plan)
+	}
+	// On a real audited kind, a supported override of a live reader and a new
+	// unproved supported reader both fail closed.
+	planner, err = retirementplan.NewPlanner([]retentiondeps.Node{{ID: "rev:1", Kind: "choir.texture_revision"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	life := declaredLifecycle("choir.texture_revision")
+	plan, err = planner.Plan("choir.texture_revision", "rev:1", life, []retirementplan.Reader{
+		{Name: "texture.revision_read", Kind: "choir.texture_revision", State: retirementplan.ReaderSupported},
+		{Name: "unproved.new.reader", Kind: "choir.texture_revision", State: retirementplan.ReaderSupported},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("unproved supported override allowed texture revision retirement: %+v", plan)
+	}
+	if _, err := planner.Execute("choir.texture_revision", "rev:1", life, []retirementplan.Reader{
+		{Name: "texture.revision_read", Kind: "choir.texture_revision", State: retirementplan.ReaderSupported},
+	}); err == nil {
+		t.Fatal("unproved supported override executed retirement")
+	}
+	if len(planner.Ledger().Retired()) != 0 {
+		t.Fatal("refused plan mutated ledger")
+	}
+}
+
+// TestPlanEvaluatedFromRealLifecycleAuthority checks that the planner can use
+// the existing storagelifecycle evaluation directly: the real checked-in
+// baseline and inventory pass the gate, and the actual texture revision
+// lifecycle remains unclassified/retained with live audited readers, blocking
+// retirement without any caller-fabricated lifecycle.
+func TestPlanEvaluatedFromRealLifecycleAuthority(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "evidence", "storage-lifecycle-baseline-2026-12-27.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseline storagelifecycle.Baseline
+	if err := json.Unmarshal(raw, &baseline); err != nil {
+		t.Fatal(err)
+	}
+	current, err := storagelifecycle.Derive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := storagelifecycle.Evaluate(current, baseline, storagelifecycle.Declarations())
+	if !ev.OK {
+		t.Fatalf("real lifecycle gate failed: %+v", ev.Findings)
+	}
+	planner, err := retirementplan.NewPlanner([]retentiondeps.Node{{ID: "rev:1", Kind: "choir.texture_revision"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planner.PlanEvaluated(ev, "choir.texture_revision", "rev:1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Allowed {
+		t.Fatalf("real authority allowed texture revision retirement: %+v", plan)
+	}
+	foundRetain := false
+	for _, reason := range plan.Reasons {
+		if reason == "lifecycle_retention_retain" {
+			foundRetain = true
+		}
+	}
+	if !foundRetain {
+		t.Fatalf("real authority reasons lack retain: %v", plan.Reasons)
 	}
 }

@@ -2,10 +2,13 @@
 
 Standing: undecided | kind: wanted | settled-by: nothing; the slice 0/1 tools are built in this change, not proved on the Paper, and no migration is adopted | note: source plan supplied by the owner thread 2026-12-27; this file records the converged slice and what remains
 
-Status: yellow slice (offline diagnostic, nonruntime baseline/gate, documentation).
-It changes no runtime API, behavior, tape format, evidence, package authority
-or retention rule. It does not run against the live Paper and does not claim
-the migration is solved.
+Status: the original yellow slice (offline diagnostic, nonruntime baseline/gate,
+documentation) plus the later working-branch integration sections below
+(orange/red code, local disposable fixtures only). The original slice changed
+no runtime API, behavior, tape format, evidence, package authority or retention
+rule; later sections add history readers and retirement-planning controls on
+the working branch without production activation, deployment or live data. It
+does not run against the live Paper and does not claim the migration is solved.
 
 The diagnosed starting state is
 [`store-measurement-and-lifecycle-declarations-are-not-offline-or-gated-2026-12-27.md`](../problems/store-measurement-and-lifecycle-declarations-are-not-offline-or-gated-2026-12-27.md).
@@ -167,37 +170,37 @@ the only path to old history. Inventory from current code (non-test readers):
 
 | Reader | Path / store read | Key and shape | Age bound today |
 | --- | --- | --- | --- |
-| Run trace / events API | `GET /api/runs/{id}/events` (`api_run_events.go`) -> `Store.ListEventsAfter` (`store.go`) over `og_objects` + `choir_events` | run id + seq, paged, default 200/max 1000, owner check via run | none; reads any age |
-| Run acceptance synthesis | `SynthesizeRunAcceptance` -> `Store.ListEventsByTrajectory` (newest 10,000 window, limit 3000) | owner + trajectory id, newest window | none by age, window-bounded |
-| Texture workflow verifier | `textureowner/texture_workflow_verifier.go` -> `ListEventsByTrajectory` (limit 2000) | owner + trajectory | none by age, window-bounded |
-| Passivated conversation carry | `LatestActorRunMemoryEntries` -> `ListRunMemoryEntries`/`carryCandidates` (`run_memory.go`, `run_memory_carry.go`) | owner + computer + document agent; newest completed/passivated run within 30 d carry cap, 2 slots | 30 d cap on new carry slots; older rows pinned by holder safety; **dependency hold**: carry enumeration reads live run records/holder order, stays hot (see change entry 2026-12-27-host-locator-s3-receipt-recovery-and-run-memory-archive) |
-| Run memory for live/resumed/finished runs | `ListRunMemoryEntries` callers (`run_memory.go`, `rlm_reduce.go`, `management_controller.go`, `desk_shots.go`, `texture_frame.go`, `texture_lifecycle_api.go`, `research_brief.go`) | owner + run id | run-memory rows now have verified archive reader (`ReadRunMemoryEntries`, runtime `ListRunMemoryEntries`) with incomplete-only fallback; carry/lifecycle source-run reads remain explicit hot holds |
-| Agent run-memory cursor | `ListRunMemoryEntriesForAgent` (`rlm_reduce.go` inbox cursor) | owner + agent + kind | no age bound (cursor kind); verified archive reader (`ReadRunMemoryEntriesForAgent`, runtime cursorStore) with incomplete-only fallback; hot store cache remains fallback for direct store callers |
-| Model / search provenance | `ListRunEventsOfKind` (`model_provenance.go`, `learning_record.go`) | owner + run + kind (`model.served`, `search.served`) | document lifetime |
-| Search run summary | `search_run_summary.go` -> `ListRunEventsOfKind(loop.started)` | owner + run | any age |
-| Live WebSocket catch-up | `live_ws.go` -> `ListEventsByOwnerAfter` | owner + stream_seq, page 500 | unread past sequence; no age bound |
-| Costs / Texture owner events | `apihandler/costs.go`, `textureowner/texture.go` -> `ListEventsByOwner` | owner, newest limit | newest window, no age bound |
-| Compaction summary | `run_memory.go` serialize run event ledger -> `ListEvents` (`ListEventsAfter`, limit 500) | run id | any age (retention doc); now reads through runtime archive `ListRunEvents` when covered, incomplete-only hot fallback |
+| Run trace / events API | `GET /api/runs/{id}/events` (`api_run_events.go`) -> runtime verified archive `ReadRunEvents` -> `Store.ListEventsAfter` fallback | run id + seq, paged, default 200/max 1000, owner check via run | none; reads any age; archive path with incomplete-only hot fallback |
+| Run acceptance synthesis | `SynthesizeRunAcceptance` -> runtime `ListTrajectoryEvents` -> verified archive/`Store.ListEventsByTrajectory` fallback (newest 10,000 window, limit 3000) | owner + trajectory id, newest window | none by age, window-bounded; archive path with incomplete-only hot fallback |
+| Texture workflow verifier | `textureowner/texture_workflow_verifier.go` -> `ListTrajectoryEvents`/`ListEventsByTrajectory` (limit 2000) | owner + trajectory | none by age, window-bounded; archive path with incomplete-only hot fallback |
+| Passivated conversation carry | `LatestActorRunMemoryEntries` -> runtime verified archive run-record stream + run-memory reader -> hot `carryCandidates`/`ListRunMemoryEntries` fallback (`run_memory.go`, `run_memory_carry.go`, `historycatalog/run_records.go`, `historyread`) | owner + computer + document agent; newest completed/passivated run in shared copy/order rules | 30 d cap on new carry slots; older rows pinned by holder safety; verified archive path with incomplete-only fallback, so the carry reader remains a live hold while its fallback/system retirement selection stays hot |
+| Run memory for live/resumed/finished runs | `ListRunMemoryEntries` callers (`run_memory.go`, `rlm_reduce.go`, `management_controller.go`, `desk_shots.go`, `texture_frame.go`, `texture_lifecycle_api.go`, `research_brief.go`) | owner + run id | run-memory rows have verified archive reader (`ReadRunMemoryEntries`, runtime `ListRunMemoryEntries`) with incomplete-only fallback; `store/lifecycle.go` source-run memory remains an explicit hot hold inside its atomic transaction |
+| Agent run-memory cursor | `ListRunMemoryEntriesForAgent` / `MaxInboxCursorForAgent` (`rlm_reduce.go` inbox cursor, runtime `runtimeCursorStore`) | owner + agent + kind/channel | no age bound (cursor kind); verified archive reader (`ReadRunMemoryEntriesForAgent`, runtime `MaxInboxCursorForAgent`) with incomplete-only fallback; hot store cache remains fallback for direct store callers and incomplete coverage |
+| Model / search provenance | `ListRunEventsOfKind` (`model_provenance.go`, `learning_record.go`) | owner + run + kind (`model.served`, `search.served`) | document lifetime; archive path with incomplete-only hot fallback |
+| Search run summary | `search_run_summary.go` -> `ListRunEventsOfKind(loop.started)` | owner + run | any age; archive path with incomplete-only hot fallback |
+| Live WebSocket catch-up | `live_ws.go` -> `ListEventsByOwnerAfter` | owner + stream_seq, page 500 | unread past sequence; no age bound; archive path with incomplete-only hot fallback |
+| Costs / Texture owner events | `apihandler/costs.go`, `textureowner/texture.go` -> `ListOwnerEventsNewest`/`ListEventsByOwner` | owner, newest limit | newest window, no age bound; archive path with incomplete-only hot fallback and handler fallbacks when Core/owner-event wiring is absent |
+| Compaction summary | `run_memory.go` serialize run event ledger -> `ListRunEvents` (`ListEventsAfter`, limit 500) | run id | any age (retention doc); reads through runtime archive `ListRunEvents` when covered, incomplete-only hot fallback |
+| Run-memory retirement selection | `store/run_memory_retire.go` -> `carryCandidates`/`selectRunMemoryPlan` | owner + computer + agent + run groups | live write authority; stays hot and recorded retire ops apply to archive reads |
 | Runtime observability | `internal/storecomposition`/`internal/storetables` | tables/kinds | on request |
 
 **First concrete reader:** the run trace / run events API
-(`GET /api/runs/{id}/events` -> `Store.ListEventsAfter`) is the first reader to
-move behind an archive `history.Read`. It is the simplest concrete cut: one
-run id and a monotonically paged sequence, already indexed
-(`idx_choir_events_run_seq` and the run event queries), owner-scoped through
-the run record, read-only, and used by the trace export. Its archive key is
-`(computer, run_id, after_seq)` and its response shape is already an ordered
-page. Acceptance synthesis and the workflow verifier come after because they
-need trajectory-wide ordered ranges and a fixed window definition; run-memory
-carry comes later because it also has a write-path retirement rule and a holder
-safety invariant.
+(`GET /api/runs/{id}/events` -> `Store.ListEventsAfter`) was the first reader
+moved behind an archive `history.Read`: one run id and a monotonically paged
+sequence, owner-scoped through the run record, read-only, and used by the trace
+export. Its archive key is `(computer, run_id, after_seq)` and its response
+shape is an ordered page. Acceptance synthesis and the workflow verifier
+followed for trajectory-wide ordered ranges and a fixed window definition;
+run-memory and passivated carry followed with the write-path retirement rule
+and holder-safety invariant preserved in the shared store selection helpers.
 
-Moving that reader is not in this yellow slice. The later red work adds the
-archive index and a byte-verified `history.Read(run, after, limit)` that reads
-the sealed tape (including cold-tiered segments) and must return the same page
-bytes as `ListEventsAfter`. The test is byte-equality against the store on a
-snapshot plus tail, including cold/hot segment boundaries and missing/corrupt
-refusal; old tapes keep their existing ops.
+That move is implemented in the later working-branch work (§5), not in the
+original yellow slice: the guest catalog, opaque host lookup and verified
+`history.Read` read sealed tape (including cold-tiered segments) and are
+tested for byte/field parity with the hot store on production-schema fixtures,
+including cold/hot segment boundaries, duplicate legacy rows, recorded
+retirements and missing/corrupt refusal. No live activation or deployment is
+claimed.
 
 ## 4. Experiment claim for the future offline sealed measurement
 
@@ -281,10 +284,17 @@ cutover.
   the exact projection head: `GET /api/runs/{id}/events`, run-kind reads
   (model provenance, search summaries, learning telemetry), trajectory reads
   (run acceptance, Texture workflow verification), owner catch-up/newest reads
-  (live WebSocket catch-up, cost anomaly, Texture diagnosis, API costs). All
-  fall back to the complete hot store only on incomplete coverage; unavailable
-  or corrupt archive data is a visible refusal, and a malformed head is never
-  presented as an exact coverage target. Each historyread page deduplicates
+  (live WebSocket catch-up, cost anomaly, Texture diagnosis, API costs),
+  run-memory and agent-cursor reads, the runtime max-cursor path, and
+  passivated conversation carry. Carry reads the verified run-record stream
+  (`history_catalog_run_records`, with its own legacy-catalog `ErrIncomplete`
+  marker) and verifies latest tombstones/invalid bodies before applying the
+  shared store copy/state/order rules and reading verified run-memory rows; a
+  newest cursor-only run falls through to the next older source exactly as the
+  hot reader does. All fall back to the complete hot store only on incomplete
+  coverage; unavailable or corrupt archive data is a visible refusal, and a
+  malformed head is never presented as an exact coverage target. Each
+  historyread page deduplicates
   lookups by opaque handle (ops of one projection batch share one handle) and
   holds at most one verified host record at a time before releasing it and
   restoring the page order. The host disposable index retains at most 128
@@ -301,8 +311,11 @@ cutover.
   invalidation and open/reopen validation, indexed query plans for ordinary
   reads, bounded host index retention, same-handle page dedup, paused fetch
   versus committed writes and runtime readiness, interrupted catch-up restart
-  from the durable cursor, and never leaking plaintext, logical identity or
-  host vocabulary through the host index/route.
+  from the durable cursor, passivated carry parity including cursor-only
+  fall-through, recorded retirement, incomplete fallback and corrupt refusal,
+  runtime cursor-cache parity and legacy run-record marker refusal, and never
+  leaking plaintext, logical identity or host vocabulary through the host
+  index/route.
 
 ### Run-events reader and duplicate migration
 
@@ -383,13 +396,18 @@ cutover.
 - **Integrated retirement planning:** `internal/retirementplan` turns actual
   guest content manifest/block rows (`NodesFromContentStore`) into the
   retention ledger and combines it with the evaluated
-  `storagelifecycle` declaration/inventory and an audited reader registry
-  (`KnownReaders` from the §3 inventory plus content readers). Any unknown,
-  live or unsupported reader, unknown lifecycle reader/dependency/privacy/
-  lookback/restore field, retain retention, live dependent or unresolved
-  dependency blocks the plan; only an allowed plan marks the ledger node
-  logically retired with a receipt. Production retirement loops are not
-  switched to it; no data is deleted.
+  `storagelifecycle` declaration/inventory and a private audited consumer
+  inventory (`auditedReaders`; `KnownReaders` returns a copy) bound by a
+  source-audit test to real hot-reader call sites, including
+  `run_memory.lifecycle_source` and `run_memory.retirement_selection`. Any
+  unknown, live or unsupported reader, unaudited kind, unproved caller-supplied
+  `supported` override, unknown lifecycle reader/dependency/privacy/lookback/
+  restore field, retain retention, live dependent or unresolved dependency
+  blocks the plan; `PlanEvaluated` consumes the existing
+  `storagelifecycle.Evaluation` authority directly and refuses invalid or
+  missing kinds. Only an allowed plan marks the ledger node logically retired
+  with a receipt. Production retirement loops are not switched to it; no data
+  is deleted and live retention is unchanged.
 
 ### Atomic cursor incremental replay and fixed-head clock witnesses
 
@@ -523,10 +541,16 @@ legacy catalogs return `ErrIncomplete`; the reader verifies decrypted
 projection entries and retirement state, and runtime paths for run memory,
 agent cursors and compaction-summary event ledgers use it with incomplete-only
 fallback. A damaged catalog at startup installs a refusing reader so historical
-reads fail visibly while boot and canonical writes remain available. Carry
-selection, lifecycle-transaction source-run memory and the hot cursor cache
-remain explicit dependency holds (details and audit in the 2026-12-27 change
-entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
+reads fail visibly while boot and canonical writes remain available.
+Passivated carry and the runtime max-cursor path now use verified archive
+readers with incomplete-only fallback (both remain live holds because of that
+fallback and direct-store/retirement-selection paths). Lifecycle-transaction
+source-run memory, run-memory retirement selection as live write authority,
+the hot inbox-cursor cache for direct store callers and handler fallbacks
+without Core/owner-event wiring remain explicit dependency holds (details,
+real call-site inventory and audit in the 2026-12-27 change entries
+`host-locator-s3-receipt-recovery-and-run-memory-archive` and
+`history-reader-carry-and-consumer-retirement-gate`).
 
 ## 6. Remaining limits and what is not built or activated
 
@@ -535,16 +559,16 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   or staging, no live catalog is built on a production computer, no host
   index file is created on a host, and no deploy/CI/live proof exists. Live
   activation, retirement, migration and deployment remain on hold.
-- Run-events, run-kind, trajectory, owner-event, run-memory, agent-cursor and
-  compaction-summary event-ledger readers have verified archive paths wired
-  through runtime construction/injection; incomplete coverage alone falls back
-  to the complete hot store. Explicit dependency holds remain on the hot store:
-  passivated carry (`LatestActorRunMemoryEntries`/`carryCandidates`, which
-  reads live run records and retirement holder-safety order),
-  `store/lifecycle.go` source-run memory inside its transaction, the hot
-  inbox-cursor cache for direct store callers, retirement selection as live
-  write authority, and test-only handler fallbacks without Core/owner-event
-  wiring.
+- Run-events, run-kind, trajectory, owner-event, run-memory, agent-cursor,
+  runtime max-cursor, passivated-carry and compaction-summary event-ledger
+  readers have verified archive paths wired through runtime
+  construction/injection; incomplete coverage alone falls back to the complete
+  hot store. All still remain live holds while that fallback or a direct-store
+  path reads hot rows. Explicit dependency holds remain on the hot store:
+  `store/lifecycle.go` source-run memory inside its atomic lifecycle
+  transaction, run-memory retirement selection as live write authority, the
+  hot inbox-cursor cache for direct store callers, and handler fallbacks
+  without Core/owner-event wiring.
 - Host index loss rebuilds a requested handle from the canonical append
   receipt, event, payload and receipts, now including append receipts moved to
   S3 by the existing receipt archive: recovery reads the event sequence, one
@@ -591,7 +615,11 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   kinds remain unclassified/retain and the reader/privacy/dependency inventory
   is unknown/retained except where declared. `retentiondeps` and the new
   `internal/retirementplan` are not wired into existing retire ops; existing
-  retirement loops are untouched and no live reclamation is activated.
+  retirement loops are untouched and no live reclamation is activated. The
+  planner's private consumer inventory is source-audit bound to real call
+  sites and fails closed on unaudited kinds and unproved supported claims;
+  lifecycle transaction source-run memory and retirement selection are
+  explicit live holds, so no real kind is eligible for execution.
 - Content manifests are integrated into the opt-in derived representation and
   projection replay on an isolated production-schema copy, with exact byte
   and revision parity, cross-owner protection, interrupted-write/migration
@@ -634,49 +662,50 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
 - No independent two-seat review of the combined diff, no PR, no push to main,
   no deploy, no production data access and no deletion.
 
-## 7. What remains in the original redesign beyond this branch (not built here)
+## 7. What remains of the original redesign beyond this branch (reconciled with code)
 
-- **Opaque guest catalog and logical history identity.** A guest must not hold
-  host segment offsets, content-addressed blobs or physical page addresses as
-  identity. The host archive index maps a stable logical history handle (kind,
-  owner/computer, stream/run/document key, sequence/range, schema/version) to
-  one or more physical locators. Re-segmentation, cold-tiering or rehydration
-  changes the locator, not the identity. Refs exposed to the guest catalog are
-  opaque tokens with an explicit kind/schema key, never host paths or offsets.
-- **Verified history.** `history.Read` checks the tape record digest/hash chain
-  and receipt and returns bytes only when they match the store row's logical
-  content; a missing/corrupt/unreadable segment is a visible refusal, not a
-  silent empty match. Byte parity with the projected row is a precondition for
-  moving any reader, and for retiring anything from the hot store.
-- **Restore and version fences.** Today `storeschema` declares store epoch 7
-  with no fence between builds and marked revisions can be misread by an older
-  binary (system-map §3). The redesign needs per-kind schema/version
-  declarations (the lifecycle baseline above supplies the declaration surface)
-  and a store/epoch fence that refuses a binary or restore that does not know a
-  kind's marker/schema, instead of reading it as empty. The version fence now
-  reads real store/workspace markers and snapshot identity/head and is proven
-  on isolated restore/reopen fixtures; it is wired into local `store.Open`/
-  `Reopen`, updater apply/recovery, vmctl recovery verification, boot
-  snapshot restore and staged restore fixtures, but not deployed and
-  per-kind declarations beyond the store/content markers are still not done.
-  Shared-body content has its own permanent reader epoch above general
-  schema Version, and boot restore carries the captured minimum into the
-  restored workspace before the first shared reference. Restore names the
-  snapshot identity/head and verifies markers, identity and captured floor
-  before mutation/replay; the sealed-copy diagnostic refuses ambiguity rather
-  than guessing.
-- **Ranking parity at a fixed head and clock.** Moving corpus/read models
-  (front ranking, prominence, corrections, expiry) to host tables or archive
-  reads must be provably identical at the same tape head and an explicit
-  as-of clock: time-expiry windows, corrections/retractions, tie-breaks and
-  forecast settlement must not depend on wall-clock reads inside the reducer
-  or on rebuild order. Tests compare old and new rankings at fixed
-  head/clock, including expiry boundaries and later corrections. This slice
-  changes none of that ranking.
-- **Archive byte parity before retention.** No generic horizon deletion is added
-  here. Existing retire ops and their readers are untouched; retention can
-  widen only after the archive path is byte-verified and the reader inventory
-  above has moved the unbounded readers.
-- **Content by hash and typed homes** (Texture block manifests, content store,
-  typed corpus tables, incremental read models) remain the later red steps;
-  this slice only prepares measurement and the declaration gate.
+- **Opaque guest catalog and logical history identity.** Implemented in the
+  working-branch §5 packages (`historycatalog`, `historyarchive`, `historyread`
+  and production runtime wiring): the guest holds logical keys and opaque host
+  handles only, and the host index maps handles to physical locators without
+  logical identity or private keys. Remaining: no production activation or
+  live backlog/latency measurement; catalog `Open` still validates the step
+  prefix once; the guest catalog remains one SQLite connection.
+- **Verified history.** Implemented for run events, run kinds, trajectories,
+  owner streams, run-memory entries, agent/max cursors, passivated carry and
+  compaction-summary event ledgers through the guest catalog and sealed tape,
+  with byte/field parity, recorded retirements, incomplete-only fallback and
+  visible refusal on unavailable/corrupt data on production-schema fixtures.
+  Remaining: live activation/proof, and the explicit hot holds listed in §6
+  (lifecycle transaction source-run memory, retirement selection, direct-store
+  cursor cache and handler fallbacks). Byte parity with the projected row is
+  still the precondition before moving another reader or retiring anything.
+- **Restore and version fences.** The version fence now reads real
+  store/workspace markers and snapshot identity/head and is proven on isolated
+  restore/reopen fixtures; it is wired into local `store.Open`/`Reopen`,
+  updater apply/recovery, vmctl recovery verification, boot snapshot restore
+  and staged restore fixtures, with a journaled crash-safe boot restore swap.
+  Shared-body content has its own permanent reader epoch above general schema
+  Version, and boot restore carries the captured minimum into the restored
+  workspace before the first shared reference. Remaining: not deployed or
+  proved live; vmctl cannot inspect arbitrary guest disks before boot; per-kind
+  markers beyond store/content are not declared; sealed-copy diagnostics refuse
+  ambiguity rather than guessing.
+- **Ranking parity at a fixed head and clock.** The editorial projection,
+  cursor incremental replay, fixed-head clock witnesses, score overlay and
+  production ranking parity fixtures are implemented in the working-branch §5
+  editorial work. Remaining: not wired to production boot/beats/front, no
+  production read-model migration or activation, and the live file/clock seams
+  remain wall-clock/live-file defaults.
+- **Archive byte parity before retention.** Verified archive reader paths exist
+  for the readers listed in §3/§5, but retention is unchanged: no generic
+  horizon deletion, no new retire op, no live reclamation, existing retire ops
+  untouched, and real kinds stay retain/blocked by the audited consumer
+  inventory. Widening retention still requires live archive parity proof and
+  moving the remaining unbounded hot readers.
+- **Content by hash and typed homes.** Texture revision content manifests and
+  verified reconstruction, direct SQL reader decoding, offline logical
+  measurement and isolated migration rollback are implemented on the working
+  branch; typed corpus Postgres tables and production content migration remain
+  not built or activated. Measurement is fixture-scale, not a Paper reading,
+  and production boot never enables sharing.

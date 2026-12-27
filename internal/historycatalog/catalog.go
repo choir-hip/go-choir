@@ -382,6 +382,29 @@ CREATE TABLE IF NOT EXISTS history_catalog_run_memory_retire_keeps (
   kind TEXT NOT NULL,
   PRIMARY KEY (computer_id, tape_seq, op_index, kind)
 );
+CREATE TABLE IF NOT EXISTS history_catalog_run_records (
+  computer_id TEXT NOT NULL,
+  canonical_id TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  metadata_agent_id TEXT NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  tape_seq INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  object_updated_at_ns INTEGER NOT NULL,
+  tombstone INTEGER NOT NULL DEFAULT 0,
+  event_id TEXT NOT NULL,
+  event_kind TEXT NOT NULL,
+  event_digest TEXT NOT NULL,
+  payload_digest TEXT NOT NULL,
+  event_receipt_digest TEXT NOT NULL,
+  payload_receipt_digest TEXT NOT NULL,
+  privacy_class TEXT NOT NULL,
+  opaque_handle TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  PRIMARY KEY (computer_id, canonical_id, tape_seq, op_index)
+);
+CREATE INDEX IF NOT EXISTS idx_history_catalog_run_records_stream ON history_catalog_run_records(computer_id, owner_id, metadata_agent_id, tape_seq, op_index);
 `
 
 // catalogTriggersDDL invalidates the durable verified cursor whenever any
@@ -464,6 +487,21 @@ AFTER DELETE ON history_catalog_run_memory_retire_keeps
 BEGIN
   DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
 END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_records_invalidate_insert
+AFTER INSERT ON history_catalog_run_records
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = NEW.computer_id;
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_records_invalidate_update
+AFTER UPDATE ON history_catalog_run_records
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id IN (OLD.computer_id, NEW.computer_id);
+END;
+CREATE TRIGGER IF NOT EXISTS history_catalog_run_records_invalidate_delete
+AFTER DELETE ON history_catalog_run_records
+BEGIN
+  DELETE FROM history_catalog_verified_cursors WHERE computer_id = OLD.computer_id;
+END;
 `
 
 const cursorSelectSQL = `SELECT tape_seq, event_digest, unreadable_count FROM history_catalog_verified_cursors WHERE computer_id=?`
@@ -487,8 +525,8 @@ func Open(path string) (*Catalog, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	// Validate existing markers before changing journal mode or installing DDL.
-	var objects, preRunMemoryTable int
-	err = db.QueryRow("SELECT count(*),count(CASE WHEN type='table' AND name='history_catalog_run_memory' THEN 1 END) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").Scan(&objects, &preRunMemoryTable)
+	var objects, preRunMemoryTable, preRunRecordTable int
+	err = db.QueryRow("SELECT count(*),count(CASE WHEN type='table' AND name='history_catalog_run_memory' THEN 1 END),count(CASE WHEN type='table' AND name='history_catalog_run_records' THEN 1 END) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'").Scan(&objects, &preRunMemoryTable, &preRunRecordTable)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("history catalog: inspect schema: %w", err)
@@ -499,10 +537,12 @@ func Open(path string) (*Catalog, error) {
 			db.Close()
 			return nil, fmt.Errorf("%w: missing or unsupported history schema %q", ErrCorrupt, marker)
 		}
-		err := db.QueryRow("SELECT value FROM history_catalog_meta WHERE key='run_memory_schema'").Scan(&marker)
-		if err != sql.ErrNoRows && (err != nil || marker != "1") {
-			db.Close()
-			return nil, fmt.Errorf("%w: unsupported run-memory schema", ErrCorrupt)
+		for _, feature := range []string{"run_memory_schema", "run_record_schema"} {
+			err := db.QueryRow("SELECT value FROM history_catalog_meta WHERE key=?", feature).Scan(&marker)
+			if err != sql.ErrNoRows && (err != nil || marker != "1") {
+				db.Close()
+				return nil, fmt.Errorf("%w: unsupported %s", ErrCorrupt, feature)
+			}
 		}
 	}
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
@@ -516,10 +556,15 @@ func Open(path string) (*Catalog, error) {
 	}
 	if _, err = tx.Exec(catalogDDL); err == nil {
 		if objects == 0 {
-			_, err = tx.Exec("INSERT INTO history_catalog_meta(key,value) VALUES ('schema',?),('run_memory_schema','1')", SchemaName)
-		} else if preRunMemoryTable == 0 {
-			// Legacy steps cannot establish complete memory coverage until rebuilt.
-			_, err = tx.Exec("DELETE FROM history_catalog_meta WHERE key='run_memory_schema'")
+			_, err = tx.Exec("INSERT INTO history_catalog_meta(key,value) VALUES ('schema',?),('run_memory_schema','1'),('run_record_schema','1')", SchemaName)
+		} else {
+			if preRunMemoryTable == 0 {
+				// Legacy steps cannot establish complete memory coverage until rebuilt.
+				_, err = tx.Exec("DELETE FROM history_catalog_meta WHERE key='run_memory_schema'")
+			}
+			if err == nil && preRunRecordTable == 0 {
+				_, err = tx.Exec("DELETE FROM history_catalog_meta WHERE key='run_record_schema'")
+			}
 		}
 	}
 	if err != nil {
@@ -1051,6 +1096,13 @@ func (c *Catalog) RecordBatch(ctx context.Context, verifier ReceiptVerifier, ste
 // and retirements from the same projection batch, recorded atomically with
 // the tape step and durable cursor.
 func (c *Catalog) RecordBatchWithRunMemory(ctx context.Context, verifier ReceiptVerifier, step TapeStep, eventReceiptJSON, payloadReceiptJSON []byte, entries []BatchEntry, memory []RunMemoryRecord, retires []RunMemoryRetireRecord) error {
+	return c.RecordBatchWithRunRecords(ctx, verifier, step, eventReceiptJSON, payloadReceiptJSON, entries, memory, retires, nil)
+}
+
+// RecordBatchWithRunRecords is RecordBatchWithRunMemory plus verified run
+// object versions from the same projection batch, recorded atomically with the
+// tape step and cursor.
+func (c *Catalog) RecordBatchWithRunRecords(ctx context.Context, verifier ReceiptVerifier, step TapeStep, eventReceiptJSON, payloadReceiptJSON []byte, entries []BatchEntry, memory []RunMemoryRecord, retires []RunMemoryRetireRecord, records []RunRecord) error {
 	if err := step.Validate(); err != nil {
 		return err
 	}
@@ -1085,10 +1137,13 @@ func (c *Catalog) RecordBatchWithRunMemory(ctx context.Context, verifier Receipt
 		if err := verifier.VerifyHistoryReceipt(ctx, proofEntry, payloadReceiptJSON); err != nil {
 			return fmt.Errorf("%w: payload receipt verification: %v", ErrCorrupt, err)
 		}
-	} else if step.EventKind == "projection_batch_recorded" || len(entries) > 0 || len(memory) > 0 || len(retires) > 0 {
+	} else if step.EventKind == "projection_batch_recorded" || len(entries) > 0 || len(memory) > 0 || len(retires) > 0 || len(records) > 0 {
 		return fmt.Errorf("%w: a projection batch step requires both signed pin receipts", ErrCorrupt)
 	}
 	if err := validateRunMemoryBatch(step, memory, retires, hasProof); err != nil {
+		return err
+	}
+	if err := validateRunRecordBatch(step, records, hasProof); err != nil {
 		return err
 	}
 	ordinals := map[OpOrdinal]string{}
@@ -1191,6 +1246,9 @@ func (c *Catalog) RecordBatchWithRunMemory(ctx context.Context, verifier Receipt
 		}
 	}
 	if err := insertRunMemoryTx(ctx, tx, step, memory, retires); err != nil {
+		return err
+	}
+	if err := insertRunRecordTx(ctx, tx, step, records); err != nil {
 		return err
 	}
 	if !hasCursor {

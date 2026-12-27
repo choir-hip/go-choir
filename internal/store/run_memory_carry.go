@@ -92,3 +92,27 @@ func resolveRunCopies(best types.RunRecord, haveBest bool, r types.RunRecord) ty
 	}
 	return best
 }
+
+// ResolveRunCopies is the exported shared carry-selection rule used by the
+// verified archive reader so the hot and archive reads cannot drift.
+func ResolveRunCopies(best types.RunRecord, haveBest bool, r types.RunRecord) types.RunRecord {
+	return resolveRunCopies(best, haveBest, r)
+}
+
+// CarryRunBefore is the exported total carry order (newest finish first, then
+// greater run id) shared by the hot selector and the verified archive reader.
+func CarryRunBefore(aAt time.Time, aRun string, bAt time.Time, bRun string) bool {
+	return carryRunBefore(aAt, aRun, bAt, bRun)
+}
+
+// RunCarryFinishedAt is the finish/update/create time used by the carry order.
+func RunCarryFinishedAt(r types.RunRecord) time.Time { return runCarryFinishedAt(r) }
+
+// CarrySourceState reports whether a run state can be a carry source.
+func CarrySourceState(s types.RunState) bool { return carrySourceState(s) }
+
+// RunMemoryHasCarryBody reports whether entries contain a carry message or
+// compaction entry.
+func RunMemoryHasCarryBody(entries []types.RunMemoryEntry) bool {
+	return runMemoryHasCarryBody(entries)
+}

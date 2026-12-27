@@ -23,6 +23,7 @@ const (
 	OwnerEventsKind        = "owner_events"
 	OwnerEventsSchema      = "choir.owner_events.v1"
 	choirEventObjectKind   = "choir.event"
+	choirRunObjectKind     = "choir.run"
 )
 
 // ProjectionRecorder is the production guest history producer. It is called
@@ -163,6 +164,10 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 	if merr != nil {
 		return merr
 	}
+	runRecords, err := r.extractRunRecords(verified.Batch, handle, verified.Event, record.EventDigest, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
+	if err != nil {
+		return err
+	}
 	step := historycatalog.TapeStep{
 		ComputerID: r.computerID, Sequence: event.Sequence, EventID: event.EventID,
 		EventDigest: record.EventDigest, PreviousHead: event.PreviousHead,
@@ -172,7 +177,7 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 		EventPinReceiptDigest:  eventReceiptDigest, PayloadPinReceiptDigest: payloadReceiptDigest,
 		OpCount: len(verified.Batch.Ops), RecordedAt: recordedAt,
 	}
-	return r.catalog.RecordBatchWithRunMemory(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries, memory, retires)
+	return r.catalog.RecordBatchWithRunRecords(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries, memory, retires, runRecords)
 }
 
 func (r *ProjectionRecorder) verifyEventHeadReceipt(record store.ProjectionHistoryRecord, event computerevent.Event) ([]string, error) {
@@ -441,4 +446,64 @@ func (r *ProjectionRecorder) extractRunMemory(batch computerevent.ProjectionBatc
 		}
 	}
 	return memory, retires, nil
+}
+
+// extractRunRecords derives run-object catalog metadata from a verified
+// projection batch. Every choir.run object version is recorded with its body
+// digest, update time and tombstone flag; bodies stay encrypted on the sealed
+// tape and are verified again on read. Records without a metadata agent_id
+// are skipped exactly as the hot metadata query never selects them.
+func (r *ProjectionRecorder) extractRunRecords(batch computerevent.ProjectionBatch, handle string, event computerevent.Event, eventDigest string, sequence uint64, eventReceiptDigest, payloadReceiptDigest string) ([]historycatalog.RunRecord, error) {
+	var out []historycatalog.RunRecord
+	base := historycatalog.RunRecord{
+		TapeSeq: sequence, EventID: event.EventID, EventKind: string(event.EventKind),
+		EventDigest: eventDigest, PayloadDigest: event.PayloadCommitment,
+		EventReceiptDigest: eventReceiptDigest, PayloadReceiptDigest: payloadReceiptDigest,
+		PrivacyClass: event.PrivacyClass, OpaqueHandle: handle,
+	}
+	for opIndex, op := range batch.Ops {
+		if strings.TrimSpace(op.Kind) != computerevent.ProjectionOpObject {
+			continue
+		}
+		var obj objectgraph.Object
+		if err := json.Unmarshal(op.Body, &obj); err != nil {
+			return nil, fmt.Errorf("%w: decode run object op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+		}
+		if string(obj.ObjectKind) != choirRunObjectKind {
+			continue
+		}
+		var metadata map[string]any
+		if err := json.Unmarshal(obj.Metadata, &metadata); err != nil {
+			continue
+		}
+		agentID, _ := metadata["agent_id"].(string)
+		agentID = strings.TrimSpace(agentID)
+		ownerID := strings.TrimSpace(obj.OwnerID)
+		if agentID == "" || ownerID == "" {
+			continue
+		}
+		updated := obj.UpdatedAt.UTC()
+		if updated.IsZero() {
+			updated = obj.CreatedAt.UTC()
+		}
+		rec := base
+		rec.CanonicalID = obj.CanonicalID
+		rec.OwnerID = ownerID
+		rec.MetadataAgentID = agentID
+		rec.OpIndex = opIndex
+		rec.ContentSHA256 = shaHex(obj.Body)
+		rec.ObjectUpdatedAt = updated
+		rec.Tombstone = obj.Tombstone
+		if !obj.Tombstone {
+			var body types.RunRecord
+			if err := json.Unmarshal(obj.Body, &body); err == nil {
+				rec.RunID = body.RunID
+			}
+		}
+		if err := rec.Validate(); err != nil {
+			return nil, fmt.Errorf("%w: run object op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+		}
+		out = append(out, rec)
+	}
+	return out, nil
 }

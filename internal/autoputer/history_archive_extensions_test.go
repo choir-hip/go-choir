@@ -67,7 +67,7 @@ func TestRuntimeHistoryArchiveRunMemoryCursorsAndCompactionParity(t *testing.T) 
 	appendMemory(types.RunMemoryEntry{
 		RunID: fx.runID, OwnerID: ownerID, AgentID: "agent-1",
 		Kind: "rlm_inbox_cursor", Summary: "cursor 4",
-		Details: map[string]any{"channel_id": "chan-1", "desk_agent_id": "agent-1", "cursor": float64(4)},
+		Details:   map[string]any{"channel_id": "chan-1", "desk_agent_id": "agent-1", "cursor": float64(4)},
 		CreatedAt: base.Add(3 * time.Second),
 	})
 	// Batched multi-entry op (two entries in one run_memory_entries_recorded
@@ -84,7 +84,7 @@ func TestRuntimeHistoryArchiveRunMemoryCursorsAndCompactionParity(t *testing.T) 
 	appendMemory(types.RunMemoryEntry{
 		RunID: fx.run2ID, OwnerID: ownerID, AgentID: "agent-1",
 		Kind: "rlm_inbox_cursor", Summary: "cursor 9",
-		Details: map[string]any{"channel_id": "chan-1", "desk_agent_id": "agent-1", "cursor": float64(9)},
+		Details:   map[string]any{"channel_id": "chan-1", "desk_agent_id": "agent-1", "cursor": float64(9)},
 		CreatedAt: base.Add(6 * time.Second),
 	})
 	appendMemory(types.RunMemoryEntry{
@@ -310,4 +310,242 @@ func TestDamagedHistoryCatalogAtStartupRefusesVisiblyWithoutBlockingCanonicalWri
 		t.Fatalf("catalog path vanished: %v", err)
 	}
 	_ = filepath.Base(catalogPath)
+}
+
+// Failure list, written before implementation for the remaining direct hot
+// readers:
+//   - passivated conversation carry still reads the hot store even when the
+//     verified archive covers the run-record stream and run-memory rows;
+//   - a newest completed run holding only cursor rows hides the passivated
+//     conversation source, or a failed/cross-owner/cross-computer run is
+//     selected;
+//   - a recorded run-memory retirement is ignored by the archive carry read;
+//   - incomplete coverage falls back incorrectly, or corrupt catalog data
+//     silently falls back instead of refusing;
+//   - the runtime cursor cache path reads only the hot cache when verified
+//     coverage exists, or still uses the cache after a new commit.
+func TestRuntimeHistoryArchivePassivatedCarryParity(t *testing.T) {
+	ctx := context.Background()
+	const computerID, ownerID = "computer-e2e-carry", "user-carry"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	const agentID = "agent-carry"
+	base := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	makeRun := func(runID, runAgent, runComputer string, state types.RunState, finished time.Time) {
+		t.Helper()
+		rec := types.RunRecord{
+			RunID: runID, AgentID: runAgent, OwnerID: ownerID, ComputerID: runComputer,
+			TrajectoryID: fx.trajectory, State: types.RunRunning, Prompt: "carry parity " + runID,
+			CreatedAt: base.Add(-time.Hour), UpdatedAt: finished,
+		}
+		if err := fx.store.CreateRun(ctx, rec); err != nil {
+			t.Fatalf("create run %s: %v", runID, err)
+		}
+		rec.State, rec.FinishedAt = state, &finished
+		rec.UpdatedAt = finished
+		if err := fx.store.UpdateRun(ctx, rec); err != nil {
+			t.Fatalf("finish run %s: %v", runID, err)
+		}
+	}
+	appendMemory := func(runID, entryAgent string, kind types.RunMemoryEntryKind, text string, details map[string]any) {
+		t.Helper()
+		entry := types.RunMemoryEntry{
+			RunID: runID, OwnerID: ownerID, AgentID: entryAgent, Kind: kind, Details: details,
+			CreatedAt: base.Add(time.Duration(len(text)) * time.Second),
+		}
+		if kind == types.RunMemoryEntryMessage {
+			entry.Role = "user"
+			entry.Message = json.RawMessage(`{"role":"user","content":` + mustJSON(t, text) + `}`)
+		}
+		if _, err := fx.store.AppendRunMemoryEntry(ctx, entry); err != nil {
+			t.Fatalf("append run memory %s/%s: %v", runID, kind, err)
+		}
+	}
+	makeRun("run-old", agentID, computerID, types.RunCompleted, base.Add(time.Minute))
+	makeRun("run-z-pass", agentID, computerID, types.RunPassivated, base.Add(2*time.Minute))
+	makeRun("run-cursor-newest", agentID, computerID, types.RunCompleted, base.Add(3*time.Minute))
+	makeRun("run-failed", agentID, computerID, types.RunFailed, base.Add(4*time.Minute))
+	makeRun("run-other-agent", "agent-other", computerID, types.RunCompleted, base.Add(5*time.Minute))
+	makeRun("run-other-computer", agentID, "computer-other", types.RunCompleted, base.Add(6*time.Minute))
+	appendMemory("run-old", agentID, types.RunMemoryEntryMessage, "old conversation", nil)
+	appendMemory("run-z-pass", agentID, types.RunMemoryEntryMessage, "passivated conversation", nil)
+	appendMemory("run-cursor-newest", agentID, "rlm_inbox_cursor", "", map[string]any{"channel_id": "chan-1", "desk_agent_id": agentID, "cursor": float64(5)})
+	appendMemory("run-failed", agentID, types.RunMemoryEntryMessage, "failed conversation", nil)
+	appendMemory("run-other-agent", "agent-other", types.RunMemoryEntryMessage, "other agent conversation", nil)
+	appendMemory("run-other-computer", agentID, types.RunMemoryEntryMessage, "other computer conversation", nil)
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %+v err=%v", head, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill at head: %v", err)
+	}
+	auth := historycatalog.Authz{ComputerID: computerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
+	currentHead := head
+	check := func(exclude, wantRun string) {
+		t.Helper()
+		wantRunID, wantEntries, wantErr := fx.store.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, exclude)
+		if wantErr != nil {
+			t.Fatalf("hot carry exclude=%q: %v", exclude, wantErr)
+		}
+		if wantRunID != wantRun {
+			t.Fatalf("hot carry exclude=%q selected %q, want %q", exclude, wantRunID, wantRun)
+		}
+		gotRunID, gotEntries, err := fx.archive.Reader.ReadLatestActorRunMemoryEntries(ctx, auth, ownerID, computerID, agentID, exclude, currentHead.Sequence, currentHead.CanonicalEventHead)
+		if err != nil {
+			t.Fatalf("archive carry exclude=%q: %v", exclude, err)
+		}
+		if gotRunID != wantRunID || !reflect.DeepEqual(gotEntries, wantEntries) {
+			t.Fatalf("archive carry exclude=%q got=%q/%s want=%q/%s", exclude, gotRunID, mustJSON(t, gotEntries), wantRunID, mustJSON(t, wantEntries))
+		}
+	}
+	check("", "run-z-pass")
+	check("run-z-pass", "run-old")
+	// Runtime construction path uses the verified archive, then falls back to
+	// the complete hot store only while coverage is incomplete.
+	rt, _ := fx.runtimeHandler()
+	callsBefore := fx.client.CallCounts()["history"]
+	gotRun, gotEntries, err := rt.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, "")
+	if err != nil || gotRun != "run-z-pass" {
+		t.Fatalf("runtime carry = %q err=%v, want run-z-pass", gotRun, err)
+	}
+	wantEntries, _ := fx.store.ListRunMemoryEntries(ctx, ownerID, "run-z-pass")
+	if !reflect.DeepEqual(gotEntries, wantEntries) {
+		t.Fatalf("runtime carry entries differ: got=%s want=%s", mustJSON(t, gotEntries), mustJSON(t, wantEntries))
+	}
+	if fx.client.CallCounts()["history"] <= callsBefore {
+		t.Fatal("runtime carry did not use the authorized opaque host transport")
+	}
+	// A new run-memory write leaves coverage incomplete; runtime falls back to
+	// the complete hot store until the archive catches up.
+	appendMemory("run-old", agentID, types.RunMemoryEntryMessage, "after head", nil)
+	if gotRun, _, err := rt.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, ""); err != nil || gotRun != "run-z-pass" {
+		t.Fatalf("incomplete fallback carry = %q err=%v, want run-z-pass", gotRun, err)
+	}
+	head2, err := fx.store.Head(ctx, computerID)
+	if err != nil || head2 == nil {
+		t.Fatalf("head2: %+v err=%v", head2, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head2.Sequence, head2.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill head2: %v", err)
+	}
+	currentHead = head2
+	check("", "run-z-pass")
+	// Recorded retirement of the passivated source removes the conversation
+	// body from both hot and verified archive reads; the newest cursor-only
+	// run still falls through to the older conversation.
+	retireBody, _ := json.Marshal(map[string]any{
+		"run_ids": []string{"run-z-pass"}, "keep_kinds": []string{"rlm_inbox_cursor"}, "reason": "test-retire-carry",
+	})
+	if err := fx.store.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{
+		Kind: computerevent.ProjectionOpRunMemoryRetire, Body: retireBody,
+	}}); err != nil {
+		t.Fatalf("append retire: %v", err)
+	}
+	head3, err := fx.store.Head(ctx, computerID)
+	if err != nil || head3 == nil {
+		t.Fatalf("head3: %+v err=%v", head3, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head3.Sequence, head3.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill head3: %v", err)
+	}
+	currentHead = head3
+	check("", "run-old")
+	// Corrupt catalog data is a visible refusal, never a silent hot fallback.
+	raw, err := sql.Open("sqlite", HistoryCatalogPath(fx.storePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM history_catalog_run_records WHERE rowid = (SELECT rowid FROM history_catalog_run_records WHERE computer_id=? LIMIT 1)`, computerID); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := rt.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, ""); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("mutated run-record catalog carry = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestRuntimeHistoryArchiveRuntimeCursorParity(t *testing.T) {
+	ctx := context.Background()
+	const computerID, ownerID = "computer-e2e-cursor", "user-cursor"
+	fx := newHistoryGuestFixture(t, computerID, ownerID)
+	fx.createRun(ownerID, fx.runID, fx.trajectory)
+	const agentID = "agent-cursor"
+	base := time.Date(2026, 12, 27, 14, 0, 0, 0, time.UTC)
+	appendCursor := func(runID, agent, channel string, cursor float64, at time.Time) {
+		t.Helper()
+		if _, err := fx.store.AppendRunMemoryEntry(ctx, types.RunMemoryEntry{
+			RunID: runID, OwnerID: ownerID, AgentID: agent, Kind: "rlm_inbox_cursor",
+			Summary: "cursor", Details: map[string]any{"channel_id": channel, "desk_agent_id": agent, "cursor": cursor},
+			CreatedAt: at,
+		}); err != nil {
+			t.Fatalf("append cursor %s/%s: %v", channel, runID, err)
+		}
+	}
+	appendCursor(fx.runID, agentID, "chan-a", 4, base)
+	appendCursor(fx.runID, agentID, "chan-b", 7, base.Add(time.Second))
+	appendCursor(fx.run2ID, agentID, "chan-a", 9, base.Add(2*time.Second))
+	appendCursor(fx.run2ID, "agent-other", "chan-a", 99, base.Add(3*time.Second))
+	head, err := fx.store.Head(ctx, computerID)
+	if err != nil || head == nil {
+		t.Fatalf("head: %+v err=%v", head, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head.Sequence, head.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill at head: %v", err)
+	}
+	rt, _ := fx.runtimeHandler()
+	for _, tc := range []struct {
+		owner, agent, channel string
+		want                  uint64
+	}{{ownerID, agentID, "chan-a", 9}, {ownerID, agentID, "chan-b", 7}, {ownerID, "agent-other", "chan-a", 99}, {ownerID, agentID, "missing", 0}} {
+		hot, err := fx.store.MaxInboxCursorForAgent(ctx, tc.owner, tc.agent, tc.channel)
+		if err != nil || hot != tc.want {
+			t.Fatalf("hot cursor %+v = %d err=%v", tc, hot, err)
+		}
+		callsBefore := fx.client.CallCounts()["history"]
+		got, err := rt.MaxInboxCursorForAgent(ctx, tc.owner, tc.agent, tc.channel)
+		if err != nil || got != tc.want {
+			t.Fatalf("runtime cursor %+v = %d err=%v, want %d", tc, got, err, tc.want)
+		}
+		if fx.client.CallCounts()["history"] <= callsBefore {
+			t.Fatalf("runtime cursor %+v did not use the verified archive", tc)
+		}
+	}
+	// A new cursor write leaves coverage incomplete; the runtime falls back to
+	// the complete hot store/cache and reads the new value.
+	appendCursor(fx.run2ID, agentID, "chan-a", 11, base.Add(4*time.Second))
+	if got, err := rt.MaxInboxCursorForAgent(ctx, ownerID, agentID, "chan-a"); err != nil || got != 11 {
+		t.Fatalf("incomplete fallback cursor = %d err=%v, want 11", got, err)
+	}
+	head2, err := fx.store.Head(ctx, computerID)
+	if err != nil || head2 == nil {
+		t.Fatalf("head2: %+v err=%v", head2, err)
+	}
+	if err := fx.archive.Backfill(ctx, computerID, head2.Sequence, head2.CanonicalEventHead); err != nil {
+		t.Fatalf("backfill head2: %v", err)
+	}
+	callsBefore := fx.client.CallCounts()["history"]
+	if got, err := rt.MaxInboxCursorForAgent(ctx, ownerID, agentID, "chan-a"); err != nil || got != 11 {
+		t.Fatalf("caught-up cursor = %d err=%v, want 11", got, err)
+	}
+	if fx.client.CallCounts()["history"] <= callsBefore {
+		t.Fatal("caught-up cursor did not use the authorized opaque host transport")
+	}
+	// Corrupt catalog data is a visible refusal, never a silent hot fallback.
+	raw, err := sql.Open("sqlite", HistoryCatalogPath(fx.storePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM history_catalog_run_memory WHERE entry_id = (SELECT entry_id FROM history_catalog_run_memory LIMIT 1)`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.MaxInboxCursorForAgent(ctx, ownerID, agentID, "chan-a"); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("mutated cursor catalog = %v, want ErrCorrupt", err)
+	}
 }
