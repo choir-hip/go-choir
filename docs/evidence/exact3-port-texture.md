@@ -49,12 +49,11 @@ constructs a fresh graph. We explicitly transferred only days. The two valid
   projection for the installed renderer. Never store X3WD as the only copy.
   Upstream makes no cross-release compatibility guarantee. Retain text and
   an accessible table for unsupported clients.
-- Keep source facts immutable per revision. Key local choices by viewer,
-  Texture, part and compatible input semantics, including units and range.
-  Rebuild the next graph offscreen, restore eligible choices, verify its
-  totals and series, then swap atomically. Keep the last good revision on
-  failure. Reject stale deliveries. A fork, account change or newly defined
-  unit must not inherit private state. Fixture indexes are fixed only here.
+- The earlier automatic and selective cell migration tests characterize
+  renderer behavior only. A durable reader edit forks A on the reader's
+  computer. B arriving leaves that fork pinned to A. Incorporating B requires
+  an explicit merge. Reject stale deliveries and keep the last good revision
+  on failure. Keep transient focus and playback local to the session.
 - Use the existing article reader for media, transcripts and citations.
   Use the playback clock and v4 cue IDs to select a part. Preserve manual
   exploration through seek and pause until the listener resumes following.
@@ -62,9 +61,8 @@ constructs a fresh graph. We explicitly transferred only days. The two valid
 - [X3RS and X3WD](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/docs/site/pages/sdui.md)
   solve different tasks. X3RS arranges a limited screen with registered
   islands and actions. X3WD handles local formulas, charts and controls.
-  Neither requires replacing the surrounding app. Test embedding a widget
-  in the Exact 2 reader separately from an unmodified Exact 3 app. Compare
-  the same input and revision with the existing v4 implementation.
+  Start with a clean Exact 3 app. Use Exact 2 as the reference client.
+  No source staging, render substitutions or compatibility adapter.
 - The standard mobile remote screen shows a placeholder per upstream.
   The demo uses custom native hosts. Linking the widget bridge alone proves
   no working app integration. First verify actual Web and iOS stock widget
@@ -75,6 +73,46 @@ constructs a fresh graph. We explicitly transferred only days. The two valid
   Exercise every existing theme, stacked overlays, gestures and accessibility
   without stage replacements. A widget success alone cannot clear a cutover.
   Upstream maintenance of these preview surfaces remains uncertain.
+
+## Release decision
+
+Owner sequence, 2026-12-27. These are proposed acceptance tests. Only the
+headless results above are observed. Keep the current preview separate.
+
+1. **Mobile first.** Use the same compiled fixture on iOS and Android.
+   Run the upstream [iOS](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/apps/sdui-demo/ios/SduiDemoViewController.swift#L518)
+   and [Android](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8/apps/sdui-demo/android/SduiDemoMainActivity.java#L482)
+   hosts as controls. The deciding run uses a fresh ordinary Exact 3 release
+   build with no dev channel. Fetch A, drag offline, receive B without a
+   rebuild, reject a bad frame, background, kill and reopen. Verify pixels,
+   touches, chart, accessibility and state on both devices. Document any
+   missing public mount API and smallest host binding. A custom demo success
+   alone does not establish standard integration.
+2. **Program and branch.** In a disposable fixture create a reader fork at A
+   with two days and 120 arrivals (240). Publish B separately (270). Prove
+   both reopen independently. Explicitly merge B into the fork (180). Submit
+   a chosen revision, reject it without upstream change, then exercise a
+   fresh approved proposal. Refuse stale approvals and unauthorized writes.
+   This tests the design without shipping the future submission feature.
+3. **Host and headroom.** Prove playback behind a locked screen, interruptions,
+   subscriptions, cancellation and account changes without moving shared app
+   logic into two native clients. Synchronize a cited image and chart to
+   audio, seek, take manual focus and resume. Change an inbox layout and
+   behavior during composition with no rebuild, draft loss or duplicate send.
+   Separate stock support, small platform bindings and changes requiring an
+   engine fork. Record unsupported behavior explicitly.
+4. **Parity before release.** Capture the same journeys on Exact 2 and 3
+   with matching data, device and appearance. Cover every bundled theme,
+   typography, launcher, gestures, overlays, reader citations, audio queue,
+   podcasts, takes, recording, sign-in, sync, offline recovery, notebook,
+   mail, files, settings and publishing. Include Web, iPhone and Android,
+   low-end hardware and existing account upgrades. Record latency, memory
+   and audio continuity alongside screenshots and owner acceptance.
+5. **Decide.** Stop the rewrite on a blocking mobile or program capability
+   gap. If the probe passes, port incrementally and require parity before
+   switching. An inconclusive or regressing port leaves Exact 2 as the
+   release path. Polish existing features and verify signed release builds
+   through TestFlight and Play testing before adding capabilities.
 
 ## Reproduce
 

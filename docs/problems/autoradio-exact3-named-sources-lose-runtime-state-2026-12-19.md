@@ -132,6 +132,7 @@ and links independently before removing the route. No retirement was performed.
 The [local X3WD fixture](../evidence/exact3-port-texture.md) found a different
 lifetime problem. A same-ID Rust remount retained the reader's duration and
 a stale reported arrival rate. A fresh Web graph used the new rate but reset
-the duration. Neither default knows which cells belong to the reader. Keep
-reported inputs revision-bound and restore compatible reader choices explicitly.
+the duration. Neither default knows which cells belong to the reader. The
+owner resolved authored changes at the Texture level. Preserve a fork at its
+base and merge explicitly. Cell migration alone cannot implement this.
 Real device mounts, concurrent edits and account isolation remain unproved.

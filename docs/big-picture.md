@@ -372,6 +372,19 @@ when showing newer live data. The custodian validates writes. A replay must
 never resend mail or republish a take. A new renderer should reopen the same
 revision without migrating its meaning or inheriting the author's privileges.
 
+**Authorship and reuse** (owner, 2026-12-27). A durable user edit creates or
+advances a single-owner fork on that user's computer. Record the upstream
+Texture and exact base revision. Upstream changes leave the fork intact.
+Submitting a branch proposes a change. Approval by the upstream human or
+authorized agent creates a new upstream revision with attribution. Never
+infer a merge from matching variable names. The proposed protocol is unbuilt.
+
+**Release order** (owner, 2026-12-27). First evaluate a clean, adapter-free
+Exact 3 client against [the mobile and parity tests](evidence/exact3-port-texture.md#release-decision).
+Exact 2 stays the shipping baseline until both feasibility and full parity
+are demonstrated. Then polish the current feature set for iOS v1.2 and
+Android Play. Defer new product capabilities until after those releases.
+
 **Prefer live changes.** Judge a tool by what a person can change while using
 the computer. Measure latency, memory, energy and frame pacing where users
 feel them. Compiler speed alone cannot justify losing interaction or changing

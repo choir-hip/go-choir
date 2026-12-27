@@ -155,6 +155,12 @@ A Texture is a versioned program. Constant text is the simplest result.
 Its meaning, identity, evidence and permitted operations must remain intelligible
 through Choir APIs when a renderer changes. A view may request an effect.
 Rendering, replaying or forking a program confers no authority to perform it.
+
+Each Texture has one owner. A user authoring a change to another's work
+forks from an identified revision on their own computer. Ownership attaches
+to the Texture as a whole. The user can submit a branch for review. Only
+the upstream author (human or authorized agent) may approve incorporation
+into the upstream Texture. Team ownership is outside this design.
 See [the client decision](big-picture.md#programmable-textures-and-the-client).
 
 `C3 asserted` A persistent computer is identified by stable `ComputerID` plus
