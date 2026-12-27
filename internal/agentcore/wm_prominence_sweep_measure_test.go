@@ -17,7 +17,9 @@ import (
 //  1. An automatic default ladder is not tagged as default, or an explicit horizon is not tagged declared.
 //  2. The tag is guessed from probability 0.5 instead of the writer's declaration at emission.
 //  3. The router search_discovered/search_provenance_unknown marks are dropped before the world-machine source.
-//  4. Feed polling is not distinguished from a web:read capture, or unknown read provenance becomes independent.
+//  4. Feed polling is not distinguished from a web:read capture, or unknown
+//     read provenance becomes independent; false + search_provenance_unknown
+//     loses the unknown mark, or search_provenance_known alone invents a mark.
 //  5. SweepDueWorldMachineForecasts does not return/log the snapshot aggregate, or logs IDs or raw text.
 //  6. The emitted log mixes transition counts into snapshot status totals.
 
@@ -78,6 +80,20 @@ func TestWMCaptureIngestCarriesSearchProvenanceToSource(t *testing.T) {
 	}}, t0); err != nil {
 		t.Fatalf("ingest search unknown: %v", err)
 	}
+	if err := rt.runWMCaptureIngestBatch(ctx, owner, computer, sourcegraph.ReadSourceID, []sourcegraph.CapturedItem{{
+		CaptureID: "cap-sweep-search-false-unknown", URL: "https://www.reuters.com/sweep-search-false-unknown",
+		Title: "Search false but uncertain", Summary: "Search false but uncertain",
+		Metadata: map[string]string{"search_discovered": "false", "search_provenance_unknown": "true"},
+	}}, t0); err != nil {
+		t.Fatalf("ingest search false unknown: %v", err)
+	}
+	if err := rt.runWMCaptureIngestBatch(ctx, owner, computer, sourcegraph.ReadSourceID, []sourcegraph.CapturedItem{{
+		CaptureID: "cap-sweep-known-only", URL: "https://www.reuters.com/sweep-known-only",
+		Title: "Known natural without mark", Summary: "Known natural without mark",
+		Metadata: map[string]string{"search_provenance_known": "true"},
+	}}, t0); err != nil {
+		t.Fatalf("ingest known only: %v", err)
+	}
 	if err := rt.runWMCaptureIngestBatch(ctx, owner, computer, "rss:reuters", []sourcegraph.CapturedItem{{
 		CaptureID: "cap-sweep-feed", URL: "https://www.reuters.com/sweep-feed",
 		Title: "Feed page", Summary: "Feed page",
@@ -108,6 +124,20 @@ func TestWMCaptureIngestCarriesSearchProvenanceToSource(t *testing.T) {
 	}
 	if searchUnknown.Metadata["search_discovered"] != "true" || searchUnknown.Metadata["search_provenance_unknown"] != "true" {
 		t.Fatalf("search-unknown metadata = %v, want both marks", searchUnknown.Metadata)
+	}
+	searchFalseUnknown, ok := snap.Sources[worldmachine.CaptureSourceID("cap-sweep-search-false-unknown")]
+	if !ok {
+		t.Fatal("missing search-false-unknown source")
+	}
+	if searchFalseUnknown.Metadata["search_discovered"] != "false" || searchFalseUnknown.Metadata["search_provenance_unknown"] != "true" {
+		t.Fatalf("search-false-unknown metadata = %v, want false plus unknown preserved", searchFalseUnknown.Metadata)
+	}
+	knownOnly, ok := snap.Sources[worldmachine.CaptureSourceID("cap-sweep-known-only")]
+	if !ok {
+		t.Fatal("missing known-only source")
+	}
+	if knownOnly.Metadata["search_discovered"] != "" || knownOnly.Metadata["search_provenance_unknown"] != "" {
+		t.Fatalf("known-only metadata = %v, want no invented search claim", knownOnly.Metadata)
 	}
 	feed, ok := snap.Sources[worldmachine.CaptureSourceID("cap-sweep-feed")]
 	if !ok {
