@@ -48,7 +48,9 @@ type RunHistoryPage struct {
 // sequence (then stream sequence, matching Store.ListEventsAfter), bounded by
 // limit. Coverage through throughHead/headDigest must be verified contiguous;
 // a gap, lower head or unverified catalog is refused as incomplete and never
-// returned as an empty page. Unavailable tape and corrupt records are visible
+// returned as an empty page. A catalog whose verified prefix contains a known
+// unreadable projection batch step is a visible corrupt refusal instead of an
+// incomplete hot fallback. Unavailable tape and corrupt records are visible
 // refusals; forbidden authorization is refused before any lookup.
 func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalog.Authz, runID string, after int64, limit int, throughHead uint64, headDigest string) (RunHistoryPage, error) {
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
@@ -77,7 +79,7 @@ func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalo
 	}
 	page, err := r.catalog.LookupPage(ctx, auth, identity, after, limit+1, throughHead, headDigest)
 	if err != nil {
-		return RunHistoryPage{}, err
+		return RunHistoryPage{}, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	events, err := r.verifyEntriesByHandle(ctx, auth.ComputerID, page.Entries, func(_ historycatalog.Entry, ev types.EventRecord) error {
 		if ev.RunID != runID || ev.OwnerID != identity.OwnerID {
@@ -99,8 +101,44 @@ func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalo
 	return resp, nil
 }
 
+// catalogReadError keeps ordinary incomplete coverage (catalog behind the
+// requested head, legacy coverage tables or a legacy run-memory marker) as
+// ErrIncomplete so the runtime may fall back to the complete hot store, but
+// turns a known unreadable projection batch in the catalog's verified prefix
+// into a visible ErrCorrupt refusal. The catalog expresses an unreadable step
+// as ErrIncomplete over the covered range; LastTapeStep plus a full-prefix
+// TapeCoverageStatus check uses only the catalog's public read API and never
+// modifies historycatalog.
+func (r *RunHistoryReader) catalogReadError(ctx context.Context, computerID string, err error) error {
+	if err == nil || !errors.Is(err, historycatalog.ErrIncomplete) {
+		return err
+	}
+	last, found, lastErr := r.catalog.LastTapeStep(ctx, computerID)
+	if lastErr != nil {
+		return lastErr
+	}
+	if !found {
+		return err
+	}
+	prefixErr := r.catalog.TapeCoverageStatus(ctx, computerID, last.Sequence, last.EventDigest)
+	if prefixErr == nil {
+		return err
+	}
+	if errors.Is(prefixErr, historycatalog.ErrIncomplete) {
+		return fmt.Errorf("%w: catalog knows verified steps through %d but its covered range contains an unreadable projection batch step: %v",
+			historycatalog.ErrCorrupt, last.Sequence, prefixErr)
+	}
+	return prefixErr
+}
+
 func mapHostError(err error) error {
 	switch {
+	case errors.Is(err, historycatalog.ErrCorrupt):
+		return fmt.Errorf("%w: %v", historycatalog.ErrCorrupt, err)
+	case errors.Is(err, historycatalog.ErrConflict):
+		return fmt.Errorf("%w: %v", historycatalog.ErrConflict, err)
+	case errors.Is(err, historycatalog.ErrForbidden):
+		return fmt.Errorf("%w: %v", historycatalog.ErrForbidden, err)
 	case errors.Is(err, historyarchive.ErrForbidden):
 		return fmt.Errorf("%w: host refused opaque handle for this computer: %v", historycatalog.ErrForbidden, err)
 	case errors.Is(err, historyarchive.ErrCorrupt):
@@ -109,6 +147,8 @@ func mapHostError(err error) error {
 		return fmt.Errorf("%w: host index does not hold the opaque handle: %v", historycatalog.ErrUnavailable, err)
 	case errors.Is(err, historyarchive.ErrUnavailable):
 		return fmt.Errorf("%w: %v", historycatalog.ErrUnavailable, err)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
 	default:
 		return fmt.Errorf("%w: host lookup failed: %v", historycatalog.ErrUnavailable, err)
 	}
@@ -197,7 +237,7 @@ func (r *RunHistoryReader) ReadRunEventsOfKind(ctx context.Context, auth history
 	identity := historycatalog.LogicalIdentity{Kind: RunEventsKind, Schema: RunEventsSchema, ComputerID: auth.ComputerID, OwnerID: auth.OwnerID, StreamKey: runID}
 	entries, err := r.catalog.LookupRunEventsOfKind(ctx, auth, identity, kind, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	events, err := r.verifyEntries(ctx, auth, entries)
 	if err != nil {
@@ -230,7 +270,7 @@ func (r *RunHistoryReader) ReadTrajectoryEvents(ctx context.Context, auth histor
 	}
 	entries, err := r.catalog.LookupTrajectoryWindow(ctx, auth, identity, 10000, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	events, err := r.verifyEntries(ctx, auth, entries)
 	if err != nil {
@@ -272,7 +312,7 @@ func (r *RunHistoryReader) ReadOwnerEventsAfter(ctx context.Context, auth histor
 	}
 	entries, err := r.catalog.LookupOwnerEventsAfter(ctx, auth, identity, after, limit, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	events, err := r.verifyEntries(ctx, auth, entries)
 	if err != nil {
@@ -308,7 +348,7 @@ func (r *RunHistoryReader) ReadOwnerEventsNewest(ctx context.Context, auth histo
 	}
 	entries, err := r.catalog.LookupOwnerEventsNewest(ctx, auth, identity, limit, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	events, err := r.verifyEntries(ctx, auth, entries)
 	if err != nil {
@@ -345,7 +385,7 @@ func (r *RunHistoryReader) ReadRunMemoryEntries(ctx context.Context, auth histor
 	}
 	records, err := r.catalog.LookupRunMemoryEntries(ctx, auth, ownerID, runID, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	entries, err := r.verifyRunMemoryRecords(ctx, auth, ownerID, records)
 	if err != nil {
@@ -373,7 +413,7 @@ func (r *RunHistoryReader) ReadRunMemoryEntriesForAgent(ctx context.Context, aut
 	}
 	records, err := r.catalog.LookupRunMemoryEntriesForAgent(ctx, auth, ownerID, agentID, kinds, throughHead, headDigest)
 	if err != nil {
-		return nil, err
+		return nil, r.catalogReadError(ctx, auth.ComputerID, err)
 	}
 	entries, err := r.verifyRunMemoryRecords(ctx, auth, ownerID, records)
 	if err != nil {

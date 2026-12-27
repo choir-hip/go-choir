@@ -564,7 +564,23 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   for historical reads while boot and canonical writes remain available. The
   worker classifies corruption, conflict and forbidden catalog/head state as
   wait-for-next-wake rather than retrying in a loop; a repaired tape or
-  corrected head needs a new wake (commit or restart). Catalog `Open` still
+  corrected head needs a new wake (commit or restart). All malformed source
+  record, canonicalization, digest, scope, stream identity and entry
+  validation failures in the producer and backfill now wrap a permanent
+  catalog error (and target/head conflicts `ErrConflict`) so they are never
+  retried as transient; malformed replay page JSON/type decode errors are
+  permanent too. Unreadable sealed projection batches are classified through
+  the same private/sealed/JSON-syntax rule as
+  `computerevent.resolveProjectionBatch`, so backfill with `Batch: nil`
+  records a zero-op unreadable step (coverage still refuses; no entries are
+  fabricated) while public broken payloads, validation failures and claimed
+  unreadable batches that replay authority would refuse fail closed as
+  `ErrCorrupt` with no step. Readers normalise a catalog's known unreadable
+  step from `ErrIncomplete` to a visible `ErrCorrupt` refusal, and runtime/API
+  history fallback requires `ErrIncomplete` alone (never when corruption,
+  conflict, forbidden or unavailable is also named), while ordinary
+  behind-head coverage and legacy run-memory marker incompleteness still fall
+  back to the complete hot store. Catalog `Open` still
   scans the verified step prefix once for validation, so open cost is linear
   in step count even though ordinary reads are bounded and indexed. The guest
   catalog remains one SQLite connection, so concurrent worker writes and route

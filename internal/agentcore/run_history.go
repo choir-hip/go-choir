@@ -87,6 +87,18 @@ func (rt *Runtime) historyAuth(ownerID string) historycatalog.Authz {
 	return historycatalog.Authz{ComputerID: rt.cfg.ComputerID, OwnerID: strings.TrimSpace(ownerID), Capability: historycatalog.CapabilityRead}
 }
 
+// historyIncompleteOnly reports whether an archive read error is ordinary
+// incomplete coverage that may fall back to the complete hot store. A refusal
+// that also names corruption/conflict/forbidden/unavailable must stay visible
+// even if it wraps ErrIncomplete.
+func historyIncompleteOnly(err error) bool {
+	return errors.Is(err, historycatalog.ErrIncomplete) &&
+		!errors.Is(err, historycatalog.ErrCorrupt) &&
+		!errors.Is(err, historycatalog.ErrConflict) &&
+		!errors.Is(err, historycatalog.ErrForbidden) &&
+		!errors.Is(err, historycatalog.ErrUnavailable)
+}
+
 // ListRunEventsOfKind reads one run's events of one object-graph kind from
 // the verified archive when installed and covered through the projection head,
 // falling back to the hot store only on incomplete coverage. Unavailable or
@@ -101,7 +113,7 @@ func (rt *Runtime) ListRunEventsOfKind(ctx context.Context, ownerID, runID strin
 			if err == nil {
 				return events, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -121,7 +133,7 @@ func (rt *Runtime) ListTrajectoryEvents(ctx context.Context, ownerID, trajectory
 			if err == nil {
 				return events, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -141,7 +153,7 @@ func (rt *Runtime) ListOwnerEventsAfter(ctx context.Context, ownerID string, aft
 			if err == nil {
 				return events, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -161,7 +173,7 @@ func (rt *Runtime) ListOwnerEventsNewest(ctx context.Context, ownerID string, li
 			if err == nil {
 				return events, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -189,7 +201,7 @@ func (rt *Runtime) ListRunMemoryEntries(ctx context.Context, ownerID, runID stri
 			if err == nil {
 				return entries, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -211,7 +223,7 @@ func (rt *Runtime) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, ag
 			if err == nil {
 				return entries, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}
@@ -233,7 +245,7 @@ func (rt *Runtime) ListRunEvents(ctx context.Context, ownerID, runID string, aft
 			if err == nil {
 				return page.Events, nil
 			}
-			if !errors.Is(err, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(err) {
 				return nil, err
 			}
 		}

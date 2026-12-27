@@ -306,6 +306,10 @@ type VerifiedProjectionRecord struct {
 // expected event digest and computer, both signed pin receipts, the private
 // envelope, and the decrypted projection batch. It does not trust the host
 // and never returns bytes that failed any digest, scope or signature check.
+// A private sealed batch whose authenticated plaintext fails JSON syntax is
+// returned as the zero-op unreadable stand-in, matching
+// computerevent.resolveProjectionBatch's replay authority; a public broken
+// payload or a parsed batch that fails validation remains ErrCorrupt.
 func VerifyProjectionRecord(ctx context.Context, keys computerevent.KeyResolver, cipher *computerevent.PrivateArtifactCipher, computerID, wantEventDigest string, rec *historyarchive.VerifiedRecord) (VerifiedProjectionRecord, error) {
 	if keys == nil || cipher == nil || rec == nil {
 		return VerifiedProjectionRecord{}, fmt.Errorf("%w: keys, cipher and record are required", historycatalog.ErrCorrupt)
@@ -364,7 +368,8 @@ func VerifyProjectionRecord(ctx context.Context, keys computerevent.KeyResolver,
 		return VerifiedProjectionRecord{}, fmt.Errorf("%w: pin receipt length does not match returned bytes", historycatalog.ErrCorrupt)
 	}
 	plaintext := rec.PayloadEnvelope
-	if event.PrivacyClass == "private" {
+	sealed := projectionPayloadSealed(event.PrivacyClass)
+	if sealed {
 		md, err := computerevent.InspectPrivateArtifactEnvelope(rec.PayloadEnvelope)
 		if err != nil {
 			return VerifiedProjectionRecord{}, fmt.Errorf("%w: private envelope: %v", historycatalog.ErrCorrupt, err)
@@ -379,6 +384,24 @@ func VerifyProjectionRecord(ctx context.Context, keys computerevent.KeyResolver,
 	}
 	batch, err := computerevent.DecodeProjectionBatch(plaintext)
 	if err != nil {
+		var syntax *json.SyntaxError
+		if sealed && errors.As(err, &syntax) {
+			// Match computerevent resolveProjectionBatch's real replay
+			// authority: only an authenticated private sealed projection
+			// batch whose plaintext fails JSON syntax is the no-change
+			// unreadable stand-in. A public payload or a batch that parses and
+			// fails validation still fails closed below.
+			return VerifiedProjectionRecord{
+				Event: event,
+				Batch: computerevent.ProjectionBatch{
+					Version: computerevent.ProjectionBatchV2, ProjectorVersion: computerevent.ProjectorVersionV2,
+					ComputerID: event.ComputerID, EventID: event.EventID,
+					EventDigest: wantEventDigest, Unreadable: true,
+				},
+				EventJSON: rec.EventJSON, PayloadEnvelope: rec.PayloadEnvelope,
+				EventReceiptJSON: rec.EventReceiptJSON, PayloadReceiptJSON: rec.PayloadReceiptJSON, Locator: loc,
+			}, nil
+		}
 		return VerifiedProjectionRecord{}, fmt.Errorf("%w: decode projection batch: %v", historycatalog.ErrCorrupt, err)
 	}
 	if batch.ComputerID != computerID || batch.EventID != event.EventID {
@@ -393,6 +416,17 @@ func VerifyProjectionRecord(ctx context.Context, keys computerevent.KeyResolver,
 		Event: event, Batch: batch, EventJSON: rec.EventJSON, PayloadEnvelope: rec.PayloadEnvelope,
 		EventReceiptJSON: rec.EventReceiptJSON, PayloadReceiptJSON: rec.PayloadReceiptJSON, Locator: loc,
 	}, nil
+}
+
+// projectionPayloadSealed mirrors computerevent.resolveProjectionBatch's
+// privacy normalization: empty and owner privacy are public; only private is
+// sealed with the guest cipher.
+func projectionPayloadSealed(privacy string) bool {
+	privacy = strings.TrimSpace(privacy)
+	if privacy == "" || privacy == "owner" {
+		return false
+	}
+	return privacy == "private"
 }
 
 // VerifyProjectionRecordDigestsOnly verifies the event, both signed pin

@@ -2,6 +2,7 @@ package historyread
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,7 +34,7 @@ func BackfillProjectionHistory(ctx context.Context, catalog *historycatalog.Cata
 		return nil
 	}
 	if !computerevent.IsSHA256(targetHeadDigest) {
-		return errors.New("history read: backfill target head digest is required")
+		return fmt.Errorf("%w: backfill target head digest is required", historycatalog.ErrConflict)
 	}
 	last, found, err := catalog.LastTapeStep(ctx, computerID)
 	if err != nil {
@@ -57,10 +58,10 @@ func BackfillProjectionHistory(ctx context.Context, catalog *historycatalog.Cata
 	for after < targetSequence {
 		page, err := source.EventsPage(ctx, computerID, after, computerevent.EventReplayPageSize)
 		if err != nil {
-			return fmt.Errorf("history read: backfill replay page after %d: %w", after, err)
+			return backfillPageError(after, err)
 		}
 		if len(page) == 0 {
-			return fmt.Errorf("%w: replay page is empty at sequence %d before target %d", historycatalog.ErrIncomplete, after, targetSequence)
+			return fmt.Errorf("%w: replay page is empty at sequence %d before target %d", historycatalog.ErrCorrupt, after, targetSequence)
 		}
 		for _, durable := range page {
 			event := durable.Request.Event
@@ -68,7 +69,7 @@ func BackfillProjectionHistory(ctx context.Context, catalog *historycatalog.Cata
 				return fmt.Errorf("%w: replay event computer mismatch", historycatalog.ErrCorrupt)
 			}
 			if event.Sequence != after+1 {
-				return fmt.Errorf("%w: replay sequence gap at %d after %d", historycatalog.ErrIncomplete, after+1, after)
+				return fmt.Errorf("%w: replay sequence gap at %d after %d", historycatalog.ErrCorrupt, after+1, after)
 			}
 			if event.PreviousHead != prevDigest {
 				return fmt.Errorf("%w: replay lineage mismatch at sequence %d", historycatalog.ErrCorrupt, event.Sequence)
@@ -78,18 +79,18 @@ func BackfillProjectionHistory(ctx context.Context, catalog *historycatalog.Cata
 			}
 			eventJSON, err := event.CanonicalBytes()
 			if err != nil {
-				return fmt.Errorf("history read: canonical replay event: %w", err)
+				return fmt.Errorf("%w: canonical replay event: %v", historycatalog.ErrCorrupt, err)
 			}
 			digest, err := event.Digest()
 			if err != nil {
-				return err
+				return fmt.Errorf("%w: replay event digest: %v", historycatalog.ErrCorrupt, err)
 			}
 			if durable.Request.EventDigest != "" && durable.Request.EventDigest != digest {
 				return fmt.Errorf("%w: replay event digest mismatch at sequence %d", historycatalog.ErrCorrupt, event.Sequence)
 			}
 			receiptJSON, err := durable.Receipt.CanonicalBytes()
 			if err != nil {
-				return fmt.Errorf("history read: canonical event head receipt: %w", err)
+				return fmt.Errorf("%w: canonical event head receipt: %v", historycatalog.ErrCorrupt, err)
 			}
 			rec := store.ProjectionHistoryRecord{
 				ComputerID: computerID, Sequence: event.Sequence, EventID: event.EventID,
@@ -109,12 +110,21 @@ func BackfillProjectionHistory(ctx context.Context, catalog *historycatalog.Cata
 				break
 			}
 		}
-		if after < targetSequence && len(page) == 0 {
-			return fmt.Errorf("%w: replay ended at %d before target %d", historycatalog.ErrIncomplete, after, targetSequence)
-		}
 	}
 	if prevDigest != targetHeadDigest {
-		return fmt.Errorf("%w: backfill ended at %s not target %s", historycatalog.ErrIncomplete, prevDigest, targetHeadDigest)
+		return fmt.Errorf("%w: backfill ended at %s not target %s", historycatalog.ErrConflict, prevDigest, targetHeadDigest)
 	}
 	return nil
+}
+
+// backfillPageError classifies malformed replay page transport/decode errors
+// as permanent corruption while leaving ordinary transport/index failures
+// transient for a retry.
+func backfillPageError(after uint64, err error) error {
+	var syntax *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntax) || errors.As(err, &typeErr) {
+		return fmt.Errorf("%w: backfill replay page after %d is malformed: %w", historycatalog.ErrCorrupt, after, err)
+	}
+	return fmt.Errorf("history read: backfill replay page after %d: %w", after, err)
 }

@@ -56,7 +56,7 @@ func NewProjectionRecorder(catalog *historycatalog.Catalog, lookup HostLookup, c
 // RecordProjectionHistory implements store.ProjectionHistoryRecorder.
 func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record store.ProjectionHistoryRecord) error {
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
-		return errors.New("history read: recorder is not configured")
+		return fmt.Errorf("%w: recorder is not configured", historycatalog.ErrCorrupt)
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -64,25 +64,25 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 		}
 	}
 	if strings.TrimSpace(record.ComputerID) != r.computerID {
-		return fmt.Errorf("history read: record computer %q does not match recorder %q", record.ComputerID, r.computerID)
+		return fmt.Errorf("%w: record computer %q does not match recorder %q", historycatalog.ErrCorrupt, record.ComputerID, r.computerID)
 	}
 	if record.Sequence == 0 || !computerevent.IsSHA256(record.EventDigest) {
-		return errors.New("history read: record needs a positive sequence and event digest")
+		return fmt.Errorf("%w: record needs a positive sequence and event digest", historycatalog.ErrCorrupt)
 	}
 	event, err := computerevent.DecodeHistoricEvent(record.EventJSON)
 	if err != nil {
-		return fmt.Errorf("history read: decode event: %w", err)
+		return fmt.Errorf("%w: decode event: %v", historycatalog.ErrCorrupt, err)
 	}
 	digest, err := event.Digest()
 	if err != nil || digest != record.EventDigest {
-		return fmt.Errorf("history read: event digest does not match record")
+		return fmt.Errorf("%w: event digest does not match record", historycatalog.ErrCorrupt)
 	}
 	if event.ComputerID != r.computerID || event.Sequence != record.Sequence || event.EventID != record.EventID || string(event.EventKind) != record.EventKind {
-		return fmt.Errorf("history read: event scope does not match record")
+		return fmt.Errorf("%w: event scope does not match record", historycatalog.ErrCorrupt)
 	}
 	canonicalEvent, err := event.CanonicalBytes()
 	if err != nil || !bytes.Equal(canonicalEvent, record.EventJSON) {
-		return fmt.Errorf("history read: event bytes are not canonical")
+		return fmt.Errorf("%w: event bytes are not canonical", historycatalog.ErrCorrupt)
 	}
 	pins, err := r.verifyEventHeadReceipt(record, event)
 	if err != nil {
@@ -107,11 +107,14 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 	}
 	handle, err := historyarchive.RecordHandle(record.EventDigest)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: record handle: %v", historycatalog.ErrCorrupt, err)
 	}
 	hostRecord, err := r.lookup.Lookup(ctx, r.computerID, handle)
 	if err != nil {
-		return fmt.Errorf("history read: host lookup for opaque handle: %w", err)
+		return mapHostError(err)
+	}
+	if hostRecord == nil {
+		return fmt.Errorf("%w: host returned an empty record for handle", historycatalog.ErrCorrupt)
 	}
 	if !bytes.Equal(hostRecord.EventJSON, record.EventJSON) {
 		return fmt.Errorf("%w: host event bytes do not match the finalized event", historycatalog.ErrCorrupt)
@@ -121,14 +124,20 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 	}
 	eventReceiptDigest := pins[0]
 	payloadReceiptDigest := pins[1]
-	unreadable := record.Batch != nil && record.Batch.Unreadable
-	var step historycatalog.TapeStep
-	var entries []historycatalog.BatchEntry
-	if unreadable {
-		if err := VerifyProjectionRecordDigestsOnly(ctx, r.keys, r.computerID, hostRecord); err != nil {
-			return err
+	// Verify the host sealed record against the same replay authority the
+	// store uses: a private sealed batch whose plaintext fails JSON syntax is
+	// the no-change unreadable stand-in; every other payload or validation
+	// failure is corrupt. Both live/recovery records and backfill records
+	// with Batch nil pass through this one classification.
+	verified, err := VerifyProjectionRecord(ctx, r.keys, r.cipher, r.computerID, record.EventDigest, hostRecord)
+	if err != nil {
+		return err
+	}
+	if verified.Batch.Unreadable {
+		if record.Batch != nil && !sameProjectionBatch(*record.Batch, verified.Batch) {
+			return fmt.Errorf("%w: host projection batch is unreadable under replay authority but the applied batch differs", historycatalog.ErrCorrupt)
 		}
-		step = historycatalog.TapeStep{
+		step := historycatalog.TapeStep{
 			ComputerID: r.computerID, Sequence: event.Sequence, EventID: event.EventID,
 			EventDigest: record.EventDigest, PreviousHead: event.PreviousHead,
 			EventKind: string(event.EventKind), PrivacyClass: event.PrivacyClass,
@@ -137,44 +146,39 @@ func (r *ProjectionRecorder) RecordProjectionHistory(ctx context.Context, record
 			EventPinReceiptDigest:  eventReceiptDigest, PayloadPinReceiptDigest: payloadReceiptDigest,
 			OpCount: 0, Unreadable: true, RecordedAt: recordedAt,
 		}
-	} else {
-		verified, err := VerifyProjectionRecord(ctx, r.keys, r.cipher, r.computerID, record.EventDigest, hostRecord)
-		if err != nil {
-			return err
-		}
-		if record.Batch != nil && !sameProjectionBatch(*record.Batch, verified.Batch) {
-			return fmt.Errorf("%w: host projection batch differs from the applied batch", historycatalog.ErrCorrupt)
-		}
-		entries, err = r.extractEntries(verified.Batch, handle, verified.Event, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
-		if err != nil {
-			return err
-		}
-		for i := range entries {
-			entries[i].EventReceiptJSON = hostRecord.EventReceiptJSON
-			entries[i].PayloadReceiptJSON = hostRecord.PayloadReceiptJSON
-		}
-		memory, retires, merr := r.extractRunMemory(verified.Batch, handle, verified.Event, record.EventDigest, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
-		if merr != nil {
-			return merr
-		}
-		step = historycatalog.TapeStep{
-			ComputerID: r.computerID, Sequence: event.Sequence, EventID: event.EventID,
-			EventDigest: record.EventDigest, PreviousHead: event.PreviousHead,
-			EventKind: string(event.EventKind), PrivacyClass: event.PrivacyClass,
-			PayloadDigest:          event.PayloadCommitment,
-			EventHeadReceiptDigest: shaHex(record.EventHeadReceiptJSON),
-			EventPinReceiptDigest:  eventReceiptDigest, PayloadPinReceiptDigest: payloadReceiptDigest,
-			OpCount: len(verified.Batch.Ops), RecordedAt: recordedAt,
-		}
-		return r.catalog.RecordBatchWithRunMemory(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries, memory, retires)
+		return r.catalog.RecordBatch(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, nil)
 	}
-	return r.catalog.RecordBatch(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries)
+	if record.Batch != nil && !sameProjectionBatch(*record.Batch, verified.Batch) {
+		return fmt.Errorf("%w: host projection batch differs from the applied batch", historycatalog.ErrCorrupt)
+	}
+	entries, err := r.extractEntries(verified.Batch, handle, verified.Event, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
+	if err != nil {
+		return err
+	}
+	for i := range entries {
+		entries[i].EventReceiptJSON = hostRecord.EventReceiptJSON
+		entries[i].PayloadReceiptJSON = hostRecord.PayloadReceiptJSON
+	}
+	memory, retires, merr := r.extractRunMemory(verified.Batch, handle, verified.Event, record.EventDigest, record.Sequence, eventReceiptDigest, payloadReceiptDigest)
+	if merr != nil {
+		return merr
+	}
+	step := historycatalog.TapeStep{
+		ComputerID: r.computerID, Sequence: event.Sequence, EventID: event.EventID,
+		EventDigest: record.EventDigest, PreviousHead: event.PreviousHead,
+		EventKind: string(event.EventKind), PrivacyClass: event.PrivacyClass,
+		PayloadDigest:          event.PayloadCommitment,
+		EventHeadReceiptDigest: shaHex(record.EventHeadReceiptJSON),
+		EventPinReceiptDigest:  eventReceiptDigest, PayloadPinReceiptDigest: payloadReceiptDigest,
+		OpCount: len(verified.Batch.Ops), RecordedAt: recordedAt,
+	}
+	return r.catalog.RecordBatchWithRunMemory(ctx, verifier, step, hostRecord.EventReceiptJSON, hostRecord.PayloadReceiptJSON, entries, memory, retires)
 }
 
 func (r *ProjectionRecorder) verifyEventHeadReceipt(record store.ProjectionHistoryRecord, event computerevent.Event) ([]string, error) {
 	var receipt computerevent.Receipt
 	if err := json.Unmarshal(record.EventHeadReceiptJSON, &receipt); err != nil {
-		return nil, fmt.Errorf("history read: decode event head receipt: %w", err)
+		return nil, fmt.Errorf("%w: decode event head receipt: %v", historycatalog.ErrCorrupt, err)
 	}
 	if receipt.ReceiptKind != "EventHeadReceipt" || receipt.Issuer != "corpusd" {
 		return nil, fmt.Errorf("%w: event head receipt kind or issuer", historycatalog.ErrCorrupt)
@@ -317,9 +321,12 @@ func (r *ProjectionRecorder) extractEntries(batch computerevent.ProjectionBatch,
 				Kind: kind, Schema: schema, ComputerID: r.computerID, OwnerID: owner, StreamKey: streamKey,
 			}
 			if err := identity.Validate(); err != nil {
-				return fmt.Errorf("history read: projection stream for op %d: %w", opIndex, err)
+				return fmt.Errorf("%w: projection stream for op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
 			}
 			entry := base
+			if err := entry.Validate(); err != nil {
+				return fmt.Errorf("%w: projection entry for op %d: %v", historycatalog.ErrCorrupt, opIndex, err)
+			}
 			out = append(out, historycatalog.BatchEntry{
 				Identity: identity, Entry: entry,
 				EventReceiptJSON: nil, PayloadReceiptJSON: nil,

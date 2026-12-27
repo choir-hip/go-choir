@@ -2,7 +2,6 @@ package agentcore
 
 import (
 	"context"
-	"errors"
 	"log"
 	"net/http"
 	"sort"
@@ -89,7 +88,7 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 				writeAPIJSON(w, http.StatusOK, resp)
 				return
 			}
-			if !errors.Is(aerr, historycatalog.ErrIncomplete) {
+			if !historyIncompleteOnly(aerr) {
 				log.Printf("runtime api: archive run events: %v", aerr)
 				writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
 				return
