@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-30T12:00Z
 evidence_source: Physical Moto release app screenshots, process IDs and adb reverse mappings
-status: open
+status: settled
+settled: 2026-12-27T10:15Z
+outcome: true
+evidence: Fresh physical processes with both fixture endpoints stopped restored 240 and 630, then 360 and 630. See docs/evidence/exact3-port-texture.md for the platform-specific receipts.
+brier: 0.1225
 ---
 In two independent fixture documents using the same cell name days, save
 the original at two days (240) and corrected at seven (630). Remove their

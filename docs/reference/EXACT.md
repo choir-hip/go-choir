@@ -1,9 +1,59 @@
 # EXACT: the reference for building Autoradio's app on Exact
 
-**Supported baseline, 2026-12-27.** Use Exact 2 for Web, iOS and Android,
-including fixes and new shared work. The December 25 pivot below is historical.
-Do not advance the preview or change pins to follow upstream main. See the
-[client decision](../big-picture.md#programmable-textures-and-the-client).
+## Exact 3 experiments for Autoradio 1
+
+Owner direction, 2026-12-27. [K26](../definitions/choir-exact-mobile-and-release-2026-12-27.md)
+tests clean Exact 3 at `f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8`.
+Exact 2 remains the shipping reference. Keep the adapter preview parked.
+For each experiment update this section with the question, observed result,
+limit and consequence for Autoradio 1. Keep the commands, failed controls,
+pins and device receipts in [the experiment record](../evidence/exact3-port-texture.md).
+Distinguish an upstream demo, an ordinary app with an extension, and a
+production client. A successful demo answers only the question it exercised.
+
+| Question | What happened | Consequence for Autoradio 1 |
+|---|---|---|
+| Does a stock widget tag load an article? | Both stock release hosts displayed the fallback. Upstream showcases could mount the chart. | The host must supply a source, session and mount. Keep that work in one reusable binding per platform. |
+| Can a downloaded program change the calculation? | Both ordinary release apps with public view modules mounted the same X3WD bytes. The slider worked disconnected. | Keep expressions and series in the Texture. Android used the upstream demo chart class. A supported chart host is still needed. |
+| Which values survive a revision? | A stable message ID migrated matching cells, including an obsolete arrival rate. With only days mutable and the rate in both expressions, both phones showed 630 for seven days. | Declare deliberate interaction state. Replace published facts with their revision. Never infer an authorship or merge policy from the cell names. |
+| What if a download is damaged? | Reusing one widget hash quarantined good revisions too. A hash derived from actual bytes let a good revision follow two refusals on both devices. | Separate logical identity, content identity and request order. A quarantine key alone grants no trust. |
+| Can the phone reopen offline? | Two fixture documents restored 240 and 630 after process death. Moving one produced 360 and 630. The hosts used separate local files and bridge sessions. | A cached frame plus explicit interaction state can work. Keep canonical source, revision, owner and branch in Choir. Account separation, schema migration and shared-host isolation remain unproved. |
+
+### Design the screen as a Texture
+
+Start with the task a person is doing. Autoradio, Autopaper, Notebook and
+Mail should each have a versioned Texture defining the surface, with layout
+in Exact. Let the program read a typed snapshot and send named actions to
+the owning service. Keep audio, drafts, selection and window placement alive
+while replacing the view. The host owns device permissions, focus, safe
+storage, audio continuity and window management. The service checks
+authority on every operation. A layout change cannot grant permission,
+start playback, send mail or publish a draft by replay.
+
+Use one owner per Texture. A durable edit by another person forks the whole
+program on their computer. Submitting that revision requires upstream
+approval. Keep temporary gestures separate. If a screen needs a compiled
+exception, record the missing capability, the same input and action
+contract, and a test for removing the exception. Avoid a second domain model.
+
+**Next experiment.** Open Autoradio mid-segment. Give the player priority
+and show one Playing Next queue. Keep public listening and enqueue actions
+available. Omit the duplicate “Play the public paper” panel above the player.
+Edit the layout while listening, then change the queue. Measure from saving
+the edit to the first visible updated frame on the same device. Record
+compile, transport and paint separately where observable. Show that focus,
+queue order, position and playback survive, and that an invalid edit leaves
+the previous view usable. Distinguish a data update from structural layout
+replacement. A local preview should let the owner repeat this loop without
+a client rebuild, app restart or deployment.
+
+Then try an Autopaper article, a Notebook selection and an unsent Mail
+draft. Record what the same machinery can carry across all four. For
+desktop, exercise opening, moving, resizing, focusing and restoring windows
+without losing work. Preserve the useful mobile navigation, themes and
+readability. Evaluate differences by the tasks they improve.
+
+## Exact 2 shipping reference
 
 Pinned: `expo/exact` at commit `69f7664971408e43c69ccf5613ce195e65bc3f61`
 (upstream `exact2-release`, 2026-12-24 22:29 -0500; `mobile/exact.pin`), moved on 2026-12-25 from

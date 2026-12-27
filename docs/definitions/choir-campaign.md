@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -314,15 +314,15 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
     believed_state: Both providers preserved seven days and accepted the corrected published formula. Both platforms isolated rejected bytes by content and accepted a valid update.
-    main_uncertainty: Can the reader reopen offline and recover from a bad revision on both platforms without losing or crossing documents?
-    next_observation: Test offline re-entry and identity isolation. Match the Moto Exact 2 launcher and appearance walk on iPhone and Web.
+    main_uncertainty: Can an Autoradio Texture change layout live while preserving the current activity and queue?
+    next_observation: Measure a live Autoradio edit and record the result in EXACT.md. Match the Moto walk on iPhone and Web.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Run /goal docs/definitions/choir-exact-mobile-and-release-2026-12-27.md from its current card. P0 health interrupts take precedence.
 receipts: []

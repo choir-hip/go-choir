@@ -650,3 +650,39 @@ dd5be2b6a997a3c9bf07d056eaf8031f51e331f3da3e663d8476f3dcc08a5f6a  labcards3.png
 871b531869c48b385ec0b7fc110554fe1cace833e9b7c69845de83cfcae47f19  labcards4.png
 8a950333d2dff8f358e42861a02bf5fd1d625c4c12661138b0b4bb579a337df5  labcards5.png
 ```
+
+### Two documents after process death
+
+Both experiments use the same original.bin (196 bytes) and corrected.bin
+(220 bytes) from the recipe above. The two fixture identities each get a
+bridge and private file. The first cell is days by construction. Neither
+probe relies on a shared live session after termination.
+
+| Host | Seed | Stop and reopen | Change only Original |
+|---|---|---|---|
+| Moto | Two item-entry instances. Drag to two and seven, then Save on each. | Remove adb reverse for 18798 and 18799 and stop the length-prefixed server. Force-stop the test package. PID 20248 to 20481, COLD, 215 ms. Both charts visible at 240 and 630. | Drag to three. 360 and 630 persisted through Home and hot return (74 ms). |
+| iPhone | One item-entry hosts two trees. Download corrected via HTTP on 18793, original on 18797. Set two and seven by UIControl. | Stop both servers. Launch with --terminate-existing. Device receipt below. | Automated change to three. View labels and slider values inspected, no pixel assertion. |
+
+Android used AtomicFile in noBackupFilesDir. The test AAR includes the demo
+VectorChartView. iOS wrote protected atomic JSON into Application Support.
+The outer iOS provider still attempts an initial network refresh. Restoring
+the two trees succeeds independently of it. No platform-wide network setting
+changed. This is local cache feasibility with explicit fixture saves, not a
+single shared cold-start implementation. No account, fork, autosave or
+interrupted-write guarantee follows. The transport ports are test keys only.
+
+```text
+Android APK 2107c8daee2af5ed073f0265521f608ee6333a949eac6623fac00e798a601136
+iOS framework before signing a8967b73b8df4b0f56eefa6cec91ba5fd370ba52955b1a9d68d394eaad60e11d
+pid=14169 waiting id=1 days=-1.0 labels=[] | id=2 days=-1.0 labels=[]
+pid=14169 saved id=1 days=2.0 labels=["Containers waiting", "240"] | id=2 days=7.0 labels=["Containers waiting", "630"]
+pid=14171 restored id=1 days=2.0 labels=["Containers waiting", "240"] | id=2 days=7.0 labels=["Containers waiting", "630"]
+pid=14171 changed id=1 days=3.0 labels=["Containers waiting", "360"] | id=2 days=7.0 labels=["Containers waiting", "630"]
+```
+
+**Accessibility gap.** Android UI Automator exposed each total but both
+SeekBars had empty text and content descriptions. The fixture lacks an
+explicit accessible name. The pinned Android ExactSduiTreeView.java also
+reads and discards the projected ariaLabel (line 835). The Swift tree applies
+it (line 941). Verify an explicitly labelled control end to end before
+choosing the binding. Actual screen-reader use remains untested.

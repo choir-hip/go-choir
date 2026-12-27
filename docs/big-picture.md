@@ -379,6 +379,16 @@ Submitting a branch proposes a change. Approval by the upstream human or
 authorized agent creates a new upstream revision with attribution. Never
 infer a merge from matching variable names. The proposed protocol is unbuilt.
 
+**Texture-first surfaces** (owner, 2026-12-27). Design Autoradio, Autopaper,
+Notebook and Mail as programs with layout in Exact. Keep the service API
+and the durable work independent of the rendering technology. Prove a
+change can become visible in the running app while the user keeps working.
+An exception needs a reason and a path back to the same Texture model.
+Use Exact 2 to identify capabilities and design strengths. Improve awkward
+layouts and desktop window behavior. Omit the redundant public-paper panel
+above the player while retaining its useful actions. See the
+[experiment log and next test](reference/EXACT.md#exact-3-experiments-for-autoradio-1).
+
 **Release order** (owner, 2026-12-27). First evaluate a clean, adapter-free
 Exact 3 client against [the mobile and parity tests](evidence/exact3-port-texture.md#release-decision).
 Exact 2 stays the shipping baseline until both feasibility and full parity

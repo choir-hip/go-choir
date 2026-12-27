@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-30T12:00Z
 evidence_source: Independent devicectl process and container receipts on the paired physical iPhone, fixture server logs
-status: open
+status: settled
+settled: 2026-12-27T10:15Z
+outcome: true
+evidence: Fresh physical processes with both fixture endpoints stopped restored 240 and 630, then 360 and 630. See docs/evidence/exact3-port-texture.md for the platform-specific receipts.
+brier: 0.1225
 ---
 An isolated iPhone diagnostic can save two port programs and durations and
 reopen them from device storage after termination with both fixture servers

@@ -125,15 +125,15 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: After M3 parity ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
     believed_state: Both providers preserved seven days and accepted the corrected published formula. Both platforms isolated rejected bytes by content and accepted a valid update.
-    main_uncertainty: Can the reader reopen offline and recover from a bad revision on both platforms without losing or crossing documents?
-    next_observation: Test offline re-entry and identity isolation. Match the Moto Exact 2 launcher and appearance walk on iPhone and Web.
+    main_uncertainty: Can an Autoradio Texture change layout live while preserving the current activity and queue?
+    next_observation: Measure a live Autoradio edit and record the result in EXACT.md. Match the Moto walk on iPhone and Web.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Review the public bindings and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []
@@ -161,7 +161,14 @@ upstream approval, a rejected update, playback-driven visuals, manual focus,
 and inbox edits with a surviving draft. Test account changes, cancellation,
 lock-screen playback and offline recovery. M3 requires the full linked matrix,
 including every theme, accessibility and owner review on matched hardware.
-Preserve functional, visual and accessibility parity. Defer finishing touches
+Preserve workflows, visual quality and accessibility. Record intentional
+differences and verify that useful actions remain reachable. Omit the
+duplicate public-paper panel above the player. Test one Playing Next queue.
+Improve desktop focus, resizing and restoration. Carry the lessons of each
+probe into [EXACT.md](../reference/EXACT.md#exact-3-experiments-for-autoradio-1).
+Start with an editable Autoradio Texture and measure save to visible change.
+Reuse the model for Autopaper, Notebook and Mail. Give any special case a
+reintegration test. Defer finishing touches
 to M4. As soon as M3 passes, ship without waiting for store builds or M4.
 
 ## M3.5 — One public Web client
