@@ -113,8 +113,8 @@ func TestWMCaptureIngestCarriesSearchProvenanceToSource(t *testing.T) {
 	if !ok {
 		t.Fatal("missing feed source")
 	}
-	if feed.Metadata["search_discovered"] != "false" {
-		t.Fatalf("feed metadata = %v, want search_discovered=false", feed.Metadata)
+	if feed.Metadata["search_discovered"] != "" || feed.Metadata["search_provenance_unknown"] != "" {
+		t.Fatalf("feed metadata = %v, want no inferred search claim from absent metadata", feed.Metadata)
 	}
 	readUnknown, ok := snap.Sources[worldmachine.CaptureSourceID("cap-sweep-read-unknown")]
 	if !ok {

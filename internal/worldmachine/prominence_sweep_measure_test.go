@@ -328,8 +328,12 @@ func TestProminenceSweepWitnessClassificationConservativelyHandlesMixedAndIncomp
 	if h1.Met.Total != 6 || h1.Met.Declared != 6 {
 		t.Fatalf("met/declared = %d/%d, want 6/6", h1.Met.Total, h1.Met.Declared)
 	}
-	if h1.MetWitness.OwnSearchOnly != 1 || h1.MetWitness.Independent != 2 || h1.MetWitness.Unknown != 3 {
-		t.Fatalf("met witness = %+v, want search_only=1 independent=2 unknown=3", h1.MetWitness)
+	// From only the stored settlement witness and no extra source traversal,
+	// own-search-only and independent cannot be established for any met
+	// forecast; every met outcome stays conservatively unknown even when its
+	// source metadata is explicit search or explicitly non-search.
+	if h1.MetWitness.OwnSearchOnly != 0 || h1.MetWitness.Independent != 0 || h1.MetWitness.Unknown != 6 {
+		t.Fatalf("met witness = %+v, want search_only=0 independent=0 unknown=6", h1.MetWitness)
 	}
 }
 
