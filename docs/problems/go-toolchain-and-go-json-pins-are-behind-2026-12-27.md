@@ -65,9 +65,11 @@ Preregistered claim: `20261227T0244Z-go-1-27-5-and-go-json-v1-27-2`.
   check now also refuses a module `toolchain` or CI `go-version` pin that
   disagrees with flake.nix.
 - F3: `go.mod` has `toolchain go1.27.5`, keeps `go 1.26.2`, and requires
-  `github.com/go-json-experiment/json v1.27.2` with its sums in `go.sum` and
-  `cmd/desktop/go.sum`; `cmd/desktop/go.mod` keeps its language floor and uses
-  the same toolchain; no other dependency is upgraded.
+  `github.com/go-json-experiment/json v1.27.2` with its sums in `go.sum`;
+  `cmd/desktop/go.mod` keeps its `go 1.26.2` language floor and uses the same
+  toolchain (after the later Wails v3.2.0 desktop integration tidied against
+  the combined root, desktop `go.sum` no longer carries the go-json sum); no
+  other dependency is upgraded by this commit.
 - F4: every explicit CI Go pin in `.github/workflows/ci.yml` is `1.27.5`;
   `setup-go-build-cache` still reads `go.mod`.
 - F5: `commonGoArgs.vendorHash` in `flake.nix` matches the new module set,

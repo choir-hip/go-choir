@@ -1,20 +1,23 @@
 package main
 
-// Failure list for the desktop toolchain upgrade (written before the module
-// edits, per the repo testing rule):
+// Failure list for the desktop toolchain upgrade:
 //
-//  1. go.mod must require Go 1.27.5, not 1.26.2, and Wails v3.2.0, not a beta.
+//  1. Root and cmd/desktop go.mod share the language floor `go 1.26.2` and
+//     the explicit `toolchain go1.27.5` required by the compiler guard;
+//     Wails must be the exact stable v3.2.0 tag, not a beta.
 //  2. The local root replacement `replace github.com/yusefmosiah/go-choir => ../..`
 //     must stay in place; this module builds against the checkout.
-//  3. The Wails v3.2.0 graph needs github.com/ebitengine/purego v0.11.3,
-//     golang.org/x/term v0.46.0 and github.com/klauspost/compress v1.20.2;
-//     beta-only github.com/adrg/xdg, github.com/mattn/go-colorable and
-//     github.com/go-json-experiment/json must be gone.
-//  5. Go 1.27 requires macOS 13 Ventura or later, so build.sh's minimum macOS
+//  3. The Wails v3.2.0 module graph carries github.com/ebitengine/purego,
+//     golang.org/x/term and github.com/klauspost/compress; beta-only
+//     github.com/adrg/xdg, github.com/mattn/go-colorable and
+//     github.com/go-json-experiment/json are gone. Presence is tested, not
+//     incidental transitive versions, because the shared root graph may select
+//     valid newer minimums.
+//  4. Go 1.27 requires macOS 13 Ventura or later, so build.sh's minimum macOS
 //     pin and the README/config/Info.plist deployment target must move from
 //     12.0 to 13.0 together.
-//  6. The test README requirements and Wails version section must name Go
-//     1.27.5+ and stable v3.2.0, not Go 1.25+ and beta.26.
+//  5. README requirements and the Wails version section must name macOS 13+,
+//     Go 1.27.5+ and stable v3.2.0, not Go 1.25+ and beta.26.
 
 import (
 	"os"
@@ -41,20 +44,44 @@ func requireDesktopLine(t *testing.T, name, text string, want string) {
 	t.Errorf("%s: missing exact line %q", name, want)
 }
 
+func requireDesktopModule(t *testing.T, name, text, module string) {
+	t.Helper()
+	prefix := module + " "
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), prefix) {
+			return
+		}
+	}
+	t.Errorf("%s: missing requirement on %s", name, module)
+}
+
 func TestDesktopToolchainPins(t *testing.T) {
 	goMod := desktopTestFile(t, "go.mod")
-	requireDesktopLine(t, "go.mod", goMod, "go 1.27.5")
+	rootGoMod := desktopTestFile(t, "../../go.mod")
+	for _, mod := range []struct {
+		name string
+		text string
+	}{
+		{"go.mod", goMod},
+		{"../../go.mod", rootGoMod},
+	} {
+		requireDesktopLine(t, mod.name, mod.text, "go 1.26.2")
+		requireDesktopLine(t, mod.name, mod.text, "toolchain go1.27.5")
+	}
 	requireDesktopLine(t, "go.mod", goMod, "github.com/wailsapp/wails/v3 v3.2.0")
 	requireDesktopLine(t, "go.mod", goMod, "replace github.com/yusefmosiah/go-choir => ../..")
-	requireDesktopLine(t, "go.mod", goMod, "github.com/ebitengine/purego v0.11.3 // indirect")
-	requireDesktopLine(t, "go.mod", goMod, "github.com/klauspost/compress v1.20.2 // indirect")
-	requireDesktopLine(t, "go.mod", goMod, "golang.org/x/term v0.46.0 // indirect")
+	for _, module := range []string{
+		"github.com/ebitengine/purego",
+		"github.com/klauspost/compress",
+		"golang.org/x/term",
+	} {
+		requireDesktopModule(t, "go.mod", goMod, module)
+	}
 	for _, stale := range []string{
 		"v3.0.0-beta.26",
 		"github.com/adrg/xdg",
 		"github.com/mattn/go-colorable",
 		"github.com/go-json-experiment/json",
-		"go 1.26.2",
 	} {
 		if strings.Contains(goMod, stale) {
 			t.Errorf("go.mod still contains stale beta pin %q", stale)
