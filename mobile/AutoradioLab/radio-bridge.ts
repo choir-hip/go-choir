@@ -1117,7 +1117,14 @@ async function openEpisodeOf(r: Radio): Promise<void> {
 
 async function radioPlayPauseOf(r: Radio): Promise<void> {
   const how = await r.rt.toggle();
+  if (radio !== r) return;
   if (how === 'nothing') await openRadioOf(r);
+  else if (how === 'started' || how === 'resumed') {
+    // Manual Play can precede launch autoplay. Keep the current item and let
+    // the next write pulse replenish it, just as startRadioOf does.
+    r.started = true;
+    r.writer.openAhead(false);
+  }
 }
 
 /** The launch's start (`radioHold`): a programme the last launch left (on air or ahead) goes on, in its order, with no opening put in front of it; with none, the radio opens. */

@@ -1262,3 +1262,30 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
 function parseStoredTasteCount(buf: Uint8Array): number {
   return (JSON.parse(new TextDecoder().decode(buf)) as { seen: unknown[] }).seen.length;
 }
+
+// Manual Play can bypass launch autoplay. Starting a saved queue must arm the
+// writer without replacing the selected story with an opening.
+test('manual Play with a waiting story starts refill without an opening', async () => {
+  const deck = native as never;
+  await queueAdd(undefined, deck, 'next', 'story', '/p/s2', 'Story 2', '');
+  const r = await getRadio(undefined, deck, false);
+  expect(r.started).toBe(false);
+  expect(r.rt.store.ahead()).toHaveLength(1);
+  expect(r.writer.wouldAsk()).toBe(false);
+  await radioPlayPause(undefined, deck);
+  expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+  expect(r.started).toBe(true);
+  expect(r.writer.wouldAsk()).toBe(true);
+  const { d } = r.writer as unknown as { d: import('./radio-writer.ts').WriterDeps };
+  let requests = 0;
+  d.mode = async () => 'desk';
+  d.front = async () => ({ stories });
+  d.takes = async () => ({takes: [], kept: {ids: [], handle: '', muted: []}});
+  d.clips = async () => [];
+  d.texts = async () => ({});
+  d.post = async () => { requests++; return 'event: done\ndata: {}\n\n'; };
+  expect(r.writer.checkAhead()).toBe(true);
+  await r.writer.settle();
+  expect(requests).toBe(1);
+  expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+});
