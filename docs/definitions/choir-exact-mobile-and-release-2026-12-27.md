@@ -51,7 +51,7 @@ start:
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/rev-voicemore", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
     - {path: "/Users/wiz/Dev/go-choir/.lane/trees/unified-voice-download", status: dirty, class: other_agent_wip, owner: unknown, touch: forbidden, recovery: leave in place}
 finish:
-  deliver: Release Autoradio iOS 1.2 on pinned Exact 2 independently. Prove clean Exact 3, ship it as the sole Web client on choir.news, polish live and deliver Android on Google Play.
+  deliver: Release Autoradio iOS 1.2 on pinned Exact 2 first. After publication prove clean Exact 3, ship it as the sole Web client on choir.news, polish live and deliver Android on Google Play.
   artifact: Public root build and legacy link receipts, decision record and device matrix, signed release builds, public store listings and verified installed versions.
   acceptance:
     - action: Run M1 controls and record a stock result per OS, any smallest binding and the exact blocker or success. Apply the decision rule below.
@@ -100,6 +100,10 @@ decisions_for_the_owner:
     default: Preserve the existing service and report the blocker. No automatic switch of scope.
 owner_rulings:
   - on: 2026-12-27
+    decision: Publish iOS 1.2 before resuming clean Exact 3
+    said: 'the point is to publish 1.2 to app store then move on to exact 3'
+    read_as: M5 takes priority. Resume clean Exact 3 only once 1.2 is publicly available on the App Store. Keep the adapter preview parked.
+  - on: 2026-12-27
     decision: M5 runs independently of Exact 3 and supersedes the earlier iOS sequence
     said: "you have full authority to get ios v1.2 on app store."
     read_as: Release the existing mobile client with Mesm voice cycling and incorporated fixes. When ready assign a separate DeepSeek agent the documented media and submission workflow under lead supervision.
@@ -141,7 +145,7 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. M5 runs independently.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. Publish M5 before resuming Exact 3.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
@@ -151,7 +155,7 @@ now:
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
     next_observation: M2 inbox preserved draft and focus on all three targets (retrospective 20261227T1812Z, Moto playback continuity unproved; iPhone programmatic controls, same test bundle ID for permission; Moto Stop clipped and uiautomator idle failed during continuous playback). Fixture work is stopped; no further app shell, persistence protocol, branch model or production edits.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Land M2 inbox fixture evidence/claim and stop M2 fixture work; report actual outcomes including failures to the orchestrator and await direction. Keep M1 acceptance and its residual gaps explicit.
+  next_action: Verify Mesm rotation on a signed iPhone and complete the Exact 2 v1.2 release with fresh Rothko screenshots, video and release notes. Confirm public App Store availability before resuming clean Exact 3.
 receipts: []
 ---
 
@@ -163,7 +167,7 @@ No rewriting Exact 2 source, stripping gestures or substituting palettes.
 
 ## Decision rule
 
-Start M0 and M1 independently. Before rewriting screens, edit the
+After M5 publication, continue M0 and M1 independently. Before rewriting screens, edit the
 [Autoradio 1 working spec](../design/autoradio-1.md) against the baseline.
 Record intended changes to chat, the player and desktop windows. Compare
 workflows against the edited target and retain the original observations.

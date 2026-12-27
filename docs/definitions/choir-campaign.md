@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. M5 ships iOS 1.2 independently on Exact 2 with Mesm cycling and fresh Rothko media. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. First publish iOS 1.2 on Exact 2 with Mesm cycling and fresh Rothko media. Resume Exact 3 after publication. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
   - id: K27
     path: docs/definitions/choir-persistent-newsroom-2026-12-27.md
     readiness: executable
@@ -174,6 +174,10 @@ decisions_for_the_owner:
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
 - on: 2026-12-27
+  decision: Publish iOS 1.2 before resuming clean Exact 3
+  said: 'the point is to publish 1.2 to app store then move on to exact 3'
+  read_as: M5 takes priority. Resume clean Exact 3 only once 1.2 is publicly available on the App Store. Keep the adapter preview parked.
+- on: 2026-12-27
   decision: M3.5 replaces Svelte and Exact 2 Web before M4 polish
   said: 'shipping exact 3 to choir.news should be m3.5. We will polish it while it’s on choir.news.'
   read_as: 'One public client immediately after parity. The staged adapter remains parked.'
@@ -320,7 +324,7 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. M5 ships iOS 1.2 independently on Exact 2 with Mesm cycling and fresh Rothko media.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. First publish iOS 1.2 on Exact 2 with Mesm cycling and fresh Rothko media. Resume Exact 3 after publication.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
@@ -330,7 +334,7 @@ now:
     main_uncertainty: Remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and actual product design from canonical Texture and the revised Autoradio spec are separate, unproved by these fixtures.
     next_observation: M2 inbox retained draft and focus. Moto playback sampled only. Retrospective observation excluded from readiness judgments (iPhone programmatic controls and retained test bundle ID for permission; Moto real touches, Stop tone clipped by fixture row, uiautomator idle failed during continuous playback; real tone via WebAudio/AVAudioPlayer/MediaPlayer). M2 fixture work stops; no production edits.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio/inbox mocks are not product design.
-  next_action: Report M2 inbox outcomes including failures and stop fixture work; keep M1 acceptance/residuals explicit and await owner/orchestrator direction.
+  next_action: Verify Mesm rotation on a signed iPhone and complete the Exact 2 v1.2 release with fresh Rothko screenshots, video and release notes. Confirm public App Store availability before resuming clean Exact 3.
 receipts: []
 ---
 
@@ -397,7 +401,7 @@ launch.
 ## Active
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
-Run iOS 1.2 in parallel under [the release workflow](../ship/release-workflow.md). Use the K26 current card for Exact 3. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
+Publish iOS 1.2 first under [the release workflow](../ship/release-workflow.md). After App Store publication resume clean Exact 3 under K26. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 
