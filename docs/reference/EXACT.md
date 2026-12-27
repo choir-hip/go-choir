@@ -28,6 +28,13 @@ It also exposed a boundary. Selecting an ID does not prove playback began.
 Use the player’s start, failure and end events to drive the visible status.
 An empty queue has zero track rows. Keep one Playing Next section.
 
+The [on-device follow-up](../evidence/exact3-port-texture.md#phone-action-and-player-events)
+verified that an X3RS button can request a queue edit. Publish Starting
+while resolving the selected resource. Report Now playing after the player
+starts, remove Playing Next when the last item starts, and clear current
+on final completion. Keep failure distinct from completion. The showcase
+used a registered first-party action. It grants no authority to user forks.
+
 ### Structural updates on Android
 
 For Autoradio 1 keep playback independent of the rendered tree. Give a

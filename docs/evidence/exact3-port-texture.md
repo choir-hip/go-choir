@@ -802,3 +802,36 @@ Test an explicit ended state, zero remaining rows and a failed start before
 using this design. The successful prediction covers the first transition.
 The edit came from the Mac. No in-page action, background service, audible
 gap measurement, Choir transport, release build or iPhone parity proved.
+
+### Phone action and player events
+
+Queue Lab APK SHA256
+`1c90cb9f32378f57506226b2a4fbad42f2bc33a1cb664706c309d864f067cc56`
+used the same three muted speech assets. A local Rust fixture projected a
+first-party X3RS button with action ID `promote`. The Android host registered
+that action and forwarded it to the fixture. The fixture accepted it only
+during the intro with diversion then reopening queued. It published a new
+screen on accepted events. The host sent started after MediaPlayer.start,
+failed for a missing resource and finished from the completion callback.
+
+The first fixture crashed when a queue with no rows fell through the layout
+match. Adding the explicit empty case allowed both missing and ended screens
+to render. UI Automator checked these six ordered observations on the Moto.
+
+| Step | Player panel | Playing Next in order |
+| --- | --- | --- |
+| Separate missing resource | Playback failed, Unavailable recording | absent |
+| Intro | Now playing, The port at dawn | The diverted ships, Port reopened |
+| Tap Play reopening next at player position 4314 ms | Now playing, The port at dawn | Port reopened, The diverted ships |
+| Second start | Now playing, Port reopened | The diverted ships |
+| Third start | Now playing, The diverted ships | absent |
+| Final completion | Complete, Playback ended | absent |
+
+The missing run logged zero starts. The normal run logged exactly start port,
+tap promote, complete port, start reopening, complete reopening, start
+diversion, complete diversion. Each progressed beyond 1500 ms. The final
+completion returned 200 and cleared the current ID. This resolves the
+previous terminal defect in the diagnostic only. The fixture used unique
+IDs and one foreground client. Repeated IDs need occurrence identity.
+No delayed event, network loss, decoder fault, background audio, arbitrary
+author action, iOS or production release host was verified here.

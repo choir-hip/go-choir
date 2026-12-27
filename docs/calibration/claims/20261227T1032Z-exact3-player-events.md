@@ -6,7 +6,11 @@ kind: experiment
 p: 0.60
 settle_by: 2026-12-30T12:00Z
 evidence_source: Physical Moto UI Automator, action requests and MediaPlayer events
-status: open
+status: settled
+settled: 2026-12-27T10:36Z
+outcome: true
+evidence: Six Moto UI Automator captures matched the player trace. Tap at 4314 ms promoted reopening. Final queue absent, Playback ended visible, missing asset showed failure with zero starts. See docs/evidence/exact3-port-texture.md.
+brier: 0.16
 ---
 Tap an X3RS action on the phone during the intro to promote reopening.
 Require reopening to play next, one start per asset, and a visible ended

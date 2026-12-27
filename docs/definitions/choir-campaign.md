@@ -300,17 +300,17 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main 875be7b61347b72e9cec8212d531e31b043727f8
+  source_ref: origin/main 019d4df167178b47b1078cb0c833dcb10a721cbd
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C7
-    calibration_claim: 20261227T1029Z-exact3-queue
-    claim: An edit to a shared queue during playback changes both the next visible row and the next recording.
-    test: Move reopening ahead of diversion and refuse an unknown item before natural completion.
+    id: K26-C8
+    calibration_claim: 20261227T1032Z-exact3-player-events
+    claim: A phone action changes playback order and player events drive truthful terminal states.
+    test: Promote reopening, let three tracks finish and separately request a missing resource.
     edge: missing_oracle
-    delta_o: Reopening started 64 ms after the intro completion callback. The terminal screen was stale.
-    scope_if_supported: One foreground Moto with muted local assets and an external edit.
+    delta_o: Six screen checks and ordered player events passed. One start per recording and zero for the missing asset.
+    scope_if_supported: Moto first-party showcase with muted packaged speech and a registered action.
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: The queue drove playback. Final completion left two placeholder rows and the last title under Now Playing.
-    main_uncertainty: Can a reader edit the queue from the Texture and see truthful player state through final completion?
-    next_observation: Exercise an in-page action and distinguish selected, playing and ended states using player acknowledgments.
+    believed_state: The queue interaction works in the showcase. Integration with the ordinary release host remains open.
+    main_uncertainty: Can both release hosts mount the same Texture through reproducible public module packaging?
+    next_observation: Compare the two module packaging paths and remove manual framework replacement from the iOS proof.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Test the action and completion loop. Continue matched Exact 2 journeys. Keep production routes unchanged.
+  next_action: Return to M1 carrier integration and the M0 iPhone and Web journeys. Keep production routes unchanged.
 receipts: []
 ---
 
