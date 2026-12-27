@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-30T12:00Z
 evidence_source: Physical Port Live engine delivery trace with matched captures
-status: open
+status: settled
+settled: 2026-12-27T13:32Z
+outcome: true
+evidence: Physical Port Live 15 four joint losses all matched Dropped at revision 1 against scene 2. See docs/evidence/exact3-port-texture.md.
+brier: 0.1225
 ---
 
 At least one simultaneous post-attachment collapse will show the collapsed

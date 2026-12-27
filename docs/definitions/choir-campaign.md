@@ -300,18 +300,18 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main d01e040169
+  source_ref: origin/main 8c7be4daac
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C28
-    calibration_claim: 20261227T1300Z-exact3-iphone-grouped-publication
-    claim: A grouped main-queue drain preserves both iPhone allocations.
-    test: Compare four joint launches with pre-attachment and both stagger orders.
+    id: K26-C29
+    calibration_claim: 20261227T1319Z-exact3-iphone-engine-verdict
+    claim: A simultaneous iPhone collapse corresponds to a dropped delivery in apply_native_size.
+    test: Match process and node across engine verdicts and final image heights.
     edge: missing_oracle
-    delta_o: Five launches lost the second allocation. Only the staggered controls passed.
-    scope_if_supported: Instrumented iPhone and buffered frames only.
-    status: refuted
+    delta_o: Four joint losses matched revision 1 against scene 2. All six control measurements were accepted.
+    scope_if_supported: Instrumented physical iPhone using buffered frames.
+    status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
     what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before store releases.
@@ -320,11 +320,11 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Grouping Swift posts failed even for pre-attachment. Enqueue and delivery are distinct.
-    main_uncertainty: Does the second target reach apply_native_size and receive Accepted?
-    next_observation: Pair delivery verdict and scene bounds for each target.
+    believed_state: Swift caches queued sizes even when the displayed revision advances before engine delivery.
+    main_uncertainty: Can a live mount recover its size without stale replay or a publication loop?
+    next_observation: Compare fresh-revision sizing with both stagger controls and replacement.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
-  next_action: Trace engine delivery before changing scheduling again.
+  next_action: Test fresh measurement for the surviving mount while preserving stale refusal.
 receipts: []
 ---
 

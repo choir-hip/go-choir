@@ -1791,3 +1791,34 @@ target with its delivery verdict and the next scene bounds. A dropped
 target calls for remeasurement on a fresh displayed revision. An accepted
 one with missing bounds calls for tracing projection. Preserve refusal of
 stale targets in either case. Avoid arbitrary delays in the product.
+
+## iPhone engine delivery verdicts
+
+Port Live 15, Exact f120c7b3c7, buffered pair. The regular build used
+its own compiler wrapper. For this diagnostic we separately rebuilt the
+Apple inputs archive with the pinned Rust 1.100.1 toolchain, traced
+apply_native_size in a scratch copy, relinked the original Swift host with
+enqueue logging and signed the test app. Pre-sign executable SHA-256
+`bb03ec363e975adab62c70c04691120488d7388390c2b4be9311bcc497840110`.
+This is an instrumented diagnostic outside the standard release process.
+
+Match each final module capture to its engine record by process and node.
+Both Swift calls returned true every time. All generations were 1.
+
+| PID | Node 4 target/scene, result, PNG height | Node 5 target/scene, result, PNG height |
+| --- | --- | --- |
+| 14650 joint | 1/1 Accepted 1008 | 1/2 Dropped 3 |
+| 14652 forward | 1/1 Accepted 1008 | 2/2 Accepted 1008 |
+| 14653 reverse | 2/2 Accepted 1008 | 1/1 Accepted 1008 |
+| 14654 before attachment | 1/1 Accepted 1008 | 1/1 Accepted 1008 |
+| 14655 joint | 1/2 Dropped 3 | 1/1 Accepted 1008 |
+| 14656 joint | 1/1 Accepted 1008 | 1/2 Dropped 3 |
+| 14657 joint | 1/2 Dropped 3 | 1/1 Accepted 1008 |
+
+The stale target fails the displayed revision requirement in
+engine/core-engine/src/submit.rs. Swift NativeViewHost.measure remembers
+the posted size on enqueue, which can suppress an identical report even
+after a drop. Preserve the engine check. Test a fresh measurement on the
+new displayed revision for the same live mount, rejecting replacement,
+removal and superseded values. Check for redundant publication loops.
+The trace does not establish production frequency or prove recovery.
