@@ -336,12 +336,48 @@ cutover.
   and describes revisions as ordered manifests. Two revisions sharing a block
   write the block once; reads verify only the blocks named by the manifest and
   refuse missing or corrupt blocks or tampered manifests. There is no delete
-  method.
+  method. `sql.go` now adds the guest-store tables (`content_blocks`,
+  `content_manifests`), owner/computer-scoped write-once and verified
+  reconstruction helpers, the canonical body reference schema, and exact
+  JSON-content-block splitting (`SplitRevisionBody` keeps every original byte
+  in order).
+- **Integrated into actual derived storage and reconstruction:** `store`
+  installs an opt-in `objectgraph.BodyCodec` only when a store copy carries
+  the explicit `content_sharing = texture_revision_manifests_v1` marker.
+  `EnableTextureContentSharing` (isolated copy/tests only; production boot
+  never calls it) creates the tables, marks the copy, migrates existing inline
+  `choir.texture_revision` object bodies to references and installs the codec.
+  Live projection (`finalizeBatch`/`projectObject`) and replay project
+  revision bodies into shared blocks in the same transaction as the object
+  row; direct unbound writes do the same through `SQLStore`. Object headers
+  keep the canonical body content hash and the tape still carries the
+  original canonical revision body; the codec changes only derived
+  `og_bodies.body` bytes. Every read reconstructs exact original body bytes
+  and verifies reference owner/computer/object binding, manifest digest,
+  each block digest/length, total length and the object content hash.
+  `texture_source_set_retire.go` and `object_graph_fingerprints.go` decode
+  through the same helper. Cross-owner copies store separate block/manifest
+  rows. Production-schema tests cover parity, live/replay parity, restart,
+  cross-owner refusal, interrupted write/migration rollback, isolated
+  migration restore/rollback and physical-vs-logical cost
+  ([`content-sharing-costs-2026-12-27.json`](../evidence/content-sharing-costs-2026-12-27.json):
+  20 revisions 1,105,615 inline logical bytes to 644,668 shared logical bytes;
+  1,753,088 to 1,384,448 packed state.db bytes).
 - `internal/retentiondeps` is the retained dependency ledger. A block or
   record cannot be logically retired while any live dependent references it,
   an unknown node or unresolved dependency exists, or an explicit hold is set.
   Retirement is only a ledger mark with a receipt and deletes no bytes, rows
   or tape.
+- **Integrated retirement planning:** `internal/retirementplan` turns actual
+  guest content manifest/block rows (`NodesFromContentStore`) into the
+  retention ledger and combines it with the evaluated
+  `storagelifecycle` declaration/inventory and an audited reader registry
+  (`KnownReaders` from the §3 inventory plus content readers). Any unknown,
+  live or unsupported reader, unknown lifecycle reader/dependency/privacy/
+  lookback/restore field, retain retention, live dependent or unresolved
+  dependency blocks the plan; only an allowed plan marks the ledger node
+  logically retired with a receipt. Production retirement loops are not
+  switched to it; no data is deleted.
 
 ### Atomic cursor incremental replay and fixed-head clock witnesses
 
@@ -477,10 +513,18 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
 - No generic horizon deletion, horizon event, retirement loop integration or
   reader-first production reclamation. Retention declarations for existing
   kinds remain unclassified/retain and the reader/privacy/dependency inventory
-  is unknown/retained except where declared. `retentiondeps` is not wired into
-  existing retire ops.
-- Content manifests are not wired into Texture revision writes; no production
-  block-manifest revision writer or content store migration exists yet.
+  is unknown/retained except where declared. `retentiondeps` and the new
+  `internal/retirementplan` are not wired into existing retire ops; existing
+  retirement loops are untouched and no live reclamation is activated.
+- Content manifests are integrated into the opt-in derived representation and
+  projection replay on an isolated production-schema copy, with exact byte
+  and revision parity, cross-owner protection, interrupted-write/migration
+  recovery, isolated migration restore/rollback and fixture cost evidence.
+  Production boot has no activation, no live block-manifest writer or content
+  migration has run, and raw SQL readers outside the objectgraph (witness
+  query, vocabulary migration, residue import and offline logical
+  measurement) still read `og_bodies.body` directly; they remain explicit
+  blockers before any cutover.
 - Editorial projection/witness now replays production-shaped Autopaper
   projection batches, the shared `frontoverlay` scores-file parser/section
   resolver and production `frontrank.RankScored`, with disposable

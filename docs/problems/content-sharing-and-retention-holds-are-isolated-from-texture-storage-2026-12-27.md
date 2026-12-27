@@ -73,3 +73,19 @@ body readers outside the objectgraph (witness query, vocabulary migration and
 residue import) still read the stored `og_bodies.body` bytes directly and are
 explicitly outside the opt-in representation. The canonical tape remains
 unchanged and still holds full canonical revision bodies.
+
+## Integration (2026-12-27)
+
+`internal/contentmanifest` now has guest-store SQL tables and owner-scoped
+verified reconstruction; `objectgraph` has an opt-in body codec; `store`
+installs and migrates it only on an explicit isolated copy through
+`EnableTextureContentSharing` (production boot never calls it). Production-
+schema integration tests prove exact body byte/revision-hash parity across
+migration, live writes, tape replay, reopen and isolated migration
+restore/rollback; cross-owner refusal; interrupted write/migration rollback;
+and measured physical-vs-logical reduction. `internal/retirementplan` derives
+real manifest/block dependency nodes from those tables and blocks retirement
+on unknown/live/unsupported readers, unknown lifecycle inventory and live or
+unresolved dependencies; allowed plans only mark the ledger logically with a
+receipt and delete nothing. Production retirement loops remain untouched and
+no activation or deletion occurred.
