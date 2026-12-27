@@ -1,14 +1,24 @@
-// Package editorial implements bounded incremental editorial projections and
-// fixed-head/fixed-clock witnesses. Each event has a tape-like sequence and an
-// idempotency key; Apply writes events and the affected story read models plus
-// the cursor in one SQLite transaction. Out-of-order arrivals recompute only
-// their affected stories in canonical (sequence, op id) order, so an
-// incremental read equals a full reconstruction at the same head, clock,
-// calibration and eligibility. No wall clock is read inside the reducer: the
-// witness clock is explicit. The package does not infer missing scores or
-// forecasts (explicit zero and absent are distinct), binds each forecast to
-// its exact revision so a queued old revision cannot inherit a later forecast,
-// and keeps corrections, supersession and withdrawal as rendered history.
+// Package editorial replays actual Autopaper projection events into an
+// incremental SQLite read model and produces fixed-head, fixed-clock witnesses
+// ordered by the production front-page ranker.
+//
+// Events are production projection batches (projection_batch_recorded):
+// their object_recorded and object_edge_recorded ops carry the real
+// choir.publication, choir.publication_version, choir.artifact_manifest,
+// choir.wm_event, choir.wm_settlement and choir.wm_citation objects emitted
+// by Autopaper and the world machine. The deterministic reducer materializes
+// publication state from the canonical (sequence, op index) order; the
+// witness builds production front rows and calls frontrank.RankScored. Every
+// known publication is reported either as an included story (with ordered
+// routes, revision identity, score and basis) or as an explicit exclusion with
+// its production reason.
+//
+// An Apply commits events, affected publication read models and the cursor in
+// one SQLite transaction. Duplicate delivery is idempotent, conflicting
+// duplicates are refused, and stale cursors/epochs are refused instead of
+// silently applying to another lineage. No wall clock is read inside the
+// reducer or the witness: the witness clock is explicit and forecast
+// settlement/expiry are evaluated at it.
 package editorial
 
 import (
@@ -26,113 +36,85 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 )
 
-const (
-	SchemaName = "choir.editorial-projection.v1"
-
-	KindRevisionQueued     = "revision.queued"
-	KindRevisionPublished  = "revision.published"
-	KindRevisionCorrected  = "revision.corrected"
-	KindRevisionSuperseded = "revision.superseded"
-	KindRevisionWithdrawn  = "revision.withdrawn"
-	KindForecastRecorded   = "forecast.recorded"
-	KindScoreRecorded      = "score.recorded"
-)
+const SchemaName = "choir.editorial-projection.v2"
 
 var (
-	ErrInvalidEvent = errors.New("editorial: invalid event")
-	ErrDuplicate    = errors.New("editorial: conflicting duplicate op")
-	ErrStaleHead    = errors.New("editorial: witness head is behind the applied cursor")
-	ErrFutureHead   = errors.New("editorial: witness head is ahead of the applied cursor")
+	ErrInvalidEvent  = errors.New("editorial: invalid event")
+	ErrDuplicate     = errors.New("editorial: conflicting duplicate event")
+	ErrStaleHead     = errors.New("editorial: witness head is behind the applied cursor")
+	ErrFutureHead    = errors.New("editorial: witness head is ahead of the applied cursor")
+	ErrStaleCursor   = errors.New("editorial: stale cursor")
+	ErrEpochMismatch = errors.New("editorial: source epoch mismatch")
 )
 
-// Event is one editorial input. Pointer scores/probabilities distinguish an
-// explicit zero from absent (nil). Sequence is the fixed tape/event order,
-// independent of arrival order. ForecastRevisionID binds a forecast to one
-// exact revision; it is never inherited by another revision.
+// Event is one actual production projection event. Batch is the decoded
+// projection batch_recorded payload; EventID/Sequence/EventDigest bind it to
+// the canonical tape position. OccurredAt is informational and never used as
+// the witness clock.
 type Event struct {
-	OpID                 string     `json:"op_id"`
-	Sequence             uint64     `json:"sequence"`
-	Kind                 string     `json:"kind"`
-	StoryID              string     `json:"story_id,omitempty"`
-	RevisionID           string     `json:"revision_id,omitempty"`
-	DocID                string     `json:"doc_id,omitempty"`
-	Section              string     `json:"section,omitempty"`
-	Version              int        `json:"version,omitempty"`
-	ParentRevisionID     string     `json:"parent_revision_id,omitempty"`
-	CorrectsRevisionID   string     `json:"corrects_revision_id,omitempty"`
-	SupersedesRevisionID string     `json:"supersedes_revision_id,omitempty"`
-	WithdrawsRevisionID  string     `json:"withdraws_revision_id,omitempty"`
-	ContentDigest        string     `json:"content_digest,omitempty"`
-	Eligibility          string     `json:"eligibility,omitempty"`
-	HistoricalRef        string     `json:"historical_ref,omitempty"`
-	ForecastID           string     `json:"forecast_id,omitempty"`
-	ForecastRevisionID   string     `json:"forecast_revision_id,omitempty"`
-	Probability          *float64   `json:"probability,omitempty"`
-	ForecastBasis        string     `json:"forecast_basis,omitempty"`
-	ExpiresAt            *time.Time `json:"expires_at,omitempty"`
-	Calibration          string     `json:"calibration,omitempty"`
-	Score                *float64   `json:"score,omitempty"`
-	ScoreBasis           string     `json:"score_basis,omitempty"`
-	OccurredAt           time.Time  `json:"occurred_at,omitempty"`
+	EventID     string                        `json:"event_id"`
+	Sequence    uint64                        `json:"sequence"`
+	EventDigest string                        `json:"event_digest,omitempty"`
+	OccurredAt  time.Time                     `json:"occurred_at,omitempty"`
+	Batch       computerevent.ProjectionBatch `json:"batch"`
+}
+
+func NewEvent(sequence uint64, eventID, eventDigest string, occurredAt time.Time, batch computerevent.ProjectionBatch) (Event, error) {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		eventID = strings.TrimSpace(batch.EventID)
+	}
+	if strings.TrimSpace(batch.EventID) == "" {
+		batch.EventID = eventID
+	}
+	if strings.TrimSpace(eventDigest) != "" && strings.TrimSpace(batch.EventDigest) == "" {
+		batch.EventDigest = eventDigest
+	}
+	e := Event{EventID: eventID, Sequence: sequence, EventDigest: strings.TrimSpace(eventDigest), OccurredAt: occurredAt.UTC(), Batch: batch}
+	if e.Batch.EventDigest != "" && e.EventDigest == "" {
+		e.EventDigest = e.Batch.EventDigest
+	}
+	if err := e.Validate(); err != nil {
+		return Event{}, err
+	}
+	return e, nil
+}
+
+// DecodeProjectionEvent decodes a production projection_batch_recorded
+// plaintext payload through computerevent.DecodeProjectionBatch.
+func DecodeProjectionEvent(sequence uint64, eventID, eventDigest string, occurredAt time.Time, batchJSON []byte) (Event, error) {
+	batch, err := computerevent.DecodeProjectionBatch(batchJSON)
+	if err != nil {
+		return Event{}, err
+	}
+	return NewEvent(sequence, eventID, eventDigest, occurredAt, batch)
 }
 
 func (e Event) Validate() error {
-	if strings.TrimSpace(e.OpID) == "" || e.Sequence == 0 {
-		return fmt.Errorf("%w: op_id and positive sequence are required", ErrInvalidEvent)
+	if strings.TrimSpace(e.EventID) == "" || e.Sequence == 0 {
+		return fmt.Errorf("%w: event_id and positive sequence are required", ErrInvalidEvent)
 	}
-	if strings.ContainsAny(e.OpID, "\x00\r\n") {
-		return fmt.Errorf("%w: invalid op_id", ErrInvalidEvent)
+	if strings.ContainsAny(e.EventID, "\x00\r\n") {
+		return fmt.Errorf("%w: invalid event_id", ErrInvalidEvent)
 	}
-	needRevision := func() error {
-		if strings.TrimSpace(e.RevisionID) == "" || strings.TrimSpace(e.StoryID) == "" {
-			return fmt.Errorf("%w: revision and story id required for %s", ErrInvalidEvent, e.Kind)
-		}
-		return nil
+	if err := e.Batch.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidEvent, err)
 	}
-	switch e.Kind {
-	case KindRevisionQueued, KindRevisionPublished:
-		if err := needRevision(); err != nil {
-			return err
-		}
-		if strings.TrimSpace(e.Section) == "" || strings.TrimSpace(e.ContentDigest) == "" {
-			return fmt.Errorf("%w: section and content digest required", ErrInvalidEvent)
-		}
-	case KindRevisionCorrected, KindRevisionSuperseded:
-		if err := needRevision(); err != nil {
-			return err
-		}
-		if (e.Kind == KindRevisionCorrected && strings.TrimSpace(e.CorrectsRevisionID) == "") ||
-			(e.Kind == KindRevisionSuperseded && strings.TrimSpace(e.SupersedesRevisionID) == "") {
-			return fmt.Errorf("%w: correction/supersession target required", ErrInvalidEvent)
-		}
-	case KindRevisionWithdrawn:
-		if strings.TrimSpace(e.WithdrawsRevisionID) == "" {
-			return fmt.Errorf("%w: withdrawal target required", ErrInvalidEvent)
-		}
-	case KindForecastRecorded:
-		if strings.TrimSpace(e.ForecastID) == "" || strings.TrimSpace(e.ForecastRevisionID) == "" {
-			return fmt.Errorf("%w: forecast id and exact revision id required", ErrInvalidEvent)
-		}
-		if e.Probability == nil {
-			return fmt.Errorf("%w: forecast probability must be explicit (use a pointer for zero)", ErrInvalidEvent)
-		}
-		if *e.Probability < 0 || *e.Probability > 1 {
-			return fmt.Errorf("%w: probability out of range", ErrInvalidEvent)
-		}
-	case KindScoreRecorded:
-		if strings.TrimSpace(e.RevisionID) == "" {
-			return fmt.Errorf("%w: score revision id required", ErrInvalidEvent)
-		}
-		if e.Score == nil {
-			return fmt.Errorf("%w: score must be explicit (use a pointer for zero)", ErrInvalidEvent)
-		}
-		if strings.TrimSpace(e.ScoreBasis) == "" {
-			return fmt.Errorf("%w: score basis required", ErrInvalidEvent)
-		}
-	default:
-		return fmt.Errorf("%w: unknown kind %q", ErrInvalidEvent, e.Kind)
+	if strings.TrimSpace(e.Batch.EventID) != strings.TrimSpace(e.EventID) {
+		return fmt.Errorf("%w: batch event_id %q does not match event %q", ErrInvalidEvent, e.Batch.EventID, e.EventID)
+	}
+	if e.Batch.EventDigest != "" && !computerevent.IsSHA256(e.Batch.EventDigest) {
+		return fmt.Errorf("%w: batch event digest is not sha256", ErrInvalidEvent)
+	}
+	if e.EventDigest != "" && !computerevent.IsSHA256(e.EventDigest) {
+		return fmt.Errorf("%w: event digest is not sha256", ErrInvalidEvent)
+	}
+	if e.EventDigest != "" && e.Batch.EventDigest != "" && e.EventDigest != e.Batch.EventDigest {
+		return fmt.Errorf("%w: event digest disagrees with batch digest", ErrInvalidEvent)
 	}
 	return nil
 }
@@ -145,14 +127,31 @@ func (e Event) canonicalHash() (string, error) {
 	return shaHex(raw), nil
 }
 
-// Cursor is the committed incremental cursor. It changes in the same
-// transaction as the events and story read models.
+// Cursor is the committed incremental cursor. Digest and HeadDigest are
+// deterministic across arrival batches: HeadDigest chains the canonical events
+// and Digest chains HeadDigest with the materialized publication state hashes.
+// BatchCount and UpdatedAt are informational only.
 type Cursor struct {
+	Epoch        string    `json:"epoch"`
 	HeadSequence uint64    `json:"head_sequence"`
+	HeadDigest   string    `json:"head_digest"`
 	EventCount   int       `json:"event_count"`
 	BatchCount   int       `json:"batch_count"`
 	Digest       string    `json:"digest"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// CursorExpectation guards a resume against a stale cursor or another source
+// epoch. Empty fields are wildcards.
+type CursorExpectation struct {
+	Epoch        string `json:"epoch,omitempty"`
+	HeadSequence uint64 `json:"head_sequence,omitempty"`
+	HeadDigest   string `json:"head_digest,omitempty"`
+	Digest       string `json:"digest,omitempty"`
+}
+
+func (c Cursor) Expectation() *CursorExpectation {
+	return &CursorExpectation{Epoch: c.Epoch, HeadSequence: c.HeadSequence, HeadDigest: c.HeadDigest, Digest: c.Digest}
 }
 
 // Projection is a SQLite incremental editorial read model.
@@ -168,24 +167,45 @@ CREATE TABLE IF NOT EXISTS editorial_meta (
   value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS editorial_events (
-  op_id TEXT PRIMARY KEY,
+  event_id TEXT PRIMARY KEY,
   sequence INTEGER NOT NULL,
-  kind TEXT NOT NULL,
-  story_id TEXT NOT NULL DEFAULT '',
-  revision_id TEXT NOT NULL DEFAULT '',
-  event_json TEXT NOT NULL,
-  event_hash TEXT NOT NULL
+  event_hash TEXT NOT NULL,
+  event_json TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_editorial_events_story ON editorial_events(story_id, sequence, op_id);
-CREATE TABLE IF NOT EXISTS editorial_stories (
-  story_id TEXT PRIMARY KEY,
+CREATE INDEX IF NOT EXISTS idx_editorial_events_sequence ON editorial_events(sequence, event_id);
+CREATE TABLE IF NOT EXISTS editorial_objects (
+  canonical_id TEXT PRIMARY KEY,
+  object_kind TEXT NOT NULL,
+  publication_id TEXT NOT NULL DEFAULT '',
+  doc_id TEXT NOT NULL DEFAULT '',
+  sequence INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  object_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_editorial_objects_pub ON editorial_objects(publication_id);
+CREATE INDEX IF NOT EXISTS idx_editorial_objects_doc ON editorial_objects(doc_id);
+CREATE TABLE IF NOT EXISTS editorial_edges (
+  edge_id TEXT PRIMARY KEY,
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  op_index INTEGER NOT NULL,
+  edge_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_editorial_edges_from_kind ON editorial_edges(from_id, kind);
+CREATE TABLE IF NOT EXISTS editorial_publications (
+  publication_id TEXT PRIMARY KEY,
+  doc_id TEXT NOT NULL DEFAULT '',
   state_json TEXT NOT NULL,
   state_hash TEXT NOT NULL,
   max_sequence INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS editorial_cursor (
   id INTEGER PRIMARY KEY CHECK (id = 1),
+  epoch TEXT NOT NULL DEFAULT '',
   head_sequence INTEGER NOT NULL,
+  head_digest TEXT NOT NULL DEFAULT '',
   event_count INTEGER NOT NULL,
   batch_count INTEGER NOT NULL,
   digest TEXT NOT NULL,
@@ -211,20 +231,34 @@ func Open(path string) (*Projection, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err := db.Exec(projectionDDL); err != nil {
+	if err := initSchema(context.Background(), db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("editorial: schema: %w", err)
+		return nil, err
 	}
 	p := &Projection{db: db, path: path, now: func() time.Time { return time.Now().UTC() }}
-	if _, err := db.Exec(`INSERT INTO editorial_meta(key, value) VALUES ('schema', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, SchemaName); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if _, err := db.Exec(`INSERT OR IGNORE INTO editorial_cursor(id, head_sequence, event_count, batch_count, digest, updated_at) VALUES (1,0,0,0,'',?)`, p.now().Format(time.RFC3339Nano)); err != nil {
-		db.Close()
-		return nil, err
-	}
 	return p, nil
+}
+
+func initSchema(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, projectionDDL); err != nil {
+		return fmt.Errorf("editorial: schema: %w", err)
+	}
+	var existing string
+	err := db.QueryRowContext(ctx, `SELECT value FROM editorial_meta WHERE key='schema'`).Scan(&existing)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := db.ExecContext(ctx, `INSERT INTO editorial_meta(key, value) VALUES ('schema', ?)`, SchemaName); err != nil {
+			return fmt.Errorf("editorial: schema marker: %w", err)
+		}
+	case err != nil:
+		return fmt.Errorf("editorial: schema marker: %w", err)
+	case existing != SchemaName:
+		return fmt.Errorf("editorial: unsupported schema %q, want %q", existing, SchemaName)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO editorial_cursor(id, epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at) VALUES (1, '', 0, '', 0, 0, '', ?)`, time.Time{}.UTC().Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("editorial: cursor init: %w", err)
+	}
+	return nil
 }
 
 func cursorPragmas() string { return "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;" }
@@ -238,6 +272,8 @@ func (p *Projection) Close() error {
 
 func (p *Projection) Path() string { return p.path }
 
+// SetClock sets the clock used only for Cursor.UpdatedAt. It never changes the
+// reducer or witness; witnesses take an explicit clock in WitnessOptions.
 func (p *Projection) SetClock(now func() time.Time) {
 	if p != nil && now != nil {
 		p.now = now
@@ -247,7 +283,20 @@ func (p *Projection) SetClock(now func() time.Time) {
 func (p *Projection) Cursor(ctx context.Context) (Cursor, error) {
 	var c Cursor
 	var updated string
-	err := p.db.QueryRowContext(ctx, `SELECT head_sequence, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(&c.HeadSequence, &c.EventCount, &c.BatchCount, &c.Digest, &updated)
+	err := p.db.QueryRowContext(ctx, `SELECT epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(
+		&c.Epoch, &c.HeadSequence, &c.HeadDigest, &c.EventCount, &c.BatchCount, &c.Digest, &updated)
+	if err != nil {
+		return Cursor{}, err
+	}
+	c.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
+	return c, nil
+}
+
+func readCursorTx(ctx context.Context, tx *sql.Tx) (Cursor, error) {
+	var c Cursor
+	var updated string
+	err := tx.QueryRowContext(ctx, `SELECT epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(
+		&c.Epoch, &c.HeadSequence, &c.HeadDigest, &c.EventCount, &c.BatchCount, &c.Digest, &updated)
 	if err != nil {
 		return Cursor{}, err
 	}
@@ -258,19 +307,29 @@ func (p *Projection) Cursor(ctx context.Context) (Cursor, error) {
 // failureHook is a test seam inside Apply's transaction.
 var failureHook func() error
 
-// Apply ingests a batch of events and commits events, affected story read
-// models, and the cursor in one transaction. Duplicate delivery of the same
-// op with identical content is a no-op; the same op with different content is
-// refused. Out-of-order events recompute only their affected stories in
-// canonical order. Any validation or commit failure rolls back everything.
+// Apply ingests a batch into the current epoch with no cursor guard. It is the
+// convenience form; stream writers use ApplyWithExpectation.
 func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) {
+	return p.ApplyWithExpectation(ctx, "", nil, events)
+}
+
+// ApplyWithExpectation ingests production projection events atomically with
+// their affected publication states and cursor. epoch, when non-empty, is
+// bound on the first apply and must match thereafter (ErrEpochMismatch). When
+// expected is non-nil, the live cursor must match it before any event is
+// applied (ErrStaleCursor or ErrEpochMismatch), so a resumed worker with an old
+// cursor cannot double-apply or skip. Duplicate delivery with identical
+// content is a no-op; a conflicting duplicate is refused and rolls back
+// everything.
+func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	if p == nil || p.db == nil {
 		return Cursor{}, errors.New("editorial: nil projection")
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return Cursor{}, err
-		}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return Cursor{}, err
 	}
 	for i := range events {
 		if err := events[i].Validate(); err != nil {
@@ -286,75 +345,126 @@ func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) 
 	if err != nil {
 		return Cursor{}, err
 	}
-	affected := map[string]bool{}
+	epoch = strings.TrimSpace(epoch)
+	if expected != nil {
+		if err := checkExpectation(cur, epoch, expected); err != nil {
+			return Cursor{}, err
+		}
+	}
+	if epoch != "" {
+		if cur.Epoch == "" && cur.EventCount == 0 {
+			cur.Epoch = epoch
+		} else if cur.Epoch != epoch {
+			return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
+		}
+	}
 	added := 0
-	head := cur.HeadSequence
-	for _, ev := range events {
+	affectedAll := false
+	affectedPubs := map[string]bool{}
+	for i := range events {
+		ev := events[i]
 		hash, err := ev.canonicalHash()
 		if err != nil {
 			return Cursor{}, err
 		}
-		raw, err := json.Marshal(ev)
-		if err != nil {
-			return Cursor{}, err
-		}
 		var existingHash string
-		err = tx.QueryRowContext(ctx, `SELECT event_hash FROM editorial_events WHERE op_id=?`, ev.OpID).Scan(&existingHash)
+		err = tx.QueryRowContext(ctx, `SELECT event_hash FROM editorial_events WHERE event_id=?`, ev.EventID).Scan(&existingHash)
 		if err == nil {
 			if existingHash != hash {
-				return Cursor{}, fmt.Errorf("%w: %s", ErrDuplicate, ev.OpID)
+				return Cursor{}, fmt.Errorf("%w: %s", ErrDuplicate, ev.EventID)
 			}
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return Cursor{}, err
 		}
-		storyID := storyOf(ev)
-		if storyID == "" {
-			return Cursor{}, fmt.Errorf("%w: %s has no story", ErrInvalidEvent, ev.OpID)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_events(op_id, sequence, kind, story_id, revision_id, event_json, event_hash) VALUES (?,?,?,?,?,?,?)`,
-			ev.OpID, ev.Sequence, ev.Kind, storyID, revisionOf(ev), string(raw), hash); err != nil {
+		raw, err := json.Marshal(ev)
+		if err != nil {
 			return Cursor{}, err
 		}
-		affected[storyID] = true
-		added++
-		if ev.Sequence > head {
-			head = ev.Sequence
+		if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_events(event_id, sequence, event_hash, event_json) VALUES (?,?,?,?)`,
+			ev.EventID, ev.Sequence, hash, string(raw)); err != nil {
+			return Cursor{}, err
 		}
+		if err := applyEventObjectsTx(ctx, tx, ev, affectedPubs, &affectedAll); err != nil {
+			return Cursor{}, fmt.Errorf("event %s: %w", ev.EventID, err)
+		}
+		added++
 	}
-	// Recompute each affected story from all ingested events for it in
-	// canonical order, bounded to its own event rows.
-	for storyID := range affected {
-		if failureHook != nil {
-			if err := failureHook(); err != nil {
+	if added > 0 {
+		if affectedAll {
+			ids, err := allPublicationIDsTx(ctx, tx)
+			if err != nil {
 				return Cursor{}, err
 			}
+			for _, id := range ids {
+				affectedPubs[id] = true
+			}
+		} else if len(affectedPubs) > 0 {
+			// Resolve doc-scoped changes (for example a world-machine object
+			// whose publication object was ingested in an earlier batch) to
+			// their publications.
+			docs := map[string]bool{}
+			for id := range affectedPubs {
+				if strings.TrimSpace(id) == "" {
+					continue
+				}
+				var doc string
+				if err := tx.QueryRowContext(ctx, `SELECT doc_id FROM editorial_objects WHERE publication_id=? LIMIT 1`, id).Scan(&doc); err == nil && doc != "" {
+					docs[doc] = true
+				}
+			}
+			for doc := range docs {
+				rows, err := tx.QueryContext(ctx, `SELECT publication_id FROM editorial_objects WHERE doc_id=? AND publication_id<>'' UNION SELECT publication_id FROM editorial_publications WHERE doc_id=?`, doc, doc)
+				if err != nil {
+					return Cursor{}, err
+				}
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						rows.Close()
+						return Cursor{}, err
+					}
+					affectedPubs[id] = true
+				}
+				if err := rows.Err(); err != nil {
+					rows.Close()
+					return Cursor{}, err
+				}
+				rows.Close()
+			}
 		}
-		state, err := materializeStoryTx(ctx, tx, storyID)
+		names := make([]string, 0, len(affectedPubs))
+		for id := range affectedPubs {
+			if strings.TrimSpace(id) != "" {
+				names = append(names, id)
+			}
+		}
+		sort.Strings(names)
+		for _, pubID := range names {
+			if failureHook != nil {
+				if err := failureHook(); err != nil {
+					return Cursor{}, err
+				}
+			}
+			if err := materializeAndStorePublicationTx(ctx, tx, pubID); err != nil {
+				return Cursor{}, fmt.Errorf("publication %s: %w", pubID, err)
+			}
+		}
+		cur, err = refreshCursorTx(ctx, tx, cur, added)
 		if err != nil {
 			return Cursor{}, err
 		}
-		raw, err := json.Marshal(state)
-		if err != nil {
+		cur.BatchCount++
+		cur.UpdatedAt = p.now().UTC()
+		if _, err := tx.ExecContext(ctx, `UPDATE editorial_cursor SET epoch=?, head_sequence=?, head_digest=?, event_count=?, batch_count=?, digest=?, updated_at=? WHERE id=1`,
+			cur.Epoch, cur.HeadSequence, cur.HeadDigest, cur.EventCount, cur.BatchCount, cur.Digest, cur.UpdatedAt.Format(time.RFC3339Nano)); err != nil {
 			return Cursor{}, err
 		}
-		stateHash := shaHex(raw)
-		maxSeq := state.MaxSequence
-		if _, err := tx.ExecContext(ctx, `INSERT INTO editorial_stories(story_id, state_json, state_hash, max_sequence) VALUES (?,?,?,?)
-			ON CONFLICT(story_id) DO UPDATE SET state_json=excluded.state_json, state_hash=excluded.state_hash, max_sequence=excluded.max_sequence`,
-			storyID, string(raw), stateHash, maxSeq); err != nil {
-			return Cursor{}, err
-		}
-	}
-	cur.HeadSequence = head
-	cur.EventCount += added
-	cur.BatchCount++
-	cur.Digest = cursorDigest(cur, affected)
-	cur.UpdatedAt = p.now().UTC()
-	if _, err := tx.ExecContext(ctx, `UPDATE editorial_cursor SET head_sequence=?, event_count=?, batch_count=?, digest=?, updated_at=? WHERE id=1`,
-		cur.HeadSequence, cur.EventCount, cur.BatchCount, cur.Digest, cur.UpdatedAt.Format(time.RFC3339Nano)); err != nil {
-		return Cursor{}, err
+	} else if epoch != "" && cur.Epoch != epoch {
+		// Unreachable: epoch mismatch was refused above; keep the invariant
+		// explicit for empty duplicate batches.
+		return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
 	}
 	if err := tx.Commit(); err != nil {
 		return Cursor{}, err
@@ -362,524 +472,91 @@ func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) 
 	return cur, nil
 }
 
-func readCursorTx(ctx context.Context, tx *sql.Tx) (Cursor, error) {
-	var c Cursor
-	var updated string
-	err := tx.QueryRowContext(ctx, `SELECT head_sequence, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(&c.HeadSequence, &c.EventCount, &c.BatchCount, &c.Digest, &updated)
+func checkExpectation(cur Cursor, epoch string, expected *CursorExpectation) error {
+	if expected.Epoch != "" && cur.Epoch != "" && expected.Epoch != cur.Epoch {
+		return fmt.Errorf("%w: expected epoch %q, cursor epoch %q", ErrEpochMismatch, expected.Epoch, cur.Epoch)
+	}
+	if epoch != "" && cur.Epoch != "" && epoch != cur.Epoch {
+		return fmt.Errorf("%w: batch epoch %q, cursor epoch %q", ErrEpochMismatch, epoch, cur.Epoch)
+	}
+	if expected.Epoch != "" && cur.Epoch == "" && (expected.HeadSequence > 0 || expected.HeadDigest != "" || expected.Digest != "") {
+		return fmt.Errorf("%w: expected epoch %q but the projection has no epoch", ErrStaleCursor, expected.Epoch)
+	}
+	if expected.HeadSequence != 0 && expected.HeadSequence != cur.HeadSequence {
+		return fmt.Errorf("%w: expected head %d, cursor head %d", ErrStaleCursor, expected.HeadSequence, cur.HeadSequence)
+	}
+	if expected.HeadDigest != "" && expected.HeadDigest != cur.HeadDigest {
+		return fmt.Errorf("%w: expected head digest %s, cursor %s", ErrStaleCursor, expected.HeadDigest, cur.HeadDigest)
+	}
+	if expected.Digest != "" && expected.Digest != cur.Digest {
+		return fmt.Errorf("%w: expected cursor digest %s, cursor %s", ErrStaleCursor, expected.Digest, cur.Digest)
+	}
+	return nil
+}
+
+func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cursor, error) {
+	var head uint64
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence),0), COUNT(*) FROM editorial_events`).Scan(&head, &count); err != nil {
+		return Cursor{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT event_id, sequence, event_hash FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
 	if err != nil {
 		return Cursor{}, err
 	}
-	c.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updated)
-	return c, nil
-}
-
-func cursorDigest(c Cursor, affected map[string]bool) string {
-	names := make([]string, 0, len(affected))
-	for s := range affected {
-		names = append(names, s)
-	}
-	sort.Strings(names)
-	return shaHex([]byte(fmt.Sprintf("cursor:%d:%d:%d:%s", c.HeadSequence, c.EventCount, c.BatchCount, strings.Join(names, ","))))
-}
-
-func storyOf(ev Event) string {
-	if strings.TrimSpace(ev.StoryID) != "" {
-		return ev.StoryID
-	}
-	return ""
-}
-
-func revisionOf(ev Event) string {
-	switch ev.Kind {
-	case KindRevisionWithdrawn:
-		return ev.WithdrawsRevisionID
-	case KindForecastRecorded:
-		return ev.ForecastRevisionID
-	default:
-		return ev.RevisionID
-	}
-}
-
-func materializeStoryTx(ctx context.Context, tx *sql.Tx, storyID string) (storyState, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT event_json FROM editorial_events WHERE story_id=? ORDER BY sequence ASC, op_id ASC`, storyID)
-	if err != nil {
-		return storyState{}, err
-	}
-	defer rows.Close()
-	var events []Event
+	h := sha256.New()
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return storyState{}, err
+		var id, hash string
+		var seq uint64
+		if err := rows.Scan(&id, &seq, &hash); err != nil {
+			rows.Close()
+			return Cursor{}, err
 		}
-		var ev Event
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			return storyState{}, err
-		}
-		events = append(events, ev)
+		fmt.Fprintf(h, "%d\x00%s\x00%s\n", seq, id, hash)
 	}
 	if err := rows.Err(); err != nil {
-		return storyState{}, err
+		rows.Close()
+		return Cursor{}, err
 	}
-	return computeStory(storyID, events), nil
-}
-
-// WitnessOptions fixes the head, clock, calibration and eligibility of a
-// witness. No wall clock is read.
-type WitnessOptions struct {
-	Head        uint64
-	Clock       time.Time
-	Calibration string
-	Eligibility string
-}
-
-// Witness is a deterministic fixed-head/fixed-clock editorial witness.
-type Witness struct {
-	Schema      string          `json:"schema"`
-	Head        uint64          `json:"head"`
-	Clock       string          `json:"clock"`
-	Calibration string          `json:"calibration"`
-	Eligibility string          `json:"eligibility"`
-	Stories     []WitnessStory  `json:"stories"`
-	Historical  []HistoricalRef `json:"historical_refs"`
-	Digest      string          `json:"digest"`
-}
-
-type WitnessStory struct {
-	StoryID      string            `json:"story_id"`
-	Lead         bool              `json:"lead"`
-	LeadRevision string            `json:"lead_revision"`
-	Section      string            `json:"section"`
-	LeadBasis    string            `json:"lead_basis"`
-	OrderedIDs   []string          `json:"ordered_ids"`
-	Revisions    []WitnessRevision `json:"revisions"`
-	Forecasts    []WitnessForecast `json:"forecasts"`
-	Historical   []HistoricalRef   `json:"historical_refs,omitempty"`
-
-	leadScorePresent    bool
-	leadScore           float64
-	leadForecastExpired bool
-}
-
-type WitnessRevision struct {
-	RevisionID    string  `json:"revision_id"`
-	Status        string  `json:"status"`
-	Section       string  `json:"section"`
-	Eligibility   string  `json:"eligibility"`
-	ContentDigest string  `json:"content_digest"`
-	ScorePresent  bool    `json:"score_present"`
-	Score         float64 `json:"score"`
-	ScoreBasis    string  `json:"score_basis"`
-}
-
-type WitnessForecast struct {
-	ForecastID         string  `json:"forecast_id"`
-	RevisionID         string  `json:"revision_id"`
-	Probability        float64 `json:"probability"`
-	ProbabilityPresent bool    `json:"probability_present"`
-	Basis              string  `json:"basis"`
-	Calibration        string  `json:"calibration"`
-	ExpiresAt          string  `json:"expires_at,omitempty"`
-	Expired            bool    `json:"expired"`
-	HistoricalRef      string  `json:"historical_ref,omitempty"`
-}
-
-type HistoricalRef struct {
-	Ref string `json:"ref"`
-}
-
-type revisionState struct {
-	RevisionID    string
-	StoryID       string
-	DocID         string
-	Section       string
-	Version       int
-	Eligibility   string
-	ContentDigest string
-	Status        string
-	HistoricalRef string
-	ScorePresent  bool
-	Score         float64
-	ScoreBasis    string
-	Forecasts     []forecastState
-}
-
-type forecastState struct {
-	ForecastID  string
-	RevisionID  string
-	Probability float64
-	Basis       string
-	Calibration string
-	ExpiresAt   *time.Time
-}
-
-type storyState struct {
-	StoryID     string
-	MaxSequence uint64
-	Revisions   map[string]*revisionState
-	Forecasts   map[string]forecastState
-}
-
-func computeStory(storyID string, events []Event) storyState {
-	st := storyState{StoryID: storyID, Revisions: map[string]*revisionState{}, Forecasts: map[string]forecastState{}}
-	ensureRev := func(ev Event, revID string) *revisionState {
-		r := st.Revisions[revID]
-		if r == nil {
-			r = &revisionState{RevisionID: revID, StoryID: storyID}
-			st.Revisions[revID] = r
-		}
-		return r
-	}
-	for _, ev := range events {
-		if ev.Sequence > st.MaxSequence {
-			st.MaxSequence = ev.Sequence
-		}
-		switch ev.Kind {
-		case KindRevisionQueued, KindRevisionPublished:
-			r := ensureRev(ev, ev.RevisionID)
-			r.DocID = ev.DocID
-			r.Section = ev.Section
-			r.Version = ev.Version
-			r.Eligibility = ev.Eligibility
-			r.ContentDigest = ev.ContentDigest
-			if ev.HistoricalRef != "" {
-				r.HistoricalRef = ev.HistoricalRef
-			}
-			if ev.Kind == KindRevisionQueued {
-				if r.Status == "" {
-					r.Status = "queued"
-				}
-			} else {
-				r.Status = "published"
-			}
-		case KindRevisionCorrected:
-			if old := st.Revisions[ev.CorrectsRevisionID]; old != nil {
-				old.Status = "corrected"
-				if ev.HistoricalRef != "" {
-					old.HistoricalRef = ev.HistoricalRef
-				}
-			}
-			r := ensureRev(ev, ev.RevisionID)
-			r.Section = ev.Section
-			r.Version = ev.Version
-			r.Eligibility = ev.Eligibility
-			r.ContentDigest = ev.ContentDigest
-			r.Status = "published"
-		case KindRevisionSuperseded:
-			if old := st.Revisions[ev.SupersedesRevisionID]; old != nil {
-				old.Status = "superseded"
-				if ev.HistoricalRef != "" {
-					old.HistoricalRef = ev.HistoricalRef
-				}
-			}
-			r := ensureRev(ev, ev.RevisionID)
-			r.Section = ev.Section
-			r.Version = ev.Version
-			r.Eligibility = ev.Eligibility
-			r.ContentDigest = ev.ContentDigest
-			r.Status = "published"
-		case KindRevisionWithdrawn:
-			if r := st.Revisions[ev.WithdrawsRevisionID]; r != nil {
-				r.Status = "withdrawn"
-				r.HistoricalRef = ev.HistoricalRef
-			}
-		case KindForecastRecorded:
-			st.Forecasts[ev.ForecastID] = forecastState{
-				ForecastID: ev.ForecastID, RevisionID: ev.ForecastRevisionID,
-				Probability: *ev.Probability, Basis: ev.ForecastBasis, Calibration: ev.Calibration, ExpiresAt: ev.ExpiresAt,
-			}
-		case KindScoreRecorded:
-			r := ensureRev(ev, ev.RevisionID)
-			r.ScorePresent = true
-			r.Score = *ev.Score
-			r.ScoreBasis = ev.ScoreBasis
-		}
-	}
-	return st
-}
-
-// Witness computes the deterministic editorial view at exactly opts.Head and
-// opts.Clock. It refuses a head behind or ahead of the applied cursor
-// (stale/future witness) rather than leaking later events or returning empty.
-func (p *Projection) Witness(ctx context.Context, opts WitnessOptions) (Witness, error) {
-	if p == nil || p.db == nil {
-		return Witness{}, errors.New("editorial: nil projection")
-	}
-	if opts.Head == 0 {
-		return Witness{}, fmt.Errorf("%w: head required", ErrInvalidEvent)
-	}
-	clock := opts.Clock
-	if clock.IsZero() {
-		return Witness{}, fmt.Errorf("%w: explicit witness clock required", ErrInvalidEvent)
-	}
-	clock = clock.UTC()
-	cur, err := p.Cursor(ctx)
+	rows.Close()
+	headDigest := hex.EncodeToString(h.Sum(nil))
+	stateRows, err := tx.QueryContext(ctx, `SELECT publication_id, state_hash FROM editorial_publications ORDER BY publication_id ASC`)
 	if err != nil {
-		return Witness{}, err
+		return Cursor{}, err
 	}
-	if opts.Head < cur.HeadSequence {
-		return Witness{}, fmt.Errorf("%w: requested %d, cursor %d", ErrStaleHead, opts.Head, cur.HeadSequence)
-	}
-	if opts.Head > cur.HeadSequence {
-		return Witness{}, fmt.Errorf("%w: requested %d, cursor %d", ErrFutureHead, opts.Head, cur.HeadSequence)
-	}
-	rows, err := p.db.QueryContext(ctx, `SELECT state_json FROM editorial_stories ORDER BY story_id ASC`)
-	if err != nil {
-		return Witness{}, err
-	}
-	defer rows.Close()
-	var states []storyState
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return Witness{}, err
+	sh := sha256.New()
+	fmt.Fprintf(sh, "head:%d:%s\n", head, headDigest)
+	for stateRows.Next() {
+		var id, hash string
+		if err := stateRows.Scan(&id, &hash); err != nil {
+			stateRows.Close()
+			return Cursor{}, err
 		}
-		var st storyState
-		if err := json.Unmarshal([]byte(raw), &st); err != nil {
-			return Witness{}, err
-		}
-		states = append(states, st)
+		fmt.Fprintf(sh, "%s:%s\n", id, hash)
 	}
-	if err := rows.Err(); err != nil {
-		return Witness{}, err
+	if err := stateRows.Err(); err != nil {
+		stateRows.Close()
+		return Cursor{}, err
 	}
-	return buildWitness(states, opts.Head, clock, opts.Calibration, opts.Eligibility), nil
+	stateRows.Close()
+	cur.HeadSequence = head
+	cur.HeadDigest = headDigest
+	cur.EventCount = count
+	cur.Digest = hex.EncodeToString(sh.Sum(nil))
+	return cur, nil
 }
 
-func buildWitness(states []storyState, head uint64, clock time.Time, calibration, eligibility string) Witness {
-	w := Witness{Schema: SchemaName, Head: head, Clock: clock.UTC().Format(time.RFC3339Nano), Calibration: calibration, Eligibility: eligibility}
-	var allHist []HistoricalRef
-	for _, st := range states {
-		if st.MaxSequence > head {
-			continue
-		}
-		ws, hist := witnessStory(st, clock, calibration, eligibility)
-		if ws == nil {
-			allHist = append(allHist, hist...)
-			continue
-		}
-		w.Stories = append(w.Stories, *ws)
-		allHist = append(allHist, hist...)
-		w.Historical = append(w.Historical, hist...)
-	}
-	sort.SliceStable(w.Stories, func(i, j int) bool {
-		a, b := w.Stories[i], w.Stories[j]
-		// Lead sort: scored before absent; higher score first; then section,
-		// then story id, deterministic ties.
-		if a.leadScorePresent != b.leadScorePresent {
-			return a.leadScorePresent
-		}
-		if a.leadScorePresent && a.leadScore != b.leadScore {
-			return a.leadScore > b.leadScore
-		}
-		if a.Section != b.Section {
-			return a.Section < b.Section
-		}
-		return a.StoryID < b.StoryID
-	})
-	if len(w.Stories) > 0 {
-		first := w.Stories[0]
-		w.Stories[0].Lead = true
-		w.Stories[0].LeadBasis = leadBasis(first, true)
-		for i := 1; i < len(w.Stories); i++ {
-			w.Stories[i].LeadBasis = leadBasis(w.Stories[i], false)
-		}
-	}
-	sort.Slice(allHist, func(i, j int) bool { return allHist[i].Ref < allHist[j].Ref })
-	w.Historical = dedupeHistorical(allHist)
-	if len(w.Historical) == 0 {
-		w.Historical = []HistoricalRef{}
-	}
-	// Strip helper fields before hashing/witness output.
-	type cleanStory struct {
-		StoryID      string            `json:"story_id"`
-		Lead         bool              `json:"lead"`
-		LeadRevision string            `json:"lead_revision"`
-		Section      string            `json:"section"`
-		LeadBasis    string            `json:"lead_basis"`
-		OrderedIDs   []string          `json:"ordered_ids"`
-		Revisions    []WitnessRevision `json:"revisions"`
-		Forecasts    []WitnessForecast `json:"forecasts"`
-		Historical   []HistoricalRef   `json:"historical_refs,omitempty"`
-	}
-	cleaned := make([]cleanStory, 0, len(w.Stories))
-	for _, s := range w.Stories {
-		cleaned = append(cleaned, cleanStory{
-			StoryID: s.StoryID, Lead: s.Lead, LeadRevision: s.LeadRevision, Section: s.Section,
-			LeadBasis: s.LeadBasis, OrderedIDs: s.OrderedIDs, Revisions: s.Revisions, Forecasts: s.Forecasts, Historical: s.Historical,
-		})
-	}
-	body := struct {
-		Schema      string          `json:"schema"`
-		Head        uint64          `json:"head"`
-		Clock       string          `json:"clock"`
-		Calibration string          `json:"calibration"`
-		Eligibility string          `json:"eligibility"`
-		Stories     []cleanStory    `json:"stories"`
-		Historical  []HistoricalRef `json:"historical_refs"`
-	}{Schema: w.Schema, Head: w.Head, Clock: w.Clock, Calibration: w.Calibration, Eligibility: w.Eligibility, Stories: cleaned, Historical: w.Historical}
-	raw, _ := json.Marshal(body)
-	w.Digest = shaHex(raw)
-	// Keep helper fields out of serialized witness through a custom marshal
-	// below; they are unexported so encoding/json ignores them anyway.
-	return w
-}
-
-func witnessStory(st storyState, clock time.Time, calibration, eligibility string) (*WitnessStory, []HistoricalRef) {
-	if len(st.Revisions) == 0 {
-		return nil, nil
-	}
-	revIDs := make([]string, 0, len(st.Revisions))
-	for id := range st.Revisions {
-		revIDs = append(revIDs, id)
-	}
-	sort.Slice(revIDs, func(i, j int) bool {
-		a, b := st.Revisions[revIDs[i]], st.Revisions[revIDs[j]]
-		if a.Version != b.Version {
-			return a.Version < b.Version
-		}
-		return a.RevisionID < b.RevisionID
-	})
-	ws := &WitnessStory{StoryID: st.StoryID, OrderedIDs: append([]string(nil), revIDs...)}
-	var hist []HistoricalRef
-	var current *revisionState
-	for _, id := range revIDs {
-		r := st.Revisions[id]
-		if r.Status != "published" && r.Status != "corrected" && r.Status != "superseded" && r.Status != "withdrawn" && r.Status != "queued" {
-			r.Status = "queued"
-		}
-		if r.Status == "corrected" || r.Status == "superseded" || r.Status == "withdrawn" {
-			ref := r.HistoricalRef
-			if ref == "" {
-				ref = fmt.Sprintf("revision:%s:%s", r.RevisionID, r.Status)
-			}
-			hist = append(hist, HistoricalRef{Ref: ref})
-			ws.Historical = append(ws.Historical, HistoricalRef{Ref: ref})
-		}
-		if r.Status != "published" {
-			continue
-		}
-		if r.Eligibility != "" && eligibility != "" && r.Eligibility != eligibility {
-			continue
-		}
-		if current == nil || r.Version > current.Version || (r.Version == current.Version && r.RevisionID > current.RevisionID) {
-			current = r
-		}
-	}
-	// All revisions are rendered in ordered_ids order; active published
-	// revisions render as revisions; historical statuses remain refs.
-	for _, id := range revIDs {
-		r := st.Revisions[id]
-		ws.Revisions = append(ws.Revisions, WitnessRevision{
-			RevisionID: r.RevisionID, Status: r.Status, Section: r.Section, Eligibility: r.Eligibility,
-			ContentDigest: r.ContentDigest, ScorePresent: r.ScorePresent, Score: r.Score, ScoreBasis: r.ScoreBasis,
-		})
-	}
-	// Forecasts: bound to exact revision; include all forecasts for story's
-	// revisions in deterministic order, with expiry evaluated at clock.
-	fcIDs := make([]string, 0, len(st.Forecasts))
-	for id := range st.Forecasts {
-		fcIDs = append(fcIDs, id)
-	}
-	sort.Strings(fcIDs)
-	for _, id := range fcIDs {
-		fc := st.Forecasts[id]
-		if _, ok := st.Revisions[fc.RevisionID]; !ok {
-			continue
-		}
-		if calibration != "" && fc.Calibration != "" && fc.Calibration != calibration {
-			// A forecast with another calibration basis is not silently
-			// substituted; it is omitted from this calibration's witness.
-			continue
-		}
-		expired := false
-		expStr := ""
-		if fc.ExpiresAt != nil {
-			expStr = fc.ExpiresAt.UTC().Format(time.RFC3339Nano)
-			expired = !clock.Before(fc.ExpiresAt.UTC())
-		}
-		wf := WitnessForecast{
-			ForecastID: fc.ForecastID, RevisionID: fc.RevisionID,
-			Probability: fc.Probability, ProbabilityPresent: true,
-			Basis: fc.Basis, Calibration: fc.Calibration, ExpiresAt: expStr, Expired: expired,
-		}
-		if expired {
-			wf.HistoricalRef = fmt.Sprintf("forecast:%s:revision:%s:expired@%s", fc.ForecastID, fc.RevisionID, expStr)
-			hist = append(hist, HistoricalRef{Ref: wf.HistoricalRef})
-		}
-		ws.Forecasts = append(ws.Forecasts, wf)
-	}
-	if current == nil {
-		if len(ws.Historical) == 0 && len(hist) == 0 {
-			ws.Historical = []HistoricalRef{}
-		}
-		// A story with only queued/withdrawn revisions is not active; still
-		// avoid rendering it as a lead story.
-		return nil, hist
-	}
-	ws.LeadRevision = current.RevisionID
-	ws.Section = current.Section
-	ws.leadScorePresent = current.ScorePresent
-	ws.leadScore = current.Score
-	ws.leadForecastExpired = false
-	// Lead basis records explicit score presence/basis and exact forecast
-	// binding; a queued revision never inherits another revision's forecast.
-	basisParts := []string{fmt.Sprintf("revision=%s", current.RevisionID)}
-	if current.ScorePresent {
-		basisParts = append(basisParts, fmt.Sprintf("score=%g", current.Score), "score_basis="+current.ScoreBasis)
-	} else {
-		basisParts = append(basisParts, "score=absent")
-	}
-	for _, fc := range st.Forecasts {
-		if fc.RevisionID != current.RevisionID {
-			continue
-		}
-		if calibration != "" && fc.Calibration != "" && fc.Calibration != calibration {
-			continue
-		}
-		expired := fc.ExpiresAt != nil && !clock.Before(fc.ExpiresAt.UTC())
-		basisParts = append(basisParts, fmt.Sprintf("forecast=%s:%g:%s:expired=%t", fc.ForecastID, fc.Probability, fc.Calibration, expired))
-	}
-	ws.LeadBasis = strings.Join(basisParts, ";")
-	return ws, hist
-}
-
-// WitnessStory helper fields are unexported so the JSON witness does not
-// carry ranking internals; leadBasis uses exported fields.
-func leadBasis(s WitnessStory, lead bool) string {
-	basis := s.LeadBasis
-	if basis == "" {
-		basis = "revision=" + s.LeadRevision
-	}
-	if lead {
-		return "lead;" + basis
-	}
-	return basis
-}
-
-func dedupeHistorical(in []HistoricalRef) []HistoricalRef {
-	seen := map[string]bool{}
-	out := []HistoricalRef{}
-	for _, h := range in {
-		if h.Ref == "" || seen[h.Ref] {
-			continue
-		}
-		seen[h.Ref] = true
-		out = append(out, h)
-	}
-	return out
-}
-
-// FullWitness computes the same witness purely from the event list, without
-// any incremental read model. It is the reconstruction oracle for parity tests
-// and for a lost index rebuild comparison.
+// FullWitness computes the same witness purely from the event list by
+// rebuilding a fresh in-memory projection from the canonical event prefix up
+// to opts.Head, without reading any incremental state. It is the full
+// reconstruction oracle for parity tests and lost-index comparisons.
 func FullWitness(events []Event, opts WitnessOptions) (Witness, error) {
 	if opts.Head == 0 || opts.Clock.IsZero() {
 		return Witness{}, fmt.Errorf("%w: head and explicit clock required", ErrInvalidEvent)
 	}
 	seen := map[string]string{}
-	byStory := map[string][]Event{}
-	head := uint64(0)
+	maxSequence := uint64(0)
+	var filtered []Event
 	for i, ev := range events {
 		if err := ev.Validate(); err != nil {
 			return Witness{}, fmt.Errorf("event %d: %w", i, err)
@@ -888,56 +565,72 @@ func FullWitness(events []Event, opts WitnessOptions) (Witness, error) {
 		if err != nil {
 			return Witness{}, err
 		}
-		if prev, ok := seen[ev.OpID]; ok {
+		if prev, ok := seen[ev.EventID]; ok {
 			if prev != hash {
-				return Witness{}, fmt.Errorf("%w: %s", ErrDuplicate, ev.OpID)
+				return Witness{}, fmt.Errorf("%w: %s", ErrDuplicate, ev.EventID)
 			}
 			continue
 		}
-		seen[ev.OpID] = hash
+		seen[ev.EventID] = hash
 		if ev.Sequence > opts.Head {
 			continue
 		}
-		if ev.Sequence > head {
-			head = ev.Sequence
+		if ev.Sequence > maxSequence {
+			maxSequence = ev.Sequence
 		}
-		storyID := storyOf(ev)
-		byStory[storyID] = append(byStory[storyID], ev)
+		filtered = append(filtered, ev)
 	}
-	states := make([]storyState, 0, len(byStory))
-	for storyID, evs := range byStory {
-		sort.Slice(evs, func(i, j int) bool {
-			if evs[i].Sequence != evs[j].Sequence {
-				return evs[i].Sequence < evs[j].Sequence
-			}
-			return evs[i].OpID < evs[j].OpID
-		})
-		st := computeStory(storyID, evs)
-		if st.MaxSequence > opts.Head {
-			st.MaxSequence = opts.Head
+	if maxSequence < opts.Head {
+		return Witness{}, fmt.Errorf("%w: no event at requested head %d (max %d)", ErrFutureHead, opts.Head, maxSequence)
+	}
+	sort.Slice(filtered, func(i, j int) bool {
+		if filtered[i].Sequence != filtered[j].Sequence {
+			return filtered[i].Sequence < filtered[j].Sequence
 		}
-		states = append(states, st)
+		return filtered[i].EventID < filtered[j].EventID
+	})
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return Witness{}, err
 	}
-	sort.Slice(states, func(i, j int) bool { return states[i].StoryID < states[j].StoryID })
-	return buildWitness(states, opts.Head, opts.Clock.UTC(), opts.Calibration, opts.Eligibility), nil
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := initSchema(context.Background(), db); err != nil {
+		return Witness{}, err
+	}
+	mem := &Projection{db: db, path: ":memory:", now: func() time.Time { return opts.Clock.UTC() }}
+	if _, err := mem.ApplyWithExpectation(context.Background(), opts.Epoch, nil, filtered); err != nil {
+		return Witness{}, err
+	}
+	return mem.Witness(context.Background(), opts)
 }
 
 // Rebuild constructs a fresh incremental projection at path from the full
 // event log and returns it. The target must not already exist (no silent
-// overwrite). It applies all events in canonical order, so a lost read model
-// is rebuildable from the log and produces the same cursor/witness.
+// overwrite). It applies canonical events in order so a lost read model is
+// rebuildable from the log and produces the same witness.
 func Rebuild(ctx context.Context, path string, events []Event) (*Projection, error) {
+	return RebuildWithEpoch(ctx, path, "", events)
+}
+
+func RebuildWithEpoch(ctx context.Context, path, epoch string, events []Event) (*Projection, error) {
+	path = strings.TrimSpace(path)
 	if _, err := os.Stat(path); err == nil {
 		return nil, fmt.Errorf("editorial: rebuild refuses existing projection %s", path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	for i := range events {
+		if err := events[i].Validate(); err != nil {
+			return nil, fmt.Errorf("event %d: %w", i, err)
+		}
 	}
 	sorted := append([]Event(nil), events...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if sorted[i].Sequence != sorted[j].Sequence {
 			return sorted[i].Sequence < sorted[j].Sequence
 		}
-		return sorted[i].OpID < sorted[j].OpID
+		return sorted[i].EventID < sorted[j].EventID
 	})
 	p, err := Open(path)
 	if err != nil {
@@ -946,7 +639,7 @@ func Rebuild(ctx context.Context, path string, events []Event) (*Projection, err
 	if len(sorted) == 0 {
 		return p, nil
 	}
-	if _, err := p.Apply(ctx, sorted); err != nil {
+	if _, err := p.ApplyWithExpectation(ctx, epoch, nil, sorted); err != nil {
 		_ = p.Close()
 		_ = os.Remove(path)
 		_ = os.Remove(path + "-wal")
@@ -954,6 +647,114 @@ func Rebuild(ctx context.Context, path string, events []Event) (*Projection, err
 		return nil, err
 	}
 	return p, nil
+}
+
+// MigrateRebuildDerived rebuilds the derived object/edge/publication tables
+// inside an existing projection from its durable event log in one transaction,
+// leaving the event log and epoch intact. It is the migration function used on
+// an isolated copy to prove pre/post witness parity and exact-byte rollback.
+func MigrateRebuildDerived(ctx context.Context, path string) error {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, `PRAGMA busy_timeout=5000`); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	cur, err := readCursorTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_publications`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_edges`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_objects`); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT event_id, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	if err != nil {
+		return err
+	}
+	var events []Event
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		var ev Event
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			rows.Close()
+			return fmt.Errorf("editorial migration: decode event %s: %w", id, err)
+		}
+		events = append(events, ev)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, ev := range events {
+		affected := map[string]bool{}
+		all := false
+		if err := applyEventObjectsTx(ctx, tx, ev, affected, &all); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO editorial_cursor(id, epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at) VALUES (1, '', 0, '', 0, 0, '', ?)`, time.Time{}.UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	// Recompute every known publication without applying the failure hook.
+	ids, err := allPublicationIDsTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := materializeAndStorePublicationTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	cur, err = refreshCursorTx(ctx, tx, cur, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE editorial_cursor SET head_sequence=?, head_digest=?, event_count=?, digest=? WHERE id=1`,
+		cur.HeadSequence, cur.HeadDigest, cur.EventCount, cur.Digest); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func allPublicationIDsTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT publication_id FROM editorial_objects
+		WHERE publication_id<>'' AND object_kind IN ('choir.publication','choir.publication_version','choir.artifact_manifest')
+		UNION
+		SELECT DISTINCT publication_id FROM editorial_publications
+		ORDER BY publication_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func shaHex(b []byte) string {

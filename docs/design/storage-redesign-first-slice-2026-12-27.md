@@ -345,18 +345,34 @@ cutover.
 
 ### Atomic cursor incremental replay and fixed-head clock witnesses
 
-- `internal/editorial` maintains a SQLite editorial projection where an Apply
-  batch writes events, recomputes only affected stories in canonical
-  `(sequence, op_id)` order, and updates the cursor in one transaction. A
-  conflicting duplicate or injected mid-apply failure rolls back everything;
-  identical duplicate delivery is idempotent; out-of-order arrivals produce
-  the same witness as full reconstruction. A witness is fixed to the exact
-  applied head (stale/future heads refused), explicit clock, calibration and
-  eligibility. Explicit zero and absent scores/forecasts are distinct; a
-  forecast binds only to its exact revision (a queued old revision cannot
-  inherit a later forecast); corrections, supersession, withdrawal, expiry
-  boundaries, ties and rendered historical references are deterministic. A
-  lost projection rebuilds from the event log.
+- `internal/editorial` maintains a SQLite editorial projection of actual
+  Autopaper projection batches (`computerevent.ProjectionBatch` object/edge
+  ops carrying production `choir.publication`,
+  `choir.publication_version`, `choir.artifact_manifest`, `choir.wm_event`,
+  `choir.wm_settlement` and `choir.wm_citation` objects). An Apply batch
+  writes events, recomputes only affected publications in canonical
+  `(sequence, op_index)` order, and updates the cursor in one transaction.
+  A conflicting duplicate or injected mid-apply failure rolls back everything;
+  identical duplicate delivery is idempotent; out-of-order arrivals (including
+  a delayed older revision after newer) produce the same witness and cursor
+  identity as full reconstruction and rebuild. A witness is fixed to the
+  exact applied head/digest and source epoch (stale/future heads, stale
+  cursor/digest and changed epochs refused), explicit clock, calibration and
+  eligibility. Explicit zero and absent prominence scores are distinct; each
+  world-machine prominence forecast binds only to its exact source-revision
+  key (a queued old revision cannot inherit a later forecast); revision
+  supersession, forecast settlement/supersession/expiry boundaries,
+  merge/withdrawal/private/owner-mode/tombstone/owner-allowlist exclusions,
+  ordered production routes, revision identity, score/score basis and rendered
+  historical references are deterministic. The witness builds production
+  front rows and calls `frontrank.RankScored` (no second ranker); every known
+  publication is either included or has an explicit exclusion reason. A lost
+  projection rebuilds from the event log (`FullWitness`, `Rebuild`,
+  `RebuildWithEpoch`), and `MigrateRebuildDerived` rebuilds derived state in
+  an isolated copy. Tests compare a disposable production-schema PostgreSQL
+  fixture (`ListFrontStories` + `frontrank.RankScored`) with incremental/full/
+  rebuilt/isolated-migrated witnesses and exact rollback, plus a
+  production-schema SQLite (`store.OpenFresh`) fixture.
 
 ### Version fence and isolated migration rollback
 
@@ -379,7 +395,11 @@ resolves an opaque handle whose canonical append receipt moved to S3 through
 the existing `computer_event_receipt_archives` span and attached cold fetcher,
 verifying object SHA-256/size/row count, the exact archived row, the expanded
 signed EventHeadReceipt (id, sequence and scope included) and both pin
-receipts before returning the encrypted record. It reads one archive object per
+receipts before returning the encrypted record. The archive object checksum is
+computed by streaming exact bytes in fixed-size chunks (no `os.ReadFile`
+allocation), and the gzip JSONL scanner checks the lookup context per
+decode/visit; cancellation returns the context error, size/digest mismatch is
+corrupt and missing/unreadable is unavailable. It reads one archive object per
 locator resolution, does not rehydrate/write hot receipt rows, refuses missing
 or corrupt/tampered archives visibly, preserves eviction and cold-restart
 behaviour, and refuses a corrupt persisted host index. The guest catalog adds
@@ -443,8 +463,14 @@ entry `host-locator-s3-receipt-recovery-and-run-memory-archive`).
   existing retire ops.
 - Content manifests are not wired into Texture revision writes; no production
   block-manifest revision writer or content store migration exists yet.
-- Editorial projection/witness is not wired to production beats/front, and
-  no production database or read model migration is activated.
+- Editorial projection/witness now replays production-shaped Autopaper
+  projection batches and calls the production `frontrank.RankScored` policy,
+  with disposable production-schema PostgreSQL and SQLite parity fixtures, but
+  is still not wired to production boot/beats/front and no production database
+  or read model migration is activated. The scores-file overlay/section list
+  is not replayed (manifest `prominence` including explicit zero vs absent is);
+  isolated migration is proved on sealed SQLite fixtures, not the Paper store
+  or a PostgreSQL copy.
 - Version fence is not yet wired into `store.Open`, updater boot, snapshot
   restore or vmctl; the existing store epoch 7 still has no live per-kind
   fence. Isolated migration tests use a production-schema fixture copy, not

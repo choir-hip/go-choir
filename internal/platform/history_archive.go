@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -191,6 +192,11 @@ func (slot *historyIndexSlot) persistFirst(ix *historyarchive.Index, path string
 // with the platform key, and returns the still-encrypted payload. The host
 // never sees a logical identity or decrypts the private envelope.
 func (s *Service) LookupHistoryRecord(ctx context.Context, computerID, token string) (*historyarchive.VerifiedRecord, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if s == nil || s.store == nil || s.store.db == nil || s.signingKey == nil {
 		return nil, historyarchive.ErrUnavailable
 	}
@@ -357,7 +363,101 @@ func (s *Service) coldFetcher() tapestore.ColdFetcher {
 	return s.tapeColdFetcher
 }
 
+// streamReceiptObjectSHA256 hashes the archive object's exact bytes in
+// fixed-size chunks without loading the whole object into memory. It reads at
+// most maxSize+1 bytes so a file that grew is distinguishable from one of the
+// expected length. Cancellation is checked before and after every read and is
+// returned as the context error, never classified as corruption.
+func streamReceiptObjectSHA256(ctx context.Context, r io.Reader, maxSize int64, buf []byte) (int64, string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxSize < 0 {
+		return 0, "", fmt.Errorf("invalid maximum size %d", maxSize)
+	}
+	if len(buf) == 0 {
+		buf = make([]byte, 64*1024)
+	}
+	h := sha256.New()
+	var total int64
+	limit := maxSize + 1
+	for total < limit {
+		if err := ctx.Err(); err != nil {
+			return total, "", err
+		}
+		readLen := int64(len(buf))
+		if remaining := limit - total; readLen > remaining {
+			readLen = remaining
+		}
+		n, readErr := r.Read(buf[:readLen])
+		if n > 0 {
+			if _, err := h.Write(buf[:n]); err != nil {
+				return total, "", err
+			}
+			total += int64(n)
+		}
+		if err := ctx.Err(); err != nil {
+			return total, "", err
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return total, "", readErr
+		}
+	}
+	return total, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// verifyArchivedReceiptFile checks one fetched archive object against the
+// archive row's exact byte size and SHA-256 by streaming the file. It makes no
+// whole-object allocation and observes ctx cancellation while reading.
+func verifyArchivedReceiptFile(ctx context.Context, path string, expectedSize int64, expectedSHA256 string) error {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if expectedSize < 0 || !computerevent.IsSHA256(expectedSHA256) {
+		return fmt.Errorf("%w: receipt archive row has an invalid size or digest", historyarchive.ErrCorrupt)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%w: read receipt archive object: %v", historyarchive.ErrUnavailable, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("%w: stat receipt archive object: %v", historyarchive.ErrUnavailable, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != expectedSize {
+		return fmt.Errorf("%w: receipt archive object is %d bytes, archive row says %d", historyarchive.ErrCorrupt, info.Size(), expectedSize)
+	}
+	n, digest, err := streamReceiptObjectSHA256(ctx, f, expectedSize, make([]byte, 64*1024))
+	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("%w: read receipt archive object: %v", historyarchive.ErrUnavailable, err)
+	}
+	if n != expectedSize {
+		return fmt.Errorf("%w: receipt archive object is %d bytes, archive row says %d", historyarchive.ErrCorrupt, n, expectedSize)
+	}
+	if digest != expectedSHA256 {
+		return fmt.Errorf("%w: receipt archive object digest mismatch", historyarchive.ErrCorrupt)
+	}
+	return nil
+}
+
 func (s *Service) fetchArchivedAppendReceipt(ctx context.Context, computerID, digest string, sequence uint64, span archivedReceiptSpan) (computerevent.HeadReceiptRow, []byte, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return computerevent.HeadReceiptRow{}, nil, err
+		}
+	}
 	fetcher := s.coldFetcher()
 	if fetcher == nil {
 		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: no object store is attached for archived append receipts", historyarchive.ErrUnavailable)
@@ -385,13 +485,17 @@ func (s *Service) fetchArchivedAppendReceipt(ctx context.Context, computerID, di
 	if n != span.sizeBytes {
 		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s is %d bytes, archive row says %d", historyarchive.ErrCorrupt, span.s3Key, n, span.sizeBytes)
 	}
-	raw, err := os.ReadFile(local)
-	if err != nil {
-		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: read receipt archive object: %v", historyarchive.ErrUnavailable, err)
-	}
-	sum := sha256.Sum256(raw)
-	if hex.EncodeToString(sum[:]) != span.sha256 {
-		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s digest mismatch", historyarchive.ErrCorrupt, span.s3Key)
+	if err := verifyArchivedReceiptFile(ctx, local, span.sizeBytes, span.sha256); err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return computerevent.HeadReceiptRow{}, nil, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return computerevent.HeadReceiptRow{}, nil, err
+		}
+		if errors.Is(err, historyarchive.ErrCorrupt) {
+			return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrCorrupt, span.s3Key, err)
+		}
+		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrUnavailable, span.s3Key, err)
 	}
 	archive := receiptArchiveRow{
 		computerID: computerID, minSeq: span.minSeq, maxSeq: span.maxSeq, rowCount: span.rowCount,
@@ -402,7 +506,7 @@ func (s *Service) fetchArchivedAppendReceipt(ctx context.Context, computerID, di
 		stored string
 		found  bool
 	)
-	count, err := scanReceiptArchiveObject(local, archive, func(l receiptArchiveLine) error {
+	count, err := scanReceiptArchiveObjectContext(ctx, local, archive, func(l receiptArchiveLine) error {
 		if l.Sequence != int64(sequence) {
 			return nil
 		}
@@ -422,6 +526,12 @@ func (s *Service) fetchArchivedAppendReceipt(ctx context.Context, computerID, di
 		return nil
 	})
 	if err != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return computerevent.HeadReceiptRow{}, nil, ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return computerevent.HeadReceiptRow{}, nil, err
+		}
 		return computerevent.HeadReceiptRow{}, nil, fmt.Errorf("%w: receipt archive object %s: %v", historyarchive.ErrCorrupt, span.s3Key, err)
 	}
 	if count != span.rowCount {

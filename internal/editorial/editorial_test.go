@@ -2,266 +2,342 @@ package editorial
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/isolatedmigration"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/store"
 )
 
-// Failure list, written before implementation:
-//   - default an absent score or forecast to 0.5;
-//   - let a queued old revision inherit a forecast bound to another revision;
-//   - produce different results for out-of-order arrivals, duplicate delivery,
-//     incremental replay and full reconstruction at the same head/clock;
-//   - read wall-clock time inside the reducer or ignore explicit expiry boundaries;
-//   - commit a cursor without its story state (partial apply) or leave a stale
-//     witness readable after head advance;
-//   - lose a rebuilt read model or overwrite an existing one.
+// Failure list, written before implementation of the production-backed
+// editorial replay:
+//   - rank by a hand-written toy score instead of calling frontrank.RankScored
+//     on production FrontStory-shaped rows;
+//   - drop a publication (merged, private, withdrawn, owner/opinion, tombstoned,
+//     missing, no versions, owner-not-allowed) without an explicit exclusion;
+//   - emit routes or revision identities that differ from the production
+//     publication manifest/version metadata (latest revision by number, not by
+//     arrival order);
+//   - confuse explicit zero prominence with absent prominence, or let an old
+//     revision inherit a later revision's forecast;
+//   - read wall time in the reducer/witness or ignore forecast expiry,
+//     settlement time or supersession at the explicit clock;
+//   - accept a stale cursor or changed source epoch, or leave partial events
+//     and publication state after a failed/conflicting Apply;
+//   - produce different witnesses for out-of-order incremental Apply, full
+//     reconstruction and an isolated migrated copy, or fail to roll back to
+//     exact original bytes.
 
-func f64(v float64) *float64    { return &v }
-func tp(v time.Time) *time.Time { return &v }
+func testClock(sec int) time.Time { return time.Date(2026, 12, 27, 12, 0, sec, 0, time.UTC) }
+func floatPtr(v float64) *float64 { return &v }
 
-func at(sec int) time.Time { return time.Date(2026, 12, 27, 12, 0, sec, 0, time.UTC) }
+func mustRaw(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
 
-func baseEvents() []Event {
-	exp := at(3600)
-	return []Event{
-		{OpID: "op-1", Sequence: 1, Kind: KindRevisionQueued, StoryID: "story-a", RevisionID: "rev-a1", Section: "World", Version: 1, ContentDigest: "digest-a1", Eligibility: "news"},
-		{OpID: "op-2", Sequence: 2, Kind: KindRevisionPublished, StoryID: "story-a", RevisionID: "rev-a1", Section: "World", Version: 1, ContentDigest: "digest-a1", Eligibility: "news"},
-		{OpID: "op-3", Sequence: 3, Kind: KindForecastRecorded, StoryID: "story-a", ForecastID: "fc-b", ForecastRevisionID: "rev-b1", Probability: f64(0), ForecastBasis: "explicit zero", Calibration: "cal-1", ExpiresAt: tp(exp)},
-		{OpID: "op-4", Sequence: 4, Kind: KindRevisionQueued, StoryID: "story-a", RevisionID: "rev-b1", Section: "World", Version: 2, ContentDigest: "digest-b1", Eligibility: "news"},
-		{OpID: "op-5", Sequence: 5, Kind: KindRevisionPublished, StoryID: "story-a", RevisionID: "rev-b1", Section: "World", Version: 2, ContentDigest: "digest-b1", Eligibility: "news"},
-		{OpID: "op-6", Sequence: 6, Kind: KindScoreRecorded, StoryID: "story-a", RevisionID: "rev-a1", Score: f64(0), ScoreBasis: "explicit-zero-basis"},
-		{OpID: "op-7", Sequence: 7, Kind: KindScoreRecorded, StoryID: "story-b", RevisionID: "rev-b2", Score: f64(0), ScoreBasis: "explicit-zero-basis"},
-		{OpID: "op-8", Sequence: 8, Kind: KindRevisionPublished, StoryID: "story-b", RevisionID: "rev-b2", Section: "US", Version: 1, ContentDigest: "digest-b2", Eligibility: "news"},
-		{OpID: "op-9", Sequence: 9, Kind: KindRevisionPublished, StoryID: "story-c", RevisionID: "rev-c1", Section: "Sports", Version: 1, ContentDigest: "digest-c1", Eligibility: "news"},
-		{OpID: "op-10", Sequence: 10, Kind: KindScoreRecorded, StoryID: "story-c", RevisionID: "rev-c1", Score: f64(1), ScoreBasis: "high-basis"},
+func publicationObject(t *testing.T, canonicalID, pubID, docID string, meta map[string]any, at time.Time, tombstone bool) objectgraph.Object {
+	t.Helper()
+	base := map[string]any{
+		"publication_id": pubID, "title": "Story " + pubID, "state": "published",
+		"route_path": "/pub/texture/" + pubID, "publish_mode": "auto", "owner_id": "paper-owner",
+		"source_doc_id": docID, "front_updated_at": at.Format(time.RFC3339Nano),
+	}
+	for k, v := range meta {
+		base[k] = v
+	}
+	metaRaw := mustRaw(t, base)
+	bodyRaw := mustRaw(t, map[string]any{"publication_id": pubID, "title": base["title"], "state": base["state"], "route_path": base["route_path"]})
+	return objectgraph.Object{
+		CanonicalID: canonicalID, ObjectKind: "choir.publication", OwnerID: "paper-owner",
+		ComputerID: "computer-paper", ContentHash: shaHex(metaRaw), Body: bodyRaw, Metadata: metaRaw,
+		CreatedAt: at, UpdatedAt: at, Tombstone: tombstone,
 	}
 }
 
-func TestExplicitZeroAbsentForecastBindingTiesAndHistory(t *testing.T) {
-	ctx := context.Background()
-	p, err := Open(filepath.Join(t.TempDir(), "proj.db"))
-	if err != nil {
+func versionIDFor(pubID string, rev int) string { return fmt.Sprintf("%s-v%d", pubID, rev) }
+func versionCanonical(pubCanonical string, rev int) string {
+	return pubCanonical + ":version:" + fmt.Sprintf("%d", rev)
+}
+func manifestCanonical(versionCanonical string) string { return versionCanonical + ":manifest" }
+
+func versionAndManifest(t *testing.T, pubCanonical, pubID, docID string, rev int, title string, prominence *float64, accessPolicy map[string]any, at time.Time, words string) (objectgraph.Object, objectgraph.Object, objectgraph.Object) {
+	t.Helper()
+	verCID := versionCanonical(pubCanonical, rev)
+	manCID := manifestCanonical(verCID)
+	vid := versionIDFor(pubID, rev)
+	route := "/pub/texture/" + pubID
+	permalink := fmt.Sprintf("%s/v%d", route, rev)
+	if accessPolicy == nil {
+		accessPolicy = map[string]any{"visibility": "public", "route": "public"}
+	}
+	bodyDoc := mustRaw(t, map[string]any{
+		"schema": "choir.texture_doc.v1",
+		"doc": map[string]any{"type": "doc", "attrs": map[string]any{"id": docID}, "content": []any{
+			map[string]any{"type": "paragraph", "attrs": map[string]any{"id": "p1"}, "content": []any{
+				map[string]any{"type": "text", "text": words},
+			}},
+		}},
+	})
+	manifest := map[string]any{
+		"schema": "choir.platform.publication_version_manifest.v1", "subject_kind": "publication_version",
+		"publication_id": pubID, "publication_version_id": vid, "revision": rev,
+		"route_path": route, "permalink_path": permalink, "title": title,
+		"content_hash": "content-" + vid, "body_doc": bodyDoc, "access_policy": accessPolicy,
+		"anchors": []any{
+			map[string]any{"anchor_id": "a1", "source_entity_id": "se1", "relation": "cites", "ref": map[string]any{"doc": "c1"}},
+			map[string]any{"anchor_id": "a2", "source_entity_id": "se2", "relation": "cites", "ref": map[string]any{"doc": "c2"}},
+		},
+	}
+	if prominence != nil {
+		manifest["prominence"] = *prominence
+	}
+	manObj := objectgraph.Object{
+		CanonicalID: manCID, ObjectKind: "choir.artifact_manifest", OwnerID: "paper-owner",
+		ComputerID: "computer-paper", ContentHash: shaHex(mustRaw(t, manifest)), Body: mustRaw(t, manifest),
+		Metadata:  mustRaw(t, map[string]any{"subject_kind": "publication_version", "subject_id": vid}),
+		CreatedAt: at, UpdatedAt: at,
+	}
+	versionMeta := map[string]any{
+		"edition_label": fmt.Sprintf("v%d", rev), "revision": rev, "publication_id": pubID,
+		"publication_version_id": vid, "source_doc_id": docID,
+		"source_revision_id": fmt.Sprintf("%s-rev-%d", docID, rev), "source_revision_hash": "src-" + vid,
+		"artifact_manifest_id": manCID, "manifest_hash": shaHex(manObj.Body), "route_path": route,
+		"permalink_path": permalink, "published_at": at.Format(time.RFC3339Nano),
+	}
+	if rev > 1 {
+		versionMeta["supersedes_version_id"] = versionIDFor(pubID, rev-1)
+	}
+	verObj := objectgraph.Object{
+		CanonicalID: verCID, ObjectKind: "choir.publication_version", OwnerID: "paper-owner",
+		ComputerID: "computer-paper", VersionID: vid, ContentHash: "content-" + vid,
+		Body: mustRaw(t, map[string]any{"revision": rev}), Metadata: mustRaw(t, versionMeta),
+		CreatedAt: at, UpdatedAt: at,
+	}
+	edgeVersion := objectgraph.Edge{
+		EdgeID: pubCanonical + "->" + verCID, FromID: pubCanonical, ToID: verCID, Kind: "has_version",
+		Metadata: mustRaw(t, map[string]any{"revision": rev}), CreatedAt: at,
+	}
+	edgeManifest := objectgraph.Edge{
+		EdgeID: verCID + "->" + manCID, FromID: verCID, ToID: manCID, Kind: "has_manifest",
+		Metadata: mustRaw(t, map[string]any{}), CreatedAt: at,
+	}
+	_ = verObj
+	return verObj, manObj, combineEdges(edgeVersion, edgeManifest)
+}
+
+// combineEdges packs edges into a marker Object whose Body is unused; the
+// helper is never passed as an object op, only via eventOps.
+func combineEdges(edges ...objectgraph.Edge) objectgraph.Object {
+	raw, _ := json.Marshal(edges)
+	return objectgraph.Object{CanonicalID: "edges", ObjectKind: "test.edges", Body: raw}
+}
+
+func decodeCombinedEdges(t *testing.T, o objectgraph.Object) []objectgraph.Edge {
+	t.Helper()
+	if o.ObjectKind != "test.edges" {
+		t.Fatal("not an edge bundle")
+	}
+	var edges []objectgraph.Edge
+	if err := json.Unmarshal(o.Body, &edges); err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
-	cur, err := p.Apply(ctx, baseEvents())
+	return edges
+}
+
+func makeEvent(t *testing.T, seq uint64, eventID string, at time.Time, objs ...objectgraph.Object) Event {
+	t.Helper()
+	var ops []computerevent.ProjectionOp
+	for _, obj := range objs {
+		if obj.ObjectKind == "test.edges" {
+			for _, edge := range decodeCombinedEdges(t, obj) {
+				ops = append(ops, computerevent.ProjectionOp{Kind: computerevent.ProjectionOpObjectEdge, CanonicalID: edge.EdgeID, Body: mustRaw(t, edge)})
+			}
+			continue
+		}
+		ops = append(ops, computerevent.ProjectionOp{Kind: computerevent.ProjectionOpObject, CanonicalID: obj.CanonicalID, Body: mustRaw(t, obj)})
+	}
+	batch := computerevent.ProjectionBatch{
+		Version: computerevent.ProjectionBatchV2, ProjectorVersion: computerevent.ProjectorVersionV2,
+		ComputerID: "computer-paper", EventID: eventID, Ops: ops,
+	}
+	ev, err := DecodeProjectionEvent(seq, eventID, "", at, mustRaw(t, batch))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("event %s: %v", eventID, err)
 	}
-	if cur.HeadSequence != 10 || cur.EventCount != 10 {
-		t.Fatalf("cursor = %+v", cur)
+	return ev
+}
+
+func publishStep(t *testing.T, seq uint64, eventID, pubID, docID string, rev int, title string, prominence *float64, meta map[string]any, accessPolicy map[string]any, at time.Time, words string) Event {
+	t.Helper()
+	pubCanonical := "obj:choir.publication:paper-owner:" + pubID
+	pubObj := publicationObject(t, pubCanonical, pubID, docID, meta, at, false)
+	verObj, manObj, edgeBundle := versionAndManifest(t, pubCanonical, pubID, docID, rev, title, prominence, accessPolicy, at, words)
+	return makeEvent(t, seq, eventID, at, pubObj, verObj, manObj, edgeBundle)
+}
+
+func wmEventObject(t *testing.T, docID, revisionID string, horizonHours int, probability float64, supersedes string, createdAt time.Time) objectgraph.Object {
+	t.Helper()
+	claim := map[string]any{
+		"probability": probability, "horizon": createdAt.Add(time.Duration(horizonHours) * time.Hour).Format(time.RFC3339Nano),
+		"grace_buffer": int64(15 * time.Minute), "target_kind": "prominence", "summary": "forecast",
 	}
-	opts := WitnessOptions{Head: 10, Clock: at(10), Calibration: "cal-1", Eligibility: "news"}
-	w, err := p.Witness(ctx, opts)
-	if err != nil {
-		t.Fatal(err)
+	ev := map[string]any{
+		"envelope": map[string]any{
+			"id":               fmt.Sprintf("wm:prominence:%s:%s:%dh", docID, revisionID, horizonHours),
+			"author_entity_id": "desk:texture:doc-" + docID, "stroke": "forecast", "tense": "forecast",
+			"created_at":          createdAt.UTC().Format(time.RFC3339Nano),
+			"horizon":             createdAt.Add(time.Duration(horizonHours) * time.Hour).UTC().Format(time.RFC3339Nano),
+			"grace_buffer":        int64(15 * time.Minute),
+			"topic_tags":          []string{"prominence", "doc:" + docID, fmt.Sprintf("horizon:%dh", horizonHours), "tense:forecast", "prominence_value:declared"},
+			"supersedes_event_id": supersedes,
+		},
+		"payload": map[string]any{"claim": claim},
 	}
-	// Lead: story-c has score 1; story-b active revision has explicit 0
-	// (present) and precedes story-a whose active revision has absent score
-	// (the score recorded on old rev-a1 is not inherited by rev-b1).
-	if len(w.Stories) != 3 || !w.Stories[0].Lead || w.Stories[0].StoryID != "story-c" {
-		t.Fatalf("lead ordering = %+v", w.Stories)
-	}
-	if w.Stories[1].StoryID != "story-b" || w.Stories[2].StoryID != "story-a" {
-		t.Fatalf("explicit-zero/absent ordering = %+v", w.Stories)
-	}
-	var sb *WitnessStory
-	for i := range w.Stories {
-		if w.Stories[i].StoryID == "story-b" {
-			sb = &w.Stories[i]
-		}
-	}
-	if sb == nil || len(sb.Revisions) != 1 || !sb.Revisions[0].ScorePresent || sb.Revisions[0].Score != 0 || sb.Revisions[0].ScoreBasis != "explicit-zero-basis" {
-		t.Fatalf("active explicit zero = %+v", sb)
-	}
-	// Explicit zero score is present with its basis, not absent.
-	var a *WitnessStory
-	for i := range w.Stories {
-		if w.Stories[i].StoryID == "story-a" {
-			a = &w.Stories[i]
-		}
-	}
-	if a == nil {
-		t.Fatal("story-a missing")
-	}
-	var revA1 *WitnessRevision
-	for i := range a.Revisions {
-		if a.Revisions[i].RevisionID == "rev-a1" {
-			revA1 = &a.Revisions[i]
-		}
-	}
-	if revA1 == nil || !revA1.ScorePresent || revA1.Score != 0 || revA1.ScoreBasis != "explicit-zero-basis" {
-		t.Fatalf("explicit zero score = %+v", revA1)
-	}
-	// Forecast is bound to rev-b1 only; rev-a1 never inherits it, and the
-	// explicit zero probability is present (not absent/0.5).
-	if len(a.Forecasts) != 1 || a.Forecasts[0].ForecastID != "fc-b" || a.Forecasts[0].RevisionID != "rev-b1" ||
-		!a.Forecasts[0].ProbabilityPresent || a.Forecasts[0].Probability != 0 {
-		t.Fatalf("forecasts = %+v", a.Forecasts)
-	}
-	if !strings.Contains(a.LeadBasis, "score=absent") || !strings.Contains(a.LeadBasis, "revision=rev-b1") {
-		t.Fatalf("lead basis = %q", a.LeadBasis)
-	}
-	// Expiry boundary: before expiry active, at expiry expired with history ref.
-	before, err := p.Witness(ctx, WitnessOptions{Head: 10, Clock: at(3599), Calibration: "cal-1", Eligibility: "news"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	boundary, err := p.Witness(ctx, WitnessOptions{Head: 10, Clock: at(3600), Calibration: "cal-1", Eligibility: "news"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if before.Digest == boundary.Digest {
-		t.Fatal("expiry boundary did not change witness")
-	}
-	var fcBefore, fcBoundary *WitnessForecast
-	for i := range before.Stories {
-		if before.Stories[i].StoryID == "story-a" {
-			fcBefore = &before.Stories[i].Forecasts[0]
-		}
-	}
-	for i := range boundary.Stories {
-		if boundary.Stories[i].StoryID == "story-a" {
-			fcBoundary = &boundary.Stories[i].Forecasts[0]
-		}
-	}
-	if fcBefore == nil || fcBefore.Expired || fcBoundary == nil || !fcBoundary.Expired {
-		t.Fatalf("expiry before=%+v boundary=%+v", fcBefore, fcBoundary)
-	}
-	foundExpiredRef := false
-	for _, h := range boundary.Historical {
-		if strings.Contains(h.Ref, "fc-b") && strings.Contains(h.Ref, "expired") {
-			foundExpiredRef = true
-		}
-	}
-	if !foundExpiredRef {
-		t.Fatalf("expired forecast historical ref missing: %+v", boundary.Historical)
-	}
-	// Other calibration/eligibility does not substitute the forecast/rev.
-	otherCal, err := p.Witness(ctx, WitnessOptions{Head: 10, Clock: at(10), Calibration: "cal-2", Eligibility: "news"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var otherA *WitnessStory
-	for i := range otherCal.Stories {
-		if otherCal.Stories[i].StoryID == "story-a" {
-			otherA = &otherCal.Stories[i]
-		}
-	}
-	if otherA == nil || len(otherA.Forecasts) != 0 {
-		t.Fatalf("foreign calibration forecast substituted: %+v", otherA)
-	}
-	otherElig, err := p.Witness(ctx, WitnessOptions{Head: 10, Clock: at(10), Calibration: "cal-1", Eligibility: "opinion"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(otherElig.Stories) != 0 {
-		t.Fatalf("eligibility filter returned stories: %+v", otherElig.Stories)
+	id := ev["envelope"].(map[string]any)["id"].(string)
+	return objectgraph.Object{
+		CanonicalID: "obj:choir.wm_event:paper-owner:" + id, ObjectKind: "choir.wm_event",
+		OwnerID: "paper-owner", ComputerID: "computer-paper",
+		ContentHash: shaHex(mustRaw(t, ev)), Body: mustRaw(t, ev),
+		Metadata: mustRaw(t, map[string]any{"wm_id": id}), CreatedAt: createdAt, UpdatedAt: createdAt,
 	}
 }
 
-func TestQueuedOldRevisionDoesNotInheritLaterForecast(t *testing.T) {
-	ctx := context.Background()
-	p, err := Open(filepath.Join(t.TempDir(), "proj.db"))
-	if err != nil {
-		t.Fatal(err)
+func wmSettlementObject(t *testing.T, forecastID string, verdict string, settledAt time.Time) objectgraph.Object {
+	t.Helper()
+	body := map[string]any{
+		"forecast_event_id": forecastID, "horizon": settledAt.Add(-time.Hour).UTC().Format(time.RFC3339Nano),
+		"grace_buffer": int64(15 * time.Minute), "settled_at": settledAt.UTC().Format(time.RFC3339Nano),
+		"verdict": verdict, "should_wake": false,
 	}
-	defer p.Close()
-	events := []Event{
-		{OpID: "q1", Sequence: 1, Kind: KindRevisionQueued, StoryID: "s", RevisionID: "old", Section: "World", Version: 1, ContentDigest: "old", Eligibility: "news"},
-		{OpID: "q2", Sequence: 2, Kind: KindRevisionPublished, StoryID: "s", RevisionID: "old", Section: "World", Version: 1, ContentDigest: "old", Eligibility: "news"},
-		{OpID: "q3", Sequence: 3, Kind: KindForecastRecorded, StoryID: "s", ForecastID: "later", ForecastRevisionID: "new", Probability: f64(0.9), ForecastBasis: "for new", Calibration: "c", ExpiresAt: tp(at(1000))},
-		{OpID: "q4", Sequence: 4, Kind: KindRevisionQueued, StoryID: "s", RevisionID: "new", Section: "World", Version: 2, ContentDigest: "new", Eligibility: "news"},
-		{OpID: "q5", Sequence: 5, Kind: KindRevisionPublished, StoryID: "s", RevisionID: "new", Section: "World", Version: 2, ContentDigest: "new", Eligibility: "news"},
-	}
-	if _, err := p.Apply(ctx, events); err != nil {
-		t.Fatal(err)
-	}
-	w, err := p.Witness(ctx, WitnessOptions{Head: 5, Clock: at(10), Calibration: "c", Eligibility: "news"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(w.Stories) != 1 || w.Stories[0].LeadRevision != "new" {
-		t.Fatalf("story = %+v", w.Stories)
-	}
-	if len(w.Stories[0].Forecasts) != 1 || w.Stories[0].Forecasts[0].RevisionID != "new" {
-		t.Fatalf("forecast binding = %+v", w.Stories[0].Forecasts)
-	}
-	// Verify old revision witness has no forecast even though old was
-	// published before the forecast arrived.
-	for _, r := range w.Stories[0].Revisions {
-		if r.RevisionID == "old" && r.Status != "published" {
-			t.Fatalf("old status = %+v", r)
-		}
-	}
-	if strings.Contains(w.Stories[0].Revisions[0].RevisionID, "inherit") {
-		t.Fatal("unreachable")
-	}
-	// A witness where only old is eligible history must not list later
-	// forecast under old revision: check forecast list has no old revision.
-	for _, f := range w.Stories[0].Forecasts {
-		if f.RevisionID == "old" {
-			t.Fatal("old revision inherited later forecast")
-		}
+	return objectgraph.Object{
+		CanonicalID: "obj:choir.wm_settlement:paper-owner:" + forecastID, ObjectKind: "choir.wm_settlement",
+		OwnerID: "paper-owner", ComputerID: "computer-paper",
+		ContentHash: shaHex(mustRaw(t, body)), Body: mustRaw(t, body),
+		Metadata: mustRaw(t, map[string]any{"wm_id": forecastID}), CreatedAt: settledAt, UpdatedAt: settledAt,
 	}
 }
 
-func TestIncrementalOutOfOrderDuplicateRollbackAndFullWitnessParity(t *testing.T) {
+func wmCitationObject(t *testing.T, fromID, toID, kind string, at time.Time) objectgraph.Object {
+	t.Helper()
+	body := map[string]any{"from_event_id": fromID, "to_event_id": toID, "kind": kind, "created_at": at.UTC().Format(time.RFC3339Nano)}
+	return objectgraph.Object{
+		CanonicalID: "obj:choir.wm_citation:paper-owner:" + fromID + ":" + toID, ObjectKind: "choir.wm_citation",
+		OwnerID: "paper-owner", ComputerID: "computer-paper",
+		ContentHash: shaHex(mustRaw(t, body)), Body: mustRaw(t, body),
+		Metadata: mustRaw(t, map[string]any{"citation_kind": kind}), CreatedAt: at, UpdatedAt: at,
+	}
+}
+
+func TestIncrementalOutOfOrderDuplicateConflictRollbackAndFullWitnessParity(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	p, err := Open(filepath.Join(dir, "proj.db"))
+	p, err := Open(filepath.Join(dir, "projection.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	all := baseEvents()
-	// Apply a first batch out of order: seq 5, 2, 8, 1 then duplicate seq 2.
-	batch1 := []Event{all[4], all[1], all[7], all[0], all[1]}
-	c1, err := p.Apply(ctx, batch1)
+	epoch := "computer-paper:reducer-7"
+	// Canonical sequence: A v1 (seq 1), A v2 (seq 2), B v1 (seq 3), C v1 (seq 4).
+	ev1 := publishStep(t, 1, "evt-a-v1", "pub-a", "doc-a", 1, "Alpha v1", floatPtr(0.8), nil, nil, testClock(0), "first alpha story has enough words to be counted as a full article for depth.")
+	ev2 := publishStep(t, 2, "evt-a-v2", "pub-a", "doc-a", 2, "Alpha v2", floatPtr(0), nil, nil, testClock(10), "second alpha story replaces the first and has an explicit zero prominence score.")
+	ev3 := publishStep(t, 3, "evt-b-v1", "pub-b", "doc-b", 1, "Beta", nil, nil, nil, testClock(20), "beta story has no prominence score at all so missing is distinct from zero.")
+	ev4 := publishStep(t, 4, "evt-c-v1", "pub-c", "doc-c", 1, "Gamma", floatPtr(0.9), nil, nil, testClock(30), "gamma story carries the highest prominence and should lead the ranked front page.")
+
+	// Deliver out of order: newer A v2 arrives before older A v1.
+	cur1, err := p.ApplyWithExpectation(ctx, epoch, nil, []Event{ev2, ev4})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c1.HeadSequence != 8 {
-		t.Fatalf("head = %d", c1.HeadSequence)
+	if cur1.HeadSequence != 4 || cur1.EventCount != 2 || cur1.Epoch != epoch {
+		t.Fatalf("cursor after first out-of-order batch = %+v", cur1)
 	}
-	// Conflicting duplicate is refused and rolls back everything.
-	conflict := all[1]
-	conflict.ContentDigest = "changed"
-	if _, err := p.Apply(ctx, []Event{conflict}); !errors.Is(err, ErrDuplicate) {
-		t.Fatalf("conflicting duplicate = %v", err)
+	cur2, err := p.ApplyWithExpectation(ctx, epoch, cur1.Expectation().withZeroHeadAsWildcard(), []Event{ev1, ev3, ev2})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cur, _ := p.Cursor(ctx); cur != c1 {
-		t.Fatalf("conflict changed cursor: %+v -> %+v", c1, cur)
+	if cur2.HeadSequence != 4 || cur2.EventCount != 4 {
+		t.Fatalf("cursor after second batch = %+v", cur2)
 	}
-	// Failure mid-apply rolls back events, story rows and cursor atomically.
+	// Identical duplicate delivery is a no-op (cursor unchanged).
+	cur3, err := p.ApplyWithExpectation(ctx, epoch, cur2.Expectation(), []Event{ev2, ev1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cur3 != cur2 {
+		t.Fatalf("duplicate delivery changed cursor: %+v -> %+v", cur2, cur3)
+	}
+	// Conflicting duplicate rolls back everything and is refused.
+	conflict := ev2
+	conflict.Batch.Ops = append([]computerevent.ProjectionOp(nil), ev2.Batch.Ops...)
+	var newOps []computerevent.ProjectionOp
+	for _, op := range conflict.Batch.Ops {
+		if op.Kind == computerevent.ProjectionOpObject && strings.Contains(string(op.Body), "choir.artifact_manifest") {
+			var obj objectgraph.Object
+			if err := json.Unmarshal(op.Body, &obj); err != nil {
+				t.Fatal(err)
+			}
+			var manifest map[string]any
+			if err := json.Unmarshal(obj.Body, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			manifest["prominence"] = 0.7
+			obj.Body = mustRaw(t, manifest)
+			op.Body = mustRaw(t, obj)
+		}
+		newOps = append(newOps, op)
+	}
+	conflict.Batch.Ops = newOps
+	if _, err := p.ApplyWithExpectation(ctx, epoch, cur2.Expectation(), []Event{conflict}); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("conflicting duplicate = %v, want ErrDuplicate", err)
+	}
+	if cur, _ := p.Cursor(ctx); cur != cur2 {
+		t.Fatalf("conflict changed cursor: %+v -> %+v", cur2, cur)
+	}
+	// Injected mid-apply failure rolls back events, affected publication rows
+	// and cursor atomically (failure fires while recomputing publications).
+	ev5 := publishStep(t, 5, "evt-d-v1", "pub-d", "doc-d", 1, "Delta", floatPtr(0.5), nil, nil, testClock(40), "delta story is applied in a batch that fails midway and must be fully rolled back.")
 	failureHook = func() error { return errors.New("injected failure") }
-	_, err = p.Apply(ctx, []Event{all[2], all[5]})
+	_, err = p.ApplyWithExpectation(ctx, epoch, cur2.Expectation(), []Event{ev5})
 	failureHook = nil
 	if err == nil {
 		t.Fatal("injected failure succeeded")
 	}
-	if cur, _ := p.Cursor(ctx); cur != c1 {
-		t.Fatalf("failed apply changed cursor: %+v -> %+v", c1, cur)
+	if cur, _ := p.Cursor(ctx); cur != cur2 {
+		t.Fatalf("failed apply changed cursor: %+v -> %+v", cur2, cur)
 	}
-	// The failed events must not be present: applying them now succeeds.
-	c2, err := p.Apply(ctx, []Event{all[2], all[5], all[3], all[6], all[8], all[9]})
+	// The failed event is absent and applies cleanly now.
+	cur4, err := p.ApplyWithExpectation(ctx, epoch, cur2.Expectation(), []Event{ev5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c2.HeadSequence != 10 || c2.EventCount != 10 {
-		t.Fatalf("cursor after full apply = %+v", c2)
+	if cur4.HeadSequence != 5 || cur4.EventCount != 5 {
+		t.Fatalf("cursor after retry = %+v", cur4)
 	}
-	opts := WitnessOptions{Head: 10, Clock: at(10), Calibration: "cal-1", Eligibility: "news"}
+
+	opts := WitnessOptions{Head: 5, Clock: testClock(60), Epoch: epoch, HeadDigest: cur4.HeadDigest,
+		Calibration: "cal-1", Eligibility: "news", AutopaperOwners: []string{"paper-owner"}}
 	inc, err := p.Witness(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
+	all := []Event{ev1, ev2, ev3, ev4, ev5}
 	full, err := FullWitness(all, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -271,97 +347,673 @@ func TestIncrementalOutOfOrderDuplicateRollbackAndFullWitnessParity(t *testing.T
 		b, _ := json.Marshal(full)
 		t.Fatalf("incremental != full:\ninc=%s\nfull=%s", a, b)
 	}
-	// Fixed-head freshness: head behind cursor is refused, ahead is refused.
-	if _, err := p.Witness(ctx, WitnessOptions{Head: 5, Clock: at(10), Calibration: "cal-1", Eligibility: "news"}); !errors.Is(err, ErrStaleHead) {
+	if len(inc.Stories) != 4 {
+		t.Fatalf("stories = %d, want 4: %+v", len(inc.Stories), inc.Stories)
+	}
+	// Production frontrank retains the highest prominence first: Gamma 0.9
+	// leads; Alpha has explicit 0 (present) ahead of Beta absent; Delta 0.5
+	// orders between them by score.
+	if inc.Stories[0].PublicationID != "pub-c" || !inc.Stories[0].Lead || inc.Stories[0].RevisionID != "pub-c-v1" {
+		t.Fatalf("lead story = %+v", inc.Stories[0])
+	}
+	if inc.Stories[0].Route.Bare != "/pub/texture/pub-c" || inc.Stories[0].Route.Permalink != "/pub/texture/pub-c/v1" {
+		t.Fatalf("lead route = %+v", inc.Stories[0].Route)
+	}
+	byID := map[string]WitnessStory{}
+	for _, s := range inc.Stories {
+		byID[s.PublicationID] = s
+	}
+	alpha := byID["pub-a"]
+	if alpha.LatestRevision != 2 || alpha.VersionCount != 2 || alpha.RevisionID != "pub-a-v2" ||
+		alpha.Route.Permalink != "/pub/texture/pub-a/v2" || !alpha.ProminencePresent || alpha.Prominence == nil || *alpha.Prominence != 0 {
+		t.Fatalf("alpha = %+v", alpha)
+	}
+	beta := byID["pub-b"]
+	if beta.ProminencePresent || beta.Prominence != nil {
+		t.Fatalf("beta (missing score) = %+v", beta)
+	}
+	if len(alpha.Historical) == 0 || !hasHistorical(alpha.Historical, "revision:pub-a-v1:superseded_by:pub-a-v2") {
+		t.Fatalf("alpha historical = %+v", alpha.Historical)
+	}
+	// Fixed-head freshness: stale/future heads and stale digest/epoch refused.
+	if _, err := p.Witness(ctx, WitnessOptions{Head: 4, Clock: testClock(60)}); !errors.Is(err, ErrStaleHead) {
 		t.Fatalf("stale head = %v", err)
 	}
-	if _, err := p.Witness(ctx, WitnessOptions{Head: 11, Clock: at(10), Calibration: "cal-1", Eligibility: "news"}); !errors.Is(err, ErrFutureHead) {
+	if _, err := p.Witness(ctx, WitnessOptions{Head: 6, Clock: testClock(60)}); !errors.Is(err, ErrFutureHead) {
 		t.Fatalf("future head = %v", err)
 	}
-	// Loss/rebuild: close, remove projection, rebuild from event log.
+	if _, err := p.Witness(ctx, WitnessOptions{Head: 5, Clock: testClock(60), HeadDigest: strings.Repeat("0", 64)}); !errors.Is(err, ErrStaleCursor) {
+		t.Fatalf("stale head digest = %v", err)
+	}
+	if _, err := p.Witness(ctx, WitnessOptions{Head: 5, Clock: testClock(60), Epoch: "other-epoch"}); !errors.Is(err, ErrEpochMismatch) {
+		t.Fatalf("wrong epoch witness = %v", err)
+	}
+	if _, err := p.Witness(ctx, WitnessOptions{Head: 5}); !errors.Is(err, ErrInvalidEvent) {
+		t.Fatalf("missing clock = %v", err)
+	}
+
+	// Rebuild from the canonical event log (in order) produces the same cursor
+	// identity and witness; Rebuild refuses an existing target.
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	path := p.Path()
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range []string{"-wal", "-shm"} {
-		_ = os.Remove(path + s)
-	}
-	rebuilt, err := Rebuild(ctx, path, all)
+	rebuildPath := filepath.Join(dir, "rebuilt.db")
+	rebuilt, err := RebuildWithEpoch(ctx, rebuildPath, epoch, all)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rebuilt.Close()
+	rc, err := rebuilt.Cursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc.Epoch != cur4.Epoch || rc.HeadSequence != cur4.HeadSequence || rc.HeadDigest != cur4.HeadDigest || rc.Digest != cur4.Digest || rc.EventCount != cur4.EventCount {
+		t.Fatalf("rebuilt cursor identity differs: rebuilt=%+v incremental=%+v", rc, cur4)
+	}
 	rw, err := rebuilt.Witness(ctx, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rw.Digest != inc.Digest || !reflect.DeepEqual(rw, inc) {
-		t.Fatalf("rebuilt witness differs")
+	if !reflect.DeepEqual(rw, inc) {
+		t.Fatal("rebuilt witness differs from incremental witness")
 	}
-	if _, err := Rebuild(ctx, path, all); err == nil {
-		t.Fatal("rebuild overwrote existing projection")
+	if _, err := Rebuild(ctx, rebuildPath, all); err == nil {
+		t.Fatal("rebuild overwrote an existing projection")
 	}
 }
 
-func TestCorrectionsSupersessionWithdrawalAndTieDeterminism(t *testing.T) {
+func (e CursorExpectation) withZeroHeadAsWildcard() *CursorExpectation {
+	cp := e
+	cp.HeadSequence = 0
+	return &cp
+}
+
+func hasHistorical(refs []HistoricalRef, want string) bool {
+	for _, r := range refs {
+		if r.Ref == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestDelayedOlderRevisionForecastBindingSettlementSupersessionAndClock(t *testing.T) {
 	ctx := context.Background()
 	p, err := Open(filepath.Join(t.TempDir(), "proj.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	tieStory := []Event{
-		{OpID: "c1", Sequence: 1, Kind: KindRevisionPublished, StoryID: "a-story", RevisionID: "a1", Section: "World", Version: 1, ContentDigest: "a1", Eligibility: "news"},
-		{OpID: "c2", Sequence: 2, Kind: KindRevisionPublished, StoryID: "b-story", RevisionID: "b1", Section: "World", Version: 1, ContentDigest: "b1", Eligibility: "news"},
-		{OpID: "c3", Sequence: 3, Kind: KindScoreRecorded, StoryID: "a-story", RevisionID: "a1", Score: f64(0.5), ScoreBasis: "same"},
-		{OpID: "c4", Sequence: 4, Kind: KindScoreRecorded, StoryID: "b-story", RevisionID: "b1", Score: f64(0.5), ScoreBasis: "same"},
-		{OpID: "c5", Sequence: 5, Kind: KindRevisionPublished, StoryID: "a-story", RevisionID: "a2", Section: "World", Version: 2, ContentDigest: "a2", Eligibility: "news"},
-		{OpID: "c6", Sequence: 6, Kind: KindRevisionCorrected, StoryID: "a-story", RevisionID: "a2", Section: "World", Version: 2, ContentDigest: "a2", CorrectsRevisionID: "a1", HistoricalRef: "revision:a1:corrected-by:a2"},
-		{OpID: "c7", Sequence: 7, Kind: KindRevisionWithdrawn, StoryID: "b-story", WithdrawsRevisionID: "b1", HistoricalRef: "revision:b1:withdrawn"},
+	epoch := "computer-paper:reducer-7"
+	ev1 := publishStep(t, 1, "evt-s1", "pub-s", "doc-s", 1, "S v1", nil, nil, nil, testClock(0), "story revision one is published first.")
+	fc1 := wmEventObject(t, "doc-s", "doc-s-rev-1", 24, 0.7, "", testClock(5))
+	ev2 := makeEvent(t, 2, "evt-fc1", testClock(5), fc1)
+	ev3 := publishStep(t, 3, "evt-s2", "pub-s", "doc-s", 2, "S v2", floatPtr(0.6), nil, nil, testClock(10), "story revision two arrives after revision one and must stay latest.")
+	fc2 := wmEventObject(t, "doc-s", "doc-s-rev-2", 24, 0.3, "wm:prominence:doc-s:doc-s-rev-1:24h", testClock(15))
+	ev4 := makeEvent(t, 4, "evt-fc2", testClock(15), fc2)
+	settle := wmSettlementObject(t, "wm:prominence:doc-s:doc-s-rev-1:24h", "met", testClock(90000))
+	ev5 := makeEvent(t, 5, "evt-settle", testClock(90000), settle)
+	cite := wmCitationObject(t, "wm:prominence:doc-s:doc-s-rev-2:24h", "wm:prominence:doc-s:doc-s-rev-1:24h", "supersedes", testClock(15))
+	ev6 := makeEvent(t, 6, "evt-cite", testClock(15), cite)
+
+	// Deliver newer revision and its forecast before the older revision event
+	// and before the supersession citation: out-of-order arrivals converge.
+	for i, batch := range [][]Event{{ev4, ev3}, {ev6, ev2}, {ev1, ev5}} {
+		cur, err := p.Cursor(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var exp *CursorExpectation
+		if i > 0 {
+			exp = cur.Expectation()
+		}
+		if _, err := p.ApplyWithExpectation(ctx, epoch, exp, batch); err != nil {
+			t.Fatalf("batch %d: %v", i, err)
+		}
 	}
-	if _, err := p.Apply(ctx, tieStory); err != nil {
-		t.Fatal(err)
-	}
-	w, err := p.Witness(ctx, WitnessOptions{Head: 7, Clock: at(10), Calibration: "", Eligibility: "news"})
+	cur, err := p.Cursor(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// b-story is withdrawn, so a-story is the only active story and lead.
-	if len(w.Stories) != 1 || w.Stories[0].StoryID != "a-story" {
+	opts := WitnessOptions{Head: 6, Clock: testClock(100000), Epoch: epoch, HeadDigest: cur.HeadDigest, Calibration: "cal-1", Eligibility: "news"}
+	w, err := p.Witness(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := []Event{ev1, ev2, ev3, ev4, ev5, ev6}
+	full, err := FullWitness(all, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(w, full) {
+		t.Fatal("out-of-order forecast/settlement witness differs from full")
+	}
+	if len(w.Stories) != 1 {
 		t.Fatalf("stories = %+v", w.Stories)
 	}
-	if w.Stories[0].LeadRevision != "a2" {
-		t.Fatalf("lead revision = %q", w.Stories[0].LeadRevision)
+	s := w.Stories[0]
+	if s.LatestRevision != 2 || s.RevisionID != "pub-s-v2" || s.SourceRevisionID != "doc-s-rev-2" {
+		t.Fatalf("latest revision identity = %+v", s)
 	}
-	// Correction and withdrawal render historical refs; ordered ids exact.
-	refs := map[string]bool{}
-	for _, h := range w.Historical {
-		refs[h.Ref] = true
+	if len(s.Forecasts) != 2 {
+		t.Fatalf("forecasts = %+v", s.Forecasts)
 	}
-	if !refs["revision:a1:corrected-by:a2"] || !refs["revision:b1:withdrawn"] {
-		t.Fatalf("historical refs = %+v", w.Historical)
+	byFC := map[string]WitnessForecast{}
+	for _, f := range s.Forecasts {
+		byFC[f.ForecastID] = f
 	}
-	if !reflect.DeepEqual(w.Stories[0].OrderedIDs, []string{"a1", "a2"}) {
-		t.Fatalf("ordered ids = %v", w.Stories[0].OrderedIDs)
+	old := byFC["wm:prominence:doc-s:doc-s-rev-1:24h"]
+	next := byFC["wm:prominence:doc-s:doc-s-rev-2:24h"]
+	if !old.Bound || old.PublicationVersionID != "pub-s-v1" || old.RevisionKey != "doc-s-rev-1" {
+		t.Fatalf("old forecast binding = %+v", old)
 	}
-	// Deterministic tie order when scores/sections equal: story id a < b.
-	p2, err := Open(filepath.Join(t.TempDir(), "proj2.db"))
+	if !next.Bound || next.PublicationVersionID != "pub-s-v2" || next.RevisionKey != "doc-s-rev-2" {
+		t.Fatalf("new forecast binding = %+v", next)
+	}
+	if next.SupersededBy != "" || old.SupersededBy != "wm:prominence:doc-s:doc-s-rev-2:24h" {
+		t.Fatalf("supersession old=%+v next=%+v", old, next)
+	}
+	if !old.Settled || old.Verdict != "met" || next.Settled {
+		t.Fatalf("settlement old=%+v next=%+v", old, next)
+	}
+	if !hasHistorical(s.Historical, "forecast:wm:prominence:doc-s:doc-s-rev-1:24h:revision:doc-s-rev-1:superseded_by:wm:prominence:doc-s:doc-s-rev-2:24h") {
+		t.Fatalf("supersession historical ref missing: %+v", s.Historical)
+	}
+
+	// Time advance without events: at an earlier clock before the settlement
+	// time the settlement is not visible and the forecast is not yet expired;
+	// at the horizon boundary it is expired. Head/cursor and ranked order do
+	// not change.
+	beforeCur, _ := p.Cursor(ctx)
+	optsEarly := opts
+	optsEarly.Clock = testClock(15) // before rev1 settlement at 90000, horizon at 86405
+	early, err := p.Witness(ctx, optsEarly)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p2.Close()
-	tie := tieStory[:4]
-	if _, err := p2.Apply(ctx, tie); err != nil {
-		t.Fatal(err)
+	if afterCur, _ := p.Cursor(ctx); afterCur != beforeCur {
+		t.Fatalf("witness changed cursor: %+v -> %+v", beforeCur, afterCur)
 	}
-	tw, err := p2.Witness(ctx, WitnessOptions{Head: 4, Clock: at(10), Eligibility: "news"})
+	if len(early.Stories) != 1 || early.Stories[0].LatestRevision != 2 || early.Stories[0].RevisionID != "pub-s-v2" {
+		t.Fatalf("early witness story changed: %+v", early.Stories)
+	}
+	if early.Stories[0].Rank != s.Rank || early.Stories[0].Score != s.Score || early.Stories[0].Lead != s.Lead {
+		t.Fatalf("time advance changed rank/score: early=%+v late=%+v", early.Stories[0], s)
+	}
+	var earlyOld WitnessForecast
+	for _, f := range early.Stories[0].Forecasts {
+		if f.ForecastID == "wm:prominence:doc-s:doc-s-rev-1:24h" {
+			earlyOld = f
+		}
+	}
+	if earlyOld.Settled || earlyOld.Expired {
+		t.Fatalf("early forecast should be unsettled and unexpired: %+v", earlyOld)
+	}
+	// At the exact horizon (createdAt 5s + 24h = 86405s) expired is true, and
+	// at the clock after grace (15m) Due is true.
+	atHorizon := opts
+	atHorizon.Clock = testClock(5 + 24*3600)
+	horizonW, err := p.Witness(ctx, atHorizon)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tw.Stories) != 2 || tw.Stories[0].StoryID != "a-story" || tw.Stories[1].StoryID != "b-story" {
-		t.Fatalf("tie order = %+v", tw.Stories)
+	for _, f := range horizonW.Stories[0].Forecasts {
+		if f.ForecastID == "wm:prominence:doc-s:doc-s-rev-1:24h" && !f.Expired {
+			t.Fatalf("horizon boundary should be expired: %+v", f)
+		}
 	}
+	optsDue := opts
+	optsDue.Clock = testClock(5 + 24*3600 + 15*60 + 1)
+	dueW, err := p.Witness(ctx, optsDue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range dueW.Stories[0].Forecasts {
+		if f.ForecastID == "wm:prominence:doc-s:doc-s-rev-1:24h" && !f.Due {
+			t.Fatalf("after grace boundary should be due: %+v", f)
+		}
+	}
+	// Settled becomes visible at/after its SettledAt without new events.
+	optsSettled := opts
+	optsSettled.Clock = testClock(90000)
+	settledW, err := p.Witness(ctx, optsSettled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range settledW.Stories[0].Forecasts {
+		if f.ForecastID == "wm:prominence:doc-s:doc-s-rev-1:24h" && !f.Settled {
+			t.Fatalf("settlement not visible at SettledAt: %+v", f)
+		}
+	}
+}
+
+func TestMergePrivateWithdrawalOwnerSelectionAndNoSilentOmissions(t *testing.T) {
+	ctx := context.Background()
+	p, err := Open(filepath.Join(t.TempDir(), "proj.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	epoch := "computer-paper:reducer-7"
+	// Good survivor story.
+	evs := []Event{
+		publishStep(t, 1, "evt-good", "pub-good", "doc-good", 1, "Good story", floatPtr(0), nil, nil, testClock(0), "good story is public auto and survives."),
+		// Duplicate published then merged into the good story.
+		publishStep(t, 2, "evt-dup", "pub-dup", "doc-dup", 1, "Duplicate story", floatPtr(0.4), nil, nil, testClock(1), "duplicate story will be merged into the survivor."),
+		publishStep(t, 3, "evt-dup-merge", "pub-dup", "doc-dup", 1, "Duplicate story", floatPtr(0.4), map[string]any{
+			"state": "merged", "merged_into": "pub-good", "merged_into_route": "/pub/texture/pub-good",
+			"merged_reason": "same event", "merged_at": testClock(2).Format(time.RFC3339Nano), "merged_by": "operator-1", "prior_state": "published",
+		}, nil, testClock(2), "duplicate story will be merged into the survivor."),
+		// Private access policy.
+		publishStep(t, 4, "evt-private", "pub-private", "doc-private", 1, "Private story", floatPtr(0.9), nil, map[string]any{"visibility": "private", "route": "private"}, testClock(3), "private story has a non-public access policy."),
+		// Withdrawn.
+		publishStep(t, 5, "evt-withdrawn", "pub-withdrawn", "doc-withdrawn", 1, "Withdrawn story", floatPtr(0.8), nil, nil, testClock(4), "withdrawn story was published then withdrawn."),
+		publishStep(t, 6, "evt-withdrawn-state", "pub-withdrawn", "doc-withdrawn", 1, "Withdrawn story", floatPtr(0.8), map[string]any{"state": "withdrawn"}, nil, testClock(5), "withdrawn story was published then withdrawn."),
+		// Owner and opinion modes.
+		publishStep(t, 7, "evt-owner", "pub-owner", "doc-owner", 1, "Owner story", floatPtr(0.5), map[string]any{"publish_mode": "owner"}, nil, testClock(6), "owner published texture is not an Autopaper story."),
+		publishStep(t, 8, "evt-opinion", "pub-opinion", "doc-opinion", 1, "Opinion piece", floatPtr(0.5), map[string]any{"publish_mode": "opinion", "author_label": "writer"}, nil, testClock(7), "opinion piece belongs to the opinion section, not the news front."),
+		// Tombstoned publication.
+		makeEvent(t, 9, "evt-tomb", testClock(8),
+			publicationObject(t, "obj:choir.publication:paper-owner:pub-tomb", "pub-tomb", "doc-tomb", map[string]any{}, testClock(8), true),
+			func() objectgraph.Object {
+				v, _, _ := versionAndManifest(t, "obj:choir.publication:paper-owner:pub-tomb", "pub-tomb", "doc-tomb", 1, "Tombstoned", floatPtr(0.5), nil, testClock(8), "tombstoned story body.")
+				return v
+			}(),
+			func() objectgraph.Object {
+				_, m, _ := versionAndManifest(t, "obj:choir.publication:paper-owner:pub-tomb", "pub-tomb", "doc-tomb", 1, "Tombstoned", floatPtr(0.5), nil, testClock(8), "tombstoned story body.")
+				return m
+			}(),
+			func() objectgraph.Object {
+				_, _, e := versionAndManifest(t, "obj:choir.publication:paper-owner:pub-tomb", "pub-tomb", "doc-tomb", 1, "Tombstoned", floatPtr(0.5), nil, testClock(8), "tombstoned story body.")
+				return e
+			}(),
+		),
+		// Publication with no versions at all.
+		makeEvent(t, 10, "evt-noversions", testClock(9),
+			publicationObject(t, "obj:choir.publication:paper-owner:pub-noversions", "pub-noversions", "doc-noversions", map[string]any{}, testClock(9), false)),
+		// Another owner's auto story, included only without the allowlist.
+		publishStep(t, 11, "evt-other-owner", "pub-other", "doc-other", 1, "Other owner story", floatPtr(0.2), map[string]any{"owner_id": "other-owner"}, nil, testClock(10), "another owner's auto story is listed unless the allowlist excludes it."),
+	}
+	if _, err := p.ApplyWithExpectation(ctx, epoch, nil, evs); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := p.Cursor(ctx)
+	opts := WitnessOptions{Head: cur.HeadSequence, Clock: testClock(60), Epoch: epoch, HeadDigest: cur.HeadDigest, AutopaperOwners: []string{"paper-owner"}}
+	w, err := p.Witness(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Stories) != 1 || w.Stories[0].PublicationID != "pub-good" {
+		t.Fatalf("included stories = %+v", w.Stories)
+	}
+	good := w.Stories[0]
+	if !good.ProminencePresent || good.Prominence == nil || *good.Prominence != 0 || !good.ByProminence {
+		t.Fatalf("good explicit zero prominence = %+v", good)
+	}
+	reasons := map[string]string{}
+	for _, ex := range w.Exclusions {
+		reasons[ex.PublicationID] = ex.Reason
+	}
+	wantReasons := map[string]string{
+		"pub-dup": "state_merged", "pub-private": "access_policy_not_public",
+		"pub-withdrawn": "state_withdrawn", "pub-owner": "publish_mode_owner",
+		"pub-opinion": "publish_mode_opinion", "pub-tomb": "publication_tombstoned",
+		"pub-noversions": "no_versions", "pub-other": "owner_not_allowed",
+	}
+	for pub, want := range wantReasons {
+		if got := reasons[pub]; got != want {
+			t.Fatalf("exclusion for %s = %q, want %q (all exclusions %+v)", pub, got, want, w.Exclusions)
+		}
+	}
+	if len(reasons)+len(w.Stories) != 9 {
+		t.Fatalf("publication accounting: %d stories + %d exclusions != 9", len(w.Stories), len(reasons))
+	}
+	var dupDetail string
+	for _, ex := range w.Exclusions {
+		if ex.PublicationID == "pub-dup" {
+			dupDetail = ex.Detail
+		}
+	}
+	if !strings.Contains(dupDetail, "merged_into=pub-good") || !strings.Contains(dupDetail, "/pub/texture/pub-good") {
+		t.Fatalf("merge detail = %q", dupDetail)
+	}
+	if !hasHistorical(w.Historical, "publication:pub-dup:merged_into:pub-good@"+testClock(2).Format(time.RFC3339Nano)) {
+		t.Fatalf("merge historical ref missing: %+v", w.Historical)
+	}
+	if !hasHistorical(w.Historical, "publication:pub-withdrawn:state_withdrawn@"+testClock(5).Format(time.RFC3339Nano)) {
+		t.Fatalf("withdrawal historical ref missing: %+v", w.Historical)
+	}
+	// Clearing the allowlist includes the other owner's story too.
+	opts.AutopaperOwners = nil
+	w2, err := p.Witness(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundOther := false
+	for _, s := range w2.Stories {
+		if s.PublicationID == "pub-other" {
+			foundOther = true
+		}
+		if s.PublicationID == "pub-dup" || s.PublicationID == "pub-private" || s.PublicationID == "pub-withdrawn" {
+			t.Fatalf("excluded publication appeared with allowlist cleared: %+v", s)
+		}
+	}
+	if !foundOther || len(w2.Stories) != 2 {
+		t.Fatalf("allowlist cleared stories = %+v", w2.Stories)
+	}
+}
+
+func TestStaleCursorEpochRefusalInterruptedResumeAndReopen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "proj.db")
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := "computer-paper:reducer-7"
+	ev1 := publishStep(t, 1, "evt-1", "pub-1", "doc-1", 1, "One", floatPtr(0.5), nil, nil, testClock(0), "one story body with enough words.")
+	ev2 := publishStep(t, 2, "evt-2", "pub-2", "doc-2", 1, "Two", floatPtr(0.6), nil, nil, testClock(10), "two story body with enough words.")
+	ev3 := publishStep(t, 3, "evt-3", "pub-3", "doc-3", 1, "Three", floatPtr(0.7), nil, nil, testClock(20), "three story body with enough words.")
+	cur1, err := p.ApplyWithExpectation(ctx, epoch, nil, []Event{ev1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur2, err := p.ApplyWithExpectation(ctx, epoch, cur1.Expectation(), []Event{ev2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stale cursor expectation (old cursor before ev2) is refused and writes
+	// nothing.
+	if _, err := p.ApplyWithExpectation(ctx, epoch, cur1.Expectation(), []Event{ev3}); !errors.Is(err, ErrStaleCursor) {
+		t.Fatalf("stale cursor = %v, want ErrStaleCursor", err)
+	}
+	if cur, _ := p.Cursor(ctx); cur != cur2 {
+		t.Fatalf("stale cursor changed cursor: %+v -> %+v", cur2, cur)
+	}
+	// Changed epoch is refused with a distinct error.
+	if _, err := p.ApplyWithExpectation(ctx, "computer-paper:reducer-8", cur2.Expectation(), []Event{ev3}); !errors.Is(err, ErrEpochMismatch) {
+		t.Fatalf("changed epoch = %v, want ErrEpochMismatch", err)
+	}
+	if cur, _ := p.Cursor(ctx); cur != cur2 {
+		t.Fatalf("epoch mismatch changed cursor: %+v -> %+v", cur2, cur)
+	}
+	// Interrupted apply: inject failure, reopen projection, resume from the
+	// durable cursor with the next event. The resumed projection equals full
+	// reconstruction.
+	failureHook = func() error { return errors.New("crash before commit") }
+	_, err = p.ApplyWithExpectation(ctx, epoch, cur2.Expectation(), []Event{ev3})
+	failureHook = nil
+	if err == nil {
+		t.Fatal("injected crash did not fail")
+	}
+	if cur, _ := p.Cursor(ctx); cur != cur2 {
+		t.Fatalf("failed apply changed cursor: %+v -> %+v", cur2, cur)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	reopened, err := p.Cursor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened != cur2 {
+		t.Fatalf("cursor after reopen = %+v, want %+v", reopened, cur2)
+	}
+	cur3, err := p.ApplyWithExpectation(ctx, epoch, reopened.Expectation(), []Event{ev3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := WitnessOptions{Head: 3, Clock: testClock(60), Epoch: epoch, HeadDigest: cur3.HeadDigest}
+	w, err := p.Witness(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := FullWitness([]Event{ev1, ev2, ev3}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(w, full) {
+		t.Fatal("resumed witness differs from full reconstruction")
+	}
+	if len(w.Stories) != 3 || w.Stories[0].PublicationID != "pub-3" {
+		t.Fatalf("resumed stories = %+v", w.Stories)
+	}
+}
+
+func TestIsolatedMigrationPrePostWitnessAndRollbackOnProductionSchemaFixture(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.db")
+	// Build a disposable production-schema guest store with the real
+	// internal/store DDL, seed actual Autopaper publication/version/manifest
+	// rows into og_objects, and attach the editorial projection tables.
+	st, err := store.OpenFresh(statePath)
+	if err != nil {
+		t.Fatalf("open production schema: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ev1 := publishStep(t, 1, "evt-m1", "pub-m1", "doc-m1", 1, "Migration one", floatPtr(0.4), nil, nil, testClock(0), "migration story one body.")
+	ev2 := publishStep(t, 2, "evt-m2", "pub-m2", "doc-m2", 1, "Migration two", floatPtr(0.8), nil, nil, testClock(10), "migration story two body.")
+	all := []Event{ev1, ev2}
+	// Seed production og_objects/og_bodies with the actual publication rows
+	// from the event stream, and a production projection head row.
+	rawDB, err := sql.Open("sqlite", statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rawDB.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	seedProductionObjects(t, ctx, rawDB, all)
+	headRaw := sha256.Sum256([]byte("migration-head"))
+	head := hex.EncodeToString(headRaw[:])
+	if _, err := rawDB.Exec(`INSERT INTO computer_event_projection_heads
+		(computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, pending_transition_ref,
+		 desired_state_commitment, effective_state_commitment, reducer_version, credential_revocation_epoch, updated_at)
+		VALUES ('computer-paper', 2, ?, ?, ?, NULL, ?, ?, 7, 129, ?)`, head, head, head, head, head, testClock(10).Format(time.RFC3339Nano)); err != nil {
+		rawDB.Close()
+		t.Fatal(err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Apply the actual projection events to the editorial projection in the
+	// same production-schema file.
+	proj, err := Open(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epoch := "computer-paper:reducer-7"
+	cur, err := proj.ApplyWithExpectation(ctx, epoch, nil, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := WitnessOptions{Head: 2, Clock: testClock(60), Epoch: epoch, HeadDigest: cur.HeadDigest, Calibration: "cal-1", Eligibility: "news"}
+	pre, err := proj.Witness(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proj.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Seal the production-schema fixture (single regular SQLite file, no
+	// sidecars) for isolated migration.
+	sealDB(t, statePath)
+	chmodErr := os.Chmod(statePath, 0o444)
+	t.Cleanup(func() { _ = os.Chmod(statePath, 0o644) })
+	if chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	sourceBefore, err := fileSHA256ForTest(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Confirm the sealed fixture still has real production tables/rows.
+	check, err := sql.Open("sqlite", "file:"+statePath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"computer_event_projection_heads", "og_objects", "og_bodies", "choir_events"} {
+		var n int
+		if err := check.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			check.Close()
+			t.Fatalf("production table %s: %v", table, err)
+		}
+	}
+	var pubRows int
+	if err := check.QueryRow(`SELECT COUNT(*) FROM og_objects WHERE object_kind='choir.publication'`).Scan(&pubRows); err != nil || pubRows != 2 {
+		check.Close()
+		t.Fatalf("seeded og_objects publications = %d err=%v", pubRows, err)
+	}
+	check.Close()
+
+	ws, err := isolatedmigration.Prepare(statePath, filepath.Join(dir, "ws"))
+	if err != nil {
+		t.Fatalf("isolated Prepare: %v", err)
+	}
+	if ws.SourceSHA256 != sourceBefore {
+		t.Fatalf("workspace source hash = %s, want %s", ws.SourceSHA256, sourceBefore)
+	}
+	receipt, err := isolatedmigration.Apply(ctx, ws, "rebuild-editorial-derived", func(ctx context.Context, workingPath string) error {
+		if err := MigrateRebuildDerived(ctx, workingPath); err != nil {
+			return err
+		}
+		db, err := sql.Open("sqlite", workingPath)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS editorial_migration_proof (version INTEGER NOT NULL, migrated_at TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO editorial_migration_proof(version, migrated_at) VALUES (2, ?)`, testClock(100).Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		_, err = db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("isolated migration Apply: %v", err)
+	}
+	if receipt.Status != "applied" || receipt.AfterFingerprint == receipt.BeforeFingerprint {
+		t.Fatalf("migration receipt = %+v", receipt)
+	}
+	// Source and pristine original bytes are unchanged.
+	if got, _ := fileSHA256ForTest(statePath); got != sourceBefore {
+		t.Fatalf("source changed by isolated migration: %s != %s", got, sourceBefore)
+	}
+	// Open the migrated working copy on a writable copy and compare witness.
+	postWitness := witnessOfCopy(t, ws.WorkingPath, opts, epoch)
+	if !reflect.DeepEqual(postWitness, pre) {
+		t.Fatalf("post-migration witness differs:\npre=%+v\npost=%+v", pre, postWitness)
+	}
+	// Roll back to exact original bytes and fingerprint; witness equals pre.
+	rolled, err := isolatedmigration.Rollback(ctx, ws)
+	if err != nil {
+		t.Fatalf("isolated Rollback: %v", err)
+	}
+	if rolled.Status != "rolled_back" || rolled.RolledBackSHA256 != sourceBefore || rolled.RolledBackFingerprint != receipt.BeforeFingerprint {
+		t.Fatalf("rollback receipt = %+v", rolled)
+	}
+	if got, _ := fileSHA256ForTest(ws.WorkingPath); got != sourceBefore {
+		t.Fatalf("rolled back working hash %s != source %s", got, sourceBefore)
+	}
+	rolledWitness := witnessOfCopy(t, ws.WorkingPath, opts, epoch)
+	if !reflect.DeepEqual(rolledWitness, pre) {
+		t.Fatal("rolled-back witness differs from original")
+	}
+}
+
+func seedProductionObjects(t *testing.T, ctx context.Context, db *sql.DB, events []Event) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	seen := map[string]bool{}
+	for _, ev := range events {
+		for _, op := range ev.Batch.Ops {
+			if op.Kind != computerevent.ProjectionOpObject {
+				continue
+			}
+			var obj objectgraph.Object
+			if err := json.Unmarshal(op.Body, &obj); err != nil {
+				t.Fatal(err)
+			}
+			if seen[obj.CanonicalID] {
+				continue
+			}
+			seen[obj.CanonicalID] = true
+			if _, err := objectgraph.WriteObjectTx(ctx, tx, obj); err != nil {
+				t.Fatalf("seed production object %s: %v", obj.CanonicalID, err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sealDB(t *testing.T, path string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func fileSHA256ForTest(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func witnessOfCopy(t *testing.T, path string, opts WitnessOptions, epoch string) Witness {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "copy.db")
+	if err := os.WriteFile(copyPath, raw, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Open(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	w, err := p.Witness(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
 }
