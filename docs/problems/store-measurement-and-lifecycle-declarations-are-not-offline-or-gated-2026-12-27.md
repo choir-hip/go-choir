@@ -66,3 +66,11 @@ and reversible. Neither solves migration.
 - History reads still come from the hot store; opaque guest catalog, verified
   archive history, restore/version fences and ranking parity are later work,
   listed in `docs/design/storage-redesign-first-slice-2026-12-27.md`.
+
+### Review correction
+
+Regenerating the comparison file from the candidate would grandfather
+an undeclared kind. Conversely, the all-baseline assertion rejects valid
+declarations. Copying a declaration also erases an explicit empty key list.
+Pin the original inventory independently, test a valid new declaration
+through the package accessor, and require omission to remain distinguishable.

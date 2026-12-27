@@ -1,10 +1,11 @@
 package storagelifecycle
 
 import (
+	"crypto/sha256"
 	"encoding/json"
-	"flag"
+	"fmt"
 	"os"
-	"path/filepath"
+
 	"reflect"
 	"strings"
 	"testing"
@@ -12,15 +13,13 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
-var updateBaseline = flag.Bool("update", false, "rewrite testdata/baseline.json from the current derived baseline")
-
 const baselineFile = "../../docs/evidence/storage-lifecycle-baseline-2026-12-27.json"
 
 func loadBaseline(t *testing.T) Baseline {
 	t.Helper()
 	raw, err := os.ReadFile(baselineFile)
 	if err != nil {
-		t.Fatalf("read %s: %v (run go test ./internal/storagelifecycle -run TestBaselineFileMatchesDerived -update)", baselineFile, err)
+		t.Fatalf("read %s: %v", baselineFile, err)
 	}
 	var b Baseline
 	if err := json.Unmarshal(raw, &b); err != nil {
@@ -138,30 +137,15 @@ func TestDeriveBaselineFromRegistrationsAndManifests(t *testing.T) {
 	}
 }
 
-func TestBaselineFileMatchesDerived(t *testing.T) {
-	current, err := Derive()
+// This is the historic exemption set. Regenerating it from the candidate
+// would silently classify every addition as a pre-existing kind.
+func TestFrozenBaseline(t *testing.T) {
+	raw, err := os.ReadFile(baselineFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.MarshalIndent(current, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = append(data, '\n')
-	if *updateBaseline {
-		if err := os.MkdirAll(filepath.Dir(baselineFile), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(baselineFile, data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := os.ReadFile(baselineFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(data) {
-		t.Fatalf("%s differs from the derived baseline; regenerate it with go test ./internal/storagelifecycle -run TestBaselineFileMatchesDerived -update", baselineFile)
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "5af8587c42a00fc3de0a4e4600452c2b94ffca3f9f1717c62132ea781d2bc265" {
+		t.Fatal("the December 27 inventory is frozen; declare changes in declarations.go")
 	}
 }
 
@@ -176,7 +160,11 @@ func TestCurrentBaselinePassesGateWithUnclassifiedRetain(t *testing.T) {
 		t.Fatalf("current baseline failed its gate: %+v", ev.Findings)
 	}
 	for _, k := range ev.Kinds {
-		if k.Status != StatusBaseline {
+		switch k.Status {
+		case StatusDeclared, StatusNewDeclared, StatusChangedDeclared:
+			continue
+		case StatusBaseline:
+		default:
 			t.Fatalf("%s/%s status %s, want baseline_unclassified", k.Family, k.Kind, k.Status)
 		}
 		if k.Lifecycle.Basis != BasisBaseline || k.Lifecycle.ScopeHome != Unclassified || k.Lifecycle.Restore != Unclassified || k.Lifecycle.ContentPlacement != Unclassified {
@@ -394,5 +382,21 @@ func TestStaleBaselineKindIsReported(t *testing.T) {
 	}
 	if !strings.Contains(ev.Findings[0].Kind, "choir.gone") {
 		t.Fatalf("finding does not name stale kind: %+v", ev.Findings[0])
+	}
+}
+
+func TestDeclaredAdditionAgainstFrozenInventory(t *testing.T) {
+	base := loadBaseline(t)
+	e := fixtureEntry(FamilyObject, "choir.future")
+	current := Baseline{Version: base.Version, Entries: append(append([]BaselineEntry{}, base.Entries...), e)}
+	old := declarations
+	defer func() { declarations = old }()
+	declarations = []Declaration{validDeclaration(e)}
+	if ev := Evaluate(current, base, Declarations()); !ev.OK {
+		t.Fatalf("declared addition: %+v", ev.Findings)
+	}
+	declarations[0].QueryKeys = nil
+	if Evaluate(current, base, Declarations()).OK {
+		t.Fatal("missing query keys accepted")
 	}
 }
