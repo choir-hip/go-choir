@@ -115,13 +115,13 @@ now:
   deploy_identity: staging 821f57778607, Paper 5e0ea3e13691
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K26-C2
-    calibration_claim: 20261227T0911Z-exact3-public-widget-mount
-    claim: A public view module can mount the upstream renderer on both phones without forking Exact or duplicating the program.
-    test: Compare an ordinary module control with the port module in release builds. Require 360, offline 840 and a B refetch.
+    id: K26-C3
+    calibration_claim: 20261227T0955Z-exact3-content-identity
+    claim: A stable message ID and a content-specific widget hash allow recovery from a rejected revision.
+    test: Reject truncated A twice on the Moto, change the selection under B, then mount valid A at the chosen duration.
     edge: missing_oracle
-    delta_o: Capture provider selection, linkage, native mount, chart and gesture on each phone. K26-C1 failed on stock Android.
-    scope_if_supported: Only the shared port widget on the tested pin and phones.
+    delta_o: Record fixture sizes, return codes, retained values and the result after recovery.
+    scope_if_supported: Only the tested mobile widget and revision sequence.
     status: testing
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
@@ -131,9 +131,9 @@ now:
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
     owner_ratification_ref: owner direction 2026-12-27
   belief:
-    believed_state: Both stock apps showed the fallback. Both showcases rendered the chart. Android public view module showed 360, offline 840 and 770 on B with stable identity. The iPhone provider linked and displayed 360.
-    main_uncertainty: Does the iPhone keep the reader input offline and across a change to the calculation?
-    next_observation: Confirm offline 840 and revised 770 on the iPhone. Then test offline re-entry and malformed replacement.
+    believed_state: Both phones passed 360, offline 840 and refreshed 770. On Android a corrupt refresh then prevented valid updates with a constant widget hash.
+    main_uncertainty: Can the same mounted widget recover without losing reader input?
+    next_observation: Test per-content identity on Android and check the same correction on iPhone. Offline re-entry remains open.
   blocker_or_risk: Online tab return worked on iPhone but offline return failed in the showcase. Play readiness and parity are open.
   next_action: Inspect ordinary release hosts for a public widget connection and capture matched Exact 2 journeys. Keep production routes unchanged.
 receipts: []

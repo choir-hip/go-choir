@@ -6,7 +6,11 @@ kind: experiment
 p: 0.35
 settle_by: 2027-01-04T12:00Z
 evidence_source: Clean pinned module builds, package diagnostics and physical iOS and Android sessions against the port fixture
-status: open
+status: settled
+settled: 2026-12-27T09:55Z
+outcome: true
+evidence: Physical Moto and owner-observed iPhone both showed 360, offline 840 and 770 after B. See docs/evidence/exact3-port-texture.md. This sequence excludes corrupt frames.
+brier: 0.4225
 ---
 At f120c7b3c7 one application-owned view module using the public provider
 interfaces can host the upstream X3WD renderer on both devices, show 360,

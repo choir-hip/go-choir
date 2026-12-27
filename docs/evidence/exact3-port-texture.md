@@ -468,3 +468,30 @@ The device framework was present in the package. Development signing,
 strict deep verification, installation and launch succeeded. The owner
 confirmed a chart showing 360 on the iPhone. This resolves the linkage
 question without an upstream patch.
+
+The owner confirmed 840 and the chart remained after Refresh with the
+iPhone fixture server stopped. Restarting it with the 222-byte B frame
+and tapping Refresh without moving the slider produced 770. This supports
+K26-C2 for both physical phones. The release app stayed installed throughout.
+
+### A rejected revision blocked recovery
+
+**Problem.** The experimental bindings used a single widget hash for all
+frames. A rejected revision could disable subsequent good updates.
+
+**Evidence.** On the Moto with B showing 770, redirect the test socket
+to a one-shot server returning the first 197 bytes of A with an accurate
+big-endian length of 197. Refresh showed “Refresh unavailable” and 770.
+Moving the slider one day produced 880. Restore the normal socket. The
+server sent valid A (198 bytes), then B (222 bytes). Both left the error
+and 880 in place. Expected A at eight days was 960. The UI alone does
+not identify the return code.
+
+**Belief.** At the pin, sdui/host/src/runtime.rs remount_preserving calls
+quarantine_widget on decode failure. Subsequent attempts check the pair
+(message ID, widget hash). The test passed the same pair for every revision.
+Preserve logical identity for state migration and compute the hash from
+the actual received bytes. Keep the same quarantine for repeat bad bytes.
+
+**Remaining error.** Test fresh valid content in the same process, then
+repeat on iPhone. This experiment does not cover persistence across launch.
