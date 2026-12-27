@@ -27,6 +27,7 @@ package textureowner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -41,6 +42,8 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
+
+const snapshotSlotBarrierTimeout = 5 * time.Second
 
 type revisionProbeResponse struct {
 	code int
@@ -127,43 +130,71 @@ func filteredSnapshotStoreForTest(t *testing.T, s *store.Store) objectgraph.Filt
 }
 
 type snapshotSlotBarrier struct {
+	owner     string
+	computer  string
 	entered   chan struct{}
 	releaseCh chan struct{}
 	done      chan struct{}
+	cancel    context.CancelFunc
 	once      sync.Once
 }
 
 func blockSnapshotSlot(t *testing.T, rt *agentcore.Runtime, owner, computer string) *snapshotSlotBarrier {
 	t.Helper()
 	fs := filteredSnapshotStoreForTest(t, rt.Store())
+	ctx, cancel := context.WithCancel(objectgraph.WithReader(context.Background(), objectgraph.WriterKernel))
 	b := &snapshotSlotBarrier{
+		owner:     owner,
+		computer:  computer,
 		entered:   make(chan struct{}),
 		releaseCh: make(chan struct{}),
 		done:      make(chan struct{}),
+		cancel:    cancel,
 	}
 	var enteredOnce sync.Once
 	go func() {
 		defer close(b.done)
-		ctx := objectgraph.WithReader(context.Background(), objectgraph.WriterKernel)
 		_, _ = fs.ReadObjectSnapshotFiltered(ctx, owner, computer, nil, func(objectgraph.ObjectKind, json.RawMessage) bool {
 			enteredOnce.Do(func() { close(b.entered) })
-			<-b.releaseCh
+			select {
+			case <-b.releaseCh:
+			case <-ctx.Done():
+			}
 			return true
 		})
 	}()
-	t.Cleanup(b.release)
+	t.Cleanup(func() {
+		if err := b.release(); err != nil {
+			t.Errorf("snapshot slot barrier cleanup: %v", err)
+		}
+	})
 	select {
 	case <-b.entered:
-	case <-time.After(5 * time.Second):
-		b.release()
-		t.Fatal("snapshot slot barrier never entered ReadObjectSnapshotFiltered")
+	case <-time.After(snapshotSlotBarrierTimeout):
+		err := b.release()
+		if err != nil {
+			t.Errorf("snapshot slot barrier cleanup after entry timeout: %v", err)
+		}
+		t.Fatalf("snapshot slot barrier never entered ReadObjectSnapshotFiltered within %s", snapshotSlotBarrierTimeout)
 	}
 	return b
 }
 
-func (b *snapshotSlotBarrier) release() {
-	b.once.Do(func() { close(b.releaseCh) })
-	<-b.done
+func (b *snapshotSlotBarrier) release() error {
+	b.once.Do(func() {
+		close(b.releaseCh)
+		if b.cancel != nil {
+			b.cancel()
+		}
+	})
+	timer := time.NewTimer(snapshotSlotBarrierTimeout)
+	defer timer.Stop()
+	select {
+	case <-b.done:
+		return nil
+	case <-timer.C:
+		return fmt.Errorf("snapshot slot barrier for %s/%s did not finish within %s after release/cancel", b.owner, b.computer, snapshotSlotBarrierTimeout)
+	}
 }
 
 func newRevisionGETRequest(t *testing.T, route, revisionID, owner string) *http.Request {
@@ -210,9 +241,10 @@ func callRevisionGETWithin(t *testing.T, limit time.Duration, handler *Handler, 
 		cancel()
 		select {
 		case <-resCh:
+			t.Fatalf("revision GET route=%s did not return within %s (request cancelled and drained)", route, limit)
 		case <-time.After(5 * time.Second):
+			t.Fatalf("revision GET route=%s did not return within %s and did not drain within 5s after request cancel", route, limit)
 		}
-		t.Fatalf("revision GET route=%s did not return within %s", route, limit)
 		return revisionProbeResponse{}
 	}
 }
@@ -226,11 +258,13 @@ func callRevisionGETWhileStalled(t *testing.T, barrier *snapshotSlotBarrier, lim
 		resCh <- executeRevisionGET(handler, route, req)
 	}()
 	t.Cleanup(func() {
-		barrier.release()
+		if err := barrier.release(); err != nil {
+			t.Errorf("revision GET route=%s cleanup: %v", route, err)
+		}
 		select {
 		case <-done:
 		case <-time.After(10 * time.Second):
-			t.Errorf("revision GET route=%s goroutine did not finish after releasing snapshot barrier", route)
+			t.Errorf("revision GET route=%s goroutine did not finish within 10s after releasing snapshot barrier", route)
 		}
 	})
 	select {
@@ -316,7 +350,9 @@ func TestRevisionGETProvidesNoProminenceWhileSnapshotStalled(t *testing.T) {
 				}()
 			}
 			t.Cleanup(func() {
-				barrier.release()
+				if err := barrier.release(); err != nil {
+					t.Errorf("revision GET route=%s cleanup: %v", route, err)
+				}
 				done := make(chan struct{})
 				go func() {
 					wg.Wait()
@@ -325,7 +361,7 @@ func TestRevisionGETProvidesNoProminenceWhileSnapshotStalled(t *testing.T) {
 				select {
 				case <-done:
 				case <-time.After(10 * time.Second):
-					t.Errorf("revision GET route=%s goroutines did not finish after barrier release", route)
+					t.Errorf("revision GET route=%s goroutines did not finish within 10s after barrier release", route)
 				}
 			})
 
