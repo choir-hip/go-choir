@@ -12,9 +12,13 @@
 #      because flake.nix is on the guest floor and cannot be imported or edited. The copy's
 #      version, hash and function text must equal the flake's (comments and whitespace
 #      apart).
+#   3. Every Choir Go module's `toolchain` line (go.mod, cmd/desktop/go.mod) and every
+#      explicit `go-version:` pin in .github/workflows/ci.yml equal flake.nix's
+#      choirGoRelease version, so the host, guest, dev shells, service images and CI keep
+#      one compiler.
 #
 #   scripts/check-service-worker-image-inputs              (needs go and the repository's modules)
-#   scripts/check-service-worker-image-inputs --selftest   (no go; mutates both inputs)
+#   scripts/check-service-worker-image-inputs --selftest   (no go; mutates the inputs)
 import os, re, subprocess, sys
 
 MODULE = "github.com/yusefmosiah/go-choir/"
@@ -22,6 +26,9 @@ DIRS_FILE = "nix/services/podcast-worker-go-dirs.txt"
 COPY_FILE = "nix/services/lib/choir-go.nix"
 PACKAGES_FILE = "nix/podcast-worker-packages.nix"
 FLAKE_FILE = "flake.nix"
+GO_MOD_FILE = "go.mod"
+DESKTOP_GO_MOD_FILE = "cmd/desktop/go.mod"
+CI_FILE = ".github/workflows/ci.yml"
 
 
 def parse_dirs(text):
@@ -119,6 +126,41 @@ def compare_choirgo(flake_text, copy_text):
     return bad
 
 
+def go_mod_toolchain(text):
+    """The version after `toolchain go`, or None."""
+    m = re.search(r"(?m)^toolchain go([0-9][0-9A-Za-z.+-]*)[ \t]*$", text)
+    return m.group(1) if m else None
+
+
+def ci_go_version_pins(text):
+    """Every explicit `go-version: value` pin (not `go-version-file:`)."""
+    return re.findall(r"(?m)^[ \t]*go-version:[ \t]*['\"]?([^'\"\s#]+)['\"]?[ \t]*(?:#.*)?$", text)
+
+
+def compare_compiler_pins(flake_text, go_mod_texts, ci_text):
+    """Problems where flake.nix's release and the module toolchain/CI pins disagree."""
+    bad = []
+    try:
+        version, _ = fields(flake_choirgo(flake_text))
+    except ValueError as e:
+        return [str(e)]
+    if version is None:
+        return ["flake.nix: no version found in choirGoRelease; update this check"]
+    for name, text in go_mod_texts:
+        got = go_mod_toolchain(text)
+        if got is None:
+            bad.append("%s has no `toolchain go<VERSION>` line; flake.nix choirGoRelease is %s" % (name, version))
+        elif got != version:
+            bad.append("%s toolchain is go%s; flake.nix choirGoRelease is %s" % (name, got, version))
+    pins = ci_go_version_pins(ci_text)
+    if not pins:
+        bad.append("%s has no explicit go-version pins; update this check" % CI_FILE)
+    for pin in pins:
+        if pin != version:
+            bad.append("%s pins go-version %s; flake.nix choirGoRelease is %s" % (CI_FILE, pin, version))
+    return bad
+
+
 def selftest():
     cmds = ["cmd/podcast-worker", "cmd/podcast-feeds"]
     out = "\n".join(MODULE + p for p in ["cmd/podcast-worker", "cmd/podcast-feeds", "internal/a", "internal/b/c"]) + "\nfmt\ngithub.com/other/x\n"
@@ -140,36 +182,45 @@ def selftest():
         pass
     flake = '''      # a comment
       choirGoRelease = {
-        version = "1.26.10";
+        version = "1.27.5";
         hash = "sha256-AAAA=";
       };
       mkChoirGo = p:
-        if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
-        else p.go_1_26.overrideAttrs (_: { inherit (choirGoRelease) version; });
+        if p.lib.versionAtLeast p.go_1_27.version choirGoRelease.version then p.go_1_27
+        else p.go_1_27.overrideAttrs (_: { inherit (choirGoRelease) version; });
       choirGo = mkChoirGo pkgs;
     '''
     copy = '''# the copy
 let
   choirGoRelease = {
-    version = "1.26.10";
+    version = "1.27.5";
     hash = "sha256-AAAA=";
   };
   mkChoirGo = p:
     # a comment of the copy's
-    if p.lib.versionAtLeast p.go_1_26.version choirGoRelease.version then p.go_1_26
-    else p.go_1_26.overrideAttrs (_: { inherit (choirGoRelease) version; });
+    if p.lib.versionAtLeast p.go_1_27.version choirGoRelease.version then p.go_1_27
+    else p.go_1_27.overrideAttrs (_: { inherit (choirGoRelease) version; });
 in
 mkChoirGo
 '''
     assert compare_choirgo(flake, copy) == [], compare_choirgo(flake, copy)
-    assert compare_choirgo(flake, copy.replace("1.26.10", "1.26.11")), "a different version passed"
+    assert compare_choirgo(flake, copy.replace("1.27.5", "1.27.6")), "a different version passed"
     assert compare_choirgo(flake, copy.replace("AAAA", "BBBB")), "a different hash passed"
-    assert compare_choirgo(flake, copy.replace("then p.go_1_26", "then p.go_1_25")), "a different function body passed"
-    assert compare_choirgo(flake.replace("1.26.10", "1.26.11"), copy), "a flake bump the copy did not follow passed"
+    assert compare_choirgo(flake, copy.replace("then p.go_1_27", "then p.go_1_26")), "a different function body passed"
+    assert compare_choirgo(flake.replace("1.27.5", "1.27.6"), copy), "a flake bump the copy did not follow passed"
     assert compare_choirgo(flake.replace("choirGo = mkChoirGo pkgs;", ""), copy), "a flake without the marker passed"
     assert compare_choirgo(flake, copy.replace("in\nmkChoirGo", "")), "a copy that is not let-in passed"
+    good_mod = 'module x\n\ngo 1.26.2\n\ntoolchain go1.27.5\n'
+    good_ci = "steps:\n  - uses: actions/setup-go@x\n    with:\n      go-version: '1.27.5'\n  - uses: actions/setup-go@x\n    with:\n      go-version-file: go.mod\n"
+    mods = [(GO_MOD_FILE, good_mod), (DESKTOP_GO_MOD_FILE, good_mod)]
+    assert compare_compiler_pins(flake, mods, good_ci) == [], compare_compiler_pins(flake, mods, good_ci)
+    assert compare_compiler_pins(flake, [(GO_MOD_FILE, good_mod.replace("1.27.5", "1.27.4"))], good_ci), "a mismatched module toolchain passed"
+    assert compare_compiler_pins(flake, [(GO_MOD_FILE, "module x\n\ngo 1.26.2\n")], good_ci), "a missing module toolchain passed"
+    assert compare_compiler_pins(flake, mods, good_ci.replace("1.27.5", "1.27.4")), "a mismatched CI pin passed"
+    assert compare_compiler_pins(flake, mods, "steps:\n  - uses: actions/setup-go@x\n"), "missing CI pins passed"
     print("selftest: ok (a missing, an extra, an unsorted and a duplicate directory, a command importing a command, "
-          "and a Go version, hash or function text that differs between flake.nix and the copy are each refused)")
+          "a Go version, hash or function text that differs between flake.nix and the copy, and a mismatched "
+          "module toolchain or CI go-version pin are each refused)")
 
 
 def main():
@@ -190,11 +241,14 @@ def main():
     else:
         bad += compare_dirs(parse_dirs(read(DIRS_FILE)), imp)
     bad += compare_choirgo(read(FLAKE_FILE), read(COPY_FILE))
+    bad += compare_compiler_pins(read(FLAKE_FILE),
+                                 [(GO_MOD_FILE, read(GO_MOD_FILE)), (DESKTOP_GO_MOD_FILE, read(DESKTOP_GO_MOD_FILE))],
+                                 read(CI_FILE))
     if bad:
         print("FAIL: the worker image's inputs differ from their originals:")
         for b in bad: print("  - " + b)
         return 1
-    print("ok: %s equals the packages the %d worker commands import; %s equals flake.nix's choirGoRelease and mkChoirGo" % (DIRS_FILE, len(cmds), COPY_FILE))
+    print("ok: %s equals the packages the %d worker commands import; %s equals flake.nix's choirGoRelease and mkChoirGo; %s, %s and %s pins equal flake.nix" % (DIRS_FILE, len(cmds), COPY_FILE, GO_MOD_FILE, DESKTOP_GO_MOD_FILE, CI_FILE))
     return 0
 
 
