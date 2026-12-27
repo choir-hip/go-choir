@@ -465,7 +465,7 @@ func (rt *Runtime) SweepDueWorldMachineForecasts(ctx context.Context, ownerID, c
 	if err != nil {
 		return res, err
 	}
-	log.Printf("worldmachine: %s", res.Aggregate.LogLine(res.ProminenceSettled))
+	log.Printf("worldmachine: %s", res.Aggregate.LogLine(res.ProminenceSettled, res.MetTransitions))
 	return res, nil
 }
 

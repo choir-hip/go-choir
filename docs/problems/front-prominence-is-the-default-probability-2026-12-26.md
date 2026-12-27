@@ -369,15 +369,20 @@ have no tag and stay `missing`, while conflicting or unrecognised tags are
 only explicit router marks onto the source: `search_provenance_unknown=true`
 wins over `search_discovered` true or false, and absent metadata or
 `search_provenance_known` alone invents no mark, so independence is never
-inferred from missing search metadata. A met outcome's witness class stays
-`unknown`: settlement stores only the earliest witness, and the aggregate does
-not re-observe historical forecasts or build a source index, so
-own-search-only and independent exclusivity cannot be proved without an extra
-scan. The transition count piggybacks the existing due-selection traversal.
+inferred from missing search metadata. Historical met outcome witness class
+stays `unknown`: settlement stores only the earliest witness, and the aggregate
+does not re-observe historical forecasts or build a source index. A separate
+`met_transitions` breakdown for measured met transitions this sweep reuses the
+existing settlement-time matching traversal (never a second scan): all matched
+sources search-marked is `own_search_only`, all explicitly non-search is
+`non_search` (not a claim of independent publisher), and mixed/incomplete/
+absent provenance is `unknown`. Owner-private and sealed events are excluded
+from measurement and transition counts while private settlements still occur
+unchanged, and transitions use the existing due-selection traversal.
 
-Explicit denominators are emitted: observed non-private story documents with a
-Texture revision event in this snapshot (`published_stories`, not the host
-scores cache or platform publication table), measured forecast events
+Explicit denominators are emitted: observed non-private, non-sealed story documents with a
+Texture revision event in this snapshot (`observed_texture_stories`, not the
+host scores cache or platform publication table), measured forecast events
 (`forecasts`), and settled forecast events (`settled`). Coverage of new stories
 is emitted only after the first observed provenance-tagged forecast; before
 that it prints `unknown`, not zero, and its window starts at that first tagged
@@ -387,9 +392,12 @@ logged.
 Limits: this is a static lane build with tests written first; lane CI execution
 and two live deployed sweep passes are still owed, so no live counts exist
 here. There is no new source/index pass or historical re-observation; added
-work is one borrowed event traversal plus forecast accounting, with synthetic
-high-cardinality tests and settlement-parity tests committed first. All met
-witness counts remain unknown rather than claiming exclusivity. Historical
-untagged forecasts stay missing and historical sources without explicit marks
-stay unknown. The 3,990-row host cache scope above remains an audit input and
-is not re-read by this code.
+work is one borrowed event traversal, forecast accounting, and source
+classification only inside the existing settlement-time matching traversal, with
+synthetic high-cardinality/nil-source tests and settlement-parity tests
+committed first and no production test-only global. Historical met witness
+counts remain unknown rather than claiming exclusivity; new transition witness
+classification is only as good as explicit source marks and classifies mixed or
+incomplete evidence as unknown. Historical untagged forecasts stay missing and
+historical sources without explicit marks stay unknown. The 3,990-row host
+cache scope above remains an audit input and is not re-read by this code.
