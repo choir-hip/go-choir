@@ -61,3 +61,13 @@ unverified data is added.
   scanner remains the single row verifier.
 - Live S3 and a real large archive object are not exercised here; tests use the
   existing isolated fake S3 fixture and direct stream/scanner cancellation.
+
+## Integration follow-up — history read classification
+
+The integrated store suite found five unclassified hot fallback reads.
+The move to history methods also left stale inventory keys. The detector
+now follows the names of the history entry points as well as the direct
+store calls, retaining relaxed polling at its callers and consistent
+evidence reads. TestListEventsCallSitesAreClassified failed before this
+update and passed afterwards. This static inventory does not prove that
+every context forwarded at runtime has the intended consistency.
