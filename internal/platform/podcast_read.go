@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -302,10 +303,16 @@ func (s *Service) ListPodcastClips(ctx context.Context, routes, feeds []string, 
 	var want []string
 	seen := map[string]bool{}
 	for _, r := range routes {
+		if strings.ContainsAny(r, "\x00\r\n") || !utf8.ValidString(r) {
+			continue
+		}
 		if n := normalizePublicationRoutePath(r); !seen[n] {
 			seen[n] = true
 			want = append(want, n)
 		}
+	}
+	if len(routes) > 0 && len(want) == 0 {
+		return &PodcastClipsResponse{GeneratedAt: time.Now().UTC(), Clips: []PodcastClip{}}, nil
 	}
 	cacheKey := "*"
 	if len(want) > 0 {
@@ -323,6 +330,11 @@ func (s *Service) ListPodcastClips(ctx context.Context, routes, feeds []string, 
 		routesToLoad := want
 		if len(routesToLoad) == 0 {
 			routesToLoad, err = s.recentPodcastStoryRoutes(loadCtx, PodcastClipsDefaultWindow)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			routesToLoad, err = s.filterPublicRoutes(loadCtx, og, routesToLoad)
 			if err != nil {
 				return nil, err
 			}
@@ -349,6 +361,54 @@ func (s *Service) ListPodcastClips(ctx context.Context, routes, feeds []string, 
 	if len(clips) > limit {
 		clips = clips[:limit]
 	}
+	if len(clips) > 0 {
+		og, err := s.podcastStore()
+		if err != nil {
+			return nil, err
+		}
+		clips, err = s.filterPublicDeliveredClips(ctx, og, clips)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resp.Clips = append(resp.Clips, clips...)
 	return resp, nil
+}
+
+// filterPublicDeliveredClips revalidates the bounded delivered clip slice over
+// its distinct stored story routes, so a warm cache hit, coalesced stale load
+// or old clip index cannot serve a revoked story's clip. A visibility lookup
+// error fails the read closed.
+func (s *Service) filterPublicDeliveredClips(ctx context.Context, og *ObjectGraphStore, clips []PodcastClip) ([]PodcastClip, error) {
+	if len(clips) == 0 {
+		return clips, nil
+	}
+	routes := make([]string, 0, len(clips))
+	seen := make(map[string]bool, len(clips))
+	for _, c := range clips {
+		route := c.Story.Route
+		if route == "" || seen[route] {
+			continue
+		}
+		seen[route] = true
+		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		return nil, nil
+	}
+	publicRoutes, err := s.filterPublicRoutes(ctx, og, routes)
+	if err != nil {
+		return nil, err
+	}
+	public := podcastSet(publicRoutes)
+	if len(public) == 0 {
+		return nil, nil
+	}
+	out := make([]PodcastClip, 0, len(clips))
+	for _, c := range clips {
+		if public[c.Story.Route] {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -133,12 +134,25 @@ func (h *Handler) HandlePlatformPodcastClips(w http.ResponseWriter, r *http.Requ
 	status, raw, err := h.corpusdCall(r.Context(), http.MethodGet, path, "", nil)
 	if err != nil {
 		log.Printf("proxy: podcast clips: %v", err)
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to list clips"})
 		h.lifecycle.record("platform_podcast_clips.list", "platform_error", time.Since(started))
 		return
 	}
-	if status == http.StatusOK {
-		w.Header().Set("Cache-Control", "public, max-age=60")
+	if status != http.StatusOK {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		// A clip is revocable with its story, so a clip-bearing bulk answer
+		// must not be stored by an HTTP cache; clip-free complete answers keep
+		// their short cache. An unreadable 200 cannot be proven clip-free.
+		cacheControl := "public, max-age=60"
+		var out struct {
+			Clips []json.RawMessage `json:"clips"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil || len(out.Clips) > 0 {
+			cacheControl = "no-store"
+		}
+		w.Header().Set("Cache-Control", cacheControl)
 	}
 	relayJSON(w, status, raw)
 	h.lifecycle.record("platform_podcast_clips.list", lifecycleHTTPStatus(status), time.Since(started))
