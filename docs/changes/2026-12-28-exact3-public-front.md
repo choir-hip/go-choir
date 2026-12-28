@@ -24,3 +24,13 @@ offset on focus. The revised build passed 71 offline checks, including a
 fresh visit after a deep scroll and the same playing element advancing
 through the paper, article and browser Back. Chromium and WebKit passed
 the separate local theme checks.
+
+The retained paper scroller now owns its position. Remove the extra
+relative scroll and saved offsets. Read the selected section and cursor
+from the mounted paper entry while an article covers it. Previously the
+covered section reverted to the first front and browser Back sometimes
+moved the originating row. The old publication run stopped on its
+position assertion before swapping. The new local build passed 90
+Chromium checks including a mounted section row and deep section return,
+plus 19 Bun tests. Mixed browser and application history remains open.
+Undo by reverting and republishing the prior preview.

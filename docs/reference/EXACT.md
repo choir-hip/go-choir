@@ -1309,9 +1309,10 @@ and WebKit both reported :modal and returned focus to the invoking button
 after Escape, the outer button and Done. Native phone behavior is unproved.
 
 The clean preview opens /paper under the radio and pushes /read for an
-article. On Back, restore the front scroller with scrollBy before calling
-focus on the route-keyed button. Web focus may move an offscreen target
-into view. Applying the saved distance afterwards then overshoots.
+article. Read the section and cursor from the last paper entry in
+stack(nav), even while the reader is on top. The keyed scroller remains
+mounted. On Back focus the route-keyed button without adding a second
+relative scroll to its existing position.
 
 An Exact 3 Web source URL interpolates the raw cursor argument with
 percent encoding. Pass the decoded searchParam value to the source.

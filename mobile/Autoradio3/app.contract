@@ -268,11 +268,8 @@ component App:
   state error = ""
   state seeded = false
   state noticeOpen = true
-  state paperTop = 0
-  state paperVisit = ""
   state fromPaper = false
   state enteringPaper = false
-  state paperRestore = 0
   state paperOrigin = ""
   state returnFocus = false
   state readerFocus = false
@@ -290,9 +287,8 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive paperOpen = top(nav).name == "paper"
-  derive paperKey = `${top(nav).id}|${sectionId}|${paperCursor}`
-  derive sectionId = paperOpen ? searchParam(top(nav), "section").trim() : ""
-  derive paperCursor = paperOpen ? searchParam(top(nav), "cursor") : ""
+  derive sectionId = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "section").trim(), case none => "" }
+  derive paperCursor = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "cursor"), case none => "" }
   derive firstFront = sectionId == "" && paperCursor == ""
   resource categories = paperSections(front) as shape PaperSection[] else empty()
   resource category = sectionFeed(sectionId, paperCursor) when !firstFront as shape FrontFeed else empty()
@@ -550,13 +546,7 @@ component App:
     else:
       nav = reset(nav, path("home"))
 
-  action paperScrolled(scrollLeft: number, scrollTop: number):
-    if paperOpen:
-      paperTop = scrollTop
-      paperVisit = paperKey
-
   action readFront(page: string):
-    paperRestore = paperVisit == paperKey ? paperTop : 0
     paperOrigin = page
     openReader(page, 0)
 
@@ -570,7 +560,6 @@ component App:
 
   action focusPaperNow:
     if listings.filter(story => story.route == paperOrigin).length > 0:
-      scrollBy("paper-scroll", 0, paperRestore)
       focus(`front-${paperOrigin}`)
     else:
       focus("paper-radio")
@@ -585,7 +574,6 @@ component App:
     else:
       focus("read-story")
     fromPaper = false
-    paperVisit = ""
     returnFocus = false
 
   task focusHome when top(nav).name == "home" && (returnFocus || fromPaper):
@@ -749,7 +737,7 @@ component App:
                         text "played" font-family="system-ui" font-size=11 color=theme.accent
 
           if e.name == "paper":
-            scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" scroll=paperScrolled testId="paper-page" background-color=theme.paper:
+            scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" testId="paper-page" background-color=theme.paper:
               column width="100%" align-items="center" padding="20px 18px 144px" box-sizing="border-box":
                 column width="100%" max-width=760 gap=16:
                   row width="100%" align-items="center" justify-content="space-between":

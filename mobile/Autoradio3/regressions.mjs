@@ -66,7 +66,7 @@ try {
         failedOnce=true
         return r.fulfill({status:503,body:'Unavailable'})
       }
-      return r.fulfill({json:section ? {stories:section==='tech_ai'?[extra]:[]} : {stories,sections}})
+      return r.fulfill({json:section ? {stories:section==='tech_ai'?[extra,...stories]:[]} : {stories,sections}})
     });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
     await page.goto(base + prefix + '/');
@@ -151,8 +151,13 @@ try {
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
-    await page.waitForFunction(offset=>Math.abs(document.querySelector('[data-testid="paper-page"]').scrollTop-offset)<2,paperOffset,{timeout:2000})
-    check(Math.abs(await paper.evaluate(el=>el.scrollTop)-paperOffset)<2,'front preserves the originating row and scroll position')
+    check(await paper.evaluate(async (el,offset)=>{
+      for(let i=0;i<4;i++){
+        await new Promise(requestAnimationFrame)
+        if(Math.abs(el.scrollTop-offset)>=2) return false
+      }
+      return true
+    },paperOffset),'front preserves the originating row and scroll position across frames')
     check(new URL(page.url()).pathname===frontPath && await page.locator('audio').evaluate((a,[src,t])=>a.paused && a.src===src && Math.abs(a.currentTime-t)<0.05,prior),'Back restores the front and preserves the paused player')
     // A new visit starts at zero even if the previous one ended far down the page.
     await page.goBack()
@@ -183,11 +188,17 @@ try {
     check(new URL(page.url()).searchParams.get('section')==='tech_ai' && await page.locator('audio').evaluate((a,src)=>a.paused && a.src===src,prior[0]),'section uses its own feed without changing radio')
     await page.reload()
     await page.getByText('Section exclusive',{exact:true}).waitFor({timeout:5000})
-    await page.getByTestId('paper-read-0').click()
+    const sectionRow=page.getByTestId('paper-read-14')
+    await sectionRow.scrollIntoViewIfNeeded()
+    const sectionTop=await paper.evaluate(el=>el.scrollTop)
+    const originalRow=await sectionRow.elementHandle()
+    await sectionRow.click()
     await page.getByTestId('reader-title').waitFor()
+    check(await originalRow.evaluate(el=>el.isConnected && el.textContent.includes('Report 13')),'the selected section stays mounted behind the reader')
     await page.getByTestId('reader-back').click()
     await page.getByText('Section exclusive',{exact:true}).waitFor({timeout:3000})
-    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-0',null,{timeout:3000})
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:3000})
+    check(sectionTop>0 && Math.abs(await paper.evaluate(el=>el.scrollTop)-sectionTop)<2,'Back restores the deep section position and focus')
     check(new URL(page.url()).searchParams.get('section')==='tech_ai' && new URL(page.url()).searchParams.get('cursor')==='p2+/=','reader returns to the selected section page after reload')
     await page.getByTestId('section-science').click()
     await page.getByText('Stories couldn’t load.',{exact:true}).waitFor({timeout:3000})

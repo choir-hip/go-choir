@@ -76,3 +76,16 @@ wrapping on the card so long tokens in all descendants can break without
 altering copied text or link destinations. Check actual text rectangles in
 the title, body and a citation at both narrow widths. Device reflow remains
 unverified.
+
+### Competing scroll owners
+
+The same front restoration test timed out in the reader build, speed
+build and publication gate. The retained front was at 1061px on click
+and again on focus after browser Back. A scroll then moved it to 1066px,
+sometimes followed by a return to 1061px. The app adds a relative scroll
+to a retained list while the browser also restores history. A section
+additionally changes to the default list behind an open reader because
+its query comes from the top route. Keep one list per mounted paper entry.
+Require the same deep section row behind the reader, focus and position
+after Back, and no movement in the intervening frames. A longer timeout
+cannot decide ownership.
