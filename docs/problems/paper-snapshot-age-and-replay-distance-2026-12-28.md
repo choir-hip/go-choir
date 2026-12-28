@@ -39,3 +39,15 @@ That describes the previous decision, not whether a capture is running.
 The producer already tracks the interval covering Take through the cost
 record to protect planned restarts. Expose that same boolean in the
 existing status. It cannot prove progress, completion or restore safety.
+
+## Scheduled retry completed on the unchanged guest
+
+At 14:03:10 UTC, Paper guest 583eee8e7299 recorded a successful capture
+started at 13:43:41. Head 19226563, 23,196,326 pages, 95,012,151,296
+bytes, 1,168.872 seconds. Of 22,653 chunks, 20,421 were uploaded
+(14,459,317,125 sealed bytes), 2,232 already held and zero probe errors.
+The pin lasted 18m37.591s and the WAL grew 1,160,568,768 bytes during it.
+The resulting producer observation showed 2,743 tail events, zero
+consecutive refusals, due false and 24.27 seconds estimated replay at the
+assumed 113 events per second. This verifies ordinary retry recovery,
+neither a restore nor execution of the proposed transport change.
