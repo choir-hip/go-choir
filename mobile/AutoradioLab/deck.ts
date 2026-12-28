@@ -93,7 +93,7 @@ export type DeckPort = {
   /** This deck's `failed` reasons for speech are words for the listener, shown on the page (the browser deck). */
   saysWhy?: boolean;
   /** Play this item now, cutting what is playing (its end is "replaced"). */
-  play(item: DeckItem): Promise<DeckState>;
+  play(item: DeckItem): Promise<DeckState | undefined>;
   /**
    * Hold this item after the playing one. `at` is its place among the held items (0 is next); the held items from `at` on are dropped first,
    * so the held list is made in order. Absent or -1: at the end. An id already held is removed first. One past DECK_HELD_MAX is refused (the state's

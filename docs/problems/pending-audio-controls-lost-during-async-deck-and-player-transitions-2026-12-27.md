@@ -47,3 +47,7 @@ placeholder was normalized to an empty deck and could replace the real
 playing item, position and journal. The port needs to represent a missing
 reply explicitly. Exercise the generated bridge with the send still pending.
 Also invalidate delayed remote resume on system pause and engine loss.
+
+### Dispatch and session ownership
+
+Review of 1b294022a2 found two variants of the same missing observation. Both Play and enqueue dispatch without an observed reply, and a remote resume can be refused after the deck reports playing. Route loss must reach the starting player as well as invalidate the resume ticket. Keep start commands separate from observations, apply system pause without clearing listener history, and report refusal only to the still-current item. Regression cases cover Play with no reply and a refused resume after pause. Physical session timing remains open.

@@ -38,7 +38,11 @@ final class FakeEngine: PlaybackEngine {
         log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return !failRemoteLastPath.contains(url.lastPathComponent)
     }
     func pauseRemote() { log.append("pauseRemote") }
+    var refuseResume = false
     func resumeRemote() { log.append("resumeRemote") }
+    func requestRemoteResume(onRefusal: @escaping @MainActor () -> Void) {
+        if refuseResume { onRefusal() } else { resumeRemote() }
+    }
     func stopRemote() { log.append("stopRemote") }
     func seekRemote(by s: Double) { log.append("seekBy:\(s)") }
     func seekRemote(to s: Double) { log.append("seekTo:\(s)") }
@@ -871,6 +875,20 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(l.first?.block, 3); XCTAssertEqual(l.first?.seconds, 11)
         XCTAssertEqual(l.last?.end, "skipped")
     }
+    func testSessionRefusalLeavesRemotePausedAndRetryable() async {
+        let (d, e) = makeDeck()
+        var a = DeckItem(id: "au", kind: "audio")
+        a.url = "https://x/a.mp3"
+        _ = await d.play(a)
+        d.systemPaused()
+        e.refuseResume = true
+        await d.resumed()
+        XCTAssertEqual(d.why, .pausedSystem)
+        e.refuseResume = false
+        await d.resumed()
+        XCTAssertEqual(d.why, .playing)
+    }
+
     func testRouteLossAndEngineLossCancelDeferredRemoteResume() async {
         for route in [true, false] {
             let (d, e) = makeDeck()

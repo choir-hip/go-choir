@@ -39,7 +39,7 @@ describe('the generated package deck port', () => {
   test('N3 no package, a thrown send and no answer are the empty state', async () => {
     const empty = { why: 'empty', item: '', block: 0, seconds: 0, duration: 0, place: { entry: '', digest: '', start: 0, length: 0, seconds: 0, total: 0 }, held: [], seq: 0, acked: 0, journal: [] };
     expect(await nativeDeck(unavailable).state()).toEqual(empty);
-    expect(await nativeDeck(async () => { throw new Error('x'); }).play(item({ id: 'a', kind: 'speech' }))).toEqual(empty);
+    expect(await nativeDeck(async () => { throw new Error('x'); }).play(item({ id: 'a', kind: 'speech' }))).toBeUndefined();
     expect(await nativeDeck(async () => undefined).act('stop')).toEqual(empty);
     expect(await nativeDeck(async () => { throw new Error('wipe failed'); }).wipe()).toEqual(empty);
   });
@@ -67,15 +67,16 @@ test('native dispatch cannot replace a playing snapshot with a placeholder', asy
   const pending = new Promise<void>(resolve => { finish = resolve; });
   globals.__autoradioDeckPackage = async (name) => {
     calls.push(name);
-    if (name === 'deckEnqueue') await pending;
+    if (name === 'deckEnqueue' || name === 'deckPlay') await pending;
     return answer;
   };
   const port = nativeDeck();
   const playing = await port.state();
   try {
+    expect(await port.play(item({ id: "start", kind: "speech" }))).toBeUndefined();
     const update = await syncHeld(port, [item({ id: 'next', kind: 'speech', paragraphs: 'Next.' })], new Map(), playing.held);
     expect(update).toBeUndefined();
     expect(update ?? playing).toMatchObject({ item: 'a', seconds: 5.5, seq: 7, why: 'playing' });
-    expect(calls).toEqual(['deckState', 'deckEnqueue']);
+    expect(calls).toEqual(['deckState', 'deckPlay', 'deckEnqueue']);
   } finally { finish(); }
 });

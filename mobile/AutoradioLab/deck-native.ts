@@ -92,7 +92,7 @@ export function nativeDeck(call: PackageCall = packageDeck): DeckPort {
   return {
     absent: () => unbound,
     state: () => send('deckState', { tick: 0 }),
-    play: (i) => send('deckPlay', { item: i }),
+    play: async (i) => { await send('deckPlay', { item: i }); return undefined; },
     // The package dispatches immediately. Its placeholder has no evidence
     // about the deck, even after readState normalizes it.
     enqueue: async (i, at) => { await send('deckEnqueue', { item: i, at: at ?? -1 }); return undefined; },

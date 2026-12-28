@@ -56,6 +56,7 @@ import Foundation
     func pauseRemote()
     func cancelPendingRemoteResume()
     func resumeRemote()
+    func requestRemoteResume(onRefusal: @escaping @MainActor () -> Void)
     /// Silence remote audio.
     func stopRemote()
     func seekRemote(by seconds: Double)
@@ -74,6 +75,7 @@ import Foundation
     func rendering() -> Bool
 }
 extension PlaybackEngine {
+    public func requestRemoteResume(onRefusal: @escaping @MainActor () -> Void) { resumeRemote() }
     public func cancelPendingRemoteResume() { pauseRemote() }
     public func pauseSpoken() {}
     public func rendering() -> Bool { false }
@@ -665,7 +667,15 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             if startingGeneration == nil { _ = await begin(c) }
             return
         }
-        if c.kind == "audio" { engine?.resumeRemote() } else { engine?.resumeSpoken() }
+        if c.kind == "audio" {
+            let expected = generation
+            engine?.requestRemoteResume { [weak self] in
+                guard let self, self.generation == expected, self.current?.id == c.id, self.why == .playing else { return }
+                self.why = .pausedSystem
+                self.note(system: "resume-session-refused")
+                self.changed()
+            }
+        } else { engine?.resumeSpoken() }
         changed()
     }
     /// The system's interruption ended: resumes only when the system paused it, never over the listener's pause.
