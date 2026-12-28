@@ -40,3 +40,22 @@ test('presentBlocks keeps the source block and span identity while cleaning disp
   expect(out[0]).toMatchObject({ id: 'block-1', spanId: 'obj:choir.retrieval_span:abc', textHash: 'sha256:def', start: 0, end: 18, kind: 'heading', text: 'Canonical heading', level: 1 });
   expect(out[1]).toMatchObject({ id: 'block-2', spanId: 'obj:choir.retrieval_span:abc', textHash: 'sha256:ghi', start: 19, end: 28, kind: 'paragraph', text: 'Body [1].' });
 });
+
+test('front order survives beyond the sample, with one entry per route and clip', () => {
+  const routes = Array.from({ length: 12 }, (_, i) => '/pub/test/' + i);
+  const stories = routes.flatMap(r => front(2, r).stories);
+  const matches = routes.flatMap(r => clips(1, r, r).clips).reverse();
+  const queue = prepareQueue({stories: [stories[0], ...stories, ...front(1, '/alias').stories]},
+    {generated_at: '', clips: [...matches, ...clips(1, '/alias', routes[0]).clips]});
+  expect(queue.map(t => t.route)).toEqual(routes);
+  expect(queue.slice(1).length).toBeGreaterThanOrEqual(7);
+});
+
+test('malformed cuts cannot take a route or fall through to full episodes', () => {
+  const r = '/pub/test/valid';
+  const good = clips(1, r, 'good').clips[0];
+  const bad = [{start: -1}, {end: 10}, {end: NaN}, {start: Infinity}, {clip_id: ''}]
+    .map(fields => ({...good, clip_id: 'bad', ...fields}));
+  expect(prepareQueue(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
+  expect(prepareQueue(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
+});
