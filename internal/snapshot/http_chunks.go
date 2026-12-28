@@ -113,7 +113,7 @@ func (h HTTPChunks) HoldsChunks(ctx context.Context, digests []string) (map[stri
 	return h.askChunks(ctx, digests, captureInventory)
 }
 
-// A platform restart refused the inventory dial 18 minutes into a page
+// An inventory dial was refused near a host restart 18 minutes into a page
 // stream. Repeat only that unconnected probe, once, using the first PUT
 // backoff. Keep the same guest, batch and deadline. A response (including
 // refusal), a capability failure and a restore probe never take this path.
