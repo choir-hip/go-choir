@@ -158,7 +158,16 @@ The Web release and native checks now use stage-app.sh. This replaces
 Web-only staging and removes the need to edit imports or hide an export
 in a diagnostic copy. Queue tests go through the same fingerprint checks
 as the client. The new export assertion failed first. All 28 Bun tests
-then passed including a staged import and real clip match. Web check
+then passed including a staged import and synthetic fingerprint admission. Web check
 passed. Both phone checks reach the fingerprint FFT and refuse it.
 Android also refuses fastSeek, scrollBy and two background-image uses.
-Packaged and deployed verification pending. Revert and republish to undo.
+Revert and republish to undo.
+
+Public release 5d980fd025 passed 144 packaged Chromium checks and Paper
+health before and after publication. Public Chromium and WebKit verified
+themes, Simplex (29–64 ms to two frames), reader and Paper playback.
+The release-source, live-source and paper-play-source logs dated 20261228
+contain host results and public evidence. The integration tests now check
+the complete summary fallback and scan staged inputs for relative .ts
+imports. An injected side-effect import failed the scan in a disposable
+copy. All 28 tests passed without that mutation. No phone build is claimed.

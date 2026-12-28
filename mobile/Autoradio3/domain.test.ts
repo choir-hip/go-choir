@@ -34,8 +34,9 @@ test('clip source version stays separate from the front article revision', () =>
 });
 
 test('empty front/clip overlap produces no invented excerpt', () => {
-  const queue = matchedClips(front(1, '/pub/texture/front-only') as never, clips(1, '/pub/texture/clip-only') as never);
-  expect(queue).toEqual([]);
+  const route = '/pub/texture/front-only';
+  const queue = prepareQueue(front(1, route), clips(1, '/pub/texture/clip-only'));
+  expect(queue).toEqual([expect.objectContaining({route, record:'', id:'summary:' + route})]);
 });
 
 test('presentBlocks keeps the source block and span identity while cleaning display text', () => {
@@ -62,7 +63,8 @@ test('malformed cuts cannot take a route or fall through to full episodes', () =
   const good = clips(1, r, 'good').clips[0];
   const bad = [{start: -1}, {end: 10}, {end: NaN}, {start: Infinity}, {clip_id: ''}]
     .map(fields => ({...good, clip_id: 'bad', ...fields}));
-  expect(matchedClips(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
+  expect(prepareQueue(front(2, r), {generated_at: '', clips: bad}))
+    .toEqual([expect.objectContaining({route:r, record:'', id:'summary:' + r})]);
   expect(matchedClips(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
 });
 
@@ -175,7 +177,7 @@ test('the Contract entry exposes only the full queue operation for matching', as
 });
 
 test('release stage resolves the real clip and narration imports within its root', async () => {
-  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {mkdtempSync, readdirSync, readFileSync, rmSync} = await import('node:fs');
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
   const {execFileSync} = await import('node:child_process');
@@ -183,6 +185,10 @@ test('release stage resolves the real clip and narration imports within its root
   try {
     const root = join(temp, 'app');
     execFileSync('bash', [join(import.meta.dir, 'stage-app.sh'), root]);
+    // Bun resolves .ts suffixes that the pinned native compiler rejects.
+    for (const name of readdirSync(root).filter(file => file.endsWith('.ts'))) {
+      expect(readFileSync(join(root, name), 'utf8')).not.toMatch(/['"]\.{1,2}\/[^'"\n]+\.ts['"]/);
+    }
     const staged = await import(join(root, 'app.ts'));
     const route = '/pub/texture/staging';
     expect(staged.prepareQueue(front(2, route), clips(1, route)))
