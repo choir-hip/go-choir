@@ -52,3 +52,16 @@ to the same story’s reading button on promotion or insertion. The old build
 failed the Enter regression. The new build passed 102 offline Chromium checks
 including active narration continuing on the same audio element, and 19 Bun
 tests. Device accessibility remains unverified. Revert this focus change to undo.
+
+### Queue from the open article
+
+A resolved article with a matching Paper listing now offers the same queue
+action as its row. Previously the reader had to return to Paper. The shared
+action returns focus to Back inside the article. Direct links outside the
+listing have no new queue action. This queues the existing excerpt or a
+summary or headline, without adding full-article narration.
+
+The previous build timed out looking for the action. The new build passed
+104 offline Chromium checks and 19 Bun tests, including Enter, queue head,
+duplicate prevention, no automatic playback and return to the deep section.
+Native focus and live playback are unverified. Revert this change to undo.

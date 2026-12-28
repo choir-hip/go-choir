@@ -31,3 +31,11 @@ A successful Play next disables the focused Paper control. Exercise
 Enter while narration advances. Require focus on the story's read
 action and the same advancing audio node. Check the section insertion
 path independently. Keyboard activation is separate from pointer focus.
+
+### Reader queue access
+
+A listener reading a section story has to go Back to queue it, although
+the matching row stays mounted. Test Enter on the opened story, no
+navigation or autoplay, correct queue head, disabled duplicate and Back
+to the same section offset. Never offer another route on a failed resolve.
+Direct articles outside the listing still need a separate source.

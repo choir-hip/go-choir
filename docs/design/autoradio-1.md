@@ -414,3 +414,8 @@ Do not change playing or paused intent. Preserve queue order otherwise.
 A missing article title may use a front or queue headline only for the
 same route. Otherwise show “Untitled story”. A change on air must never
 supply another story’s headline to the open reader.
+
+Offer the same Play next action in the open article when a matching Paper
+row is available. Keep the reader open, preserve the queue and radio intent
+as for Paper, and return focus to Back after success. Label summaries
+and headlines explicitly. This does not read the full article.
