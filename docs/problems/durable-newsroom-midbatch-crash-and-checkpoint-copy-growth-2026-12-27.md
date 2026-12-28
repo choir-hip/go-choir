@@ -122,3 +122,13 @@ base edge, competing creation, list followed by a stale update, tombstoning,
 and a second writer after staging. A losing batch must leave no companion row.
 The offline guest uses direct SQLite. Do not let an intercepted projection
 silently discard a new edge comparison it cannot transport.
+
+### December 28 — conditions lost between observation and commit
+
+Review found two paths where a decision depends on a base row yet the SQL
+transaction can accept a different row or no row. A later explicit version
+can disappear when the first observation only had a hash. A no-op insert
+can also lose its object or edge to a purge. Test both with a companion write.
+The common requirement is to keep every base dependency of a write decision,
+including a decision to skip an insert. Overlay conditions still describe
+intermediate staged values. Ordinary read-only scans remain outside this scope.

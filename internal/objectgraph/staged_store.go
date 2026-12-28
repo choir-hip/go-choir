@@ -30,6 +30,7 @@ type StagedStore struct {
 	objectOrder    []string
 	edges          map[string]Edge
 	edgeOrder      []string
+	skippedEdges   map[string]bool
 	edgeBase       map[string]edgeObservation
 	observed       map[string]ObjectCondition
 	conditions     map[string]ObjectCondition
@@ -43,13 +44,14 @@ func NewStagedStore(baseRead, baseWrite Store) *StagedStore {
 		baseRead = baseWrite
 	}
 	return &StagedStore{
-		edgeBase:   map[string]edgeObservation{},
-		baseRead:   baseRead,
-		baseWrite:  baseWrite,
-		objects:    map[string]Object{},
-		edges:      map[string]Edge{},
-		observed:   map[string]ObjectCondition{},
-		conditions: map[string]ObjectCondition{},
+		skippedEdges: make(map[string]bool),
+		edgeBase:     map[string]edgeObservation{},
+		baseRead:     baseRead,
+		baseWrite:    baseWrite,
+		objects:      map[string]Object{},
+		edges:        map[string]Edge{},
+		observed:     map[string]ObjectCondition{},
+		conditions:   map[string]ObjectCondition{},
 	}
 }
 
@@ -117,6 +119,18 @@ func (s *StagedStore) checkCondition(ctx context.Context, cond ObjectCondition) 
 	obj, found, err := s.currentObject(ctx, id)
 	if err != nil {
 		return err
+	}
+	// Only overlay predicates may differ from the first base identity.
+	// In particular, empty version/hash fields are SQL wildcards and
+	// cannot safely stand in for a later explicit nonempty predicate.
+	if _, staged := s.objects[id]; !staged {
+		first := s.observed[id]
+		if first.Exists != cond.Exists ||
+			(cond.ExpectedVersionID != "" && first.ExpectedVersionID != cond.ExpectedVersionID) ||
+			(cond.ExpectedContentHash != "" && first.ExpectedContentHash != cond.ExpectedContentHash) ||
+			(first.AllowTombstone && !cond.AllowTombstone) {
+			return fmt.Errorf("%w: condition incompatible with first read of %s", ErrConflict, id)
+		}
 	}
 	switch {
 	case !found && !cond.Exists:
@@ -219,11 +233,17 @@ func (s *StagedStore) InsertObjectIfAbsent(ctx context.Context, obj Object) (boo
 	if err != nil {
 		return false, err
 	}
-	if found {
+	if _, staged := s.objects[obj.CanonicalID]; staged {
 		return false, nil
 	}
-	if err := s.rememberCondition(ctx, ObjectCondition{CanonicalID: obj.CanonicalID, Exists: false}); err != nil {
+	if s.observed[obj.CanonicalID].Exists != found {
+		return false, fmt.Errorf("%w: existence changed for %s", ErrConflict, obj.CanonicalID)
+	}
+	if err := s.rememberCondition(ctx, ObjectCondition{CanonicalID: obj.CanonicalID, Exists: found}); err != nil {
 		return false, err
+	}
+	if found {
+		return false, nil
 	}
 	s.stageObject(obj.CanonicalID, obj)
 	return true, nil
@@ -253,8 +273,12 @@ func (s *StagedStore) InsertEdgeIfAbsent(ctx context.Context, edge Edge) error {
 	if err := s.rememberEdge(ctx, edge.EdgeID); err != nil {
 		return err
 	}
-	if _, ok := s.edges[edge.EdgeID]; !ok && !s.edgeBase[edge.EdgeID].exists {
-		s.stageEdge(edge)
+	if _, ok := s.edges[edge.EdgeID]; !ok {
+		if s.edgeBase[edge.EdgeID].exists {
+			s.skippedEdges[edge.EdgeID] = true
+		} else {
+			s.stageEdge(edge)
+		}
 	}
 	return nil
 }
@@ -527,8 +551,13 @@ func (s *StagedStore) Commit(ctx context.Context, target ConditionalBatchStore) 
 		checks = append(checks, s.edgeBase[id])
 		edges = append(edges, s.edges[id])
 	}
+	for id := range s.skippedEdges {
+		if _, written := s.edges[id]; !written {
+			checks = append(checks, s.edgeBase[id])
+		}
+	}
 	s.mu.Unlock()
-	if len(objects) == 0 && len(edges) == 0 && len(conditions) == 0 {
+	if len(objects) == 0 && len(checks) == 0 && len(conditions) == 0 {
 		return nil
 	}
 	sort.Slice(conditions, func(i, j int) bool { return conditions[i].CanonicalID < conditions[j].CanonicalID })

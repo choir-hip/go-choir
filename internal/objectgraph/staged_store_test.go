@@ -176,3 +176,70 @@ func TestStagedEdge(t *testing.T) {
 		})
 	}
 }
+
+// Refuse changed explicit versions and purged no-op insert dependencies.
+// No companion write may escape the conflict.
+func TestStagedDecision(t *testing.T) {
+	for _, mode := range []string{"explicit", "object", "edge", "overlay"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := WithWriter(context.Background(), WriterKernel)
+			base := NewSQLStore(openTestDB(t))
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(base.EnsureSchema(ctx))
+			now := time.Now().UTC()
+			row := Object{CanonicalID: "obj:choir.trajectory:owner:first", ObjectKind: "choir.trajectory", OwnerID: "owner", ComputerID: "computer", ContentHash: "sha256:v1", Body: []byte("{}"), Metadata: []byte("{}"), CreatedAt: now, UpdatedAt: now}
+			check(base.PutObject(ctx, row))
+			stage := NewStagedStore(base, base)
+			side := row
+			side.CanonicalID = "obj:choir.trajectory:owner:side"
+			check(stage.PutObject(ctx, side))
+			switch mode {
+			case "object":
+				inserted, err := stage.InsertObjectIfAbsent(ctx, row)
+				check(err)
+				if inserted {
+					t.Fatal("unexpected insert")
+				}
+				_, err = base.db.ExecContext(ctx, "DELETE FROM og_objects WHERE canonical_id = ?", row.CanonicalID)
+				check(err)
+			case "edge":
+				edge := Edge{EdgeID: "e", FromID: "from", ToID: "to", Kind: "run_agent", Metadata: []byte("{}"), CreatedAt: now}
+				check(base.PutEdge(ctx, edge))
+				check(stage.InsertEdgeIfAbsent(ctx, edge))
+				_, err := base.db.ExecContext(ctx, "DELETE FROM og_edges WHERE edge_id = ?", edge.EdgeID)
+				check(err)
+			default:
+				_, err := stage.GetObject(ctx, row.CanonicalID)
+				check(err)
+				row.VersionID = "v2"
+				if mode == "overlay" {
+					check(stage.PutObject(ctx, row))
+				} else {
+					check(base.PutObject(ctx, row))
+				}
+				err = stage.PutBatchConditional(ctx, []ObjectCondition{{CanonicalID: row.CanonicalID, Exists: true, ExpectedVersionID: "v2"}}, Batch{})
+				if mode == "explicit" && errors.Is(err, ErrConflict) {
+					return
+				}
+				check(err)
+				if mode == "overlay" {
+					check(stage.Commit(ctx, base))
+					return
+				}
+				row.VersionID = "v3"
+				check(base.PutObject(ctx, row))
+			}
+			if err := stage.Commit(ctx, base); !errors.Is(err, ErrConflict) {
+				t.Fatalf("commit = %v, want conflict", err)
+			}
+			if _, err := base.GetObject(ensureReader(ctx), side.CanonicalID); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("companion leaked: %v", err)
+			}
+		})
+	}
+}

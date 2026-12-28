@@ -171,3 +171,17 @@ Ordinary direct writes are unchanged. This does not protect list phantoms.
 Seven edge checks failed before the change. Staged object and edge race
 tests passed after it. Full uncached objectgraph, newsroom and store tests
 passed locally. No live activation. Revert before activation to undo.
+
+### December 28 — retain conditional and skipped-insert decisions
+
+Staged base conditions incompatible with the first observation now return
+ErrConflict during staging, including explicit version or hash constraints
+that would otherwise turn into wildcards. Predicates over staged intermediate
+values still check the overlay. Skipped object and edge inserts now retain a
+commit check so a purge cannot leave a companion write committed alone.
+
+Three TestStagedDecision cases accepted stale commits before this change.
+The focused TestStaged suite passed afterward, including the overlay control.
+This covers direct local guest SQL only. A caller receiving a conflict must
+discard the stage. No live change or general snapshot isolation is claimed.
+Revert this commit to undo the additional predicates.
