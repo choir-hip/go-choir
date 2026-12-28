@@ -611,8 +611,8 @@ route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
 deploy (the live one carries `4359ebc64`: a multi-column Autopaper front page
 by window width and the expanding Rothko transclusion fields of `34e126389`,
 checked in a browser at 1440x900 on 2026-12-23). The same code has a route for an
-Exact 3 build at `/exact3/`, installed apart with `--site exact3`. This preview is
-parked (owner iPhone trial, 2026-12-27). The voice files are served under
+Exact 3 build at `/exact3/`, installed apart with `--site exact3`. The preview now targets
+the clean Autoradio3 public radio and reader (owner, 2026-12-28). The voice files are served under
 `/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI

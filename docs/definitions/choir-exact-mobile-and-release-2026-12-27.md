@@ -80,7 +80,7 @@ boundaries:
   mutation_class: red
   authority_sources: [owner direction 2026-12-27, docs/choir-doctrine.md, AGENTS.md, docs/big-picture.md]
   must_preserve: [one owner per Texture, portable APIs and revisions, shared logic, device privacy, no silent UI degradation, P0 interrupt]
-  excluded: [compatibility adapter, preview cutover, team ownership, new shipping features, arbitrary downloaded code, production fork protocol, unapproved spending]
+  excluded: [compatibility adapter, root cutover, team ownership, new shipping features, arbitrary downloaded code, production fork protocol, unapproved spending]
   protected_surfaces: [auth and sessions, publication and tape, owner data, signing, deployment routing, public distribution]
   heresy_delta: None. No renderer gains write authority. Reopen the conjecture before changing that boundary.
 stations:

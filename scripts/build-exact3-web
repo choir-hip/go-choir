@@ -3,9 +3,8 @@
 #
 #   scripts/build-exact3-web --out DIR      DIR must not exist
 #
-# Stages mobile/AutoradioLab outside the checkout (mobile/exact3-web/stage.ts), runs the pinned Exact 3 static build and moves the result under
-# /exact3/ (mobile/exact3-web/relocate.ts). EXACT3 names the Exact 3 checkout the `exact` on PATH was built from; its HEAD must be
-# mobile/exact3-web.pin. Install with: scripts/deploy-exact-web --site exact3 --dist DIR
+# Build the clean client directly with the pinned compiler.
+# Install with: scripts/deploy-exact-web --site exact3 --dist DIR
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXACT3="${EXACT3:-/Users/wiz/Dev/go-choir/.lane/trees/qa-mac/mobile/.exact3-src}"
@@ -15,7 +14,7 @@ OUT="$2"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 [ ! -e "$OUT" ] || die "$OUT already exists"
 command -v exact >/dev/null || die "no exact on PATH"
-command -v bun >/dev/null || die "no bun on PATH"
+command -v node >/dev/null || die "no node on PATH"
 PIN="$(tr -d ' \n' < "$ROOT/mobile/exact3-web.pin")"
 [ "$(git -C "$EXACT3" rev-parse HEAD)" = "$PIN" ] || die "EXACT3=$EXACT3 is not at mobile/exact3-web.pin ($PIN)"
 # app.version.json names this commit, so the sources must be the commit's.
@@ -25,12 +24,8 @@ COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/build-exact3-web.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
-APP="$WORK/app"
-bun "$ROOT/mobile/exact3-web/stage.ts" "$APP"
-BUILD_INFO_OUT="$APP/build-info.gen.ts" "$ROOT/mobile/scripts/gen-build-info.sh"
-/usr/bin/python3 -I "$ROOT/scripts/choir-desk-snapshot.py" --root "$ROOT" --preserve-front-from "$APP/choir-desk-snapshot.json" --out "$APP/choir-desk-snapshot.json" >/dev/null
-(cd "$APP" && exact --static-web build . --out "$WORK/dist")
-bun "$ROOT/mobile/exact3-web/relocate.ts" "$WORK/dist" "$COMMIT"
+EXACT3="$(command -v exact)" "$ROOT/mobile/Autoradio3/build-web.sh" "$WORK/dist"
+node "$ROOT/mobile/Autoradio3/package-web.mjs" "$WORK/dist" "$COMMIT"
 mkdir -p "$(dirname "$OUT")"
 mv "$WORK/dist" "$OUT"
 echo "build-exact3-web: $OUT"

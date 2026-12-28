@@ -248,8 +248,8 @@ if Exact 3 provides a production module/actor primitive). Web is portable via
 `"modules": ["app-sources"]` (generated named exports replacing
 `answer(source, ...)`, storage shim, browser passkeys; no `host.web.base`, so
 root cutover fits, `/exact/` would need a patch). The preview's
-[paint adapter](../../mobile/exact3-web/styles.ts) substitutes Gzhel or Rothko
-and forces Gzhel light for other preview cards. The [staging transform](../../mobile/exact3-web/prepare.ts)
+retired paint adapter substitutes Gzhel or Rothko
+and forces Gzhel light for other preview cards. The former staging transform
 replaces a reader surface press with a visible Reading mode button. These are
 Choir port choices. The probe above concerns named source lifetime at a specific
 pin. Neither establishes a general limit on reactive UI or a compiler speed motive.
@@ -1002,6 +1002,17 @@ failure. `scripts/check-exact-pin.sh` is called first by `build-lab.sh` (every t
 refuses to go on unless `.exact-src` HEAD equals the pin and every patch is applied, printing both shas. Reason: a checkout left at the old
 pin once printed `fatal: unable to read tree` from setup and then built an iOS app against the OLD Exact, exit 0. Moving the pin is a change to
 `exact.pin` (and this page), never to a script.
+
+## Clean Exact 3 Web release, 2026-12-28
+
+Run `scripts/publish-exact3-web` from the clean lead release lane for each
+reviewed build. It tests the packaged client before swapping only /exact3/,
+checks Paper and verifies the public build ID and appearance controls.
+Rollback with `scripts/deploy-exact-web --site exact3 --rollback`.
+The pinned compiler emits root-relative URLs. Autoradio3/package-web.mjs
+scopes static paths and history, leaving APIs unchanged. theme-data.mjs
+generates literal palette choices for static style checking. The desktop
+adapter and the following historical instructions belong to 583eee8e72.
 
 ## Exact 3 Web audit, 2026-12-25 — f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8
 

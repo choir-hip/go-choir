@@ -1,0 +1,20 @@
+---
+date: 2026-12-28
+title: Publish clean Autoradio3 at the separate Web preview
+class: red
+---
+What: Replace the desktop adapter with public radio and reader. The local
+Simplex menu selects persistent palettes and system, light or dark mode.
+Full desktop opens Exact 2. Run scripts/publish-exact3-web for every release.
+Why: The old preview forced colors. The owner observed slow menu activation.
+Proof: Offline Chromium passed 55 playback and reader checks and persisted
+Newsprint across reload. Five click-to-two-frame samples measured 91, 30,
+29, 31 and 30 ms. 18 client tests, 172 desktop sync tests and 43 installer
+checks passed. The compiler emitted 143 warnings. Live timing, device
+typography, full desktop parity and the earlier delay's cause remain open.
+Replaced: The adapted preview and its motion WASM requirement. Clean builds
+require a hashed application module. Only the exact3 static install changes.
+Conjecture: A direct shared-state menu can open under 200 ms on Chromium.
+Protected surfaces: No proxy, auth, guest, root or Exact 2 release change.
+Heresy delta: None. The owner reopened the isolated preview on December 28.
+Undo: scripts/deploy-exact-web --site exact3 --rollback and revert the change.

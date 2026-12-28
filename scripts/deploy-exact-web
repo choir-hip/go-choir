@@ -69,7 +69,7 @@ DEFAULT_URL = "https://choir.news"
 # what each site's build must hold, with the media type the live check expects
 SITES = {
     "exact": (("wasm", "application/wasm"), ("plan", "application/vnd.exact.plan")),
-    "exact3": (("wasm", "application/wasm"), ("mjs", "text/javascript")),
+    "exact3": (("mjs", "text/javascript"),),
 }
 TIMEOUT = 30
 
@@ -191,7 +191,8 @@ def preflight(dist, site="exact"):
             raise Refused("routes.json files names %s, which is not in the build" % name)
     picked = {}
     for ext, _ in SITES[site]:
-        found = [n for n in files if n.endswith("." + ext)]
+        found = [n for n in files if n.endswith("." + ext) and
+                 (site != "exact3" or n.startswith("exact-app-modules/"))]
         if not found:
             raise Refused("the build has no .%s file" % ext)
         picked[ext] = found[0]
@@ -671,6 +672,9 @@ def selftest():
             os.remove(os.path.join(path, "app.plan"))
             os.makedirs(os.path.join(path, "exact-app-modules", "abc"))
             edit(os.path.join(path, "exact-app-modules", "abc", "index.mjs"), "mjs %d" % n)
+        # A clean static Exact 3 app has JS modules and no motion WASM.
+        os.remove(os.path.join(three[1], "motion-e32.wasm"))
+        edit(os.path.join(three[1], "routes.json"), json.dumps({"base":"/exact3/", "files":{"app":"exact-app-modules/abc/index.mjs"}}))
         site = ("--site", "exact3")
         Mock.prefix, Mock.seen = "exact3", []
         codes = [deploy(three[0], *site, "--no-verify")]
@@ -679,7 +683,7 @@ def selftest():
         codes.append(rollback(*site, "--verify-url", url))
         check("F19 exact3 installs, checks and rolls back beside exact",
               [c for c, _ in codes] == [0, 0, 0]
-              and seen == ["/exact3/", "/exact3/p/choir-desk:root", "/exact3/motion-e32.wasm",
+              and seen == ["/exact3/", "/exact3/p/choir-desk:root", 
                            "/exact3/exact-app-modules/abc/index.mjs", "/"]
               and "e31" in read("root", "exact3-current", "shell.html")
               and "e32" in read("root", "exact3-previous", "shell.html")

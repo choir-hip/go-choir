@@ -1,0 +1,26 @@
+#!/bin/bash
+# Release only the clean preview. Refuse dirty sources, test before swapping,
+# then verify the public build identity and exercise its actual menu.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+test -z "$(git status --porcelain)" || { echo "Commit the release first" >&2; exit 1; }
+sha=$(git rev-parse HEAD)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export EXACT3="${EXACT3:-$PWD/../qa-mac/mobile/.exact3-src}"
+export PATH="$EXACT3/target/release:$PATH"
+export FRONTEND="${FRONTEND:-$PWD/../../../frontend}"
+export MESM_ROOT="${MESM_ROOT:-$PWD/../qa-mac/mobile/AutoradioLab/mesm-resources/Mesm}"
+unset BASE STATIC_WEB
+scripts/check-live-paper-health
+/usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" nice -n 15 scripts/build-exact3-web --out "$work/web"
+bun test mobile/Autoradio3
+STATIC_WEB="$work/web" node mobile/Autoradio3/regressions.mjs
+STATIC_WEB="$work/web" node mobile/Autoradio3/theme-check.mjs
+test "$sha" = "$(git rev-parse HEAD)"
+test -z "$(git status --porcelain)"
+scripts/deploy-exact-web --site exact3 --dist "$work/web"
+scripts/check-live-paper-health
+curl -fsS --max-time 15 "https://choir.news/exact3/app.version.json?verify=$sha" | python3 -c 'import json,sys; v=json.load(sys.stdin); sys.exit(0 if v["commit"]==sys.argv[1] and v["client"]=="Autoradio3" else 1)' "$sha"
+node mobile/Autoradio3/theme-check.mjs
+echo "Verified /exact3/ $sha"

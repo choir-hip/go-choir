@@ -176,7 +176,7 @@ owner_rulings:
 - on: 2026-12-28
   decision: Resume clean Exact 3 at iOS 1.2 submission readiness
   said: 'if its ready to publish you can resume exact 3 now'
-  read_as: M5 takes priority until the signed build, release checks and listing are ready for submission. Continue submission, approval tracking and public smoke checks alongside clean Exact 3. Keep the adapter preview parked.
+  read_as: M5 takes priority until the signed build, release checks and listing are ready for submission. Continue submission, approval tracking and public smoke checks alongside clean Exact 3. Retire the adapter. Per the December 28 owner update, publish every verified clean build to /exact3/ and retain the existing root and Exact 2 routes.
 - on: 2026-12-27
   decision: M3.5 replaces Svelte and Exact 2 Web before M4 polish
   said: 'shipping exact 3 to choir.news should be m3.5. We will polish it while it’s on choir.news.'
