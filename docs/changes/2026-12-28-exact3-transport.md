@@ -65,3 +65,14 @@ passed 21 Bun tests and 113 offline Chromium checks including playing
 audio, adjacent focus, exhaustion, refill and explicit re-add. See the [recorded checks](../evidence/exact3-clean-journey-2026-12-27/remove-20261228.log).
 Native focus remains unproved. Reload starts a new session and clears removals. Revert the queue
 change and republish the previous preview to undo it.
+
+At 15:25 UTC [the preview](../evidence/exact3-clean-journey-2026-12-27/live-rmq-20261228.log)
+served 2255530110. Both Paper health checks passed. In clean 375-pixel
+Chromium and WebKit sessions, Enter on the second Remove control reduced
+99 upcoming stories to 98. Both retained the selected title, exact order
+of surviving IDs and successor focus without starting audio.
+[Output](../evidence/exact3-clean-journey-2026-12-27/remove-live-20261228.log).
+Repeat from the repository root with FRONTEND pointing at the installed
+frontend directory. Copy [the probe](../evidence/exact3-clean-journey-2026-12-27/remove-live.mjs.txt)
+to a temporary .mjs file and run with Node, then repeat with THEME_BROWSER=webkit.
+It requires three upcoming rows. Playback during removal remains fixture proof.

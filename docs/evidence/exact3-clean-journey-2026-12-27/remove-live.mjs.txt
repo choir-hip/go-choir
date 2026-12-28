@@ -1,0 +1,22 @@
+// Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
+// lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
+try {
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(15000)
+ await page.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+ const id=t=>page.getByTestId(t)
+ await id('radio-next-remove-1').waitFor()
+ const current=await id('radio-onair-title').innerText()
+ const rows=()=>page.locator('[data-testid^="radio-next-play-"]').evaluateAll(list=>list.map(el=>el.id))
+ const before=await rows()
+ if(before.length<3)throw Error('Need three upcoming stories')
+ await id('radio-next-remove-1').press('Enter')
+ const after=await rows()
+ if(JSON.stringify(after)!==JSON.stringify(before.filter((_,i)=>i!==1))||await id('radio-onair-title').innerText()!==current||await page.locator('audio').count()||!await id('radio-next-play-1').evaluate(el=>document.activeElement===el))throw Error('Queue or focus mismatch')
+ console.log(browser.browserType().name(),before.length,after.length,'one removal, retained order, successor focus, no autoplay PASS')
+}finally{await browser.close()}
