@@ -660,13 +660,15 @@ func TestRehashedPhysicalContradictions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Report){
-		"overflow": func(r *Report) { r.Physical.TableOverflowPages++ },
-		"free":     func(r *Report) { r.Physical.FreelistBytes++ },
-		"tree":     func(r *Report) { r.Physical.Trees[0].Complete = false },
-		"file":     func(r *Report) { r.Snapshot.File.Bytes++ },
-		"sum":      func(r *Report) { r.Physical.Reconciliation.IndexBTreePages++ },
-		"table":    func(r *Report) { r.Physical.TableBreakdown[0].TotalBytes++ },
-		"total":    func(r *Report) { r.Physical.Tables[0].Bytes++ },
+		"negative":  func(r *Report) { tr := &r.Physical.Trees[0]; tr.InternalPages += tr.LeafPages + 1; tr.LeafPages = -1 },
+		"oversized": func(r *Report) { tr := &r.Physical.Trees[0]; tr.LeafPages += 1 << 62 },
+		"overflow":  func(r *Report) { r.Physical.TableOverflowPages++ },
+		"free":      func(r *Report) { r.Physical.FreelistBytes++ },
+		"tree":      func(r *Report) { r.Physical.Trees[0].Complete = false },
+		"file":      func(r *Report) { r.Snapshot.File.Bytes++ },
+		"sum":       func(r *Report) { r.Physical.Reconciliation.IndexBTreePages++ },
+		"table":     func(r *Report) { r.Physical.TableBreakdown[0].TotalBytes++ },
+		"total":     func(r *Report) { r.Physical.Tables[0].Bytes++ },
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := json.Marshal(rep)

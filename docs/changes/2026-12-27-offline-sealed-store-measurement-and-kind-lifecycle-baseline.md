@@ -20,3 +20,9 @@ rehashed contradictions passed the old checks and are refused now.
 Uncached storetables, storeoffline and choir-store-measure tests passed.
 No live data was read, and internal agreement does not authenticate a
 snapshot. Revert this change to restore the previous validator.
+
+Follow-up review identified that a negative leaf count could cancel an
+internal page in the same tree. This failed in a rehashed fixture. Charge
+each count against remaining pages before adding or multiplying and reject
+invalid byte usage. Both negative and oversized fixtures and all three
+uncached packages passed. No format change.

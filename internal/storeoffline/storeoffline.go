@@ -766,9 +766,21 @@ func buildPhysical(reading *storetables.Reading, size int64) (Physical, error) {
 		complete                              bool
 	}
 	byTable := map[string]*acc{}
+	remaining := h.PageCount - h.FreelistCount
 	for _, tr := range reading.Trees {
 		if !tr.Complete {
 			return Physical{}, fmt.Errorf("storeoffline: tree %q is not complete", tr.Name)
+		}
+		// Charge each component before addition or multiplication. Counts
+		// from a decoded report can otherwise wrap or cancel each other.
+		for _, count := range []int64{tr.LeafPages, tr.InternalPages, tr.OverflowPages} {
+			if count < 0 || count > remaining {
+				return Physical{}, fmt.Errorf("storeoffline: invalid page count for tree %q", tr.Name)
+			}
+			remaining -= count
+		}
+		if tr.Rows < 0 || tr.Bytes < 0 || tr.PayloadBytes < 0 || tr.PayloadBytes > tr.Bytes || tr.UnusedBytes < 0 || tr.UnusedBytes > tr.Bytes-tr.PayloadBytes {
+			return Physical{}, fmt.Errorf("storeoffline: invalid usage for tree %q", tr.Name)
 		}
 		btree := tr.LeafPages + tr.InternalPages
 		overflow := tr.OverflowPages
