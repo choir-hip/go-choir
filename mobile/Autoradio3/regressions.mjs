@@ -72,6 +72,17 @@ try {
     await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
+    const queueField=page.getByTestId('radio-queue-card')
+    await queueField.locator('path').first().waitFor({state:'attached',timeout:3000})
+    check(await queueField.evaluate(el=>{
+      const panel=el.parentElement
+      const rows=panel.querySelectorAll('[data-testid=radio-next-0],[data-testid=radio-heard-section]')
+      return rows.length===2 && [...rows].every(row=>getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)') &&
+        el.querySelectorAll('path').length===9 && el.querySelectorAll('[data-testid=field-strokes]').length===1
+    }),'Up next and Heard share one painted queue')
+    const pageWash=await page.getByTestId('page-field').elementHandle()
+    const transparent=tag=>page.getByTestId(tag).evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')
+    const covered=tag=>page.getByTestId(tag).evaluate(el=>el.isConnected && getComputedStyle(el).opacity==='0')
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
     check(await page.locator('audio').evaluate(a=>a.duration>1 && a.src.startsWith('blob:')), 'real local Mesm summary advances');
@@ -128,6 +139,7 @@ try {
     const second = await page.locator('audio').getAttribute('src');
     await openStory();
     await page.getByTestId('reader-title').waitFor({timeout:5000});
+    check(await transparent('reader-window') && await covered('radio-page') && await pageWash.evaluate(el=>el.isConnected),'reader exposes the page wash with Radio hidden')
     check(await page.getByTestId('reader-title').innerText() === 'Report 1', 'summary reader opens B before A returns');
     const delivered = cancelled ? null : page.waitForResponse(isFirst, {timeout:5000});
     releaseFirst();
@@ -161,6 +173,7 @@ try {
     await page.getByTestId('paper-title').waitFor()
     check(new URL(page.url()).pathname===frontPath,'Simplex opens the public front at its own address')
     const paper = page.getByTestId('paper-page')
+    check(await transparent('paper-page') && await covered('radio-page'),'Paper exposes the wash without Radio behind it')
     await page.getByTestId('paper-read-17').waitFor()
     await paper.evaluate(el=>el.scrollTop=900)
     await page.waitForFunction(()=>document.querySelector('[data-testid="paper-page"]').scrollTop===900,null,{timeout:2000})
@@ -173,6 +186,7 @@ try {
     check(await paper.evaluate(el=>el.scrollTop)===paperOffset,'closing Simplex restores its trigger without moving the front')
     await page.getByTestId('paper-read-14').click()
     await page.getByTestId('reader-title').waitFor()
+    check(await covered('paper-page') && await covered('radio-page') && await transparent('reader-window'),'reader over Paper hides both retained pages')
     check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
     await page.getByTestId('reader-source').waitFor({state:'attached'})
     check(await page.getByTestId('reader-revision-link').count()===0,'a mismatched version leaves the article address inert')

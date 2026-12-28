@@ -152,3 +152,12 @@ plus bleed. The preview rounded both. After closing the tray and resizing
 to 320, the preview bar also shifted left 24 and up 21. Hidden overflow
 allows the root to scroll to focused controls in the bleed. Exact 2 clips
 the root and leaves only the page scrollers movable.
+
+### Lost page wash on navigation
+
+Exact 2 groups the queue in radio-queue-card and reads over PageField.
+The preview still draws separate bordered rectangles for each row and a
+solid Paper layer and reader window over the shared wash. Merely clearing
+those fills risks showing a retained route underneath. Check one measured
+queue field, transparent pages, and that covered entries remain mounted
+but invisible through both reader entry paths.

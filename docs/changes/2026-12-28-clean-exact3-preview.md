@@ -307,3 +307,16 @@ Omit STATIC_WEB to compare live sites. The first build timed out returning
 to Radio after queue exhaustion. The cause is unconfirmed. Public proof,
 physical safe areas and the modal bar controls remain open.
 Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.
+
+### Keep the shared ground through Paper and the reader
+
+Up next and Heard now sit on one measured radio-queue-card in both
+Rothko palettes. This replaces the individual outlined tiles. The reader
+and Paper reveal the same page wash. Covered pages remain inert and
+mounted at zero opacity so earlier content cannot show through.
+The new queue check failed on fde45f1e08. The packaged build passed 151
+Chromium checks, 34 Bun tests and 85 theme checks in each of Chromium and
+WebKit. See queue-wash-20261228.log in the clean journey evidence. A
+100-story fixture measured 16900 px of queue height. Native performance
+at that size, the Exact 2 horizontal queue axis and live proof remain open.
+Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.

@@ -474,6 +474,13 @@ component App:
     searchW = width
     searchH = height
   resource searchLayers = fieldLayers("launcher-search", searchW, searchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && searchW > 0 && searchH > 0 as shape FieldLayer[] else empty()
+  derive colorField = theme.id == "rothko" || theme.id == "rothko-daylight"
+  state queueW = 0
+  state queueH = 0
+  action queueSize(width: number, height: number):
+    queueW = width
+    queueH = height
+  resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   state gridW = 0
   state gridH = 0
   action gridSize(width: number, height: number):
@@ -990,7 +997,7 @@ component App:
       main navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
           if e.name == "home":
-            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? "calc(195px + env(safe-area-inset-bottom))" : "calc(103px + env(safe-area-inset-bottom))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page":
+            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? "calc(195px + env(safe-area-inset-bottom))" : "calc(103px + env(safe-area-inset-bottom))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page" opacity=((readerOpen || paperOpen) ? 0 : 1):
               column width="100%" align-items="center" padding-top=6 padding-bottom=32 padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
@@ -1090,49 +1097,52 @@ component App:
                         else:
                           text "Loading the public paper…" class=theme.read font-size=20 color=theme.muted testId="radio-loading"
 
-                  // Playing Next — the one queue
-                  column width="100%" gap=10 testId="radio-queue":
-                    if upcoming.length > 0:
-                      row width="100%" align-items="center" justify-content="space-between":
-                        text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
-                        text "Playing Next" class=theme.read font-size=17 color=theme.fg testId="radio-next-heading"
-                    elif hasTrack:
-                      button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
-                    for item, n in upcoming key=item.id:
-                      row width="100%" align-items="center" gap=12 padding="14px 16px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius testId=`radio-next-${n}`:
-                        column width=28 height=28 align-items="center" justify-content="center" background-color=theme.paper border-radius=14 flex-shrink=0:
-                          text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
-                        column flex=1 min-width=0 gap=3:
-                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
-                            text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
-                          text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
-                        column flex-shrink=0:
-                          button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
-                            text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
-                          if n > 0:
-                            button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" min-height=44:
-                              text "Play next" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
-                          button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" min-height=44:
-                            text "Remove" font-family="system-ui" font-size=13 color=theme.muted
+                  column width="100%" gap=18 position="relative" z-index=0 box-sizing="border-box" padding=(colorField ? "16px 8px" : "0px"):
+                    if colorField:
+                      PaintedField(tag="radio-queue-card", layers=queueLayers, measure=queueSize, body=theme.paper2)
+                    // Playing Next — the one queue
+                    column width="100%" gap=10 testId="radio-queue":
+                      if upcoming.length > 0:
+                        row width="100%" align-items="center" justify-content="space-between":
+                          text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
+                          text "Playing Next" class=theme.read font-size=17 color=theme.fg testId="radio-next-heading"
+                      elif hasTrack:
+                        button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
+                      for item, n in upcoming key=item.id:
+                        row width="100%" align-items="center" gap=12 padding="14px 16px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                          column width=28 height=28 align-items="center" justify-content="center" background-color=(colorField ? "transparent" : theme.paper) border-radius=14 flex-shrink=0:
+                            text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
+                          column flex=1 min-width=0 gap=3:
+                            button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
+                              text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
+                            text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
+                          column flex-shrink=0:
+                            button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
+                              text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                            if n > 0:
+                              button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" min-height=44:
+                                text "Play next" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                            button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" min-height=44:
+                              text "Remove" font-family="system-ui" font-size=13 color=theme.muted
 
-                  // Heard
-                  column width="100%" gap=8 testId="radio-heard-section":
-                    row width="100%" align-items="center" justify-content="space-between":
-                      text "HEARD" font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-heard"
-                      text `${heard.length}` font-family="ui-monospace" font-size=13 color=theme.muted testId="radio-heard-count"
-                    if heard.length == 0:
-                      text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
-                    for item, n in heard key=item.id:
-                      row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule border-radius=10 testId=`radio-heard-${n}`:
-                        text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
-                        column flex=1 min-width=0:
-                          button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
-                            text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
-                          text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
-                        text "played" font-family="system-ui" font-size=11 color=theme.accent
+                    // Heard
+                    column width="100%" gap=8 testId="radio-heard-section":
+                      row width="100%" align-items="center" justify-content="space-between":
+                        text "HEARD" font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-heard"
+                        text `${heard.length}` font-family="ui-monospace" font-size=13 color=theme.muted testId="radio-heard-count"
+                      if heard.length == 0:
+                        text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
+                      for item, n in heard key=item.id:
+                        row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : 10) testId=`radio-heard-${n}`:
+                          text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
+                          column flex=1 min-width=0:
+                            button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
+                              text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
+                            text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
+                          text "played" font-family="system-ui" font-size=11 color=theme.accent
 
           if e.name == "paper":
-            scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" testId="paper-page" background-color=theme.paper:
+            scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" testId="paper-page" opacity=(readerOpen ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
               column width="100%" align-items="center" padding="20px 18px 144px" box-sizing="border-box":
                 column width="100%" max-width=760 gap=16:
                   row width="100%" align-items="center" justify-content="space-between":
@@ -1169,9 +1179,9 @@ component App:
           if e.name == "reader":
             scroll navigationKey=`${e.id}` id="reader-scroll" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
               column width="100%" align-items="center" padding-top=(wide ? 32 : 14) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
-                column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=(wide ? 14 : 10) box-shadow=theme.shadow overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
+                column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                   // AUTOPAPER window chrome with visible Back and Close
-                  row width="100%" min-height=48 align-items="center" gap=10 padding="8px 14px" box-sizing="border-box" background-color=theme.paper border-bottom-width=1 border-bottom-style="solid" border-bottom-color=theme.rule:
+                  row width="100%" min-height=48 align-items="center" gap=10 padding="8px 14px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper) border-bottom-width=(colorField ? 0 : 1) border-bottom-style="solid" border-bottom-color=theme.rule:
                     button press=closeReader testId="reader-back" id="reader-back" aria-label="Back" appearance="none" min-height=44:
                       row align-items="center" gap=4 min-height=44:
                         text "‹" font-family="system-ui" font-size=22 color=theme.accent2 aria-hidden=true

@@ -514,3 +514,7 @@ Exact 3 keeps Simplex at the same screen position through a tray toggle.
 Use Exact 2's 10 point stack insets, bottom safe-area calculation,
 12 point gap and 62 percent tray. Compare the actual SVG bounds as well
 as paths. The viewBox uses quantized dimensions, the visible box does not.
+
+For Rothko, use one measured radio-queue-card beneath Up next and Heard.
+Paper and the article read over the page wash. Keep covered pages invisible
+and inert while retaining their positions and the playing element.
