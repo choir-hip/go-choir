@@ -79,3 +79,11 @@ Independent review identified that an incorrectly inherited card stack
 would also pass while selected. Force a different page stack and check
 both card labels for each of the nine unselected cards. All nine passed
 locally in both engines. Set THEME_BROWSER=webkit for the WebKit run.
+
+[Public release proof](../evidence/exact3-clean-journey-2026-12-27/live-stacks-20261228.log)
+for 7a6ddc1353 now covers all nine unselected cards, reader reload and
+Back in Chromium and WebKit. Median click to two frames was 31 ms and
+29 ms respectively for the appearance menu. The release passed 19 unit
+tests and 59 offline Chromium checks. No physical phone or full desktop
+parity claim. Restore the prior preview with scripts/deploy-exact-web
+--site exact3 --rollback.

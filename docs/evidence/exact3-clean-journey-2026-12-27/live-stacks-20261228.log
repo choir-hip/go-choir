@@ -1,0 +1,132 @@
+2026-12-28 public /exact3/ release. Selected output of scripts/publish-exact3-web.
+{"commit":"7a6ddc1353f1ebd62492a2add78dd64096fe2b5b","client":"Autoradio3"}
+9da089ae86940729257ef568efaed436bf1d4c159d7d34894a1463e708ec7252  mobile/Autoradio3/app.contract
+bd9d980d9ade5da5cf4c5176da416488c6e33948c5e06c9df0a236338b10fde8  mobile/Autoradio3/theme-data.mjs
+243e53755a60303e9c422d38b678ad9754d7a924c6087c19a1f62648bc74a38e  mobile/Autoradio3/theme-check.mjs
+e53c9add67eef2eeb07b09a78a070e085aad778b2a1b2fcfeeeae9fba39916f7  mobile/Autoradio3/regressions.mjs
+Negative control on prior local package:
+Error: default selected reading family
+warning: run `exact check web` to read 143 compiler warnings
+ 19 pass
+ 0 fail
+ok: signal changes the open article reading family
+ok: newsprint changes the open article reading family
+ok: rothko changes the open article reading family
+offline fixtures: PASS (live stale-response test excluded)
+Chromium, public
+click to two frames ms [ 62, 31, 31, 31, 31 ]
+ok Simplex median below 200ms
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok public story address
+ok same public story after reload
+ok back to public radio
+ok scoped assets, focus and page errors
+Verified /exact3/ 7a6ddc1353f1ebd62492a2add78dd64096fe2b5b
+THEME_BROWSER=webkit node mobile/Autoradio3/theme-check.mjs, public
+click to two frames ms [ 37, 27, 28, 32, 29 ]
+ok Simplex median below 200ms
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok public story address
+ok same public story after reload
+ok back to public radio
+ok scoped assets, focus and page errors
