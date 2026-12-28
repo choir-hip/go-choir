@@ -213,7 +213,7 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 		}
 		if sp.kind == "lead" && leadID != sp.targetID {
 			text := fmt.Sprintf("The predicted lead %s differed from the observed witness lead %s; check revision recency and declared prominence before predicting lead.", sp.targetID, leadID)
-			_ = e.writeLesson(ctx, LessonRecord{
+			if err := e.writeLesson(ctx, LessonRecord{
 				EventID:        walkID("wm:lesson:newsroom:front:lead-miss", req.ID),
 				DeskID:         e.front.deskID,
 				ScopeDeskID:    e.front.deskID,
@@ -224,10 +224,12 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 				CreatedAt:      clock,
 				TargetEntities: targetEntitiesFor(sp.inc),
 				CitedEvents:    []string{sp.pred.EventID},
-			}, sp.inc)
+			}, sp.inc); err != nil {
+				return err
+			}
 		}
 		if sp.kind == "omission" && sp.inc != nil && sp.inc.publicationID == "" {
-			_ = e.writeLesson(ctx, LessonRecord{
+			if err := e.writeLesson(ctx, LessonRecord{
 				EventID:        walkID("wm:lesson:newsroom:front:open-incident-omission", req.ID, sp.inc.id),
 				DeskID:         e.front.deskID,
 				ScopeDeskID:    e.front.deskID,
@@ -238,7 +240,9 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 				CreatedAt:      clock,
 				TargetEntities: targetEntitiesFor(sp.inc),
 				CitedEvents:    []string{sp.pred.EventID},
-			}, sp.inc)
+			}, sp.inc); err != nil {
+				return err
+			}
 		}
 	}
 

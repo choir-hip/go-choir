@@ -19,6 +19,11 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
+type evidenceWriter interface {
+	Cite(context.Context, worldmachine.Citation) error
+	Learn(context.Context, worldmachine.Event, []string) error
+}
+
 // Engine is one deterministic replay instance. It owns no background work,
 // performs no network calls, and writes only the local editorial projection
 // file chosen by the caller.
@@ -27,6 +32,7 @@ type Engine struct {
 	opts RunOptions
 
 	wm        *worldmachine.Store
+	evidence  evidenceWriter
 	proj      *editorial.Projection
 	projPath  string
 	projEpoch string
@@ -323,6 +329,7 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		sc:                sc,
 		opts:              opts,
 		wm:                wm,
+		evidence:          wm,
 		proj:              proj,
 		projPath:          opts.ProjectionPath,
 		projEpoch:         sc.Epoch,
@@ -1046,7 +1053,7 @@ func (e *Engine) decideIncident(ctx context.Context, bs *batchState, desk *deskS
 	wake.Actions = append(wake.Actions, fmt.Sprintf("revise:%s:v%d", pub.PublicationID, rev.RevisionNumber))
 	ch.actions = append(ch.actions, fmt.Sprintf("revise:%s:v%d", pub.PublicationID, rev.RevisionNumber))
 	if isCorr {
-		_ = e.writeLesson(ctx, LessonRecord{
+		if err := e.writeLesson(ctx, LessonRecord{
 			EventID:        "wm:lesson:newsroom:" + desk.slug + ":correction-same-account-" + shortHash(pub.PublicationID),
 			DeskID:         desk.id,
 			ScopeDeskID:    desk.id,
@@ -1057,10 +1064,12 @@ func (e *Engine) decideIncident(ctx context.Context, bs *batchState, desk *deskS
 			CreatedAt:      at,
 			TargetEntities: append([]string(nil), inc.entities...),
 			CitedEvents:    []string{rev.RevisionEventID},
-		}, inc)
+		}, inc); err != nil {
+			return err
+		}
 	}
 	if desk.slug == "geography" && !isCorr {
-		_ = e.writeLesson(ctx, LessonRecord{
+		if err := e.writeLesson(ctx, LessonRecord{
 			EventID:        "wm:lesson:newsroom:" + desk.slug + ":delayed-update-same-account-" + shortHash(pub.PublicationID),
 			DeskID:         desk.id,
 			ScopeDeskID:    desk.id,
@@ -1071,7 +1080,9 @@ func (e *Engine) decideIncident(ctx context.Context, bs *batchState, desk *deskS
 			CreatedAt:      at,
 			TargetEntities: append([]string(nil), inc.entities...),
 			CitedEvents:    []string{rev.RevisionEventID},
-		}, inc)
+		}, inc); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1238,7 +1249,7 @@ func (e *Engine) writeLesson(ctx context.Context, lesson LessonRecord, inc *inci
 			},
 		},
 	}
-	if err := e.wm.Learn(ctx, ev, lesson.CitedEvents); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+	if err := e.evidence.Learn(ctx, ev, lesson.CitedEvents); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
 		return err
 	}
 	e.lessonSeen[lesson.EventID] = true

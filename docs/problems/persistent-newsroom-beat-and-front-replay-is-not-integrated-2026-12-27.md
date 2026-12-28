@@ -20,3 +20,14 @@ and trusted archive obligations without checking their digest or replay.
 Require local removal evidence without a fabricated world-machine flag,
 reject reused files, and refuse both edited archives and a correctly
 hashed but incomplete obligation list. The digest is not authentication.
+
+## Refused citations and lessons during offline replay
+
+Review of fe93a8e1c found that the replay still appended support edges
+after a missing target and discarded errors from four lesson writes.
+Prediction and transclusion refusals could also silently remove intended
+evidence from a successful receipt. These paths all translate a failed
+world-machine operation into apparent progress. Inject a missing target
+at the write boundary and require the batch to return the refusal. Check
+the unmodified sealed scenario still produces its pinned receipt. This
+does not establish rollback of an in-memory batch or live desk behavior.

@@ -229,7 +229,7 @@ func (e *Engine) publishRevision(
 			FromEventID: revEventID, ToEventID: c.outcomeEventID,
 			Kind: worldmachine.CiteSupports, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 		}
-		if err := e.wm.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrNotFound) {
+		if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
 			return nil, RevisionRecord{}, fmt.Errorf("cite support %s: %w", cid, err)
 		}
 		wmCitations = append(wmCitations, cite)
@@ -246,11 +246,12 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: pred.EventID,
 				Kind: worldmachine.CitePrediction, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.wm.Cite(ctx, cite); err == nil || errors.Is(err, worldmachine.ErrAlreadyExists) {
-				predictionCitations = append(predictionCitations, pred.EventID)
-				wmCitations = append(wmCitations, cite)
-				wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
+			if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
+			predictionCitations = append(predictionCitations, pred.EventID)
+			wmCitations = append(wmCitations, cite)
+			wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
 			break
 		}
 	}
@@ -270,11 +271,12 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
 				Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.wm.Cite(ctx, cite); err == nil || errors.Is(err, worldmachine.ErrAlreadyExists) {
-				transcluded = append(transcluded, targetRev.RevisionID)
-				wmCitations = append(wmCitations, cite)
-				wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
+			if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
+			transcluded = append(transcluded, targetRev.RevisionID)
+			wmCitations = append(wmCitations, cite)
+			wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
 		}
 	}
 

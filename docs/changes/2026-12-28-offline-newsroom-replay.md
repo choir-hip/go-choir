@@ -39,3 +39,18 @@ replacement rename attempt to put displaced sidecars back. Local tests
 reproduced the stale projection, archive, timing, repeated request,
 path and displaced journal failures before correction. All five packages
 passed uncached. Crash-atomic filesystem rollback remains unproved.
+
+### Refused evidence writes
+
+Offline replay now propagates refusals of support, prediction and
+transclusion citations and of correction, delayed update and front
+lessons. Previously a missing support target could still appear cited,
+and other failures could silently omit intended records. The real world
+machine still writes the evidence. A test wraps only Cite and Learn.
+
+Six injected missing-target failures returned success before the change.
+The same six now stop the batch. The sealed fixture does not trigger the
+lead-miss lesson, so that seventh path has code inspection only.
+The newsroom and replay command passed uncached race tests, including
+the existing pinned receipt. Discard a failed disposable replay. There
+is no in-memory rollback or live activation. Revert this change to undo.
