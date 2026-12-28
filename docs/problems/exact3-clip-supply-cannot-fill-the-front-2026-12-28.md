@@ -43,3 +43,9 @@ choice and the voice of an existing cut as separate state. Fail if changing
 the preference fetches media, replaces current audio, changes a podcast,
 or if the next narration still loads Heart. Check reload without autoplay
 and unknown IDs. Device playback and listening quality need separate proof.
+
+The first narrator build calls the MESM loader for every cut. The loader
+caches Heart but constructs a fresh Phonon engine on each request. Keep
+one ready engine per player. Check two consecutive summaries, voice
+replacement, an aborted late load and release after synthesis failure.
+An obsolete preference must show the same Heart fallback as the loader.

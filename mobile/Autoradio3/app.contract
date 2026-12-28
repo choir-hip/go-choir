@@ -288,6 +288,7 @@ component App:
   state cutVoice = "heart"
   state voicesOpen = false
   resource voices = narrators() as shape Narrator[] else empty()
+  derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
   derive voiceLabel = voices.filter(v => v.id == narrator).at(0)?.label ?? "Heart"
   state playSeq = 0
   state error = ""
@@ -992,8 +993,8 @@ component App:
                   text `Next narration · ${voiceLabel}` font-size=16 color=theme.accent font-weight=600
                 if voicesOpen:
                   for voice in voices key=voice.id:
-                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narrator) min-height=44 width="100%" appearance="none" background-color=(voice.id == narrator ? theme.fg : theme.paper2) border-radius=8:
-                      text voice.label font-size=16 color=(voice.id == narrator ? theme.paper : theme.fg)
+                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none" background-color=(voice.id == narratorId ? theme.fg : theme.paper2) border-radius=8:
+                      text voice.label font-size=16 color=(voice.id == narratorId ? theme.paper : theme.fg)
                 button press=chooseTheme("default") testId="theme-default" aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
                   text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=theme.fg
                 for card in palettes key=card.id:

@@ -51,9 +51,15 @@ default. The loader test failed before this change and now passes for ten
 IDs and an unknown ID. Browser and live proof pending. Revert and publish
 the prior preview to undo.
 
-At a06bf0a100 the offline Chromium suite passed 121 checks and Bun passed 22
-tests. Using the local package with public resources, Chromium and WebKit
+At a06bf0a100 the offline Chromium suite passed 121 checks with the packaged app. The earlier 22-test Bun run preceded the contract edit and missed a stale retry assertion. Using the local package with public resources, Chromium and WebKit
 both kept Maeve playing during a change to Miles, then loaded Miles on Next.
 The probe supplies an empty clip catalogue for this playback check. See
 narrators-20261228.log and its companion script in the clean journey evidence.
 No phone or listening-quality result is implied.
+
+Two consecutive Hadley briefings fetched weights twice in the first build.
+The renderer now retains one ready engine between cuts. It releases displaced,
+failed and obsolete engines and clears the idle engine on final page exit.
+A stale selection marks Heart in the picker. The retry test now checks the
+failed branch including its saved voice. All 24 Bun tests passed. Revert
+the narrator changes together and republish the preceding preview to undo.

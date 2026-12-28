@@ -1,11 +1,49 @@
-import { createWebMesmLoader, applyVoiceGainAndJoins, splitSentences, SAMPLE_RATE, SILENT_PEAK, type MesmLoader } from '../AutoradioLab/mesm-tts.ts';
+import { createWebMesmLoader, applyVoiceGainAndJoins, splitSentences, SAMPLE_RATE, SILENT_PEAK, type MesmLoader, type MesmEngine } from '../AutoradioLab/mesm-tts.ts';
 import { resolveVoice } from '../AutoradioLab/voice-catalog.ts';
 
+// Keep one idle engine. A renderer using it owns the lease until its last
+// sentence finishes, so a late cancellation cannot release a newer engine.
+export function createBriefingRenderer(load: MesmLoader) {
+  let idle: { id: string; engine: MesmEngine } | undefined;
+  let generation = 0;
+  function dispose() {
+    generation++;
+    idle?.engine.release?.();
+    idle = undefined;
+  }
+  async function render(text: string, signal: AbortSignal, id: string) {
+    signal.throwIfAborted();
+    const voice = resolveVoice(id);
+    if (idle && idle.id !== voice.id) dispose();
+    const owner = ++generation;
+    const ready = idle;
+    idle = undefined;
+    const engine = ready?.engine ?? await load(voice, signal);
+    try {
+      signal.throwIfAborted();
+      if (owner !== generation) throw new Error('Selection changed.');
+      const bytes = await synthesize(text, signal, engine, voice);
+      if (owner !== generation) throw new Error('Selection changed.');
+      idle = { id: voice.id, engine };
+      return bytes;
+    } finally {
+      if (owner !== generation || !idle) engine.release?.();
+    }
+  }
+  return { render, dispose };
+}
+
 let loader: MesmLoader | undefined;
-export async function renderBriefing(text: string, signal: AbortSignal, load?: MesmLoader, id = 'heart') {
-  signal.throwIfAborted();
-  const voice = resolveVoice(id);
-  const engine = await (load ?? (loader ??= createWebMesmLoader()))(voice, signal);
+export const briefings = createBriefingRenderer((voice, signal) =>
+  (loader ??= createWebMesmLoader())(voice, signal));
+
+export async function renderBriefing(text: string, signal: AbortSignal, load: MesmLoader, id = 'heart') {
+  const renderer = createBriefingRenderer(load);
+  try { return await renderer.render(text, signal, id); }
+  finally { renderer.dispose(); }
+}
+
+async function synthesize(text: string, signal: AbortSignal, engine: MesmEngine, voice: ReturnType<typeof resolveVoice>) {
   const chunks: Float32Array[] = [];
   for (const sentence of splitSentences(text)) {
     signal.throwIfAborted();

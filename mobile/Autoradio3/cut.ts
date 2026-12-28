@@ -1,9 +1,9 @@
 import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
 import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
 
-import { renderBriefing } from './briefing.ts';
+import { briefings } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
-type Brief = (text: string, signal: AbortSignal, voice: string) => ReturnType<typeof renderBriefing>;
+type Brief = typeof briefings.render;
 type Cut = { key: string; url: string; seconds: number; reason: string };
 
 export function playableClip(record: string) {
@@ -15,7 +15,7 @@ export function playableClip(record: string) {
 }
 
 // The selected row owns the only cut. The queue itself holds no media bytes.
-export function createCutSource(locate: Locate, brief: Brief = (text, signal, voice) => renderBriefing(text, signal, undefined, voice)) {
+export function createCutSource(locate: Locate, brief: Brief = briefings.render) {
   let active: AbortController | undefined;
   let url = '';
   function dispose() {
@@ -58,6 +58,6 @@ export function createCutSource(locate: Locate, brief: Brief = (text, signal, vo
 const locator = createClipLocator();
 const selected = createCutSource((clip, signal) => locator.locate(clip, signal));
 if (typeof window !== 'undefined') window.addEventListener('pagehide', event => {
-  if (!event.persisted) selected.dispose();
+  if (!event.persisted) { selected.dispose(); briefings.dispose(); }
 });
 export const readCut = selected.read;

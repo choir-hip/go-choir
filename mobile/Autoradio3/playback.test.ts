@@ -21,5 +21,5 @@ test('a pending cut or narration failure surfaces while paused and retries on Pl
   expect(failure).not.toContain('if playing &&');
   const toggle = between('  action togglePlay:', '  action advance(');
   expect(toggle).toContain('elif status == "Failed" || cutFailed:');
-  expect(toggle).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          playSeq = playSeq + 1');
+  expect(toggle.split('elif status == "Failed" || cutFailed:')[1]).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          cutVoice = narrator\n          playSeq = playSeq + 1');
 });

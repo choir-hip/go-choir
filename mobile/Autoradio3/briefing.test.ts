@@ -46,3 +46,36 @@ test('the shared catalogue selects each narrator and rejects foreign IDs', async
   }
   expect(seen).toEqual([...VOICES.map(v => v.id), 'heart']);
 });
+
+test('reuse only the ready narrator and release on change or disposal', async () => {
+  const { createBriefingRenderer } = await import('./briefing.ts');
+  const events: string[] = [];
+  const renderer = createBriefingRenderer(async voice => {
+    events.push('load '+voice.id);
+    return { synth:async()=>new Float32Array(2400).fill(.2), release:()=>events.push('release '+voice.id) };
+  });
+  for(const id of ['hadley','hadley','maeve']) await renderer.render('Story.',new AbortController().signal,id);
+  renderer.dispose();
+  expect(events).toEqual(['load hadley','release hadley','load maeve','release maeve']);
+});
+
+test('a superseded load cannot replace the ready voice and a broken engine can retry', async () => {
+  const { createBriefingRenderer } = await import('./briefing.ts');
+  let finish!:()=>void;
+  const delayed=new Promise<void>(r=>finish=r);
+  const released:string[]=[];
+  let calls=0;
+  const renderer=createBriefingRenderer(async voice=>{
+    if(voice.id==='hadley') await delayed;
+    return {synth:async()=>{if(++calls===2)throw Error('broken');return new Float32Array(2400).fill(.2)},release:()=>released.push(voice.id)};
+  });
+  const say=(id:string)=>renderer.render('Story.',new AbortController().signal,id);
+  const old=say('hadley');
+  await say('maeve');
+  finish();
+  await expect(old).rejects.toThrow();
+  await expect(say('maeve')).rejects.toThrow('broken');
+  await say('maeve');
+  renderer.dispose();
+  expect(released).toEqual(['hadley','maeve','maeve']);
+});
