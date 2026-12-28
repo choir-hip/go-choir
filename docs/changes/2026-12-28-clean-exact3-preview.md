@@ -352,3 +352,25 @@ fixture checks and 34 Bun tests. See viewport-20261228.log. The substituted
 34px inset verifies arithmetic only. Physical phone keyboard, live proof
 and non-Rothko notice paint parity remain open. Roll back with
 scripts/deploy-exact-web --site exact3 --rollback and revert.
+
+### Live stack comparison at 9b2e5a7dff
+
+The isolated preview reported this commit. Paper health passed before and
+after the swap. Both Chromium and WebKit passed 104 theme and navigation
+checks, focused-search Escape at 320 by 568, the public queue contour at
+336 by 16900, and playback with focus preserved from Paper and the reader.
+At 390 by 844, the 28 sampled Simplex poses differed from Exact 2 by less
+than 0.001 coordinate units in each engine. The Chromium comparison at
+three widths matched the 99 bar and tray paths, view boxes and bounds.
+
+For the raster comparison, open the tray over Radio in both clients.
+Opening over Settings changes the height of the Exact 2 player and moves
+the tray 46px. Isolating the two veils over grey at 390 by 844 gave peak
+channel differences of 6 and 5 in Chromium and 2 and 2 in WebKit for
+Rothko and Daylight respectively. Paint is close but not pixel-identical.
+This check excludes the content above the veils and physical phone behavior.
+
+See live-stack-20261228.log in the clean journey evidence. Run the adjacent
+mjs.txt probes as .mjs with FRONTEND pointing at the installed frontend
+and STATIC_WEB unset. Use THEME_BROWSER=webkit for the second engine and
+DAY=1 for Daylight in veil-raster. The log suffix 1 denotes Daylight.

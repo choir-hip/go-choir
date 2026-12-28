@@ -1,0 +1,23 @@
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:320,height:568}})
+ p.setDefaultTimeout(6000)
+ await p.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+ const id=t=>p.getByTestId(t)
+ await id('bar-mark').click()
+ await id('menu-close').waitFor()
+ await p.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
+ await id('launcher-search').fill('paper')
+ await id('launcher-search').press('Escape')
+ await id('appearance-menu').waitFor({state:'hidden'})
+ await p.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark')
+ await id('signedout-banner').waitFor()
+ console.log(engine.name(),'320x568 search Escape restores mark and notice')
+ }finally{await b.close()}
+}

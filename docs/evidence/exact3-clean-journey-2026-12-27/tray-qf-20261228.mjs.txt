@@ -1,0 +1,41 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
+try {
+ const results=[]
+ for(const client of ['exact','exact3']){
+ const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark',reducedMotion:'no-preference'})
+ await page.addInitScript(()=>{window.probeTime=1000;performance.now=()=>window.probeTime;const raf=requestAnimationFrame.bind(window);window.requestAnimationFrame=fn=>raf(()=>fn(window.probeTime))})
+ if(client==='exact3'&&process.env.STATIC_WEB)await page.route('https://choir.news/exact3/**',r=>{
+   const name=new URL(r.request().url()).pathname.slice(8)||'index.html'
+   return r.fulfill({path:path.resolve(process.env.STATIC_WEB,name)})
+ })
+ await page.goto('https://choir.news/'+client+'/',{waitUntil:'domcontentloaded'})
+ await page.getByTestId('bar-mark').waitFor({timeout:15000})
+ await page.waitForTimeout(1500)
+ const frames=[]
+ for(const ms of [0,250,500,520,550,580,610,650,700,750,800,850,900,1000,1100,1200,1220,1250,1300,1350,1400,1450,1500,1550,1580,1600,1700,1900]){
+   if(ms===520||ms===1220){
+     if(ms===520||client==='exact') await page.getByTestId('bar-mark').click({timeout:4000})
+     else await page.keyboard.press('Escape')
+     await page.waitForTimeout(120)
+     if((ms===520 || client==="exact3") && (await page.getByTestId("launcher-search").isVisible()) !== (ms===520))throw Error("Unexpected tray state")
+   }
+   const points=await page.evaluate(async t=>{
+     window.probeTime=1000+t
+     for(let i=0;i<6;i++)await new Promise(requestAnimationFrame)
+     return [...document.querySelectorAll('[data-testid=bar-mark] polygon')].flatMap(p=>p.getAttribute('points').split(/[ ,]+/).map(Number))
+   },ms)
+   if(points.length!==92||!points.every(Number.isFinite))throw Error('invalid blade points')
+   frames.push(points)
+ }
+ console.log(client,frames.map(f=>f[0].toFixed(2)))
+ results.push(frames)
+ await page.close()
+ }
+ const max=results[0].map((frame,i)=>Math.max(...frame.map((n,j)=>Math.abs(n-results[1][i][j]))))
+ if(results.some(f=>Math.abs(f[14][0]-f[25][0])<100))throw Error("No open to closed pose change"); console.log('poses',max.length,'worst coordinate error',Math.max(...max))
+ if(max.some(n=>n>0.001)||new Set(results[0].map(f=>f[0])).size<7) throw Error('motion differs')
+} finally {await browser.close()}

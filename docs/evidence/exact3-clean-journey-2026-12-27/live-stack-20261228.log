@@ -1,0 +1,324 @@
+{"commit":"9b2e5a7dffdd557e79192861c04b3d9b48018135","client":"Autoradio3"}
+
+=== public ===
+ok shell requests edge-to-edge layout and keyboard resize
+ok Simplex draws three blades
+ok reduced motion holds the projected mark still
+ok all 46 vertices agree with the Exact 2 resting pose
+ok opening the tray hides the account notice
+ok outside press stays out of Tab order
+ok open Simplex shares Exact 2 lens, mark and tray bounds
+ok rothko page colors and all 22 veil opacities match Exact 2
+ok veil-bar uses the eleven-coat veil and clipped wash
+ok veil-launcher-layer uses the eleven-coat veil and clipped wash
+ok tray leaves the moving mark visible
+ok all 46 vertices agree with the Exact 2 tray pose
+ok masthead fits radio column at 320
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 320
+ok Simplex mark stays centered at 320
+ok masthead fits radio column at 390
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 390
+ok Simplex mark stays centered at 390
+ok masthead fits radio column at 1280
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 1280
+ok Simplex mark stays centered at 1280
+ok dismissing the reminder returns the reserved space
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+ok Escape starts without a focused tray control
+click to two frames ms [ 30, 44, 29, 31, 30 ]
+ok Simplex median below 200ms
+ok Simplex makes the page behind the bar inert
+ok Simplex toggles closed from its own mark
+ok Simplex opens the nine destination grid
+ok grid has its own measured contour
+ok launcher handle dismisses without a Settings header
+ok launcher dock stays below the scroller on short screens
+ok narrow dock scrolls to Textures without overflowing the page
+ok Exact 2 dock colors, opaque body and clipped strokes radio:
+ok Exact 2 dock colors, opaque body and clipped strokes paper:front
+ok Exact 2 dock colors, opaque body and clipped strokes textures:
+ok whitespace keeps page two and its indicator together
+ok second launcher page opens Choir Desk
+ok reopening shows the first physical page
+ok rothko-daylight page colors and all 22 veil opacities match Exact 2
+ok Daylight repaints all three dock fields and washes
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok article text size increases
+ok public story address
+ok public link pins this article revision
+ok same public story after reload
+ok larger article survives reload
+ok article text size resets
+ok back to public radio
+ok public front address
+ok public section address and response
+ok return to unfiltered front
+ok reloaded front returns to radio
+ok scoped assets, focus and page errors
+=== publicwk ===
+ok shell requests edge-to-edge layout and keyboard resize
+ok Simplex draws three blades
+ok reduced motion holds the projected mark still
+ok all 46 vertices agree with the Exact 2 resting pose
+ok opening the tray hides the account notice
+ok outside press stays out of Tab order
+ok open Simplex shares Exact 2 lens, mark and tray bounds
+ok rothko page colors and all 22 veil opacities match Exact 2
+ok veil-bar uses the eleven-coat veil and clipped wash
+ok veil-launcher-layer uses the eleven-coat veil and clipped wash
+ok tray leaves the moving mark visible
+ok all 46 vertices agree with the Exact 2 tray pose
+ok masthead fits radio column at 320
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 320
+ok Simplex mark stays centered at 320
+ok masthead fits radio column at 390
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 390
+ok Simplex mark stays centered at 390
+ok masthead fits radio column at 1280
+ok signed-out card matches Exact 2 paths and view box clear of Radio at 1280
+ok Simplex mark stays centered at 1280
+ok dismissing the reminder returns the reserved space
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+ok Escape starts without a focused tray control
+click to two frames ms [ 121, 99, 94, 122, 91 ]
+ok Simplex median below 200ms
+ok Simplex makes the page behind the bar inert
+ok Simplex toggles closed from its own mark
+ok Simplex opens the nine destination grid
+ok grid has its own measured contour
+ok launcher handle dismisses without a Settings header
+ok launcher dock stays below the scroller on short screens
+ok narrow dock scrolls to Textures without overflowing the page
+ok Exact 2 dock colors, opaque body and clipped strokes radio:
+ok Exact 2 dock colors, opaque body and clipped strokes paper:front
+ok Exact 2 dock colors, opaque body and clipped strokes textures:
+ok whitespace keeps page two and its indicator together
+ok second launcher page opens Choir Desk
+ok reopening shows the first physical page
+ok rothko-daylight page colors and all 22 veil opacities match Exact 2
+ok Daylight repaints all three dock fields and washes
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok article text size increases
+ok public story address
+ok public link pins this article revision
+ok same public story after reload
+ok larger article survives reload
+ok article text size resets
+ok back to public radio
+ok public front address
+ok public section address and response
+ok return to unfiltered front
+ok reloaded front returns to radio
+ok scoped assets, focus and page errors
+=== play ===
+chromium 336x16900 queue paths match Exact 2
+chromium paper PASS public summary playing, focus, address, Heard
+chromium reader PASS public summary playing, focus, address, Heard
+webkit 336x16900 queue paths match Exact 2
+webkit paper PASS public summary playing, focus, address, Heard
+webkit reader PASS public summary playing, focus, address, Heard
+=== search ===
+chromium 320x568 search Escape restores mark and notice
+webkit 320x568 search Escape restores mark and notice
+=== live-lens ===
+390 false veil-bar 0 0 418 142 0 0 418 142 -13,718,416,139 -13,718,416,139 true
+390 true veil-bar 0 0 408 112 0 0 408 112 -8,740,406,112 -8,740,406,112 true
+390 true veil-launcher-layer 0 0 446 598 0 0 446 598 -27,185.734375,444,597.265625 -27,185.734375,444,597.265625 true
+320 false veil-bar 0 0 346 142 0 0 346 142 -13,442,346,139 -13,442,346,139 true
+320 true veil-bar 0 0 336 112 0 0 336 112 -8,464,336,112 -8,464,336,112 true
+320 true veil-launcher-layer 0 0 388 444 0 0 388 444 -34,73.84375,388,440.15625 -34,73.84375,388,440.15625 true
+1280 false veil-bar 0 0 1306 142 0 0 1306 142 -13,674,1306,139 -13,674,1306,139 true
+1280 true veil-bar 0 0 1296 112 0 0 1296 112 -8,696,1296,112 -8,696,1296,112 true
+1280 true veil-launcher-layer 0 0 1304 540 0 0 1304 540 -12,184,1304,540 -12,184,1304,540 true
+=== live-motion-chromium ===
+exact [
+  '269.72', '269.77', '269.80',
+  '269.82', '354.27', '511.25',
+  '493.13', '445.43', '444.22',
+  '462.19', '466.97', '465.52',
+  '465.52', '465.52', '465.52',
+  '465.52', '465.52', '498.90',
+  '361.40', '241.02', '239.40',
+  '266.03', '273.11', '269.72',
+  '269.72', '269.72', '269.72',
+  '269.84'
+]
+exact3 [
+  '269.72', '269.77', '269.80',
+  '269.82', '354.27', '511.25',
+  '493.13', '445.43', '444.22',
+  '462.19', '466.97', '465.52',
+  '465.52', '465.52', '465.52',
+  '465.52', '465.52', '498.90',
+  '361.40', '241.02', '239.40',
+  '266.03', '273.11', '269.72',
+  '269.72', '269.72', '269.72',
+  '269.84'
+]
+poses 28 worst coordinate error 1.1368683772161603e-13
+=== live-motion-webkit ===
+exact [
+  '269.72', '269.77', '269.80',
+  '269.82', '354.27', '511.25',
+  '493.13', '445.43', '444.22',
+  '462.19', '466.97', '465.52',
+  '465.52', '465.52', '465.52',
+  '465.52', '465.52', '498.90',
+  '361.40', '241.02', '239.40',
+  '266.03', '273.11', '269.72',
+  '269.72', '269.72', '269.72',
+  '269.84'
+]
+exact3 [
+  '269.72', '269.77', '269.80',
+  '269.82', '354.27', '511.25',
+  '493.13', '445.43', '444.22',
+  '462.19', '466.97', '465.52',
+  '465.52', '465.52', '465.52',
+  '465.52', '465.52', '498.90',
+  '361.40', '241.02', '239.40',
+  '266.03', '273.11', '269.72',
+  '269.72', '269.72', '269.72',
+  '269.84'
+]
+poses 28 worst coordinate error 5.684341886080802e-14
+=== live-veil-chromium ===
+{
+  pixels: 329160,
+  different: 39714,
+  max: 6,
+  mean: 0.17333819419127475,
+  samples: [ [ '128,128,128', '90,102,102' ], [ '128,128,128', '89,102,102' ] ]
+}
+=== live-veil-chromium1 ===
+{
+  pixels: 329160,
+  different: 34268,
+  max: 5,
+  mean: 0.12435289828654758,
+  samples: [
+    [ '128,128,128', '137,151,145' ],
+    [ '128,128,128', '137,151,145' ]
+  ]
+}
+=== live-veil-webkit ===
+{
+  pixels: 329160,
+  different: 9326,
+  max: 2,
+  mean: 0.028864382063434196,
+  samples: [ [ '128,128,128', '89,103,103' ], [ '128,128,128', '89,103,103' ] ]
+}
+=== live-veil-webkit1 ===
+{
+  pixels: 329160,
+  different: 12150,
+  max: 2,
+  mean: 0.037938996232835094,
+  samples: [
+    [ '128,128,128', '137,153,147' ],
+    [ '128,128,128', '137,153,147' ]
+  ]
+}
