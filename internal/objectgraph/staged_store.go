@@ -18,9 +18,9 @@ import (
 // SQLStore.PutBatchConditional transaction.
 //
 // Conditions are evaluated against the overlay as each staged write arrives.
-// The first condition that touched a canonical id is retained for the real
-// commit, so a concurrent writer between staging and commit loses to the
-// same compare-and-swap the direct writer would have used.
+// For each written or explicitly conditioned object, commit checks the
+// first observed base identity. Reads alone add no SQL predicates. This is
+// optimistic write protection, not a repeatable snapshot or an edge lock.
 type StagedStore struct {
 	baseRead  Store
 	baseWrite Store
@@ -30,6 +30,7 @@ type StagedStore struct {
 	objectOrder    []string
 	edges          map[string]Edge
 	edgeOrder      []string
+	observed       map[string]ObjectCondition
 	conditions     map[string]ObjectCondition
 	conditionOrder []string
 }
@@ -45,6 +46,7 @@ func NewStagedStore(baseRead, baseWrite Store) *StagedStore {
 		baseWrite:  baseWrite,
 		objects:    map[string]Object{},
 		edges:      map[string]Edge{},
+		observed:   map[string]ObjectCondition{},
 		conditions: map[string]ObjectCondition{},
 	}
 }
@@ -55,12 +57,22 @@ func (s *StagedStore) baseObject(ctx context.Context, id string) (Object, bool, 
 	}
 	obj, err := s.baseRead.GetObject(ensureReader(ctx), id)
 	if errors.Is(err, ErrNotFound) {
+		s.observe(id, Object{}, false)
 		return Object{}, false, nil
 	}
 	if err != nil {
 		return Object{}, false, err
 	}
+	s.observe(id, obj, true)
 	return obj, true, nil
+}
+
+// Called under mu. Save only immutable comparison fields, never bodies.
+func (s *StagedStore) observe(id string, obj Object, exists bool) {
+	if _, seen := s.observed[id]; seen {
+		return
+	}
+	s.observed[id] = ObjectCondition{CanonicalID: id, Exists: exists, ExpectedVersionID: obj.VersionID, ExpectedContentHash: obj.ContentHash, AllowTombstone: obj.Tombstone}
 }
 
 // currentObject resolves id against staged writes first, then the base store.
@@ -84,21 +96,12 @@ func (s *StagedStore) rememberCondition(ctx context.Context, cond ObjectConditio
 		// that write already recorded the base condition.
 		return nil
 	}
-	base, exists, err := s.baseObject(ctx, id)
-	if err != nil {
-		return err
-	}
-	if exists {
-		s.conditions[id] = ObjectCondition{
-			CanonicalID:         id,
-			Exists:              true,
-			ExpectedVersionID:   base.VersionID,
-			ExpectedContentHash: base.ContentHash,
-			AllowTombstone:      base.Tombstone,
+	if _, ok := s.observed[id]; !ok {
+		if _, _, err := s.baseObject(ctx, id); err != nil {
+			return err
 		}
-	} else {
-		s.conditions[id] = ObjectCondition{CanonicalID: id, Exists: false}
 	}
+	s.conditions[id] = s.observed[id]
 	s.conditionOrder = append(s.conditionOrder, id)
 	return nil
 }
@@ -251,6 +254,7 @@ func (s *StagedStore) ListObjects(ctx context.Context, filter ListFilter) ([]Obj
 	}
 	byID := make(map[string]Object, len(base)+len(s.objects))
 	for _, obj := range base {
+		s.observe(obj.CanonicalID, obj, true)
 		byID[obj.CanonicalID] = obj
 	}
 	for id, obj := range s.objects {
@@ -349,6 +353,7 @@ func (s *StagedStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, c
 	}
 	byID := make(map[string]Object, len(base)+len(s.objects))
 	for _, obj := range base {
+		s.observe(obj.CanonicalID, obj, true)
 		byID[obj.CanonicalID] = obj
 	}
 	for id, obj := range s.objects {

@@ -104,3 +104,13 @@ request to desk, incident and capture. Interrupt after one report and after all
 reports before checkpoint. Preserve all precommitted requests but attribute only
 persisted reports. A substantive answer marked insufficient must stay insufficient.
 Offline orange change, reversible before activation.
+
+### First observation before a staged object write
+
+A guest may read v1, lose a race to v2, then stage a stale update or delete.
+The overlay currently takes the commit predicate from a second read at write
+time. Reproduce with present and absent point reads, lists and filtered
+snapshots. Require conflict and no companion write. This orange correction
+targets object write conflicts only. Cross-object read dependencies, phantom
+inserts and edge isolation need separate verification. Roll back by reverting
+before activation.

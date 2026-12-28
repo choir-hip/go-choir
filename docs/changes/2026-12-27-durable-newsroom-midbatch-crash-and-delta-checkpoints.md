@@ -147,3 +147,15 @@ that two reports could disagree on evidence. The fixtures exercise one and
 two committed reports across two reopens. No production activation. Revert
 before activation and recreate disposable stores to undo this format change.
 Full uncached newsroom and editorial suites and focused crash/recovery tests under the race detector passed locally.
+
+### Protect the first observed object version
+
+The staged guest overlay now retains version, content hash and tombstone
+permission at first observation, including point misses and rows returned
+by lists and snapshots. Only writes and explicit conditions add SQL
+predicates. Previously the write could adopt a competing writer's version.
+
+All six stale-update fixtures committed before the fix. The focused race
+suite now refuses them without leaking the companion write and still accepts
+an uncontended batch. This provides optimistic checks for written objects,
+not snapshot isolation. Revert before activation to undo it.
