@@ -1231,3 +1231,18 @@ design), no inbox/account/queue model, iPhone controls were programmatic,
 and one fixed-width fixture row clipped Stop on Moto while uiautomator could
 not reach idle during continuous playback. Use only those engineering
 lessons; stop expanding the fixture.
+
+### December 28 isolated Web audio experiment
+
+On the K26 pin, an isolated copy of the app with trusted browser sources
+(`modules: ["app-sources"]`, see upstream `web/DATA.md`) accepted an
+in-memory WAV URL. The publisher refused an import outside the app root
+with TS2307. Staging the existing clip-locator and clip-fingerprint sources
+inside the disposable build root worked. In Chromium a synthetic noise
+fixture shifted by 7.3 seconds, encoded to 128 kbps MP3, returned by an
+intercepted 206 response, matched at 7.40 seconds. The media element
+reported a 30.067 second blob cut and advanced to 0.261 seconds. This
+probe injected the fingerprint and used one clip. It does not establish
+live host access, lifecycle cleanup, background operation or safe full
+queue loading. The prototype still uses recorded timestamps. Keep the
+trusted adapter confined to the experiment pending a per-item design.

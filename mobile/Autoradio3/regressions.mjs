@@ -63,21 +63,34 @@ try {
     const story = { title: 'Single', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
     const clip = { clip_id: 'one', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
     await page.addInitScript(() => {
+      // Only the synthetic events below drive the player in this fixture.
+      document.addEventListener('error', event => {
+        if (event.target instanceof HTMLMediaElement) event.stopImmediatePropagation();
+      }, true);
       HTMLMediaElement.prototype.play = async function () {};
       HTMLMediaElement.prototype.load = function () {};
     });
     await page.route('https://media.example/**', r => r.abort());
-    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
-    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
+    const frontRows = [story];
+    const clipRows = [clip];
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: frontRows } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: clipRows } }));
     await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
     await page.goto(base + '/');
     for (let i = 0; i < 2; i++) {
       await page.locator('[data-testid="radio-play"]').click();
       await page.locator('audio').dispatchEvent('play');
+      if (i === 1) {
+        const route = '/pub/texture/later';
+        frontRows.push({ ...story, title: 'Later', route: { bare: route, permalink: route + '/v1' } });
+        clipRows.push({ ...clip, clip_id: 'two', story: { ...clip.story, route } });
+      }
       await page.locator('audio').dispatchEvent('ended');
       await page.waitForTimeout(600);
     }
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
+    await page.waitForSelector('[data-testid="radio-next-0"]', {timeout: 3000});
+    check((await page.locator('[data-testid="radio-next-0"]').innerText()).includes('Later'), 'terminal advance discovers new supply');
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
     check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');

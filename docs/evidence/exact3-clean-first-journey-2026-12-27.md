@@ -13,7 +13,7 @@ Run `bun test mobile/Autoradio3/domain.test.ts` from the repo root.
 Build from mobile/Autoradio3 with `exact --static-web build . --out /tmp/k26web28`
 and run `STATIC_WEB=/tmp/k26web28 node regressions.mjs` there. FRONTEND
 can point to a separate frontend checkout with Playwright installed.
-The build reported 115 compiler warnings. Six domain tests and 15
+The build reported 115 compiler warnings. Six domain tests and 16
 offline Chromium checks passed. See [domain results](exact3-clean-journey-2026-12-27/domain-20261228.log)
 and [fixture results](exact3-clean-journey-2026-12-27/fixtures-20261228.log).
 No live stale-response rerun or real playback proof for this change.

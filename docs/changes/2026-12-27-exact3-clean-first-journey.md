@@ -60,6 +60,12 @@ Revert the queue change to restore the five-track sample.
 Review follow-up on December 28 fixed cross-route clip collisions, repeated
 Heard keys and reader identity refusal. A low queue refreshes on advance
 or row selection and appends new matches without replacing the active row.
-Six domain tests and 15 offline Chromium checks passed on the revised
+Six domain tests and 16 offline Chromium checks passed on the revised
 build with 115 warnings. The dated logs and hashes preserve both runs.
 Revert this follow-up to restore the one-shot queue.
+
+A terminal advance now checks both lists even when the queue began with
+one story. If a fresh row appears after completion, Play selects that row.
+The terminal fixture failed before the change and passed afterward.
+The replay fixture simulates media events and ignores transport errors.
+The live journey now looks for the actual reader refusal state.
