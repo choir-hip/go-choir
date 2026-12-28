@@ -49,3 +49,19 @@ story in place. The count stayed 99 and focus moved to the Nairobi
 Play now button. Radio remained idle. This was a pointer action, not a
 keyboard activation test. The advancing audio proof used the local fixture.
 [Publication and browser checks](../evidence/exact3-clean-journey-2026-12-27/live-next-20261228.log).
+
+### Remove from Playing Next
+
+Each upcoming story now offers Remove alongside Play now and Play next.
+Previously a listener could only start or promote a row. Removed routes
+stay out of automatic refills for this session, including a changed clip
+for the same story. Explicitly adding from Paper restores the story as a
+summary or headline. The last removal replaces the queue heading with
+Browse Paper. Keyboard focus follows the nearest remaining row or that
+button. There is no change to Heard or the playing item.
+
+The prior build timed out looking for the removal control. The new build
+passed 21 Bun tests and 113 offline Chromium checks including playing
+audio, adjacent focus, exhaustion, refill and explicit re-add. Native
+focus and persistence across reload remain unproved. Revert the queue
+change and republish the previous preview to undo it.

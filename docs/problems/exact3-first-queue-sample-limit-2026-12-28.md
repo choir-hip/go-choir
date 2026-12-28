@@ -36,3 +36,15 @@ showed the source retry control with zero queued rows. Fifteen records
 omitted first_frame_offset and eleven omitted bitrate_kbps. The matcher
 already treats absent values as zero and refuses unusable rates. Match
 these defaults at the Contract boundary, before per-item selection.
+
+## 2026-12-28 removal and refill
+
+Exact 2 radio.contract has radio-next-remove. The clean client only moves
+or plays a row. Its additions filter checks tracks alone, so deleting a
+row would immediately make it eligible for automatic insertion. The queue
+needs to distinguish a listener removal from an unseen route.
+
+Check removal during playback, focus on the adjacent story, explicit
+re-add from Paper, unchanged refill, a changed clip ID for the same route,
+and removal down to zero. Keep Heard, source and position independent.
+This covers a single listening session. Reload persistence is separate.

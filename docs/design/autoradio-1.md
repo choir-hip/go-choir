@@ -428,3 +428,10 @@ The article footer should link to the previous published version when
 the publication service supplies one. Show its number. Never infer that
 every earlier version number exists. Keep the current article and player
 in place when opening a published version in a separate tab.
+
+Playing Next offers Remove for each upcoming story. Keep the remaining
+order, current playback and Heard unchanged. A feed refresh in this
+session must respect removal by story route even if the clip changes.
+A listener may explicitly add that story again from Paper. After removal
+focus the following Play now button, the preceding one at the end, or
+Browse Paper when empty. Replace an empty queue heading with Browse Paper.

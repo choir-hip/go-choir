@@ -115,6 +115,10 @@ try {
     await page.getByTestId('radio-next-promote-1').click({timeout:2500})
     await page.waitForFunction(([node,src,t])=>node.isConnected && !node.paused && node.src===src && node.currentTime>t,[playingNode,...beforeMove],{timeout:2000})
     check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 3')) && await page.getByTestId('radio-next-play-0').evaluate(el=>el===document.activeElement),'Play next keeps audio advancing and focus on the moved story')
+    const beforeRemove=await playingNode.evaluate(a=>a.currentTime)
+    await page.getByTestId('radio-next-remove-2').press('Enter',{timeout:2500})
+    check(await page.getByTestId('radio-next-play-2').evaluate(el=>el===document.activeElement) && (await page.getByTestId('radio-next-2').innerText()).includes('Report 5'),'removing Report 4 focuses its successor')
+    check(await playingNode.evaluate((a,t)=>a===document.querySelector('audio') && !a.paused && a.currentTime>=t,beforeRemove) && await page.getByTestId('radio-heard-count').innerText()==='1','removal preserves playing node, position and Heard')
     const second = await page.locator('audio').getAttribute('src');
     await openStory();
     await page.getByTestId('reader-title').waitFor({timeout:5000});
@@ -183,9 +187,9 @@ try {
     check(true,'same playing element advances through front, reader and browser Back')
     const movingTime=await page.locator('audio').evaluate(a=>a.currentTime)
     await page.getByTestId('paper-queue-4').press('Enter',{timeout:2500})
-    check(await page.getByTestId('paper-read-4').evaluate(el=>el===document.activeElement),'keyboard promotion moves focus to the same story')
+    check(await page.getByTestId('paper-read-4').evaluate(el=>el===document.activeElement),'keyboard re-add moves focus to the same story')
     await page.waitForFunction(t=>window.frontAudio===document.querySelector('audio') && !window.frontAudio.paused && window.frontAudio.currentTime>t && document.querySelector('[data-testid="radio-next-0"]').textContent.includes('Report 4'),movingTime,{timeout:2500})
-    check(true,'Paper promotion leaves the same narration playing')
+    check(true,'Paper re-add leaves the same narration playing')
     await page.getByTestId('paper-radio').click()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark',null,{timeout:2000})
     await page.getByTestId('radio-play').click()
@@ -663,6 +667,23 @@ try {
     await next.click();
     await page.waitForTimeout(500);
     check(reads === 3, 'each low-queue advance refreshes once, including unchanged results');
+    await page.getByTestId('radio-next-remove-0').click({timeout:2500})
+    clips.find(c=>c.clip_id==='cut-4').clip_id='new-cut-4'
+    await next.click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Sample 5',null,{timeout:3000})
+    await page.getByTestId('radio-next-remove-3').press('Enter',{timeout:2500})
+    check(await page.getByTestId('radio-next-play-2').evaluate(el=>el===document.activeElement),'removing the tail focuses its predecessor')
+    for(let i=0;i<3;i++) await page.getByTestId('radio-next-remove-0').press('Enter',{timeout:2500})
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-browse-paper',null,{timeout:2500})
+    check(await page.getByTestId('radio-browse-paper').evaluate(el=>el===document.activeElement) && await page.getByTestId('radio-next-heading').count()===0,'empty queue hands focus to Browse Paper')
+    await next.click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-browse-paper"]'),null,{timeout:3000})
+    await page.waitForTimeout(500)
+    check(reads===5 && (await queued()).length===0,'refills respect removed routes after clip replacement and exhaustion')
+    await page.getByTestId('radio-browse-paper').click()
+    await page.getByTestId('paper-queue-4').press('Enter',{timeout:3000})
+    await page.getByTestId('paper-radio').click()
+    check((await queued()).join('|')==='Sample 4','Paper explicitly restores a removed story once')
     await context.close();
   }
 

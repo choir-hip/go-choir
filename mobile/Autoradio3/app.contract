@@ -269,6 +269,8 @@ component App:
   derive darkMode = appearanceMode == "dark" || (appearanceMode == "system" && viewport.prefersColorScheme == "dark")
   // THEME_DATA
   state tracks: Track[] = []
+  state browseFocus = false
+  state removedRoutes: string[] = []
   state heard: Track[] = []
   state index = 0
   state playing = false
@@ -346,7 +348,7 @@ component App:
   task seedQueue when !seeded && sourceReady && prepared.length > 0:
     after(1, seedNow)
 
-  derive additions = prepared.filter(candidate => tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)
+  derive additions = prepared.filter(candidate => removedRoutes.filter(route => route == candidate.route).length == 0 && tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)
 
   action appendFresh:
     if seeded && sourceReady && additions.length > 0:
@@ -440,8 +442,31 @@ component App:
         tracks = tracks.slice(0, index + 1).concat(upcoming.filter(old => old.route == story.route)).concat(upcoming.filter(old => old.route != story.route))
         focus(focusTarget)
       elif tracks.filter(old => old.id == story.id).length == 0:
+        removedRoutes = removedRoutes.filter(route => route != story.route)
         tracks = tracks.slice(0, index + 1).concat([story]).concat(upcoming)
         focus(focusTarget)
+
+  action removeUpcoming(at: number, story: Track):
+    if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
+      removedRoutes = removedRoutes.concat([story.route])
+      if upcoming.length == 1:
+        browseFocus = true
+      elif at + 1 < upcoming.length:
+        focus(`play-now-${trackAt(upcoming, at + 1).id}`)
+      else:
+        focus(`play-now-${trackAt(upcoming, at - 1).id}`)
+      tracks = tracks.slice(0, index + 1).concat(upcoming.filter(row => row.id != story.id))
+
+  task focusEmptyQueue when browseFocus:
+    after(1, focusBrowse)
+
+  action focusBrowse:
+    browseFocus = false
+    if !paperOpen && !readerOpen && upcoming.length == 0:
+      focus("browse-paper")
+
+  action browsePaper:
+    nav = push(nav, path("paper"))
 
   action playNext(id: string):
     if upcoming.slice(1).filter(row => row.id == id).length == 1:
@@ -736,11 +761,12 @@ component App:
 
                   // Playing Next — the one queue
                   column width="100%" gap=10 testId="radio-queue":
-                    row width="100%" align-items="center" justify-content="space-between":
-                      text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
-                      text "Playing Next" class=theme.read font-size=17 color=theme.fg testId="radio-next-heading"
-                    if upcoming.length == 0:
-                      text "The queue is clear." font-family="system-ui" font-size=14 color=theme.muted testId="radio-next-empty"
+                    if upcoming.length > 0:
+                      row width="100%" align-items="center" justify-content="space-between":
+                        text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
+                        text "Playing Next" class=theme.read font-size=17 color=theme.fg testId="radio-next-heading"
+                    elif hasTrack:
+                      button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
                     for item, n in upcoming key=item.id:
                       row width="100%" align-items="center" gap=12 padding="14px 16px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius testId=`radio-next-${n}`:
                         column width=28 height=28 align-items="center" justify-content="center" background-color=theme.paper border-radius=14 flex-shrink=0:
@@ -754,6 +780,8 @@ component App:
                           if n > 0:
                             button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" min-height=44:
                               text "Play next" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                          button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" min-height=44:
+                            text "Remove" font-family="system-ui" font-size=13 color=theme.muted
 
                   // Heard
                   column width="100%" gap=8 testId="radio-heard-section":
