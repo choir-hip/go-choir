@@ -6,7 +6,11 @@ kind: landing
 p: 0.85
 settle_by: 2026-12-29T01:00Z
 evidence_source: a GitHub Actions lane CI run on the head and, after deploy, two live Paper horizon sweep log lines with scope=pre_settle_snapshot and their counts including observed_texture_stories
-status: open
+status: settled
+settled: 2026-12-28T13:58Z
+outcome: true
+brier: 0.0225
+evidence: 'Lane CI 52046683268 passed. Three live pre-settle sweeps passed all horizon, status, provenance and met-transition sums with observed_texture_stories present. See docs/evidence/front-sweep-20261228.log.'
 ---
 This is the corrected objective claim. The earlier claim
 20261227T0119Z-prominence-sweep-aggregate-sums is preserved verbatim and is

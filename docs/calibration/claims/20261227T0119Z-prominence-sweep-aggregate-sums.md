@@ -6,7 +6,11 @@ kind: landing
 p: 0.85
 settle_by: 2026-12-29T01:00Z
 evidence_source: a GitHub Actions lane CI run on the head and, after deploy, two live Paper horizon sweep log lines with scope=pre_settle_snapshot and their counts
-status: open
+status: settled
+settled: 2026-12-28T13:58Z
+outcome: false
+brier: 0.7225
+evidence: 'The deployed lines omit the forecast published_stories denominator. The renamed denominator is evaluated separately under 0151. See docs/evidence/front-sweep-20261228.log.'
 ---
 The reused five-minute Paper horizon sweep emits one privacy-safe aggregate
 line per owner snapshot with explicit `published_stories`, `forecasts` and

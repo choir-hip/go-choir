@@ -23,3 +23,9 @@ the front restores Simplex instead of focusing a control at the top.
 Build warnings increased to 158. Browser Back twice and application Back
 are checked separately. Mixing them can revisit the front.
 All 74 offline Chromium checks passed after these changes.
+
+Published 7289f98f25 to the isolated /exact3/ preview. Live Chromium and
+WebKit verified the front address after reload, successful public section
+response and address, return to the unfiltered front and radio. The live
+check did not force a sparse section or play a podcast. See the
+[release log](../evidence/exact3-clean-journey-2026-12-27/live-front-20261228.log).

@@ -6,7 +6,11 @@ kind: landing
 p: 0.9
 settle_by: 2026-12-30T00:00Z
 evidence_source: the next lane CI run of internal/platform and internal/frontimportance on the commit carrying the scorer correction, read from the GitHub Actions job log
-status: open
+status: settled
+settled: 2026-12-28T13:58Z
+outcome: true
+brier: 0.01
+evidence: 'Lane CI 52040153318 passed all six cache cases, the three platform scorer checks and the manifest, skip, explicit-zero and absent cases. See docs/evidence/front-sweep-20261228.log.'
 ---
 On that lane CI run: (1) `TestProminenceCacheAcrossRevisions` passes all three
 modes and both arms, including `cached/distinct` where revision 2's manifest

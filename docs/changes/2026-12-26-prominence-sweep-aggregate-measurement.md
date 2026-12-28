@@ -21,3 +21,12 @@ Why: [The front prominence problem](../problems/front-prominence-is-the-default-
 Proof: not proved; tests were written first in `internal/worldmachine/prominence_sweep_measure_test.go`, `internal/worldmachine/prominence_sweep_followup_test.go`, `internal/worldmachine/prominence_sweep_review_test.go` and `internal/agentcore/wm_prominence_sweep_measure_test.go`, with failure-first checkpoints (`520787a268`, `900856fffa`, `29f4d9c11c`, `737635566`, `770e058b34`). The follow-up/review tests compare `SettleDueForecasts` against the pre-instrumentation due-settlement loop for identical outputs, transitions, persisted settlements and commit order (including private/sealed events), check the separate met transition witness breakdown and exclusions, and count work on synthetic 250-story/4,000-source and nil-source snapshots with deterministic operation counters (no flaky timing). No local Go build or test was run in this measurement lane; execution and the deployed two-pass line check belong to lane CI and staging/the Paper after landing.
 Replaced: a silent `SettleDueForecasts` return with no aggregate, untagged prominence forecasts, capture ingestion that dropped explicit search provenance, and the first lane draft's source-index/re-observation of historical witnesses.
 Undo: revert the commit; the added topic tags and source metadata keys are ignored by older code and no stored schema or data migration is involved. No scoring, ranking, prompt or settlement output changes.
+
+December 28 verification. Lane run 52046683268 passed. Three retained
+[Paper sweeps](../evidence/front-sweep-20261228.log) passed four horizon
+totals, status provenance sums, settled = met + lapsed and transition
+witness sums. The original published_stories claim fails as written.
+The corrected observed_texture_stories claim passes. At 13:54 UTC, 8,472
+forecasts carried explicit default provenance and none carried declared
+provenance. All four newly met transitions had unknown witness provenance.
+These measurements do not show that the ranking improved.
