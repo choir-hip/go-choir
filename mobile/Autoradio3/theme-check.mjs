@@ -94,10 +94,10 @@ try {
  check(await id('bar-mark').evaluate(b=>b.getBoundingClientRect().top>=document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().bottom),'tray leaves the moving mark visible')
  check(await matches('menu'),'all 46 vertices agree with the Exact 2 tray pose')
  await page.evaluate(()=>{
-   window.trayExit=new Promise(resolve=>document.addEventListener('animationstart',function observe(e){
-     if(e.animationName!=='tFadeOut')return
-     document.removeEventListener('animationstart',observe,true)
-     resolve([e.target.inert,e.target.getAttribute('aria-hidden'),getComputedStyle(e.target).animationDuration])
+   window.trayExit=new Promise(resolve=>document.addEventListener('transitionstart',function observe(e){
+     if(e.target.dataset.testid!=='appearance-menu'||e.propertyName!=='opacity'||!e.target.inert)return
+     document.removeEventListener('transitionstart',observe,true)
+     resolve([e.target.inert,e.target.getAttribute('aria-hidden'),getComputedStyle(e.target).transitionDuration])
    },true))
  })
  await page.keyboard.press('Escape')
@@ -106,6 +106,32 @@ try {
    const out=await Promise.race([window.trayExit,new Promise(resolve=>setTimeout(()=>resolve(null),500))])
    return out && out[0] && out[1]==='true' && out[2]==='0.12s' && document.activeElement?.dataset.testid==='bar-mark'
  }),'reduced-motion dismissal fades an inert tray and restores the mark')
+ const reversal=await id('bar-mark').evaluate(async mark=>{
+   const frame=()=>new Promise(requestAnimationFrame)
+   mark.click()
+   await frame();await frame()
+   const sheet=document.querySelector('[data-testid=appearance-menu]')
+   const alpha=()=>Number(getComputedStyle(sheet).opacity)
+   const motion=()=>sheet.getAnimations().find(a=>a.transitionProperty==='opacity')
+   const enter=motion()
+   if(!enter)return false
+   enter.pause();enter.currentTime=60
+   const start=alpha()
+   mark.click();await frame()
+   const exit=motion()
+   if(!exit||!sheet.inert||start<0.4||start>0.7)return false
+   const from=Number(exit.effect.getKeyframes()[0].opacity)
+   exit.pause();exit.currentTime=exit.effect.getTiming().duration/2
+   const mid=alpha()
+   mark.click();await frame()
+   const back=motion()
+   return !sheet.inert && back && mid>0 && mid<start && Math.abs(from-start)<0.01 &&
+     Math.abs(Number(back.effect.getKeyframes()[0].opacity)-mid)<0.01
+ })
+ check(reversal,'interrupted fades reverse from the displayed opacity in both directions')
+ await page.waitForTimeout(220)
+ await page.keyboard.press('Escape')
+ await id('appearance-menu').waitFor({state:'hidden'})
  await id('bar-mark').click()
  await id('launcher-page-2').press('Enter')
  await id('launcher-page-shown-2').waitFor()

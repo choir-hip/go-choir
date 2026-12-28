@@ -1397,3 +1397,9 @@ The host tier also selects the reduced frames. Only the system media
 preference suppresses the renderer's exit copy. On a slow host with
 normal system motion, let the renderer run the fade once. Keeping the
 sheet for a manual fade there would produce a second exit.
+
+For system Reduce Motion the retained Simplex sheet uses an opacity
+transition in Contract. The Web package supplies @starting-style on
+insertion. A reversal can then begin at the computed alpha without
+starting another keyframe animation. Inspect transitionstart in this
+case and animationstart or the renderer's exit copy in the others.

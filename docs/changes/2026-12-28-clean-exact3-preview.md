@@ -518,3 +518,19 @@ Physical device and live results remain open. Revert and use
 Both packaged browsers held the idle mark and ran one 160 ms entry and
 one 120 ms exit at simulated 4 GB. See slow-simplex-20261228.log in
 the journey evidence for the paired Exact 2 traces.
+
+### Reverse Simplex fades from the visible frame
+
+With system Reduce Motion, closing mid-entry could flash to opaque
+and reopening could jump to transparent. The retained sheet now
+transitions its opacity using the shared fade durations and curves.
+Only first insertion gets a transparent starting style. Older Web
+engines without starting-style may show the first entry instantly.
+Normal motion and slow-only exits keep their existing renderer.
+
+The packaged Chromium and WebKit checks paused entry at 60 ms and
+checked both reversals against the presented alpha. All eight
+uninterrupted comparisons matched the reference durations, easing and
+endpoints. See tray-reverse-20261228.log and its paired probe in the
+journey evidence. Physical devices and exact retirement frame remain
+open. Revert and use `scripts/deploy-exact-web --site exact3 --rollback`.

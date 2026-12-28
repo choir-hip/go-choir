@@ -262,3 +262,11 @@ Exact 2 themes.ts combines the host tier with the system request, while the
 preview tray and mark read only the latter. Check a simulated 4 GB boot
 with normal motion requested. The mark should settle and opening should
 fade without travel. Keep paint transparency independent of motion.
+
+### Interrupted Simplex fades
+
+The previous traces sample settled transitions. Replacing tFadeIn with
+tFadeOut on a retained sheet can restart opacity at one, then reopening
+can reset it to zero. Test the rendered opacity between changes of
+direction. The issue clusters with early retirement and duplicate exits.
+One owner should interpolate from the presented frame in each mode.

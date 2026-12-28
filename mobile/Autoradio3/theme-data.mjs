@@ -86,12 +86,17 @@ function trayTiming(direction){
  if(!arms)throw Error('Check tray timing '+direction)
  return '(reduced ? '+arms[1]+' : '+arms[2]+')'
 }
-const fadeOut=trayTiming('Out').match(/"(tFadeOut (\d+)ms [^"]+)"/)
-if(!fadeOut)throw Error('Check reduced tray exit')
+function fade(direction){
+ const match=trayTiming(direction).match(/"tFade(In|Out) (\d+)ms (ease-in|ease-out) both"/)
+ if(!match || match[1]!==direction)throw Error('Check reduced tray '+direction)
+ return {ms:match[2],transition:literal('opacity '+match[2]+'ms '+match[3])}
+}
+const fadeIn=fade('In'), fadeOut=fade('Out')
 const output=source.replace('// READING_STYLES',styles)
  .replace('// TRAY_KEYFRAMES',frames)
- .replace('animation=trayEnter','animation=(trayFading ? '+literal(fadeOut[1])+' : '+trayTiming('In')+')')
- .replace('after(trayFadeMs,','after('+fadeOut[2]+',')
+ .replace('transition=trayTransition','transition=(viewport.prefersReducedMotion ? (trayFading ? '+fadeOut.transition+' : '+fadeIn.transition+') : "none")')
+ .replace('animation=trayEnter','animation=(viewport.prefersReducedMotion ? "none" : '+trayTiming('In')+')')
+ .replace('after(trayFadeMs,','after('+fadeOut.ms+',')
  .replace('-exact-exit-animation=trayLeave','-exact-exit-animation='+trayTiming('Out'))
  .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))
  .replace('fill=coat.ink','fill='+finite('coat.ink',inks,'body'))

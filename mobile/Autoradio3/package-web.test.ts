@@ -53,6 +53,7 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
    const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
    expect(staged).toContain('keyframes '+name+':\n'+frame)
    const timing=source.split('"'+name+' ')[1].split('"')[0]
+   if(name.startsWith('tFade'))expect(tray).toContain('opacity '+timing.replace(' both',''))
    expect(tray).toContain('"'+name+' '+timing+'"')
   }
  } finally {fs.rmSync(tmp,{recursive:true,force:true})}

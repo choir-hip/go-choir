@@ -1,0 +1,30 @@
+fdd7c707153f82f3c9428433193b831ca9c27b4e22c792b14976bdb03cf77de6  mobile/Autoradio3/app.contract
+d4945c567e39b72bf4314ec15fa09c2224ca7d1167b68cf8079da7b024f6c58e  mobile/Autoradio3/theme-data.mjs
+62bb98e376f57f38b8f9f62d07dcca50bf2e9d14837074d2fbceff74a099b377  mobile/Autoradio3/package-web.mjs
+c48aeb84e1f4a884476bde485fa09a24edc42c2eb51d12f42ac315bb5d0be374  mobile/Autoradio3/theme-check.mjs
+Sample opacity 60 ms into entry, frame after closing and frame after reopening. Public 77ea4b76ea
+chromium 147.0.7727.15 { before: 0.540535, after: 1, again: 0, inert: false }
+webkit 26.4 { before: 0.540535, after: 0.889065, again: 0.290499, inert: false }
+Packaged
+chromium 147.0.7727.15 { before: 0.540535, after: 0.490664, again: 0.643282, inert: false }
+webkit 26.4 { before: 0.540535, after: 0.297685, again: 0.63701, inert: false }
+chromium
+ok interrupted fades reverse from the displayed opacity in both directions
+webkit
+ok interrupted fades reverse from the displayed opacity in both directions
+chromium 147.0.7727.15 exact no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+chromium 147.0.7727.15 exact no-preference close [["tRiseOut",200,[["1","none","ease-in"],["0","0px 8px","ease-in"]]]]
+chromium 147.0.7727.15 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+chromium 147.0.7727.15 exact3 no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+chromium 147.0.7727.15 exact3 no-preference close [["exit copy",true,"ease-in",200,[["0","0px 8px","linear"]]]]
+chromium 147.0.7727.15 exact3 reduce open [["transitionIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact3 reduce close [["transitionOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+webkit 26.4 exact no-preference close [["tRiseOut",200,[["1","none","ease-in"],["0","0px 8px","ease-in"]]]]
+webkit 26.4 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact3 no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+webkit 26.4 exact3 no-preference close [["exit copy",true,"ease-in",200,[["0","0px 8px","linear"]]]]
+webkit 26.4 exact3 reduce open [["transitionIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact3 reduce close [["transitionOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
