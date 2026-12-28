@@ -1,0 +1,44 @@
+import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
+import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
+
+type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
+type Cut = { key: string; url: string; seconds: number; reason: string };
+
+// The selected row owns the only cut. The queue itself holds no media bytes.
+export function createCutSource(locate: Locate) {
+  let active: AbortController | undefined;
+  let url = '';
+  function dispose() {
+    active?.abort();
+    active = undefined;
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+  }
+  async function read(record: string, key: string): Promise<Cut> {
+    dispose();
+    const refused = (reason: string) => ({ key, url: '', seconds: 0, reason });
+    const clip = parsePodcastClip(record);
+    if (!clip || !usableFingerprint(clip.fingerprint) || !clip.fingerprint ||
+        clip.fingerprint.start < 0 || clip.fingerprint.end - clip.fingerprint.start > 900 ||
+        new URL(clip.audioURL).protocol !== 'https:') return refused('No verifiable excerpt.');
+    const owner = active = new AbortController();
+    try {
+      const result = await locate(clip, owner.signal);
+      if (owner !== active) return refused('Selection changed.');
+      if ('refused' in result) return refused('Could not verify this excerpt.');
+      const cut = result.located;
+      url = URL.createObjectURL(new Blob([new Uint8Array(cut.bytes)], { type: cut.mime }));
+      return { key, url, seconds: cut.seconds, reason: '' };
+    } catch {
+      return refused('Could not load this excerpt.');
+    }
+  }
+  return { read, dispose };
+}
+
+const locator = createClipLocator();
+const selected = createCutSource((clip, signal) => locator.locate(clip, signal));
+if (typeof window !== 'undefined') window.addEventListener('pagehide', event => {
+  if (!event.persisted) selected.dispose();
+});
+export const readCut = selected.read;

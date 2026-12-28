@@ -36,7 +36,7 @@ type Track = {
   show: string;
   episodeTitle: string;
   quote: string;
-  audioUrl: string;
+  record: string;
   start: number;
   end: number;
   durationSeconds: number;
@@ -92,7 +92,7 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
       show: clip.show || "",
       episodeTitle: clip.episode_title || "",
       quote: clip.quote || "",
-      audioUrl: clip.audio_url,
+      record: JSON.stringify(clip),
       start: clip.start || 0,
       end: clip.end || 0,
       durationSeconds: clip.duration_seconds || 0,
@@ -128,4 +128,10 @@ export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
       level,
     };
   });
+}
+
+import { readCut } from './cut.ts';
+
+export async function verifiedCut(record: string, key: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
+  return readCut(record, key);
 }

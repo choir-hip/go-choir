@@ -1,5 +1,6 @@
 {
   "name": "Autoradio",
+  "modules": ["app-sources"],
   "short_name": "Autoradio",
   "lang": "en",
   "id": "news.choir.autoradio.clean",
