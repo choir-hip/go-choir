@@ -65,3 +65,13 @@ The previous build timed out looking for the action. The new build passed
 104 offline Chromium checks and 19 Bun tests, including Enter, queue head,
 duplicate prevention, no automatic playback and return to the deep section.
 Native focus and live playback are unverified. Revert this change to undo.
+
+### Play a Paper story immediately
+
+Start the selected excerpt, summary or headline from Paper or the reader
+without leaving the page. Keep the existing upcoming track when present
+and insert a summary or headline otherwise. Share the start transition
+with Radio and leave Play next independent of playback. Previously a
+listener had to return to Radio and advance. The previous build timed out
+on paper-play-9. Packaged and live checks pending. Revert and republish
+the previous preview to undo.

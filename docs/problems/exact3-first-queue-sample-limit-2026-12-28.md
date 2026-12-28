@@ -48,3 +48,14 @@ Check removal during playback, focus on the adjacent story, explicit
 re-add from Paper, unchanged refill, a changed clip ID for the same route,
 and removal down to zero. Keep Heard, source and position independent.
 This covers a single listening session. Reload persistence is separate.
+
+### Immediate selection from Paper
+
+Paper and the reader can move an item to the queue head but cannot start
+it there. The missing action forces a round trip through Radio and Next.
+Treat the existing queue promotion and the player transition as one choice.
+Require immediate playback of a deep upcoming item and an unqueued section
+story, preserving all other upcoming rows, retaining the open route and
+keyboard focus, and recording only the item that actually sounded. Check
+that Play next alone still leaves playback untouched. Device focus remains
+unverified.

@@ -483,3 +483,8 @@ the shared catalogue. A new selection, retry or replay takes the saved voice.
 Keep an already requested briefing intact, including while loading or paused.
 Changing voices never starts playback or downloads a model by itself.
 Podcast excerpts keep their recorded speakers.
+
+On Paper and in an open article with a matching Paper row, offer immediate
+playback beside Play next. Name the excerpt, summary or headline. Promote
+the chosen story before starting it so no intervening upcoming item is
+lost. Stay on the same page and use the same focus handoff as Play next.
