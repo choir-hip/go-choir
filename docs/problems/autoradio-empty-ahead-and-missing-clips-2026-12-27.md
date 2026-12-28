@@ -1,0 +1,9 @@
+# Autoradio runs out of stories and skips public clips
+
+The owner saw two local stories followed by an empty queue during Web playback. The shared writer accepted two long entries, selected four stories in listening mode and three at exhaustion, and skipped clips entirely outside desk mode. The three new regressions failed before changes. A live sample had 183 eligible clips among 200, with two matching the first eight radio-ranked stories. Local placement does not establish whether the signed-in desk is online. Verify its traces separately, and prove actual playback and continuity on deployed clients.
+
+A bounded read during the incident found 62 server entries ahead including three clips, while Web showed only two local items. No programme output was logged during the incident. Manual Play on a waiting item reproduced the disabled writer locally. The exact onboarding and local storage state of the affected browser remains unknown. Ordinary server reconciliation is separate from epoch repair. Avoid adopting an entire stale server backlog over current playback.
+
+Review found that availability, placement and playback were being treated as equivalent. Regression tests reproduced a clip-only extend immediately requesting another stretch, a failed clip catalogue staying empty across batches, and a local clip lacking its story reference. An extend can contain at most six segments. Multiple requests are appropriate only while they make progress toward replenishment. Web and Android need verified relocation before automatic clip playback is safe.
+
+The toggle fix missed three reproduced paths. Play now, playing a queue index and tapping an upcoming row all started the selected item without enabling replenishment. The director already reports each new on-air entry through a single callback. Arm the writer there. A resume of the same item need not emit that callback, so it needs an explicit check too.

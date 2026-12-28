@@ -31,10 +31,12 @@ final class VoiceController: @unchecked Sendable {
         let verifier = virtual ? ReadinessVerifier(record: MemoryVoiceReadiness()) : Voices.verifier
         let readiness: VoiceReadiness = verifier.reading
         let current = VoiceCatalog.option(matching: rt.configuration.setting(.voice) ?? VoiceCatalog.defaultOption.setting)?.id ?? VoiceCatalog.defaultOption.id
+        let installed = MesmResources.availableVoices()
         sampler = VoiceSampler(
-            options: VoiceCatalog.offered(),            // a voice no download group contains is not shown
+            options: VoiceCatalog.offered().filter { $0.canPreview(withMesmCast: installed) },            // a voice no download group contains is not shown
             selected: current, readiness: readiness,
             say: { option in
+                guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else { throw LabError.unavailable("This voice is missing from the installed app.") }
                 if virtual { try await Task.sleep(nanoseconds: 1_200_000_000); return }
                 try await VoiceController.play(option, on: rt)
             },
@@ -47,8 +49,13 @@ final class VoiceController: @unchecked Sendable {
     /// Say the option's sample in THAT voice. There is no fall back here: a card for Heart that played the phone's voice would be a lie.
     @discardableResult
     static func play(_ option: VoiceOption, on rt: LabRuntime) async throws -> Double {
+        guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else {
+            throw LabError.unavailable("This voice is missing from the installed app.")
+        }
+        let request = rt.audio.voiceToken()
         let t0 = DispatchTime.now()
         await rt.start(virtual: false)                            // does nothing when the radio is already running
+        guard let producer = rt.audio.bindAfterStartup(request) else { throw CancellationError() }
         var cfg = rt.configuration
         cfg.set(.voice, option.setting)
         let voice = try rt.registry.make(.voice, as: Voice.self, cfg)
@@ -62,7 +69,7 @@ final class VoiceController: @unchecked Sendable {
             }
             c.onTermination = { _ in t.cancel() }
         }
-        await rt.audio.playVoice(frames)
+        await rt.audio.playVoice(frames, producer: producer)
         let (error, n) = outcome.result()
         if let error { throw error }
         if n == 0 && !Task.isCancelled { throw LabError.unavailable("the voice \(option.id) made no sound") }
@@ -72,6 +79,7 @@ final class VoiceController: @unchecked Sendable {
     /// Speak one line with the voice the listener has chosen (the neural one; the phone's voice if it is not ready). The radio must be running.
     func speak(_ text: String) async {
         let rt = module.runtime!
+        let producer = rt.audio.voiceToken()
         do {
             let voice = try rt.registry.makeSpeaker(rt.configuration, log: rt.log)
             let frames = AsyncThrowingStream<AudioFrame, Error> { c in
@@ -81,7 +89,7 @@ final class VoiceController: @unchecked Sendable {
                 }
                 c.onTermination = { _ in t.cancel() }
             }
-            await rt.audio.playVoice(frames)
+            await rt.audio.playVoice(frames, producer: producer)
         } catch { rt.log.emit(.error(stage: "voice", message: "\(error)")) }
     }
 
@@ -111,5 +119,18 @@ extension AutoradioModule {
             OnboardingController.shared?.voiceNext()
             reply(c.view())
         }
+    }
+}
+
+extension AutoradioModule {
+    /// Shared code chooses per-segment Mesm voices with voice-choice.ts; native reports the listener's saved preference and the
+    /// Mesm voices actually present in this app's resources (not a hard-coded cast), including an explicit empty list.
+    func radioVoiceFacts() -> [String: Any] {
+        let voice = runtime.configuration.setting(.voice) ?? VoiceCatalog.defaultOption.setting
+        var preference = "auto"
+        if voice.id == VoiceCatalog.bundledStageID, case .string(let value)? = voice.params["voice"], !value.isEmpty { preference = value }
+        let available = MesmResources.availableVoices()
+        if preference != "auto" && !available.contains(preference) { preference = "auto" }
+        return ["voiceCompact": true, "voicePreference": preference, "voiceAvailable": available]
     }
 }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { adoptNative } from './api.ts';
 import { clock } from './clock.ts';
 import { forgetOnboarding } from './onboarding.ts';
-import { queueAct, queueAdd, radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
+import { queueAct, queueAdd, radioPageAct, radioWrite, radioHold, radioPulse, radioPlayPause, getRadio, setRadioTimeoutsForTest, wipeRadio } from './radio-bridge.ts';
 
 const realFetch = globalThis.fetch;
 beforeAll(() => { setRadioTimeoutsForTest({ settlePendingMs: 0, writerFetchMs: 50 }); });
@@ -730,7 +730,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioWrite(storage, zeroClockNative as never);
     expect(requestedCursors).toContain('600');
     const refs = r.rt.store.sheet.entries.map((e) => e.source?.ref).filter((x): x is string => Boolean(x));
-    expect(refs).toEqual(['pub:/p/s600', 'pub:/p/s601', 'pub:/p/s602', 'pub:/p/s603']);
+    expect(refs).toEqual(Array.from({length: 8}, (_,i) => 'pub:/p/s' + (600+i)));
   });
 
   test('B4 explicit Technology: skip is never contradicted by tech_ai queues or completions in notebook carry', async () => {
@@ -1140,7 +1140,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     expect(afterCalls).toEqual([]);
   });
 
-  test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#10', async () => {
+  test('offlineFill skips seen stories beyond default limit 5 and returns unseen cached stories #6..#13', async () => {
     const { Database } = await import('bun:sqlite');
     const { contentStore, forgetContent, localStories } = await import('./content-run.ts');
     const { TASTE_FILE } = await import('./radio-taste.ts');
@@ -1179,7 +1179,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     } as never;
 
     const cs = (await contentStore(storage))!;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 13; i++) {
       await cs.put({
         id: `c${i}`,
         kind: 'story',
@@ -1204,7 +1204,7 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
     await radioWrite(storage, native as never);
     await r.writer.settle();
     const titles = r.rt.store.sheet.entries.map((e) => e.title);
-    expect(titles).toEqual(['Cached 5', 'Cached 6', 'Cached 7', 'Cached 8', 'Cached 9']);
+    expect(titles).toEqual(['Cached 5', 'Cached 6', 'Cached 7', 'Cached 8', 'Cached 9', 'Cached 10', 'Cached 11', 'Cached 12']);
     await forgetContent();
   });
 
@@ -1261,4 +1261,75 @@ describe('F6 Seat 1 Codex RED regressions (B1-B6 + concurrency)', () => {
 
 function parseStoredTasteCount(buf: Uint8Array): number {
   return (JSON.parse(new TextDecoder().decode(buf)) as { seen: unknown[] }).seen.length;
+}
+
+// Manual Play can bypass launch autoplay. Starting a saved queue must arm the
+// writer without replacing the selected story with an opening.
+test('manual Play with a waiting story starts refill without an opening', async () => {
+  const deck = native as never;
+  await queueAdd(undefined, deck, 'next', 'story', '/p/s2', 'Story 2', '');
+  const r = await getRadio(undefined, deck, false);
+  expect(r.started).toBe(false);
+  expect(r.rt.store.ahead()).toHaveLength(1);
+  expect(r.writer.wouldAsk()).toBe(false);
+  await radioPlayPause(undefined, deck);
+  expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+  expect(r.started).toBe(true);
+  expect(r.writer.wouldAsk()).toBe(true);
+  const { d } = r.writer as unknown as { d: import('./radio-writer.ts').WriterDeps };
+  let requests = 0;
+  d.mode = async () => 'desk';
+  d.front = async () => ({ stories });
+  d.takes = async () => ({takes: [], kept: {ids: [], handle: '', muted: []}});
+  d.clips = async () => [];
+  d.texts = async () => ({});
+  d.post = async () => { requests++; return 'event: done\ndata: {}\n\n'; };
+  const pulse = await radioPulse(undefined, deck);
+  expect(pulse.write).toBe(true);
+  await radioWrite(undefined, deck);
+  expect(requests).toBe(1);
+  expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+});
+
+for (const action of ['now', 'playAt', 'row']) {
+  test('manual playback arms refill before autoplay via ' + action, async () => {
+    const deck = native as never;
+    await queueAdd(undefined, deck, action === 'now' ? 'now' : 'next', 'story', '/p/s2', 'Story 2', '');
+    const r = await getRadio(undefined, deck, false);
+    if (action !== 'now') {
+      expect(r.writer.wouldAsk()).toBe(false);
+      if (action === 'playAt') await queueAct(undefined, deck, 'playAt', '0');
+      else await radioPageAct(undefined, deck, 'play', r.rt.store.ahead()[0].id, '');
+    }
+    expect(r.rt.store.onAir()?.source?.ref).toContain('/p/s2');
+    expect(r.started).toBe(true);
+    expect(r.writer.wouldAsk()).toBe(true);
+  });
+}
+
+// A late toggle must neither wake the previous writer nor start the new
+// account's programme. Fence the result after the actual sign-out path.
+for (const result of ['resumed', 'nothing'] as const) {
+  test('sign-out discards a pending Play result of ' + result, async () => {
+    const deck = native as never;
+    const old = await getRadio(undefined, deck, false);
+    let entered!: () => void, release!: () => void;
+    const pending = new Promise<void>(resolve => { entered = resolve; });
+    const answer = new Promise<void>(resolve => { release = resolve; });
+    old.rt.toggle = async () => { entered(); await answer; return result; };
+    const play = radioPlayPause(undefined, deck);
+    await pending;
+    await wipeRadio(undefined);
+    const fresh = await getRadio(undefined, deck, false);
+    expect(fresh).not.toBe(old);
+    const before = calls.filter(c => c.name === 'deckPlay').length;
+    release();
+    await play;
+    expect(calls.filter(c => c.name === 'deckPlay')).toHaveLength(before);
+    for (const r of [old, fresh]) {
+      expect(r.started).toBe(false);
+      expect(r.writer.wouldAsk()).toBe(false);
+      expect(r.rt.store.onAir()).toBeUndefined();
+    }
+  });
 }

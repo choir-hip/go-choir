@@ -100,7 +100,8 @@ describe('the Android Exact package', () => {
     expect(engine).toContain('override fun hasLiveSession()');
     expect(engine).toContain('"choir.deck"');
     const controller = read('DeckController.kt');
-    expect(controller.match(/engine\.stopItem\(\)/g)?.length).toBe(3);
+    // skip, remoteNext, failed clip locate, failed episode handoff, and the pre-locate stop of whatever was playing.
+    expect(controller.match(/engine\.stopItem\(\)/g)?.length).toBe(5);
     expect(controller).toContain('suspend fun foregrounded()');
     expect(controller).toContain('suspend fun backgrounded()');
     expect(read('DeckState.kt')).toContain('const val SESSION_GRACE_MS = 60_000L');

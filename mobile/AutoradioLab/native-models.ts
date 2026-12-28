@@ -14,7 +14,6 @@ export type NativeModel = {
 };
 
 export const ANDROID_NATIVE_MODELS = runtime.models as NativeModel[];
-export const TINY_VOCA_VOICES = ["F2", "M2"] as const;
 export const ANDROID_TTS_AVAILABLE = runtime.tts.available;
 
 export function qwen3ChatPrompt(system: string, listener: string): string {

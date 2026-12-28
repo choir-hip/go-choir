@@ -17,7 +17,7 @@ test "Settings, Voice and models on web: opens directly onto the ten speaking vo
   expect tree has "settings-voice-hugh"
   expect tree missing "mv-home"
   expect tree missing "mv-download-all"
-  expect tree missing "mv-voice-tiny-voca:F2"
+  expect tree missing "mv-voice-mesm:auto"
   expect tree missing "mv-voice-system"
   tap "settings-voice-maeve"
   clock data

@@ -18,3 +18,4 @@ exact-package/android/.jniLibs-*/
 AutoradioLab/modules/apple/Models_*.swift
 AutoradioLab/modules/apple/*.xcframework
 AutoradioLab/tiny-voca-resources/
+AutoradioLab/mesm-resources/

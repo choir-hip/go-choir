@@ -132,7 +132,12 @@ describe('C3 paused and locked', () => {
     expect(r.pulses).toBeLessThanOrEqual(20);
   });
   test('locked, sounding: the queue is not asked again, and the bar and the page only on the slow clock', async () => {
-    await getRadio(undefined, native as never); await playing(); front = false;
+    const radio = await getRadio(undefined, native as never); await playing(); front = false;
+    // The simulation has no writer service. Model an already supplied queue
+    // so this measures steady playback, not pending refill work.
+    radio.frontFresh = true;
+    radio.rt.store.pending.length = 0;
+    radio.writer.wouldAsk = () => false;
     const r = await simulate(60);
     expect(r.asks.qv, 'qv').toBeLessThanOrEqual(3);
     // The bar's run and the page's facts take the deck's state (`ds`) as an argument, as the contract says, and the deck's state is read on the slow clock (every 5 s) when nothing is in front: they are asked then and not each second.
@@ -183,6 +188,8 @@ describe('C4b the HAND-OFF rule: the next entry starts at once when one ends and
       await radioHold(undefined, deck as never);
       expect(played).toEqual(['a']);                                                // b is on the sheet, not on the deck (this deck holds nothing)
       if (slow) {                                                                   // the pulse is on the five-second clock: nothing sounds in front and nothing is due as far as it can tell (this deck cannot hold b)
+        r.frontFresh = true;
+        r.writer.wouldAsk = () => false;
         r.rt.store.pending.length = 0; const real = r.rt.needsWork.bind(r.rt); r.rt.needsWork = () => false;
         expect((await radioPulse(undefined, deck as never)).slow).toBe(true); r.rt.needsWork = real;
       }

@@ -92,6 +92,7 @@ const missedRouteIDs = new Set<string>();
 const routeFlights = new Map<string, { gen: number; p: Promise<boolean> }>();
 const askedFeeds = new Set<string>();
 const feedFlights = new Map<string, Promise<void>>();
+let failedSet = false;
 let asked = false, asking: Promise<void> | null = null;
 let clipMiss: { gen: number; p: Promise<boolean> } | null = null;
 let lastTick = 0;
@@ -102,7 +103,7 @@ let lastStory = '';
 /** For the sign-out test: how many clips are held in memory. */
 export const remembered = (): number => byID.size;
 
-export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
+export function forget(): void { byID.clear(); missedIDs.clear(); missedRouteIDs.clear(); routeFlights.clear(); askedFeeds.clear(); feedFlights.clear(); asked = false; failedSet = false; asking = null; clipMiss = null; lastTick = 0; lastStory = ''; }
 
 /** `whole`: the whole set's answer, whose order is the server's best-first; a part (a show's fetch) keeps the rank a clip already has, and a clip new to us ranks after the whole set. */
 function merge(clips: Clip[], whole = false): void { for (const c of clips) { byID.set(c.clipID, { ...c, rank: whole ? ++seq : (byID.get(c.clipID)?.rank ?? ++seq) }); clearMiss(c.clipID); } }
@@ -203,13 +204,28 @@ function ensureAll(): Promise<void> {
   asked = true;                                                       // once a retry: a failure is asked again by the next one, never on every draw
   const gen = accountGeneration();                                    // a clip set that lands after the account changed is not kept
   let mine!: Promise<void>;
-  mine = (async () => { try { const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body; if (gen === accountGeneration()) merge(parseClips(body), true); } catch { /* the route is missing or down: nothing, silently */ } finally { if (asking === mine) asking = null; } })();
+  mine = (async () => {
+    try {
+      const body = (await getJSON(CLIPS_PATH, { limit: 200 })).body;
+      if (gen !== accountGeneration() || asking !== mine) return;
+      if (!obj(body) || !Array.isArray(body.clips)) { failedSet = true; return; }
+      merge(parseClips(body), true);
+      failedSet = false;
+    } catch {
+      if (gen === accountGeneration() && asking === mine) failedSet = true;
+    } finally { if (asking === mine) asking = null; }
+  })();
   asking = mine;
   return mine;
 }
 
 /** The whole set as held, the server's best-first order: what the desk's writer copies a story's clips from (programme route `candidates[].clips`). One request for everything, shared with the story page. */
-export async function heldClips(): Promise<Clip[]> { await ensureAll(); return [...byID.values()].sort((a, b) => a.rank - b.rank); }
+export async function heldClips(): Promise<Clip[]> {
+  // A new writer batch is a retry opportunity even with no page refresh.
+  if (failedSet && !asking) asked = false;
+  await ensureAll();
+  return [...byID.values()].sort((a, b) => a.rank - b.rank);
+}
 
 export function row(c: Clip): Rows['rows'][number] {
   return { clipID: c.clipID, show: c.show, episode: c.episodeTitle, length: lengthLabel(c), quote: c.quote, story: c.storyTitle, episodeOnly: !usable(c.fingerprint) };

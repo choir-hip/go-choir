@@ -132,7 +132,7 @@ class NativeModelSelfTest(
             NativeRuntimeInfo("llama.cpp", "", "", 0, false)
         }
         val tts = try { models.ttsCapabilities() } catch (_: NativeModelException.Unavailable) {
-            NativeTtsCapabilities(false, "tiny-voca", emptyList(), "compiled native model runtime is missing")
+            NativeTtsCapabilities(false, "", emptyList(), "compiled native model runtime is missing")
         }
         val readiness = JSONArray()
         for (spec in NativeModelCatalog.models) readiness.put(JSONObject()
@@ -151,6 +151,6 @@ class NativeModelSelfTest(
             .put("readiness", readiness)
             .put("measurements", JSONArray(measurements))
             .put("ttsAvailable", tts.available)
-            .put("message", if (tts.available) "Native runtime ready." else "Native runtime ready; Tiny Voca synthesis is unavailable.")
+            .put("message", if (tts.available) "Native runtime ready." else "Native runtime ready; on-device speech synthesis is unavailable.")
     }
 }

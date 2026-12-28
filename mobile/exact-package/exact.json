@@ -94,7 +94,8 @@
       "requiresPreviousHeard": "bool",
       "segment": "string",
       "artwork": "string",
-      "clipRecord": "string"
+      "clipRecord": "string",
+      "voice": "string"
     },
     "DeckEvent": {
       "seq": "number",
@@ -212,7 +213,8 @@
       "runStages": "string[]",
       "enrol": "EnrolView",
       "modelRuns": "ModelRunView[]",
-      "modelTests": "ModelTestView[]"
+      "modelTests": "ModelTestView[]",
+      "includedVoice": "bool"
     },
     "OfferJobView": {
       "job": "string",
@@ -944,7 +946,8 @@
             "reason": ""
           },
           "modelRuns": [],
-          "modelTests": []
+          "modelTests": [],
+          "includedVoice": false
         }
       }
     },
@@ -1112,13 +1115,13 @@
       "answers": "VoiceCards",
       "substitute": {
         "default": {
-          "selected": "tiny-voca:F2",
+          "selected": "mesm:auto",
           "message": "",
           "cards": [
             {
-              "id": "tiny-voca:F2",
-              "name": "Tiny Voca F2",
-              "blurb": "American English \u00b7 included with Autoradio",
+              "id": "mesm:auto",
+              "name": "Natural rotation",
+              "blurb": "Rotates Heart, Miles, Maeve and Hadley \u00b7 Mesm, included with Autoradio",
               "sizeLabel": "Built in",
               "state": "ready",
               "note": "",
@@ -1126,13 +1129,13 @@
               "selected": true,
               "playing": false,
               "model": "",
-              "group": "Tiny Voca",
-              "credit": "Tiny Voca by Muhammed Nazeem, Core ML port by razorback16. Apache-2.0."
+              "group": "Mesm voices",
+              "credit": "Mesm TTS (Apache-2.0) \u2014 Heart, Miles, Maeve and Hadley bundled; engine and weights from mesmertech/mesm-tts."
             },
             {
-              "id": "tiny-voca:M2",
-              "name": "Tiny Voca M2",
-              "blurb": "American English \u00b7 included with Autoradio",
+              "id": "mesm:heart",
+              "name": "Heart",
+              "blurb": "American English \u00b7 Mesm, included with Autoradio",
               "sizeLabel": "Built in",
               "state": "ready",
               "note": "",
@@ -1140,8 +1143,8 @@
               "selected": false,
               "playing": false,
               "model": "",
-              "group": "Tiny Voca",
-              "credit": "Tiny Voca by Muhammed Nazeem, Core ML port by razorback16. Apache-2.0."
+              "group": "Mesm voices",
+              "credit": "Mesm TTS (Apache-2.0) \u2014 Heart, Miles, Maeve and Hadley bundled; engine and weights from mesmertech/mesm-tts."
             },
             {
               "id": "phonon:en_us_Zoey",

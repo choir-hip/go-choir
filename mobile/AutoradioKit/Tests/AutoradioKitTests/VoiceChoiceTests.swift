@@ -52,14 +52,21 @@ final class VoiceChoiceTests: XCTestCase {
         return out
     }
 
-    /// A registry with a fake neural stage "kokoro" (needs the kokoro model), a fake bundled voice "tiny-voca" (the fallback), and a plain "fixture-voice".
+    /// A registry with a fake neural stage "kokoro" (needs the kokoro model), a fake bundled Mesm voice "mesm" (the fallback), and a plain "fixture-voice".
     func registry(neural: FakeVoice?, bundled: FakeVoice, plain: FakeVoice? = nil) -> StageRegistry {
         let r = StageRegistry()
         if let neural {
             r.register(.voice, id: "kokoro", descriptor: StageDescriptor(displayName: "k", needsModels: [VoiceCatalog.kokoroModel])) { _ in neural }
         }
-        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Tiny Voca")) { _ in bundled }
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Mesm")) { _ in bundled }
         if let plain { r.register(.voice, id: "fixture-voice", descriptor: StageDescriptor(displayName: "p")) { _ in plain } }
+        return r
+    }
+    func registeredVoices() -> StageRegistry {
+        let r = StageRegistry.builtIn()
+        r.register(.voice, id: "mesm", descriptor: StageDescriptor(displayName: "Mesm")) { _ in FakeVoice(.ok) }
+        r.register(.voice, id: "kokoro", descriptor: StageDescriptor(displayName: "k", needsModels: [VoiceCatalog.kokoroModel])) { _ in FakeVoice(.ok) }
+        r.register(.voice, id: "pocket-tts", descriptor: StageDescriptor(displayName: "p")) { _ in FakeVoice(.ok) }
         return r
     }
     func config(_ voice: StageSetting) -> LabConfiguration { LabConfiguration(name: "t", stages: [.voice: voice]) }
@@ -67,14 +74,156 @@ final class VoiceChoiceTests: XCTestCase {
     func notes(_ l: EventLog) -> [String] { l.events.compactMap { if case .note(let n) = $0.event { return n } else { return nil } } }
 
     // 1, 2: the choice
-    func testFreshInstallDefaultsToBundledTinyVocaAndIgnoresAnOldAppleSelection() {
+    func testPreviewMustHaveTheAdvertisedVoice() throws {
+        let miles = try XCTUnwrap(VoiceCatalog.options.first { $0.id == "mesm:miles" })
+        XCTAssertFalse(miles.canPreview(withMesmCast: ["heart"]))
+        XCTAssertTrue(miles.canPreview(withMesmCast: ["heart", "miles"]))
+        XCTAssertFalse(VoiceCatalog.defaultOption.canPreview(withMesmCast: []))
+    }
+
+    func testFreshInstallDefaultsToBundledMesmAndIgnoresAnOldAppleSelection() {
         let s = VoiceChoiceStore(file: tmp().appendingPathComponent("v.json"))
-        XCTAssertEqual(s.current().id, "tiny-voca")
-        XCTAssertEqual(VoiceCatalog.option(matching: s.current())?.id, "tiny-voca:F2")
-        XCTAssertEqual(StageRegistry.listenerConfiguration().setting(.voice)?.id, "tiny-voca")
+        XCTAssertEqual(s.current().id, "mesm")
+        XCTAssertEqual(VoiceCatalog.option(matching: s.current())?.id, "mesm:auto")
+        XCTAssertEqual(StageRegistry.listenerConfiguration().setting(.voice)?.id, "mesm")
         s.save(StageSetting(id: "avspeech"))
         XCTAssertEqual(s.current(), StageRegistry.listenerConfiguration().setting(.voice))
         XCTAssertFalse(StageRegistry.builtIn().stages(.voice).contains { $0.id == "avspeech" })
+    }
+    func testWipeRefusesStaleSavesAndAllowsAFreshChoice() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        let s = VoiceChoiceStore(file: f)
+        let miles = StageSetting(id: "mesm", params: ["voice": .string("miles")])
+        XCTAssertTrue(s.save(miles))
+        let oldGeneration = s.generation
+        s.wipe()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.path))
+        XCTAssertFalse(s.save(miles, expecting: oldGeneration), "a save begun before the wipe is refused")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.path), "the stale save did not resurrect the file")
+        XCTAssertEqual(s.current(), VoiceCatalog.defaultOption.setting)
+        XCTAssertTrue(s.save(miles, expecting: s.generation), "a choice made after the wipe is saved")
+        XCTAssertEqual(s.current(), miles)
+    }
+
+    func testUnavailableMesmPinNormalizesAgainstInstalledCastForRuntimeAndResolver() throws {
+        let wren = StageSetting(id: "mesm", params: ["voice": .string("wren"), "speed": .number(1.2)])
+        let norm = VoiceChoiceStore.normalized(wren)
+        XCTAssertEqual(norm.id, VoiceCatalog.bundledStageID)
+        XCTAssertEqual(norm.params["voice"], .string("auto"), "wren is not in the installed compact cast")
+        XCTAssertEqual(norm.params["speed"], .number(1.2), "other Mesm parameters survive")
+        XCTAssertEqual(VoiceChoiceStore.normalized(StageSetting(id: "mesm", params: ["voice": .string("miles")])).params["voice"], .string("miles"))
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(StageSetting(id: "mesm", params: ["voice": .string("auto")]), requested: "wren").params["voice"], .string("auto"))
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(StageSetting(id: "mesm", params: ["voice": .string("auto")]), requested: "miles").params["voice"], .string("miles"))
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        try Data(#"{"id":"mesm","params":{"voice":"wren","speed":1.2}}"#.utf8).write(to: f)
+        let s = VoiceChoiceStore(file: f)
+        XCTAssertEqual(s.current().params["voice"], .string("auto"))
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("auto"), "boot normalizes saved wren")
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("auto"), "normalized pin is persisted")
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["speed"], .number(1.2))
+        var c = rt.configuration; c.set(.voice, wren); rt.setConfiguration(c)
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("auto"), "direct configuration normalizes wren")
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: wren).setting(.voice)?.params["voice"], .string("auto"))
+        let bundled = FakeVoice(.ok)
+        let r = registry(neural: nil, bundled: bundled)
+        XCTAssertTrue(try r.makeSpeaker(config(wren), log: log(), readiness: MemoryReadiness()) === bundled)
+    }
+
+    func testWipeSessionTokenFencesWritesEnteringDuringReset() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        let s = VoiceChoiceStore(file: f)
+        let miles = StageSetting(id: "mesm", params: ["voice": .string("miles")])
+        XCTAssertTrue(s.save(miles))
+        let old = s.writeToken()!
+        s.beginAccountReset()
+        XCTAssertNil(s.writeToken(), "a write entering after the generation bump but during reset gets no token")
+        XCTAssertFalse(s.save(miles, token: old), "an old session token is refused during reset")
+        XCTAssertFalse(s.save(miles), "a bare save entering during reset is fenced")
+        s.endAccountReset()
+        XCTAssertFalse(s.save(miles, token: old), "the old session token stays stale after reset completes")
+        let fresh = s.writeToken()!
+        XCTAssertTrue(s.save(miles, token: fresh), "the new session token can save")
+        XCTAssertEqual(s.current().params["voice"], .string("miles"))
+        XCTAssertTrue(s.isCurrent(fresh))
+    }
+
+    func testVoiceWriteEnteringDuringResetAfterGenerationBumpedIsFenced() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        rt.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("miles"))
+        var entered = false
+        rt.duringAccountResetForTesting = { [weak rt] in
+            entered = true
+            rt?.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+            rt?.setStage(.voice, id: "mesm")
+        }
+        rt.resetVoiceForAccountSwitch()
+        XCTAssertTrue(entered)
+        XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "writes entering during reset do not overwrite the reset config")
+        XCTAssertNil(rt.voiceStore.saved(), "writes entering during reset do not resurrect voice-choice.json")
+        rt.duringAccountResetForTesting = nil
+        rt.setVoice(VoiceCatalog.option(id: "mesm:miles")!)
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("miles"), "a choice made in the next session saves normally")
+    }
+
+    func testDirectRetiredConfigurationsAndSpeakersAreNormalizedToBundledRotation() throws {
+        let tiny = StageSetting(id: "tiny-voca", params: ["voice": .string("F2")])
+        let apple = StageSetting(id: "avspeech")
+        XCTAssertEqual(VoiceChoiceStore.normalized(tiny), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(VoiceChoiceStore.normalized(apple), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(VoiceChoiceStore.normalized(StageSetting(id: VoiceCatalog.bundledStageID)), StageSetting(id: VoiceCatalog.bundledStageID, params: ["voice": .string("auto")]))
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: tiny).setting(.voice), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: apple).setting(.voice), VoiceCatalog.defaultOption.setting)
+        XCTAssertEqual(StageRegistry.listenerConfiguration(voice: StageSetting(id: VoiceCatalog.bundledStageID)).setting(.voice)?.params["voice"], .string("auto"))
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        var c = rt.configuration; c.set(.voice, tiny); rt.setConfiguration(c)
+        XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "a direct retired configuration normalizes in setConfiguration")
+        let bundled = FakeVoice(.ok)
+        let r = registry(neural: nil, bundled: bundled)
+        XCTAssertTrue(try r.makeSpeaker(config(tiny), log: log(), readiness: MemoryReadiness()) === bundled)
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(tiny, requested: "miles").id, VoiceCatalog.bundledStageID)
+        XCTAssertEqual(ChoirApp.resolveVoiceSetting(tiny, requested: "miles").params["voice"], .string("miles"))
+    }
+
+    func testBareSavedMesmSettingNormalizesToNaturalRotationAtBoot() throws {
+        let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let f = dir.appendingPathComponent("voice-choice.json")
+        try Data(#"{"id":"mesm"}"#.utf8).write(to: f)
+        let s = VoiceChoiceStore(file: f)
+        XCTAssertNil(s.saved()?.params["voice"], "a bare StageSetting(id: mesm) has no voice parameter")
+        XCTAssertEqual(s.current().params["voice"], .string("auto"))
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+        XCTAssertEqual(rt.configuration.setting(.voice)?.params["voice"], .string("auto"), "boot treats a bare Mesm setting as natural rotation")
+        XCTAssertEqual(rt.voiceStore.saved()?.params["voice"], .string("auto"), "the normalized setting is persisted")
+        XCTAssertEqual(VoiceCatalog.option(matching: rt.configuration.setting(.voice)!)?.id, "mesm:auto")
+    }
+    func testStoredTinyVocaChoiceUpgradesToBundledMesmDefault() async throws {
+        for oldParam in ["F2", "M2"] {
+            let dir = tmp(); try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let f = dir.appendingPathComponent("voice-choice.json")
+            try #"{"id":"tiny-voca","params":{"voice":"\#(oldParam)"}}"#.write(to: f, atomically: true, encoding: .utf8)
+            let s = VoiceChoiceStore(file: f)
+            XCTAssertEqual(s.saved()?.id, "tiny-voca", "the old file is readable, but its stage is retired")
+            XCTAssertEqual(s.current(), VoiceCatalog.defaultOption.setting, "no known-stage list is needed to retire Tiny Voca")
+            XCTAssertEqual(s.current(knownStages: ["mesm", "kokoro"]), VoiceCatalog.defaultOption.setting)
+            XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: "tiny-voca", params: ["voice": .string(oldParam)])), nil)
+            let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
+            XCTAssertEqual(rt.configuration.setting(.voice), VoiceCatalog.defaultOption.setting, "launch configuration uses bundled Mesm natural rotation")
+            XCTAssertEqual(rt.configuration.setting(.voice)?.id, VoiceCatalog.bundledStageID)
+            XCTAssertEqual(rt.voiceStore.saved(), VoiceCatalog.defaultOption.setting, "boot persists the normalized stage")
+            XCTAssertEqual(VoiceCatalog.option(matching: rt.configuration.setting(.voice)!)?.id, "mesm:auto", "previews see natural rotation")
+            let speaker = try rt.registry.makeSpeaker(rt.configuration, log: rt.log, readiness: MemoryReadiness())
+            var synthesized = 0
+            for try await f in speaker.speak(AsyncStream<String> { $0.yield("Ready."); $0.finish() }) { synthesized += f.samples.count }
+            XCTAssertGreaterThan(synthesized, 0, "warmVoice/turn speakers resolve the bundled Mesm stage instead of a retired Tiny Voca stage")
+            XCTAssertNil(VoiceCatalog.options.first { $0.stageID == "tiny-voca" })
+        }
     }
     func testASavedChoiceSurvivesAndGarbageDoesNot() throws {
         let f = tmp().appendingPathComponent("v.json")
@@ -89,7 +238,7 @@ final class VoiceChoiceTests: XCTestCase {
     }
     func testAStageOnlySettingMeansItsFirstVoiceAndCatalogIdsAreUnique() {
         XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: "pocket-tts"))?.id, "pocket-tts:alba")
-        XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: VoiceCatalog.bundledStageID))?.id, "tiny-voca:F2", "the bundled stage's first voice is F2")
+        XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: VoiceCatalog.bundledStageID))?.id, "mesm:auto", "a stage-only bundled setting means natural rotation")
         XCTAssertNil(VoiceCatalog.option(matching: StageSetting(id: "avspeech")), "Apple speech is not a voice any more")
         XCTAssertNil(VoiceCatalog.option(matching: StageSetting(id: "kokoro", params: ["voice": .string("nobody")])))
         XCTAssertEqual(Set(VoiceCatalog.options.map(\.id)).count, VoiceCatalog.options.count)
@@ -100,21 +249,21 @@ final class VoiceChoiceTests: XCTestCase {
         let neural = FakeVoice(.ok), bundled = FakeVoice(.ok)
         let r = StageRegistry()
         r.register(.voice, id: "phonon", descriptor: StageDescriptor(displayName: "p", needsModels: [VoiceCatalog.phononModel])) { _ in neural }
-        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Tiny Voca")) { _ in bundled }
+        r.register(.voice, id: VoiceCatalog.bundledStageID, descriptor: StageDescriptor(displayName: "Mesm")) { _ in bundled }
         let l = log()
         _ = try r.makeSpeaker(config(VoiceCatalog.option(id: "phonon:en_us_Easton")!.setting), log: l, readiness: MemoryReadiness())
         XCTAssertTrue(notes(l).contains { $0.contains("not ready") && $0.contains(VoiceCatalog.phononModel) }, "\(notes(l))")
     }
     func testTheChoiceSurvivesARelaunchThroughTheRuntime() {
         let dir = tmp()
-        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner())
+        let rt = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
         XCTAssertEqual(rt.configuration.setting(.voice)?.id, VoiceCatalog.bundledStageID, "a fresh install speaks with the bundled voice")
         rt.setVoice(VoiceCatalog.option(id: "kokoro:am_adam")!)
         rt.setStage(.voice, id: "pocket-tts")                               // the Components page
-        let again = LabRuntime(supportDir: dir, session: NullSessionOwner())
+        let again = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
         XCTAssertEqual(again.configuration.setting(.voice)?.id, "pocket-tts", "a voice picked on the Components page is still picked after a relaunch")
         again.setVoice(VoiceCatalog.option(id: "kokoro:am_adam")!)
-        let third = LabRuntime(supportDir: dir, session: NullSessionOwner())
+        let third = LabRuntime(supportDir: dir, session: NullSessionOwner(), registry: registeredVoices())
         XCTAssertEqual(third.configuration.setting(.voice), VoiceCatalog.option(id: "kokoro:am_adam")!.setting)
     }
     func testReadinessIsRememberedAndForgotten() {
@@ -194,7 +343,7 @@ final class VoiceChoiceTests: XCTestCase {
         _ = await t.value
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(bundled.lines.isEmpty, "the listener cut in: the bundled voice must not take over the line")
-        XCTAssertFalse(notes(l).contains { $0.contains("bundled Tiny Voca speaks") })
+        XCTAssertFalse(notes(l).contains { $0.contains("bundled Mesm voices speak") })
     }
 
     // 8: other voices are returned as they are
@@ -283,11 +432,11 @@ final class VoiceSamplerTests: XCTestCase {
         for c in cards {
             XCTAssertFalse(c.group.isEmpty, "\(c.id) has no group to sit under")
             XCTAssertFalse(c.credit.isEmpty, "\(c.id) is offered with no credit")
-            if c.model.isEmpty { XCTAssertTrue(c.id.hasPrefix("tiny-voca:"), "only the bundled voice needs no model: \(c.id)") }
+            if c.model.isEmpty { XCTAssertTrue(c.id.hasPrefix("mesm:"), "only the bundled voices need no model: \(c.id)") }
             else { XCTAssertTrue(KnownModels.contains(c.model), "\(c.id) names a model the catalog lacks") }
         }
-        XCTAssertEqual(cards.first { $0.id == "tiny-voca:F2" }?.group, VoiceCatalog.bundledGroup, "the bundled cards group under Tiny Voca (the shared interface's voiceCards contract)")
-        XCTAssertEqual(cards.first { $0.id == "tiny-voca:F2" }?.credit, VoiceCatalog.bundledCredit)
+        XCTAssertEqual(cards.first { $0.id == "mesm:auto" }?.group, VoiceCatalog.bundledGroup, "the bundled cards group under Mesm voices (the shared interface's voiceCards contract)")
+        XCTAssertEqual(cards.first { $0.id == "mesm:auto" }?.credit, VoiceCatalog.bundledCredit)
         XCTAssertEqual(cards.first { $0.id == "kokoro:af_heart" }?.group, "Kokoro 82M")
         XCTAssertEqual(cards.first { $0.id == "phonon:en_us_Zoey" }?.group, "Phonon 31M")
         XCTAssertTrue(cards.first { $0.id == "pocket-tts:alba" }?.credit.contains("Kyutai") ?? false, "Pocket's CC BY credit comes from the catalog's own credit")
@@ -306,9 +455,9 @@ final class VoiceSamplerTests: XCTestCase {
     func testTheBundledVoiceNeedsNoDownload() async {
         let h = Host()
         let (s, _) = make(h)
-        XCTAssertEqual(s.cards().first { $0.id == "tiny-voca:F2" }?.state, "ready")
-        s.pick("tiny-voca:F2"); await settle()
-        XCTAssertEqual(h.said, ["tiny-voca:F2"])
+        XCTAssertEqual(s.cards().first { $0.id == "mesm:heart" }?.state, "ready")
+        s.pick("mesm:heart"); await settle()
+        XCTAssertEqual(h.said, ["mesm:heart"])
     }
     func testAnotherTapStopsThePreviousSampleAndOnlyTheNewestPlays() async {
         let h = Host(); h.sayDelay = 400_000_000
@@ -331,7 +480,7 @@ final class VoiceSamplerTests: XCTestCase {
         let h = Host()
         let (s, _) = make(h)
         s.pick("kokoro:af_bella"); await settle(100)
-        XCTAssertEqual(h.chosen, ["kokoro:af_bella"], "chosen at once; the radio speaks with bundled Tiny Voca until the model is ready")
+        XCTAssertEqual(h.chosen, ["kokoro:af_bella"], "chosen at once; the radio speaks with bundled Mesm voices until the model is ready")
         let c = s.cards().first { $0.id == "kokoro:af_bella" }!
         XCTAssertEqual(c.state, "needs"); XCTAssertTrue(c.note.contains("Download") && c.note.contains("above"), c.note); XCTAssertFalse(c.note.contains("Settings"))
         XCTAssertTrue(h.said.isEmpty)
@@ -385,7 +534,7 @@ final class VoiceSamplerTests: XCTestCase {
     // Phonon, an alternative to Kokoro (owner QA round 1, 2026-11-15: "Phonon as an alternative to Kokoro; I want to listen to and compare them").
     func testPhononIsAnAlternativeBesideKokoroAndNeverTheDefault() {
         let ids = VoiceCatalog.options.map(\.id)
-        XCTAssertEqual(VoiceCatalog.defaultOption.id, "tiny-voca:F2", "the bundled voice is the default; Phonon never is")
+        XCTAssertEqual(VoiceCatalog.defaultOption.id, "mesm:auto", "natural rotation of the bundled Mesm cast is the default; Phonon never is")
         let phonon = VoiceCatalog.options.filter { $0.stageID == "phonon" }
         XCTAssertEqual(phonon.count, 25, "every English Phonon voice of the pack's catalog")
         XCTAssertEqual(phonon.first?.id, "phonon:en_us_Easton", "the stage's own default voice first")
@@ -397,7 +546,7 @@ final class VoiceSamplerTests: XCTestCase {
         }
         let lastKokoro = ids.lastIndex { $0.hasPrefix("kokoro:") }!, firstPhonon = ids.firstIndex { $0.hasPrefix("phonon:") }!
         XCTAssertEqual(firstPhonon, lastKokoro + 1, "Phonon's cards sit right after Kokoro's so the two can be tapped back to back")
-        XCTAssertTrue(VoiceCatalog.neuralStageIDs.contains("phonon"), "a Phonon voice gets the readiness check and the fall back to bundled Tiny Voca")
+        XCTAssertTrue(VoiceCatalog.neuralStageIDs.contains("phonon"), "a Phonon voice gets the readiness check and the fall back to bundled Mesm voices")
         XCTAssertEqual(VoiceCatalog.options.last?.id, "pocket-tts:alba", "Pocket's card is last; the bundled cards, which need no download, are first")
         XCTAssertEqual(VoiceCatalog.option(matching: StageSetting(id: "phonon"))?.id, "phonon:en_us_Easton")
     }

@@ -118,6 +118,13 @@ public struct StageSetting: Codable, Sendable, Equatable {
     public var id: String
     public var params: [String: JSONValue]
     public init(id: String, params: [String: JSONValue] = [:]) { self.id = id; self.params = params }
+    private enum CodingKeys: String, CodingKey { case id, params }
+    /// A bare `StageSetting(id:)` may have been written without a `params` object by an older host; read it as empty parameters.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        params = try c.decodeIfPresent([String: JSONValue].self, forKey: .params) ?? [:]
+    }
 }
 
 /// A named choice of one implementation per stage, with parameters. Pure data.

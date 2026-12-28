@@ -10,10 +10,16 @@ phone than on the worker. Measured 2026-11-17 on 27 episodes with clips: all
 were constant bitrate and every host answered byte ranges. Code:
 `internal/podcastfp` (the definition, `Locate`, the tests), the worker in
 `internal/podcastworker` (`tracks.go`, `fprepair.go`), the platform in
-`internal/platform/podcast.go`. Conformance fixture:
+`internal/platform/podcast.go`; shared Exact Web in
+`mobile/AutoradioLab/clip-fingerprint.ts` and `clip-locator.ts`; iOS in
+`mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipFingerprint.swift` and
+`ClipLocator.swift`; Android in `mobile/exact-package/android/ClipFingerprint.kt`,
+`ClipLocator.kt` and `AndroidClipDecoder.kt`. Conformance fixture:
 [mobile/fixtures/podcast-clip-fingerprint-v1.json](../../mobile/fixtures/podcast-clip-fingerprint-v1.json).
-Status: built in lane `clip-fingerprint`, not deployed, no Swift implementation
-yet; nothing here has run on a phone.
+Status: Web, iOS and Android implementations exist and pass the fixture in
+their own suites; the iOS path is wired in the app, while the Web and Android
+paths have not been proved on a live host/device (see section 5 and
+[docs/problems/web-clip-fingerprint-cross-origin-and-host-support-2026-12-27.md](../problems/web-clip-fingerprint-cross-origin-and-host-support-2026-12-27.md)).
 
 ## 1. The definition (version 1)
 
@@ -85,9 +91,9 @@ measured peak 0.999). Time of the match in the window = `pos / 10`.
 top-level `start` and `end` are its identity and, for a repaired clip, seconds
 in an older file: the phone never plays from them. Steps:
 
-1. Fetch a window of the served file centred on the record's `start`:
-   `window_t0 = record.start - 240` (at least 0) to `record.start + 240`
-   (4 to 7 MB at 128 kbps), decode to 16 kHz mono, build the track.
+1. Fetch a window of the served file around the recorded excerpt:
+   `window_t0 = record.start - 300` (at least 0) to `record.end + 300`
+   and decode to 16 kHz mono to build the track. Web reads at most the requested range, up to 32 MiB, and checks MP3 frame duration before decoding (1,800 seconds including both margins). Whole-frame batches of about 20 seconds use a one-second reservoir lead-in. Only the final 16 kHz mono Int16 buffer spans the full window.
 2. Locate the head and the tail (both must be Found).
 3. `off_head = window_t0 + pos_head/10 - head_at` and
    `off_tail = window_t0 + pos_tail/10 - tail_at`.
@@ -187,9 +193,31 @@ refused and skipped for 6 hours). Deploy the platform first all the same.
 
 ## 5. What is not known
 
-- The Swift implementation, and whether AVFoundation's decode of an MP3 or an
-  AAC file correlates as well as ffmpeg's. Re-encodes at 64 kbps measured
-  peak 0.999 in Go; no phone audio was measured.
+- Web: a browser `fetch` with `Range` needs the podcast host to send CORS
+  headers; hosts that do not (`media.morningcrew.net`, `anchor.fm`'s
+  CloudFront landing, `spacenexus.us` in the 2026-12-27 public clip sample)
+  fail closed (`AUTORADIO clip locate ... ok=false why=fetch failed
+  (transport(Failed to fetch))`) and the deck fails the entry rather than
+  playing raw timestamps or the episode. Hosts that do send CORS still do not
+  expose `Content-Range`, so the Web monitor cannot see the live total for the
+  file-size-shift retry; the 300 s window covers the observed shifts without it.
+  A same-origin ranged proxy is the concrete missing server support; none
+  exists today.
+- Web decode was exercised in local headless Chrome over a CORS-enabled local
+  host with a synthetic non-musical MP3 and a +7.3 s lead (peak head 0.82,
+  margin 0.41, tail 0.86, offset 7.4 s); Safari/Firefox and live hosts are not
+  proved. A host that answers 200 (ignoring Range) is refused before the body.
+- Android: `ClipFingerprint.kt`, `ClipLocator.kt` and `AndroidClipDecoder.kt`
+  pass host-JVM tests with the shared conformance fixture and shifted
+  non-musical PCM fixtures, and the real `DeckController` integration
+  (prefetch, cut file, cancel/wipe, pause/seek, Keep listening, skip) is tested
+  on the host JVM; the MediaExtractor/MediaCodec decode and resampler in
+  `AndroidClipDecoder.kt` have not been compiled into or run on a device. Its
+  decode quality versus ffmpeg/AVFoundation is therefore unmeasured.
+- iOS: `ClipFingerprint.swift`/`ClipLocator.swift` pass their suite; whether
+  AVFoundation's decode of an MP3 correlates as well as ffmpeg's on real phone
+  audio is tracked by the phone reports (re-encode at 64 kbps measured peak
+  0.999 in Go; no phone audio measurement is recorded here).
 - Whether the quote's shift is the clip's shift when an ad sits between the
   quote and the clip's start; the phone's head/tail agreement check catches an
   ad inside the clip, not one between start and quote (the fingerprint is cut

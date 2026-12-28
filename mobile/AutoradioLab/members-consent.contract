@@ -35,7 +35,7 @@ members Autoradio
     sivTick = sivTick + 1
 
   // Settings > Voice and models (models.ts): asked again when the voice side's facts change (ovoice) or an agreement is recorded. Each press is one row's, or the one button's: the press is the agreement to the files listed with it.
-  resource dl = modelsPage(ovoice, cons.rev) as shape ModelsView else empty(jobs=[], rev=0, voiceReady=false, hearingReady=false, setupTotal="", voiceNote="", deviceNote="", storageWarning="", lines=[], voiceOffer=[], state="none", status="Checking this phone.", statusNote="", need=[], needIds="", needLabel="", needSource="", needMobile="", needBlocked="", storageLine="", unused=[], unusedIds="", unusedLabel="")
+  resource dl = modelsPage(ovoice, cons.rev) as shape ModelsView else empty(jobs=[], rev=0, voiceReady=false, includedVoice=false, hearingReady=false, setupTotal="", voiceNote="", deviceNote="", storageWarning="", lines=[], voiceOffer=[], state="none", status="Checking this phone.", statusNote="", need=[], needIds="", needLabel="", needSource="", needMobile="", needBlocked="", storageLine="", unused=[], unusedIds="", unusedLabel="")
   mutation dlm as shape ModelsView refreshes dl
   // "All models" is closed at first; the removal confirmation holds the ids it listed, so a list that changes takes the question away.
   state mdOpen = false

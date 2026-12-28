@@ -321,6 +321,14 @@ describe('O off-front clips are found by their story route', () => {
 });
 
 describe('H5 the writer\'s held set', () => {
+  test('writer retries a failed clip fetch on the next batch without a page refresh', async () => {
+    handler = () => new Response('', { status: 503 });
+    expect(await C.heldClips()).toHaveLength(0);
+    handler = () => new Response(JSON.stringify(body), { status: 200 });
+    const sets = await Promise.all([C.heldClips(), C.heldClips()]);
+    expect(sets.map(s => s.length)).toEqual([4,4]);
+    expect(calls).toHaveLength(2);
+  });
   test('heldClips asks the whole set once and returns the server\'s best-first order', async () => {
     const r = await C.heldClips();
     expect(calls.length).toBe(1); expect(calls[0]).toContain('/api/platform/podcast-clips?'); expect(calls[0]).toContain('limit=200');

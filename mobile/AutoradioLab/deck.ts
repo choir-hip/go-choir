@@ -23,6 +23,8 @@ export type DeckItem = {
   artwork: string;
   /** A podcast clip's server row as JSON (fingerprint included), when this audio item is a clip: native relocates the clip in the served file by fingerprint before playing. Empty for everything else. */
   clipRecord: string;
+  /** The speaking voice id shared code chose for this speech item with voice-choice.ts (pin wins, stable on replay, natural rotation otherwise); "" for audio or when no voice applies. */
+  voice: string;
 };
 
 /** `starting`: an item is on the deck and meant to play, but no sound is coming out yet (or has stopped coming out). Only the browser deck says it (deck-web.ts); the native decks never do. */
@@ -34,7 +36,7 @@ export const deckRunning = (why: DeckWhy): boolean => why === 'playing' || why =
 export type DeckEnd = 'finished' | 'skipped' | 'replaced' | 'stopped' | 'failed';
 
 export type DeckRemote = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek';
-export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry';
+export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry' | `clip-located offset_s=${string}`;
 
 export type DeckEvent = {
   seq: number;
@@ -74,7 +76,7 @@ export type DeckState = {
 };
 
 /** `deckAct` operations. `clearEnd`: the clip playing no longer ends (the episode goes on from where it is). `value` is the seconds for `seekTo` and `seekBy`, and for `trim` how many held items to keep (the rest are dropped). */
-export type DeckOp = 'pause' | 'resume' | 'stop' | 'skip' | 'seekTo' | 'seekBy' | 'trim' | 'clearEnd';
+export type DeckOp = 'pause' | 'resume' | 'stop' | 'skip' | 'seekStart' | 'seekTo' | 'seekBy' | 'trim' | 'clearEnd';
 
 /** The deck's generated @choir/autoradio package names (interface/deck.json); each answers the deck's state. `deckState` is also the live source the contract reads and hands to the pulse. */
 export const DECK_NAMES = ['deckState', 'deckPlay', 'deckEnqueue', 'deckAct', 'deckAck', 'deckWipe'] as const;
@@ -97,7 +99,8 @@ export type DeckPort = {
    * so the held list is made in order. Absent or -1: at the end. An id already held is removed first. One past DECK_HELD_MAX is refused (the state's
    * `held` shows it).
    */
-  enqueue(item: DeckItem, at?: number): Promise<DeckState>;
+  // Dispatch-only native sends have no snapshot. The next deckState tick owns it.
+  enqueue(item: DeckItem, at?: number): Promise<DeckState | undefined>;
   act(op: DeckOp, value?: number): Promise<DeckState>;
   /** Journal lines up to `seq` are posted: the deck forgets them. */
   ack(seq: number): Promise<DeckState>;
@@ -106,7 +109,7 @@ export type DeckPort = {
 };
 
 export const EMPTY_ITEM: DeckItem = {
-  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '', artwork: '', clipRecord: '',
+  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '', artwork: '', clipRecord: '', voice: '',
 };
 
 /** A DeckItem with every field present, so what crosses the interface never carries a missing one. */

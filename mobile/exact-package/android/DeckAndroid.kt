@@ -40,9 +40,17 @@ object DeckAndroid {
         val engine = DeckMediaEngine(context,
             remote = { command, seconds -> scope.launch { if (seconds == null) deck.remoteCommand(command) else deck.remoteSeek(seconds) } },
             focusRegained = { scope.launch { deck.systemMayResume() } })
+        val locator = ClipLocator(
+            fetcher = HttpUrlClipFetcher(),
+            decoder = AndroidClipDecoder(),
+            container = Mp3Container,
+            directory = File(context.cache, "autoradio-clips"),
+            log = { message -> android.util.Log.i("choir.deck", message) },
+        )
         deck = DeckController(DeckJournal(File(context.data, "deck-journal.json")), engine, scheduler, scope,
             isForeground = { context.visible },
-            log = { message -> android.util.Log.i("choir.deck", message) })
+            log = { message -> android.util.Log.i("choir.deck", message) },
+            locator = locator)
         return Controller(context).also { holder ->
             holder.deck = deck
             holder.published = deck.revision
@@ -75,7 +83,7 @@ object DeckAndroid {
         args.optString("id"), if (args.optString("kind") == "audio") "audio" else "speech",
         args.optString("title"), args.optString("show"), args.optString("document"), args.optString("paragraphs"), args.optString("url"),
         args.optDouble("start", 0.0), args.optDouble("end", 0.0), args.optInt("block", 0), args.optDouble("seconds", 0.0),
-        args.optBoolean("requiresPreviousHeard", false), args.optString("segment"), args.optString("artwork"), args.optString("clipRecord"),
+        args.optBoolean("requiresPreviousHeard", false), args.optString("segment"), args.optString("artwork"), args.optString("clipRecord"), args.optString("voice"),
     )
 
     private fun state(s: DeckState): JSONObject = JSONObject().put("why", s.why).put("item", s.item)

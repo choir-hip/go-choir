@@ -1,7 +1,7 @@
 // Keeping the deck's held items in the sheet's order: what to do so the deck holds the next items, and doing it through the deck port. The deck is the
 // evidence of what played (docs/reference/exact/deck.md); the verdicts are posted by the run sheet store (runsheet-store.ts), not from here. (The first design
 // of this file built posted ops from the deck's journal; it was never wired and is deleted, with its poster.)
-import { DECK_HELD_MAX, type DeckItem, type DeckPort } from './deck.ts';
+import { DECK_HELD_MAX, type DeckItem, type DeckPort, type DeckState } from './deck.ts';
 
 // ---- keeping the deck's held items in the sheet's order
 
@@ -20,12 +20,20 @@ export function heldPlan(held: string[], wanted: DeckItem[], max = DECK_HELD_MAX
 
 /** Make the deck hold `wanted`. The first `enqueue` already drops what follows its place, so a trim is only for a shorter list.
  *  When `currentHeld` is already known from a fresh `state()` read, pass it to avoid a redundant native bridge round-trip. */
-export async function syncHeld(port: DeckPort, wanted: DeckItem[], sent?: Map<string, string>, currentHeld?: string[]): Promise<void> {
-  const held = currentHeld ?? (await port.state()).held;
+export async function syncHeld(port: DeckPort, wanted: DeckItem[], sent?: Map<string, string>, currentHeld?: string[], current: () => boolean = () => true): Promise<DeckState | undefined> {
+  let latest = currentHeld ? undefined : await port.state();
+  const held = currentHeld ?? latest!.held;
+  if (!current()) return;
   const plan = heldPlan(held, wanted, undefined, sent);
   if (plan.enqueue.length === 0) {
-    if (held.length > plan.keep) await port.act('trim', plan.keep);
-    return;
+    if (held.length > plan.keep) return port.act('trim', plan.keep);
+    return latest;
   }
-  for (const e of plan.enqueue) { await port.enqueue(e.item, e.at); sent?.set(e.item.id, JSON.stringify(e.item)); }
+  for (const e of plan.enqueue) {
+    if (!current()) return;
+    latest = await port.enqueue(e.item, e.at);
+    if (!current()) return;
+    sent?.set(e.item.id, JSON.stringify(e.item));
+  }
+  return latest;
 }

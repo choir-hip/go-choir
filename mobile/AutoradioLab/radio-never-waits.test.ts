@@ -62,7 +62,7 @@ describe('a refused opening with nothing ahead', () => {
     d2.open(opening('p-new'));
     expect(cmds.filter((c) => c.kind === 'start').length).toBe(1);
     expect(s2.onAir()?.source?.ref).toBe('pub:r1');
-    expect(s2.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3']);
+    expect(s2.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3', 'pub:r4']);
     expect(s2.sheet.entries.filter((e) => e.state === 'heard').map((e) => e.id)).toEqual(['p-old']);
     expect(s2.entry('p-new')).toBeUndefined();
   });
@@ -81,15 +81,16 @@ describe('a refused opening with nothing ahead', () => {
     b.director.open(opening('p-new')); await idle();
     expect(deck.played.map((p) => p.title)).toEqual(['Full r1']);
     expect(b.store.sheet.entries.filter((e) => e.state === 'heard').map((e) => e.id)).toEqual(['p-old']);
-    expect(b.store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3']);
+    expect(b.store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3', 'pub:r4']);
   });
   test('N9 a story the listener removed or cleared does not come back', () => {
     d.open(opening()); d.finish('p-open', true);
-    expect(store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3']);
+    expect(store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3', 'pub:r4']);
     d.remove(0);                                                  // r2 is removed
     d.clearUpcoming();                                            // and r3 with the rest of Up next
-    d.finish(store.onAir()!.id, true);                            // r1 ends: only r4 is neither told nor removed
-    expect(store.onAir()?.source?.ref).toBe('pub:r4');
+    stories = [...front, {route: 'r5', title: 'Five'}];
+    d.finish(store.onAir()!.id, true);                            // only the new story remains
+    expect(store.onAir()?.source?.ref).toBe('pub:r5');
     d.finish(store.onAir()!.id, true);
     expect(store.onAir()).toBeUndefined();                        // r2 and r3 never came back
     expect(store.sheet.entries.some((e) => ['pub:r2', 'pub:r3'].includes(e.source?.ref ?? ''))).toBe(false);
@@ -103,7 +104,7 @@ describe('nothing ahead: the paper\'s front stories', () => {
     d.finish('p-open', true);
     const air = store.onAir();
     expect(air?.kind).toBe('page'); expect(air?.source?.ref).toBe('pub:r1'); expect(air?.placed_by).toBe('phone');
-    expect(store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3']);
+    expect(store.ahead().map((e) => e.source?.ref)).toEqual(['pub:r2', 'pub:r3', 'pub:r4']);
     expect(started().at(-1)?.source?.ref).toBe('pub:r1');
   });
   test('N3 the saved queue goes first: with something ahead nothing is filled', () => {
@@ -128,7 +129,7 @@ describe('nothing ahead: the paper\'s front stories', () => {
     d.open(opening());
     d.finish('p-open', true);
     const placed = store.pending.filter((p) => p.op === 'place' && p.entry?.source?.ref.startsWith('pub:'));
-    expect(placed.length).toBe(3); expect(placed.every((p) => p.by === 'phone' && !!p.reason)).toBe(true);
+    expect(placed.length).toBe(front.length); expect(placed.every((p) => p.by === 'phone' && !!p.reason)).toBe(true);
     const air = store.onAir()?.id;
     d.finish(air!, true);
     expect(store.entry(air!)?.state).toBe('heard');
@@ -189,4 +190,8 @@ describe('a restart keeps the saved queue', () => {
     deck2.end(); await b.pump(); await idle();
     expect(b.store.onAir()?.id).toBe('d-1');
   });
+});
+
+test('empty deck reserves a current story and seven upcoming stories', () => {
+  expect(frontFill(Array.from({length:12}, (_,i)=>({route:'r'+i,title:'Story '+i})), [])).toHaveLength(8);
 });

@@ -540,7 +540,12 @@ public actor TurnEngine {
     func runPipeline(_ t: Turn, transcript: String, endedAt: Double) async {
         let kids = TaskBag()
         await withTaskCancellationHandler {
-            await runPipelineBody(t, transcript: transcript, endedAt: endedAt, kids: kids)
+            // Child tasks inherit the turn's output lifetime through synthesis,
+            // including desk handover cues and delayed local answers.
+            let token = (env.playback as? ProgrammePlayer)?.audio.voiceToken(account: t.generation, epoch: t.epoch)
+            await LiveAudio.$producerToken.withValue(token) {
+                await runPipelineBody(t, transcript: transcript, endedAt: endedAt, kids: kids)
+            }
         } onCancel: { kids.cancelAll() }
         kids.cancelAll()
         if !Task.isCancelled {

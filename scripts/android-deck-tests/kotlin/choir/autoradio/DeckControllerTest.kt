@@ -307,6 +307,16 @@ class DeckControllerTest {
         assertEquals("releaseSession", r.engine.calls.last())
     }
 
+    @Test fun pauseAfterSessionRefusalStillLoadsItemOnResume() = runBlocking {
+        val r = rig(foreground = { false })
+        r.engine.prepareOk = false
+        assertFalse(r.deck.play(speech("held")))
+        r.deck.act("pause")
+        r.engine.prepareOk = true
+        r.deck.act("resume")
+        assertTrue(r.engine.calls.contains("speak:held"))
+    }
+
     @Test fun aBackgroundRefusalWaitsForTheForegroundAndThenRetriesOnce() = runBlocking {
         var fg = false
         val r = rig(foreground = { fg })
@@ -437,6 +447,7 @@ private class FakeEngine(var fail: Set<String> = emptySet()) : DeckEngine {
     override fun hasLiveSession(): Boolean = sessionLive
     override fun stopItem() { calls += "stopItem"; current = "" }
     override fun releaseSession() { calls += "releaseSession"; sessionLive = false }
+    override fun stopIfGeneration(expected: Long) { if (generation == expected) stopItem() }
     override suspend fun play(item: DeckItem, generation: Long): Boolean {
         holdPlay?.invoke()
         this.generation = generation; current = item.id

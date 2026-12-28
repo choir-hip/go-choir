@@ -26,6 +26,7 @@ import type { Entry } from './runsheet-model.ts';
 import { decodePlace, encodePlace, paragraphAt, placeDue, resumeText, shouldAutoplayOnLaunch, type ListenPlace } from './listen-place.ts';
 import { digestOf } from './radio-follow.ts';
 import { recordPlayback, type PlaybackAction } from './telemetry.ts';
+import { currentVoicePreference, pickSegmentVoice, VOICES } from './voice-choice.ts';
 
 /** A reason code only: never a raw message, URL or body. Known internal messages map to short codes; anything else is 'failed'. */
 function reasonCodeOf(s: string): string {
@@ -64,6 +65,12 @@ export type NativeFacts = {
   foreground: boolean;
   /** Live playback speed (0.5..3, default 1.0) from native `BarTracker.shared.speed`. */
   speed?: number;
+  /** Native voice cards' preference for Mesm: 'auto' or a pinned Mesm id; absent uses shared voice-choice.ts's own preference. */
+  voicePreference?: string;
+  /** Mesm voices installed in the app the native speaker can synthesize, when the host reports them. */
+  voiceAvailable?: readonly string[];
+  /** True when the host bundles only the four-voice compact Mesm cast (iOS 1.2). */
+  voiceCompact?: boolean;
 };
 export const NO_FACTS: NativeFacts = { turnOpen: false, remainder: '', position: { block: 0, seconds: 0 }, wants: false, foreground: true, speed: 1 };
 
@@ -177,6 +184,13 @@ export class RadioRuntime {
   private factsFresh = false;
   /** Per-entry measured 1.0x block durations from `DeckState.place` (Empirical-Bayes calibration for spoken seek bar). */
   private blockDurations: { id: string; digest: string; units: Map<number, { length: number; total: number }> } = { id: '', digest: '', units: new Map() };
+  /** Shared voice-choice.ts assignment state for native deck items (the same rules as deck-web.ts: bounded item replay map, no adjacent repeat); dies with this runtime on sign-out. */
+  private itemVoices = new Map<string, string>();
+  private lastAssignedVoice = '';
+  private castIndex = 0;
+  /** Voice-fact signature last seen; a pin/availability/cast change invalidates the held queue so keepHeld re-sends its items. */
+  private voiceSignature: string | undefined;
+  private voiceChanged = false;
   /** Cached 1.0x word-count prior for the current entry's handed text so 2 Hz polls never re-split the whole story. */
   private spokenPriorCache: { id: string; text: string; sec: number } = { id: '', text: '', sec: 0 };
   /** One-shot launch milestone markers (device ms) to prove first-sound latency in diagnostic reports. */
@@ -311,7 +325,7 @@ export class RadioRuntime {
     const st = await this.deck.state(); this.deckState = st;
     const air = this.store.onAir();
     const how = this.director.previous({ block: st.block, seconds: st.seconds, isRemoteAudio: air !== undefined && audioSpec(air) !== undefined });
-    if (how === 'seekStart') { if (air) this.note('seek', air.id, 'previous', { position: 0 }); await this.deck.act('seekTo', 0); }
+    if (how === 'seekStart') { if (air) this.note('seek', air.id, 'previous'); await this.deck.act('seekStart'); }
     else if (how === 'restart' && air) { this.note('recover', air.id, 'previous_restart'); const it = this.known.get(air.id); if (it) await this.deck.play(it); }
   }
   /** "Keep listening": the clip stops being a clip without restarting or rebuffering the stream (`clearEnd`); the episode goes on continuously from where it is. */
@@ -373,7 +387,7 @@ export class RadioRuntime {
     return run.then(async () => { let c: Promise<unknown>; do { c = this.chain; await c; } while (c !== this.chain); });
   }
 
-  private async refreshFacts(): Promise<void> { if (this.native) { try { this.facts = await this.native.facts(); } catch { /* keep the last */ } } }
+  private async refreshFacts(): Promise<void> { if (this.native) { try { this.noteFacts(await this.native.facts()); } catch { /* keep the last */ } } }
 
   /** Current playback position for the entry on air (used when voice turnOps skip an entry outside director.next). */
   airReport(): AirReport { return this.report(); }
@@ -620,6 +634,51 @@ export class RadioRuntime {
     try { return firstArtwork(this.resolvers.artwork?.(spec.episode_id, spec.show)); } catch { return ''; }
   }
 
+  private voiceFactsKey(f: NativeFacts): string {
+    const avail = f.voiceAvailable === undefined ? '*' : [...f.voiceAvailable].sort().join(',');
+    return `${f.voicePreference ?? ''}|${avail}|${f.voiceCompact === true ? 1 : 0}`;
+  }
+  private noteFacts(f: NativeFacts): void {
+    const key = this.voiceFactsKey(f);
+    if (this.voiceSignature !== undefined && key !== this.voiceSignature) this.voiceChanged = true;
+    this.voiceSignature = key;
+    this.facts = f;
+  }
+
+  /** Choose the speaking voice id for a speech item with shared voice-choice.ts (pin wins, remembered per item id, else natural rotation through the installed cast). Native only speaks the id. */
+  private withVoice(item: DeckItem): DeckItem {
+    if (item.kind !== 'speech') return item;
+    const available = this.facts.voiceAvailable === undefined ? undefined : new Set(this.facts.voiceAvailable);
+    const allowed = (id: string): boolean => available === undefined || available.has(id);
+    const rawPreference = this.facts.voicePreference ?? currentVoicePreference();
+    const pinned = VOICES.find((v) => v.id === rawPreference && allowed(v.id));
+    if (pinned) { this.lastAssignedVoice = pinned.id; return { ...item, voice: pinned.id }; }
+    const mapped = item.id ? this.itemVoices.get(item.id) : undefined;
+    if (mapped && allowed(mapped) && VOICES.some((v) => v.id === mapped)) { this.lastAssignedVoice = mapped; return { ...item, voice: mapped }; }
+    // An unavailable or non-Mesm pin is not passed to pickSegmentVoice (which would return it verbatim): rotation over the allowed cast instead.
+    const preference = VOICES.some((v) => v.id === rawPreference && allowed(v.id)) ? rawPreference : 'auto';
+    const exclude = available ? VOICES.filter((v) => !available.has(v.id)).map((v) => v.id) : undefined;
+    const picked = pickSegmentVoice({
+      itemId: item.id, segment: item.segment, preference,
+      lastVoiceId: this.lastAssignedVoice, castIndex: this.castIndex,
+      compact: this.facts.voiceCompact === true, exclude,
+    });
+    const voice = picked.voice.id;
+    if (!allowed(voice)) return { ...item, voice: '' };
+    this.castIndex = picked.nextIndex;
+    this.lastAssignedVoice = voice;
+    if (item.id) {
+      if (this.itemVoices.has(item.id)) this.itemVoices.delete(item.id);
+      this.itemVoices.set(item.id, voice);
+      while (this.itemVoices.size > 256) {
+        const oldest = this.itemVoices.keys().next().value;
+        if (oldest === undefined) break;
+        this.itemVoices.delete(oldest);
+      }
+    }
+    return { ...item, voice };
+  }
+
   /** One start at a time per entry: a pump and a replay can both see the deck without it. */
   private async startEntry(e: Entry, st: DeckState): Promise<void> {
     if (this.starting.has(e.id)) return;
@@ -676,19 +735,20 @@ export class RadioRuntime {
     if (videoPlayer) { this.welcomePending.delete(e.id); await this.stopForVideo(e); return; }
     if (!item) { this.welcomePending.delete(e.id); if (!notedError) this.note('error', e.id, reasonCodeOf(why)); console.log(`radio: ${e.id} did not start: ${why}`); this.director.failedToStart(e.id, why); return; }
     const savedResume = this.resumeAt.get(e.id);
+    const line = this.welcomePending.get(e.id);
+    this.welcomePending.delete(e.id);
+    // Opening the app on an entry under way: the welcome-back line plays first, so it gets the first voice of the rotation and the entry gets the next.
+    const leading = line ? this.withVoice(deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening', artwork: item.artwork })) : undefined;
+    if (item.kind === 'speech') item = this.withVoice(item);
     item = this.takeUp(e.id, item);
     this.known.set(e.id, item);
     this.startedAt.set(e.id, this.pumpCount);
     if (!this.launchPlayNoted) { this.launchPlayNoted = true; this.note('recover', e.id, 'launch_deck_play'); }
-    const line = this.welcomePending.get(e.id);
-    this.welcomePending.delete(e.id);
     let played: DeckState | undefined;
-    if (line) {
-      // Opening the app on an entry under way: say where we are first. The line is a deck item of its own (never on the sheet, never posted), and the entry is held right behind it so it rolls in with no gap.
-      const li = deckItem({ id: welcomeId(e.id), kind: 'speech', title: 'Welcome back', document: 'welcome:' + e.id, paragraphs: line, requiresPreviousHeard: false, segment: 'opening', artwork: item.artwork });
-      this.lead = { id: li.id, air: e.id, item, pump: this.pumpCount };
-      this.known.set(li.id, li);
-      played = await this.deck.play(li);
+    if (leading) {
+      this.lead = { id: leading.id, air: e.id, item, pump: this.pumpCount };
+      this.known.set(leading.id, leading);
+      played = await this.deck.play(leading);
       try { await this.deck.enqueue(item, 0); } catch { if (savedResume) this.resumeAt.set(e.id, savedResume); /* the line plays alone and the entry is started after it (`replayOnAir`) */ }
     } else played = await this.deck.play(item);
     if (played) { this.deckState = played; this.observePlace(played.place); }
@@ -781,7 +841,7 @@ export class RadioRuntime {
         if (!t) continue;                                           // YouTube-only: the deck plays on over it, and it stays ahead
         it = deckItem({ id: e.id, kind: 'audio', title: t.title, show: t.show, url: t.url, artwork: this.audioArtwork({ episode_id: t.episodeId, show: t.show }) });
       }
-      else if (SPEAKS.has(e.kind) && e.text) it = deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) });
+      else if (SPEAKS.has(e.kind) && e.text) it = this.withVoice(deckItem({ id: e.id, kind: 'speech', title: e.title, document: 'rs:' + e.id, paragraphs: stripCitations(e.text), requiresPreviousHeard: e.kind === 'transition' && !this.isClipLeadIn(e, ahead, i), segment: segmentOf(e.kind), artwork: firstImageOf(e.text) }));
       else if ((e.kind === 'clip' || (e.kind === 'episode' && !e.text)) && !e.source?.ref.startsWith('file:')) {
         const s = audioSpec(e);
         if (s) {
@@ -874,7 +934,7 @@ export class RadioRuntime {
     return Math.max(1, secPerChar * totalChars);
   }
   /** The native facts a caller has just read (the bridge's `getRadio`): kept as `refreshFacts` would keep them. */
-  useFacts(f: NativeFacts): void { this.facts = f; this.factsFresh = true; }
+  useFacts(f: NativeFacts): void { this.noteFacts(f); this.factsFresh = true; }
   /** One read of the deck and the native facts, no more (a mutation's last look, `radioHold`): the pump is `radioHold`'s. */
   /** The route of the on-air story whose words are not held, if any. The plan (not the entry's kind)
    *  says what is a story: `plan` turns a `page` whose ref is `pub:` into a story. */
@@ -994,6 +1054,7 @@ export class RadioRuntime {
     else if (air && !parked && this.deckState && this.deckState.item !== air.id && !this.leadOn(this.deckState) && why !== 'stopped' && !this.facts.turnOpen) return true;   // on air, not in the deck: the start must be sent again (an open turn is the turn's own business)
     if (this.deckState?.journal.some((l) => l.seq > this.lastSeq)) return true;               // lines the deck wrote that the pump has not read
     if (this.leadOn(this.deckState)) return false;      // the welcome-back line speaks with the entry held right behind it: the held list is not the sheet's next entries until the entry plays
+    if (this.voiceChanged && this.deckState && !parked && (!air || this.deckState.item === air.id)) return true;      // a pin or installed-cast change makes the held items' voices stale
     // While a relaunched entry is parked paused, the native deck has current == nil and why == empty: enqueueing ahead entries would immediately trigger Deck.playOn() out loud.
     const wanted = !parked && (this.director.wants || air) ? this.holdableIds() : [];
     const held = this.deckState?.held ?? [];
@@ -1004,19 +1065,38 @@ export class RadioRuntime {
   // therefore hold the next entries itself (up to Deck.heldMax, only those whose sound needs no fetch) and play on alone; this keeps that list full while shared code runs. Unrun on a locked phone.
   private async keepHeld(freshDeck = false): Promise<void> {
     const epoch = this.epoch;
-    const air = this.store.onAir();
-    const parked = Boolean(air && this.parked === air.id);
-    // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
-    if (parked || (air && this.deckState?.item !== air.id)) return;
-    const wanted = this.director.wants || air ? this.holdable() : [];
-    if (epoch !== this.epoch) return;
-    for (const w of wanted) this.known.set(w.id, w);
-    for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
-    for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
-    for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
-    try {
-      await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);
-    } catch { /* the deck did not answer: the next pump holds again */ }
+    while (epoch === this.epoch) {
+      const air = this.store.onAir();
+      const parked = Boolean(air && this.parked === air.id);
+      // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
+      if (parked || (air && this.deckState?.item !== air.id)) return;
+      const heldVoiceSignature = this.voiceSignature;
+      const wanted = this.director.wants || air ? this.holdable() : [];
+      if (epoch !== this.epoch) return;
+      for (const w of wanted) this.known.set(w.id, w);
+      for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
+      for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
+      for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
+      // A voice-fact change (pin, available cast, compactness) invalidates every item the deck already holds: force heldPlan to stop at the first id and re-enqueue all wanted items.
+      if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
+      try {
+        const current = () => epoch === this.epoch && heldVoiceSignature === this.voiceSignature;
+        const snapshot = this.deckState;
+        const updated = await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
+        if (epoch !== this.epoch) return;
+        if (current()) {
+          if (updated && snapshot === this.deckState) this.deckState = updated;
+          this.voiceChanged = false;
+          return;
+        }
+        // A bridge call already in flight may have committed. Read back before
+        // replacing its item, even if shared code will freeze after this pump.
+        const latest = await this.deck.state();
+        if (epoch !== this.epoch) return;
+        this.deckState = latest;
+        freshDeck = true;
+      } catch { return; /* the next pump holds again */ }
+    }
   }
 
   // ---- restart and sign-out ----
@@ -1166,11 +1246,14 @@ export class RadioRuntime {
     this.director.message = ''; this.director.messageAt = 0;
     this.pendingStarts = []; this.known.clear(); this.kept.clear(); this.dropWelcome();
     this.parked = undefined; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
+    this.itemVoices.clear(); this.lastAssignedVoice = ''; this.castIndex = 0;
+    this.voiceSignature = undefined; this.voiceChanged = false;
+    this.facts = NO_FACTS; this.factsFresh = false;
     try { await this.deck.act('stop'); } catch { /* the deck is gone */ }
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();
     if (this.placeStore) { try { await this.placeStore.remove(); } catch { /* the bridge's wipe removes the file too */ } }
-    this.facts = NO_FACTS; this.factsFresh = false; this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
+    this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
     this.onChange?.();
   }
 }

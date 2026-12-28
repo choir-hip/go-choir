@@ -11,7 +11,7 @@ import { ensureVoiceChoice } from './voice-choice.ts';
 import { currentWebSpeed } from './web-speed.ts';
 import { refusedHere } from './refused.ts';
 import { RadioRuntime, NO_FACTS, type NativeFacts, type Resolvers } from './radio-runtime.ts';
-import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, frontFill, validRoute } from './radio-writer.ts';
+import { BACKOFF_BASE_MS, BACKOFF_MAX_MS, Writer, ASK_DEADLINE_MS, phoneOpening, PROGRAMME_PATH, FILL_STORIES, frontFill, validRoute } from './radio-writer.ts';
 import { canonicalRoute, toldCanonicalRoutes } from './programme-model.ts';
 import { freshTaste, markSeenOnly, predictMetaEngagement, rankStoriesForListening, readTasteStrict, recordSignal, seenRouteSet, storyMetaOf, wipeTaste, writeTaste, type SeenOutcome, type SignalEvent, type SignalKind, type StoryMeta, type TasteState } from './radio-taste.ts';
 import { parseSurvey, SURVEY_FILE, surveyWriteSeq, type Pick as SurveyPick } from './onboarding-survey.ts';
@@ -151,6 +151,9 @@ async function readFacts(r: { inbox: string[] } & Partial<Radio>): Promise<Nativ
       // (spine.contract `posKey`) still gates there. The cost of being wrong is one more read a second, never a frozen position.
       foreground: o.foreground !== false,
       speed: num(o.speed) > 0 ? Math.min(3, Math.max(0.5, num(o.speed))) : 1,
+      voicePreference: str(o.voicePreference) || undefined,
+      voiceAvailable: Array.isArray(o.voiceAvailable) ? o.voiceAvailable.filter((v): v is string => typeof v === 'string') : undefined,
+      voiceCompact: o.voiceCompact === true,
       audio: str(a.url) !== '' ? { url: str(a.url), title: str(a.title), show: str(a.show), start: num(a.start), end: a.end === undefined ? undefined : num(a.end), episode_id: str(a.episode_id) || undefined, elapsed: num(a.elapsed) } : undefined,
       remote: rem.duration !== undefined ? { elapsed: num(rem.elapsed), duration: num(rem.duration) } : undefined,
     };
@@ -547,7 +550,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       return frontFill(state.front.stories, state.rt.store.sheet.entries, undefined, removed, seenRouteSet(state.taste));
     },
     onListenerSignal: (ev) => { recordRadioSignal(state, ev.kind, ev.entry, ev.report); },
-    onEntryStarted: (entry) => { recordStartForecast(state, entry); },
+    onEntryStarted: (entry) => { armWriter(state); recordStartForecast(state, entry); },
     onChange: () => { state.tick += 1; },
   });
   state.rt = rt;
@@ -658,7 +661,7 @@ async function makeRadio(storage: Store | undefined, native: NativeReader | unde
       const told = entries.filter((e) => e.state !== 'ahead').map((e) => e.title), held = new Set(entries.map((e) => e.id));
       const skip = toldCanonicalRoutes(entries);
       for (const k of seenRouteSet(state.taste)) skip.add(canonicalRoute(k));
-      return (await offlineStories(storage as never, { told, held, skip: (addr) => { const ck = canonicalRoute(addr); return ck !== '' && skip.has(ck); } }))
+      return (await offlineStories(storage as never, { told, held, limit: FILL_STORIES, skip: (addr) => { const ck = canonicalRoute(addr); return ck !== '' && skip.has(ck); } }))
         .map((l) => heldStory(l.id, l.title, l.text, l.address));
     },
     post: async (body) => {
@@ -930,7 +933,7 @@ async function holdInner(r: Radio, storage: Store | undefined): Promise<Pulse> {
   if (gone()) return EMPTY_PULSE;
   if (!r.started && r.rt.tookUp !== undefined && r.rt.store.onAir()?.id === r.rt.tookUp) {
     // The restore took up the entry that was on air at the kill (playing, or waiting for Play): the radio is on as it was, with no opening, and the desk is asked from now on.
-    r.started = true; r.writer.openAhead(false);
+    armWriter(r);
   }
 
   await r.rt.pump({ freshFacts: true });
@@ -1115,17 +1118,26 @@ async function openEpisodeOf(r: Radio): Promise<void> {
   try { await later({ op: 'openPage', address, title: 'Episode' }); } catch { /* the page did not open */ }
 }
 
+// Every new on-air item reaches the director's start hook, including queue
+// gestures and native commands. A resume can keep the same item and skip it.
+function armWriter(r: Radio): void {
+  if (radio !== r || r.started) return;
+  r.started = true;
+  r.writer.openAhead(false);
+}
+
 async function radioPlayPauseOf(r: Radio): Promise<void> {
   const how = await r.rt.toggle();
+  if (radio !== r) return;
   if (how === 'nothing') await openRadioOf(r);
+  else if (how === 'resumed') armWriter(r);
 }
 
 /** The launch's start (`radioHold`): a programme the last launch left (on air or ahead) goes on, in its order, with no opening put in front of it; with none, the radio opens. */
 async function startRadioOf(r: Radio): Promise<void> {
   const air = r.rt.store.onAir();
   if (!air && r.rt.store.ahead().length === 0) { await openRadioOf(r); return; }
-  r.started = true;
-  r.writer.openAhead(false);                                 // the desk is asked from now on (the pulse starts the ask)
+  armWriter(r);
   if (!air) r.rt.director.advanceIfIdle();                   // the saved queue's first entry goes on air (a transition whose neighbours are gone is dropped on the way)
   await r.rt.pump({ freshFacts: true });
 }
@@ -1150,8 +1162,7 @@ async function openRadioOf(r: Radio): Promise<void> {
   if (radio !== r) return;
   const lines = r.front.lines;
   r.rt.director.open(phoneOpening(lines, clockNow(), -clockNow().getTimezoneOffset(), mintId('p-')));
-  r.writer.openAhead(false);
-  r.started = true;
+  armWriter(r);
   await r.rt.pump({ freshFacts: true });
 }
 

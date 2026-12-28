@@ -228,7 +228,7 @@ public final class LiveAudio: @unchecked Sendable {
     public func quiesce() {
         guard running, !virtual else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         takeDown()
     }
@@ -288,7 +288,7 @@ public final class LiveAudio: @unchecked Sendable {
         } catch {
             Self.printFault("engine wake from pause failed", error)
         }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         takeDown()
         down = true
@@ -311,7 +311,7 @@ public final class LiveAudio: @unchecked Sendable {
         guard !virtual, bus != nil else { return }
         engineGate.lock(); defer { engineGate.unlock() }
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         running = false; micActive = false
         nodeStopped = true; releaseWaiters(); replaceEngine()
@@ -323,7 +323,7 @@ public final class LiveAudio: @unchecked Sendable {
     private func replaceEngine() {
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
         // Whoever waits on the old nodes carries on from the playhead (a changed generation), never "played through".
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         releaseWaiters()
         let old = engine
         if old.isRunning { old.stop() }
@@ -333,15 +333,36 @@ public final class LiveAudio: @unchecked Sendable {
         observe()
     }
 
+    // Explicit transport stops invalidate producers. Route restarts instead use
+    // generation to continue the same programme from its frozen offset.
+    private let programmeStops = Locked<Int>(0)
+    private var voiceStops = 0 // engineGate
+    private var explicitVoiceStops = 0
+    private var streams: [UUID: Task<Void, Never>] = [:]
+
+    private func invalidateVoiceStreams() {
+        voiceStops &+= 1
+        let old = streams
+        streams.removeAll()
+        for task in old.values { task.cancel() }
+    }
+
+    // Every node replacement or interruption invalidates the voice stream.
+    // Programme buffers can recover their offset, a voice stream cannot.
+    private func invalidateEngineOutput() {
+        invalidateVoiceStreams()
+        lock.lock(); generation += 1; lock.unlock()
+    }
+
     public func stop() {
-        if virtual { running = false; micActive = false; virtualPaused = true; return }
-        defer { releaseWaiters() }
-        wantPlaying = false                              // also when the engine is down: a block must not ask for it back after a stop
-        guard running else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+        programmeStops.write { $0 &+= 1 }
+        explicitVoiceStops &+= 1
+        invalidateVoiceStreams()
         wantPlaying = false
-        programmeNode.stop(); voiceNode.stop(); nodeStopped = true
+        if virtual { running = false; micActive = false; virtualPaused = true; releaseWaiters(); return }
+        guard running else { releaseWaiters(); return }
+        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
         takeDown()
     }
 
@@ -531,9 +552,9 @@ public final class LiveAudio: @unchecked Sendable {
 
     /// The system took the session (a call): stop pretending the engine runs.
     public func interrupted() {
-        guard !virtual else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
+        if virtual { releaseWaiters(); return }
         freezePlayhead()
         if running { takeDown() }
         down = true
@@ -565,7 +586,25 @@ public final class LiveAudio: @unchecked Sendable {
             if !voiceIsSpeaking && !micActive && engine.isRunning { engine.pause() }
         }
     }
-    public func programmeStop() { wantPlaying = false; if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() } }
+    public func programmeStop() {
+        engineGate.lock(); defer { engineGate.unlock() }
+        wantPlaying = false
+        programmeStops.write { $0 &+= 1 }
+        if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() }
+    }
+
+    var beforeProgrammeScheduleForTesting: (@Sendable () -> Void)?
+
+    // Stop and output commit share the gate. If stop wins, stale work cannot
+    // schedule. If output wins, stop removes its buffer before returning.
+    func commitProgrammeBuffer(valid: () -> Bool, schedule: () -> Void) -> Bool {
+        let token = programmeStops.read { $0 }
+        beforeProgrammeScheduleForTesting?()
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard !Task.isCancelled, programmeStops.read({ $0 == token }), valid() else { return false }
+        schedule()
+        return true
+    }
     /// Speed of the programme, 0.5 to 3, pitch kept (`PlaybackSpeed`). Applies at once, also to what is already scheduled. The time-pitch
     /// unit takes 1/32 to 32, so 3 is well inside it; every voice is played through this unit, so none has a lower ceiling.
     public func setProgrammeRate(_ r: Double) {
@@ -585,10 +624,41 @@ public final class LiveAudio: @unchecked Sendable {
     }
     /// A block starts or is skipped: the old position answers for nothing.
     public func clearPlayhead() { lock.lock(); playhead = nil; lock.unlock() }
+    /// Tests: runs before playProgramme installs/reschedules a playhead so a reset can be interleaved at that exact point.
+    var beforePlayheadInstallForTesting: (@Sendable () -> Void)?
 
     public func setProgrammeVolume(_ v: Float) { volume = v; virtualVolume = v; if !virtual && running { programmeNode.volume = v } }
 
     // MARK: Playing
+
+    public struct VoiceToken: Sendable {
+        fileprivate let explicitStop: Int
+        fileprivate let stop: Int
+        fileprivate let account: Int
+        fileprivate let epoch: Int
+    }
+    @TaskLocal static var producerToken: VoiceToken?
+
+    public func voiceToken(account: Int = AccountWipe.generation, epoch: Int = TurnGate.shared.epoch) -> VoiceToken {
+        engineGate.lock(); defer { engineGate.unlock() }
+        return VoiceToken(explicitStop: explicitVoiceStops, stop: voiceStops, account: account, epoch: epoch)
+    }
+
+    // Only a not-yet-started preview may bind to the node created by start().
+    // Never renew an explicit stop, account generation or sign-out epoch.
+    public func bindAfterStartup(_ request: VoiceToken) -> VoiceToken? {
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard !Task.isCancelled, explicitVoiceStops == request.explicitStop,
+              request.account == AccountWipe.generation, TurnGate.shared.admits(request.epoch) else { return nil }
+        return voiceToken(account: request.account, epoch: request.epoch)
+    }
+
+    func commitVoiceFrame(_ token: VoiceToken, schedule: () -> Void) -> Bool {
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard token.stop == voiceStops, token.account == AccountWipe.generation, TurnGate.shared.admits(token.epoch), !Task.isCancelled, virtual || running else { return false }
+        schedule()
+        return true
+    }
 
     private func startVoiceNodeIfRunning() {
         engineGate.lock(); defer { engineGate.unlock() }
@@ -596,17 +666,45 @@ public final class LiveAudio: @unchecked Sendable {
     }
 
     /// Play voice frames now (acknowledgement, holding lines). Returns when the last frame has been heard.
-    public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line") async {
+    public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line", producer: VoiceToken? = nil) async {
+        let token = producer ?? Self.producerToken ?? voiceToken()
+        let id = UUID()
+        // Register before the consumer can wait on the first frame. Cancelling
+        // the task also ends AsyncThrowingStream iteration for a silent source.
+        var consumer: Task<Void, Never>?
+        guard commitVoiceFrame(token, schedule: {
+            let task = Task { await self.consumeVoice(frames, reason: reason, token: token) }
+            streams[id] = task
+            consumer = task
+        }), let task = consumer else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: { task.cancel() }
+        removeVoiceStream(id)
+    }
+
+    private func removeVoiceStream(_ id: UUID) {
+        engineGate.lock(); defer { engineGate.unlock() }
+        streams[id] = nil
+    }
+
+    private func consumeVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String, token: VoiceToken) async {
+        guard commitVoiceFrame(token, schedule: {}) else { return }
         voiceBegan(reason: reason)
         defer { voiceEnded() }
         if virtual {
             var secs = 0.0
-            do { for try await f in frames { secs += f.duration } } catch {}
+            do {
+                for try await f in frames {
+                    guard commitVoiceFrame(token, schedule: {}) else { return }
+                    secs += f.duration
+                }
+            } catch { return }
             try? await Task.sleep(nanoseconds: UInt64(min(secs, 30) * 1e9))
             return
         }
         let rs = Resampler(rate: LiveAudio.playRate)
-        startVoiceNodeIfRunning()
+        guard commitVoiceFrame(token, schedule: { startVoiceNodeIfRunning() }) else { return }
         let gate = NSLock()
         var pending = 0
         var finished = false
@@ -622,10 +720,12 @@ public final class LiveAudio: @unchecked Sendable {
                 guard running, let inb = monoBuffer(f.samples, rate: f.sampleRate) else { continue }
                 let s = rs.convert(inb)
                 guard let ob = monoBuffer(s, rate: LiveAudio.playRate), ob.frameLength > 0 else { continue }
-                gate.lock(); pending += 1; scheduledSeconds += Double(ob.frameLength) / LiveAudio.playRate; gate.unlock()
-                voiceNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in
-                    gate.lock(); pending -= 1; gate.unlock(); settle()
-                }
+                guard commitVoiceFrame(token, schedule: {
+                    gate.lock(); pending += 1; scheduledSeconds += Double(ob.frameLength) / LiveAudio.playRate; gate.unlock()
+                    voiceNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in
+                        gate.lock(); pending -= 1; gate.unlock(); settle()
+                    }
+                }) else { return }
             }
         } catch {}
         gate.lock(); finished = true; let done = pending == 0; let secs = scheduledSeconds; gate.unlock()
@@ -641,8 +741,10 @@ public final class LiveAudio: @unchecked Sendable {
 
     /// Stop the voice node at once and release whoever waits on it (the listener spoke over the radio).
     public func stopVoice() {
-        guard !virtual, running else { return }
-        voiceNode.stop()
+        engineGate.lock(); defer { engineGate.unlock() }
+        explicitVoiceStops &+= 1
+        invalidateVoiceStreams()
+        if !virtual && running { voiceNode.stop() }
         releaseVoiceWaiters()
     }
 
@@ -651,30 +753,50 @@ public final class LiveAudio: @unchecked Sendable {
     /// True when the block was played (to its end, or until a transport change stopped it); false when the engine is down and could not be made
     /// ready (or the wait was cancelled while it was down): nothing was heard, and the caller must not count it as heard.
     @discardableResult
-    func playProgramme(_ samples: [Float], rate: Double, tag: Int = -1, gen docGen: Int = 0) async -> Bool {
-        lock.lock(); samplesHanded += samples.count; lock.unlock()
+    func playProgramme(_ samples: [Float], rate: Double, tag: Int = -1, gen docGen: Int = 0, validate: (@Sendable () -> Bool)? = nil) async -> Bool {
+        let token = programmeStops.read { $0 }
+        let valid: @Sendable () -> Bool = { [self] in
+            programmeStops.read { $0 == token } && (validate?() ?? true)
+        }
+        guard valid() else { return false }
+        beforePlayheadInstallForTesting?()
+        lock.lock()
+        guard valid() else { lock.unlock(); return false }
+        samplesHanded += samples.count
+        lock.unlock()
         if virtual {
             let total = Int(Double(samples.count) / rate * LiveAudio.playRate)
-            lock.lock(); var h = Playhead(tag: tag, totalFrames: total); h.frozen = 0; h.docGen = docGen; playhead = h; lock.unlock()
+            lock.lock()
+            guard valid() else { lock.unlock(); return false }
+            var h = Playhead(tag: tag, totalFrames: total); h.frozen = 0; h.docGen = docGen; playhead = h
+            lock.unlock()
             var played = 0.0                                      // source seconds
             let length = Double(samples.count) / rate
             // A block always ends: a virtual engine that stays paused gives up at ten times the block's own length (and at least a minute).
             let deadline = Date().addingTimeInterval(max(60, length * 10))
             while played < length, !Task.isCancelled, Date() < deadline {
                 try? await Task.sleep(nanoseconds: 50_000_000)
+                guard valid() else { return false }
                 if !virtualPaused {
                     lock.lock(); let sp = self.rate; lock.unlock()
                     played = min(length, played + 0.05 * sp)
-                    lock.lock(); if playhead?.tag == tag { playhead?.frozen = Int(played * LiveAudio.playRate) }; lock.unlock()
+                    lock.lock()
+                    guard valid() else { lock.unlock(); return false }
+                    if playhead?.tag == tag { playhead?.frozen = Int(played * LiveAudio.playRate) }
+                    lock.unlock()
                 }
             }
-            return true
+            return valid()
         }
         guard let inb = monoBuffer(samples, rate: rate) else { return true }
         let all = Resampler(rate: LiveAudio.playRate).convert(inb)
-        lock.lock(); var h = Playhead(tag: tag, totalFrames: all.count); h.docGen = docGen; playhead = h; lock.unlock()
+        lock.lock()
+        guard valid() else { lock.unlock(); return false }
+        var h = Playhead(tag: tag, totalFrames: all.count); h.docGen = docGen; playhead = h
+        lock.unlock()
         var offset = 0
         while offset < all.count, !Task.isCancelled {
+            guard valid() else { return false }
             // The engine is down. A restart that is under way is waited for a moment; otherwise the host is asked to bring it back (it
             // refuses when the listener paused, stopped, or another app has the session). No sleeping to pass time: a block that cannot
             // sound says so at once.
@@ -687,11 +809,15 @@ public final class LiveAudio: @unchecked Sendable {
                 let up = await onNeedsEngine?() ?? false
                 if !up || !running { print("AUTORADIO block gives up: the engine is not available, nothing was heard"); return false }
             }
+            guard valid() else { return false }
             if Task.isCancelled { return !running ? false : true }
             lock.lock(); let gen = generation; lock.unlock()
             guard let ob = monoBuffer(Array(all[offset...]), rate: LiveAudio.playRate), ob.frameLength > 0 else { return true }
             let base = renderedFrames()
-            lock.lock(); if playhead?.tag == tag { playhead?.reschedule(from: offset, base: base) }; lock.unlock()
+            lock.lock()
+            guard valid() else { lock.unlock(); return false }
+            if playhead?.tag == tag { playhead?.reschedule(from: offset, base: base) }
+            lock.unlock()
             // Resumed exactly once by: the buffer played, any stop or restart of the nodes or the engine (releaseWaiters), or the
             // task being cancelled. A stopped node never calls the completion, so without these the wait would hang for good.
             let once = Once<Void>()
@@ -700,18 +826,23 @@ public final class LiveAudio: @unchecked Sendable {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                     once.arm(c)
-                    programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
-                    engineGate.lock()
-                    if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
-                    engineGate.unlock()
+                    let accepted = commitProgrammeBuffer(valid: {
+                        self.lock.lock(); let sameEngine = self.generation == gen; self.lock.unlock()
+                        return sameEngine && valid()
+                    }) {
+                        programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
+                        if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
+                    }
+                    if !accepted { once.resume(()) }
                 }
             } onCancel: { once.resume(()) }
             waiters.write { $0[wid] = nil }
+            guard valid() else { return false }
             lock.lock(); let now = generation; let frozen = playhead?.tag == tag ? playhead?.frozen : nil; lock.unlock()
             if now == gen { return true }      // played through, or stopped by a transport change
             offset = frozen ?? offset          // the engine restarted mid-buffer: continue from what was rendered
         }
-        return true
+        return valid()
     }
 }
 
@@ -723,8 +854,10 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     let audio: LiveAudio
     let registry: StageRegistry
     let log: EventLog
-    private let lock = NSLock()                 // guards `configuration` and `queue`
+    private let lock = NSLock()                 // guards `configuration`, `documentVoice` and `queue`
     private var configuration: LabConfiguration
+    /// The voice for the current spoken document (per-segment rotation) or nil to use the listener's configured voice.
+    private var documentVoice: StageSetting?
     /// Everything the transport changes and the loop, the bar, the lock screen and the engine read, behind one lock (the repair of
     /// the app review: `document` was replaced from a revision while the loop indexed it). Never held across an await or a call out.
     private struct State {
@@ -741,6 +874,11 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         var loop: Task<Void, Never>?
         var epoch = 0                           // bumped by every start: a loop that is no longer the current one writes nothing
         var docGen = 0                          // bumped when the document is replaced or revised: a playhead scheduled under another one is not this document's
+        /// Bumped by account reset: old loops, lookaheads, prefetches and playheads can never commit into the next session.
+        var resetEpoch: UInt64 = 0
+        /// The one lookahead/prefetch synthesis slot (key, optional document generation, task), guarded by the same lock as the state
+        /// so a reset and an install cannot race.
+        var ahead: Ahead?
         /// Cached remainder for `(docGen, blockIndex)` so `radioFacts()` never re-joins the entire story on every poll (voice/audio fast path).
         var remainderCache: (gen: Int, index: Int, text: String?)?
         /// The lock-screen picture for the deck item spoken as `artworkDoc`: an https address, or "" for the app icon. It belongs to that document only: another document (or the empty one) has none.
@@ -781,6 +919,9 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     public var onLevel: (@Sendable (PlayLevel) -> Void)?
     /// Tests only: runs in the loop after its last look at the document and before the write that ends it (the window of review finding R3).
     var beforeLoopTail: (@Sendable () -> Void)?
+    /// Tests: interleave an account reset at the exact commit point of a lookahead or prefetch installation.
+    var beforeLookaheadInstallForTesting: (@Sendable () -> Void)?
+    var beforePrefetchInstallForTesting: (@Sendable () -> Void)?
     /// A playback loop is running (it ended dry, or was never started, when false).
     var loopIsActive: Bool { st.read { $0.loop != nil } }
     public var dipVolume: Float = 0.25
@@ -793,11 +934,16 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
         installRemoteCommands()
     }
     public func setConfiguration(_ c: LabConfiguration) { lock.lock(); configuration = c; lock.unlock() }
+    private func effectiveConfiguration() -> LabConfiguration {
+        lock.lock(); var cfg = configuration; let voice = documentVoice; lock.unlock()
+        if let voice { cfg.set(.voice, voice) }
+        return cfg
+    }
     /// The chosen voice, as the cache keys it: a changed voice is another key.
-    public var voiceKey: String { lock.lock(); defer { lock.unlock() }; return String(describing: configuration.setting(.voice)) }
+    public var voiceKey: String { let cfg = effectiveConfiguration(); return String(describing: cfg.setting(.voice)) }
     /// Load the chosen voice by making one short line (never played).
     public func warmVoice() async -> Bool {
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let cfg = effectiveConfiguration()
         var why = ""
         return await synthesize("Ready.", with: cfg, why: &why) != nil
     }
@@ -867,9 +1013,11 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     }
 
     /// Per-document state dies with the document: the block index and where the loop ran dry (`resumeAt`).
-    public func setDocument(_ d: ProgrammeDocument) {
+    public func setDocument(_ d: ProgrammeDocument, voice: StageSetting? = nil) {
+        lock.lock(); documentVoice = voice; lock.unlock()
         let prepared = Self.withFastLeadBlock(d)
         st.write { $0.document = prepared; $0.blockIndex = 0; $0.resumeAt = nil; $0.docGen += 1; $0.remainderCache = nil; if $0.artworkDoc != d.id { $0.artworkDoc = ""; $0.artworkURL = "" } }
+        cancelDocLookahead()
     }
 
     /// The picture the lock screen and the Dynamic Island show while the document `id` plays ("" for the app icon). Set before `setDocument`; a different document drops it.
@@ -878,15 +1026,26 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     public var artworkURL: String { st.read { $0.document.id == $0.artworkDoc ? $0.artworkURL : "" } }
 
     /// Pre-synthesize the first spoken unit of `paragraphs` into the lookahead cache in parallel with cold engine startup (native voice fast path).
-    public func prefetchFirstSentence(of paragraphs: [String]) {
+    /// `voice` is the item's chosen voice before its document exists; without it the current effective voice is used. The task captures that immutable
+    /// configuration so a later pin/document change cannot cache audio made with the new voice under the old key.
+    public func prefetchFirstSentence(of paragraphs: [String], voice: StageSetting? = nil) {
         guard let text = Self.leadUtterance(of: paragraphs), !text.isEmpty else { return }
-        lock.lock(); let cfg = configuration; lock.unlock()
+        let life = st.read { $0.resetEpoch }
+        let cfg: LabConfiguration
+        if let voice {
+            lock.lock(); var c = configuration; lock.unlock(); c.set(.voice, voice); cfg = c
+        } else { cfg = effectiveConfiguration() }
         let key = Self.lookaheadKey(text, cfg)
-        let already = ahead.read { $0?.key == key }
-        if already { return }
-        let task = Task { [weak self] in await self?.synthesize(text) }
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }
-        old?.cancel()
+        if st.read({ $0.ahead?.key == key }) { return }
+        // docGen nil: a prefetch is made before setDocument for the incoming document and is valid for any document with the same key.
+        let task = Task { [weak self] in await self?.synthesize(text, with: cfg) }
+        beforePrefetchInstallForTesting?()
+        var installed = false
+        let old = st.write { s -> Task<Synthesized?, Never>? in
+            guard s.resetEpoch == life, s.ahead?.key != key else { return nil }
+            let o = s.ahead?.task; s.ahead = Ahead(key: key, docGen: nil, task: task); installed = true; return o
+        }
+        if installed { old?.cancel() } else { task.cancel() }
     }
 
     // MARK: Transport
@@ -1106,6 +1265,30 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// Forget what was queued behind the programme (sign-out: the previous account's texts must not play).
     public func clearQueue() { lock.lock(); queue.removeAll(); lock.unlock() }
     public var queuedTexts: [String] { lock.lock(); defer { lock.unlock() }; return queue.map(\.id) }
+    /// Account switch/sign-out: cancel any lookahead or prefetch (including a docGen-nil prefetch), drop completed synthesized
+    /// PCM in `ahead`, clear queue/document/document voice, stop the nodes and clear the playhead — unconditionally, whether or
+    /// not any deck item is current. Installed voice models are untouched.
+    public func resetForAccountSwitch() {
+        let (oldLoop, oldAhead) = st.write { s -> (Task<Void, Never>?, Task<Synthesized?, Never>?) in
+            let o = s.loop; let a = s.ahead?.task
+            s.loop = nil; s.epoch &+= 1; s.resetEpoch &+= 1; s.ahead = nil
+            s.document = ProgrammeDocument(id: "none", title: "", blocks: [])
+            s.blockIndex = 0; s.resumeAt = nil; s.jumpTo = nil; s.level = .play; s.userPaused = true; s.systemPause = false
+            s.docGen &+= 1; s.remainderCache = nil; s.artworkDoc = ""; s.artworkURL = ""
+            return (o, a)
+        }
+        oldLoop?.cancel()
+        oldAhead?.cancel()
+        lock.lock(); documentVoice = nil; queue.removeAll(); lock.unlock()
+        lastBlockEnd.write { $0 = nil }
+        setFailure(nil)
+        audio.stopVoice()
+        audio.programmeStop()
+        audio.clearPlayhead()
+        onChange?()
+    }
+    /// Tests: whether any synthesized PCM task (completed or in flight) is still cached for the next block.
+    var hasAheadForTesting: Bool { st.read { $0.ahead != nil } }
     private func dequeue() -> ProgrammeDocument? { lock.lock(); defer { lock.unlock() }; return queue.isEmpty ? nil : queue.removeFirst() }
 
     func playBlock(_ b: ProgrammeBlock) async { _ = await playBlock(b, index: blockIndex) }
@@ -1115,28 +1298,39 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     /// (no voice, a voice that failed, a clip that is not there): that is not a finish.
     @discardableResult
     func playBlock(_ b: ProgrammeBlock, index tag: Int, gen: Int? = nil) async -> Bool {
-        let docGen = gen ?? st.read { $0.docGen }
+        let snapshot = st.read { s -> (docGen: Int, epoch: Int, resetEpoch: UInt64) in
+            (gen ?? s.docGen, s.epoch, s.resetEpoch)
+        }
+        let docGen = snapshot.docGen
+        let epoch = snapshot.epoch
+        let life = snapshot.resetEpoch
+        let stillCurrent: @Sendable () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.st.read { s in s.docGen == docGen && s.epoch == epoch && s.resetEpoch == life }
+        }
+        guard stillCurrent() else { return false }
         switch b {
         case .speech(let t), .listenerPassage(let t, _):
             // The block after this one is synthesised while this one plays (`lookahead`), so a long story starts after its first short
-            // block and then runs without a gap; the voice itself falls back to bundled Tiny Voca line by line (`makeSpeaker`).
-            lock.lock(); let current = configuration; lock.unlock()
+            // block and then runs without a gap; the voice itself falls back to bundled Mesm voices line by line (`makeSpeaker`).
+            let current = effectiveConfiguration()
             let key = Self.lookaheadKey(t, current)
-            let hit = ahead.write { a -> Task<Synthesized?, Never>? in
-                guard let x = a, x.key == key else { return nil }
-                a = nil; return x.task
+            let hit = st.write { s -> Task<Synthesized?, Never>? in
+                guard let x = s.ahead, x.key == key, x.docGen == nil || x.docGen == docGen else { return nil }
+                s.ahead = nil; return x.task
             }
             var made: Synthesized?
             if let hit { made = await hit.value }
-            if made == nil, !Task.isCancelled { made = await synthesize(t) }
-            if Task.isCancelled { return false }
+            guard stillCurrent(), !Task.isCancelled else { return false }
+            if made == nil { made = await synthesize(t, with: current) }
+            guard stillCurrent(), !Task.isCancelled else { return false }
             guard let made else {
                 if tag == firstTag { print("AUTORADIO on air \(st.read { $0.document.id }) FAILED \(speakFailure ?? "no sound")") }
                 return false
             }
             if tag == firstTag {
                 let ms = Int((Date().timeIntervalSince(startedAt)) * 1000)
-                print("AUTORADIO on air \(st.read { $0.document.id }) voice=\(current.setting(.voice)?.id ?? "") samples=\(made.samples.count) first_audio_ms=\(ms)")
+                print("AUTORADIO on air \(st.read { $0.document.id }) voice=\(Self.voiceLabel(current.setting(.voice))) samples=\(made.samples.count) first_audio_ms=\(ms)")
             } else {
                 print("AUTORADIO on air \(st.read { $0.document.id }) block=\(tag) samples=\(made.samples.count)")
             }
@@ -1146,7 +1340,8 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
             }
             log.emit(.programmeAudioStart(block: tag))      // the trace reads "desk audio start" from the first of these after a revision
             startLookahead(after: tag)
-            let sounded = await audio.playProgramme(made.samples, rate: made.rate, tag: tag, gen: docGen)
+            let sounded = await audio.playProgramme(made.samples, rate: made.rate, tag: tag, gen: docGen, validate: stillCurrent)
+            guard stillCurrent() else { return false }
             if !sounded { if !Task.isCancelled { engineLostFlag.value = true }; return false }
             lastBlockEnd.write { $0 = Date() }
             return true
@@ -1157,7 +1352,8 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
             let a = Int(start * 16_000), z = min(all.count, end.map { Int($0 * 16_000) } ?? all.count)
             if a < z {
                 log.emit(.programmeAudioStart(block: tag))
-                let sounded = await audio.playProgramme(Array(all[a..<z]), rate: 16_000, tag: tag)
+                let sounded = await audio.playProgramme(Array(all[a..<z]), rate: 16_000, tag: tag, validate: stillCurrent)
+                guard stillCurrent() else { return false }
                 if !sounded { if !Task.isCancelled { engineLostFlag.value = true }; return false }
                 return true
             }
@@ -1168,18 +1364,31 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     // MARK: Synthesis and lookahead
 
     struct Synthesized: Sendable { var samples: [Float]; var rate: Double }
+    /// A lookahead synthesis bound to the exact configuration it was started with. `docGen` is the document that scheduled a lookahead;
+    /// nil is a prefetch made for an incoming document (valid only for a matching voice+text key).
+    private struct Ahead: @unchecked Sendable {
+        let key: String
+        let docGen: Int?
+        let task: Task<Synthesized?, Never>
+    }
     /// When the last spoken block's audio ended (nil before the first), for the gap line.
     private let lastBlockEnd = Locked<Date?>(nil)
-    private let ahead = Locked<(key: String, task: Task<Synthesized?, Never>)?>(nil)
 
     static func lookaheadKey(_ text: String, _ cfg: LabConfiguration) -> String {
         "\(String(describing: cfg.setting(.voice)))|\(text)"
     }
+    /// The stage and its voice parameter for the on-air log (`mesm:miles`), so rotation across segments is visible in a device log.
+    static func voiceLabel(_ s: StageSetting?) -> String {
+        guard let s else { return "" }
+        if case .string(let v)? = s.params["voice"], !v.isEmpty { return "\(s.id):\(v)" }
+        return s.id
+    }
 
-    /// Make the audio of one block with the configured voice (or bundled Tiny Voca for an unavailable download). nil when nothing could be
-    /// made; the failure is on the log (the trace's "voice" errors).
-    func synthesize(_ text: String) async -> Synthesized? {
-        lock.lock(); let cfg = configuration; lock.unlock()
+    /// Make the audio of one block with the current configured voice. nil when nothing could be made; the failure is on the log.
+    func synthesize(_ text: String) async -> Synthesized? { await synthesize(text, with: effectiveConfiguration()) }
+
+    /// Make the audio of one block with an immutable captured configuration (the same voice the lookahead key names).
+    private func synthesize(_ text: String, with cfg: LabConfiguration) async -> Synthesized? {
         var failure = ""
         if let made = await synthesize(text, with: cfg, why: &failure) { setFailure(nil); return made }
         if Task.isCancelled { return nil }
@@ -1215,20 +1424,34 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
 
     /// Start making the next speech block now, so it is ready when this one ends.
     private func startLookahead(after tag: Int) {
-        let next = st.read { s -> String? in
+        let next = st.read { s -> (text: String, docGen: Int, epoch: Int, resetEpoch: UInt64)? in
             let i = tag + 1
-            guard s.document.blocks.indices.contains(i) else { return nil }
-            return s.document.blocks[i].spokenText
+            guard s.document.blocks.indices.contains(i), let text = s.document.blocks[i].spokenText, !text.isEmpty else { return nil }
+            return (text, s.docGen, s.epoch, s.resetEpoch)
         }
-        guard let text = next, !text.isEmpty else { return }
-        lock.lock(); let cfg = configuration; lock.unlock()
-        let key = Self.lookaheadKey(text, cfg)
-        let task = Task { [weak self] in await self?.synthesize(text) }
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = (key, task); return o?.task }
+        guard let next else { return }
+        let cfg = effectiveConfiguration()
+        let key = Self.lookaheadKey(next.text, cfg)
+        let task = Task { [weak self] in await self?.synthesize(next.text, with: cfg) }
+        beforeLookaheadInstallForTesting?()
+        var installed = false
+        let old = st.write { s -> Task<Synthesized?, Never>? in
+            guard s.resetEpoch == next.resetEpoch, s.epoch == next.epoch, s.docGen == next.docGen else { return nil }
+            let o = s.ahead?.task; s.ahead = Ahead(key: key, docGen: next.docGen, task: task); installed = true; return o
+        }
+        if installed { old?.cancel() } else { task.cancel() }
+    }
+    private func cancelAllLookahead() {
+        let old = st.write { s -> Task<Synthesized?, Never>? in let o = s.ahead?.task; s.ahead = nil; return o }
         old?.cancel()
     }
-    private func cancelLookahead() {
-        let old = ahead.write { a -> Task<Synthesized?, Never>? in let o = a; a = nil; return o?.task }
+    private func cancelLookahead() { cancelAllLookahead() }
+    /// A new document cancels lookaheads for the previous document; a prefetch (`docGen` nil) for the incoming one stays.
+    private func cancelDocLookahead() {
+        let old = st.write { s -> Task<Synthesized?, Never>? in
+            guard let x = s.ahead, x.docGen != nil else { return nil }
+            s.ahead = nil; return x.task
+        }
         old?.cancel()
     }
 
@@ -1275,7 +1498,7 @@ public final class ProgrammePlayer: PlaybackControl, @unchecked Sendable {
     }
     public func speak(_ frames: AsyncThrowingStream<AudioFrame, Error>) async { await audio.playVoice(frames) }
     public func stopVoice() async { audio.stopVoice() }
-    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1; $0.remainderCache = nil }; onChange?() }
+    public func apply(_ r: Revision) async { st.write { $0.document = $0.document.applying(r); $0.jumpTo = r.fromBlock; $0.docGen += 1; $0.remainderCache = nil }; cancelLookahead(); onChange?() }
     public func resume() async {
         let jump = st.write { s -> Int? in
             guard let j = s.jumpTo else { return nil }

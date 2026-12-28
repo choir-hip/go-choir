@@ -78,11 +78,9 @@ class RuntimeManifestTest(unittest.TestCase):
                 "qwen3-0.6b-q8_0",
                 "embeddinggemma-2-q8_0",
                 "silero-vad-v6.2.1",
-                "tiny-voca",
             },
         )
         self.assertEqual(models["embeddinggemma-2-q8_0"]["embeddingDimension"], 768)
-        self.assertEqual(models["tiny-voca"]["supportedVoices"], ["F2", "M2"])
         self.assertEqual(models["silero-vad-v6.2.1"]["files"][0]["sha256"],
                          "7ed98ddbad84ccac4cd0aeb3099049280713df825c610a8ed34543318f1b2c49")
         benchmark = json.loads((ROOT / "scripts" / "model-bench" / "native_models.json").read_text())

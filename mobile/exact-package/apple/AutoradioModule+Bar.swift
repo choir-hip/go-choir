@@ -115,6 +115,6 @@ extension AutoradioModule {
             o["audio"] = ["url": c.url, "title": c.title, "show": c.show, "start": c.start, "elapsed": r.elapsed] as [String: Any]
             o["remote"] = ["elapsed": r.elapsed, "duration": r.duration ?? 0] as [String: Any]
         }
-        return o
+        return o.merging(radioVoiceFacts()) { _, v in v }
     }
 }

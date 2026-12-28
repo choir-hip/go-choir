@@ -4,7 +4,8 @@
 // The route answers an event stream to a POST, which shared code cannot read as it arrives (docs/reference/exact/gaps.md 36): the whole answer is read when it ends, so the entries of one write arrive together.
 import { lapYield, lap } from './lap.ts';
 import { cutBytes, oneLine, paperStory } from './runsheet-entries.ts';
-import { AHEAD_FLOOR_SECONDS, StretchDecoder, askOutcome, canonicalRoute, entryFrom, placeOp, plainWords, shouldAskMore, toldCanonicalRoutes, toldRoutes, type Incoming } from './programme-model.ts';
+import { clipEntryOf } from './clip-entry.ts';
+import { AHEAD_FLOOR_SECONDS, AHEAD_STORIES, StretchDecoder, askOutcome, canonicalRoute, entryFrom, placeOp, plainWords, shortOnStories, shouldAskMore, toldCanonicalRoutes, toldRoutes, type Incoming } from './programme-model.ts';
 import { parseStory, rankStoriesForRadio, type Story } from './paper-model.ts';
 import { candidateJSON, candidates as takeCandidates, merged, title as takeTitle, type Kept, type Take } from './takes.ts';
 import { usable, type Clip } from './clips.ts';
@@ -54,7 +55,7 @@ export function fromFront(front: unknown, now: number, skipping: Set<string> = n
 
 /** The radio never waits: what plays when nothing is ahead. The paper's front stories (in the order given: the paper's weight first) that the sheet does not already hold, as entries the phone places
  *  at the end; their words are fetched when each starts. `removed` are the routes of fill stories the listener took off the sheet: a removal sticks. The saved queue goes before these; nothing is made up when every story is told. */
-export const FILL_STORIES = 3;
+export const FILL_STORIES = AHEAD_STORIES + 1;
 export function frontFill(stories: { route: string; title: string }[], entries: Entry[], n = FILL_STORIES, removed: ReadonlySet<string> = new Set(), extraSeen: ReadonlySet<string> = new Set()): Entry[] {
   const told = toldCanonicalRoutes(entries);
   for (const r of removed) { const c = canonicalRoute(r); if (c !== '') told.add(c); }
@@ -109,7 +110,7 @@ export function clipBody(c: Clip): Record<string, unknown> | null {
   return o;
 }
 /** Clips by candidate route, at most three each, each clip once. */
-export function clipsByRoute(items: Candidate[], clips: Clip[]): Map<string, Clip[]> {
+export function clipsByRoute(items: Pick<Candidate, 'route'>[], clips: Clip[]): Map<string, Clip[]> {
   const out = new Map<string, Clip[]>(), used = new Set<string>();
   for (const c of items.slice(0, MAX_ITEMS)) {
     const want = bareRoute(c.route), exact = c.route.replace(/^\//, '');
@@ -189,7 +190,7 @@ export type WriterDeps = {
   /** POST the programme route; the whole answer as text. Throws with `kind` 'signedOut' | 'transport' | 'other'. */
   post(body: Record<string, unknown>): Promise<string>;
   now(): Date; tz(): string; requestId(): string; generation(): number;
-  /** Stories held on the phone, to play when the desk cannot be reached and fewer than two playable entries are ahead. */
+  /** Stories held on the phone, to play when the desk cannot be reached and fewer than seven stories are ahead. */
   offlineFill?(): Entry[] | Promise<Entry[]>;
   /** 'listening': there is no account, or the person has not agreed to outside AI answers (consent.ts): the radio plays the paper's own stories in the paper's order and the desk is not asked (nothing goes to a model).
    *  'desk' (the default): the desk is asked. A mode that cannot be read is 'desk': a signed-in listener is never downgraded by a failed read (the post itself still refuses with no key or no consent). */
@@ -205,8 +206,8 @@ export type WriterDeps = {
   /** Whether pagination still has an available cursor after `moreFront` hit its per-write fetch budget (false on genuine exhaustion or fetch error). */
   hasMoreFront?(): boolean;
 };
-/** Listening only: how many of the paper's stories one ask places, and the length each is reckoned at (a story's real length is not known before it is read; the writer asks again when about one is left). */
-export const LISTEN_BATCH = 4, LISTEN_STORY_SECONDS = 180;
+/** Listening only: how many of the paper's stories one ask places, and the length each is reckoned at (a story's real length is not known before it is read; the writer replenishes below the story floor). */
+export const LISTEN_BATCH = FILL_STORIES, LISTEN_STORY_SECONDS = 180;
 
 /** An ask that has not answered in this long is OVERDUE. The Writer itself would then allow ONE more ask for the dry spell (the first answer to arrive is applied, the other dropped as older), but the bridge never reaches that:
  *  its `radioWrite` waits for its ask and the pulse calls for no second `radioWrite` while one waits (radio-bridge.ts: the flag, stale after 260 s), because a mutation sent again replaces the first and the first is the one waiting
@@ -305,7 +306,7 @@ export class Writer {
     const live = (): boolean => gen === this.d.generation() && stops === this.stops && this.flights.includes(fl);
     fl.task = (async () => {
       let sig = '', fkey = '', unchanged = false, listeningDone = false, listeningOffline = false, deepened = false;
-      let added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
+      let addedStories = 0, added = 0, received = 0, dropped = 0, firstAt: number | undefined, failure: { kind: 'cancelled' | 'empty' | 'signedOut' | 'transport' | 'other' } | undefined;
       const currentSkipping = (): Set<string> => {
         const s = toldCanonicalRoutes(store.sheet.entries);
         if (this.d.seenRoutes) for (const k of this.d.seenRoutes()) { const c = canonicalRoute(k); if (c !== '') s.add(c); }
@@ -378,6 +379,9 @@ export class Writer {
             console.log('writer: listening only: no unseen stories available, no desk request');
           } else {
             // Listening only: the paper's own stories, none sent anywhere. Re-check canonical seen routes before each placement so concurrent frontFill or listener actions across yieldTurn never duplicate.
+            const clips = this.d.clips ? await this.d.clips().catch(() => [] as Clip[]) : [];
+            if (!live()) return;
+            const matches = clipsByRoute(ranked, clips);
             let placed = 0;
             for (const s of ranked) {
               if (placed >= LISTEN_BATCH) break;
@@ -387,6 +391,15 @@ export class Writer {
               const e = { ...paperStory(s.route, title, 'phone'), est_seconds: LISTEN_STORY_SECONDS };
               const r = store.place(e, 'end', { by: 'phone', reason: 'listening only: the paper, in its own order' });
               if (r?.applied) { added += 1; received += 1; placed += 1; this.applied += 1; } else dropped += 1;
+              if (r?.applied && live()) {
+                const clip = matches.get(s.route)?.find(c => !store.sheet.entries.some(entry => entry.source?.clip_id === c.clipID));
+                if (clip) {
+                  const cut = clipEntryOf(clip, 'phone');
+                  cut.cites = [{ ref: 'pub:' + s.route, role: 'quoted', label: title }];
+                  const result = store.place(cut, 'end', { by: 'phone', reason: 'podcast clip for the preceding story' });
+                  if (result?.applied) { added += 1; received += 1; this.applied += 1; } else dropped += 1;
+                }
+              }
               await yieldTurn('after placing a story');
             }
             listeningDone = true;
@@ -431,7 +444,10 @@ export class Writer {
             if (firstAt === undefined) firstAt = this.d.now().getTime();
             received += 1;
             const r = this.d.rt.director.applyFromDesk(placeOp(e, cause), cause);
-            if (r?.applied) { added += 1; this.applied += 1; } else dropped += 1;
+            if (r?.applied) {
+              if (e.kind === 'story' || e.kind === 'page') addedStories++;
+              added++; this.applied++;
+            } else dropped++;
             await yieldTurn('after placing an entry');                        // each placement saves the whole sheet: one turn is 100 ms of CPU, and a stretch is dozens of entries
           } else if (ev.type === 'error' && added === 0) failure = { kind: 'other' };
         }
@@ -468,12 +484,18 @@ export class Writer {
       else if (failure) { this.failures += 1; this.holdUntil = Math.max(1, t) + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (this.failures - 1)); }
       else if (unchanged) { this.dryChecked = Math.max(0, t); }
       else { this.failures = 0; this.holdUntil = 0; this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt; if (sig !== '') this.dryKey = sig; if (fkey !== '') this.dryFrontKey = fkey; }
+      // Preserve useful clips and transitions, but do not request another
+      // stretch on every pulse when none of them advanced the story floor.
+      if (cause === 'extend' && !listeningDone && added > 0 && !addedStories && shortOnStories(store.ahead())) {
+        this.dryAt = Math.max(0, t); this.dryChecked = this.dryAt;
+        this.dryKey = sig; this.dryFrontKey = fkey;
+      }
       if (out.clearQuiet) this.quietOn = undefined; else if (out.quietOn !== undefined) this.quietOn = out.quietOn;
       if (out.notice === 'clear') this.notice = ''; else if (out.notice === 'say') this.notice = plainWords(failure) ?? '';
       this.publish(false);
       // No second ask is started from here (it would run in no answer: the radioWrite that waited for this one has returned, and what a continuation fetches after that is never run). The tick moved
       // (`publish`), so the pulse says write again and a new radioWrite asks, inside its own answer.
-      if (added === 0 && failure && this.d.offlineFill && store.ahead().filter((e) => e.kind !== 'transition').length < 2) {
+      if (added === 0 && failure && this.d.offlineFill && shortOnStories(store.ahead())) {
         const fill = await this.d.offlineFill();
         if (gen !== this.d.generation() || stops !== this.stops) return;                       // another account or a stop while the store was read
         for (const e of fill) {

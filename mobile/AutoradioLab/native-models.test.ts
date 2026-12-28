@@ -5,7 +5,6 @@ import {
   embeddingQueryPrompt,
   nativeModelProofRequest,
   qwen3ChatPrompt,
-  TINY_VOCA_VOICES,
 } from "./native-models";
 
 // Failure list before the implementation:
@@ -13,7 +12,7 @@ import {
 //  N2 EmbeddingGemma document/query prompts differ from the pinned card's forms.
 //  N3 a model id, URL, byte count or digest is missing/changes independently of the native execution mirror.
 //  N4 a proof request invents model choices, a prompt, VAD samples or a token count.
-//  N5 Tiny Voca is reported as synthesized before an Android implementation exists.
+//  N5 speech synthesis is reported unavailable on Android until an implementation exists.
 
 describe("Android native model shared contract", () => {
   test("Qwen3 uses ChatML with thinking off", () => {
@@ -37,7 +36,6 @@ describe("Android native model shared contract", () => {
       "qwen3-0.6b-q8_0",
       "embeddinggemma-2-q8_0",
       "silero-vad-v6.2.1",
-      "tiny-voca",
     ]);
     for (const model of runtime.models) {
       expect(model.bytes).toBeGreaterThan(0);
@@ -48,8 +46,7 @@ describe("Android native model shared contract", () => {
       }
     }
     expect(runtime.models.find((model) => model.id === "embeddinggemma-2-q8_0")?.embeddingDimension).toBe(768);
-    expect(TINY_VOCA_VOICES).toEqual(["F2", "M2"]);
-    expect(runtime.tts).toEqual({ available: false, reason: "Tiny Voca synthesis is not implemented on Android." });
+    expect(runtime.tts).toEqual({ available: false, reason: "On-device speech synthesis is not implemented on Android." });
   });
 
   test("a proof request carries shared choices and inputs without native defaults", () => {

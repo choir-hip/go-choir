@@ -88,6 +88,7 @@ private class PlaceEngine : DeckEngine {
     override var host: DeckEngineHost? = null
     var place = DeckPlace()
     override suspend fun prepareSession() = true
+    override fun stopIfGeneration(expected: Long) { stopItem() }
     override suspend fun play(item: DeckItem, generation: Long) = true
     override fun pause() {}
     override fun resume() {}

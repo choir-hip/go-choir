@@ -22,6 +22,14 @@ import MediaPlayer
     private var wantPlaying = false
     private var commandsInstalled = false
     private var generation = 0
+    /// True from a start's stop() until it has awaited readiness and the latest seek; controls during it update intent instead of the unready player.
+    private var startupInFlight = false
+    /// The listener's latest absolute seek during a start (nil: none).
+    private var pendingSeek: Double?
+    /// The start's initial position, used as the base for seek(by:) during startup.
+    private var startPosition = 0.0
+    /// clearEnd arrived (during startup or after), so no clip boundary may be installed for this start.
+    private var suppressBoundary = false
     /// Which start is current: a stop or a newer start moves it, and a start that waited through that gives up quietly.
     private var startToken = 0
     /// When the player itself last paused or resumed (a hold, a level change, the reader's pause): the observer reports that pause a moment later.
@@ -29,6 +37,11 @@ import MediaPlayer
     private func ownPause() { ownPauseAt = .now() }
     /// How long after its own pause the player ignores a reported pause (seconds); a test shortens it.
     var ownPauseWindow = 1.5
+    /// Test seams for the asynchronous start and seek: production uses AVPlayerItem's readiness and AVPlayer's own seek and play.
+    var awaitReadyForTest: ((AVPlayerItem) async -> Bool)?
+    var seekForTest: ((AVPlayer, Double) async -> Void)?
+    var playForTest: ((AVPlayer) -> Void)?
+    var boundaryEndForTest: Double? { boundaryEnd }
     /// The system paused it while a voice line held it: on release it is not resumed, the pause is reported instead.
     private var pausedWhileHeld = false
     private var recheckTask: Task<Void, Never>?
@@ -65,9 +78,18 @@ import MediaPlayer
     public init() { isPausedNow = { [weak self] in self?.player?.timeControlStatus == .paused } }
 
     public var isLoaded: Bool { player != nil }
-    public var isPlaying: Bool { wantPlaying && level != .pause }
+    public var isPlaying: Bool { wantPlaying && level != .pause && !startupInFlight }
 
-    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int, artworkURL: String = "") async -> Bool {
+    private func performSeek(_ p: AVPlayer, to s: Double) async {
+        if let hook = seekForTest { await hook(p, s) } else {
+            await p.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+    }
+    private func startPlaying(_ p: AVPlayer) {
+        if let hook = playForTest { hook(p) } else { p.play() }
+    }
+
+    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int, artworkURL: String = "", initiallyPaused: Bool = false) async -> Bool {
         stop()
         startToken &+= 1
         let token = startToken
@@ -78,31 +100,55 @@ import MediaPlayer
         p.automaticallyWaitsToMinimizeStalling = true
         p.defaultRate = Float(self.rate)
         player = p; item = it
+        startupInFlight = true
+        wantPlaying = !initiallyPaused
+        pendingSeek = nil
+        suppressBoundary = false
+        startPosition = start.flatMap { $0 > 0 ? $0 : nil } ?? 0
         installCommands()
         controlObserver = p.observe(\.timeControlStatus, options: [.new]) { [weak self] pl, _ in
             guard pl.timeControlStatus == .paused else { return }
             Task { @MainActor in self?.checkSystemPause() }
         }
-        let isReady = await ready(it)
+        let isReady: Bool
+        if let hook = awaitReadyForTest { isReady = await hook(it) } else { isReady = await ready(it) }
         // A newer start (or a stop) took the player while this one waited: it touches nothing, and above all does not stop its replacement.
         guard token == startToken else { return false }
         guard isReady else {
             note?("remote: the stream did not become ready (\(it.error.map { "\($0)" } ?? "status \(it.status.rawValue)"))")
             stop(); return false
         }
-        if let s = start, s > 0 {
-            await p.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Apply the initial start and every seek issued during readiness, always ending on the latest intent.
+        var initialTarget: Double? = start.flatMap { $0 > 0 ? $0 : nil }
+        while true {
             guard token == startToken else { return false }             // stopped or replaced during the seek: this player is an orphan
+            if let wanted = pendingSeek {
+                pendingSeek = nil
+                initialTarget = nil                                     // a listener seek supersedes the initial start
+                startPosition = wanted
+                await performSeek(p, to: wanted)
+                guard token == startToken else { return false }
+                continue
+            }
+            if let t = initialTarget {
+                initialTarget = nil
+                startPosition = t
+                await performSeek(p, to: t)
+                guard token == startToken else { return false }
+                continue
+            }
+            break
         }
-        if let e = end { setBoundary(e) }
+        guard token == startToken else { return false }
+        if let e = end, !suppressBoundary { setBoundary(e) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: it, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.fire() }
         }
         tick = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.publish(); self?.onTick?() }
         }
-        wantPlaying = true
-        if !held { p.play() }
+        startupInFlight = false
+        if wantPlaying, level != .pause, !held { startPlaying(p) }
         publish()
         return true
     }
@@ -151,13 +197,13 @@ import MediaPlayer
         wantPlaying = true
         pausedWhileHeld = false                          // the listener's own play settles it
         if p.currentItem?.status == .failed { note?("remote: the item had failed (\(p.currentItem?.error.map { "\($0)" } ?? "unknown")); play does nothing until it is started again") }
-        if level != .pause, !held { p.play() }
+        if level != .pause, !held, !startupInFlight { startPlaying(p) }
         publish()
     }
 
     /// The player paused and the reader did not ask for it: not at the end of the item, not for a hands-free turn.
     func checkSystemPause() {
-        guard player != nil, wantPlaying, level != .pause else { return }
+        guard player != nil, wantPlaying, level != .pause, !startupInFlight else { return }
         // A pause this player made itself (a voice line's hold, a session switch) is reported after it ended too: it is not the system's.
         // At the end of that window it is looked at once more, so a real pause inside it is not lost.
         let since = Double(DispatchTime.now().uptimeNanoseconds &- ownPauseAt.uptimeNanoseconds) / 1e9
@@ -170,6 +216,10 @@ import MediaPlayer
 
     public func stop() {
         startToken &+= 1
+        startupInFlight = false
+        pendingSeek = nil
+        suppressBoundary = false
+        startPosition = 0
         recheckTask?.cancel(); recheckTask = nil; pausedWhileHeld = false
         clearBoundary()
         if let t = tick { player?.removeTimeObserver(t); tick = nil }
@@ -182,16 +232,24 @@ import MediaPlayer
         setCommands(enabled: false)
     }
 
-    public func seek(by s: Double) { seek(to: (position()?.elapsed ?? 0) + s) }
+    public func seek(by s: Double) {
+        let base: Double
+        if startupInFlight { base = pendingSeek ?? startPosition } else { base = position()?.elapsed ?? 0 }
+        seek(to: base + s)
+    }
     public func seek(to s: Double) {
         guard let p = player else { return }
         var t = max(0, s)
         if let d = position()?.duration, d > 0 { t = min(t, d) }
+        if startupInFlight { pendingSeek = t; return }             // play's start applies the latest seek after readiness
         p.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in self?.publish() }
         }
     }
-    public func clearEnd() { clearBoundary() }
+    public func clearEnd() {
+        suppressBoundary = true
+        clearBoundary()
+    }
 
     public func position() -> (elapsed: Double, duration: Double?)? {
         guard let p = player, let it = item else { return nil }
