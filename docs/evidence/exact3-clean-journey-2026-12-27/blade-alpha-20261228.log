@@ -1,0 +1,48 @@
+2c9496599cc5a1cea7ccfb928ae4adbd5d338275af357d965343a2a0728c19ce  mobile/Autoradio3/app.contract
+6860cd1de8d74a385816761f92e5e715b82d13904e2e3bfc69a2954abfcaf601  mobile/Autoradio3/package-web.mjs
+c0ca4a93e714a9e67a575c8b135c52bcfc1fa5bc918f1a6fbddbbbfc729cfe40  mobile/Autoradio3/theme-check.mjs
+findings: web.input-invalid: 1
+error[web.input-invalid] finding
+  [web.input-invalid] `--blade-alpha` on `polygon`: it does not apply to an SVG element
+  at        app.contract:1584:43 (bytes 129704..129717)
+/tmp/oldalpha28:blade samples 84 max alpha error 0.00005299999999996974 reference shades 17
+/tmp/oldalpha281:blade samples 84 max alpha error 0.015000000000000013 reference shades 11
+chromium (1 means reduced motion)
+blade samples 84 max alpha error 0 reference shades 17
+poses 28 worst coordinate error 1.1368683772161603e-13
+chromium1 (1 means reduced motion)
+blade samples 84 max alpha error 0 reference shades 11
+poses 28 worst coordinate error 5.684341886080802e-14
+webkit (1 means reduced motion)
+blade samples 84 max alpha error 0 reference shades 17
+poses 28 worst coordinate error 5.684341886080802e-14
+webkit1 (1 means reduced motion)
+blade samples 84 max alpha error 0 reference shades 11
+poses 28 worst coordinate error 0
+ 34 pass
+ 0 fail
+ 189 expect() calls
+Ran 34 tests across 6 files. [4.98s]
+theme
+98
+click to two frames ms [ 112, 53, 96, 183, 139 ]
+ok scoped assets, focus and page errors
+wk
+29
+click to two frames ms [ 288, 325, 230, 248, 287 ]
+Error: Simplex median below 200ms
+wk2
+29
+click to two frames ms [ 97, 324, 386, 92, 286 ]
+Error: Simplex median below 200ms
+base-real
+97
+click to two frames ms [ 77, 76, 70, 195, 75 ]
+ok scoped assets, focus and page errors
+wk3
+98
+click to two frames ms [ 62, 70, 69, 55, 71 ]
+ok scoped assets, focus and page errors
+reg
+153
+offline fixtures: PASS (live stale-response test excluded)

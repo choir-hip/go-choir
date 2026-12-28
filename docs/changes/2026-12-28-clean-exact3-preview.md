@@ -412,3 +412,21 @@ adjacent probe as .mjs with the full deployed SHA as argument, FRONTEND
 pointing to the installed frontend, STATIC_WEB unset, THEME_BROWSER set
 to chromium or webkit and W and H set to 320 and 568, 390 and 844 or
 1280 and 800. Set DAY=1 for Daylight and unset it for Rothko.
+
+### Continuous Simplex shading
+
+The packaged preview now passes each projected blade opacity through
+the enclosing box in paint order. The static compiler refused custom
+properties on polygons. The former 32 steps lost subtle changes in
+facing and introduced a fade error of up to 0.015 in reduced motion.
+
+See blade-alpha-20261228.log and its companion probe in the Exact 3
+journey evidence. Run the probe as .mjs with FRONTEND set to the
+frontend directory, STATIC_WEB set to the package, THEME_BROWSER set
+to chromium or webkit and CALM unset or 1. Against public Exact 2,
+all four runs matched computed opacity at 84 samples each. The 34 Bun
+tests, 153 Chromium fixtures and 98 theme checks per browser passed.
+WebKit first missed the 200 ms threshold twice. Consecutive baseline
+and candidate runs measured 76 and 69 ms medians. Timing under load,
+native rendering and unsampled transitions remain open. Revert and
+run `scripts/deploy-exact-web --site exact3 --rollback` to undo.

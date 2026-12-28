@@ -1540,10 +1540,14 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
   derive on1 = [-0.8367, -0.5004, 0.2227]
   derive on2 = [-0.2442, 0.6483, 0.7212]
   derive on3 = [0.2955, 0.264, -0.9181]
+  // The Web host accepts continuous CSS values on a box. Index by
+  // paint order because the nearest blade changes during rotation.
+  derive alphas = polys.map(blade => blade.op)
   view:
-    svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
-      for blade in polys key=blade.id:
-        polygon points=blade.pts fill=ink fill-opacity=(blade.op < 0.015625 ? 0.0 : blade.op < 0.046875 ? 0.03125 : blade.op < 0.078125 ? 0.0625 : blade.op < 0.109375 ? 0.09375 : blade.op < 0.140625 ? 0.125 : blade.op < 0.171875 ? 0.15625 : blade.op < 0.203125 ? 0.1875 : blade.op < 0.234375 ? 0.21875 : blade.op < 0.265625 ? 0.25 : blade.op < 0.296875 ? 0.28125 : blade.op < 0.328125 ? 0.3125 : blade.op < 0.359375 ? 0.34375 : blade.op < 0.390625 ? 0.375 : blade.op < 0.421875 ? 0.40625 : blade.op < 0.453125 ? 0.4375 : blade.op < 0.484375 ? 0.46875 : blade.op < 0.515625 ? 0.5 : blade.op < 0.546875 ? 0.53125 : blade.op < 0.578125 ? 0.5625 : blade.op < 0.609375 ? 0.59375 : blade.op < 0.640625 ? 0.625 : blade.op < 0.671875 ? 0.65625 : blade.op < 0.703125 ? 0.6875 : blade.op < 0.734375 ? 0.71875 : blade.op < 0.765625 ? 0.75 : blade.op < 0.796875 ? 0.78125 : blade.op < 0.828125 ? 0.8125 : blade.op < 0.859375 ? 0.84375 : blade.op < 0.890625 ? 0.875 : blade.op < 0.921875 ? 0.90625 : blade.op < 0.953125 ? 0.9375 : blade.op < 0.984375 ? 0.96875 : 1)
+    box width=36 height=36 aria-hidden=true --blade-a=`${tat(alphas, 0)}` --blade-b=`${tat(alphas, 1)}` --blade-c=`${tat(alphas, 2)}`:
+      svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
+        for blade in polys key=blade.id:
+          polygon points=blade.pts fill=ink
 
 component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), body: string):
   view:

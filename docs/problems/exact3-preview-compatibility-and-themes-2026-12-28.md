@@ -198,3 +198,14 @@ counts stayed unchanged at all three widths. The largest difference there
 was four levels at 1280 in Daylight. This leaves a small rendering residual
 despite identical inputs. Keep device memory, real keyboard geometry and
 WebKit compositing open. Avoid retuning the shared color functions.
+
+The 28-frame geometry check omits the paint. The preview rounds each
+blade to a multiple of 1/32 while Exact 2 uses its continuous projected
+facing and fade. Compare the three computed fill values and alpha at
+each matched time, including the reduced-motion transition. Preserve
+the existing geometry and avoid a second clock or animation function.
+
+The enclosing box carries the three projected values into the packaged
+SVG. Matched clocks yielded zero computed alpha difference in Chromium
+and WebKit for the recorded normal and reduced motion samples. This
+checks the sampled poses and paint, leaving physical devices open.

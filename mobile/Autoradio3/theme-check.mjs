@@ -33,6 +33,16 @@ try {
  const blades=id('bar-mark').locator('svg polygon')
  const drawing=()=>blades.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('points')).join('|'))
  check(await blades.count()===3,'Simplex draws three blades')
+ await page.waitForFunction(()=>{
+   const blades=[...document.querySelectorAll('[data-testid=bar-mark] polygon')]
+   const values=blades.map((el,i)=>{
+     const style=getComputedStyle(el)
+     const alpha=parseFloat(style.getPropertyValue('--blade-'+'abc'[i]))
+     return Math.abs(alpha-Number(style.fillOpacity))<0.00001 ? alpha : NaN
+   })
+   return values.length===3 && values.every(Number.isFinite) && values.some(a=>Math.abs(a*32-Math.round(a*32))>0.0001)
+ },null,{timeout:6000})
+ check(true,'each moving blade uses its continuous projected opacity')
  const initial=await drawing()
  await page.waitForFunction(before=>[...document.querySelectorAll('[data-testid=bar-mark] svg polygon')].map(n=>n.getAttribute('points')).join('|')!==before,initial)
  await page.emulateMedia({reducedMotion:'reduce'})
