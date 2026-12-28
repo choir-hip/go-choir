@@ -375,3 +375,30 @@ The former grep only reads legacy choices and research lines. Count the
 current capture router action lines separately. A logged action does not
 prove commitment, unique events, publication or duplication. Console
 rotation limits the evidence even inside a requested interval.
+
+### Which lookup can find the older article?
+
+A [five-capture PostgreSQL probe](../evidence/scoped-recapture-20261228.go.txt)
+found that CaptureByURL returned the incoming capture itself. The existing
+batched sibling query returned precisely the incoming and original IDs in
+that order. A newer capture on another computer, another owner and another
+article did not enter this result. [Selected output](../evidence/scoped-recapture-20261228.log).
+
+Use this distinction when testing candidate retrieval. A newest-only lookup
+cannot recover the prior disposition here. A scope match alone does not
+prove public eligibility or incident identity. A shared live blog may cover
+unrelated events. The current sibling query also limits returned IDs in Go
+after reading all matches. Measure hot pages before putting this on intake.
+This host-side helper is not a guest grant. A subsequent experiment needs
+to check public provenance, exclude live pages and the entire incoming batch,
+resolve prior dispositions, and recheck the opening before packing. Compare
+what would be displaced. Do not silently join stories on URL equality.
+
+Run from the repository root with the development PostgreSQL tools.
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/platform/scoped_recapture_test.go":"%s/docs/evidence/scoped-recapture-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -count=1 -v ./internal/platform -run '^TestScopedRecapture$'
+rm -f "$overlay"
+```
