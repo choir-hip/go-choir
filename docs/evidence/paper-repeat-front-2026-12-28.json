@@ -1,0 +1,93 @@
+{
+  "snapshot_sha256": "1446dd543f9df74f86cce4a06929c2e9c8fbac816edc3f6e4b34fb669925e5d1",
+  "rows": 100,
+  "pairs_scanned": 4950,
+  "selected": {
+    "51": {
+      "publication": "pub-28812ed6c2c3007da02502c30e588014",
+      "revision": 4,
+      "updated": "2026-12-28T07:04:40.62438096Z",
+      "sources": [
+        "9cc43e63e0acff8c9766079f55ce1855f29ecde89fa31a39cee3e2ab38d5ea10",
+        "f9b3d31520a5fb8c5fcd063c2795753e10b64e5df80c6177dbafa7499c215e0d"
+      ]
+    },
+    "68": {
+      "publication": "pub-67e3a2679ec7cb985f6bd2320b77afad",
+      "revision": 5,
+      "updated": "2026-12-28T06:45:27.195935366Z",
+      "sources": [
+        "120cb5b3db9efae0e31aad9e7eb9550a455eea10a190373ebe5ac1e7b65b3d4a",
+        "916616e6f66d5c4bd9c7f719fc910b99744228cdf8b7d8e95adbc081318dff2d",
+        "c882cfed5795b0987337ceaa1fd6d517b559150d49abf8f5313ca999a4207213"
+      ]
+    },
+    "90": {
+      "publication": "pub-90eea849f3421396656f27f04a08d23f",
+      "revision": 7,
+      "updated": "2026-12-28T06:04:29.338472165Z",
+      "sources": [
+        "7d3c17cc38883ecce1d7b22fbfce52807b98424500a23f8920f4c48e573a9935",
+        "c882cfed5795b0987337ceaa1fd6d517b559150d49abf8f5313ca999a4207213",
+        "d419c435bb9c180652d843f1cc961ae52304a1b3092592a2fe9b484447c4a1d6",
+        "f9b3d31520a5fb8c5fcd063c2795753e10b64e5df80c6177dbafa7499c215e0d"
+      ]
+    },
+    "96": {
+      "publication": "pub-14f136d3c14039464a910f14afb8840e",
+      "revision": 2,
+      "updated": "2026-12-28T05:49:12.291943627Z",
+      "sources": [
+        "29cf8ed2ad44f8e7fb23a85e33f863240578e0c87fe74d1c28cb0c79c232c8b0",
+        "39a854ae16de4eb0b80f100cc9b3a1cf56704cad8aa601d23bd9fda799a8ff39"
+      ]
+    },
+    "98": {
+      "publication": "pub-3812c16f66e8a7a17819217b35c76d16",
+      "revision": 2,
+      "updated": "2026-12-28T05:47:16.567043Z",
+      "sources": [
+        "2fcb2e893be39349488baa2bcc92c49da40c5f3e0dc80471e61c97d95ae7144a",
+        "b945fb637a071c4656f5ec7cceafeaac5f2572c2b50c5b3b823805605a852d0d"
+      ]
+    }
+  },
+  "top_pairs": [
+    {
+      "indices": [
+        51,
+        90
+      ],
+      "jaccard": 0.27083,
+      "shared_urls": 1,
+      "assessment": "same incident, likely update"
+    },
+    {
+      "indices": [
+        51,
+        68
+      ],
+      "jaccard": 0.2449,
+      "shared_urls": 0,
+      "assessment": "same incident, compare framing"
+    },
+    {
+      "indices": [
+        68,
+        90
+      ],
+      "jaccard": 0.23404,
+      "shared_urls": 1,
+      "assessment": "same incident, compare framing"
+    },
+    {
+      "indices": [
+        96,
+        98
+      ],
+      "jaccard": 0.17391,
+      "shared_urls": 0,
+      "assessment": "distinct claims"
+    }
+  ]
+}

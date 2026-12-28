@@ -30,3 +30,29 @@ Each three-version sample (one pinned version per distinct publication) has six 
 The flush summaries at 22:51:57, 22:52:21 and 22:52:30 report 31/33, 26/26 and 6/6 captures without vectors yet. All vector requests reported ok. The last two batches were entirely research reads with zero vector rows. This is timing evidence at batch scope. No per-capture shortlist or rejection score was logged. The first batch still had 24 neighbour rows. Do not infer a vector outage or a specific Jev answer.
 
 The next hour provides a comparison. Filter retained Paper console summaries for event layer resolved, op=event_flush, 23:00 inclusive to midnight exclusive. All 41 reported vector_state=ok. Sum missing_unembedded over queued, counting deliveries rather than unique IDs. The result was 54/192, well below the predicted majority. Research-only batches had 21/44 missing, non-research batches 25/122 and mixed batches 8/26. Test recapture matching before embeddings are ready as well as after, with both identical sources and different URLs. Treat shared text as a candidate signal, never an automatic merge.
+
+## December 28 public front comparison
+
+The [five selected publications](../evidence/paper-repeat-front-2026-12-28.json)
+come from the same 100-row front snapshot as the Exact 3 queue experiment.
+Rank all 4,950 unordered pairs by Jaccard overlap of distinct lowercase
+title and dek tokens matching `[a-z0-9]{3,}`. Remove the words
+`this and the from over after that with which has are was his her into for says`.
+Use descending zero-based row indices to break ties. Resolve the first
+four pairs and compare the exact web-source target URIs. The artifact
+keeps only their hashes and the publication identifiers and revisions.
+
+The first three pairs describe one Christmas crowd crush in Ohaukwu,
+Ebonyi. Rows 90 and 51 are likely an update to the same story. The earlier
+report mentions an initial count of eleven and later confirmation. The
+other emphasizes twelve confirmed deaths. Row 68 broadens the frame to
+the national holiday toll, a borderline case for separate treatment.
+Rows 51 and 68 share no source URL. Each shares one with row 90. A rule
+requiring identical URLs misses this group. Transitive grouping would
+also risk losing the national context.
+
+The fourth pair (96 and 98) concerns different political statements in
+Nigeria. One questions presidential capacity and the other concerns a
+candidate’s asset declarations. Treat it as a negative control. None of
+these labels is a merge instruction. This ranked sample cannot estimate
+prevalence or tell us which candidates the publisher saw.
