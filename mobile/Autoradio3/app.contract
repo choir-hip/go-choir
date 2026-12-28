@@ -16,7 +16,10 @@ type FrontStory = {
   route: FrontRoute,
 }
 
+type PaperSection = { id: string, label: string }
+
 type FrontFeed = {
+  sections: PaperSection[]?,
   stories: FrontStory[],
 }
 
@@ -193,6 +196,11 @@ source publicFront() -> FrontFeed:
   url "/api/platform/publications/front?limit=100"
   timeout 15000
 
+source sectionFeed(encoded: string) -> FrontFeed:
+  origin serving
+  url "/api/platform/publications/front?limit=100&section={encoded}"
+  timeout 15000
+
 source publicClips() -> ClipFeed:
   origin serving
   url "/api/platform/podcast-clips?limit=200"
@@ -205,7 +213,7 @@ source resolveStory(encoded: string) -> Resolved:
 
 routes nav:
   home "/"
-    paper "/paper"
+    paper "/paper" ?section: string = ""
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -276,6 +284,12 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive paperOpen = top(nav).name == "paper"
+  derive sectionId = paperOpen ? searchParam(top(nav), "section") : ""
+  resource categories = paperSections(front) as shape PaperSection[] else empty()
+  resource category = sectionFeed(encodeURIComponent(sectionId)) when sectionId != "" as shape FrontFeed else empty()
+  resource listings = paperStories(sectionId == "" ? front : category) as shape Track[] else empty()
+  derive listingBusy = pending(listings) || (sectionId == "" ? pending(front) : pending(category))
+  derive listingError = failed(listings) || (sectionId == "" ? failed(front) : failed(category))
   derive readerOpen = top(nav).name == "reader"
   derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
@@ -469,6 +483,15 @@ component App:
     sounded = false
     status = "Failed"
 
+  action chooseSection(value: string):
+    nav = replace(nav, value == "" ? path("paper") : path("paper") + "?section=" + encodeURIComponent(value))
+
+  action reloadListings:
+    if sectionId == "":
+      refresh front
+    else:
+      refresh category
+
   action openPaper:
     closeMenu()
     nav = push(nav, path("paper"))
@@ -508,14 +531,14 @@ component App:
     openReader(page, 0)
 
   action focusPaperNow:
-    if prepared.filter(story => story.route == paperOrigin).length > 0:
+    if listings.filter(story => story.route == paperOrigin).length > 0:
       scrollBy("paper-scroll", 0, paperRestore)
       focus(`front-${paperOrigin}`)
     else:
       focus("paper-radio")
     returnFocus = false
 
-  task focusPaper when paperOpen && returnFocus && !pending(prepared):
+  task focusPaper when paperOpen && returnFocus && !listingBusy:
     after(1, focusPaperNow)
 
   action focusHomeNow:
@@ -689,16 +712,20 @@ component App:
                   row width="100%" align-items="center" justify-content="space-between":
                     text "Autopaper" class=theme.read font-size=30 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
                     button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none"
-                  if pending(front) || pending(prepared):
-                    text "Loading the front page…" class=theme.read color=theme.fg
-                  elif failed(front) || failed(prepared):
-                    text "The front page couldn’t load." class=theme.read color=theme.fg
-                    button "Try again" press=retrySources min-height=44
-                  elif prepared.length == 0:
-                    text "There are no front-page stories right now." class=theme.read color=theme.muted
-                    button "Refresh" press=retrySources min-height=44
+                  row width="100%" flex-wrap="wrap" gap=8:
+                    button "Front page" press=chooseSection("") testId="section-front" min-height=44 aria-pressed=(sectionId == "") color=(sectionId == "" ? theme.accent : theme.fg) appearance="none"
+                    for categoryItem in categories key=categoryItem.id:
+                      button categoryItem.label press=chooseSection(categoryItem.id) testId=`section-${categoryItem.id}` min-height=44 aria-pressed=(sectionId == categoryItem.id) color=(sectionId == categoryItem.id ? theme.accent : theme.fg) appearance="none"
+                  if listingBusy:
+                    text "Loading stories…" class=theme.read color=theme.fg
+                  elif listingError:
+                    text "Stories couldn’t load." class=theme.read color=theme.fg
+                    button "Try again" press=reloadListings min-height=44
+                  elif listings.length == 0:
+                    text "There are no stories here right now." class=theme.read color=theme.muted
+                    button "Refresh" press=reloadListings min-height=44
                   else:
-                    for story, n in prepared key=story.route:
+                    for story, n in listings key=story.route:
                       button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
                         column width="100%" align-items="start" gap=6 padding="12px 0" box-sizing="border-box" border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
                           text story.title class=theme.read font-size=(n == 0 ? 29 : 21) font-weight=700 color=theme.fg text-align="left" line-height=1.18

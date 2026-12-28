@@ -11,7 +11,20 @@ type FrontStory = {
   latest_revision: number;
   route: FrontRoute;
 };
-type FrontFeed = { stories: FrontStory[] };
+type PaperSection = { id: string; label: string };
+type FrontFeed = { stories: FrontStory[]; sections?: PaperSection[] | null };
+export function paperSections(feed: FrontFeed): PaperSection[] {
+  const seen = new Set<string>();
+  return (feed.sections ?? []).filter(({id,label}) => {
+    if (!id.trim() || !label.trim() || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+export function paperStories(feed: FrontFeed): Track[] {
+  return prepareQueue(feed, { generated_at: '', clips: [] });
+}
 
 type ClipStory = { route: string; version: number; title: string };
 type Clip = {

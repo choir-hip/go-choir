@@ -53,7 +53,18 @@ try {
       const bare = '/pub/texture/summary-' + i;
       return {title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
     });
-    await page.route('**/api/platform/publications/front**', r => r.fulfill({json:{stories}}));
+    // Sections have their own results, including rows outside the radio feed.
+    let failedOnce=false
+    const sections=[{id:'tech_ai',label:'Technology'},{id:'science',label:'Science'}]
+    const extra={...stories[0],title:'Section exclusive',route:{bare:'/pub/texture/extra',permalink:'/pub/texture/extra/v1'}}
+    await page.route('**/api/platform/publications/front**', r => {
+      const section=new URL(r.request().url()).searchParams.get('section')
+      if(section==='science' && !failedOnce) {
+        failedOnce=true
+        return r.fulfill({status:503,body:'Unavailable'})
+      }
+      return r.fulfill({json:section ? {stories:section==='tech_ai'?[extra]:[]} : {stories,sections}})
+    });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
     await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
@@ -71,7 +82,7 @@ try {
     const received = page.waitForRequest(isFirst, {timeout:5000});
     await page.route('**/api/platform/publications/resolve*', async request => {
       const route = new URL(request.request().url()).searchParams.get('route');
-      const story = stories.find(row => row.route.bare === route);
+      const story = [...stories,extra].find(row => row.route.bare === route);
       if (!story) return request.abort();
       const first = story === stories[0];
       if (first) await gate;
@@ -135,7 +146,23 @@ try {
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
     check(Math.abs(await paper.evaluate(el=>el.scrollTop)-paperOffset)<2,'front preserves the originating row and scroll position')
     check(new URL(page.url()).pathname===frontPath && await page.locator('audio').evaluate((a,[src,t])=>a.paused && a.src===src && Math.abs(a.currentTime-t)<0.05,prior),'Back restores the front and preserves the paused player')
+    await page.getByTestId('section-tech_ai').click({timeout:2500})
+    await page.getByText('Section exclusive',{exact:true}).waitFor({timeout:3000})
+    check(new URL(page.url()).searchParams.get('section')==='tech_ai' && await page.locator('audio').evaluate((a,src)=>a.paused && a.src===src,prior[0]),'section uses its own feed without changing radio')
     await page.reload()
+    await page.getByText('Section exclusive',{exact:true}).waitFor({timeout:5000})
+    await page.getByTestId('paper-read-0').click()
+    await page.getByTestId('reader-title').waitFor()
+    await page.getByTestId('reader-back').click()
+    await page.getByText('Section exclusive',{exact:true}).waitFor({timeout:3000})
+    check(new URL(page.url()).searchParams.get('section')==='tech_ai','reader returns to the selected section after reload')
+    await page.getByTestId('section-science').click()
+    await page.getByText('Stories couldn’t load.',{exact:true}).waitFor({timeout:3000})
+    check(!await page.getByTestId('paper-read-0').count(),'failed section hides earlier rows')
+    await page.getByTestId('paper-page').getByText('Try again',{exact:true}).click()
+    await page.getByText('There are no stories here right now.',{exact:true}).waitFor({timeout:3000})
+    check(!await page.getByTestId('paper-read-0').count(),'retry can distinguish empty section from failure')
+    await page.getByTestId('section-front').click()
     await page.getByTestId('paper-read-14').waitFor({timeout:5000})
     await page.getByTestId('paper-radio').click()
     check(new URL(page.url()).pathname===prefix+'/','reloaded front returns to radio')

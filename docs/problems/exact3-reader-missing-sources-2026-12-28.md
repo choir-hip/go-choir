@@ -43,3 +43,11 @@ passed at 400 pixels but failed at 900 because native focus can scroll an
 offscreen row before the relative move. Restore the new screen's position
 before focus and check both on a deep row. Changed feeds can still move
 rows, so preserve the publication route over its old ordinal.
+
+Section navigation gap. The clean list has no section choices. In the
+13:31 UTC front, only 16 of 100 rows had primary section tech_ai, and 12
+had no primary section. Filtering just that page cannot reproduce the
+dedicated section endpoint used by the existing client. Test a section-only
+story, deep reload, Back and switching to the front without changing audio.
+The API may fail or return an empty section. Do not present front rows
+as a successful section response.

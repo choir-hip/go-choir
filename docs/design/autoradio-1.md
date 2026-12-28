@@ -377,3 +377,11 @@ and give the front its own address for reload. Use a compact player below
 the front. This first step tests reading without changing radio selection.
 Section navigation, ordering the queue and the desktop window model remain
 separate checks against the release inventory above.
+
+### Sections in the signed-out paper
+
+Offer the sections in the order supplied by the front. Give each its own
+reloadable address. Request the selected section from the publication API.
+A section can contain stories absent from the front. Keep the front and
+programme independent of this response. Back from reading restores the
+section, and switching back to Front page clears the filter.
