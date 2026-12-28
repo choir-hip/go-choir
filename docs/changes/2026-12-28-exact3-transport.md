@@ -1,5 +1,8 @@
-# Exact 3 listening controls
-
+---
+date: 2026-12-28
+title: Exact 3 listening controls
+class: orange
+---
 What: Shared Exact controls restart the current item, seek backward or forward
 15 seconds and cycle the playback rate from 1 through 1.25, 1.5, 2 and 0.75.
 Keep the same verified cut or narration and the current pause intent.

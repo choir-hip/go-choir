@@ -18,7 +18,8 @@ Proof: Local `bun test mobile/Autoradio3` passed 13 tests across 4 files (61
 expectations), including the new narration supersession/retry and contract
 lifecycle checks. The offline Chromium harness gained paused pending cut
 success, paused clip refusal with Retry, and paused narration failure with
-Retry scenarios; the lead still owes the Exact Web build and browser run. No
+Retry scenarios. The integrated Exact Web build passed with 120 warnings.
+All 47 offline Chromium checks passed, including rate retention and seeks. No
 live host, device, Safari or authenticated proof.
 Replaced: The playing-only cut failure gate, its paused no-retry path and the
 misleading superseded failure reason in the off-route prototype only.
