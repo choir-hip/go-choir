@@ -1332,3 +1332,10 @@ The stage uses extensionless local imports and type re-exports. Keep
 helpers private in app.ts unless declared as Contract operations.
 The native hosts still refuse the fingerprint FFT. The stage includes
 the real audio path and must never substitute the old diagnostic stub.
+
+Simplex on the pinned static Web compiler uses dynamic polygon points.
+A continuous fill-opacity or a fill taken from a projected row was refused
+by web.static-required. Pass the selected palette ink directly and use
+finite facing shades. The per-frame clock lives in the mark component.
+The first component in the staged contract must remain App for root nav
+and persistence.

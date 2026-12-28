@@ -27,6 +27,30 @@ try {
  })
  await page.goto(base)
  await id('bar-mark').waitFor()
+ const blades=id('bar-mark').locator('svg polygon')
+ const drawing=()=>blades.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('points')).join('|'))
+ check(await blades.count()===3,'Simplex draws three blades')
+ const initial=await drawing()
+ await page.waitForFunction(before=>[...document.querySelectorAll('[data-testid=bar-mark] svg polygon')].map(n=>n.getAttribute('points')).join('|')!==before,initial)
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await page.waitForTimeout(500)
+ const still=await drawing()
+ await page.waitForTimeout(200)
+ check(still===await drawing() && still.length>100 && !still.includes('NaN'),'reduced motion holds the projected mark still')
+ // Exact 2 /exact/ at 390 × 844, dark, reduced motion, before and after opening the launcher.
+ const poses=JSON.parse(fs.readFileSync(new URL('./simplex-reference.json',import.meta.url)))
+ const matches=async pose=>{
+   const actual=(await drawing()).split('|').map(points=>points.split(/[ ,]+/).map(Number))
+   return actual.length===3 && poses[pose].every((blade,i)=>actual[i].length===blade.length &&
+     blade.every((v,j)=>Math.abs(actual[i][j]-v)<0.001))
+ }
+ check(await matches('home'),'all 46 vertices agree with the Exact 2 resting pose')
+ await id('bar-mark').click()
+ await page.waitForTimeout(500)
+ check(await matches('menu'),'all 46 vertices agree with the Exact 2 tray pose')
+ await page.keyboard.press('Escape')
+ await id('appearance-menu').waitFor({state:'hidden'})
+ await page.emulateMedia({reducedMotion:'no-preference'})
  const originalSize=page.viewportSize()
  for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:812})

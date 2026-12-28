@@ -21,6 +21,11 @@ requirements. The experiments can continue while we edit this draft.
 
 ## What to preserve and where to invent
 
+**Owner clarification, 28 December.** Preserve the Exact 2 Simplex launcher,
+its three-blade animation and the Rothko fields. Compare moving views as
+well as stills. Chat, Shows, Mail and Files may be redesigned as Exact
+Textures where possible. Keep the surrounding design language consistent.
+
 **Owner direction, 27 December.** Autoradio and Autopaper set the visual
 standard. Keep their layout, typography, theme materials and motion. Give
 the other surfaces a coherent first design before owner QA. Exact Textures

@@ -270,6 +270,156 @@ keyframes readerIn:
 
 // READING_STYLES
 
+// Simplex. Projection and choreography from AutoradioLab/tetramark.contract.
+fn tat(xs: number[], i: number) -> number:
+  match xs.at(i) { case some(v) => v, case none => 0 }
+fn tstr(xs: string[], i: number) -> string:
+  match xs.at(i) { case some(v) => v, case none => "" }
+fn tarr(xs: number[][], i: number) -> number[]:
+  match xs.at(i) { case some(v) => v, case none => [0, 1, 2] }
+fn tl(a: number, b: number, k: number) -> number:
+  a + (b - a) * k
+fn tabs(x: number) -> number:
+  max(x, 0 - x)
+fn tclamp(x: number) -> number:
+  min(1, max(0, x))
+fn tsmooth(x: number) -> number:
+  tclamp(x) * tclamp(x) * (3 - 2 * tclamp(x))
+fn tbump(x: number) -> number:
+  0.5 - 0.5 * cos(6.2831853 * x)
+fn tback1(u: number) -> number:
+  1 + 2.020948 * u * u * u + 1.020948 * u * u
+fn tback(x: number) -> number:
+  tback1(tclamp(x) - 1)
+fn twrap(a: number) -> number:
+  a - 6.2831853 * floor((a + 3.1415927) / 6.2831853)
+// The quintic ease (zero slope && curvature at both ends), the damped settle (0 to 1, a little over, then 1 with zero slope; a
+// cubic envelope on a cosine, so no exp) && the damped release (1 to 0 with the same swing). A clamped x is staged through a
+// one-element list: a parameter written five times is its expression written five times.
+fn tquint(x: number) -> number:
+  sum([tclamp(x)].map(c => c * c * c * (10 - 15 * c + 6 * c * c)))
+fn tSettle(x: number) -> number:
+  sum([tclamp(x)].map(c => 1 - (1 - c) * (1 - c) * (1 - c) * cos(4.712389 * c)))
+fn tSpring(x: number) -> number:
+  sum([tclamp(x)].map(c => (1 - c) * (1 - c) * (1 - c) * cos(7.853982 * c)))
+// The edge-turn ease: holds flat at 0 while the mark first hinges up off an edge (u in [0, 0.08]), sweeps smoothly through +120 deg
+// while lifted in 3D, && finishes at 1 with zero slope && curvature before the mark flattens onto the plane (u in [0.92, 1]).
+fn tEdgeTurn(u: number) -> number:
+  tquint(tclamp((u - 0.08) / 0.84))
+// The three physical outer edge axes of the brand TetraMark (rad): top-right (54.6 deg), left (-67.4 deg), bottom (177.9 deg).
+fn tEdge(i: number) -> number:
+  i == 0 ? 0.953 : (i == 1 ? -1.176 : 3.105)
+
+// 24 numbers from the nine whole-mark ones && three blades (phase, spread, length, scale, beta).
+fn tpose(roll: number, tumble: number, az: number, el: number, beta: number, sc: number, al: number, dx: number, dy: number, b0: number[], b1: number[], b2: number[]) -> number[]:
+  [roll, tumble, az, el, beta, sc, al, dx, dy].concat(b0).concat(b1).concat(b2)
+fn tbl(ph: number, sp: number, ln: number, sc: number, bt: number) -> number[]:
+  [ph, sp, ln, sc, bt]
+fn tRest() -> number[]:
+  tpose(0, 0, 0, 0, 0, 1, 1, 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
+
+// ---- the one-shot motions: a press && the tray, each blade a beat behind the one before ----
+fn tDown(ee: number) -> number:
+  ee < 0.1 ? tquint(ee / 0.1) : tSpring((ee - 0.1) / 0.42)
+fn tPrBlade(ee: number, i: number) -> number[]:
+  tarr([tDown(ee - 0.03 * i)].map(d => tbl(0, 0 - 0.05 * d, 1, 1 - 0.05 * d, 0)), 0)
+fn tPressed(ee: number) -> number[]:
+  tpose(0, 0, 0, 0, 0, 1 - 0.12 * tDown(ee), 1, 0, 0, tPrBlade(ee, 0), tPrBlade(ee, 1), tPrBlade(ee, 2))
+fn tBloom(ee: number) -> number:
+  0.06 * sin(3.1415927 * tclamp(ee / 0.32))
+fn tTrayS(ee: number, i: number) -> number:
+  tSettle((ee - 0.025 * i) / 0.32)
+fn tTrayB(ee: number, open: bool, s0: number, i: number) -> number[]:
+  tarr([tTrayS(ee, i)].map(si => tbl(2.0943951 * (open ? si - s0 : s0 - si), tBloom(ee), 1, 1, 0)), 0)
+// Centroid compensation: the brand triangle's visual centre sits below geometric (0,0) (cy ~ 0.186), so rotating clockwise shifts it up-and-left unless dx/dy gently counter-orbits it back toward centre.
+fn tTray(ee: number, open: bool) -> number[]:
+  tarr([tTrayS(ee, 0)].map(s0 => tarr([2.0943951 * (open ? s0 : 1 - s0)].map(r => tpose(r, 0, 0, 0, 0, 1, 1, 0.12 * sin(r), 0.12 * (1 - cos(r)), tTrayB(ee, open, s0, 0), tTrayB(ee, open, s0, 1), tTrayB(ee, open, s0, 2))), 0)), 0)
+fn tTumbling(ee: number) -> number[]:
+  tpose(0, 6.2831853 * ee / 4, 6.2831853 * ee / 11, 0.5, 1, 0.86, 1, 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
+// Error (the large mark): a shake && the blades jolted apart && back, ramped in so it begins at the drawing && ends on it.
+fn tErrBlade(ue: number, rr: number, i: number) -> number[]:
+  tbl(rr * 0.25 * (1 - ue) * sin(6.2831853 * (4 * ue + i / 3)), rr * 0.17 * (1 - ue) * sin(6.2831853 * (3 * ue + i / 3)), 1, 1, 0)
+fn tError(ee: number) -> number[]:
+  tarr([[min(1, ee / 0.9), tsmooth(ee / 0.12)]].map(z => tpose(0, 0, 0, 0, 0, 1, 1, 0.078 * tat(z, 1) * (1 - tat(z, 0)) * (1 - tat(z, 0)) * sin(50.265482 * ee), 0, tErrBlade(tat(z, 0), tat(z, 1), 0), tErrBlade(tat(z, 0), tat(z, 1), 1), tErrBlade(tat(z, 0), tat(z, 1), 2))), 0)
+
+// ---- the phrases ----
+// The period && the gain of each continuous motion (the gain is the size of its departures; listening grows with the mic level).
+fn tPer(m: string) -> number:
+  m == "working" ? 3.6 : (m == "playing" ? 4.6 : (m == "listening" ? 3.0 : 6.8))
+fn tGain(m: string, lv: number) -> number:
+  m == "working" ? 1 : (m == "playing" ? 0.78 : (m == "listening" ? 0.6 + 0.4 * tclamp(lv) : 0.28))
+// The style of phrase n from the 12-step sequence (no style twice in a row, the wrap included, each style three times), started by mkStyle.
+fn tSeq() -> number[]:
+  [0, 1, 2, 3, 1, 3, 0, 2, 3, 2, 0, 1]
+// One row per style, 23 numbers (read by tcf): 0 tumble amplitude (edge hinge), 1 its modulation, 2 its harmonic, 3 its phase,
+// 4 edge-axis offset, 5 edge-axis gentle precession, 6 axis elevation (near 0 = pure in-plane edge hinge), 7 elevation sway,
+// 8 beta amplitude, 9 its harmonic, 10 its phase, 11 scale swell, 12 vertical float, 13 glide amplitude (kept for one-shots),
+// 14 blade stagger (rad), 15 blade phase swing, 16 spread, 17 length swell, 18 scale dip, 19 blade beta, 20 roll sway (idle),
+// 21 second harmonic of blade phase, 22 sideways drift.
+fn tCo() -> number[][]:
+  [
+  [0.78, 0.24, 1, -1.35, 0, 0, 0, 0.04, 0.42, 1, -1.2, 0.025, 0.02, 0.32, 2.0943951, 0.26, 0.055, 0.055, 0.055, 0.22, 0.08, 0.04, 0],
+  [0.72, 0.32, 1, -0.3, 0.08, 0.1, 0.12, 0.08, 0.78, 1, -1.5707963, 0.045, 0.025, 0.2, 2.0943951, 0.18, 0.05, 0.05, 0.09, 0.34, 0.05, 0.03, 0],
+  [0.52, 0.24, 1.618, 0, 0, 0.06, 0.08, 0.06, 0.2, 1.618, 0.4, 0.02, 0.015, 0.1, 2.399, 0.12, 0.035, 0.03, 0.03, 0.12, 0.04, 0.05, 0.012],
+  [0.42, 0.2, 1, 0.15, 0, 0, 0, 0, 0.22, 1, 0, 0.03, 0.01, 0.25, 2.0943951, 0.35, 0.09, 0.08, 0.11, 0.08, 0.06, 0.03, 0]]
+// The head of a phrase's list (6 numbers: the phrase number, u, the style, the scale of the 3D motion, the gain, the roll kind: 0 idle sway,
+// 1 edge-hinge 120 degree turn, 2 full turn) && then its style's row, so everything reads one list.
+fn tPhHead(h: number[]) -> number[]:
+  tarr([h].map(g => g.concat(tarr(tCo(), tat(g, 2)))), 0)
+fn tPh(m: string, ee: number, sty: number, ks: number, lv: number) -> number[]:
+  tarr([tPer(m)].map(T => tPhHead([floor(ee / T), ee / T - floor(ee / T), tat(tSeq(), (sty * 3 + floor(ee / T)) % 12), ks, tGain(m, lv), (m == "working" || m == "playing" || m == "listening") ? 1 : 0])), 0)
+// A phrase played once from the start, never repeated (success), of length T, in a style, with a roll kind.
+fn tPhOnce(ee: number, T: number, sty: number, ks: number, kind: number) -> number[]:
+  tPhHead([0, min(1, ee / T), sty, ks, 1, kind])
+fn tcf(ph: number[], k: number) -> number:
+  tat(ph, 6 + k)
+// Blade i of a phrase. z = [w, g, ks, u, slot]: w the angle, g = env(u) x gain, b the blade's own angle (staggered).
+fn tPhBlade(ph: number[], z: number[], i: number) -> number[]:
+  tarr([tat(z, 0) - i * tcf(ph, 14)].map(b => tbl(tat(z, 1) * (tcf(ph, 15) * sin(b) + tcf(ph, 21) * sin(2 * b + 1)), tat(z, 1) * tcf(ph, 16) * (0.5 - 0.5 * cos(b)), 1 + tat(z, 1) * tcf(ph, 17) * (0.5 - 0.5 * cos(b)), 1 - tat(z, 1) * tcf(ph, 18) * (0.5 - 0.5 * cos(b)), tat(z, 1) * tat(z, 2) * tcf(ph, 19) * (0.5 + 0.5 * sin(b)))), 0)
+fn tPhrase(ph: number[]) -> number[]:
+  tarr([[6.2831853 * tat(ph, 1), tbump(tat(ph, 1)) * tat(ph, 4), tat(ph, 3), tat(ph, 1), tat(ph, 0)]].map(z => tpose(tat(ph, 5) == 1 ? (tat(z, 4) + tEdgeTurn(tat(z, 3))) * 2.0943951 : (tat(ph, 5) == 2 ? tEdgeTurn(tat(z, 3)) * 6.2831853 : tat(z, 1) * tcf(ph, 20) * sin(tat(z, 0))), tat(z, 1) * tat(z, 2) * tcf(ph, 0) * (1 + tcf(ph, 1) * sin(tcf(ph, 2) * tat(z, 0) + tcf(ph, 3))), tEdge(tat(z, 4) % 3) + tcf(ph, 4) + tcf(ph, 5) * tat(z, 0), tcf(ph, 6) + tcf(ph, 7) * sin(tat(z, 0)), tat(z, 1) * tat(z, 2) * tcf(ph, 8) * (0.55 + 0.45 * sin(tcf(ph, 9) * tat(z, 0) + tcf(ph, 10))), 1 + tat(z, 1) * tcf(ph, 11), 1, tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.82 * sin(tat(z, 0)) - 0.285 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 22) * sin(tat(z, 0) + 1), tat(z, 2) < 0.85 ? tat(z, 1) * 0.105 * (0.57 * sin(tat(z, 0)) + 0.41 * sin(2 * tat(z, 0))) : tat(z, 1) * tcf(ph, 12) * sin(tat(z, 0)), tPhBlade(ph, z, 0), tPhBlade(ph, z, 1), tPhBlade(ph, z, 2))), 0)
+// A still blend of the poles (the lab's "pose:n").
+fn tPoseN(b: number) -> number[]:
+  tpose(0, 0, 0, 0, b, 1, 1, 0, 0, tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b))
+
+fn tTarget(m: string, ee: number, lv: number, ph: number[]) -> number[]:
+  m == "idle" || m == "working" || m == "playing" || m == "listening" ? tPhrase(ph) : (m == "pressed" ? tPressed(ee) : (m == "trayOpen" ? tTray(ee, true) : (m == "trayClose" ? tTray(ee, false) : (m == "tumbling" ? tTumbling(ee) : tRest()))))
+fn tBlend(m: string) -> number:
+  m == "idle" ? 0.5 : (m == "pressed" ? 0.1 : (m == "trayOpen" || m == "trayClose" ? 0.06 : (m == "working" ? 0.45 : (m == "playing" ? 0.55 : (m == "listening" ? 0.5 : (m == "tumbling" ? 0.5 : 0.8))))))
+// The pose on screen: from `from`, `ms` after the motion began (the blend's ease). A phrase's target is the drawing at ee = 0, so the blend meets it.
+fn tmix(from: number[], tg: number[], k: number) -> number[]:
+  from.map((f, i) => tl(f, tat(tg, i), k))
+fn tPose(m: string, ms: number, from: number[], lv: number, ph: number[]) -> number[]:
+  tmix(from, tTarget(m, max(0, ms) / 1000, lv, ph), tsmooth(max(0, ms) / 1000 / tBlend(m)))
+// The same picture with every angle (roll, tumble, azimuth, each blade's phase) within a half turn: the root keeps this as `from`. (The
+// roll is wrapped by whole turns, not by thirds: the brand drawing is not three-fold symmetric, so a third of a turn is another picture.)
+// It is the bar's mark (36 pt, so the 3D amounts are small), in style `sty`.
+fn tCapture(m: string, ms: number, from: number[], lv: number, sty: number) -> number[]:
+  tarr([tPh(m, max(0, ms) / 1000, sty, 0.68, lv)].map(ph => tPose(m, ms, from, lv, ph).map((v, k) => (k < 3 || k == 9 || k == 14 || k == 19) ? twrap(v) : v)), 0)
+// Reduce Motion: the still pose of a motion, with alpha (and trayOpen's centroid compensation).
+fn tStill(m: string, a: number) -> number[]:
+  tRest().map((v, k) => k == 0 ? (m == "trayOpen" ? 2.0943951 : 0) : (k == 6 ? a : (k == 7 ? (m == "trayOpen" ? 0.1039 : 0) : (k == 8 ? (m == "trayOpen" ? 0.18 : 0) : v))))
+
+// ---- the drawing ----
+// Staged through lists, never through nested calls (see `turn` in mark.contract: a call's arguments are written out again wherever
+// the function uses them, && a derive holding one number is written out at every read). mq is the turn: the nine numbers of
+// `m`, then the scale, dx && dy.
+type TetraPoly = { id: number, pts: string, fill: string, op: number }
+
+// One blade's points: blended between the poles (w), stretched along its own axis (ln), rolled (ct, st), scaled && moved
+// outward. bp = [w, ln, cx, cy, ux, uy, cos ph, sin ph, s, rho].
+fn tbladePts(axs: number[], ays: number[], bxs: number[], bys: number[], bzs: number[], bp: number[]) -> number[][]:
+  axs.map((ax, i) => [tl(ax, tat(bxs, i), tat(bp, 0)), tl(tat(ays, i), tat(bys, i), tat(bp, 0)), tat(bp, 8) * tat(bp, 0) * tat(bzs, i)]).map(q => [tat(q, 0), tat(q, 1), tat(q, 2), ((tat(q, 0) - tat(bp, 2)) * (0 - tat(bp, 5)) + (tat(q, 1) - tat(bp, 3)) * tat(bp, 4)) * (tat(bp, 1) - 1)]).map(q => [tat(bp, 8) * ((tat(q, 0) + tat(q, 3) * (0 - tat(bp, 5))) * tat(bp, 6) - (tat(q, 1) + tat(q, 3) * tat(bp, 4)) * tat(bp, 7)) + tat(bp, 9) * tat(bp, 4), tat(bp, 8) * ((tat(q, 0) + tat(q, 3) * (0 - tat(bp, 5))) * tat(bp, 7) + (tat(q, 1) + tat(q, 3) * tat(bp, 4)) * tat(bp, 6)) + tat(bp, 9) * tat(bp, 5), tat(q, 2)])
+fn tprojs(ps: number[][], mq: number[]) -> string:
+  ps.map(p => `${256 + 256 * (tat(mq, 9) * (tat(mq, 0) * tat(p, 0) + tat(mq, 1) * tat(p, 1) + tat(mq, 2) * tat(p, 2)) * 8 / max(8 - (tat(mq, 6) * tat(p, 0) + tat(mq, 7) * tat(p, 1) + tat(mq, 8) * tat(p, 2)), 4) + tat(mq, 10))},${256 + 256 * (tat(mq, 9) * (tat(mq, 3) * tat(p, 0) + tat(mq, 4) * tat(p, 1) + tat(mq, 5) * tat(p, 2)) * 8 / max(8 - (tat(mq, 6) * tat(p, 0) + tat(mq, 7) * tat(p, 1) + tat(mq, 8) * tat(p, 2)), 4) + tat(mq, 11))}`).join(" ")
+// Facing: each normal turned by m, seen against a light at the upper left: [x, y, z, lit], 1 bright, 0 dark.
+fn tfacing(ns: number[][], mq: number[]) -> number[][]:
+  ns.map(n => [tat(mq, 0) * tat(n, 0) + tat(mq, 1) * tat(n, 1) + tat(mq, 2) * tat(n, 2), tat(mq, 3) * tat(n, 0) + tat(mq, 4) * tat(n, 1) + tat(mq, 5) * tat(n, 2), tat(mq, 6) * tat(n, 0) + tat(mq, 7) * tat(n, 1) + tat(mq, 8) * tat(n, 2)]).map(v => [tat(v, 0), tat(v, 1), tat(v, 2), 0.5 + 0.5 * (tat(v, 2) >= 0 ? 1 : -1) * (tat(v, 0) * -0.42 + tat(v, 1) * -0.52 + tat(v, 2) * 0.74)])
+// The three blades back to front (ord), && nothing else: no filled solid is drawn behind them. A blade is shaded by how far it is
+// turned toward pole B && away from the light (1 - w x 0.36 x (1 - lit)); `step` >= 0 lights the first `step` blades instead (desk steps).
+fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number[], cys: number[], nT: number[][], AX: number[][], AY: number[][], BX: number[][], BY: number[][], BZ: number[][], RU: number[][], fill: string, step: number) -> TetraPoly[]:
+  ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
+
 component App:
   state readingPercent = 100 persist
   derive readingScale = min(200, max(80, readingPercent)) / 100
@@ -290,6 +440,7 @@ component App:
   state duration = 0
   state narrator = "heart" persist
   state cutVoice = "heart"
+  state trayOpen = false
   state voicesOpen = false
   resource voices = narrators() as shape Narrator[] else empty()
   derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
@@ -380,6 +531,7 @@ component App:
     after(1, appendFresh)
 
   action openMenu:
+    trayOpen = true
     showModal("simplex")
     focus("menu-done")
 
@@ -387,6 +539,7 @@ component App:
     close("simplex")
 
   action menuClosed:
+    trayOpen = false
     voicesOpen = false
     if enteringPaper && paperOpen:
       focus("paper-radio")
@@ -980,8 +1133,9 @@ component App:
       // Persistent player bar while reading: playback never depends on the reader view.
       if (readerOpen || paperOpen) && hasTrack:
         row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
-          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
-            text "△" font-family="system-ui" font-size=26 color=(playing ? theme.accent : theme.muted) animation=(playing && !reduced ? "pulse 1.6s ease-in-out infinite alternate" : "none") aria-hidden=true
+          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=44 height=44 border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
+            row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
+              SimplexMark(active=playing, tray=trayOpen, calm=reduced, ink=theme.accent)
           column flex=1 min-width=0 gap=4:
             row align-items="center" gap=8:
               text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
@@ -994,8 +1148,9 @@ component App:
             text (playing ? "Pause" : "Play") font-family="system-ui" font-size=14 font-weight=700 color=theme.accent aria-hidden=true
 
       if (!readerOpen && !paperOpen) || !hasTrack:
-        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" z-index=4:
-          text "△" font-family="system-ui" font-size=30 color=theme.accent aria-hidden=true
+        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" padding=0 z-index=4:
+          row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
+            SimplexMark(active=playing, tray=trayOpen, calm=reduced, ink=theme.accent)
 
       dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
         box position="relative" width="100%" height="100%":
@@ -1033,3 +1188,102 @@ component App:
                       text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
 
 // Reader retry needs to refresh the declared resource; the route uses it from here.
+
+component SimplexMark(active: bool, tray: bool, calm: bool, ink: string):
+  state tick = 0
+  state since = 0
+  state styleIndex = 0
+  state motion = "idle"
+  state previous = "idle"
+  state origin = tRest()
+  derive desired = tray ? "trayOpen" : (motion == "trayOpen" || (motion == "trayClose" && tick - since < 380) ? "trayClose" : (active ? "playing" : "idle"))
+  action frameStep:
+    tick = performanceNow()
+  action enterMotion:
+    let now = performanceNow()
+    origin = tCapture(motion, now - since, origin, 0, styleIndex)
+    styleIndex = (styleIndex + 1 + floor(now / 137) % 3) % 4
+    previous = motion
+    motion = desired
+    since = now
+  task frames when !calm || tick - since < 400:
+    every(frame, frameStep)
+  task transitionMark when true key=desired:
+    after(1, enterMotion)
+  derive ms = max(0, tick - since)
+  derive k = tclamp(ms / 300)
+  derive pose = calm ? tStill(k < 0.5 ? previous : motion, 0.35 + 0.65 * tabs(1 - 2 * k)) : tPose(motion, ms, origin, 0, tPh(motion, ms / 1000, styleIndex, 0.68, 0))
+  derive g0 = tat(pose, 0)
+  derive tumble = tat(pose, 1)
+  derive az = tat(pose, 2)
+  derive el = tat(pose, 3)
+  derive beta = tat(pose, 4)
+  derive sc = tat(pose, 5)
+  derive dx = tat(pose, 7)
+  derive dy = tat(pose, 8)
+  derive nx = cos(el) * cos(az)
+  derive ny = cos(el) * sin(az)
+  derive nz = sin(el)
+  derive tc = cos(tumble)
+  derive ts = sin(tumble)
+  derive tk = 1 - tc
+  derive r0 = [tk * nx * nx + tc, tk * nx * ny - ts * nz, tk * nx * nz + ts * ny]
+  derive r1 = [tk * nx * ny + ts * nz, tk * ny * ny + tc, tk * ny * nz - ts * nx]
+  derive r2 = [tk * nx * nz - ts * ny, tk * ny * nz + ts * nx, tk * nz * nz + tc]
+  derive cr = cos(g0)
+  derive sr = sin(g0)
+  derive m = [0, 1, 2].map(j => cr * tat(r0, j) - sr * tat(r1, j)).concat([0, 1, 2].map(j => sr * tat(r0, j) + cr * tat(r1, j))).concat(r2)
+  derive pull = tsmooth(tabs(twrap(tumble)) * cos(el) / 0.5)
+  derive ws = [0, 1, 2].map(i => min(1, max(0, max(beta, max(tat(pose, 13 + 5 * i), pull)))))
+  // mean depth of each blade's centre after the turn
+  derive cxs = [sum(ax0) / ax0.length, sum(ax1) / ax1.length, sum(ax2) / ax2.length]
+  derive cys = [sum(ay0) / ay0.length, sum(ay1) / ay1.length, sum(ay2) / ay2.length]
+  derive zms = [sum(bz0) / bz0.length, sum(bz1) / bz1.length, sum(bz2) / bz2.length]
+  derive depth = [0, 1, 2].map(i => tat(m, 6) * tat(cxs, i) + tat(m, 7) * tat(cys, i) + tat(m, 8) * tat(ws, i) * tat(zms, i))
+  derive rank = [0, 1, 2].map(i => [0, 1, 2].filter(j => tat(depth, j) < tat(depth, i) || (tat(depth, j) == tat(depth, i) && j < i)).length)
+  derive order = [0, 1, 2].map(k => sum([0, 1, 2].filter(i => tat(rank, i) == k)))
+  derive mq = m.concat([sc, dx, dy])
+  derive polys = tscene(pose, mq, ws, order, cxs, cys, tfacing(ons, mq), [ax0, ax1, ax2], [ay0, ay1, ay2], [bx0, bx1, bx2], [by0, by1, by2], [bz0, bz1, bz2], [ru0, ru1, ru2], ink, -1)
+  derive ons = [on0, on1, on2, on3]
+  // BEGIN tetramark-data (generated by mobile/scripts/gen-tetramark.py from frontend/src/lib/tetramark.ts; do not edit)
+  derive ax0 = [0.0536, 0.01, -0.0223, -0.0168, 0.0257, 0.0759, 0.1284, 0.1374, 0.2032, 0.4724, 0.6578, 0.7572, 0.8588, 0.7091, 0.4076, 0.2837, 0.1374]
+  derive ay0 = [-0.856, -0.7533, -0.4383, -0.1915, -0.0743, -0.0787, -0.2373, -0.5735, -0.588, -0.1156, 0.0932, 0.2675, 0.2775, -0.043, -0.4607, -0.6986, -0.8638]
+  derive bx0 = [0.0985, 0.0732, 0.0014, -0.0546, -0.0829, -0.0908, 0.0495, 0.1199, 0.1612, 0.3863, 0.5758, 0.6715, 0.799, 0.6427, 0.3724, 0.2317, 0.1188]
+  derive by0 = [-0.6899, -0.5987, -0.34, -0.1383, -0.0364, -0.0079, -0.09, -0.3436, -0.4925, -0.0265, 0.3658, 0.4856, 0.645, 0.3214, -0.2381, -0.5295, -0.7632]
+  derive bz0 = [-0.3108, -0.201, 0.1105, 0.3534, 0.476, 0.5104, 0.2939, -0.0115, -0.1907, 0.0158, 0.1896, 0.2047, 0.2248, 0.0815, -0.1664, -0.2955, -0.3991]
+  derive bn0 = [0.5917, -0.5478, 0.5914]
+  derive ru0 = [0.6749, -0.7379]
+  derive fx0 = [0.1188, 0.8502, -0.1066]
+  derive fy0 = [-0.7632, 0.751, 0.049]
+  derive fz0 = [-0.3991, 0.2718, 0.5788]
+  derive ax1 = [-0.3194, -0.4724, -0.6891, -0.7862, -0.8621, -0.8543, -0.7896, -0.2915, -0.1463, -0.1485, -0.1943, -0.4277, -0.6377, -0.6969, -0.6902, -0.3138]
+  derive ay1 = [-0.4182, -0.3144, 0.0977, 0.4104, 0.55, 0.6639, 0.7108, 0.5154, 0.3892, 0.3367, 0.3266, 0.4104, 0.5433, 0.5422, 0.4584, -0.3512]
+  derive bx1 = [0.0593, -0.1249, -0.431, -0.6462, -0.732, -0.636, -0.5822, -0.2217, -0.1503, -0.214, -0.2404, -0.4002, -0.5648, -0.5232, -0.4679, -0.0693]
+  derive by1 = [-0.6588, -0.3359, 0.2007, 0.5781, 0.7286, 0.6243, 0.5657, 0.1741, 0.0966, 0.1268, 0.1393, 0.313, 0.4918, 0.4188, 0.322, -0.377]
+  derive bz1 = [-0.3882, -0.3546, -0.2988, -0.2596, -0.2439, -0.1176, -0.0468, 0.4273, 0.5212, 0.3501, 0.2791, 0.0688, -0.1477, -0.1553, -0.1653, -0.238]
+  derive bn1 = [-0.8367, -0.5004, 0.2227]
+  derive ru1 = [-0.863, 0.5053]
+  derive fx1 = [-0.732, 0.1188, -0.1066]
+  derive fy1 = [0.7286, -0.7632, 0.049]
+  derive fz1 = [-0.2439, -0.3991, 0.5788]
+  derive ax2 = [0.8611, 0.4344, 0.2691, 0.2747, 0.5204, 0.5182, -0.22, -0.3071, -0.3149, -0.277, 0.191, 0.7873, 0.8487]
+  derive ay2 = [0.7789, 0.4048, 0.3255, 0.4071, 0.6438, 0.7019, 0.7298, 0.7812, 0.8225, 0.8638, 0.8482, 0.8638, 0.8337]
+  derive bx2 = [0.8502, 0.18, -0.0396, 0.0665, 0.3296, 0.558, -0.2616, -0.3509, -0.4429, -0.6213, -0.1084, 0.7134, 0.8077]
+  derive by2 = [0.751, 0.2592, 0.0981, 0.2914, 0.4845, 0.6521, 0.6404, 0.6392, 0.6701, 0.7302, 0.7374, 0.7491, 0.7504]
+  derive bz2 = [0.2718, 0.4869, 0.5573, 0.4195, 0.335, 0.2618, -0.0054, -0.0345, -0.0935, -0.2078, -0.0407, 0.2272, 0.2579]
+  derive bn2 = [-0.2442, 0.6483, 0.7212]
+  derive ru2 = [0.37, 0.929]
+  derive fx2 = [0.8502, -0.732, -0.1066]
+  derive fy2 = [0.751, 0.7286, 0.049]
+  derive fz2 = [0.2718, -0.2439, 0.5788]
+  derive vx = [0.1188, -0.732, 0.8502, -0.1066]
+  derive vy = [-0.7632, 0.7286, 0.751, 0.049]
+  derive vz = [-0.3991, -0.2439, 0.2718, 0.5788]
+  derive on0 = [0.5917, -0.5478, 0.5914]
+  derive on1 = [-0.8367, -0.5004, 0.2227]
+  derive on2 = [-0.2442, 0.6483, 0.7212]
+  derive on3 = [0.2955, 0.264, -0.9181]
+  view:
+    svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
+      for blade in polys key=blade.id:
+        polygon points=blade.pts fill=ink fill-opacity=(blade.op < 0.015625 ? 0.0 : blade.op < 0.046875 ? 0.03125 : blade.op < 0.078125 ? 0.0625 : blade.op < 0.109375 ? 0.09375 : blade.op < 0.140625 ? 0.125 : blade.op < 0.171875 ? 0.15625 : blade.op < 0.203125 ? 0.1875 : blade.op < 0.234375 ? 0.21875 : blade.op < 0.265625 ? 0.25 : blade.op < 0.296875 ? 0.28125 : blade.op < 0.328125 ? 0.3125 : blade.op < 0.359375 ? 0.34375 : blade.op < 0.390625 ? 0.375 : blade.op < 0.421875 ? 0.40625 : blade.op < 0.453125 ? 0.4375 : blade.op < 0.484375 ? 0.46875 : blade.op < 0.515625 ? 0.5 : blade.op < 0.546875 ? 0.53125 : blade.op < 0.578125 ? 0.5625 : blade.op < 0.609375 ? 0.59375 : blade.op < 0.640625 ? 0.625 : blade.op < 0.671875 ? 0.65625 : blade.op < 0.703125 ? 0.6875 : blade.op < 0.734375 ? 0.71875 : blade.op < 0.765625 ? 0.75 : blade.op < 0.796875 ? 0.78125 : blade.op < 0.828125 ? 0.8125 : blade.op < 0.859375 ? 0.84375 : blade.op < 0.890625 ? 0.875 : blade.op < 0.921875 ? 0.90625 : blade.op < 0.953125 ? 0.9375 : blade.op < 0.984375 ? 0.96875 : 1)

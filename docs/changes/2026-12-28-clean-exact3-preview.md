@@ -98,3 +98,21 @@ with focus on Done, return to Simplex after three dismissal paths and
 native modal ownership. The open-reader scenario and playback fixtures
 passed in Chromium. Physical phone and assistive technology checks remain
 open. Undo by reverting the dialog change and rolling the preview back.
+
+### Simplex motion on Web
+
+Replaced both triangle characters with a 36-point three-blade drawing.
+The Exact 3 component uses the projection, 12-phrase sequence, small-mark
+amplitude and pose capture from AutoradioLab/tetramark.contract. Its own
+frame task follows idle, playing and tray transitions. Static Web requires
+finite paint values, so facing opacity rounds to 1/32. Coordinates remain
+continuous. Reduced motion settles on a fixed pose. The reference JSON
+records SVG polygon points in paint order from /exact/ at 390 × 844 dark
+with reduced motion, before opening and 800 ms after opening Simplex.
+
+The old preview failed the three-blade check. Packaged Chromium and WebKit
+matched the 46 vertices in both poses. 28 Bun tests and 144 offline Chromium
+checks passed. See simplex-projection-20261228.log in the clean journey
+evidence. Moving-frame equivalence, launcher layout, fields and native
+rendering remain open. Undo with scripts/deploy-exact-web --site exact3
+--rollback and revert the change.

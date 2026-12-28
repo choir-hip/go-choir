@@ -60,3 +60,14 @@ focusable. It has no Escape action. Require an opaque modal with native
 keyboard containment, dismissal by Done, outside press or Escape and
 return to the invoking button. Preserve the selected theme and audio.
 Test the pinned host's dialog before writing a keyboard loop.
+
+### Simplex and field fidelity, December 28
+
+Matched 390 × 844 dark Web views of /exact/ and /exact3/ show a common
+failure across the launcher, mark and player field. Checks of state,
+centering and palette values passed with a triangle character, a direct
+Appearance sheet and a flat bordered card. Exact 2 draws three moving
+projected blades, a launcher grid and layered contours. These failures
+share an acceptance gap. Test the drawing and transitions themselves,
+including motion reduction, then compare the same surfaces visually.
+The launcher and field work remains separate from proving the mark.
