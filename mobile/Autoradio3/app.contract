@@ -478,6 +478,18 @@ component App:
     gridW = width
     gridH = height
   resource gridLayers = fieldLayers("launcher-key-card", gridW, gridH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && gridW > 0 && gridH > 0 as shape FieldLayer[] else empty()
+  state radioTileWidth = 0
+  action radioTileSize(width: number, height: number):
+    radioTileWidth = width
+  resource radioTile = fieldLayers((theme.id == "rothko" ? radioNightPaint : radioDayPaint), radioTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && radioTileWidth > 0 as shape FieldLayer[] else empty()
+  state paperTileWidth = 0
+  action paperTileSize(width: number, height: number):
+    paperTileWidth = width
+  resource paperTile = fieldLayers((theme.id == "rothko" ? paperNightPaint : paperDayPaint), paperTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && paperTileWidth > 0 as shape FieldLayer[] else empty()
+  state texturesTileWidth = 0
+  action texturesTileSize(width: number, height: number):
+    texturesTileWidth = width
+  resource texturesTile = fieldLayers((theme.id == "rothko" ? texturesNightPaint : texturesDayPaint), texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && texturesTileWidth > 0 as shape FieldLayer[] else empty()
   state voicesOpen = false
   resource voices = narrators() as shape Narrator[] else empty()
   derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
@@ -1228,7 +1240,7 @@ component App:
 
       // The mark owns one clock for the entire app, including an empty queue.
       row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
-        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=44 height=44 background-color="transparent" flex-shrink=0:
+        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
           row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
             SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
         if hasTrack:
@@ -1240,8 +1252,14 @@ component App:
             box width="100%" height=2 background-color=theme.rule border-radius=1 overflow="hidden":
               box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
           text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
-          button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" min-height=44:
-            text (playing ? "Pause" : "Play") font-family="system-ui" font-size=14 font-weight=700 color=theme.accent aria-hidden=true
+          button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" width=52 height=48 padding=0 flex-shrink=0:
+            column width=52 height=48 align-items="center" justify-content="center" gap=2 aria-hidden=true:
+              svg viewBox="0 0 20 20" width=20 height=20 fill=(playing ? theme.accent : theme.muted):
+                if playing:
+                  path d="M4 3H8V17H4Z M12 3H16V17H12Z"
+                else:
+                  path d="M4 2L17 10L4 18Z"
+              text (playing ? "Pause" : "Play") font-family="system-ui" font-size=11 font-weight=600 color=(playing ? theme.accent : theme.muted)
 
       dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
         box position="relative" width="100%" height="100%":
@@ -1319,20 +1337,36 @@ component App:
                       button testId="launcher-hit" press=launchStory(hit.route) appearance="none" min-height=44 width="100%" text-align="left":
                         text hit.title class=theme.read color=theme.fg font-size=17
               if queryText == "":
-                row testId="launcher-dock" width="100%" gap=16 padding="14px 36px 18px" flex-shrink=0 box-sizing="border-box":
-                  button press=launchRadio appearance="none" aria-label="Autoradio" flex=1 min-width=0 background-color=theme.paper2:
-                    row height=52 gap=5 align-items="center" justify-content="center":
-                      if !paperOpen && !readerOpen:
-                        box width=3 height=16 background-color=theme.fg
-                      text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
-                  button press=launchPaper appearance="none" aria-label="Autopaper" flex=1 min-width=0 background-color=theme.paper2:
-                    row height=52 gap=5 align-items="center" justify-content="center":
-                      if paperOpen || readerOpen:
-                        box width=3 height=16 background-color=theme.fg
-                      text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
-                  link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens the full client in a new tab" text-decoration="none" flex=1 min-width=0:
-                    row height=52 justify-content="center" align-items="center" background-color=theme.paper2:
-                      text "Textures" font-family="system-ui" color=theme.fg font-size=13
+                scroll testId="launcher-dock" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+                  row width="max-content" min-width="100%" padding="16px 40px" gap=16 box-sizing="border-box":
+                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                      if theme.id == "rothko" || theme.id == "rothko-daylight":
+                        PaintedField(tag="dock-field-radio:", layers=radioTile, measure=radioTileSize, body=theme.paper2)
+                      else:
+                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                      button press=launchRadio appearance="none" aria-label="Autoradio" padding=0:
+                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                          if !paperOpen && !readerOpen:
+                            box width=3 height=16 background-color=theme.fg
+                          text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
+                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                      if theme.id == "rothko" || theme.id == "rothko-daylight":
+                        PaintedField(tag="dock-field-paper:front", layers=paperTile, measure=paperTileSize, body=theme.paper2)
+                      else:
+                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                      button press=launchPaper appearance="none" aria-label="Autopaper" padding=0:
+                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                          if paperOpen || readerOpen:
+                            box width=3 height=16 background-color=theme.fg
+                          text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
+                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                      if theme.id == "rothko" || theme.id == "rothko-daylight":
+                        PaintedField(tag="dock-field-textures:", layers=texturesTile, measure=texturesTileSize, body=theme.paper2)
+                      else:
+                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                      link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens the full client in a new tab" text-decoration="none":
+                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                          text "Textures" font-family="system-ui" color=theme.fg font-size=13
             else:
               row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                 for mode in ["system", "light", "dark"] key=mode:
@@ -1467,7 +1501,7 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
       for bounds in layers.slice(0,1) key=bounds.id:
         svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
-            path d=coat.d fill=(coat.ink == "#db877a" ? "#db877a" : coat.ink == "#69b0ae" ? "#69b0ae" : coat.ink == "#725816" ? "#725816" : coat.ink == "#005854" ? "#005854" : coat.ink == "#f4e3c0" ? "#f4e3c0" : coat.ink == "#480a0f" ? "#480a0f" : body) opacity=(coat.alpha == 1 ? 1 : coat.alpha == 0.08 ? 0.08 : coat.alpha == 0.1 ? 0.1 : coat.alpha == 0.13 ? 0.13 : coat.alpha == 0.16 ? 0.16 : coat.alpha == 0.26 ? 0.26 : coat.alpha == 0.38 ? 0.38 : coat.alpha == 0.55 ? 0.55 : coat.alpha == 0.2692 ? 0.2692 : coat.alpha == 0.8265736 ? 0.8265736 : 0.172)
+            path d=coat.d fill=coat.ink opacity=coat.alpha
         if bounds.pigment != "":
           box testId="field-strokes" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph

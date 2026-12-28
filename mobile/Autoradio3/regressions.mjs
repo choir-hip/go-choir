@@ -192,16 +192,17 @@ try {
     check(new URL(page.url()).pathname===prefix+"/", "browser Back returns from the front to radio")
     await page.getByTestId('radio-play').click({timeout:3000})
     await page.waitForFunction(()=>!document.querySelector('audio')?.paused)
+    check(await page.getByTestId('bar-play').evaluate(el=>el.clientWidth===52 && el.clientHeight===48 && !!el.querySelector('svg') && el.innerText.includes('Pause')), 'playing bar shows a captioned 52 by 48 Pause control')
     await page.evaluate(()=>{window.frontMark=document.querySelector('[data-testid=bar-mark] svg');window.frontAudio=document.querySelector('audio');window.frontTime=window.frontAudio.currentTime})
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('menu-paper').click()
     await page.getByTestId('paper-read-1').waitFor()
     check(await page.getByTestId('bar-mark').evaluate(button=>{
       const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
-      return window.frontMark===button.querySelector('svg') && !window.frontAudio.paused && getComputedStyle(button).width==="44px" && r.width>=44 && mark.width>0 && mark.height>0 &&
+      return window.frontMark===button.querySelector('svg') && !window.frontAudio.paused && getComputedStyle(button).width==="48px" && r.width>=44 && mark.width>0 && mark.height>0 &&
         Math.abs(r.left+r.width/2-mark.left-mark.width/2)<1 &&
         Math.abs(r.top+r.height/2-mark.top-mark.height/2)<1
-    }), 'playing Paper bar centers its 44px Simplex button mark')
+    }), 'playing Paper bar centers its 48px Simplex button mark')
     await page.getByTestId('paper-read-1').click()
     await page.getByTestId('reader-title').waitFor()
     await page.goBack()

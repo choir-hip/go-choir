@@ -1,5 +1,7 @@
 // Compile the shared data, never the legacy app or its UI bindings.
 import fs from 'node:fs'
+import { dockPaintFor } from '../AutoradioLab/app-dock.ts'
+import { groundTones, groundPaint } from '../AutoradioLab/rothko-field.ts'
 const ids = ['rothko','rothko-daylight','newsprint','depth','gzhel','lantern','signal','chrome-pastel','liquid-metal']
 const cards = ids.map(id=>{
  const t=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+id+'.json',import.meta.url)))
@@ -36,7 +38,25 @@ function reading(selector) {
  return stacks.slice(1).reduceRight((rest,stack,i)=>
    '('+selector+' == '+literal(stack)+' ? Reading'+(i+1)+' : '+rest+')','Reading0')
 }
+// All three preview shortcuts are fixed. Calculate their paint with the
+// same address, title and palette as the full client before Web lowering.
+const inks=new Set()
+const docks=[['radio','radio:','Autoradio'],['paper','paper:front','Autopaper'],['textures','textures:','Textures']]
+for(const palette of [cards[0][0],cards[1][0]]){
+ const {glow,glowWarm,halo}=groundTones(palette)
+ for(const color of [glow,glowWarm,halo,palette.paper2]) inks.add(color)
+ for(const [key,address,title] of docks){
+   const {paint}=dockPaintFor(address,title,{...palette,fieldMode:'color-field'})
+   for(const color of [paint.body,paint.undercoat,paint.halo]) inks.add(color)
+   bindings.push('derive '+key+(palette.id==='rothko'?'Night':'Day')+'Paint = '+literal([paint.seed,paint.body,paint.undercoat,paint.halo].join('|')))
+ }
+}
+const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
+function finite(name,values,fallback){
+ return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
+}
 const output=source.replace('// READING_STYLES',styles)
+ .replace('fill=coat.ink opacity=coat.alpha','fill='+finite('coat.ink',inks,'body')+' opacity='+finite('coat.alpha',alpha,'1'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=card.read','class='+reading('card.read'))
  .replace('// THEME_DATA',bindings.join('\n  '))

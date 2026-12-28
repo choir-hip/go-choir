@@ -107,7 +107,29 @@ try {
  check(await id('menu-close').evaluate(el=>el.innerText.trim()==='' && el.clientHeight>=44),'launcher handle dismisses without a Settings header')
  await page.setViewportSize({width:320,height:568})
  check(await id('launcher-dock').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight && !el.closest('[data-testid=launcher-scroll]')),'launcher dock stays below the scroller on short screens')
+ check(await id('launcher-dock').evaluate(el=>{
+   const max=el.scrollWidth-el.clientWidth
+   el.scrollLeft=max
+   const last=el.querySelector('a').getBoundingClientRect()
+   return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
+ }),'narrow dock scrolls to Textures without overflowing the page')
  await page.setViewportSize(originalSize)
+ // Exact 2 at 390 by 844, default Rothko. Read actual undercoat, halo and body.
+ const expectedTiles=[
+   ['radio:', ['56, 10, 0','102, 55, 33','76, 21, 0']],
+   ['paper:front', ['56, 9, 0','101, 51, 36','87, 21, 0']],
+   ['textures:', ['59, 8, 0','90, 50, 42','91, 22, 1']]
+ ]
+ for(const [address,colors] of expectedTiles){
+   const tile=id('dock-field-'+address)
+   await tile.locator('path').first().waitFor({state:'attached'})
+   check(await tile.evaluate((el,colors)=>{
+     const paths=[...el.querySelectorAll('path')]
+     const wash=el.querySelector('[data-testid=field-strokes]')
+     return el.clientHeight===52 && paths.length===4 && paths.every((p,i)=>getComputedStyle(p).fill==='rgb('+colors[Math.min(i,2)]+')') &&
+       getComputedStyle(paths[3]).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
+   },colors),'Exact 2 dock colors, opaque body and clipped strokes '+address)
+ }
  await id('launcher-page-2').press('Enter')
  await id('launcher-page-shown-2').waitFor()
  await id('launcher-search').fill(' ')
@@ -131,6 +153,14 @@ try {
  await id('launcher-search').fill('zzzz-unmatched-28')
  await id('launcher-nohits').waitFor()
  await id('launcher-search').fill('')
+ await id('menu-settings').click()
+ await id('theme-rothko-daylight').click()
+ await id('launcher-back').click()
+ await page.waitForFunction(()=>['rgb(220, 198, 124)','rgb(234, 206, 124)','rgb(233, 202, 118)'].every((ink,i)=>{
+   const body=document.querySelectorAll('[data-testid^="dock-field-"]')[i]?.querySelector('path:last-child')
+   return body && getComputedStyle(body).fill===ink
+ }))
+ check(await id('launcher-dock').getByTestId('field-strokes').count()===3,'Daylight repaints all three dock fields and washes')
  await id('menu-settings').click()
  const paper=()=>id('theme-root').evaluate(el=>getComputedStyle(el).backgroundColor)
  const names=['default','rothko','rothko-daylight','lantern','chrome-pastel','gzhel','signal','liquid-metal','depth','newsprint']

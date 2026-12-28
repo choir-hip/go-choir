@@ -499,3 +499,8 @@ Keep the small grab handle as an accessible dismissal control. Show the
 desktop link and palette details inside Settings. Follow the first nine
 destinations with the Choir Desk page, horizontal swipe and two 44-point
 page controls. Preserve search and the quick strip across page turns.
+
+For the three public shortcuts, match the Exact 2 dock tiles by address
+and display title. Use the same 52-point paint height, active stripe, side
+scroll and tinted brush clip. Keep 48-point mark and captioned play controls
+in the persistent bar. A private page stack awaits the Texture work.

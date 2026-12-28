@@ -248,15 +248,18 @@ import { groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
 export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '') {
-  const g = groundPaint(`${seed}|${Math.ceil(width / 4) * 4}x${Math.ceil(height / 4) * 4}`);
+  // A dock tile supplies the paint computed for its address at staging.
+  const [identity, tileBody, tileUnder, tileHalo] = seed.split('|');
+  const g = groundPaint(`${identity}|${Math.ceil(width / 4) * 4}x${Math.ceil(height / 4) * 4}`);
   const [fg, muted, accent, accent2] = inks.split(';');
   const palette = {paper, paper2: body, fg, muted, accent, accent2};
   const tones = groundTones(palette);
-  const under = g.warm ? tones.glowWarm : tones.glow;
-  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${body}|${under}|${inks}`, palette) : { pigment: '', light: '', dark: '' };
+  const under = tileUnder || (g.warm ? tones.glowWarm : tones.glow);
+  const surface = tileBody || body;
+  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : inks}`, palette) : { pigment: '', light: '', dark: '' };
   return g.coats.map((coat, id) => ({
     id, d: coat.d, under, alpha: coat.opacity,
-    ink: coat.role === 'body' ? body : coat.role === 'halo' ? tones.halo : under,
+    ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
     clip: id === 0 ? g.clip : 'none',

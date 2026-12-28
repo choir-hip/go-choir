@@ -227,3 +227,16 @@ simplex-exact3 captures at 390 by 844. The captures compare launcher layout,
 not identical feed content. Settings now pads the palette name. The remaining
 differences include the sheet material, quick-link fields, title metrics,
 bar controls and private destinations.
+
+The Simplex dock now uses the Exact 2 address and title paint for
+Autoradio, Autopaper and Textures. The three buttons scroll horizontally
+on narrow screens. The persistent bar uses a 48-point mark button and
+a 52 by 48 captioned play or pause glyph. This replaces flat rectangles,
+a 44-point mark target and the text-only play control. The public reference
+probe and packaged results are in dock-paint-20261228.log. The old build
+timed out waiting for the first tile path. Both packaged browsers matched
+the three Exact 2 coat sequences and checked Daylight, scroll and clipping.
+32 Bun tests and 147 Chromium assertions passed. The compiler reported
+198 warnings. Public proof pending. The private recent-page list, full bar
+interaction while the sheet is open and native hosts remain open. Undo with
+scripts/deploy-exact-web --site exact3 --rollback or revert and republish.

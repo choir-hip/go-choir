@@ -112,3 +112,10 @@ scroller mounted. The relative page command then computes zero for page
 one. Target the visible destination directly and keep the scroller as
 the source of truth until it unmounts. Check its physical offset, focus
 and close/reopen. The existing reader scrollBy is also refused on Android.
+
+The public comparison at 08a3672398 shows three flat quick links and a
+text-only Play button. Exact 2 draws four coats on each 52-point tile
+and a 52 by 48 play control. The common fault is duplicating the
+appearance in literals. Generate finite Web paint choices from the
+same Ground and dock functions used at runtime. Compare computed fills,
+short tile clipping, and bar geometry. Private recency remains separate.

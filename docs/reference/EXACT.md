@@ -1351,3 +1351,11 @@ and resolves var(--wash) to the same unbounded expression. The preview
 stylesheet consumes that property and stretches each mask to its tile.
 Scope generated CSS url(/assets/...) as well as image URLs. Recheck both
 computed clipping and mask requests when updating the pin.
+
+The clean stage invokes theme-data.mjs with Bun to import the shared
+TypeScript dock and Ground functions. It calculates paint for the three
+fixed address and title pairs in both Rothko palettes. Each paint key
+carries seed, body, undercoat and halo separated by pipes. Only these
+generated keys contain pipes. Web SVG fills and opacities are finite
+literal alternatives derived from the same functions. The app still
+measures the tile before calculating the contour and clipped wash.
