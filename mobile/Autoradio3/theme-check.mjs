@@ -12,7 +12,10 @@ try {
  page.setDefaultTimeout(3500)
  const id = name => page.getByTestId(name)
  const check = (yes,msg) => { if(!yes) throw Error(msg); console.log('ok',msg) }
- page.on('pageerror',e=>console.error(e.message.slice(0,100)))
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
+ page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
+ page.on('response',r=>{if(new URL(r.url()).pathname.startsWith('/exact3/') && r.status()>=400)errors.push('missing preview resource')})
  if(root) await page.route('**/*',r=>{
    const p=new URL(r.request().url()).pathname
    if(p.startsWith('/api/'))return r.fulfill({json:p.includes('resolve')?{route:{bare:'/pub/test',permalink:'/pub/test/v1'},title:'Test',artifact:{render_model:[]}}:p.includes('clips')?{clips:[]}:{stories:[]}})
@@ -28,6 +31,7 @@ try {
    await id('bar-mark').click()
    await id('appearance-menu').waitFor()
    timings.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.markAt)))))))
+   await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
    await id('menu-close').click()
  }
  console.log('click to two frames ms',timings)
@@ -55,4 +59,6 @@ try {
  await id('bar-mark').waitFor()
  check(await paper()===dark && (await id('theme-name').innerText()).includes('Newsprint'),'OS scheme and persisted choice')
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile width')
+ await page.waitForFunction(()=>[...document.images].filter(i=>i.src.includes('/exact3/assets/brush/') && i.naturalWidth>0).length>=3)
+ check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))
 } finally {await browser.close()}

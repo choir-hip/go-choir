@@ -16,3 +16,10 @@ test('release builds clean client only',()=>{
  expect(build).toContain('Autoradio3/build-web.sh')
  expect(build).not.toContain('stage.ts')
 })
+test('generated media and image helpers stay on the preview and unknown asset forms fail closed',()=>{
+ for(const name of ['$mediaAssets','$imageAssets']){
+  expect(scopedHTML(minimal+"'/'+ "+name+"[k]")).toContain("'/exact3/'+"+name+"[k]")
+ }
+ expect(()=>scopedHTML(minimal+"'/assets/missing.png'")).toThrow()
+ expect(()=>scopedHTML(minimal+'<link rel="manifest" href="/app.webmanifest">')).toThrow()
+})

@@ -18,3 +18,9 @@ Conjecture: A direct shared-state menu can open under 200 ms on Chromium.
 Protected surfaces: No proxy, auth, guest, root or Exact 2 release change.
 Heresy delta: None. The owner reopened the isolated preview on December 28.
 Undo: scripts/deploy-exact-web --site exact3 --rollback and revert the change.
+
+Review follow-up. Scope generated media helpers and reject unrecognized
+asset paths and install manifests. Require loaded brushes, post-render
+focus and uninterrupted audio on palette changes. The calibration samples
+came from the first run, the figures above from the release rehearsal.
+Typography still uses system and serif families. Material parity is open.

@@ -169,6 +169,12 @@ try {
       if (i === 0) {
         const player = page.locator('audio');
         const before = await player.getAttribute('src');
+        const countBefore = ranges
+        const t0 = await player.evaluate(a => {window.playingElement = a; return a.currentTime})
+        for(const id of ['bar-mark','theme-newsprint','mode-dark','menu-close']) await page.getByTestId(id).click()
+        await page.waitForFunction(t => window.playingElement.currentTime > t + 0.2, t0, {timeout: 3000})
+        check(ranges === countBefore && await player.evaluate((a,url)=>a===window.playingElement && !a.paused && a.src===url, before),'theme changes preserve advancing audio, node, URL and range count')
+
         await page.locator('[data-testid="radio-play"]').click();
         await page.waitForFunction(() => document.querySelector('audio')?.paused, null, { timeout: 3000 });
         const transport = async id => page.locator('[data-testid="radio-' + id + '"]').click({timeout: 2000});

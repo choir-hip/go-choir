@@ -7,10 +7,12 @@ test -z "$(git status --porcelain)" || { echo "Commit the release first" >&2; ex
 sha=$(git rev-parse HEAD)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export EXACT3="${EXACT3:-$PWD/../qa-mac/mobile/.exact3-src}"
+primary=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+export EXACT3="${EXACT3:-$primary/.lane/trees/qa-mac/mobile/.exact3-src}"
 export PATH="$EXACT3/target/release:$PATH"
-export FRONTEND="${FRONTEND:-$PWD/../../../frontend}"
-export MESM_ROOT="${MESM_ROOT:-$PWD/../qa-mac/mobile/AutoradioLab/mesm-resources/Mesm}"
+export FRONTEND="${FRONTEND:-$primary/frontend}"
+export MESM_ROOT="${MESM_ROOT:-$primary/.lane/trees/qa-mac/mobile/AutoradioLab/mesm-resources/Mesm}"
+test -x "$EXACT3/target/release/exact" && test -d "$FRONTEND/node_modules/.pnpm" && test -d "$MESM_ROOT" || { echo "Missing compiler, browser dependencies or voice assets" >&2; exit 1; }
 unset BASE STATIC_WEB
 scripts/check-live-paper-health
 /usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" nice -n 15 scripts/build-exact3-web --out "$work/web"

@@ -316,9 +316,14 @@ component App:
   action toggleMenu:
     if menuOpen:
       focus("simplex-button")
-    else:
-      focus("menu-done")
     menuOpen = !menuOpen
+
+  action focusMenuNow:
+    if menuOpen:
+      focus("menu-done")
+
+  task focusMenu when menuOpen:
+    after(1, focusMenuNow)
 
   action chooseTheme(value: string):
     chosenPalette = value

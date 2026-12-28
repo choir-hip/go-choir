@@ -4,6 +4,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
+function verifyScope(text) {
+  if (/["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./])|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
+    throw Error('Unscoped static asset or unsupported manifest')
+  return text
+}
 export function scopedHTML(input) {
   function once(text, from, to) {
     const parts=text.split(from)
@@ -18,7 +23,7 @@ export function scopedHTML(input) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
   }
-  return html
+  return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [, ,dir,commit]=process.argv
@@ -31,6 +36,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       if(f==='404.html'){fs.unlinkSync(name);continue}
       fs.writeFileSync(name,scopedHTML(fs.readFileSync(name,'utf8')))
     } else if(f!=='routes.json') {
+      if(/\.webmanifest$|(?:^|\/)manifest(?:\.[a-f0-9]+)?\.json$/i.test(f)) throw Error('Unsupported install manifest '+f)
+      if(f.endsWith('.mjs')) verifyScope(fs.readFileSync(path.join(dir,f),'utf8'))
       if(!/[./][0-9a-f]{12}[./]/.test(f)) throw Error('Unknown asset '+f)
       files[f]=f
     }

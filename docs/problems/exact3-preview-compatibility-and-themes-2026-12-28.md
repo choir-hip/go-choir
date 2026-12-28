@@ -20,3 +20,9 @@ returned ready at three minutes and seven minutes on 583eee8e7299, with
 zero OOM kills, five intake polls by minute seven and no open alerts.
 No manual restart or preview swap occurred during the timeout. The cause
 of the timeout is unconfirmed.
+
+Release review found a root-relative dynamic media helper in the generated
+HTML. Static brush URLs were correctly scoped and this compiler emitted
+no manifest. Reject new manifest output until it has a scoped install
+identity. Require the dynamic helpers and module references to stay local,
+fail browser checks on escaped assets and test menu focus after render.
