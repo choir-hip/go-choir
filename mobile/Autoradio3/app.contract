@@ -201,6 +201,9 @@ fn trackAt(tracks: Track[], at: number) -> Track:
     case none => Track(id="", title="", dek="", route="", clipVersion=0, articleRevision=0, show="", episodeTitle="", quote="", record="", start=0, end=0, durationSeconds=0)
   }
 
+fn summaryOf(item: Track) -> Track:
+  Track(id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
+
 fn savedTop(places: ReaderPlace[], page: string) -> number:
   match places.filter(place => place.page == page).at(0) {
     case some(place) => place.top,
@@ -365,6 +368,11 @@ component App:
       playing = true
       status = "Starting"
       playSeq = playSeq + 1
+
+  action readSummary:
+    if status == "Failed" && current.record != "":
+      retryTrack()
+      tracks = tracks.slice(0, index).concat([summaryOf(current)]).concat(upcoming)
 
   action onPlay:
     sounded = true
@@ -534,6 +542,8 @@ component App:
                           row gap=10 align-items="center" width="100%":
                             text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color="#FF8577" role="status" testId="radio-error" flex=1
                             button "Try again" press=retryTrack testId="radio-retry-track"
+                          if current.record != "":
+                            button (current.dek == "" ? "Play headline" : "Play summary") press=readSummary testId="radio-read-summary"
                     else:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
                         if failed(front):

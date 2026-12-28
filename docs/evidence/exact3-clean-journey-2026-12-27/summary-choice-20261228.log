@@ -1,0 +1,55 @@
+Mon Dec 28 08:51:35 UTC 2026
+Base 1cd832f80ab1e22a279aaa0726b45f38d0d86a70
+ce33cb391f2d3c27d5382c11438faffb0677da2cf81c4e967ff2c17e125eef0b  ../../../mobile/Autoradio3/app.contract
+16b99c6ad4237347a6ee9e30e28037625c88737e7e415cffe83357fdbbfdcba9  ../../../mobile/Autoradio3/regressions.mjs
+mobile/Autoradio3/build-web.sh <fresh directory>
+pass: Built 9 files
+note: early presses in index.html, read/index.html: a press runs no action before the page's script has run
+warning: app.contract:477:19: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: app.contract:497:19: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: app.contract:591:17: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: run `exact check web` to read 115 compiler warnings
+Other pages carry the views of: reader. See route_loading in --json
+Largest page: read/index.html, 144.5 kB, 33.0 kB compressed
+bun test mobile/Autoradio3
+
+ 11 pass
+ 0 fail
+ 35 expect() calls
+Ran 11 tests across 3 files. [248.00ms]
+STATIC_WEB=<build> MESM_ROOT=<pinned assets> node mobile/Autoradio3/regressions.mjs
+ok: seven upcoming summaries despite failed podcast catalogue
+ok: real local Mesm summary advances
+ok: automatic advance plays the next summary
+ok: summary reader opens B before A returns
+ok: browser cancelled pending A before B opened
+ok: superseding A leaves reader B and its playing summary intact
+ok: pending catalogue cannot lock in a summary
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: Pause and resume reuse one verified cut
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: ignored Range refused without episode playback
+ok: summary choice never retries the refused episode
+ok: summary replaces clip metadata on the same story
+ok: summary preserves the next story
+ok: one Heard row after fallback and automatic advance without another episode request
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+offline fixtures: PASS (live stale-response test excluded)

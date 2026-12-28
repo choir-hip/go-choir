@@ -28,3 +28,13 @@ Chromium cancelled the superseded reader request and kept playing the
 next story. See the [browser log](../evidence/exact3-clean-journey-2026-12-27/delayed-browser-20261228.log).
 A failed catalogue still permits summaries. A later successful refresh
 keeps already queued rows stable. Revert this commit to undo the wait.
+
+If a podcast host refuses the excerpt, the listener can retry or choose
+the front summary (headline alone when there is no dek). That choice
+replaces the failed clip in this queue and keeps the story and position
+in the list. Previously retrying or leaving the story were the only
+options. The [offline checks](../evidence/exact3-clean-journey-2026-12-27/summary-choice-20261228.log)
+passed with 11 unit tests and 34 Chromium checks, including a host ignoring
+Range, one episode request, new labels and automatic advance with one
+Heard entry. The build reported 115 warnings. No live host or device
+proof. Revert the summary choice commit to undo it.

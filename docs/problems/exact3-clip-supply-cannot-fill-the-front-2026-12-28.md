@@ -22,3 +22,15 @@ Review raised a second timing question. With the front ready and the
 catalogue still pending, a placeholder could seed summaries permanently.
 Delay the catalogue, require no premature selection and require the
 matching excerpt after it settles. Preserve summary playback on a 503.
+
+## Failure cluster and recovery boundary
+
+A missing catalogue, a delayed catalogue and an unreachable episode all
+affect the audio available for a story. The publication route is stable
+through all three. A verified excerpt and a narrated summary are separate
+ways of listening to that row. The initial join should wait for a settled
+catalogue. After a refused locate, keep the failure visible and let the
+listener select narration without reopening the episode or advancing.
+Test the refused range response first, then require the same title,
+summary label and dek, no clip version or quote, one episode request and
+real local playback. A summary failure must not recursively offer itself.

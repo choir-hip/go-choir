@@ -29,6 +29,14 @@ async function fixturePage(context) {
     return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
       ? route.fulfill({ path: file }) : route.abort();
   });
+  if (staticRoot) {
+    const root = path.resolve(process.env.MESM_ROOT);
+    await page.route(base + '/mesm-tts/**', r => {
+      const file = path.resolve(root, new URL(r.request().url()).pathname.slice('/mesm-tts/'.length));
+      if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return r.abort();
+      return r.fulfill({path:file, contentType: (file.endsWith('.mjs') || file.endsWith('.js')) ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream'});
+    });
+  }
   return page;
 }
 
@@ -44,14 +52,6 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({json:{stories}}));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
-    if (staticRoot) {
-      const root = path.resolve(process.env.MESM_ROOT);
-      await page.route(base + '/mesm-tts/**', r => {
-        const file = path.resolve(root, new URL(r.request().url()).pathname.slice('/mesm-tts/'.length));
-        if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return r.abort();
-        return r.fulfill({path:file, contentType: (file.endsWith('.mjs') || file.endsWith('.js')) ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream'});
-      });
-    }
     await page.goto(base + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'seven upcoming summaries despite failed podcast catalogue');
@@ -204,15 +204,35 @@ try {
     const context = await browser.newContext();
     const page = await fixturePage(context);
     const bare = '/pub/texture/refusal';
-    const story = { title: 'Refusal', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    const story = { title: 'Refusal', dek: 'A local library is staying open later this evening.', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
     const clip = { fingerprint, clip_id: 'refusal', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
-    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
+    const following = {...story, title:'Following', route:{bare:bare+'-next', permalink:bare+'-next/v1'}};
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story, following] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
+    let refusedRequests = 0;
+    page.on('request', req => { if (req.url().startsWith('https://media.example/')) refusedRequests++; });
     await page.route('https://media.example/**', r => r.fulfill({status:200, body:bytes, headers:{'Access-Control-Allow-Origin':'*'}}));
     await page.goto(base + '/');
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 5000 });
     check(await page.locator('audio').count() === 0, 'ignored Range refused without episode playback');
+    await page.getByTestId('radio-read-summary').click({timeout:2000});
+    await page.waitForFunction(() => {
+      const a = document.querySelector('audio');
+      return a?.src.startsWith('blob:') && !a.paused && a.currentTime > 0.15;
+    }, null, {timeout:10000});
+    check(refusedRequests === 1, 'summary choice never retries the refused episode');
+    check(await page.getByTestId('radio-onair-title').innerText() === story.title &&
+      await page.getByTestId('radio-onair-show').innerText() === 'Story summary' &&
+      await page.getByTestId('radio-onair-sentence').innerText() === story.dek &&
+      await page.getByTestId('radio-clip-version').innerText() === 'FRONT v1',
+      'summary replaces clip metadata on the same story');
+    check((await page.getByTestId('radio-next-0').innerText()).includes(following.title), 'summary preserves the next story');
+    await page.locator('audio').evaluate(a => { a.currentTime = a.duration - 0.1; });
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Following'
+      && (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
+    check(await page.getByTestId('radio-heard-count').innerText() === '1' && refusedRequests === 1,
+      'one Heard row after fallback and automatic advance without another episode request');
     await context.close();
   }
 
