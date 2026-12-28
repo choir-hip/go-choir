@@ -14,3 +14,18 @@ entitlement check in internal/auth/computer_entitlement.go distinguishes
 free on-device accounts from accounts granted a computer. The listing and
 reviewer notes now make that distinction. Text validation and all 58 release
 tool tests passed. This does not prove live provisioning.
+
+## Submission evidence on December 28
+
+App Store Connect reported WAITING_FOR_REVIEW for 1.2 with VALID build
+520275 from f2b4c22773fb and automatic release after approval. All 40
+screenshots and the preview were COMPLETE with matching checksums. The
+preview uses separate Heart narration. Local transcription checked the
+words. Human listening review and a production install on a physical iPhone
+remain unverified. A simulator upgrade retained app data and showed playback
+with 12 upcoming entries. The separate fresh-install screenshot stalled.
+
+Main CI 52250392725 and Exact Web 52250392786 passed. Staging deployed
+f2b4c22773fb and scripts/check-live-paper-health passed. Apple approval
+and public availability require separate observations. A git revert cannot
+withdraw an Apple submission or replace a published binary.

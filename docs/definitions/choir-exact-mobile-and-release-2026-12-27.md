@@ -159,7 +159,7 @@ now:
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
     next_observation: M2 inbox preserved draft and focus on all three targets (retrospective 20261227T1812Z, Moto playback continuity unproved; iPhone programmatic controls, same test bundle ID for permission; Moto Stop clipped and uiautomator idle failed during continuous playback). Fixture work is stopped; no further app shell, persistence protocol, branch model or production edits.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Verify Mesm rotation on a signed iPhone and complete the Exact 2 v1.2 release with fresh Rothko screenshots, video and release notes. Resume clean Exact 3 at submission readiness and track Apple approval and public availability in parallel.
+  next_action: Continue clean Exact 3 playback and reader tests off-route. Verify fingerprint relocation and narrated refill. Track Apple review and public availability of submitted build 520275 independently.
 receipts: []
 ---
 

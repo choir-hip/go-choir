@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. First prepare iOS 1.2 for submission on Exact 2 with Mesm cycling and fresh Rothko media. Resume Exact 3 at submission readiness. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. Apple received iOS 1.2 build 520275 on December 28. Clean Exact 3 resumed while Apple review and automatic publication remain pending. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
   - id: K27
     path: docs/definitions/choir-persistent-newsroom-2026-12-27.md
     readiness: executable
@@ -117,7 +117,7 @@ start:
   - 'Exact Textures: V4-0 v4 spec landed (1ce63e5ec); V4-1 code in Round-2 RED; V-Host-2b vector readers and choir-desk-live-health held for P0; PD-0 baseline lane (3bbe34eeb) says 6,561 podcast episodes, 5,580 transcripts (99.7% of 7d), 1,874 clips, 0 podcast discourse objects/articles, 36 public clips, 3/3 Bloomberg News Now clips dead 404.'
   - 'Vision: provider/gateway and model catalog support image blocks by default, but no research/texture RLM turn has received pixels; `lane/rlm-image-input` (a88a3fd4b) adds `choir.ViewImage` and deskprotocol 27.0.0 in two-seat RED. No-crop/multi-picture lanes are in flight across Exact, web and iOS artwork.'
   - '2026-12-27. Use pinned Exact 2 across platforms. Exact 3 preview parked. Portable Texture programs and APIs govern.'
-  - 'Autoradio 1 v1.1 is on the App Store (2026-12-21); v1.2 is not archived. Multi-voice DJ rotation Phase 1 is in ORANGE review (t3/autoradio-dj-voice-rotation 58f3c9af5); picture uncrop + upward overlap + related-story thumbnails are lane work.'
+  - 'Autoradio 1.1 remains the last confirmed public release. On December 28 App Store Connect reported WAITING_FOR_REVIEW for 1.2 build 520275 from f2b4c22773fb. Check review and storefront independently.'
   - 'Live missions: K9, K14–K16, K18, K19, K21–K23 and K25. K13 and K24 are parked. Kobo and compute credits are parked.'
   worktrees:
   - path: .lane/trees/docs-work-plan-2026-12-25
@@ -324,7 +324,7 @@ now:
     status: supported
     evidence_refs: [docs/evidence/exact3-port-texture.md]
   decision:
-    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. First prepare iOS 1.2 for submission on Exact 2 with Mesm cycling and fresh Rothko media. Resume Exact 3 at submission readiness.
+    what: Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. Apple received iOS 1.2 build 520275 on December 28. Clean Exact 3 resumed while Apple review and automatic publication remain pending.
     kind: operational
     status: settled
     evidence_ref: docs/big-picture.md#programmable-textures-and-the-client
