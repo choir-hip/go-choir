@@ -1,0 +1,10 @@
+2c1c1be8d7a1fbf2ae2b6413b7df705bde5dcfb7
+GOMAXPROCS=2 go test -vet=off -count=1 -v -overlay /tmp/recapwindow28.json ./internal/platform -run ^TestRecaptureBatchBoundary$
+Overlay internal/platform/scoped_recapture_test.go -> docs/evidence/recapture-window-20261228.go.txt
+    scoped_recapture_test.go:39: bound=20 incoming=20 returned=20 prior=0
+    scoped_recapture_test.go:39: bound=20 incoming=19 returned=20 prior=1
+    scoped_recapture_test.go:39: bound=21 incoming=20 returned=21 prior=1
+    scoped_recapture_test.go:39: bound=21 incoming=19 returned=20 prior=1
+--- PASS: TestRecaptureBatchBoundary (2.18s)
+PASS
+ok  	github.com/yusefmosiah/go-choir/internal/platform	3.685s

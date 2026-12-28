@@ -410,8 +410,14 @@ each result in Go. Excluding current-batch captures afterward may leave no
 prior capture. Test two pages in one request, one on either side of the
 configured sibling bound. Use the scoped overlay recipe above with
 recapture-window-20261228.go.txt and TestRecaptureBatchBoundary.
-Claim 20261228T1556Z-recapture-window is open. Do not infer that widening
-a public related-story query makes a safe intake lookup.
+[Claim 20261228T1556Z-recapture-window settled true](../evidence/recapture-window-20261228.log).
+With 20 incoming captures the newest 20 hid the only prior ID. With 19,
+one prior ID survived. Fetching 21 recovered both in this fixture, but
+another incoming capture would move the boundary again. A discovery
+query for intake should exclude current delivery IDs before choosing the
+newest eligible siblings. Leave the public related-story query unchanged.
+This measures a proposed reuse of that query, not the cause of the Linux
+triplicate or the frequency of such batches in production.
 
 ### Cold story handles after both windows turn over
 
