@@ -68,3 +68,11 @@ Reading size. The clean Web reader fixes paragraphs at 19px and excerpts at
 16px. Palettes change the font but provide no size control. Verify a real
 paragraph, reload, a family change, readable narrow layout, smaller size
 and reset. Do not infer VoiceOver or native Dynamic Type from browser CSS.
+
+The 200% test originally compared only the page width. With 64 consecutive
+W characters the title failed the 320px line-bounds check even as that
+outer check passed. The rounded article hides overflow. Allow emergency
+wrapping on the card so long tokens in all descendants can break without
+altering copied text or link destinations. Check actual text rectangles in
+the title, body and a citation at both narrow widths. Device reflow remains
+unverified.

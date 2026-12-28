@@ -16,3 +16,15 @@ run was five pixels away when focus first returned. 19 Bun tests passed.
 Live proof, physical phones and assistive technology remain outstanding.
 Replaced: Fixed reading sizes in the clean reader.
 Undo: Revert the reader change and publish the previous Web build.
+
+Review failure list. The outer scroller cannot detect clipping inside
+the rounded card. At 200% require each line of a long unbroken title,
+paragraph and citation excerpt to fit inside the card at 320 and 390 CSS
+pixels. A short sentence alone cannot establish this.
+
+The title failed at 320px before the wrapping change. Inherit
+overflow-wrap anywhere inside the reader. All six text rectangle checks
+passed on the rebuilt shell (86 browser checks total). An earlier run
+timed out restoring front scroll before reaching the reader. The rerun
+passed unchanged, so the intermittent Back failure remains open.
+Rollback the preview with scripts/deploy-exact-web --site exact3 --rollback.

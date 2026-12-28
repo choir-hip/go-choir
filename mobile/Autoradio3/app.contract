@@ -781,7 +781,7 @@ component App:
           if e.name == "reader":
             scroll navigationKey=`${e.id}` id="reader-scroll" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
               column width="100%" align-items="center" padding-top=(wide ? 32 : 14) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
-                column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=(wide ? 14 : 10) box-shadow=theme.shadow overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") testId="reader-window":
+                column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=(wide ? 14 : 10) box-shadow=theme.shadow overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                   // AUTOPAPER window chrome with visible Back and Close
                   row width="100%" min-height=48 align-items="center" gap=10 padding="8px 14px" box-sizing="border-box" background-color=theme.paper border-bottom-width=1 border-bottom-style="solid" border-bottom-color=theme.rule:
                     button press=closeReader testId="reader-back" id="reader-back" aria-label="Back" appearance="none" min-height=44:

@@ -673,17 +673,17 @@ try {
     }] };
     const resolvedFixture = {
       route: { path: route, state: 'active', bare: route, permalink: `${route}/v4` },
-      publication: { id: 'pub-fixture', title: 'Fixture story', slug: 'fixture-version', state: 'published', kind: 'story' },
+      publication: { id: 'pub-fixture', title: 'Fixture story '+ 'W'.repeat(64), slug: 'fixture-version', state: 'published', kind: 'story' },
       version: { id: 'pub-fixture-v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
       artifact: {
         manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# Fixture story',
         body_doc: { schema: 'choir.texture_doc.v1' },
-        render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }, {id:'body',kind:'paragraph',text:'A longer sentence wraps naturally in the narrow reader.',start:16,end:71,span_id:'body',text_hash:'fixture'}],
+        render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }, {id:'body',kind:'paragraph',text:'A longer sentence wraps naturally in the narrow reader. '+ 'W'.repeat(64),start:16,end:71,span_id:'body',text_hash:'fixture'}],
       },
       references: [
         { kind: 'cited', target_kind: 'external', title: 'later.example', excerpt: 'A second report. Details follow.', url: 'https://later.example/report', citation_numbers: [4] },
         { kind: 'cited', target_kind: 'story', title: 'Internal', citation_numbers: [1] },
-        { kind: 'cited', target_kind: 'external', title: 'Source report', excerpt: 'The measured gain was 175 ms.', citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
+        { kind: 'cited', target_kind: 'external', title: 'Source report', excerpt: 'The measured gain was 175 ms. '+ 'W'.repeat(64), citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
         { kind: 'cited', target_kind: 'external', title: 'Unsafe', url: 'javascript:alert(1)' },
       ],
       citations: [],
@@ -733,6 +733,25 @@ try {
     check(await bodySize()===initialSize,'reset restores the default reading size')
     for(let i=0;i<10;i++) await page.getByTestId('reader-larger').click()
     check(await bodySize()===initialSize*2 && await page.getByTestId('reader-larger').isDisabled() && await page.getByTestId('reader-page').evaluate(el=>el.scrollWidth<=el.clientWidth),'maximum reader size doubles the body without overflow')
+    for (const width of [320,390]) {
+      await page.setViewportSize({width,height:800})
+      for (const id of ['reader-title','reader-block-body','reader-reference-0']) {
+        const fits=await page.getByTestId(id).evaluate(el=>{
+          const card=el.closest('[data-testid="reader-window"]').getBoundingClientRect()
+          const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+          while(walker.nextNode()) {
+            const node=walker.currentNode
+            if(!node.data.includes('W'.repeat(64))) continue
+            const range=document.createRange()
+            range.selectNodeContents(node)
+            const lines=[...range.getClientRects()]
+            return lines.length>1 && lines.every(r=>r.left>=card.left && r.right<=card.right && r.right<=innerWidth)
+          }
+          return false
+        })
+        check(fits,id+' wraps unbroken text within the card at 200% on '+width+'px')
+      }
+    }
     await page.getByTestId('reader-reset').click()
     const source = page.getByTestId('reader-reference-0');
     const laterText = await page.getByTestId('reader-reference-1').innerText();
