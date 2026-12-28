@@ -320,7 +320,7 @@ func TestRevisionSiblingCitationLineageAndCorrection(t *testing.T) {
 	if len(v1.Citations) != 2 || !containsString(v1.Citations, "cap-sports-1") || !containsString(v1.Citations, "cap-sports-2") {
 		t.Fatalf("final v1 citations = %v, want two independent outlets", v1.Citations)
 	}
-	if len(v2.WorldMachineCitationEventIDs) == 0 || !v2.WorldMachineCiteSupports || !v2.WorldMachineCiteRemovalsRecorded {
+	if len(v2.WorldMachineCitationEventIDs) == 0 || !v2.WorldMachineCiteSupports || v2.WorldMachineCiteRemovalsRecorded {
 		t.Fatalf("final v2 world-machine citation lineage = %+v", v2)
 	}
 	if len(v1.PredictionCitationIDs) == 0 {
@@ -771,6 +771,23 @@ func TestRestartFullReplayAndInterruptedWork(t *testing.T) {
 			scInt.Batches[i].Deliveries[0].Questions = append(scInt.Batches[i].Deliveries[0].Questions, "pending-question")
 		}
 	}
+	// Add a duplicate redelivery of an already-completed capture after resume;
+	// it must not repeat a publication revision, wake or research run.
+	scInt.Batches = append(scInt.Batches, Batch{
+		ID: "b99-duplicate-after-restart",
+		At: time.Date(2026, 12, 27, 13, 35, 0, 0, time.UTC),
+		Deliveries: []Delivery{{
+			DeliveryID:  "d-sports-3-dup-after-restart",
+			CaptureID:   "cap-sports-3",
+			Publisher:   "la-times",
+			URL:         "https://example.invalid/la-times/correction-lakers-celtics-score",
+			Title:       "Correction: Lakers beat Celtics 112-110 in NBA final",
+			Body:        "Correction: an earlier report said 112-108. The final score was 112-110.",
+			Entities:    []string{"entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics", "entity:venue:crypto-arena"},
+			Kind:        "correction",
+			DeliveredAt: time.Date(2026, 12, 27, 13, 35, 0, 0, time.UTC),
+		}},
+	})
 	prefixInt := 8 // through b08 (index 7)
 	eng3, err := Open(ctx, scInt, RunOptions{ProjectionPath: filepath.Join(tmp, "int1.db")})
 	if err != nil {
@@ -788,23 +805,25 @@ func TestRestartFullReplayAndInterruptedWork(t *testing.T) {
 	if err := eng3.Close(); err != nil {
 		t.Fatalf("close int1: %v", err)
 	}
-	// Add a duplicate redelivery of an already-completed capture after resume;
-	// it must not repeat a publication revision, wake or research run.
-	arcInt.Scenario.Batches = append(arcInt.Scenario.Batches, Batch{
-		ID: "b99-duplicate-after-restart",
-		At: time.Date(2026, 12, 27, 13, 35, 0, 0, time.UTC),
-		Deliveries: []Delivery{{
-			DeliveryID:  "d-sports-3-dup-after-restart",
-			CaptureID:   "cap-sports-3",
-			Publisher:   "la-times",
-			URL:         "https://example.invalid/la-times/correction-lakers-celtics-score",
-			Title:       "Correction: Lakers beat Celtics 112-110 in NBA final",
-			Body:        "Correction: an earlier report said 112-108. The final score was 112-110.",
-			Entities:    []string{"entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics", "entity:venue:crypto-arena"},
-			Kind:        "correction",
-			DeliveredAt: time.Date(2026, 12, 27, 13, 35, 0, 0, time.UTC),
-		}},
-	})
+	for name, damaged := range map[string]Archive{
+		"edited": arcInt, "omitted": arcInt,
+	} {
+		if name == "edited" {
+			damaged.Digest = "wrong"
+		} else {
+			damaged.OpenObligations = nil
+			damaged.Digest = ""
+			damaged.Digest = shaHex(mustJSON(damaged))
+		}
+		if bad, err := Resume(ctx, damaged, RunOptions{ProjectionPath: filepath.Join(tmp, name+".db")}); err == nil {
+			bad.Close()
+			t.Errorf("accepted %s archive", name)
+		}
+	}
+	if stale, err := Open(ctx, scInt, RunOptions{ProjectionPath: filepath.Join(tmp, "int1.db")}); err == nil {
+		stale.Close()
+		t.Error("accepted stale projection")
+	}
 	eng4, err := Resume(ctx, arcInt, RunOptions{ProjectionPath: filepath.Join(tmp, "int2.db")})
 	if err != nil {
 		t.Fatalf("Resume interrupted: %v", err)
@@ -1036,4 +1055,41 @@ func hasMatchCapture(matches []PredictionMatch, captureID string) bool {
 		}
 	}
 	return false
+}
+
+func TestRejectAmbiguousFixtureHistory(t *testing.T) {
+	for _, name := range []string{"before batch", "before next arrival", "equal batch", "no projection"} {
+		t.Run(name, func(t *testing.T) {
+			sc := mustScenario(t)
+			switch name {
+			case "before batch":
+				sc.Batches[5].Edition.Clock = sc.Batches[5].At.Add(-time.Second)
+			case "before next arrival":
+				sc.Batches[5].Edition.Clock = sc.Batches[6].At.Add(time.Second)
+			case "equal batch":
+				sc.Batches[6].At = sc.Batches[5].At
+			case "no projection":
+				sc.Batches[0].Deliveries = nil
+				sc.Batches[0].Edition = sc.Batches[5].Edition
+			}
+			if _, err := normalizeScenario(sc); err == nil {
+				t.Error("accepted ambiguous fixture")
+			}
+		})
+	}
+}
+func TestNoPendingReuseOfFinishedResearch(t *testing.T) {
+	for _, status := range []string{"completed", "interrupted_by_restart"} {
+		e, err := Open(context.Background(), mustScenario(t), RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "scratch.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run := &ResearchRun{QuestionKey: "q", Status: status}
+		e.research["q"] = run
+		bs := &batchState{questions: []pendingQuestion{{questionKeys: []string{"q"}}}}
+		if err := e.processResearchRequests(context.Background(), bs); err == nil || len(run.Requests) != 0 {
+			t.Errorf("appended to %s", status)
+		}
+		e.Close()
+	}
 }

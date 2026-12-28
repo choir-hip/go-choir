@@ -180,6 +180,8 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 		return Scenario{}, fmt.Errorf("scenario needs at least one batch")
 	}
 	seenBatch := map[string]bool{}
+	var lastClock time.Time
+	haveDelivery := false
 	for i := range sc.Batches {
 		b := &sc.Batches[i]
 		b.ID = strings.TrimSpace(b.ID)
@@ -194,9 +196,11 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 			return Scenario{}, fmt.Errorf("batch %s needs at", b.ID)
 		}
 		b.At = b.At.UTC()
-		if i > 0 && b.At.Before(sc.Batches[i-1].At) {
-			return Scenario{}, fmt.Errorf("batch %s is before the previous batch", b.ID)
+		if i > 0 && !b.At.After(lastClock) {
+			return Scenario{}, fmt.Errorf("batch %s must follow the previous batch and its edition", b.ID)
 		}
+		lastClock = b.At
+		haveDelivery = haveDelivery || len(b.Deliveries) > 0
 		seenDelivery := map[string]bool{}
 		for j := range b.Deliveries {
 			d := &b.Deliveries[j]
@@ -240,6 +244,10 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 			} else {
 				b.Edition.Clock = b.Edition.Clock.UTC()
 			}
+			if !haveDelivery || b.Edition.Clock.Before(b.At) {
+				return Scenario{}, fmt.Errorf("batch %s edition needs preceding evidence and a clock at or after arrival", b.ID)
+			}
+			lastClock = b.Edition.Clock
 		}
 	}
 	return sc, nil
@@ -277,7 +285,32 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrConflict) {
 		return nil, fmt.Errorf("register capture desk: %w", err)
 	}
-	proj, err := editorial.Open(opts.ProjectionPath)
+	// Sequence numbers start at one. Reserve a new regular path before
+	// SQLite can initialize a schema or recover an unrelated journal.
+	path, err := filepath.Abs(strings.TrimSpace(opts.ProjectionPath))
+	if err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(path, "?#%") {
+		return nil, errors.New("projection path must be a plain filename")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		return nil, err
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("cannot establish absence of projection %s", suffix)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("reserve fresh projection: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	opts.ProjectionPath = path
+	proj, err := editorial.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open editorial projection: %w", err)
 	}
@@ -481,6 +514,12 @@ func Resume(ctx context.Context, arc Archive, opts RunOptions) (*Engine, error) 
 	if arc.ProcessedBatches < 0 || arc.ProcessedBatches > len(arc.Scenario.Batches) {
 		return nil, fmt.Errorf("archive processed_batches %d out of range", arc.ProcessedBatches)
 	}
+	body := arc
+	body.Digest = ""
+	encoded, err := json.Marshal(body)
+	if err != nil || arc.Digest != shaHex(encoded) {
+		return nil, errors.New("archive digest mismatch")
+	}
 	eng, err := Open(ctx, arc.Scenario, opts)
 	if err != nil {
 		return nil, err
@@ -491,13 +530,18 @@ func Resume(ctx context.Context, arc Archive, opts RunOptions) (*Engine, error) 
 			return nil, fmt.Errorf("resume replay batch %d: %w", i, err)
 		}
 	}
+	replayed := eng.Archive()
+	if replayed.Digest != arc.Digest {
+		_ = eng.Close()
+		return nil, errors.New("archive differs from replayed prefix")
+	}
 	closedAt := eng.lastBatchAt
 	if closedAt.IsZero() {
 		closedAt = eng.sc.Start
 	}
 	if len(arc.OpenObligations) > 0 {
 		restart := &RestartRecord{}
-		for _, ob := range arc.OpenObligations {
+		for _, ob := range replayed.OpenObligations {
 			if _, ok := eng.openObligations[ob.ID]; !ok {
 				continue
 			}
@@ -1194,23 +1238,8 @@ func (e *Engine) writeLesson(ctx context.Context, lesson LessonRecord, inc *inci
 			},
 		},
 	}
-	cited := lesson.CitedEvents
-	var err error
-	if len(cited) > 0 {
-		err = e.wm.Learn(ctx, ev, cited)
-	} else {
-		err = e.wm.Learn(ctx, ev, nil)
-	}
-	if err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
-		// If a cited event disappeared (for example an interrupted run), keep
-		// the lesson on the world-model record without the failed citation.
-		if len(cited) > 0 {
-			if err2 := e.wm.Learn(ctx, ev, nil); err2 != nil && !errors.Is(err2, worldmachine.ErrAlreadyExists) {
-				return err
-			}
-		} else {
-			return err
-		}
+	if err := e.wm.Learn(ctx, ev, lesson.CitedEvents); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+		return err
 	}
 	e.lessonSeen[lesson.EventID] = true
 	e.lessons = append(e.lessons, lesson)

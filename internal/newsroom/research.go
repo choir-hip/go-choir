@@ -65,6 +65,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			continue
 		}
 		if run != nil {
+			if run.Status != "pending" {
+				return fmt.Errorf("research %s needs a new attempt after %s", key, run.Status)
+			}
 			// Pending run (no fixture yet): coalesce more desk requests into it.
 			for _, pq := range pqs {
 				req := e.newResearchRequest(key, fixture, pq, bs.at)

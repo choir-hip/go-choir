@@ -4,7 +4,7 @@
 //
 // It makes no network or provider calls, writes nothing outside the caller's
 // local projection path, and owns no production boot wiring. See
-// docs/changes/2026-12-27-persistent-newsroom-offline-replay.md.
+// docs/changes/2026-12-28-offline-newsroom-replay.md.
 package newsroom
 
 import (

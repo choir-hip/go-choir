@@ -17,9 +17,25 @@ Proof: Uncached tests passed for internal/frontoverlay, internal/isolatedmigrati
 internal/editorial and internal/newsroom. Build cmd/choir-newsroom-replay
 and run it twice from the repository root with no arguments. The outputs
 compared byte for byte with SHA-256
-`ea0dd9b4dd2bb4786ecaf1649f36f3d68b1e31bb2a1c9bd67911bdfffc9e8bbc`.
+`92e4faf71b678551ff5b96c2effaf72533123f9651d325b604447365d7902ec9`.
 Each reported two beat trajectories, two research runs, four publications,
 sixteen predictions and four editions. These are scripted examples.
 No live quality, cost, interruption recovery or rollout claim.
 
 Undo: Revert the addition to remove the command and supporting packages.
+
+The first receipt incorrectly claimed a world-machine removal. The
+corrected receipt keeps the local citation difference and the CLI test
+pins the hash above. Archive resume checks the digest and replayed
+obligations before closing them. Every new replay reserves a fresh
+projection. Ambiguous clocks and requests requiring another attempt
+after insufficient or interrupted research are refused. Lessons no
+longer silently discard failed citations. This remains a replay of a
+sealed prefix, with no support for multiple interruption histories.
+
+The isolated migration helper also escapes SQLite paths and prepares the
+replacement before moving journals. Failed sidecar moves or a failed
+replacement rename attempt to put displaced sidecars back. Local tests
+reproduced the stale projection, archive, timing, repeated request,
+path and displaced journal failures before correction. All five packages
+passed uncached. Crash-atomic filesystem rollback remains unproved.

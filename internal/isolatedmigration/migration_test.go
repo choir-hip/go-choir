@@ -241,3 +241,34 @@ func TestFailedMigrationAndCorruptRollbackAreSafe(t *testing.T) {
 		t.Fatalf("sidecar source = %v", err)
 	}
 }
+
+func TestFingerprintEscapesPathsAndRollbackKeepsSidecarsOnFailure(t *testing.T) {
+	ctx := context.Background()
+	src, _ := makeSealedStore(t)
+	odd := filepath.Join(t.TempDir(), "a?#%.db")
+	if err := copyAtomic(src, odd, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Fingerprint(ctx, odd); err != nil {
+		t.Errorf("escaped path: %v", err)
+	}
+	ws, err := Prepare(src, filepath.Join(t.TempDir(), "ws"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Apply(ctx, ws, "copy-run-memory", migrateCopyRunMemory(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(ws.WorkingPath+"-wal", []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(ws.WorkingPath+".rollback.tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Rollback(ctx, ws); err == nil {
+		t.Fatal("expected blocked rollback")
+	}
+	if b, err := os.ReadFile(ws.WorkingPath + "-wal"); err != nil || string(b) != "fixture" {
+		t.Error("sidecar displaced")
+	}
+}

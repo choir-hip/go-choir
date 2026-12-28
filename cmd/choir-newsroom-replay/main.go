@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	scenarioPath := flag.String("scenario", "internal/newsroom/testdata/sports_geography.json", "sealed sealed scenario JSON file")
+	scenarioPath := flag.String("scenario", "internal/newsroom/testdata/sports_geography.json", "sealed scenario JSON file")
 	outPath := flag.String("out", "", "optional receipt JSON output path (default stdout)")
 	flag.Parse()
 

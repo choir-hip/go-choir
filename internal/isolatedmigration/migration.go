@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -216,7 +217,12 @@ func Prepare(sourcePath, workspaceDir string) (*Workspace, error) {
 // Fingerprint computes a deterministic logical digest of every non-internal
 // table and row. It reads values only; no row text is returned or retained.
 func Fingerprint(ctx context.Context, dbPath string) (LogicalFingerprint, error) {
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=query_only(1)")
+	absolute, err := filepath.Abs(dbPath)
+	if err != nil {
+		return LogicalFingerprint{}, err
+	}
+	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=ro&_pragma=query_only(1)"}
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return LogicalFingerprint{}, err
 	}
@@ -513,26 +519,47 @@ func Rollback(ctx context.Context, ws *Workspace) (Receipt, error) {
 	if sourceSHA != r.SourceSHA256 {
 		return Receipt{}, fmt.Errorf("%w: source changed since preparation", ErrRollback)
 	}
-	// Move any SQLite sidecars from the working copy aside rather than
-	// deleting them, so the restored file is the exact original bytes.
-	evidenceDir := filepath.Join(ws.Dir, "evidence", "rolled-back-sidecars-"+time.Now().UTC().Format("20060102T150405.000000000Z"))
+	// Stage the replacement before detaching any journal. If a later
+	// rename fails, put already moved journals back in reverse order.
+	tmp := ws.WorkingPath + ".rollback.tmp"
+	if err := copyAtomic(ws.OriginalPath, tmp, 0640); err != nil {
+		return Receipt{}, err
+	}
+	defer os.Remove(tmp)
+	if err := os.MkdirAll(filepath.Join(ws.Dir, "evidence"), 0750); err != nil {
+		return Receipt{}, err
+	}
+	evidenceDir, err := os.MkdirTemp(filepath.Join(ws.Dir, "evidence"), "rolled-back-sidecars-")
+	if err != nil {
+		return Receipt{}, err
+	}
+	var moved []string
+	undo := func(cause error) error {
+		for i := len(moved) - 1; i >= 0; i-- {
+			side := moved[i]
+			cause = errors.Join(cause, os.Rename(filepath.Join(evidenceDir, filepath.Base(side)), side))
+		}
+		return cause
+	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		side := ws.WorkingPath + suffix
-		if _, err := os.Lstat(side); err == nil {
-			if err := os.MkdirAll(evidenceDir, 0o750); err != nil {
-				return Receipt{}, err
-			}
-			if err := os.Rename(side, filepath.Join(evidenceDir, filepath.Base(side))); err != nil {
-				return Receipt{}, err
-			}
+		info, err := os.Lstat(side)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
 		}
-	}
-	tmp := ws.WorkingPath + ".rollback.tmp"
-	if err := copyAtomic(ws.OriginalPath, tmp, 0o640); err != nil {
-		return Receipt{}, err
+		if err != nil {
+			return Receipt{}, undo(err)
+		}
+		if !info.Mode().IsRegular() {
+			return Receipt{}, undo(fmt.Errorf("%w: unexpected sidecar type", ErrRollback))
+		}
+		if err := os.Rename(side, filepath.Join(evidenceDir, filepath.Base(side))); err != nil {
+			return Receipt{}, undo(err)
+		}
+		moved = append(moved, side)
 	}
 	if err := os.Rename(tmp, ws.WorkingPath); err != nil {
-		return Receipt{}, err
+		return Receipt{}, undo(err)
 	}
 	workSHA, err := fileSHA256(ws.WorkingPath)
 	if err != nil {

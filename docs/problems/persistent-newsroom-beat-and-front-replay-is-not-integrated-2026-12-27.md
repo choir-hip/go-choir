@@ -11,3 +11,12 @@ emit identical receipts. The working hypothesis is that recorded fixtures
 need no production reader change. This comparison cannot establish live
 editorial judgment, cold guest recovery, lower cost or a false-merge rate.
 Keep the separate guest transaction and history work out of this landing.
+
+### Receipt and restart integrity
+
+The first standalone import asserted a world-machine removal based only
+on the local citation difference. It also opened existing projection paths
+and trusted archive obligations without checking their digest or replay.
+Require local removal evidence without a fabricated world-machine flag,
+reject reused files, and refuse both edited archives and a correctly
+hashed but incomplete obligation list. The digest is not authentication.

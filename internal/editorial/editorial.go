@@ -55,7 +55,7 @@ var (
 
 // Event is one actual production projection event. Batch is the decoded
 // projection batch_recorded payload; EventID/Sequence/EventDigest bind it to
-// the canonical tape position. OccurredAt is informational and never used as
+// the canonical tape position. OccurredAt participates in duplicate identity but never serves as
 // the witness clock.
 type Event struct {
 	EventID     string                        `json:"event_id"`

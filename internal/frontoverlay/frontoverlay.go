@@ -1,8 +1,5 @@
-// Package frontoverlay parses the host-written front-importance scores file
-// and resolves its section placement exactly as corpusd's front read path does.
-// Platform reads the live file through it; editorial replay applies an
-// immutable snapshot of the same bytes with the same rules. Keeping one parser
-// and one section resolver prevents a second, divergent classifier.
+// Package frontoverlay reads immutable scores for offline editorial replay.
+// The live platform still has its own parser.
 package frontoverlay
 
 import (
