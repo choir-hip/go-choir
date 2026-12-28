@@ -66,3 +66,8 @@ All 20 Bun tests and 105 offline Chromium checks passed. A public front
 permalink returned HTML with HTTP 200 at the same address. The public
 browser check compares the link with the displayed path and requested
 story. Revert this client change to remove the link.
+
+The first version omitted Unicode letters and numbers that the platform
+slugifier permits. A mixed-script slug failed before the correction. The
+revised helper passes 20 Bun tests and the 106 offline Chromium checks
+include a mismatched revision with no link.

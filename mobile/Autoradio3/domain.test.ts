@@ -103,7 +103,9 @@ test('published source context keeps real titles and uses a host-only excerpt on
 test('public revision links require an exact route and positive revision', () => {
   const bare = '/pub/texture/story-1';
   expect(revisionLink(bare, bare+'/v4', 4)).toBe('https://choir.news'+bare+'/v4');
-  for (const route of ['//elsewhere', '/pub/texture/..', '/pub/texture/a?b', '/pub/texture/%2e%2e', '/pub/texture/a/b']) {
+  const unicode = '/pub/texture/東京-٢٠٢٦-été';
+  expect(revisionLink(unicode, unicode+'/v4', 4)).toBe('https://choir.news'+unicode+'/v4');
+  for (const route of [bare+'\n',bare+'\r',bare+'\\x','//elsewhere', '/pub/texture/..', '/pub/texture/a?b', '/pub/texture/%2e%2e', '/pub/texture/a/b']) {
     expect(revisionLink(route, route+'/v4', 4)).toBe('');
   }
   for (const rev of [0,-1,1.5,Infinity]) expect(revisionLink(bare,bare+'/v'+rev,rev)).toBe('');

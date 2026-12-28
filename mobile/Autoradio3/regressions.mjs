@@ -90,7 +90,7 @@ try {
       const first = story === stories[0];
       if (first) await gate;
       const resolvedFixture = {
-        route: { path: route, state: 'active', bare: route, permalink: `${route}/v4` },
+        route: { path: route, state: 'active', bare: route, permalink: story === stories[14] ? `${route}/v3` : `${route}/v4` },
         publication: { id: route, title: story === stories[14] ? '' : story.title, slug: 'fixture-version', state: 'published', kind: 'story' },
         version: { id: route + '/v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
         artifact: {
@@ -153,6 +153,8 @@ try {
     await page.getByTestId('paper-read-14').click()
     await page.getByTestId('reader-title').waitFor()
     check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
+    await page.getByTestId('reader-source').waitFor({state:'attached'})
+    check(await page.getByTestId('reader-revision-link').count()===0,'a mismatched version leaves the article address inert')
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
