@@ -396,3 +396,9 @@ transport and navigation controls at touch size.
 
 Keep the selected radio speed across reload on the same device. The
 preference alone must never trigger playback or an episode request.
+
+### Choosing the next story
+
+On each upcoming row after the first, offer Play next beside Play now.
+Move only that story to the head of Playing Next. Preserve the current
+audio, other rows in order, and Heard. Refresh appends behind this choice.

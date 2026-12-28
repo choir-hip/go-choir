@@ -110,6 +110,11 @@ try {
     await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1});
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
+    const playingNode=await page.locator('audio').elementHandle()
+    const beforeMove=await playingNode.evaluate(a=>[a.src,a.currentTime])
+    await page.getByTestId('radio-next-promote-1').click({timeout:2500})
+    await page.waitForFunction(([node,src,t])=>node.isConnected && !node.paused && node.src===src && node.currentTime>t,[playingNode,...beforeMove],{timeout:2000})
+    check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 3')) && await page.getByTestId('radio-next-play-0').evaluate(el=>el===document.activeElement),'Play next keeps audio advancing and focus on the moved story')
     const second = await page.locator('audio').getAttribute('src');
     await openStory();
     await page.getByTestId('reader-title').waitFor({timeout:5000});
@@ -613,12 +618,19 @@ try {
     await page.waitForSelector('[data-testid="radio-next-8"]', { timeout: 15000 });
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
     check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
+    await page.getByTestId('radio-next-promote-8').click({timeout:2500})
+    const queued=()=>page.locator('[data-testid^="radio-next-"]').evaluateAll(rows=>rows.filter(row=>/^radio-next-\d+$/.test(row.dataset.testid)).map(row=>row.textContent.match(/Sample \d+|Fresh report/)?.[0]))
+    check((await queued()).join('|')===[9,1,2,3,4,5,6,7,8].map(n=>'Sample '+n).join('|'),'Play next moves only the selected story')
+    check(await page.getByTestId('radio-onair-title').innerText()==='Sample 0' && await page.getByTestId('radio-heard-count').innerText()==='0' && reads===1,'Play next leaves the current selection, history and feed alone')
     const bare = '/pub/texture/new';
     stories.push({ ...stories[0], title: 'Fresh report', route: { bare, permalink: bare + '/v1' } });
     clips.unshift({ ...clips[0], clip_id: 'replacement' });
     clips.push({ ...clips[0], clip_id: 'fresh', story: { route: bare, title: 'Fresh report', version: 1 } });
     const next = page.locator('[data-testid="radio-next"]');
-    for (let n = 0; n < 3; n++) await next.click();
+    await next.click()
+    check(await page.getByTestId('radio-onair-title').innerText()==='Sample 9','Next consumes the promoted story')
+    await next.click()
+    await next.click()
     await page.getByText('Fresh report', { exact: true }).first().waitFor({ timeout: 5000 });
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'refresh appends only unseen stories');
     check((await page.locator('[data-testid="radio-next-6"]').innerText()).includes('Fresh report'), 'refresh preserves upcoming order');

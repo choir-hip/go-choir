@@ -418,6 +418,11 @@ component App:
   action nextTrack:
     advance(true)
 
+  action playNext(id: string):
+    if upcoming.slice(1).filter(row => row.id == id).length == 1:
+      tracks = tracks.slice(0, index + 1).concat(upcoming.filter(row => row.id == id)).concat(upcoming.filter(row => row.id != id))
+      focus(`play-now-${id}`)
+
   action playNow(to: number):
     if to >= 0 && to < tracks.length && to != index:
       if sounded:
@@ -718,8 +723,12 @@ component App:
                         column flex=1 min-width=0 gap=3:
                           text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
                           text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
-                        button press=playNow(index + 1 + n) testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
-                          text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                        column flex-shrink=0:
+                          button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
+                            text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                          if n > 0:
+                            button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" min-height=44:
+                              text "Play next" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
 
                   // Heard
                   column width="100%" gap=8 testId="radio-heard-section":

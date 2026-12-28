@@ -13,3 +13,9 @@ The clean client keeps speed only in component memory. The Exact 2 Web
 player reads a saved preference. After selecting 1.5×, reopen the clean
 radio and check the newly verified audio itself. Do not bring back the
 last selection, a playing state or downloaded episode bytes on reload.
+
+The public queue only offers Play now. Choosing a later story advances
+past earlier rows and cuts off the current story. A listener who wants
+the current story to finish cannot schedule the next one. Require a move
+from the tail, unchanged current item and history, no duplicate after
+refill, and Next consuming the moved item first.

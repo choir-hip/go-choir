@@ -31,3 +31,13 @@ clip after reopening. The new page created no audio or episode request
 before Play. The full offline pass included temporary front scroll tracing.
 No listening history or playback intent is persisted by this change.
 Undo by reverting and republishing the prior preview.
+
+Play next moves an upcoming story ahead of the other upcoming rows.
+Previously Play now skipped earlier choices and interrupted the current
+story. Keep the existing track IDs and move focus to the moved story's
+Play now action. This is session-only ordering. The old build timed out
+looking for the action. The new static build passed 94 offline Chromium
+checks, including the same advancing audio node, keyboard focus, exact
+nine-row order, history, Next and refill. All 19 Bun tests passed.
+Live playback and native devices remain unverified. Undo by reverting
+and republishing the prior preview.
