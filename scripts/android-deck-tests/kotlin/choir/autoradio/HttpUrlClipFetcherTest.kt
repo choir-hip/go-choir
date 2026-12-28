@@ -2,12 +2,32 @@ package choir.autoradio
 
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URL
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -157,6 +177,127 @@ class HttpUrlClipFetcherTest {
                 assertEquals(2, finalHost.requests.size)
                 assertTrue(finalHost.requests.all { it.contains("Range: bytes=0-9", ignoreCase = true) })
             }
+        }
+    }
+
+    private fun daemonFactory(name: String) = ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } }
+
+    private class FakeConnection(
+        url: URL,
+        private val code: Int,
+        private val headers: Map<String, String> = emptyMap(),
+        private val body: ByteArray = ByteArray(0),
+        private val onDisconnect: () -> Unit = {},
+        private val onConnect: () -> Unit = {},
+        private val onCode: () -> Unit = {},
+    ) : HttpURLConnection(url) {
+        private val disconnected = AtomicBoolean(false)
+        override fun connect() { onConnect() }
+        override fun disconnect() { if (disconnected.compareAndSet(false, true)) onDisconnect() }
+        override fun usingProxy(): Boolean = false
+        override fun getResponseCode(): Int { connect(); if (disconnected.get()) throw IOException("disconnected"); onCode(); return code }
+        override fun getHeaderField(name: String?): String? = headers[name]
+        override fun getInputStream(): InputStream = java.io.ByteArrayInputStream(body)
+    }
+
+    @Test fun cancellationBeforeFirstConnectionDoesNotOpenTheHost() = runBlocking {
+        val release = CountDownLatch(1)
+        val occupied = CountDownLatch(1)
+        val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), daemonFactory("cancel-before-connect"))
+        worker.execute { occupied.countDown(); release.await() }
+        assertTrue(occupied.await(2, TimeUnit.SECONDS))
+        val watchdog = Executors.newSingleThreadScheduledExecutor(daemonFactory("cancel-before-connect-watchdog"))
+        val opened = AtomicInteger(0)
+        val fetcher = HttpUrlClipFetcher(
+            0, { System.currentTimeMillis() },
+            { url -> opened.incrementAndGet(); throw AssertionError("connection opened after cancellation: $url") },
+            worker, watchdog,
+        )
+        try {
+            val job = launch(Dispatchers.Default) {
+                try { fetcher.fetch("http://example.test/ep.mp3", 0L..9L, 10.0) } catch (_: CancellationException) {}
+            }
+            withTimeout(2_000) { while (worker.queue.isEmpty()) delay(5) }
+            job.cancel()
+            job.join()
+            release.countDown()
+            val barrier = CountDownLatch(1)
+            worker.execute { barrier.countDown() }
+            assertTrue(barrier.await(2, TimeUnit.SECONDS))
+            assertEquals("cancelled fetch before the first connection must not open a connection", 0, opened.get())
+            assertEquals("cancelled queued task is not left behind", 0, worker.queue.size)
+        } finally {
+            release.countDown()
+            fetcher.close()
+        }
+    }
+
+    @Test fun cancellationBetweenRedirectsStopsBeforeTheNextConnection() = runBlocking {
+        val opened = AtomicInteger(0)
+        val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), daemonFactory("cancel-between-redirects"))
+        val watchdog = Executors.newSingleThreadScheduledExecutor(daemonFactory("cancel-between-redirects-watchdog"))
+        lateinit var job: Job
+        val cancelled = AtomicBoolean(false)
+        val fetcher = HttpUrlClipFetcher(
+            0, { System.currentTimeMillis() },
+            { url ->
+                if (opened.incrementAndGet() == 1) {
+                    FakeConnection(url, 302, mapOf("Location" to "http://example.test/next"), onDisconnect = {
+                        if (cancelled.compareAndSet(false, true)) job.cancel()
+                    })
+                } else {
+                    FakeConnection(url, 206, mapOf("Content-Range" to "bytes 0-9/10"), body = ByteArray(10))
+                }
+            },
+            worker, watchdog,
+        )
+        try {
+            job = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+                try { fetcher.fetch("http://example.test/start", 0L..9L, 10.0) } catch (_: CancellationException) {}
+            }
+            job.start()
+            withTimeout(2_000) { job.join() }
+            val barrier = CountDownLatch(1)
+            worker.execute { barrier.countDown() }
+            assertTrue(barrier.await(2, TimeUnit.SECONDS))
+            assertEquals("cancellation between redirects must not open the redirect target", 1, opened.get())
+        } finally {
+            fetcher.close()
+        }
+        assertTrue("close stops the worker executor", worker.awaitTermination(2, TimeUnit.SECONDS))
+        assertTrue("close stops the watchdog executor", watchdog.awaitTermination(2, TimeUnit.SECONDS))
+    }
+
+    @Test fun closeStopsInFlightFetchAndShutsDownExecutors() = runBlocking {
+        val connected = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val worker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), daemonFactory("close-fetch"))
+        val watchdog = Executors.newSingleThreadScheduledExecutor(daemonFactory("close-fetch-watchdog"))
+        val fetcher = HttpUrlClipFetcher(
+            0, { System.currentTimeMillis() },
+            { url ->
+                FakeConnection(
+                    url, 206, mapOf("Content-Range" to "bytes 0-9/10"), body = ByteArray(10),
+                    onConnect = { connected.countDown(); release.await() },
+                    onDisconnect = { release.countDown() },
+                )
+            },
+            worker, watchdog,
+        )
+        try {
+            val fetch = async(Dispatchers.Default) { runCatching { fetcher.fetch("http://example.test/ep.mp3", 0L..9L, 10.0) } }
+            withTimeout(2_000) { while (!connected.await(1, TimeUnit.MILLISECONDS)) delay(5) }
+            fetcher.close()
+            val result = withTimeout(2_000) { fetch.await() }
+            val error = result.exceptionOrNull()
+            assertTrue("closed fetcher fails the fetch cleanly: $result", error is ClipFetchError && error.message == "transport(fetcher closed)")
+            assertTrue("close stops the worker executor", worker.awaitTermination(2, TimeUnit.SECONDS))
+            assertTrue("close stops the watchdog executor", watchdog.awaitTermination(2, TimeUnit.SECONDS))
+            val again = runCatching { fetcher.fetch("http://example.test/ep.mp3", 0L..9L, 10.0) }.exceptionOrNull()
+            assertTrue("a closed fetcher refuses new work: $again", again is ClipFetchError && again.message == "transport(fetcher closed)")
+        } finally {
+            release.countDown()
+            fetcher.close()
         }
     }
 }

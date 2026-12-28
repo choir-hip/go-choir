@@ -3,6 +3,10 @@ package choir.autoradio
 import java.io.File
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -424,5 +428,104 @@ class DeckControllerClipTest {
         eventually("next playing") { r2.controller.snapshot().item == "next" }
         assertFalse(file.exists())
         assertEquals(DeckEnd.SKIPPED.wire, r2.controller.journal.lines.first { it.type == "ended" && it.item == "c1" }.end)
+    }
+
+    @Test fun remotePreviousDuringLocateOverridesPriorQueuedSeek() = runBlocking {
+        val (served, rec) = shifted()
+        val gated = GatedFetch(served)
+        val r = rig(gated)
+        val playing = r.controller.playAsync(clipItem(rec))
+        gated.entered.await()
+        r.controller.act("seekTo", 20.0)
+        r.controller.act("seekBy", 5.0)
+        r.controller.remotePrevious()
+        val earlySeeks = r.engine.calls.filter { it.startsWith("seek:") }
+        gated.release()
+        playing.join()
+        eventually("clip playing") { r.engine.played.any { it.id == "c1" } }
+        val local = r.engine.played.first { it.id == "c1" }
+        assertTrue("remotePrevious while locating is queued, not sent to the stopped engine: $earlySeeks", earlySeeks.isEmpty())
+        assertEquals("queued Previous overrides the prior pending seek", 0.0, local.seconds, 1e-9)
+        assertEquals(rec.start, r.controller.snapshot().seconds, 0.5)
+    }
+
+    @Test fun trimDropsSameClipIdDifferentOwnerPrefetchWhileActive() = runBlocking {
+        val (served, rec) = shifted()
+        val f = ServedFile(served)
+        val r = rig(f)
+        val sharedRecord = clipRecordJSON(rec, "clip-0000000000aa", "https://example.test/ep.mp3")
+        val first = clipItem(rec, id = "c1").copy(clipRecord = sharedRecord)
+        val second = clipItem(rec, id = "c2").copy(clipRecord = sharedRecord)
+        assertTrue(r.controller.play(speech("a")))
+        r.controller.enqueue(first)
+        r.controller.enqueue(second)
+        eventually("first prefetch done") { f.calls == 1 }
+        r.engine.ended()
+        eventually("first clip playing") { r.engine.played.any { it.id == "c1" } }
+        val firstFile = File(java.net.URI(r.engine.played.first { it.id == "c1" }.url))
+        eventually("next same-id clip prefetched") { f.calls == 2 }
+        eventually("second located clip file exists") {
+            r.dir.listFiles().orEmpty().count { it.extension == "wav" && it.name.startsWith("clip-") } == 2
+        }
+        r.controller.trim(0)
+        eventually("trim discards the removed owner's same-id prefetch") {
+            r.dir.listFiles().orEmpty().count { it.extension == "wav" && it.name.startsWith("clip-") } == 1
+        }
+        assertTrue("the active clip's own file remains", firstFile.isFile)
+        assertEquals(listOf(firstFile.name), r.dir.listFiles().orEmpty().filter { it.extension == "wav" && it.name.startsWith("clip-") }.map { it.name })
+    }
+
+    @Test fun releaseClosesLocatorFetcherExecutors() = runBlocking {
+        val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "release-test-fetch").apply { isDaemon = true } }
+        val watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "release-test-watchdog").apply { isDaemon = true } }
+        val fetcher = HttpUrlClipFetcher(
+            0, { System.currentTimeMillis() }, { url -> error("no connection expected: $url") }, worker, watchdog,
+        )
+        val r = rig(fetcher)
+        try {
+            r.controller.release()
+            assertTrue("release closes the fetcher worker executor", worker.awaitTermination(2, TimeUnit.SECONDS))
+            assertTrue("release closes the fetcher watchdog executor", watchdog.awaitTermination(2, TimeUnit.SECONDS))
+        } finally {
+            fetcher.close()
+        }
+    }
+
+    @Test fun trimWhileSameClipIdPrefetchInFlightKeepsTheActiveClipFile() = runBlocking {
+        val (served, rec) = shifted()
+        val inner = ServedFile(served)
+        val secondStarted = CompletableDeferred<Unit>()
+        val releaseSecond = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(0)
+        val fetcher = object : ClipRangeFetching {
+            override suspend fun fetch(url: String, range: LongRange, deadlineSeconds: Double): ClipFetchResult {
+                if (calls.incrementAndGet() == 2) {
+                    secondStarted.complete(Unit)
+                    releaseSecond.await()
+                }
+                return inner.fetch(url, range, deadlineSeconds)
+            }
+        }
+        val r = rig(fetcher)
+        val sharedRecord = clipRecordJSON(rec, "clip-0000000000aa", "https://example.test/ep.mp3")
+        val first = clipItem(rec, id = "c1").copy(clipRecord = sharedRecord)
+        val second = clipItem(rec, id = "c2").copy(clipRecord = sharedRecord)
+        assertTrue(r.controller.play(speech("a")))
+        r.controller.enqueue(first)
+        r.controller.enqueue(second)
+        eventually("first prefetch done") { inner.calls == 1 }
+        r.engine.ended()
+        eventually("first clip playing") { r.engine.played.any { it.id == "c1" } }
+        val firstFile = File(java.net.URI(r.engine.played.first { it.id == "c1" }.url))
+        secondStarted.await()
+        r.controller.trim(0)
+        releaseSecond.complete(Unit)
+        delay(50)
+        assertTrue("trimming the same-id prefetcher must not discard the active clip file", firstFile.isFile)
+        assertEquals(
+            "the trimmed prefetch leaves no second clip file",
+            listOf(firstFile.name),
+            r.dir.listFiles().orEmpty().filter { it.extension == "wav" && it.name.startsWith("clip-") }.map { it.name },
+        )
     }
 }

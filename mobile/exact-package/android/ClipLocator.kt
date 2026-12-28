@@ -9,10 +9,15 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,8 +30,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /** One ranged GET (redirects followed by the transport). */
-interface ClipRangeFetching {
+interface ClipRangeFetching : AutoCloseable {
     suspend fun fetch(url: String, range: LongRange, deadlineSeconds: Double): ClipFetchResult
+    /** Releases any transport executors this fetcher owns. */
+    override fun close() {}
 }
 
 data class ClipFetchResult(val bytes: ByteArray, val resolvedURL: String? = null, val totalBytes: Long? = null)
@@ -74,6 +81,8 @@ interface ClipLocating {
     /** Discard one exact located file, never a newer file that reused the same clip id. */
     fun discardLocated(located: LocatedClip) {}
     fun wipe() {}
+    /** Releases the locator's transport executors when the deck is released. */
+    fun close() {}
 }
 
 const val MAX_PLAUSIBLE_TOTAL_BYTES: Long = 1L shl 40
@@ -219,8 +228,11 @@ class ClipLocator(
         }
     }
 
+    private fun safeClipName(id: String): String =
+        id.filter { (it in 'a'..'z') || (it in 'A'..'Z') || (it in '0'..'9') || it == '-' }.take(80).ifEmpty { "clip" }
+
     private fun path(id: String, ext: String, token: Long): File {
-        val safe = id.filter { it.isLetterOrDigit() || it == '-' }
+        val safe = safeClipName(id)
         return File(directory, "$safe-$token.$ext")
     }
 
@@ -233,8 +245,9 @@ class ClipLocator(
     private fun keepFile(clipID: String, ext: String, bytes: ByteArray, ticket: FileTicket): File? = synchronized(filesLock) {
         if (ticket.generation != filesGeneration || latestTokens[clipID] != ticket.token) return@synchronized null
         directory.mkdirs()
+        val safe = safeClipName(clipID)
         val target = path(clipID, ext, ticket.token)
-        val tmp = File(directory, ".$clipID-${ticket.token}-${UUID.randomUUID()}.tmp")
+        val tmp = File(directory, ".$safe-${ticket.token}-${UUID.randomUUID()}.tmp")
         try {
             tmp.writeBytes(bytes)
             try { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
@@ -284,6 +297,8 @@ class ClipLocator(
             directory.mkdirs()
         }
     }
+
+    override fun close() { fetcher.close() }
 
     private sealed class Outcome {
         data class Located(val clip: LocatedClip) : Outcome()
@@ -478,14 +493,82 @@ class ClipLocator(
 }
 
 /** One ranged GET over HttpURLConnection: redirects followed by hand (preserving Range), a 206 accepted, a 200 refused unread, one transient retry. */
-class HttpUrlClipFetcher(
-    private val retryBackoffMs: Long = 500,
-    private val now: () -> Long = { System.currentTimeMillis() },
+class HttpUrlClipFetcher internal constructor(
+    private val retryBackoffMs: Long,
+    private val now: () -> Long,
+    private val openConnection: (URL) -> HttpURLConnection,
+    private val pool: ExecutorService,
+    private val watchdog: ScheduledExecutorService,
 ) : ClipRangeFetching {
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "choir-clip-fetch").apply { isDaemon = true } }
-    private val watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "choir-clip-fetch-deadline").apply { isDaemon = true } }
+    constructor(
+        retryBackoffMs: Long = 500,
+        now: () -> Long = { System.currentTimeMillis() },
+    ) : this(
+        retryBackoffMs, now,
+        { url -> url.openConnection() as HttpURLConnection },
+        Executors.newCachedThreadPool { r -> Thread(r, "choir-clip-fetch").apply { isDaemon = true } },
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "choir-clip-fetch-deadline").apply { isDaemon = true } },
+    )
+
+    private class AttemptCancelled : Exception()
+
+    private class Attempt(private val cont: CancellableContinuation<ClipFetchResult>) {
+        val cancelled = AtomicBoolean(false)
+        val connection = AtomicReference<HttpURLConnection?>(null)
+        private val settled = AtomicBoolean(false)
+        @Volatile var thread: Thread? = null
+
+        fun attach(conn: HttpURLConnection) {
+            connection.set(conn)
+            if (cancelled.get()) {
+                release(conn)
+                throw AttemptCancelled()
+            }
+        }
+
+        fun release(conn: HttpURLConnection?) {
+            if (conn == null) return
+            connection.compareAndSet(conn, null)
+            runCatching { conn.disconnect() }
+        }
+
+        fun abortCurrent() {
+            connection.getAndSet(null)?.let { runCatching { it.disconnect() } }
+        }
+
+        fun cancel() {
+            cancelled.set(true)
+            abortCurrent()
+            thread?.interrupt()
+        }
+
+        fun succeed(result: ClipFetchResult) {
+            if (!settled.compareAndSet(false, true)) return
+            if (cont.isActive) cont.resume(result)
+        }
+
+        fun fail(error: Throwable) {
+            if (!settled.compareAndSet(false, true)) return
+            if (cont.isActive) cont.resumeWithException(error)
+        }
+    }
+
+    private val active = ConcurrentHashMap.newKeySet<Attempt>()
+    @Volatile private var closed = false
+
+    override fun close() {
+        closed = true
+        for (attempt in active.toList()) {
+            attempt.cancel()
+            attempt.fail(ClipFetchError(message = "transport(fetcher closed)"))
+        }
+        active.clear()
+        pool.shutdownNow()
+        watchdog.shutdownNow()
+    }
 
     override suspend fun fetch(url: String, range: LongRange, deadlineSeconds: Double): ClipFetchResult {
+        if (closed) throw ClipFetchError(message = "transport(fetcher closed)")
         if (!deadlineSeconds.isFinite() || deadlineSeconds <= 0) throw ClipFetchError(message = "deadline")
         val rawBudgetMs = deadlineSeconds * 1000.0
         val budgetMs = if (rawBudgetMs >= Long.MAX_VALUE / 4.0) Long.MAX_VALUE / 4 else maxOf(1L, rawBudgetMs.toLong())
@@ -493,6 +576,7 @@ class HttpUrlClipFetcher(
         val deadlineAt = if (began > Long.MAX_VALUE - budgetMs) Long.MAX_VALUE else began + budgetMs
         var retried = false
         while (true) {
+            if (closed) throw ClipFetchError(message = "transport(fetcher closed)")
             currentCoroutineContext().ensureActive()
             val leftMs = deadlineAt - now()
             if (leftMs <= 0) throw ClipFetchError(message = "deadline")
@@ -501,6 +585,7 @@ class HttpUrlClipFetcher(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ClipFetchError) {
+                if (closed) throw ClipFetchError(message = "transport(fetcher closed)")
                 val remainingMs = deadlineAt - now()
                 if (remainingMs <= 0) throw ClipFetchError(message = "deadline")
                 if (!e.transient || retried || remainingMs <= retryBackoffMs || !currentCoroutineContext().isActive) throw e
@@ -512,91 +597,144 @@ class HttpUrlClipFetcher(
 
     private suspend fun attemptAsync(url: String, range: LongRange, deadlineAt: Long): ClipFetchResult =
         suspendCancellableCoroutine { cont ->
-            val connection = AtomicReference<HttpURLConnection?>(null)
-            cont.invokeOnCancellation { runCatching { connection.get()?.disconnect() } }
-            pool.execute {
-                try {
-                    val result = attemptBlocking(url, range, deadlineAt, connection)
-                    if (cont.isActive) cont.resume(result)
-                } catch (e: Throwable) {
-                    if (cont.isActive) cont.resumeWithException(e)
+            if (closed) {
+                cont.resumeWithException(ClipFetchError(message = "transport(fetcher closed)"))
+                return@suspendCancellableCoroutine
+            }
+            val attempt = Attempt(cont)
+            active += attempt
+            val task = try {
+                pool.submit(Runnable {
+                    attempt.thread = Thread.currentThread()
+                    try {
+                        if (attempt.cancelled.get()) throw AttemptCancelled()
+                        val result = attemptBlocking(url, range, deadlineAt, attempt)
+                        attempt.succeed(result)
+                    } catch (e: AttemptCancelled) {
+                        attempt.fail(ClipFetchError(message = if (closed) "transport(fetcher closed)" else "transport(cancelled)"))
+                    } catch (e: Throwable) {
+                        attempt.fail(e)
+                    } finally {
+                        attempt.thread = null
+                        active -= attempt
+                        Thread.interrupted()
+                    }
+                })
+            } catch (_: RejectedExecutionException) {
+                active -= attempt
+                attempt.fail(ClipFetchError(message = "transport(fetcher closed)"))
+                null
+            }
+            if (task != null) {
+                cont.invokeOnCancellation {
+                    attempt.cancel()
+                    active -= attempt
+                    task.cancel(true)
                 }
+            }
+            if (closed) {
+                active -= attempt
+                attempt.cancel()
+                attempt.fail(ClipFetchError(message = "transport(fetcher closed)"))
+                task?.cancel(true)
             }
         }
 
-    private fun attemptBlocking(url: String, range: LongRange, deadlineAt: Long, connection: AtomicReference<HttpURLConnection?>): ClipFetchResult {
+    private fun attemptBlocking(url: String, range: LongRange, deadlineAt: Long, attempt: Attempt): ClipFetchResult {
         val timedOut = AtomicBoolean(false)
         val untilDeadline = deadlineAt - now()
         if (untilDeadline <= 0) throw ClipFetchError(message = "deadline")
         val alarm = watchdog.schedule({
             timedOut.set(true)
-            runCatching { connection.get()?.disconnect() }
+            attempt.abortCurrent()
         }, maxOf(1L, untilDeadline), TimeUnit.MILLISECONDS)
+        fun checkCancelled() {
+            if (attempt.cancelled.get() || Thread.currentThread().isInterrupted) throw AttemptCancelled()
+        }
         fun deadline(): Nothing = throw ClipFetchError(message = "deadline")
         var current = url
         var redirects = 0
         var active: HttpURLConnection? = null
         try {
             while (true) {
-                if (Thread.currentThread().isInterrupted) deadline()
+                checkCancelled()
                 if (timedOut.get() || now() >= deadlineAt) deadline()
                 val remainingMs = deadlineAt - now()
                 if (remainingMs <= 0) deadline()
                 val timeoutMs = minOf(remainingMs, Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
                 val u = try { URL(current) } catch (_: Exception) { throw ClipFetchError(message = "transport(bad url)") }
-                val conn = u.openConnection() as HttpURLConnection
+                checkCancelled()
+                val conn = openConnection(u)
                 active = conn
-                connection.set(conn)
-                conn.instanceFollowRedirects = false
-                conn.requestMethod = "GET"
-                conn.connectTimeout = timeoutMs
-                conn.readTimeout = timeoutMs
-                conn.setRequestProperty("Range", "bytes=${range.first}-${range.last}")
-                conn.setRequestProperty("Accept-Encoding", "identity")
-                conn.setRequestProperty("User-Agent", "Autoradio")
-                val code = conn.responseCode
-                val resolved = conn.url?.toString() ?: current
-                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                    val location = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (location.isNullOrBlank() || redirects >= 8) throw ClipFetchError(resolvedURL = resolved, message = "transport(redirect)")
-                    current = try { URL(URL(current), location).toString() } catch (_: Exception) { throw ClipFetchError(resolvedURL = resolved, message = "transport(redirect)") }
-                    redirects++
-                    continue
-                }
-                val header = conn.getHeaderField("Content-Range")
-                val total = if (code == 206 || code == 416) contentRangeTotal(header) else null
-                if (code != 206) {
-                    conn.disconnect()
-                    throw ClipFetchError(status = code, transient = code == 502 || code == 503 || code == 504, totalBytes = total, resolvedURL = resolved, message = "status($code)")
-                }
-                val limit = minOf(range.last - range.first + 1, Int.MAX_VALUE.toLong()).toInt()
-                val out = ByteArrayOutputStream(minOf(limit, 1 shl 20))
-                var read = 0
-                conn.inputStream.use { input ->
-                    val buf = ByteArray(8192)
-                    while (read < limit) {
-                        if (timedOut.get() || now() >= deadlineAt) deadline()
-                        val n = input.read(buf, 0, minOf(buf.size, limit - read))
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        read += n
+                attempt.attach(conn)
+                try {
+                    conn.instanceFollowRedirects = false
+                    conn.requestMethod = "GET"
+                    conn.connectTimeout = timeoutMs
+                    conn.readTimeout = timeoutMs
+                    conn.setRequestProperty("Range", "bytes=${range.first}-${range.last}")
+                    conn.setRequestProperty("Accept-Encoding", "identity")
+                    conn.setRequestProperty("User-Agent", "Autoradio")
+                    checkCancelled()
+                    if (timedOut.get() || now() >= deadlineAt) deadline()
+                    val code = conn.responseCode
+                    val resolved = conn.url?.toString() ?: current
+                    checkCancelled()
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        val location = conn.getHeaderField("Location")
+                        attempt.release(conn)
+                        active = null
+                        if (location.isNullOrBlank() || redirects >= 8) throw ClipFetchError(resolvedURL = resolved, message = "transport(redirect)")
+                        current = try { URL(URL(current), location).toString() } catch (_: Exception) { throw ClipFetchError(resolvedURL = resolved, message = "transport(redirect)") }
+                        redirects++
+                        checkCancelled()
+                        continue
                     }
+                    val header = conn.getHeaderField("Content-Range")
+                    val total = if (code == 206 || code == 416) contentRangeTotal(header) else null
+                    if (code != 206) {
+                        attempt.release(conn)
+                        active = null
+                        throw ClipFetchError(status = code, transient = code == 502 || code == 503 || code == 504, totalBytes = total, resolvedURL = resolved, message = "status($code)")
+                    }
+                    val limit = minOf(range.last - range.first + 1, Int.MAX_VALUE.toLong()).toInt()
+                    val out = ByteArrayOutputStream(minOf(limit, 1 shl 20))
+                    var read = 0
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(8192)
+                        while (read < limit) {
+                            checkCancelled()
+                            if (timedOut.get() || now() >= deadlineAt) deadline()
+                            val n = input.read(buf, 0, minOf(buf.size, limit - read))
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            read += n
+                        }
+                    }
+                    attempt.release(conn)
+                    active = null
+                    checkCancelled()
+                    if (timedOut.get() || now() >= deadlineAt) deadline()
+                    return ClipFetchResult(out.toByteArray(), resolved, total)
+                } catch (e: Throwable) {
+                    if (active === conn) { attempt.release(conn); active = null }
+                    throw e
                 }
-                conn.disconnect()
-                if (timedOut.get() || now() >= deadlineAt) deadline()
-                return ClipFetchResult(out.toByteArray(), resolved, total)
             }
+        } catch (e: AttemptCancelled) {
+            throw e
         } catch (e: ClipFetchError) {
+            if (attempt.cancelled.get()) throw AttemptCancelled()
             if (timedOut.get() || now() >= deadlineAt) throw ClipFetchError(message = "deadline")
             throw e
         } catch (e: Exception) {
+            if (attempt.cancelled.get() || Thread.currentThread().isInterrupted) throw AttemptCancelled()
             if (timedOut.get() || now() >= deadlineAt) throw ClipFetchError(message = "deadline")
             throw ClipFetchError(transient = true, message = "transport(${e.javaClass.simpleName}: ${e.message ?: ""})")
         } finally {
             alarm.cancel(false)
-            runCatching { active?.disconnect() }
-            connection.set(null)
+            if (active != null) attempt.release(active)
+            attempt.connection.set(null)
         }
     }
 }

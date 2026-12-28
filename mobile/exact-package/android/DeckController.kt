@@ -1,11 +1,13 @@
 package choir.autoradio
 
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,7 +26,12 @@ class DeckController(
     private val locator: ClipLocating? = null,
 ) : DeckEngineHost {
     private val mutex = Mutex()
-    private data class Prefetch(val clip: PodcastClip, val result: Deferred<ClipLocation>, val ownerItemId: String)
+    private data class Prefetch(
+        val clip: PodcastClip,
+        val result: Deferred<ClipLocation>,
+        var ownerItemId: String,
+        val located: AtomicReference<LocatedClip?> = AtomicReference(null),
+    )
     private data class ActiveClip(val itemId: String, val clip: PodcastClip, val located: LocatedClip, var kept: Boolean)
     private data class PendingClip(val generation: Long, val itemId: String, var seekTarget: Double? = null, var keepListening: Boolean = false)
     private data class Handoff(val item: DeckItem, val clip: PodcastClip, val clipEnd: Double, val url: String)
@@ -85,14 +92,26 @@ class DeckController(
     }
 
     private fun prefetchLocked(clip: PodcastClip, ownerItemId: String): Prefetch {
-        prefetches[clip.clipID]?.let { return it }
+        prefetches[clip.clipID]?.let { it.ownerItemId = ownerItemId; return it }
         val loc = locator
+        val located = AtomicReference<LocatedClip?>(null)
         val result: Deferred<ClipLocation> =
-            if (loc != null) scope.async { loc.locate(clip) }
-            else scope.async { ClipLocation.Refused("locator unavailable") }
-        val task = Prefetch(clip, result, ownerItemId)
+            if (loc != null) scope.async {
+                val got = loc.locate(clip)
+                if (got is ClipLocation.Located) {
+                    located.set(got.clip)
+                    if (!isActive) located.getAndSet(null)?.let { loc.discardLocated(it) }
+                }
+                got
+            } else scope.async { ClipLocation.Refused("locator unavailable") }
+        val task = Prefetch(clip, result, ownerItemId, located)
         prefetches[clip.clipID] = task
         return task
+    }
+
+    private fun discardPrefetchLocked(task: Prefetch) {
+        task.result.cancel()
+        task.located.getAndSet(null)?.let { locator?.discardLocated(it) }
     }
 
     private fun nextPrefetchableHeldLocked(): Pair<DeckItem, PodcastClip>? {
@@ -110,17 +129,19 @@ class DeckController(
         prefetchLocked(clip, item.id)
     }
 
-    /** Drop prefetched clips that are neither the item on air, its active cut, nor the next eligible held clip. */
+    /** Drop prefetched clips that belong to neither the item on air nor the next eligible held clip, by owner identity. */
     private fun prunePrefetchedLocked() {
-        val keep = HashSet<String>()
-        clipOf(current)?.let { keep.add(it.clipID) }
-        activeClip?.let { keep.add(it.clip.clipID) }
-        nextPrefetchableHeldLocked()?.let { keep.add(it.second.clipID) }
+        val keepOwners = HashMap<String, MutableSet<String>>()
+        fun allow(item: DeckItem, clip: PodcastClip) {
+            keepOwners.getOrPut(clip.clipID) { HashSet() }.add(item.id)
+        }
+        current?.let { item -> clipOf(item)?.let { allow(item, it) } }
+        nextPrefetchableHeldLocked()?.let { (item, clip) -> allow(item, clip) }
         for (id in prefetches.keys.toList()) {
-            if (id in keep) continue
-            val task = prefetches.remove(id) ?: continue
-            task.result.cancel()
-            locator?.discard(task.clip)
+            val task = prefetches[id] ?: continue
+            if (task.ownerItemId in (keepOwners[id] ?: emptySet())) continue
+            prefetches.remove(id) ?: continue
+            discardPrefetchLocked(task)
         }
     }
 
@@ -139,8 +160,7 @@ class DeckController(
             val task = prefetches[clip.clipID]
             if (task != null && task.ownerItemId == item.id) {
                 prefetches.remove(clip.clipID)
-                task.result.cancel()
-                locator?.discard(clip)
+                discardPrefetchLocked(task)
             }
         }
         if (continuedClipStart?.first == item.id) continuedClipStart = null
@@ -348,8 +368,13 @@ class DeckController(
                 item.kind == "audio" -> {
                     val active = activeClip
                     val continued = continuedClipStart
+                    val pending = locatingPendingLocked(item)
                     when {
                         active != null && active.itemId == item.id -> engine.seekTo(0.0)
+                        pending != null -> {
+                            val clip = clipOf(item)
+                            pending.seekTarget = clip?.fingerprint?.start ?: clip?.start ?: item.start
+                        }
                         continued != null && continued.first == item.id -> engine.seekTo(continued.second)
                         else -> engine.seekTo(item.start)
                     }
@@ -417,6 +442,7 @@ class DeckController(
             current = null; held = emptyList(); why = DeckWhy.EMPTY; changed()
         }
         engine.stop(); engine.release()
+        locator?.close()
     }
 
     override fun onSounding(generation: Long, itemID: String, position: DeckPosition) {
@@ -582,7 +608,7 @@ class DeckController(
                     refused = result.why
                     pendingClip = null
                     if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)
-                    locator?.discard(clip)
+                    discardPrefetchLocked(task)
                     false
                 }
                 is ClipLocation.Located -> {
@@ -593,6 +619,7 @@ class DeckController(
                     if (kept) current = current?.takeIf { it.id == item.id }?.copy(clipRecord = "")
                     pendingClip = null
                     if (prefetches[clip.clipID]?.result === task.result) prefetches.remove(clip.clipID)
+                    task.located.set(null)
                     noteLocked("system", "clip-located offset_s=${String.format(Locale.ROOT, "%.2f", result.clip.offsetSeconds)}")
                     prunePrefetchedLocked()
                     prefetchHeldLocked()

@@ -271,4 +271,21 @@ class ClipLocatorTest {
         assertEquals(null, contentRangeTotal("bytes */" + (MAX_PLAUSIBLE_TOTAL_BYTES + 1)))
         assertEquals(MAX_PLAUSIBLE_TOTAL_BYTES, contentRangeTotal("bytes 0-99/$MAX_PLAUSIBLE_TOTAL_BYTES"))
     }
+
+    @Test fun hostileClipIdLocatesSafelyInsideTheClipDirectory() = runBlocking {
+        val source = synth(200.0, 7)
+        val rec = fpRecord(source)
+        val root = tempDir()
+        val dir = File(root, "clips").apply { mkdirs() }
+        val loc = locator(ServedFile(source), dir = dir)
+        val result = loc.locate(clipOf(rec, id = "/../escaped/name"))
+        assertTrue("a hostile clip id must still locate: $result", result is ClipLocation.Located)
+        val file = (result as ClipLocation.Located).clip.file
+        assertEquals("the cut file is the clip directory", dir.canonicalFile, file.canonicalFile.parentFile)
+        assertTrue(file.isFile)
+        assertEquals("only the cut file exists in the clip directory", listOf(file.name), dir.listFiles().orEmpty().map { it.name })
+        assertEquals("nothing is written beside the clip directory", listOf("clips"), root.listFiles().orEmpty().map { it.name })
+        assertFalse(file.name.contains("/"))
+        assertFalse(file.name.contains(".."))
+    }
 }
