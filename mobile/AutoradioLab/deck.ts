@@ -99,7 +99,8 @@ export type DeckPort = {
    * so the held list is made in order. Absent or -1: at the end. An id already held is removed first. One past DECK_HELD_MAX is refused (the state's
    * `held` shows it).
    */
-  enqueue(item: DeckItem, at?: number): Promise<DeckState>;
+  // Dispatch-only native sends have no snapshot. The next deckState tick owns it.
+  enqueue(item: DeckItem, at?: number): Promise<DeckState | undefined>;
   act(op: DeckOp, value?: number): Promise<DeckState>;
   /** Journal lines up to `seq` are posted: the deck forgets them. */
   ack(seq: number): Promise<DeckState>;

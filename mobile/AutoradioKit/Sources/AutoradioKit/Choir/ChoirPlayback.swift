@@ -67,11 +67,16 @@ import Foundation
 
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { await remote.duration(of: url, deadline: deadline) }
     public func pauseRemote() { resumeID &+= 1; continuity?.readerTapped(); remote.pause() }
+    // A system interruption must not erase continuity memory as a listener tap would.
+    public func cancelPendingRemoteResume() { resumeID &+= 1 }
     public func resumeRemote() {
         continuity?.readerTapped()
         resumeID &+= 1
         let ticket = resumeID, rt = app.runtime, r = remote
-        Task { @MainActor [weak self] in await rt.ensureSessionReady(reason: "resume remote audio"); if self?.resumeID == ticket { r.resume() } }     // the session first: it may be dead after the background
+        Task { @MainActor [weak self] in
+            guard await rt.ensureSessionReady(reason: "resume remote audio"), self?.resumeID == ticket else { return }
+            r.resume()
+        }
     }
     public func stopRemote() { resumeID &+= 1; remote.stop() }
     public func seekRemote(by seconds: Double) { remote.seek(by: seconds) }

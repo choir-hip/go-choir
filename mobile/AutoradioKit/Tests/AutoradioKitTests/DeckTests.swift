@@ -871,6 +871,18 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(l.first?.block, 3); XCTAssertEqual(l.first?.seconds, 11)
         XCTAssertEqual(l.last?.end, "skipped")
     }
+    func testRouteLossAndEngineLossCancelDeferredRemoteResume() async {
+        for route in [true, false] {
+            let (d, e) = makeDeck()
+            var a = DeckItem(id: "au", kind: "audio")
+            a.url = "https://x/a.mp3"
+            _ = await d.play(a)
+            e.log = []
+            if route { d.systemPaused(routeLost: true) } else { d.engineLost() }
+            XCTAssertTrue(e.log.contains("pauseRemote"))
+        }
+    }
+
     func test24_TheLockScreensPreviousRestartsAudioAndAnEntryThatHasGoneOnAndLeavesAJustBegunOneToSharedCode() async {
         let (d, e) = makeDeck()
         var a = DeckItem(id: "au", kind: "audio"); a.url = "https://x/a.mp3"; a.start = 12

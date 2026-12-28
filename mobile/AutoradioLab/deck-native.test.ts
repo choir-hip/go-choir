@@ -59,3 +59,23 @@ describe('the generated package deck port', () => {
     expect(calls.every((c) => !('op' in c.args))).toBe(true);
   });
 });
+
+test('native dispatch cannot replace a playing snapshot with a placeholder', async () => {
+  const { syncHeld } = await import('./deck-ops.ts');
+  const calls: string[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  globals.__autoradioDeckPackage = async (name) => {
+    calls.push(name);
+    if (name === 'deckEnqueue') await pending;
+    return answer;
+  };
+  const port = nativeDeck();
+  const playing = await port.state();
+  try {
+    const update = await syncHeld(port, [item({ id: 'next', kind: 'speech', paragraphs: 'Next.' })], new Map(), playing.held);
+    expect(update).toBeUndefined();
+    expect(update ?? playing).toMatchObject({ item: 'a', seconds: 5.5, seq: 7, why: 'playing' });
+    expect(calls).toEqual(['deckState', 'deckEnqueue']);
+  } finally { finish(); }
+});

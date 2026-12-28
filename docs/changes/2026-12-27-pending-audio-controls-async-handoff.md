@@ -28,3 +28,9 @@ item. Both Web regressions failed first, then 159 affected Bun tests passed.
 On the parent candidate, 113 distinct Swift and 82 JVM tests passed. Native
 tests for these additional cases are queued. No device claim. Revert this
 follow-up to undo it.
+
+### Native queue and route loss
+
+Native enqueue dispatches without waiting for playback and now returns no snapshot. This preserves the last observed item, position and journal until the next native read. Web can still supply a full snapshot. System pause and engine loss invalidate deferred iPhone resume requests, and a refused session cannot resume audio. Deferred resume also notifies observers.
+
+The native adapter regression failed before the change. All 165 focused Bun tests and 116 focused Swift tests passed afterward. The native boundary check passed. Real route loss and background playback on a phone remain unverified. Roll back by reverting this correction.

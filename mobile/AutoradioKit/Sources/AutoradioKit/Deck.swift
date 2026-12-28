@@ -54,6 +54,7 @@ import Foundation
     /// Play remote audio from `start` (seconds) and stop at `end` when there is one.
     func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String, initiallyPaused: Bool) async -> Bool
     func pauseRemote()
+    func cancelPendingRemoteResume()
     func resumeRemote()
     /// Silence remote audio.
     func stopRemote()
@@ -73,6 +74,7 @@ import Foundation
     func rendering() -> Bool
 }
 extension PlaybackEngine {
+    public func cancelPendingRemoteResume() { pauseRemote() }
     public func pauseSpoken() {}
     public func rendering() -> Bool { false }
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { nil }
@@ -650,6 +652,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     /// Never overwrites a listener pause, explicit stop, or `.heldSession` (which has not yet begun on the engine and needs `begin(c)`).
     public func systemPaused(routeLost: Bool = false) {
         guard current != nil, why == .playing || why == .heldEngine else { return }
+        if current?.kind == "audio" { engine?.cancelPendingRemoteResume() }
         why = .pausedSystem; note(system: routeLost ? "route-lost" : "interruption-began"); changed()
     }
     /// The listener pressed play, or the system said to resume.
@@ -657,6 +660,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         guard let c = current else { await playOn(); return }
         why = .playing; note(remote: "play")
         if attempts > 0 {
+            changed()
             retryTask?.cancel(); retryTask = nil
             if startingGeneration == nil { _ = await begin(c) }
             return
@@ -729,6 +733,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     /// Never overwrites a listener pause, system pause, or stop (otherwise an interruption ending after another app records audio would auto-resume).
     public func engineLost() {
         guard current != nil, commanded, why == .playing else { return }
+        if current?.kind == "audio" { engine?.cancelPendingRemoteResume() }
         why = .heldEngine; note(system: "engine-lost"); changed()
     }
 

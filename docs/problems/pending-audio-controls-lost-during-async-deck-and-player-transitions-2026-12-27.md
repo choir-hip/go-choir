@@ -41,3 +41,9 @@ refusal must preserve listener Pause, and resuming an unloaded item must
 retry admission. A preview's own cold engine start may replace its output
 node without changing the listener or account. Separate explicit stops from
 node invalidation while binding that first stream.
+
+The generated native enqueue deliberately dispatches without waiting. Its
+placeholder was normalized to an empty deck and could replace the real
+playing item, position and journal. The port needs to represent a missing
+reply explicitly. Exercise the generated bridge with the send still pending.
+Also invalidate delayed remote resume on system pause and engine loss.
