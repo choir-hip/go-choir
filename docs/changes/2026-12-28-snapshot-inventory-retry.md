@@ -1,0 +1,19 @@
+# Retry one refused snapshot inventory connection
+
+Orange HTTP transport change. A host service replacement coincided with
+a refused inventory connection after 18 minutes of Paper's page stream.
+[Observation](../problems/paper-snapshot-age-and-replay-distance-2026-12-28.md).
+
+Instead of throwing away the stream immediately, repeat the identical
+capture inventory call once if dialing returns ECONNREFUSED. Wait the first
+sealed PUT interval (two seconds) under the existing capture context.
+No extra capability acquisition. No re-read of SQLite pages. No new
+fallback on a server response. Persistent refusal still fails capture.
+Restore, registrations, checkpoint contents, tape acceptance and authority
+are unchanged. No change to the storage design or crash restart contract.
+
+[Selected failure and pass output](../evidence/held-probe-20261228.log).
+All 76 top-level snapshot tests passed locally with go test -count=1
+./internal/snapshot. The package test setup reduces PUT backoff to one
+millisecond. No live recovery, restore, or deployment proof yet.
+Revert the transport and tests to undo. No migration.

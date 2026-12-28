@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/filecas"
@@ -108,7 +110,28 @@ func (h HTTPChunks) HasChunk(ctx context.Context, digest string) (bool, error) {
 // per request with HEAD, stopping at the first failure. A newer host is asked
 // again at the next call, so a home that is updated is used at once.
 func (h HTTPChunks) HoldsChunks(ctx context.Context, digests []string) (map[string]bool, error) {
-	return h.askChunks(ctx, digests, filecas.HeldChunks)
+	return h.askChunks(ctx, digests, captureInventory)
+}
+
+// A platform restart refused the inventory dial 18 minutes into a page
+// stream. Repeat only that unconnected probe, once, using the first PUT
+// backoff. Keep the same guest, batch and deadline. A response (including
+// refusal), a capability failure and a restore probe never take this path.
+func captureInventory(ctx context.Context, client *http.Client, base, computer, token string, digests []string) (map[string]bool, error) {
+	held, err := filecas.HeldChunks(ctx, client, base, computer, token, digests)
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" || !errors.Is(op.Err, syscall.ECONNREFUSED) {
+		return held, err
+	}
+	select {
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case <-time.After(putBackoff):
+	}
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	return filecas.HeldChunks(ctx, client, base, computer, token, digests)
 }
 
 // RestorableChunks is HoldsChunks for a restore: it also counts what the host

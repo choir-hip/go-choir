@@ -1,0 +1,17 @@
+--- FAIL: TestCaptureInventoryRefusal (0.00s)
+    --- FAIL: TestCaptureInventoryRefusal/recover (0.00s)
+        held_retry_test.go:69: attempts=1 want=2 err=Post "https://host.invalid/internal/computers/files/held-chunks": dial tcp: connection refused
+    --- FAIL: TestCaptureInventoryRefusal/persistent (0.00s)
+        held_retry_test.go:69: attempts=1 want=2 err=Post "https://host.invalid/internal/computers/files/held-chunks": dial tcp: connection refused
+FAIL
+FAIL	github.com/yusefmosiah/go-choir/internal/snapshot	0.229s
+FAIL
+--- PASS: TestCaptureInventoryRefusal (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/recover (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/persistent (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/forbidden (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/malformed (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/cancel (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/restore (0.00s)
+    --- PASS: TestCaptureInventoryRefusal/reset (0.00s)
+ok  	github.com/yusefmosiah/go-choir/internal/snapshot	26.407s
