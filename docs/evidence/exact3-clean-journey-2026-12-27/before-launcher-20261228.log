@@ -1,0 +1,4 @@
+chromium 5d980fd025ba49f35a3bb8e33b73151413aa1235 [ 89, 28, 35, 27, 29 ] median 29
+webkit 5d980fd025ba49f35a3bb8e33b73151413aa1235 [ 112, 46, 42, 51, 46 ] median 46
+chromium { touchToClick: 2, clickToFrames: 66, navigationToTouch: 582 }
+webkit { touchToClick: 1, clickToFrames: 54, navigationToTouch: 389 }

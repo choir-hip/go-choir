@@ -1,0 +1,17 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const {chromium,webkit}=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+  const p=await b.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true})
+  await p.addInitScript(()=>{
+   for (const event of ['touchstart','click']) document.addEventListener(event,()=>window[event+'At']=performance.now(),{once:true,capture:true})
+  })
+  await p.goto('https://choir.news/exact3/',{waitUntil:'commit'})
+  await p.getByTestId('bar-mark').tap({timeout:15000})
+  await p.getByTestId('appearance-menu').waitFor({timeout:5000})
+  console.log(engine.name(),await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve({touchToClick:Math.round(window.clickAt-window.touchstartAt),clickToFrames:Math.round(performance.now()-window.clickAt),navigationToTouch:Math.round(window.touchstartAt)}))))))
+ }finally{await b.close()}
+}

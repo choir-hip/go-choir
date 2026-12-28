@@ -1,0 +1,26 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const { chromium,webkit }=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const engine of [chromium,webkit]){
+ const browser=await engine.launch()
+ try {
+  const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+  const base='https://choir.news/exact3/'
+  const version=async()=> (await (await p.request.get(base+'app.version.json')).json()).commit
+  const sha=await version()
+  await p.goto(base,{waitUntil:'domcontentloaded'})
+  const trigger=p.getByTestId('bar-mark')
+  const times=[]
+  for(let i=0;i<5;i++){
+   await trigger.evaluate(el=>el.addEventListener('click',()=>window.started=performance.now(),{capture:true,once:true}))
+   await trigger.click()
+   await p.getByTestId('appearance-menu').waitFor({timeout:5000})
+   times.push(await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.started)))))))
+   await p.keyboard.press('Escape')
+   await p.getByTestId('appearance-menu').waitFor({state:'hidden',timeout:5000})
+  }
+  if(sha!==await version())throw Error('version changed during sample')
+  console.log(engine.name(),sha,times,'median',times.slice().sort((a,b)=>a-b)[2])
+ }finally{await browser.close()}
+}

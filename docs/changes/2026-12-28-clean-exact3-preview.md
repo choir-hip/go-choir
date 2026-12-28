@@ -192,3 +192,18 @@ first destination so the browser scrolls it into view. This removes the
 relative scroll command. Chromium and WebKit passed the packaged offset,
 focus, reopen and whitespace checks. Physical swipe and native hosts remain
 unverified.
+
+Packaged 353c3e090c passed 32 Bun tests, 146 Chromium fixture assertions
+and both theme runs. The short-screen dock and page controls ran in
+Chromium and WebKit. See launcher-pages-20261228.log. The pinned static
+compiler reported 198 warnings. Before replacement, five public clicks on
+5d980fd025 had medians of 29 ms in Chromium and 46 ms in WebKit.
+This measures from click through two animation frames after the dialog
+is visible. It excludes readiness, real phone input and screen scanout.
+
+To replay, set FRONTEND to the absolute frontend directory with Playwright
+installed. Copy menu-latency-20261228.mjs.txt and simplex-motion-20261228.mjs.txt
+from docs/evidence/exact3-clean-journey-2026-12-27 to temporary .mjs files
+and run each with node. The motion comparison uses synchronized animation
+frame timestamps and performance.now in both clients. It samples idle blade
+coordinates only. It cannot establish device frame rate or shading parity.
