@@ -512,7 +512,8 @@ size. A square tint inside a wide or tall stamp creates a straight seam.
 
 Exact 3 keeps Simplex at the same screen position through a tray toggle.
 Use Exact 2's 10 point stack insets, bottom safe-area calculation,
-12 point gap and 62 percent tray. Compare the actual SVG bounds as well
+12 point gap and 62 percent tray. Hide the signed-out notice when the
+tray opens. Keep the mark and player usable above the scrim. Compare the actual SVG bounds as well
 as paths. The viewBox uses quantized dimensions, the visible box does not.
 
 For Rothko, use one measured radio-queue-card beneath Up next and Heard.

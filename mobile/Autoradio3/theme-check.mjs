@@ -28,6 +28,8 @@ try {
  })
  await page.goto(base)
  await id('bar-mark').waitFor()
+ const viewportMeta=await page.locator('meta[name=viewport]').getAttribute('content')
+ check(['viewport-fit=cover','interactive-widget=resizes-content'].every(v=>viewportMeta.split(',').map(x=>x.trim()).includes(v)),'shell requests edge-to-edge layout and keyboard resize')
  const blades=id('bar-mark').locator('svg polygon')
  const drawing=()=>blades.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('points')).join('|'))
  check(await blades.count()===3,'Simplex draws three blades')
@@ -57,7 +59,8 @@ try {
      (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,innerHeight*.62)&&near(sheet.bottom,bar.top-12)))
  },open)
  await lensGeometry(true)
- check(await id('signedout-banner').evaluate(el=>Math.abs(document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().top-el.getBoundingClientRect().bottom-12)<1),'notice stays above the tray')
+ check(await id('signedout-banner').count()===0,'opening the tray hides the account notice')
+ check(await page.getByLabel('Dismiss menu',{exact:true}).evaluate(el=>el.tabIndex<0),'outside press stays out of Tab order')
  check(true,'open Simplex shares Exact 2 lens, mark and tray bounds')
  async function checkFieldPaint(name){
  const expected=JSON.parse(execFileSync('bun',['-e',`import {brushPaint} from "./mobile/AutoradioLab/rothko-brush.ts";import {groundTones} from "./mobile/AutoradioLab/rothko-field.ts";import theme from "./mobile/AutoradioLab/themes/${name}.json";const c=theme.colors;console.log(JSON.stringify({colors:brushPaint(c.paper+"|"+c.paper2+"|ground",c).coats.map(x=>x.tint),opacity:groundTones(c).veil}))`],{cwd:path.resolve(import.meta.dirname,"../..")}))
@@ -110,7 +113,13 @@ try {
        getComputedStyle(banner).backgroundColor==='rgba(0, 0, 0, 0)' &&
        radio.getBoundingClientRect().bottom<=banner.getBoundingClientRect().top
    })
-   check(true,'signed-out card has a measured field clear of Radio at '+width)
+   const dims=await id('notice-field').evaluate(el=>[el.clientWidth,el.clientHeight].map(x=>Math.ceil(x/4)*4).join('x'))
+   const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("This is the public paper. Sign in to hear your own programme.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
+   await page.waitForFunction(g=>{
+     const svg=document.querySelector('[data-testid=notice-field] svg')
+     return svg?.getAttribute('viewBox')===g.view && JSON.stringify([...svg.querySelectorAll('path')].map(c=>c.getAttribute('d')))===JSON.stringify(g.paths)
+   },ground)
+   check(true,'signed-out card matches Exact 2 paths and view box clear of Radio at '+width)
    await lensGeometry(false)
    check(await id('bar-mark').evaluate(button=>{
      const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
@@ -119,7 +128,8 @@ try {
  }
  await page.setViewportSize(originalSize)
  const reserved=await id('radio-page').evaluate(el=>el.clientHeight)
- await id('signedout-dismiss').click()
+ await id('signedout-dismiss').press('Enter')
+ await page.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark')
  await page.waitForFunction(h=>document.querySelector('[data-testid=radio-page]').clientHeight>h,reserved)
  check(await id('signedout-banner').count()===0,'dismissing the reminder returns the reserved space')
  // Isolate tint coverage from the mask's own transparent edges.
@@ -165,6 +175,8 @@ try {
    timings.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.markAt)))))))
    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
    if(n===0){
+     await page.evaluate(()=>document.activeElement.blur())
+     check(await page.evaluate(()=>document.activeElement===document.body),'Escape starts without a focused tray control')
      await page.keyboard.press('Escape')
      await id('appearance-menu').waitFor({state:'hidden'})
    } else if(n===1){

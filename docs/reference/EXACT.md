@@ -1304,8 +1304,11 @@ family after switching an open article between Signal and Newsprint.
 
 Simplex shares a bottom stack with the player and the measured notice.
 Make main inert while the tray is open. A modal dialog also disables the
-player, so the stack handles Escape and the outside button dismisses the
-tray. Focus the handle after mount and return focus to the persistent
+player. Give the outside button tabindex=-1 and aria-keyshortcuts="Escape".
+The pinned Web compiler requires web_shortcuts in app.json to install
+the document shortcut. Include Escape in in_editors for launcher search.
+Set viewport-fit="cover" and interactive-widget="resizes-content" on the
+root and check the emitted meta tag. Hide the notice while the tray is open. Focus the handle after mount and return focus to the persistent
 mark on dismissal. Keep audio outside main. Native behavior remains open.
 
 The clean preview opens /paper under the radio and pushes /read for an

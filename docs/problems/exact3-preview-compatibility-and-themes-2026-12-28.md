@@ -175,3 +175,10 @@ player inert. Independently positioned siblings place the banner under the
 tray and add 30 extra points of bottom space with a 34 point safe area.
 Use one column with a single safe inset, inert the page behind it and test
 the active controls, dismissal, focus and actual gaps with the tray open.
+
+The c205669f0 generated viewport contains only width and initial scale.
+Substituting a CSS inset tests arithmetic without enabling edge-to-edge
+layout. Exact 2 sets cover and resizes-content and gates the account notice
+on an empty layer. Check the actual viewport, hide the notice during the
+tray, exclude the scrim from Tab, and test Escape after focus leaves the
+root. Physical keyboard and phone safe areas still require device proof.

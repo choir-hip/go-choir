@@ -20,8 +20,13 @@ for(const engine of [chromium,webkit]){
  await p.waitForTimeout(500)
  const gaps=await p.evaluate(open=>{
  const rect=id=>document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect()
- const bar=rect('bar-now'),note=rect('signedout-banner')
- return [innerHeight-bar.bottom,(open?rect('menu-sheet'):bar).top-note.bottom,open?bar.top-rect('menu-sheet').bottom:note.top-rect('radio-page').bottom]
+ const bar=rect('bar-now')
+ if(open){
+   if(document.querySelector('[data-testid=signedout-banner]'))throw Error('notice stayed mounted')
+   return [innerHeight-bar.bottom,bar.top-rect('menu-sheet').bottom]
+ }
+ const note=rect('signedout-banner')
+ return [innerHeight-bar.bottom,bar.top-note.bottom,note.top-rect('radio-page').bottom]
  },open)
  console.log(engine.name(),open,gaps)
  if(gaps.some((v,i)=>Math.abs(v-[14,12,12][i])>0.05))process.exitCode=1

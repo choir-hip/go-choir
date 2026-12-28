@@ -336,3 +336,19 @@ within 0.05px. The Exact 2 comparison checked 99 paths, their view boxes
 and bounds at three widths. See stack-20261228.log in the clean journey
 evidence. Live and physical phone checks remain open. Undo with
 scripts/deploy-exact-web --site exact3 --rollback and revert.
+
+### Request phone insets and match notice visibility
+
+The preceding package omitted cover and resizes-content in the generated
+viewport. Set both on the root. Match Exact 2's empty-layer rule by hiding
+the notice on tray open. On dismissal of the notice, focus the mark.
+The outside press is out of the Tab sequence. The pinned Web shortcut
+handles Escape even when focus leaves the root or is in launcher search.
+
+The old package failed the viewport assertion. The replacement passed
+94 static checks each in Chromium and WebKit, including the notice paths
+and view box against shared groundPaint at three widths, 153 Chromium
+fixture checks and 34 Bun tests. See viewport-20261228.log. The substituted
+34px inset verifies arithmetic only. Physical phone keyboard, live proof
+and non-Rothko notice paint parity remain open. Roll back with
+scripts/deploy-exact-web --site exact3 --rollback and revert.
