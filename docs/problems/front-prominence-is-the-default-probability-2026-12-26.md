@@ -411,3 +411,28 @@ classification is only as good as explicit source marks and classifies mixed or
 incomplete evidence as unknown. Historical untagged forecasts stay missing and
 historical sources without explicit marks stay unknown. The 3,990-row host
 cache scope above remains an audit input and is not re-read by this code.
+
+## Deployed observation, December 28 at 13:54 UTC
+
+Three [retained aggregate lines](../evidence/front-sweep-20261228.log)
+from Paper on guest 583eee8e7299 show the tagged default count rising from
+2,003 to 2,102 to 2,118 **per horizon**. The declared count stays zero.
+The last two lines are 11 minutes 41 seconds apart. The 64 additional
+forecasts split evenly across four horizons, all tagged default. The
+other 14,738 forecasts at the last observation do not carry this default
+tag. Do not classify them by their numeric probability.
+
+The producer in internal/agentcore/wm_bundle.go passes declared provenance
+only for a nonempty validated list. An empty list emits four forecasts
+of 0.5. The cache repair can propagate a different manifest value but
+cannot supply an ordering signal when all four start equal. This is
+evidence about emitted forecasts, not a join to every public story.
+
+At one hour, 735 tagged defaults had met, 248 lapsed, 57 were pending
+and 1,078 had been superseded. At 24 hours those counts were 237, 17,
+773 and 1,091. A rate computed on settled cases alone would omit most
+of the latter population. At 13:42, six of 103 newly met transitions
+had only own-search witnesses and 97 had unknown provenance. At 13:54
+all four were unknown. This cannot establish independent follow-up.
+Before fitting a ranking rule, distinguish missing forecast inputs from
+missing source attribution and measure supersession by story revision.
