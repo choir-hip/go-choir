@@ -1154,7 +1154,7 @@ component App:
                     if colorField:
                       PaintedField(tag="radio-queue-card", layers=queueLayers, measure=queueSize, body=theme.paper2)
                     // Playing Next — the one queue
-                    column width="100%" gap=10 testId="radio-queue":
+                    column width="100%" gap=(colorField ? 0 : 10) testId="radio-queue":
                       if upcoming.length > 0:
                         row width="100%" align-items="center" justify-content="space-between":
                           text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
@@ -1165,21 +1165,26 @@ component App:
                         row width="100%" justify-content="flex-end":
                           button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
                       for item, n in shownRows key=item.id:
-                        row width="100%" align-items="center" gap=12 padding="14px 16px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
-                          column width=28 height=28 align-items="center" justify-content="center" background-color=(colorField ? "transparent" : theme.paper) border-radius=14 flex-shrink=0:
-                            text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
-                          column flex=1 min-width=0 gap=3:
-                            button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
-                              text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
-                            text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
-                          column flex-shrink=0:
-                            button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
-                              text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
+                        row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                          text `${n + 1}` width=20 font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="right"
+                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" flex=1 min-height=44 text-align="left" min-width=0:
+                            column width="100%" gap=2 align-items="flex-start":
+                              text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 width="100%" color=theme.muted line-clamp=1
+                              text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
+                          row flex-shrink=0 align-items="center":
+                            button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" width=44 height=44 padding=0:
+                              row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.accent:
+                                  path d="M6 4 L21 12 L6 20 Z"
                             if n > 0:
-                              button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" min-height=44:
-                                text "Play next" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
-                            button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" min-height=44:
-                              text "Remove" font-family="system-ui" font-size=13 color=theme.muted
+                              button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" width=44 height=44 padding=0:
+                                row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                  svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.accent:
+                                    path d="M3 4 H21 V6 H3 Z M11 10 L6 15 L4.5 13.5 L12 6.5 L19.5 13.5 L18 15 L13 10 V21 H11 Z"
+                            button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
+                              row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
+                                  path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
 
                     // Heard
                     column width="100%" gap=8 testId="radio-heard-section":

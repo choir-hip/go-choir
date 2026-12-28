@@ -73,6 +73,20 @@ try {
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
+    for(const width of [320,390,430]){
+      await page.setViewportSize({width,height:932})
+      for(const n of [0,1]){
+        check(await page.getByTestId('radio-next-'+n).evaluate((row,n)=>{
+          const r=row.getBoundingClientRect(), buttons=[...row.querySelectorAll('button')]
+          let edge=r.left
+          return r.height===64 && r.right<=innerWidth && buttons.length===(n?4:3) && buttons.every(b=>{
+            const t=b.getBoundingClientRect(), left=edge
+            edge=t.right
+            return t.width>=44 && t.height>=44 && t.left>=left-0.1 && t.right<=r.right+0.1 && t.top>=r.top && t.bottom<=r.bottom && b.getAttribute('aria-label')?.includes('Report '+(n+1))
+          })
+        },n),'64px queue row '+n+' with separate named touch targets at '+width)
+      }
+    }
     await page.getByTestId('radio-next-remove-6').press('Enter')
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-next-play-6',null,{timeout:2500})
     check((await page.getByTestId('radio-next-6').textContent()).includes('Report 8'),'removing seventh row focuses newly visible successor')

@@ -588,3 +588,19 @@ test. The candidate passed 37 Bun tests and 162 Chromium fixture checks
 (queue-seven-20261228.log). Expanded lists can still be tall. Exact 3's
 row layout and separate Heard section remain different. Live verification
 of the control is pending. Revert and roll back the exact3 site to undo.
+
+### Size Up next rows like Exact 2 (orange)
+
+Stacked actions stretched the seven-row queue field to 1314 px.
+Follow radio.contract's 64 px rows, number, metadata above a one-line
+headline and horizontal actions. Keep the preview's separate Read,
+Play now, Play next and Remove actions. The last three now use icons.
+Long titles truncate earlier and keep their full accessible names.
+Heard still follows Up next. No change to the shared field functions.
+
+The old package failed the 320 px row test. The candidate passed 37 Bun
+and 168 Chromium checks including control bounds at 320, 390 and 430.
+With 99 upcoming stories the initial 390 px queue measured 606 px in
+Chromium and 603 in WebKit. See radio-rows-20261228.log. Run the adjacent
+probe as .mjs with FRONTEND, STATIC_WEB and THEME_BROWSER set for each
+browser. Live and device checks pending. Revert and roll back exact3.

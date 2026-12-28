@@ -1,0 +1,23 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+await p.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+const rows=p.locator('[data-testid^=radio-next-read-]')
+const button=p.getByTestId('radio-next-all')
+await button.waitFor({timeout:12000})
+const count=Number((await button.textContent()).split('·')[1])
+if(!(count>7))throw Error('no tail')
+for (const n of [7,count,7]){
+ await p.waitForTimeout(800)
+ const box=await p.getByTestId('radio-queue-card').boundingBox()
+ console.log(browser.version(),n,await rows.count(),box.width,box.height,await button.innerText())
+ if(await rows.count()!==n||!box.height)throw Error('queue size')
+ if(n===7 && await button.evaluate(el=>el===document.activeElement))break
+ await button.press('Enter')
+}
+}finally{await browser.close()}

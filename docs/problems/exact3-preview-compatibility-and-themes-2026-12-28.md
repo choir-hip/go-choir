@@ -309,3 +309,12 @@ as well as the paint functions. Follow radio.contract's seven-row default
 and All/Fewer action. Check the full count, hidden tail, keyboard expansion,
 collapse, removal at the visible boundary and promotion from the tail.
 Keep the entire playback queue. Expanded lists can still be tall.
+
+### Radio row height sets the paint extent
+
+Even with seven upcoming stories, the preview field measured 1314 px
+at 390 px in Chromium. Three 44 px buttons stacked above one another
+and 28 px of padding account for 160 px per ordinary row. Exact 2 uses
+64 px rows with horizontal actions. Check the first and later rows,
+44 px targets, narrow screens, names, reading and playback. Keep the
+preview's separate Play next action and the complete queue.
