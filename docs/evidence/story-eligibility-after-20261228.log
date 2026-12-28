@@ -1,0 +1,18 @@
+go test -p 1 -count=1 -v ./internal/agentcore -run 'TestStoryEligibilityWindow|TestStoryCluster|TestEventStoryBudget'
+--- PASS: TestEventStoryBudgetReservedWhenChunkFillsRequest (0.67s)
+--- PASS: TestStoryClusterDistinctIncidentOpensItsOwnStory (0.08s)
+--- PASS: TestStoryClusterTwoEventsOfOneFlushShareOneStory (0.05s)
+--- PASS: TestStoryClusterMatchSurvivesIndexRebuildAndJoins (0.05s)
+--- PASS: TestStoryClusterOffersOnlyThisScopesPublicStoriesAndRejectsOtherAnswers (0.07s)
+--- PASS: TestStoryClusterLowConfidenceDoesNotMatch (0.04s)
+--- PASS: TestStoryClusterTentativeJoinKeepsTheStoryMatch (0.04s)
+window newer=59 eligible=60 packed=60 original=true direct=true
+window newer=60 eligible=60 packed=60 original=true direct=true
+window newer=61 eligible=60 packed=60 original=false direct=true
+--- PASS: TestStoryEligibilityWindow (0.32s)
+--- PASS: TestStoryClusterCandidateTextComesOnlyFromTheOpeningCast (0.58s)
+--- PASS: TestStoryClusterRouterReverifiesAMatchedStory (0.05s)
+--- PASS: TestStoryClusterCitedOutletsAreNotNewOrigins (0.05s)
+--- PASS: TestStoryClusterStoriesRideWithEveryCall (0.27s)
+ok  	github.com/yusefmosiah/go-choir/internal/agentcore	2.931s
+ok  	github.com/yusefmosiah/go-choir/internal/store	180.858s

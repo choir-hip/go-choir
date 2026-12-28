@@ -1,0 +1,69 @@
+package agentcore
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+// Check for missing direct matches, lost control handles and unsafe leakage.
+// Only request construction runs concurrently. No provider or publication.
+func TestLinuxReplay(t *testing.T) {
+	rt, _, owner, computer := clusterRuntime(t, map[string]eventAnswer{}, map[string]string{})
+	ctx := context.Background()
+	urls := []string{"https://www.phoronix.com/news/Linux-7.5-Workqueue", "https://techspeeltuin.nl/technieuws/4294/linux-7-5-krijgt-snellere-cpu-initialisatie-voor-grote-systemen"}
+	headline := "Microsoft patch speeds Linux 7.5 boot on large many-core systems"
+	labels := []string{types.OwnerPrivateLabel("capture")}
+	original := openStoryCast(t, rt, owner, computer, "cpu-old", captureRouterOpenObjective, types.CommitmentCast{
+		Publish: types.CastPublishAuto, Captures: []string{"old-1", "old-2"}, MainPoint: captureRouterMainPoint,
+		EvidencePacket: &types.EvidencePacket{Version: types.EvidencePacketVersion, Headline: headline, Captures: []types.EvidenceCapture{
+			{CaptureID: "old-1", Title: headline, URL: urls[0]}, {CaptureID: "old-2", Title: headline, URL: urls[1]},
+		}}}, labels)
+	for _, n := range []int{0, 243} {
+		for i := 0; i < n; i++ {
+			openRoutedStory(t, rt, owner, computer, fmt.Sprintf("intervening-%d", i), fmt.Sprintf("Independent story %d", i), labels)
+		}
+		ok, err := rt.storyMatchable(ctx, owner, computer, original)
+		if err != nil || !ok {
+			t.Fatalf("direct %v %v", ok, err)
+		}
+		type result struct {
+			count        int
+			found, split bool
+		}
+		out := make(chan result, 2)
+		start := make(chan struct{})
+		for i := 0; i < 2; i++ {
+			go func(i int) {
+				<-start
+				stories := rt.eventStoryCandidates(ctx, owner, computer)
+				idx := &eventIndex{events: map[string]*eventView{}, byCapture: map[string]string{}}
+				input := capItem(fmt.Sprintf("new-%d", i), "Linux 7.5 trims CPU startup time on large systems", urls[i], "640-vCPU Hyper-V guest saves 175 milliseconds")
+				_, _, a, _, split := eventPrepareChunk(idx, nil, []eventInput{input}, time.Now().UTC(), stories)
+				found := false
+				for _, doc := range a.stories {
+					found = found || doc == original
+				}
+				out <- result{len(a.stories), found, split}
+			}(i)
+		}
+		close(start)
+		hits := 0
+		for i := 0; i < 2; i++ {
+			r := <-out
+			if r.split || r.count != min(n+1, 60) {
+				t.Fatalf("bad control: %+v", r)
+			}
+			if r.found {
+				hits++
+			}
+		}
+		fmt.Printf("linux newer=%d direct=%v handles_per_request=%d original_hits=%d/2\n", n, ok, min(n+1, 60), hits)
+		if n == 0 && hits != 2 {
+			t.Fatal("original not offered before churn")
+		}
+	}
+}

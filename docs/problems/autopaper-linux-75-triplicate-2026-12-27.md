@@ -231,3 +231,25 @@ prefix in order and backfill only from documents already fetched. Keep
 the scope, horizon, deadline, opening-only text, request budget and privacy
 checks. A fully eligible newer window can still displace a repeat. Stable
 source and incident retrieval remain separate work.
+
+## Linux recapture after 243 intervening openings
+
+On 5fec1690f, seed the first CPU headline and both pinned external URLs
+(pub0a7ff29cc/v3) in a disposable guest. Start two simultaneous candidate
+reads with fresh capture IDs, one per original URL. Before churn both
+requests name the original. After 243 synthetic eligible openings both
+still carry 60 handles and neither names the original. A direct lookup
+still passes. This reproduces the retrieval gap even after backfilling.
+The [counts](../evidence/linux-replay-20261228.log) are from request
+preparation, without a judge, live history, publication or concurrent writes.
+The [eligibility regression](../evidence/story-eligibility-after-20261228.log)
+covers a different failure, rejection before packing.
+
+Replay the Linux experiment from the repository root:
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/agentcore/linux_replay_test.go":"%s/docs/evidence/linux-replay-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -p 1 -count=1 -v ./internal/agentcore -run '^TestLinuxReplay$'
+rm "$overlay"
+```
