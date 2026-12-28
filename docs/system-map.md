@@ -9,7 +9,7 @@ which is now the live one-page "what exists today".** Facts that changed since
 the home seam) plus service VMs; Autoradio 1 is released on the App Store (v1.1,
 2026-12-21); Android has arm64 and armv7 lab builds. Exact 2 remains the
 shared client baseline across Web, iOS and Android (owner 2026-12-27).
-The separate Exact 3 preview is parked. `choir.news` is the Svelte
+The adapter preview is parked. [K26](definitions/choir-exact-mobile-and-release-2026-12-27.md) actively builds the clean replacement in `mobile/Autoradio3`. Apple has 1.2 build 520275 for review. `choir.news` is the Svelte
 landing with `/exact/` Exact Web (sign-in, files, landing embed, Autoradio
 section) and `/pub/texture/...` server HTML; the Paper has a P0 health gate
 (`scripts/check-live-paper-health`) and a single Capture Router; podcast

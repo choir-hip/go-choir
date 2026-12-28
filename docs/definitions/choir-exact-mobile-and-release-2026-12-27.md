@@ -134,9 +134,9 @@ owner_rulings:
     read_as: Separate independent fixture projects asked only that question; draft/focus/playback survived layout v2/v3 and an interrupted delayed request on Web, iPhone and Moto with real tone playback. No product code, persistence, branch model or further fixture expansion; M2 probe work stops after recording the result.
 now:
   status: working
-  slice: 'M1 mobile carrier residuals; M2 article and inbox disposable fixture probes recorded, stopped'
-  source_ref: origin/main eee3287611
-  deploy_identity: staging and Paper 4b343dc37fdf
+  slice: 'Clean client parity work and outstanding mobile acceptance alongside Apple review'
+  source_ref: origin/main 1bd034a614
+  deploy_identity: staging 2faa2cfcbd79, Paper 382dca68378d, health OK on December 28
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
     id: K26-C42
@@ -157,9 +157,9 @@ now:
   belief:
     believed_state: On two separate disposable mock fixtures, shared Exact carried (1) an editable article form with fixture branch/reject/stale/merge/approve/offline checks and (2) an inbox draft/focus/real-tone playback layout change v1→v2→v3 plus interrupted pending request, preserving draft, focus/caret and uninterrupted playback on Web, iPhone and Moto. Neither fixture is a product Texture model, inbox design or Autoradio.
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
-    next_observation: M2 inbox preserved draft and focus on all three targets (retrospective 20261227T1812Z, Moto playback continuity unproved; iPhone programmatic controls, same test bundle ID for permission; Moto Stop clipped and uiautomator idle failed during continuous playback). Fixture work is stopped; no further app shell, persistence protocol, branch model or production edits.
+    next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Continue clean Exact 3 playback and reader tests off-route. Verify fingerprint relocation and narrated refill. Track Apple review and public availability of submitted build 520275 independently.
+  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Track Apple review and public availability independently.
 receipts: []
 ---
 
@@ -171,7 +171,11 @@ No rewriting Exact 2 source, stripping gestures or substituting palettes.
 
 ## Decision rule
 
-When M5 is ready to submit, continue M0 and M1 independently. Before rewriting screens, edit the
+M5 reached submission on December 28. [Build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) awaits Apple review. Check the storefront independently.
+
+The replacement lives in `mobile/Autoradio3`. Start with the [recorded journey](../evidence/exact3-clean-first-journey-2026-12-27.md), [verified cuts](../changes/2026-12-28-exact3-verified-excerpts.md) and [narrated front summaries](../changes/2026-12-28-exact3-public-summaries.md). The Chromium fixtures cover delayed feeds, failed excerpts, listener-selected narration and terminal refill. They establish neither mobile acceptance nor full-article playback. Keep the disposable probes closed. Carry their engineering findings into the product through the canonical Texture model.
+
+Continue M0 and M1 independently. Before rewriting screens, edit the
 [Autoradio 1 working spec](../design/autoradio-1.md) against the baseline.
 Record intended changes to chat, the player and desktop windows. Compare
 workflows against the edited target and retain the original observations.
