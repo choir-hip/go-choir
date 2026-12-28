@@ -343,3 +343,25 @@ separate tests of truncation and time horizon. Test source-key retrieval
 before packing, retaining the existing eligibility checks. A wider scan
 alone cannot address out-of-horizon cases. No live merge or attribution
 of an individual opening to a particular missing candidate is justified.
+
+## Event views after churn, December 28
+
+The [disposable cold probe](../evidence/cold-recapture-20261228.go.txt)
+stores 1,500 newer events and one membership each after the Linux seed.
+It mirrors these writes in a warm fixture and rebuilds an independent
+index from the same store. [Observed](../evidence/cold-recapture-20261228.log)
+1,502 mappings both times. Both original URLs appear in warm event views
+and neither in cold views. loadLocked associates a membership with its ID
+before looking for the event, whose load window is shorter. No stored
+record was lost. A URL index populated solely from loaded event views
+would fail this case. Test durable source lookups independent of recent
+event visibility, checking eligibility again before request packing.
+The warm fixture uses explicit index inserts. No live restart, decision
+or publication is inferred.
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/agentcore/cold_recapture_test.go":"%s/docs/evidence/cold-recapture-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -count=1 -v ./internal/agentcore -run '^TestColdRecaptureWindow$'
+rm -f "$overlay"
+```
