@@ -277,3 +277,13 @@ compare-ground-20261228.mjs.txt and page-pixels-20261228.mjs.txt to .mjs,
 set FRONTEND to the installed frontend and STATIC_WEB to the packaged
 preview, and run with node. Repeat with DAY=1 for Daylight and use
 THEME_BROWSER=webkit on the pixel probe. Unset STATIC_WEB for live pairs.
+
+Public follow-up for the dock, wash and veil expedites. The isolated
+/exact3/ preview served fd348cdacc. The public checks passed 94 assertions
+in each browser including both palettes. Public summary playback continued
+through Paper and reader in Chromium and WebKit. The live background
+comparisons repeated the packaged pixel results. Median Simplex click
+to two frames measured 33 ms in Chromium and 131 ms in WebKit on the Mac.
+Paper health passed after the swap. See ground-live-20261228.log.
+The full-width bar still clips the outside rim at the viewport edge.
+Queue and reader surfaces and device performance remain separate checks.

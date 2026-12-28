@@ -1,0 +1,64 @@
+{"commit":"fd348cdacc1d245d2b8ebf8abee7117be4968a91","client":"Autoradio3"}
+
+Lane CI 52356975899
+public
+94
+ok rothko page colors and all 22 veil opacities match Exact 2
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+click to two frames ms [ 33, 40, 33, 32, 32 ]
+ok rothko-daylight page colors and all 22 veil opacities match Exact 2
+ok scoped assets, focus and page errors
+publicwk
+94
+ok rothko page colors and all 22 veil opacities match Exact 2
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+click to two frames ms [ 128, 143, 131, 171, 107 ]
+ok rothko-daylight page colors and all 22 veil opacities match Exact 2
+ok scoped assets, focus and page errors
+chromium paper PASS public summary playing, focus, address, Heard
+chromium reader PASS public summary playing, focus, address, Heard
+webkit paper PASS public summary playing, focus, address, Heard
+webkit reader PASS public summary playing, focus, address, Heard
+livepixel
+{
+  pixels: 329160,
+  different: 175,
+  max: 1,
+  mean: 0.0005316563373435412,
+  samples: [ [ '58,6,10', '50,2,6' ], [ '58,6,10', '50,2,6' ] ]
+}
+livepixel1
+{
+  pixels: 329160,
+  different: 0,
+  max: 0,
+  mean: 0,
+  samples: [
+    [ '236,215,170', '228,206,158' ],
+    [ '236,215,170', '228,206,158' ]
+  ]
+}
+livewkpixel
+{
+  pixels: 329160,
+  different: 0,
+  max: 0,
+  mean: 0,
+  samples: [ [ '58,6,10', '50,2,6' ], [ '58,6,10', '50,2,6' ] ]
+}
+livewkpixel1
+{
+  pixels: 329160,
+  different: 0,
+  max: 0,
+  mean: 0,
+  samples: [
+    [ '236,215,169', '228,206,158' ],
+    [ '236,215,169', '228,206,158' ]
+  ]
+}
+  disk: 81.0% used
+  front: newest story 2.4 min old (max 90)
+  alerts: 0 open paper alerts
