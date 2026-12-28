@@ -1416,8 +1416,8 @@ minimum lengths use the live wash box plus the difference between the
 seeded tile size and measured drawing size. Keep numeric sizes and
 origins from brushTiles for settled paint and other hosts.
 
-For the Exact 3 Radio axis use scrollIntoView with block and inline
-both set to "nearest". Aligning to "start" also moved the outer Radio
-scroll container into its paint bleed. The pinned static Web emitter
-requires literal behavior values, so branch in the action between
-"instant" for reduced motion and "smooth" otherwise.
+For the Exact 3 Radio axis, scrollBy targets only the inner horizontal
+scroller. scrollIntoView also scrolls the outer Radio page, even with
+nearest alignment on both axes. The axis uses scroll-behavior for
+smooth selection and auto for reduced motion or reader return. As for
+reader scroll restoration, scrollBy is unavailable on Android.

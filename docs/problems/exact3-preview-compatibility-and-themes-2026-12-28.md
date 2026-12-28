@@ -340,3 +340,8 @@ the current track identity before requesting focus.
 The first physical switch moved radio-page itself 19 px horizontally.
 The start alignment applied to every scroll ancestor including paint
 bleed. Require zero outer horizontal displacement after both switches.
+
+The nearest-edge fix still targets a tall descendant. A 540 to 112 px
+height reduction can legitimately clamp the outer page to its new end.
+Test from a position valid for both panes and require the same scrollTop
+there, including when All is expanded. Limit movement to the inner axis.

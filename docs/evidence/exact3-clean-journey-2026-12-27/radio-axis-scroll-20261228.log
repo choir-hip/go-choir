@@ -1,0 +1,194 @@
+cbb9a477f3825f3daf18c8a38c358dd8add07e01e0cd8e6e8fb1f25bccb71f01  mobile/Autoradio3/app.contract
+bb67885f0440f6cdb5b70f7d4405047f3d83f78d3f034ead23092b7083f12d66  mobile/Autoradio3/regressions.mjs
+7d7e443eb Chromium
+Error: regression failed: switching to Heard retains the outer Radio position
+Candidate Chromium regressions.mjs
+ok: seventeen upcoming summaries despite failed podcast catalogue
+ok: queue initially shows seven rows
+ok: Read announces the visible queue metadata
+ok: 64px queue row 0 with separate named touch targets at 320
+ok: 64px queue row 1 with separate named touch targets at 320
+ok: 64px queue row 0 with separate named touch targets at 390
+ok: 64px queue row 1 with separate named touch targets at 390
+ok: 64px queue row 0 with separate named touch targets at 430
+ok: 64px queue row 1 with separate named touch targets at 430
+ok: removing seventh row focuses newly visible successor
+ok: Up next and Heard share one painted queue
+ok: keyboard selects Heard
+ok: switching to Heard retains the outer Radio position
+ok: empty Heard owns the card height and excludes upcoming controls
+ok: horizontal scroll restores the queue field
+ok: keyboard selects Heard
+ok: keyboard selects Up next
+ok: expanded queue and outer position survive both pane switches
+ok: Radio scrolls behind the lens and stops with the queue just above the notice
+ok: playing light reuses the measured coats without a second wash
+ok: Reduce Motion suppresses only the playing light
+ok: real local Mesm summary advances
+ok: automatic advance plays the next summary
+ok: Play next keeps audio advancing and focus on the moved story
+ok: removing Report 4 focuses its successor
+ok: removal preserves playing node, position and Heard
+ok: reader exposes the page wash with Radio hidden
+ok: summary reader opens B before A returns
+ok: browser cancelled pending A before B opened
+ok: superseding A leaves reader B and its playing summary intact
+ok: pause dims the on-air card
+ok: pending resume leaves the card dim
+ok: Simplex search opens a headline by keyboard without changing the paused player
+ok: a second launcher search replaces the open reader
+ok: Simplex opens the public front at its own address
+ok: Paper exposes the wash without Radio behind it
+ok: front scrolls vertically without overflow
+ok: closing Simplex restores its trigger without moving the front
+ok: reader over Paper hides both retained pages
+ok: front supplies only the matching headline when the resolved title is empty
+ok: a mismatched version leaves the article address inert
+ok: front preserves the originating row and scroll position across frames
+ok: Back restores the front and preserves the paused player
+ok: browser Back returns from the front to radio
+ok: playing bar shows a captioned 52 by 48 Pause control
+ok: Pause works with Simplex open
+ok: Play keeps Simplex open and resumes the same element
+ok: playing Paper bar centers its 48px Simplex button mark
+ok: fresh front visit ignores the prior scroll anchor
+ok: same playing element advances through front, reader and browser Back
+ok: keyboard re-add moves focus to the same story
+ok: Paper re-add leaves the same narration playing
+ok: empty page with continuation is not exhausted
+ok: section uses its own feed without changing radio
+ok: paper names the story and distinguishes its summary
+ok: paper moves an existing upcoming story without duplicating it
+ok: section insertion moves focus to the same story
+ok: a section choice preserves the page and paused player
+ok: the new section story can only be queued once
+ok: Next plays the section summary before the previously promoted story
+ok: radio-next-read-1 aligns its headline with the metadata
+ok: queued headline opens its own article without restarting current playback
+ok: automatic advance keeps the chosen upcoming article open
+ok: Back finds the same upcoming story after its index changes
+ok: radio-heard-read-0 aligns its headline with the metadata
+ok: keyboard selects Heard
+ok: Heard opens the earlier story even outside the front listing
+ok: Heard Back preserves the outer Radio position
+ok: browser Back restores Heard focus and paused position
+ok: keyboard selects Up next
+ok: a long upcoming article is open below the fold
+ok: becoming current preserves the reader node, scroll and route
+ok: Back follows the story to the on-air reading action
+ok: keyboard selects Heard
+ok: Heard opens the displaced on-air story
+ok: Back restores the same Heard story after a new row arrives
+ok: choosing Hadley preserves paused narration without loading weights
+ok: saved narrator survives reload without autoplay
+ok: next briefing plays using the selected Hadley weights
+ok: two distinct Hadley briefings load the voice weights once
+ok: the selected section stays mounted behind the reader
+ok: reader queues once and keeps keyboard focus inside the article
+ok: reader promotes the opened section story without starting radio
+ok: Back restores the deep section position and focus
+ok: reader returns to the selected section page after reload
+ok: Paper Play now starts the chosen story and keeps focus on its row
+ok: immediate playback keeps intervening rows and excludes an unheard selection from Heard
+ok: reader plays an unqueued section summary without closing the article
+ok: immediate insertion keeps the queue and moves the sounding story to Heard
+ok: failed section hides earlier rows
+ok: retry can distinguish empty section from failure
+ok: reloaded front returns to radio
+ok: pending catalogue cannot lock in a summary
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: theme changes preserve advancing audio, node, URL and range count
+ok: Previous and bounded seeks stay paused inside the verified cut
+ok: normal speed has a natural accessible name
+ok: fractional speed names the multiplier
+ok: rate change preserves pause without refetching
+ok: Pause and resume reuse one verified cut
+ok: playing seek and rate preserve the element, source and advancing sound
+ok: Previous restarts in place while playing
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps the selected speed
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: restoring speed does not start playback or fetch audio
+ok: new audio plays at the saved speed after reopening radio
+ok: Paper names the queued excerpt and headline without fetching either
+ok: Paper starts the verified excerpt once and keeps the refreshed page
+ok: Paper focus survives immediate low-queue refresh
+ok: refill reaches Radio without replacing the open front
+ok: headline playback fetches no episode and Heard includes both sounding clips
+ok: fresh Paper visit sees the refreshed front
+ok: ignored Range refused without episode playback
+ok: summary choice never retries the refused episode
+ok: summary replaces clip metadata on the same story
+ok: summary preserves the next story
+ok: one Heard row after fallback and automatic advance without another episode request
+ok: ignored Range refused without episode playback
+ok: empty dek offers a headline
+ok: missing narration offers only retry without another episode request
+ok: Next during verification keeps B playing after A cancels or refuses Range
+ok: pausing a pending cut installs no player before verification
+ok: resuming a paused pending cut reuses its verified audio
+ok: a refused cut while paused reports Failed instead of sticking Paused
+ok: Play after a paused cut failure requests fresh verified audio
+ok: pausing pending narration installs no player
+ok: a refused narration while paused reports Failed without offering itself again
+ok: Retry after a paused narration failure loads the voice and plays
+ok: seven rows initially, all nine queued
+ok: Fewer restores seven rows and keeps keyboard focus
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: Play next moves only the selected story
+ok: Play next leaves the current selection, history and feed alone
+ok: Next consumes the promoted story
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: removing the tail focuses its predecessor
+ok: empty queue hands focus to Browse Paper
+ok: refills respect removed routes after clip replacement and exhaustion
+ok: Paper explicitly restores a removed story once
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: article link pins the resolved revision in a separate isolated tab
+ok: previous link skips the missing revision and preserves the reader
+ok: version: resolved route identity matches
+ok: reader stays under the preview base
+ok: direct reader reload resolves in the clean shell
+ok: larger reader text keeps the article address
+ok: reading size survives reload
+ok: signal changes the open article reading family
+ok: newsprint changes the open article reading family
+ok: rothko changes the open article reading family
+ok: reading size survives family changes without horizontal overflow
+ok: reader can use smaller type
+ok: reset restores the default reading size
+ok: maximum reader size doubles the body without overflow
+ok: reader-title wraps unbroken text within the card at 200% on 320px
+ok: reader-block-body wraps unbroken text within the card at 200% on 320px
+ok: reader-reference-0 wraps unbroken text within the card at 200% on 320px
+ok: reader-title wraps unbroken text within the card at 200% on 390px
+ok: reader-block-body wraps unbroken text within the card at 200% on 390px
+ok: reader-reference-0 wraps unbroken text within the card at 200% on 390px
+ok: source context preserves excerpts and uses a host-only headline once
+ok: reader exposes a cited HTTPS link with the destination host and rejects unsafe links
+ok: cited Autopaper story follows external sources in citation order
+ok: cited Autopaper story opens separately without opener or referrer
+ok: source opens in an isolated tab and leaves the article in place
+offline fixtures: PASS (live stale-response test excluded)
+radio-axis probe
+147.0.7727.15 prev [ 334, 0, 577, 540, false ]
+147.0.7727.15 next [ 334, 334, 577, 112, true ]
+147.0.7727.15 prev [ 334, 0, 577, 540, false ]
+touch swipe to Heard passed
+26.4 prev [ 334, 0, 571, 540, false ]
+26.4 next [ 334, 334, 571, 112, true ]
+26.4 prev [ 334, 0, 571, 540, false ]

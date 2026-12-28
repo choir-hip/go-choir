@@ -615,7 +615,7 @@ failed this check. All 169 Chromium checks passed after the correction
 Replace the vertical stack with Exact 2's two destinations and ornament
 geometry. The active list sets the field height. The other stays mounted
 and inert. Back selects the pane containing the story before focusing it.
-Use host scroll snapping and the nearest edge for horizontal navigation.
+Use host scroll snapping and scroll only the inner horizontal view.
 The custom spring, velocity threshold and moving petals remain different.
 
 37 Bun and 175 Chromium checks passed. At 390 × 844 both packaged browsers
@@ -623,3 +623,9 @@ measured 540 px for seven rows, 112 for empty Heard and 540 on return.
 Chromium also accepted a simulated touch swipe. See radio-axis-20261228.log.
 Run its adjacent probe as .mjs with FRONTEND, THEME_BROWSER and optionally
 STATIC_WEB. Live and physical checks pending. Revert and restore exact3.
+
+Nearest alignment in the first draft shifted Radio vertically. The
+revised axis preserves the outer offset across expanded-list switches
+and Heard reader return. See radio-axis-scroll-20261228.log. Height
+changes at the midpoint without Exact 2's easing. The shorter page
+may clamp to its new end. Android scrollBy support remains open.
