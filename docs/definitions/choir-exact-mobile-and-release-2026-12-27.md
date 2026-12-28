@@ -134,7 +134,7 @@ owner_rulings:
     read_as: Separate independent fixture projects asked only that question; draft/focus/playback survived layout v2/v3 and an interrupted delayed request on Web, iPhone and Moto with real tone playback. No product code, persistence, branch model or further fixture expansion; M2 probe work stops after recording the result.
 now:
   status: working
-  slice: 'Clean client parity work and outstanding mobile acceptance alongside Apple review'
+  slice: 'Clean client parity work and outstanding mobile acceptance after iOS 1.2 release'
   source_ref: origin/main 1bd034a614
   deploy_identity: staging 2faa2cfcbd79, Paper 382dca68378d, health OK on December 28
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
@@ -159,7 +159,7 @@ now:
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
     next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Track Apple review and public availability independently.
+  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Verify production installation and playback on a physical iPhone.
 receipts: []
 ---
 
@@ -171,7 +171,7 @@ No rewriting Exact 2 source, stripping gestures or substituting palettes.
 
 ## Decision rule
 
-M5 reached submission on December 28. [Build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) awaits Apple review. Check the storefront independently.
+M5 reached public release on December 28. [Build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) is live in the US, UK and Canada. Physical installation and playback remain open.
 
 The replacement lives in `mobile/Autoradio3`. Start with the [recorded journey](../evidence/exact3-clean-first-journey-2026-12-27.md), [verified cuts](../changes/2026-12-28-exact3-verified-excerpts.md) and [narrated front summaries](../changes/2026-12-28-exact3-public-summaries.md). The Chromium fixtures cover delayed feeds, failed excerpts, listener-selected narration and terminal refill. They establish neither mobile acceptance nor full-article playback. Keep the disposable probes closed. Carry their engineering findings into the product through the canonical Texture model.
 

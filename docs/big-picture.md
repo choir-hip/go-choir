@@ -394,7 +394,7 @@ Exact 3 client against [the mobile and parity tests](evidence/exact3-port-textur
 Exact 2 stays the shipping baseline until both feasibility and full parity
 are demonstrated. Immediately ship clean Exact 3 at choir.news in M3.5,
 retiring Svelte and Exact 2 Web. Polish on the live site in M4 before
-Android Play. The [iOS 1.2 submission](changes/2026-12-28-app-store-listing-for-ios-1-2.md) went first on Exact 2. Continue clean Exact 3 while Apple reviews it. Defer new product capabilities until after those releases.
+Android Play. The [iOS 1.2 submission](changes/2026-12-28-app-store-listing-for-ios-1-2.md) went first on Exact 2. Apple released it on December 28. Continue clean Exact 3. Defer new product capabilities until after those releases.
 
 **Prefer live changes.** Judge a tool by what a person can change while using
 the computer. Measure latency, memory, energy and frame pacing where users
