@@ -131,3 +131,55 @@ acb1c2b28cceac4e422f8d80bedebf0aefc4f315be3c32822b542303f6177052  related5.json
 ac3b251f9cd985bc5dcc6ac36827ac122ae487408b4bf8d4973a186f6fee5646  related61.json
 b8ce5a101e271ddc2675345725439b9a6ac5c171597f4c062726c27a338d4af9  related88.json
 ```
+
+## December 28, 12:32 UTC, forward sample with older neighbors
+
+The first 15 of 100 public rows had publication IDs absent from paper2333,
+paper28-1055 and paper28-1147. No title/dek pair involving these rows reached
+0.30 within the new page. Querying related by bare route with limit 5 for
+each new row yielded 15 non-partial replies and 34 links marked source
+across ten rows. None of those source-linked IDs was on this page.
+These are retrieval observations. Shared evidence alone cannot decide
+whether the event, its verification or the editorial scope changed.
+
+| Row | Subject | Source links | Hours since newest linked source story | Reading |
+|---|---|---:|---:|---|
+| 4 | Infineon and Resonac 200 mm agreement | 4 | 15.5 | Likely repeat |
+| 5 | Micron $25 billion Marcy packaging plant | 1 | 159.8 | Likely repeat outside 72 hours |
+| 6 | Amkor test facility | 3 | 15.5 | Investigate $266M vs $190M before consolidation |
+| 7 | Sivers laser order | 2 | 15.5 | Same order, check the ramp caveat |
+| 9 | NoMIS 6.5 kV devices | 1 | 82.7 | Likely repeat outside 72 hours |
+| 10 | Vodafone Athens antenna trial | 4 | 33.6 | Check reported speed change |
+| 11 | PJM capacity gap | 5 | 33.6 | Compare reporting periods and changed estimates |
+| 12 | Western Australia campuses | 5 | 20.7 | Two campuses vs one, preserve scope |
+| 13 | CoreWeave Mississippi facility | 4 | 33.6 | Likely repeat |
+| 14 | Saudi temporary data center power | 5 | 20.6 | Compare contracts and parties |
+
+Use updated_at for both rows. In each case at least 85 intervening rows
+on this page were newer than the newest source neighbor. They are public
+publications, not the exact set of eligible story documents at opening.
+The 60-opening limit and 72-hour horizon make this a candidate-recall
+test. Only the original packed choices and opening decisions could settle
+the cause. Do not tune the lexical cutoff or merge on shared sources.
+
+Reproduce from the retained public snapshots in ~/.local/share/choir/observations.
+
+```
+# paper28-1232
+b3183db745dc23ea4261ca44b3d8b989444c33dacda393abfbb51cea078f247e page0
+37027221d42f251308021964c2393f896c532311b4fd7410a4e19f72f98dd6ff related0.json
+5445a760800a3faada6a3f04306a0ccb3e6e64eb8929825099d24eafd90767ad related1.json
+57587179dd08b11003cfe18b4b2da919ad053404233222fe7942fd075b9ac09a related10.json
+aa19f122fa61fa886718069ad0943c39143cef23a3623a99de19445d8b5b6ea3 related11.json
+712e6f2af3c6d81aa1b1d798a484227b436e9933f8672229e40dfddce14cdcbe related12.json
+ceeefbf94529cff347e5eecbdc8ccbc2899a90295dc5ea413c6bbc92584741ad related13.json
+857da1c45d642ca7b8c36b4b73eb767e13c9b7c42f0d76086276cebfcdad8287 related14.json
+2dcbf09bcea079b7183c2329ebf935fb1c1759caac610480fcdb0761dfb641da related2.json
+2289007515aa264711efd92af870e4125f442aac9ba7ced15bb5f9e8bdac93e4 related3.json
+b34aa4e4af0ae802ebc63d129bf777b35e90725fb4a69af03fafdc3e141a44b1 related4.json
+8188fda94e0ac1a30222de79df800b09b089c8074dd7e99c1b2107f51f8478d4 related5.json
+eb88296d6d82761f61feb832b98545653c02da453bfb4b0e2c2034152dfd157d related6.json
+6d34626396e16df78a631b54e91d5072c9c197620c1bd5ae297785b4cb4830a2 related7.json
+dea2e11363a506d07f1c14da8d62f7293e16f8711bd43ce1cafd26d0f7af9cee related8.json
+185ba1e637225b5e02ce8e293c4c8910ea1bc6897fca43d3f07bf15a84a0b4bc related9.json
+```
