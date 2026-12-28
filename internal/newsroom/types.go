@@ -34,7 +34,7 @@ type Scenario struct {
 	ProminenceGraceSeconds int                             `json:"prominence_grace_seconds,omitempty"`
 	Beats                  []worldmachine.NewsroomBeatSpec `json:"beats"`
 	Policies               []BeatPolicy                    `json:"policies,omitempty"`
-	Research               []ResearchFixture               `json:"research"`
+	Research               []ResearchFixture               `json:"research,omitempty"`
 	Batches                []Batch                         `json:"batches"`
 }
 

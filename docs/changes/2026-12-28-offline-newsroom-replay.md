@@ -17,7 +17,7 @@ Proof: Uncached tests passed for internal/frontoverlay, internal/isolatedmigrati
 internal/editorial and internal/newsroom. Build cmd/choir-newsroom-replay
 and run it twice from the repository root with no arguments. The outputs
 compared byte for byte with SHA-256
-`92e4faf71b678551ff5b96c2effaf72533123f9651d325b604447365d7902ec9`.
+`331a9e0bd3a67934329f7bdfc8b1a54c0379841db597e592d4cc28599e844491`.
 Each reported two beat trajectories, two research runs, four publications,
 sixteen predictions and four editions. These are scripted examples.
 No live quality, cost, interruption recovery or rollout claim.
@@ -70,3 +70,13 @@ twelve refusal cases and a clean retry after an invalid index. These
 checks cover Cite and Learn in the offline fixture. They do not establish
 conflict handling for every world-machine operation. Revert the change
 and discard the disposable projection to undo it.
+
+The offline receipt now reports trust score and interval bounds at 14
+significant digits before hashing. Ranking and world-machine inputs stay
+at full precision. Build the command with CGO_ENABLED=0 and GOARCH set to
+amd64 and arm64, run each with -scenario internal/newsroom/testdata/sports_geography.json
+and compare stdout. Both Mac binaries produced the pinned hash above.
+The synthetic actor ID supplies the namespace for run, obligation and
+evidence records. Empty fixture lists are omitted from scenario JSON, so
+recreate disposable archives with empty lists. Both desk-name checks passed
+unchanged. Revert this change and regenerate offline receipts to undo.

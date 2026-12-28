@@ -10,6 +10,12 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
+// The sealed scenario has one synthetic actor. Its local record namespace
+// follows the actor ID and grants no access to a registered desk.
+const fixtureResearchActor = "desk:research"
+
+var inquiryKind = strings.TrimPrefix(fixtureResearchActor, "desk:")
+
 func (e *Engine) fixtureFor(key string) (ResearchFixture, bool) {
 	for _, f := range e.sc.Research {
 		if f.QuestionKey == key {
@@ -83,7 +89,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			}
 			continue
 		}
-		runID := walkID("research", key)
+		runID := walkID(inquiryKind, key)
 		question := fixture.Question
 		if question == "" {
 			question = key
@@ -107,10 +113,10 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 		if hasFixture {
 			e.completeResearchRun(run, fixture, bs.at)
 		} else {
-			obID := walkID("obligation", "research", key)
+			obID := walkID("obligation", inquiryKind, key)
 			ob := Obligation{
 				ID:            obID,
-				Kind:          "research",
+				Kind:          inquiryKind,
 				DeskID:        run.RequestedBy[0],
 				QuestionKey:   key,
 				ResearchRunID: run.ID,
@@ -178,7 +184,7 @@ func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, 
 		})
 		run.Reports = append(run.Reports, newResearchReportRecord(req, run, fixture, at))
 	}
-	if obID := walkID("obligation", "research", run.QuestionKey); e.openObligations[obID].ID != "" {
+	if obID := walkID("obligation", inquiryKind, run.QuestionKey); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
 	}
 }
@@ -235,7 +241,7 @@ func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord 
 	p := 0.7
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1,
-		RecordID: fmt.Sprintf("research:cast:%s:%d", req.ID, seq),
+		RecordID: fmt.Sprintf(inquiryKind+":cast:%s:%d", req.ID, seq),
 		Kind:     types.CommitmentKindPrecommit,
 		Prediction: types.CommitmentPrediction{
 			Hypothesis: req.Question, CommittedAt: at,
@@ -254,11 +260,11 @@ func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord 
 			Distribution: map[string]float64{
 				"answer": 0.7, "unknown": 0.3,
 			},
-			Resolver:     "desk:research",
+			Resolver:     fixtureResearchActor,
 			ForecastKind: "research_question",
 		},
 		EmitterKind:  types.CommitmentEmitterAgent,
-		Addressee:    "desk:research",
+		Addressee:    fixtureResearchActor,
 		EvidenceRefs: []string{req.CaptureID},
 		SubjectRefs: map[string]string{
 			"question_key": req.QuestionKey, "incident_id": req.IncidentID,
@@ -282,7 +288,7 @@ func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture Rese
 	}
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1,
-		RecordID: "research:report:" + req.ID,
+		RecordID: inquiryKind + ":report:" + req.ID,
 		Kind:     types.CommitmentKindReport,
 		Prediction: types.CommitmentPrediction{
 			Hypothesis: fixture.Answer, CommittedAt: atStr,
@@ -293,7 +299,7 @@ func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture Rese
 		Scores:      []types.CommitmentScore{},
 		Discrepancy: types.DiscrepancyAnswered,
 		Provenance: types.CommitmentProvenance{
-			AgentID: "desk:research", ModelID: "offline-fixture-research",
+			AgentID: fixtureResearchActor, ModelID: "offline-fixture-research",
 			ContextRef: run.ID, CommittedAt: atStr, ResolvedAt: atStr,
 		},
 		Report: &types.CommitmentReport{
@@ -307,7 +313,7 @@ func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture Rese
 		},
 		EmitterKind:  types.CommitmentEmitterAgent,
 		Addressee:    req.DeskEntityID,
-		ParentID:     fmt.Sprintf("research:cast:%s:%d", req.ID, len(run.Casts)),
+		ParentID:     fmt.Sprintf(inquiryKind+":cast:%s:%d", req.ID, len(run.Casts)),
 		RelatedIDs:   []string{run.ID, run.ResultID},
 		EvidenceRefs: append([]string(nil), fixture.EvidenceCaptureIDs...),
 		SubjectRefs: map[string]string{

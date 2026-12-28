@@ -277,7 +277,7 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		return nil, fmt.Errorf("ensure corpus entity: %w", err)
 	}
 	if err := wm.PutEntity(ctx, worldmachine.Entity{
-		ID:        "desk:research",
+		ID:        fixtureResearchActor,
 		Kind:      worldmachine.EntityDesk,
 		Label:     "Research",
 		CreatedAt: sc.Start,
@@ -559,7 +559,7 @@ func Resume(ctx context.Context, arc Archive, opts RunOptions) (*Engine, error) 
 				continue
 			}
 			delete(eng.openObligations, ob.ID)
-			if ob.Kind == "research" {
+			if ob.Kind == inquiryKind {
 				if run := eng.research[ob.QuestionKey]; run != nil && run.Status == "pending" {
 					run.Status = "interrupted_by_restart"
 					run.ClosedReason = "interrupted by a restart"

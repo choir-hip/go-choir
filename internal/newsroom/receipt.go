@@ -2,10 +2,21 @@ package newsroom
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
+
+// SourceTrust uses math.Exp, whose last bits vary across architectures.
+// Limit only the printed estimate before sealing the offline receipt.
+func receiptTrustValue(v float64) float64 {
+	n, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 14, 64), 64)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
 
 // BuildReceipt assembles the deterministic receipt from the engine state.
 // A failed active batch invalidates the engine and yields a zero receipt.
@@ -103,6 +114,9 @@ func (e *Engine) buildTrajectories(snap *worldmachine.Snapshot) []DeskTrajectory
 		if snap != nil {
 			tr.Calibration = worldmachine.DeskCalibrationSummary(snap, desk.id)
 			tr.Trust = worldmachine.SourceTrust(snap, worldmachine.CorpusEntityID, desk.id)
+			tr.Trust.Score = receiptTrustValue(tr.Trust.Score)
+			tr.Trust.Low = receiptTrustValue(tr.Trust.Low)
+			tr.Trust.High = receiptTrustValue(tr.Trust.High)
 		}
 		out = append(out, tr)
 	}

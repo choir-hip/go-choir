@@ -38,3 +38,22 @@ different body. Treating that conflict as success fabricated an accepted
 write. Check both errors at each exercised boundary. After a batch has
 started mutating, refuse retry and withhold sealed receipts and archives
 on failure. Preflight validation should leave the engine usable.
+
+### Offline identity and reproducibility, December 28
+
+CI 52322553635 refused nine literal desk-name matches in fixture keys,
+obligations and the scenario JSON tag. Its race job also emitted a different
+receipt hash (8aa565ff… vs 92e4faf7… locally). Repeating the race test under
+UTC on arm64 retained the local digest. Separate fixture actor identity from
+privilege lookup, keep existing record IDs, and compare architectures before
+changing any expectation. Failure cases include drift between obligation
+creation and closure, a changed fixture digest on one host, and silent
+acceptance of a changed receipt. No production desk or gate change.
+
+The amd64 binary on the same Mac reproduced the CI hash exactly. The only
+non-digest diff was Geography trust low, 0.9434455345683107 against
+0.9434455345683108. SourceTrust uses math.Exp for the estimate and bounds.
+Fourteen significant digits in the offline receipt yielded byte-identical
+results for this fixture. Other values near rounding boundaries remain
+unproved. Other world-machine writes (Call, Arrive, OpenOutcomeEvent and
+PutEntity) still need conflict review before any activation.
