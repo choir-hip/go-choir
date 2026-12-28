@@ -205,6 +205,7 @@ source resolveStory(encoded: string) -> Resolved:
 
 routes nav:
   home "/"
+    paper "/paper"
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -256,6 +257,9 @@ component App:
   state error = ""
   state seeded = false
   state noticeOpen = true
+  state paperTop = 0
+  state paperRestore = 0
+  state paperOrigin = ""
   state returnFocus = false
   state readerFocus = false
   state readerRestorePending = false
@@ -271,6 +275,7 @@ component App:
   resource prepared = prepareQueue(front, clips) as shape Track[] else empty()
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
+  derive paperOpen = top(nav).name == "paper"
   derive readerOpen = top(nav).name == "reader"
   derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
@@ -464,6 +469,13 @@ component App:
     sounded = false
     status = "Failed"
 
+  action openPaper:
+    closeMenu()
+    nav = push(nav, path("paper"))
+
+  action returnToRadio:
+    nav = reset(nav, path("home"))
+
   action openReader(page: string, clipVersion: number):
     if page != "":
       returnFocus = true
@@ -486,6 +498,25 @@ component App:
       nav = back(nav)
     else:
       nav = reset(nav, path("home"))
+
+  action paperScrolled(scrollLeft: number, scrollTop: number):
+    paperTop = scrollTop
+
+  action readFront(page: string):
+    paperRestore = paperTop
+    paperOrigin = page
+    openReader(page, 0)
+
+  action focusPaperNow:
+    if prepared.filter(story => story.route == paperOrigin).length > 0:
+      scrollBy("paper-scroll", 0, paperRestore)
+      focus(`front-${paperOrigin}`)
+    else:
+      focus("paper-radio")
+    returnFocus = false
+
+  task focusPaper when paperOpen && returnFocus && !pending(prepared):
+    after(1, focusPaperNow)
 
   action focusHomeNow:
     focus("read-story")
@@ -525,7 +556,7 @@ component App:
       main navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
           if e.name == "home":
-            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" inset=0 width="100%" height="100%" inert=(readerOpen) testId="radio-page":
+            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" inset=0 width="100%" height="100%" inert=(readerOpen || paperOpen) testId="radio-page":
               column width="100%" align-items="center" padding-top=24 padding-bottom=140 padding-left=16 padding-right=16 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   // Masthead and window chrome
@@ -651,13 +682,36 @@ component App:
                           text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
                         text "played" font-family="system-ui" font-size=11 color=theme.accent
 
+          if e.name == "paper":
+            scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" scroll=paperScrolled testId="paper-page" background-color=theme.paper:
+              column width="100%" align-items="center" padding="20px 18px 144px" box-sizing="border-box":
+                column width="100%" max-width=760 gap=16:
+                  row width="100%" align-items="center" justify-content="space-between":
+                    text "Autopaper" class=theme.read font-size=30 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
+                    button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none"
+                  if pending(front) || pending(prepared):
+                    text "Loading the front page…" class=theme.read color=theme.fg
+                  elif failed(front) || failed(prepared):
+                    text "The front page couldn’t load." class=theme.read color=theme.fg
+                    button "Try again" press=retrySources min-height=44
+                  elif prepared.length == 0:
+                    text "There are no front-page stories right now." class=theme.read color=theme.muted
+                    button "Refresh" press=retrySources min-height=44
+                  else:
+                    for story, n in prepared key=story.route:
+                      button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
+                        column width="100%" align-items="start" gap=6 padding="12px 0" box-sizing="border-box" border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
+                          text story.title class=theme.read font-size=(n == 0 ? 29 : 21) font-weight=700 color=theme.fg text-align="left" line-height=1.18
+                          if story.dek != "":
+                            text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
+
           if e.name == "reader":
             scroll navigationKey=`${e.id}` id="reader-scroll" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
               column width="100%" align-items="center" padding-top=(wide ? 32 : 14) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                 column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=(wide ? 14 : 10) box-shadow=theme.shadow overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") testId="reader-window":
                   // AUTOPAPER window chrome with visible Back and Close
                   row width="100%" min-height=48 align-items="center" gap=10 padding="8px 14px" box-sizing="border-box" background-color=theme.paper border-bottom-width=1 border-bottom-style="solid" border-bottom-color=theme.rule:
-                    button press=closeReader testId="reader-back" id="reader-back" aria-label="Back to radio" appearance="none" min-height=44:
+                    button press=closeReader testId="reader-back" id="reader-back" aria-label="Back" appearance="none" min-height=44:
                       row align-items="center" gap=4 min-height=44:
                         text "‹" font-family="system-ui" font-size=22 color=theme.accent2 aria-hidden=true
                         text "Back" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent2 aria-hidden=true
@@ -672,7 +726,7 @@ component App:
                   if readerPage == "":
                     column padding=28 gap=12:
                       text "No story selected." class=theme.read font-size=22 color=theme.fg testId="reader-empty"
-                      button "Back to radio" press=closeReader testId="reader-empty-back"
+                      button "Back" press=closeReader testId="reader-empty-back"
                   elif failed(resolved) || (!pending(resolved) && !identityOk):
                     column padding=28 gap=12 testId="reader-failed":
                       text "The story could not be loaded." class=theme.read font-size=22 color=theme.fg
@@ -722,7 +776,7 @@ component App:
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
       // Persistent player bar while reading: playback never depends on the reader view.
-      if readerOpen && hasTrack:
+      if (readerOpen || paperOpen) && hasTrack:
         row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
           button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 align-items="center" justify-content="center" border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
             text "△" font-family="system-ui" font-size=26 color=(playing ? theme.accent : theme.muted) animation=(playing && !reduced ? "pulse 1.6s ease-in-out infinite alternate" : "none") aria-hidden=true
@@ -737,7 +791,7 @@ component App:
           button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" min-height=44:
             text (playing ? "Pause" : "Play") font-family="system-ui" font-size=14 font-weight=700 color=theme.accent aria-hidden=true
 
-      if !readerOpen || !hasTrack:
+      if (!readerOpen && !paperOpen) || !hasTrack:
         button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" z-index=4:
           text "△" font-family="system-ui" font-size=30 color=theme.accent aria-hidden=true
 
@@ -750,6 +804,8 @@ component App:
                 text "Full desktop" font-size=14 color=theme.accent
               text "Appearance" class=theme.read font-size=22 font-weight=700 color=theme.fg
               button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
+            if !readerOpen && !paperOpen:
+              button "Autopaper · Front page" press=openPaper testId="menu-paper" min-height=44 color=theme.accent appearance="none"
             row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
               for mode in ["system", "light", "dark"] key=mode:
                 button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 border-radius=8 background-color=(appearanceMode == mode ? theme.fg : theme.paper2) appearance="none":

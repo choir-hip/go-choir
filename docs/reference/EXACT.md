@@ -1307,3 +1307,8 @@ also runs on Escape. A button filling the space outside the panel gives a
 pointer dismissal path. Keep the audio element outside the dialog. Chromium
 and WebKit both reported :modal and returned focus to the invoking button
 after Escape, the outer button and Done. Native phone behavior is unproved.
+
+The clean preview opens /paper under the radio and pushes /read for an
+article. On Back, restore the front scroller with scrollBy before calling
+focus on the route-keyed button. Web focus may move an offscreen target
+into view. Applying the saved distance afterwards then overshoots.

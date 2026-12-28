@@ -28,7 +28,7 @@ async function fixturePage(context) {
     if (url.origin !== new URL(base).origin) return route.abort();
     if (!url.pathname.startsWith(prefix+'/')) return route.abort();
     const local=url.pathname.slice(prefix.length);
-    const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : local === '/read' && prefix ? '/shell.html' : local));
+    const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : ['/read','/paper'].includes(local) && prefix ? '/shell.html' : local));
     return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
       ? route.fulfill({ path: file }) : route.abort();
   });
@@ -49,7 +49,7 @@ try {
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await fixturePage(context);
-    const stories = Array.from({length:8}, (_, i) => {
+    const stories = Array.from({length:18}, (_, i) => {
       const bare = '/pub/texture/summary-' + i;
       return {title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
     });
@@ -57,7 +57,7 @@ try {
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
     await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
-    check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'seven upcoming summaries despite failed podcast catalogue');
+    check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
     check(await page.locator('audio').evaluate(a=>a.duration>1 && a.src.startsWith('blob:')), 'real local Mesm summary advances');
@@ -110,6 +110,35 @@ try {
       return audio?.src === second && !audio.paused && audio.currentTime > position + 0.25;
     }, {second,position}, {timeout:5000});
     check(await page.getByTestId('reader-title').innerText() === 'Report 1', 'superseding A leaves reader B and its playing summary intact');
+    // Reading a different front story must not cue it, reset playback or lose the list.
+    await page.getByTestId('reader-close').click()
+    await page.getByTestId('radio-play').click()
+    await page.waitForFunction(()=>document.querySelector('audio')?.paused)
+    const prior=await page.locator('audio').evaluate(a=>[a.src,a.currentTime])
+    await page.getByTestId('bar-mark').click()
+    await page.getByTestId('menu-paper').click({timeout:2500})
+    const frontPath=prefix+'/paper'
+    await page.getByTestId('paper-title').waitFor()
+    check(new URL(page.url()).pathname===frontPath,'Simplex opens the public front at its own address')
+    const paper = page.getByTestId('paper-page')
+    await page.getByTestId('paper-read-17').waitFor()
+    await paper.evaluate(el=>el.scrollTop=900)
+    await page.waitForFunction(()=>document.querySelector('[data-testid="paper-page"]').scrollTop===900,null,{timeout:2000})
+    await page.getByTestId('paper-read-14').scrollIntoViewIfNeeded()
+    const paperOffset=await paper.evaluate(el=>el.scrollTop)
+    check(paperOffset>0 && await paper.evaluate(el=>el.scrollWidth<=el.clientWidth),'front scrolls vertically without overflow')
+    await page.getByTestId('paper-read-14').click()
+    await page.getByTestId('reader-title').waitFor()
+    check(await page.getByTestId('reader-title').innerText()==='Report 14','front opens a story other than the selection')
+    await page.getByTestId('reader-back').click()
+    await page.getByTestId('paper-read-14').waitFor()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
+    check(Math.abs(await paper.evaluate(el=>el.scrollTop)-paperOffset)<2,'front preserves the originating row and scroll position')
+    check(new URL(page.url()).pathname===frontPath && await page.locator('audio').evaluate((a,[src,t])=>a.paused && a.src===src && Math.abs(a.currentTime-t)<0.05,prior),'Back restores the front and preserves the paused player')
+    await page.reload()
+    await page.getByTestId('paper-read-14').waitFor({timeout:5000})
+    await page.getByTestId('paper-radio').click()
+    check(new URL(page.url()).pathname===prefix+'/','reloaded front returns to radio')
     await context.close();
   }
 

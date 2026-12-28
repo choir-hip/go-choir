@@ -119,6 +119,15 @@ try {
      await id('reader-close').click()
      await id('radio-onair-cta').waitFor()
      check(new URL(page.url()).pathname===prefix,'back to public radio')
+     await id('bar-mark').click()
+     await id('menu-paper').click()
+     await id('paper-read-0').waitFor()
+     check(new URL(page.url()).pathname===prefix+'paper','public front address')
+     await page.reload()
+     await id('paper-read-0').waitFor()
+     await id('paper-radio').click()
+     await id('radio-onair-cta').waitFor()
+     check(new URL(page.url()).pathname===prefix,'reloaded front returns to radio')
    }
  }
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))

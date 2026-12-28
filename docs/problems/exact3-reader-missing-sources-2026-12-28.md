@@ -26,3 +26,20 @@ numbering and presentation are separate decisions. Keep the existing
 destination and number checks, then reuse the shared reader formatter.
 Exercise absent text, a host title, and a real headline with an excerpt.
 Internal story navigation and inline marks remain separate gaps.
+
+### Front navigation
+
+Only the on-air story could be opened from the clean public radio.
+Playing another story first changes the listener's programme. Expose
+the current public front in server order independently of the listening
+queue. Verify that reading another story leaves the audio element alone,
+Back returns to the list and the front address survives reload. The
+existing source checks still apply to every article.
+
+Return navigation assessment. The keyed screen, browser focus and scroller
+can each move the viewport. Back initially lost focus. Focusing alone
+returned the row at offset zero. Adding a relative restore after focus
+passed at 400 pixels but failed at 900 because native focus can scroll an
+offscreen row before the relative move. Restore the new screen's position
+before focus and check both on a deep row. Changed feeds can still move
+rows, so preserve the publication route over its old ordinal.

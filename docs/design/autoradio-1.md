@@ -366,3 +366,14 @@ public switch. Polish on choir.news, then ship iOS 1.2 and Android.
 - [Compact composer correction](../changes/2026-12-21-autoradio-compact-chat-bar.md) supersedes opening full-screen chat on focus.
 - [Unfolding documents and chat modes](../changes/2026-12-21-autoradio-unfolding-transclusion-and-chat-modes.md) and [learned reprompts](../changes/2026-12-21-k18-g2b-server-learned-reprompt.md).
 - [Desktop activation and address-scoped resources](../changes/2026-12-22-exact-wimp-multi-window-activation.md) and [the wrong-window failure](../problems/exact-web-windows-slide-to-the-wrong-page-2026-12-24.md).
+
+### Public front journey in the clean Web preview
+
+Keep radio at the landing address. Simplex offers the front while the
+listener stays signed out. Browse the latest publication order independently
+of the append-only listening queue. Reading a row must keep the same player
+and return to the same front position. Keep the standard article address,
+and give the front its own address for reload. Use a compact player below
+the front. This first step tests reading without changing radio selection.
+Section navigation, ordering the queue and the desktop window model remain
+separate checks against the release inventory above.
