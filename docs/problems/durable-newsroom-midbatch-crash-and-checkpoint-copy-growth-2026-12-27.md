@@ -96,3 +96,11 @@ new material capture opens a distinct investigation, that replay of the original
 input does no work, and that both dispositions survive a second reopen. A second
 crash must also close its own obligation exactly once. This is offline guest
 recovery work (orange, rollback by reverting before any activation).
+
+### Partial research reports
+
+Recovery treats any nonempty summary as sufficient and loses the mapping of
+request to desk, incident and capture. Interrupt after one report and after all
+reports before checkpoint. Preserve all precommitted requests but attribute only
+persisted reports. A substantive answer marked insufficient must stay insufficient.
+Offline orange change, reversible before activation.

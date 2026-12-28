@@ -947,3 +947,114 @@ func TestNewEvidenceAfterInterruptedResearch(t *testing.T) {
 		t.Fatalf("runs=%v closures=%v calls=%d", ids, closed, exec.count(key))
 	}
 }
+
+type partialResearchExecutor struct{ requests []ResearchRequest }
+
+func (x *partialResearchExecutor) Execute(ctx context.Context, in ResearchInput) (ResearchResult, error) {
+	if in.QuestionKey == "arena-closure-cause" {
+		x.requests = append(x.requests, in.Requests...)
+		return ResearchResult{Answer: "Inspection pending; no finding yet", Sufficient: false, EvidenceCaptureIDs: []string{in.Requests[0].CaptureID}}, nil
+	}
+	return EvidenceResearchExecutor{}.Execute(ctx, in)
+}
+
+func TestPartialResearchReceipt(t *testing.T) {
+	for _, boundary := range []string{"after_report", "before_checkpoint"} {
+		t.Run(boundary, func(t *testing.T) {
+			ctx := context.Background()
+			sc := mustScenario(t)
+			dir := t.TempDir()
+			const key = "arena-closure-cause"
+			x := &partialResearchExecutor{}
+			e := openDurableWithHooks(t, sc, dir, true, x, crashHooks(boundary, sc.Batches[1].ID, key))
+			if err := e.ProcessBatch(ctx, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.ProcessBatch(ctx, 1); !errors.Is(err, errCrashInjected) {
+				t.Fatal(err)
+			}
+			if err := e.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if len(x.requests) < 2 {
+				t.Fatal("need multiple requests")
+			}
+			for i := 0; i < 2; i++ {
+				exec := newCountingResearchExecutor()
+				e = openDurableWithHooks(t, sc, dir, false, exec, nil)
+				r := e.latestDurableRun(key)
+				if r == nil {
+					t.Fatal("missing investigation")
+				}
+				if r.Sufficient || r.Answer == "" || r.Status != "interrupted_by_restart" {
+					t.Errorf("answer=%q sufficient=%v status=%v", r.Answer, r.Sufficient, r.Status)
+				}
+				if string(mustJSON(r.Requests)) != string(mustJSON(x.requests)) || r.Justification == "" {
+					t.Errorf("lost request details: got %d want %d", len(r.Requests), len(x.requests))
+				}
+				want := len(x.requests)
+				if boundary == "after_report" {
+					want = 1
+				}
+				if len(r.Attributions) != want || len(r.Reports) != want || exec.total() != 0 {
+					t.Fatal("wrong report count or executor replay")
+				}
+				for _, a := range r.Attributions {
+					found := false
+					for _, q := range x.requests {
+						if a.RequestID == q.ID && a.CaptureID == q.CaptureID && a.IncidentID == q.IncidentID && a.DeskEntityID == q.DeskEntityID {
+							found = true
+						}
+					}
+					if !found {
+						t.Errorf("unmatched attribution %+v", a)
+					}
+				}
+				if err := e.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestResearchReceiptRejectsMismatchedEvidence(t *testing.T) {
+	at := time.Now().UTC()
+	run := &ResearchRun{ID: "r", QuestionKey: "q"}
+	for _, id := range []string{"a", "b"} {
+		run.Requests = append(run.Requests, ResearchRequest{ID: id, QuestionKey: "q", DeskEntityID: id, CaptureID: id})
+	}
+	cast := newDurableResearchCast(run, nil, at, "batch")
+	result := ResearchResult{Answer: "confirmed", Sufficient: true, EvidenceCaptureIDs: []string{"a", "b"}}
+	var reports []types.CommitmentRecord
+	for _, req := range run.Requests {
+		reports = append(reports, newDurableResearchReport(req, run, result, cast.RecordID, at, "batch"))
+	}
+	read := func() error {
+		r := &ResearchRun{ID: "r", QuestionKey: "q"}
+		if err := recoverResearchReceipt(r, cast, reports); err != nil {
+			return err
+		}
+		if !r.Sufficient {
+			t.Error("lost affirmative verdict")
+		}
+		return nil
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	reports[1].EvidenceRefs = []string{"other"}
+	if read() == nil {
+		t.Error("accepted conflicting evidence")
+	}
+	reports[1].EvidenceRefs = reports[0].EvidenceRefs
+	reports[1].SubjectRefs["capture_id"] = "a"
+	if read() == nil {
+		t.Error("accepted wrong capture")
+	}
+	reports[1].SubjectRefs["capture_id"] = "b"
+	delete(reports[1].SubjectRefs, "sufficient")
+	if read() == nil {
+		t.Error("accepted missing verdict")
+	}
+}

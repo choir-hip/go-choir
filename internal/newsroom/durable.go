@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -565,18 +566,8 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 					StartedAt: started, ClosedReason: "interrupted by a restart",
 					Casts: []types.CommitmentRecord{cast}, Reports: append([]types.CommitmentRecord(nil), reports...),
 				}
-				if len(reports) > 0 {
-					run.ResultID = runID + ":result"
-					run.Answer = reports[0].Observation.Excerpt
-					run.Sufficient = reports[0].Report != nil && strings.TrimSpace(reports[0].Report.Summary) != ""
-					run.EvidenceCaptureIDs = append([]string(nil), reports[0].EvidenceRefs...)
-					run.EvidenceSource = reports[0].Observation.SourceRef
-					for _, rep := range reports {
-						run.Attributions = append(run.Attributions, ResearchAttribution{
-							DeskID: rep.Addressee, DeskEntityID: rep.Addressee, IncidentID: rep.SubjectRefs["incident_id"],
-							RequestID: strings.TrimPrefix(rep.RecordID, "research:report:"), ResultID: run.ResultID,
-						})
-					}
+				if err := recoverResearchReceipt(run, cast, reports); err != nil {
+					return fmt.Errorf("recover %s: %w", runID, err)
 				}
 				if err := e.addDurableRun(run); err != nil {
 					return err
@@ -871,20 +862,18 @@ func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Tim
 	desks := []string{}
 	incidents := []string{}
 	captures := []string{}
-	reasons := []string{}
+
 	for _, pq := range pqs {
 		desks = appendUnique(desks, pq.deskID)
 		incidents = appendUnique(incidents, pq.incidentID)
 		captures = appendUnique(captures, pq.captureID)
-		if r := strings.TrimSpace(pq.reason); r != "" {
-			reasons = appendUnique(reasons, r)
-		}
 	}
 	sort.Strings(desks)
 	sort.Strings(captures)
 	subjectRefs := map[string]string{
-		"question_key": run.QuestionKey,
-		"desk_ids":     strings.Join(desks, ","),
+		"question_key":   run.QuestionKey,
+		"desk_ids":       strings.Join(desks, ","),
+		"request_format": "newsroom.requests.v1",
 	}
 	if batchID != "" {
 		subjectRefs["batch_id"] = batchID
@@ -900,7 +889,7 @@ func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Tim
 			Hypothesis: run.Question, CommittedAt: atStr,
 		},
 		Observation: types.CommitmentObservation{
-			Excerpt: strings.Join(reasons, " | "), SourceRef: strings.Join(captures, ","), ObservedAt: atStr,
+			Excerpt: string(mustJSON(run.Requests)), SourceRef: strings.Join(captures, ","), ObservedAt: atStr,
 		},
 		Scores: []types.CommitmentScore{}, Discrepancy: types.DiscrepancyUnresolved,
 		Provenance: types.CommitmentProvenance{
@@ -1009,7 +998,7 @@ func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result Rese
 		ParentID: parentID, RelatedIDs: []string{run.ID, run.ResultID},
 		EvidenceRefs: append([]string(nil), result.EvidenceCaptureIDs...),
 		SubjectRefs: func() map[string]string {
-			refs := map[string]string{"question_key": run.QuestionKey, "incident_id": req.IncidentID}
+			refs := map[string]string{"question_key": run.QuestionKey, "incident_id": req.IncidentID, "capture_id": req.CaptureID, "sufficient": fmt.Sprint(result.Sufficient)}
 			if batchID != "" {
 				refs["batch_id"] = batchID
 			}
@@ -1042,5 +1031,56 @@ func (e *Engine) addDurableRun(r *ResearchRun) error {
 	}
 	e.research[r.ID] = r
 	e.researchOrder = append(e.researchOrder, r.ID)
+	return nil
+}
+
+// The cast records intent. Only committed reports establish attribution.
+// Legacy casts have no request payload or explicit sufficiency verdict.
+func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, reports []types.CommitmentRecord) error {
+	requests := map[string]ResearchRequest{}
+	switch cast.SubjectRefs["request_format"] {
+	case "":
+	case "newsroom.requests.v1":
+		if err := json.Unmarshal([]byte(cast.Observation.Excerpt), &run.Requests); err != nil {
+			return err
+		}
+		if len(run.Requests) == 0 {
+			return fmt.Errorf("missing requests")
+		}
+		for _, req := range run.Requests {
+			if req.QuestionKey != run.QuestionKey || req.ID == "" || requests[req.ID].ID != "" {
+				return fmt.Errorf("invalid request %q", req.ID)
+			}
+			requests[req.ID] = req
+			run.Justification = joinJustifications(run.Justification, req.Justification)
+		}
+	default:
+		return fmt.Errorf("unknown research request format")
+	}
+	for i, rep := range reports {
+		reqID := strings.TrimPrefix(rep.RecordID, "research:report:")
+		refs := rep.SubjectRefs
+		if len(run.Requests) > 0 {
+			req, ok := requests[reqID]
+			if !ok || req.DeskEntityID != rep.Addressee || req.IncidentID != refs["incident_id"] || req.CaptureID != refs["capture_id"] || refs["question_key"] != run.QuestionKey {
+				return fmt.Errorf("mismatched report %q", rep.RecordID)
+			}
+			delete(requests, reqID)
+			if refs["sufficient"] != "true" && refs["sufficient"] != "false" {
+				return fmt.Errorf("missing or invalid sufficiency verdict")
+			}
+		}
+		if i == 0 {
+			run.ResultID = run.ID + ":result"
+			run.Answer = rep.Observation.Excerpt
+			run.Sufficient = len(run.Requests) > 0 && refs["sufficient"] == "true"
+			run.EvidenceCaptureIDs = append([]string(nil), rep.EvidenceRefs...)
+			run.EvidenceSource = rep.Observation.SourceRef
+		} else if rep.Observation.Excerpt != run.Answer || rep.Observation.SourceRef != run.EvidenceSource ||
+			!slices.Equal(rep.EvidenceRefs, run.EvidenceCaptureIDs) || refs["sufficient"] != reports[0].SubjectRefs["sufficient"] {
+			return fmt.Errorf("conflicting research reports")
+		}
+		run.Attributions = append(run.Attributions, ResearchAttribution{DeskID: rep.Addressee, DeskEntityID: rep.Addressee, IncidentID: refs["incident_id"], CaptureID: refs["capture_id"], RequestID: reqID, ResultID: run.ResultID})
+	}
 	return nil
 }

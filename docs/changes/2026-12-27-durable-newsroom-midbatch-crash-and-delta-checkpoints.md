@@ -131,3 +131,19 @@ another reopen. It requires three run identities, two distinct closure IDs
 and one executor call. No provider or production path was activated.
 Revert before activation and recreate disposable test stores to roll back.
 Full uncached newsroom and editorial suites passed locally with the Go race detector.
+
+### Partial report recovery
+
+The offline adapter saves the original desk requests in the versioned cast
+observation. Each report records its capture and the executor's sufficiency
+verdict. Reopening reconstructs request justifications and credits only the
+committed reports. Conflicting evidence, wrong captures and missing verdicts
+on new reports cause recovery to refuse. Older interrupted records lack
+request details and retain an unproved verdict (false).
+
+Before this change a nonempty insufficient answer became sufficient and
+both requests disappeared after a crash. A separate failure demonstrated
+that two reports could disagree on evidence. The fixtures exercise one and
+two committed reports across two reopens. No production activation. Revert
+before activation and recreate disposable stores to undo this format change.
+Full uncached newsroom and editorial suites and focused crash/recovery tests under the race detector passed locally.
