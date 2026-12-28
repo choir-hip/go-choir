@@ -95,3 +95,39 @@ for a,b in [(11,94),(14,20),(20,32),(6,77)]:
  print(a,b,[(len(x),len(y),len(x&y)) for x,y in zip(get(a),get(b))])
 PY
 ```
+
+## Later front at 11:47 UTC
+
+The next 100-row page had 27 unseen publication IDs after excluding
+paper2333 and paper28-1055. The forecast failed. Computing TF-IDF on
+just those 27 yielded zero pairs at 0.30 or 0.45. This leaves cross-window
+repeats untested. As an exploratory follow-up, recompute on all 100 and
+retain pairs involving at least one new ID. Two reached 0.20.
+
+| Zero-based rows | Cosine | Related rank forward / reverse | Source evidence and editorial treatment |
+|---|---:|---|---|
+|2,61|0.2912|1 / 2|Hasina's stated intention to try again adds a development to the denied crossing. Consider a revision and preserve the new claim.|
+|5,88|0.2592|4 / 1|Both headlines describe Cuba condemning the attack. The first cites the embassy and ambassador in Brazil, the second the communications ministry. Preserve attribution and distinct reactions.|
+
+All four pinned resolves matched the requested permalink. Neither pair
+shared an exact reference URL, transclusion content hash or source entity
+target ID. All four related responses were non-partial and named semantic
+similarity. These are read-time neighbors. Neither pair establishes an
+erroneous opening. The second illustrates why ranking may group related
+coverage while keeping the stories separately addressable.
+
+Retained locally under paper28-1147. Hashes of the page, pinned resolves
+and related results follow. The page0 and resolve comparison recipes
+above also apply here with the later directory and these row numbers.
+
+```
+9a0654c87779d2a25716d9c5a1a78af8e46160cf74aaf486e6c292a551498b38  page0
+be55b4fe04c20c7c19ef1ac4b0b3244fa6ee63a7631a38b6af2b6cc17d70ca57  resolve2.json
+122b724485eeadec0f28116fb16a1121d49e6d5c14f33b3e3cdda30304f15973  resolve5.json
+83417a2b1c686db6e48ec4f2ae516eb3f3045a5c3066ca28a348d46defcf815e  resolve61.json
+89293e2ac5e16a25dad4979347dcc420f02a274f0294e9442a28308f3c0e312d  resolve88.json
+ea545759d3dbee88d005c6cf94b4fea9be9ce6e1bfe3919c58022e94fc8a78e1  related2.json
+acb1c2b28cceac4e422f8d80bedebf0aefc4f315be3c32822b542303f6177052  related5.json
+ac3b251f9cd985bc5dcc6ac36827ac122ae487408b4bf8d4973a186f6fee5646  related61.json
+b8ce5a101e271ddc2675345725439b9a6ac5c171597f4c062726c27a338d4af9  related88.json
+```
