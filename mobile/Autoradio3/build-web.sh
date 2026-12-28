@@ -8,6 +8,8 @@ case "$out" in /*) ;; *) out="$PWD/$out";; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R "$here"/{app.ts,app.json,app.contract,assets,themes} "$stage/"
-cp "$here"/../AutoradioLab/{clip-fingerprint,clip-locator}.ts "$stage/"
-sed 's|\.\./AutoradioLab/|./|g' "$here/cut.ts" >"$stage/cut.ts"
+cp "$here"/../AutoradioLab/{clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts "$stage/"
+for file in cut briefing; do
+  sed 's|\.\./AutoradioLab/|./|g' "$here/$file.ts" >"$stage/$file.ts"
+done
 "${EXACT3:-exact}" --static-web build "$stage" --out "$out"

@@ -62,7 +62,7 @@ type DisplayBlock = {
   level: number;
 };
 
-export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
+export function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
   const byStory = new Map<string, Clip[]>();
   for (const clip of clips.clips) {
     const route = clip.story?.route || "";
@@ -130,8 +130,30 @@ export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
   });
 }
 
-import { readCut } from './cut.ts';
+import { readCut, playableClip } from './cut.ts';
 
-export async function verifiedCut(record: string, key: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
-  return readCut(record, key);
+export async function verifiedCut(record: string, key: string, words: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
+  return readCut(record, key, words);
+}
+
+export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
+  const usable = clips.clips.filter(row => playableClip(JSON.stringify(row)) !== null);
+  const matched = new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t]));
+  const seen = new Set<string>();
+  const rows: Track[] = [];
+  for (const story of front.stories) {
+    const route = story.route?.bare;
+    if (!route || seen.has(route) || !story.title?.trim()) continue;
+    seen.add(route);
+    const clip = matched.get(route);
+    if (clip) {
+      rows.push(clip);
+      continue;
+    }
+    rows.push({id:'summary:' + route, title:story.title, dek:story.dek || '', route,
+      clipVersion:0, articleRevision:story.latest_revision || 0, show:'Autopaper',
+      episodeTitle:story.dek ? 'Story summary' : 'Headline', quote:story.dek || '',
+      record:'', start:0, end:0, durationSeconds:0});
+  }
+  return rows;
 }

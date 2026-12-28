@@ -6,7 +6,7 @@
 // v3 engine; the nine Phonon voices run on the `pv` engine. Both take their phoneme ids from the v3 front end, which needs no eSpeak NG. The publisher's own
 // page feeds the pv engine from the v2 front end instead; how the Phonon voices sound on v3 ids has not been judged by ear.
 // Failure list: mesm-tts.test.ts.
-import { resolveVoice, type Voice } from './voice-choice.ts';
+import { resolveVoice, type Voice } from './voice-catalog.ts';
 
 export const SAMPLE_RATE = 24000;
 

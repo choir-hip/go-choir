@@ -244,7 +244,7 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive readerOpen = top(nav).name == "reader"
-  derive sourceReady = !pending(front) && !failed(front) && !pending(clips) && !failed(clips)
+  derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960
@@ -253,7 +253,7 @@ component App:
   derive upcoming = tracks.slice(index + 1)
   derive hasTrack = current.id != ""
   derive audioKey = `${current.id}|${playSeq}`
-  resource cut = verifiedCut(current.record, audioKey) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
   derive clipLength = cutReady ? cut.seconds : max(0, current.end - current.start)
   derive clampedElapsed = min(clipLength, max(0, elapsed))
@@ -304,6 +304,8 @@ component App:
           elapsed = 0
           duration = 0
           sounded = false
+          playSeq = playSeq + 1
+        elif status == "Failed":
           playSeq = playSeq + 1
         elif playSeq == 0:
           playSeq = 1
@@ -385,7 +387,7 @@ component App:
 
   action refuseCut:
     if playing && !pending(cut) && !cutReady:
-      onError("The excerpt could not be verified.")
+      onError("Audio is unavailable for this story.")
 
   task cutFailure when playing && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == "")):
     after(1, refuseCut)
@@ -478,7 +480,7 @@ component App:
                       button press=dismissNotice testId="signedout-dismiss" aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
                         text "×" font-family="system-ui" font-size=24 color="#F4ECE2" aria-hidden=true
 
-                  if !sourceReady && (failed(front) || failed(clips)):
+                  if failed(front):
                     column testId="radio-cannot" gap=8 padding=16 background-color="#560D13" border-radius=12:
                       text "The public paper could not be loaded." font-family="ui-serif" font-size=18 color="#F4ECE2"
                       button "Try again" press=retrySources testId="radio-retry"
@@ -500,7 +502,7 @@ component App:
                           text "·" color="#D6BEA6" aria-hidden=true
                           text (current.episodeTitle == "" ? "Public clip" : current.episodeTitle) font-family="system-ui" font-size=13 color="#D6BEA6" line-clamp=1 testId="radio-onair-show"
                           box flex=1
-                          text `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}` font-family="ui-monospace" font-size=11 color="#E8C67D" testId="radio-clip-version"
+                          text (current.record == "" ? `FRONT v${current.articleRevision}` : `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}`) font-family="ui-monospace" font-size=11 color="#E8C67D" testId="radio-clip-version"
                         text current.title font-family="ui-serif" font-size=(wide ? 38 : 29) font-weight=700 line-height=1.13 color="#F4ECE2" text-align="left" testId="radio-onair-title" role="heading" aria-level=2
                         if current.quote != "":
                           text current.quote font-family="ui-serif" font-size=(wide ? 19 : 17) line-height=1.54 color="#F4ECE2" testId="radio-onair-sentence"
@@ -527,17 +529,17 @@ component App:
                               text "↗" font-family="system-ui" font-size=15 color="#27B2AA" aria-hidden=true
 
                         if status == "Starting":
-                          text "Starting the public clip…" font-family="system-ui" font-size=13 color="#D6BEA6" role="status" testId="radio-starting"
+                          text "Starting playback…" font-family="system-ui" font-size=13 color="#D6BEA6" role="status" testId="radio-starting"
                         if status == "Failed":
                           row gap=10 align-items="center" width="100%":
-                            text (error != "" ? `Cannot play this clip: ${error}` : "Cannot play this clip.") font-family="system-ui" font-size=13 color="#FF8577" role="status" testId="radio-error" flex=1
+                            text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color="#FF8577" role="status" testId="radio-error" flex=1
                             button "Try again" press=retryTrack testId="radio-retry-track"
                     else:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
-                        if failed(front) || failed(clips):
+                        if failed(front):
                           text "Public listening is unavailable right now." font-family="ui-serif" font-size=20 color="#F4ECE2" testId="radio-empty"
                         elif sourceReady:
-                          text "No public clips for the front page right now." font-family="ui-serif" font-size=20 color="#F4ECE2" testId="radio-no-overlap"
+                          text "There are no front-page stories right now." font-family="ui-serif" font-size=20 color="#F4ECE2" testId="radio-no-overlap"
                         else:
                           text "Loading the public paper…" font-family="ui-serif" font-size=20 color="#D6BEA6" testId="radio-loading"
 
@@ -554,7 +556,7 @@ component App:
                           text `${n + 1}` font-family="ui-monospace" font-size=12 color="#E8C67D"
                         column flex=1 min-width=0 gap=3:
                           text item.title font-family="ui-serif" font-size=17 font-weight=600 line-height=1.25 color="#F4ECE2" line-clamp=2
-                          text `${item.show} · ${clock(item.end > item.start ? item.end - item.start : item.durationSeconds)}` font-family="system-ui" font-size=12 color="#D6BEA6" line-clamp=1
+                          text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color="#D6BEA6" line-clamp=1
                         button press=playNow(index + 1 + n) testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
                           text "Play now" font-family="system-ui" font-size=13 font-weight=600 color="#27B2AA"
 
