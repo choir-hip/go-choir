@@ -15,3 +15,12 @@ scroll position, reloads the front and returns to radio. The build reports
 unproved at commit time.
 Replaced: Radio-only entry to the reader in the clean client.
 Undo: Revert this change and republish the prior isolated preview.
+
+Review follow-up. Scope the observed position to the navigation visit and
+section. Discard the visit on return to radio. Hand focus to Radio on entry
+and Simplex on return. The old build failed the focus-return check. The
+suspected offset leak did not reproduce on Chromium, which adjusted the
+offset on focus. The revised build passed 71 offline checks, including a
+fresh visit after a deep scroll and the same playing element advancing
+through the paper, article and browser Back. Chromium and WebKit passed
+the separate local theme checks.

@@ -266,6 +266,8 @@ component App:
   state seeded = false
   state noticeOpen = true
   state paperTop = 0
+  state paperVisit = ""
+  state fromPaper = false
   state paperRestore = 0
   state paperOrigin = ""
   state returnFocus = false
@@ -284,6 +286,7 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive paperOpen = top(nav).name == "paper"
+  derive paperKey = `${top(nav).id}|${sectionId}`
   derive sectionId = paperOpen ? searchParam(top(nav), "section") : ""
   resource categories = paperSections(front) as shape PaperSection[] else empty()
   resource category = sectionFeed(encodeURIComponent(sectionId)) when sectionId != "" as shape FrontFeed else empty()
@@ -341,7 +344,10 @@ component App:
     close("simplex")
 
   action menuClosed:
-    focus("simplex-button")
+    if paperOpen:
+      focus("paper-radio")
+    else:
+      focus("simplex-button")
 
   action chooseTheme(value: string):
     chosenPalette = value
@@ -523,12 +529,22 @@ component App:
       nav = reset(nav, path("home"))
 
   action paperScrolled(scrollLeft: number, scrollTop: number):
-    paperTop = scrollTop
+    if paperOpen:
+      paperTop = scrollTop
+      paperVisit = paperKey
 
   action readFront(page: string):
-    paperRestore = paperTop
+    paperRestore = paperVisit == paperKey ? paperTop : 0
     paperOrigin = page
     openReader(page, 0)
+
+  action enterPaper:
+    fromPaper = true
+    if !returnFocus:
+      focus("paper-radio")
+
+  task enteredPaper when paperOpen:
+    after(1, enterPaper)
 
   action focusPaperNow:
     if listings.filter(story => story.route == paperOrigin).length > 0:
@@ -542,10 +558,15 @@ component App:
     after(1, focusPaperNow)
 
   action focusHomeNow:
-    focus("read-story")
+    if fromPaper:
+      focus("simplex-button")
+    else:
+      focus("read-story")
+    fromPaper = false
+    paperVisit = ""
     returnFocus = false
 
-  task focusHome when top(nav).name == "home" && returnFocus:
+  task focusHome when top(nav).name == "home" && (returnFocus || fromPaper):
     after(1, focusHomeNow)
 
   action readerScrolled(scrollLeft: number, scrollTop: number):
