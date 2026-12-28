@@ -1069,6 +1069,7 @@ export class RadioRuntime {
     const parked = Boolean(air && this.parked === air.id);
     // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
     if (parked || (air && this.deckState?.item !== air.id)) return;
+    const heldVoiceSignature = this.voiceSignature;
     const wanted = this.director.wants || air ? this.holdable() : [];
     if (epoch !== this.epoch) return;
     for (const w of wanted) this.known.set(w.id, w);
@@ -1079,7 +1080,7 @@ export class RadioRuntime {
     if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
     try {
       await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);
-      if (this.voiceChanged) this.voiceChanged = false;
+      if (epoch === this.epoch && heldVoiceSignature === this.voiceSignature) this.voiceChanged = false;
     } catch { /* the deck did not answer: the next pump holds again */ }
   }
 
@@ -1234,6 +1235,8 @@ export class RadioRuntime {
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();
     if (this.placeStore) { try { await this.placeStore.remove(); } catch { /* the bridge's wipe removes the file too */ } }
+    this.itemVoices.clear(); this.lastAssignedVoice = ''; this.castIndex = 0;
+    this.voiceSignature = undefined; this.voiceChanged = false;
     this.facts = NO_FACTS; this.factsFresh = false; this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
     this.onChange?.();
   }

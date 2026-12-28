@@ -1119,6 +1119,29 @@ describe('voice pin and availability changes invalidate the native held queue', 
     expect(deck.held.map((h) => h.id)).toEqual(['b', 'c']);
     expect(deck.held.map((h) => h.voice)).toEqual(['miles', 'maeve']);
   }
+  test('a new pin arriving during enqueue survives completion of the earlier sync', async () => {
+    await startHeld();
+    const enqueue = deck.enqueue.bind(deck);
+    let changed = false;
+    deck.enqueue = async (item, at) => {
+      if (!changed) { changed = true; facts.voicePreference = 'heart'; rt.useFacts({ ...facts }); }
+      return enqueue(item, at);
+    };
+    facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });
+    await rt.pump(); await idle();
+    expect(changed).toBe(true);
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map(h => h.voice)).toEqual(['heart', 'heart']);
+  });
+  test('reuse after sign-out starts rotation from scratch even for a known item', async () => {
+    await startHeld();
+    await rt.signOut();
+    rt.useFacts({ ...facts });
+    rt.play(story('b', { placed_by: 'listener' }));
+    await idle();
+    expect(deck.played.at(-1)?.voice).toBe('heart');
+  });
   test('a pin change re-sends the held items with the pinned voice', async () => {
     await startHeld();
     facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });

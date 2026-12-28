@@ -127,6 +127,11 @@ public struct VoiceOption: Codable, Equatable, Sendable, Identifiable {
     public init(id: String, stageID: String, voice: String, name: String, blurb: String, sample: String, modelID: String) {
         self.id = id; self.stageID = stageID; self.voice = voice; self.name = name; self.blurb = blurb; self.sample = sample; self.modelID = modelID
     }
+    /// A named sample must never silently substitute the default speaker.
+    public func canPreview(withMesmCast cast: [String]) -> Bool {
+        stageID != VoiceCatalog.bundledStageID || cast.contains(voice == "auto" ? "heart" : voice)
+    }
+
     public var setting: StageSetting {
         voice.isEmpty ? StageSetting(id: stageID) : StageSetting(id: stageID, params: ["voice": .string(voice)])
     }

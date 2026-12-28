@@ -160,6 +160,18 @@ final class MesmVoiceNativeTests: XCTestCase {
         XCTAssertFalse(log.finished.contains { $0.text == "Second block waits." }, "the dropped lookahead was cancelled")
     }
 
+    func testResetJustBeforeScheduleRefusesOldPCM() async {
+        let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
+        var scheduled = false
+        p.audio.beforeProgrammeScheduleForTesting = { [weak p] in p?.resetForAccountSwitch() }
+        let accepted = p.audio.commitProgrammeBuffer(valid: { p.document.id == "prior" }) {
+            scheduled = true
+        }
+        XCTAssertEqual(p.document.id, "none")
+        XCTAssertFalse(accepted)
+        XCTAssertFalse(scheduled)
+    }
+
     func testOldLoopPlayheadInstallAfterResetIsRefused() async {
         let log = VoiceLog()
         let alpha = StageSetting(id: "rec-voice", params: ["voice": .string("alpha")])

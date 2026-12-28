@@ -47,6 +47,9 @@ final class VoiceController: @unchecked Sendable {
     /// Say the option's sample in THAT voice. There is no fall back here: a card for Heart that played the phone's voice would be a lie.
     @discardableResult
     static func play(_ option: VoiceOption, on rt: LabRuntime) async throws -> Double {
+        guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else {
+            throw LabError.unavailable("This voice is missing from the installed app.")
+        }
         let t0 = DispatchTime.now()
         await rt.start(virtual: false)                            // does nothing when the radio is already running
         var cfg = rt.configuration

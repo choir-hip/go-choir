@@ -565,7 +565,23 @@ public final class LiveAudio: @unchecked Sendable {
             if !voiceIsSpeaking && !micActive && engine.isRunning { engine.pause() }
         }
     }
-    public func programmeStop() { wantPlaying = false; if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() } }
+    public func programmeStop() {
+        engineGate.lock(); defer { engineGate.unlock() }
+        wantPlaying = false
+        if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() }
+    }
+
+    var beforeProgrammeScheduleForTesting: (@Sendable () -> Void)?
+
+    // Stop and output commit share the gate. If stop wins, stale work cannot
+    // schedule. If output wins, stop removes its buffer before returning.
+    func commitProgrammeBuffer(valid: () -> Bool, schedule: () -> Void) -> Bool {
+        beforeProgrammeScheduleForTesting?()
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard !Task.isCancelled, valid() else { return false }
+        schedule()
+        return true
+    }
     /// Speed of the programme, 0.5 to 3, pitch kept (`PlaybackSpeed`). Applies at once, also to what is already scheduled. The time-pitch
     /// unit takes 1/32 to 32, so 3 is well inside it; every voice is played through this unit, so none has a lower ceiling.
     public func setProgrammeRate(_ r: Double) {
@@ -723,10 +739,11 @@ public final class LiveAudio: @unchecked Sendable {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                     once.arm(c)
-                    programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
-                    engineGate.lock()
-                    if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
-                    engineGate.unlock()
+                    let accepted = commitProgrammeBuffer(valid: valid) {
+                        programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
+                        if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
+                    }
+                    if !accepted { once.resume(()) }
                 }
             } onCancel: { once.resume(()) }
             waiters.write { $0[wid] = nil }
