@@ -44,6 +44,9 @@ func (a *CaptureAdapter) Submit(ctx context.Context, cb CaptureBatch) error {
 		return fmt.Errorf("newsroom capture adapter: nil engine")
 	}
 	e := a.engine
+	if e.reopenErr != nil {
+		return a.engine.reopenErr
+	}
 	if e.durable == nil {
 		return fmt.Errorf("newsroom capture adapter requires a durable guest-store engine")
 	}

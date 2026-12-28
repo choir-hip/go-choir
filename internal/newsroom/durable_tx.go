@@ -405,7 +405,7 @@ func (e *Engine) persistCanonicalResearchRecord(ctx context.Context, batchID, qu
 	return nil
 }
 
-func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) error {
+func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runErr error) {
 	digest := shaHex(mustJSON(batch))
 	if batch.ID != "" {
 		if e.processedIDs[batch.ID] || (e.batchDigests != nil && e.batchDigests[batch.ID] != "") {
@@ -419,6 +419,13 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) error 
 			return nil
 		}
 	}
+	// Once intent persistence starts, either store may have advanced even
+	// when an operation returns an error. Only reopen can reconcile them.
+	defer func() {
+		if runErr != nil {
+			e.reopenErr = fmt.Errorf("newsroom: close and reopen after failed batch %q: %w", batch.ID, runErr)
+		}
+	}()
 	if err := e.persistBatchIntent(ctx, batch, digest); err != nil {
 		return err
 	}

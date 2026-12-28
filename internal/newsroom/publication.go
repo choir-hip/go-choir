@@ -718,5 +718,8 @@ func (e *Engine) emitProjection(ctx context.Context, at time.Time, objs []object
 
 // ProjectionEvents returns a copy of the production projection event log.
 func (e *Engine) ProjectionEvents() []editorial.Event {
+	if e.reopenErr != nil {
+		return nil
+	}
 	return append([]editorial.Event(nil), e.projEvents...)
 }

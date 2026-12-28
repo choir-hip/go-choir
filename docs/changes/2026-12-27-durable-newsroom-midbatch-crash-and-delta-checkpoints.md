@@ -78,3 +78,11 @@ custodian. A batch interrupted before its atomic guest checkpoint is recorded
 as interrupted with its input intent retained and its obligations closed; it
 is not resumed. Reopen of committed state catches up only the derived
 editorial projection from the canonical guest journal.
+
+Review correction. After an intent write is attempted, a batch error now
+requires close and reopen. The same engine refuses further submissions and
+witnesses and returns no usable receipt, archive or projection events.
+Previously a retry could acknowledge speculative state. TestFailedBatchRequiresReopen
+failed at four boundaries before the fix. The full local newsroom suite passed
+afterward. Revert this correction to undo it. Interrupted identity and attribution,
+concurrent isolation and growth of active incident records remain unproved.

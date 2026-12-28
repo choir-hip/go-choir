@@ -10,6 +10,9 @@ import (
 
 // BuildReceipt assembles the deterministic receipt from the engine state.
 func (e *Engine) BuildReceipt() Receipt {
+	if e.reopenErr != nil {
+		return Receipt{}
+	}
 	snap, _ := e.wm.Snapshot(context.Background())
 	head := HeadState{
 		ProjectionHead:       e.projCursor.HeadSequence,

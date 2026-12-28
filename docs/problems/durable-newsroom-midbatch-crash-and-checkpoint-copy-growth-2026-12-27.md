@@ -1,6 +1,6 @@
 # Durable newsroom mid-batch crashes and growing checkpoint copies (2026-12-27)
 
-Status: resolved locally by `docs/changes/2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md`;
+Status: reopened. TestFailedBatchRequiresReopen reproduced false acknowledgements and speculative evidence at all four checkpoint/projection boundaries. Interrupted capture identity, research attribution, isolation and growing deltas remain under review. Initial implementation by `docs/changes/2026-12-27-durable-newsroom-midbatch-crash-and-delta-checkpoints.md`;
 offline deterministic proof only (no provider call, live data, deployment or
 production boot wiring). Evidence: `3d0e810518` working tree and disposable
 guest SQLite stores under `internal/newsroom` tests.

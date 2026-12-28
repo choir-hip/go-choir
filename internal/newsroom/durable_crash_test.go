@@ -760,3 +760,32 @@ func cleanEngForPrefix(t *testing.T, sc Scenario, n int) *Engine {
 	}
 	return eng
 }
+
+// Failure list: a failed commit can acknowledge a retry, publish a speculative
+// receipt, or let the next batch run against a stale projection.
+func TestFailedBatchRequiresReopen(t *testing.T) {
+	for _, b := range []string{"before_checkpoint", "after_checkpoint", "before_projection", "after_projection"} {
+		t.Run(b, func(t *testing.T) {
+			ctx := context.Background()
+			sc := mustScenario(t)
+			e := openDurableWithHooks(t, sc, t.TempDir(), true, newCountingResearchExecutor(), crashHooks(b, sc.Batches[1].ID, "arena-closure-cause"))
+			defer e.Close()
+			if err := e.ProcessBatch(ctx, 0); err != nil {
+				t.Fatal(err)
+			}
+			cb := batchToCaptureBatch(sc.Batches[1])
+			if err := e.Adapter().Submit(ctx, cb); !errors.Is(err, errCrashInjected) {
+				t.Fatal(err)
+			}
+			if err := e.Adapter().Submit(ctx, cb); err == nil {
+				t.Error("retry acknowledged")
+			}
+			if e.Archive().Schema != "" || len(e.ProjectionEvents()) != 0 || e.BuildReceipt().Schema != "" {
+				t.Error("speculative evidence escaped")
+			}
+			if err := e.ProcessBatch(ctx, 2); err == nil {
+				t.Error("next batch accepted")
+			}
+		})
+	}
+}

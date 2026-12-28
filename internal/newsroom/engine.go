@@ -24,8 +24,9 @@ import (
 // performs no network calls, and writes only the local editorial projection
 // file chosen by the caller.
 type Engine struct {
-	sc   Scenario
-	opts RunOptions
+	reopenErr error // A failed durable write requires recovery from the guest journal.
+	sc        Scenario
+	opts      RunOptions
 
 	wm        *worldmachine.Store
 	proj      *editorial.Projection
@@ -414,6 +415,9 @@ func (e *Engine) scenario() Scenario { return e.sc }
 // due mechanical settlements, front inbox intake and an optional edition are
 // applied before processedBatches advances.
 func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
+	if e.reopenErr != nil {
+		return e.reopenErr
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -432,6 +436,9 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 // the staged guest + editorial transaction wrapper; offline batches keep the
 // original in-memory path.
 func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
+	if e.reopenErr != nil {
+		return e.reopenErr
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -527,6 +534,9 @@ func (e *Engine) processScenarioBatchCore(ctx context.Context, batch Batch) erro
 
 // Archive returns the durable resume state for this engine.
 func (e *Engine) Archive() Archive {
+	if e.reopenErr != nil {
+		return Archive{}
+	}
 	arc := Archive{
 		Schema:           ArchiveSchema,
 		Scenario:         e.sc,
