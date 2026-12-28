@@ -1,0 +1,69 @@
+package agentcore
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/jevbudget"
+	"os"
+	"testing"
+	"time"
+)
+
+// Fail on invalid input, oversize leaves, a split of one, or missing handles.
+// Measure partial offers rather than assuming all sixty will fit.
+func TestFrontPrefix(t *testing.T) {
+	data, err := os.ReadFile(os.Getenv("FRONT_PAGE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page struct {
+		Stories []struct {
+			Title, Dek string
+			Route      struct{ Bare string }
+		}
+	}
+	if err = json.Unmarshal(data, &page); err != nil || len(page.Stories) != 100 {
+		t.Fatal(err, len(page.Stories))
+	}
+	now := time.Date(2026, 12, 28, 10, 55, 0, 0, time.UTC)
+	var input []eventInput
+	var stories []storyCandidate
+	for i, r := range page.Stories {
+		if r.Title == "" || r.Route.Bare == "" {
+			t.Fatal(i)
+		}
+		if i < 40 {
+			c := capItem(fmt.Sprintf("cap-%d", i), r.Title, "https://choir.news"+r.Route.Bare, r.Dek)
+			c.At = now
+			input = append(input, c)
+		} else {
+			stories = append(stories, storyCandidate{DocID: r.Route.Bare, Headline: r.Title, MainPoint: r.Dek, Updated: now.Add(-time.Duration(i) * time.Minute)})
+		}
+	}
+	for n := 1; n <= len(input); n++ {
+		idx := &eventIndex{events: map[string]*eventView{}, byCapture: map[string]string{}}
+		var replay func([]eventInput)
+		replay = func(chunk []eventInput) {
+			state, q, a, _, split := eventPrepareChunk(idx, nil, chunk, now, stories)
+			if split {
+				if len(chunk) < 2 {
+					t.Fatal("unsplittable")
+				}
+				half := len(chunk) / 2
+				replay(chunk[:half])
+				replay(chunk[half:])
+				return
+			}
+			if !jevbudget.Fits(state, q) {
+				t.Fatal("over budget")
+			}
+			for i := 0; i < len(a.stories); i++ {
+				if a.stories[fmt.Sprintf("s%d", i+1)] != stories[i].DocID {
+					t.Fatal("unexpected order")
+				}
+			}
+			fmt.Printf("prefix=%d leaf=%d offered=%d\n", n, len(chunk), len(a.stories))
+		}
+		replay(input[:n])
+	}
+}
