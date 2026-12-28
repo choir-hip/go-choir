@@ -1,0 +1,31 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const e of ['chromium','webkit']){
+ const b=await pw[e].launch()
+ try{
+ const p=await b.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'})
+ if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.join(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+ await p.goto('https://choir.news/exact3/')
+ const mark=p.getByTestId('bar-mark')
+ await mark.waitFor()
+ await p.waitForTimeout(600)
+ console.log(e,b.version(),await mark.evaluate(async m=>{
+   const frame=()=>new Promise(requestAnimationFrame)
+   m.click()
+   await frame();await frame()
+   const el=document.querySelector('[data-testid=appearance-menu]')
+   const opacity=()=>Number(getComputedStyle(el).opacity)
+   const a=el.getAnimations()[0]
+   if(!a)return ['missing',opacity()]
+   a.pause();a.currentTime=60
+   const before=opacity()
+   m.click();await frame()
+   const after=opacity()
+   m.click();await frame()
+   const again=opacity()
+   return {before,after,again,inert:el.inert}
+ }))
+ }finally{await b.close()}
+}

@@ -1,3 +1,4 @@
+import { fadeIn, fadeOut } from './tray-timing.mjs'
 // Static Exact emits root-relative URLs. Scope only generated asset addresses
 // and history I/O. API endpoints, external links and reader IDs stay intact.
 import fs from 'node:fs'
@@ -27,8 +28,6 @@ export function scopedHTML(input) {
   // Template masks are CSS URLs. Exact exports --wash on each card but
   // static Web only admits literal clip-path values in Contract styles.
   html=html.replaceAll('url(/assets/','url(/exact3/assets/')
-  // Seed only a newly mounted sheet. A reversal keeps the presented alpha.
-  html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>@media(prefers-reduced-motion:reduce){@starting-style{[data-testid="appearance-menu"]{opacity:0!important}}}</style>')
   // Keep the two translucent stacks on separate compositing layers.
   // Ordinary cards can be thousands of pixels tall and need no extra layer.
   html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="mark-glyph"] polygon:nth-of-type(1){fill-opacity:var(--blade-a)}[data-testid="mark-glyph"] polygon:nth-of-type(2){fill-opacity:var(--blade-b)}[data-testid="mark-glyph"] polygon:nth-of-type(3){fill-opacity:var(--blade-c)}[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
@@ -36,6 +35,15 @@ export function scopedHTML(input) {
   const detect=slowHost.toString()
   if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
+  // Seed only a newly mounted sheet. A reversal keeps the presented alpha.
+  const tray='[data-testid="appearance-menu"]'
+  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+@media(prefers-reduced-motion:reduce){
+${tray}{animation:none!important;opacity:1;transition:${fadeIn.transition}}
+${tray}[inert]{opacity:0;transition:${fadeOut.transition}}
+@starting-style{${tray}{opacity:0}}
+}
+</style>`)
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

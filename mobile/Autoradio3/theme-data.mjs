@@ -74,28 +74,15 @@ function finite(name,values,fallback){
 }
 // Translate only the four one-step tray keyframes and the literal choices
 // in the full client's tRiseInOf and tRiseOutOf. Refuse a changed shape.
-const transitions=fs.readFileSync(new URL('../AutoradioLab/transitions.contract',import.meta.url),'utf8')
+import { transitions, trayTiming, fadeOut } from './tray-timing.mjs'
 const frames=['tRiseIn','tRiseOut','tFadeIn','tFadeOut'].map(name=>{
  const lines=transitions.split('keyframes '+name+'\n')[1]?.split('\n')
  if(!lines || !/^  (from|to) opacity=0( translate="[^"]+")?$/.test(lines[0]) || lines[1]?.startsWith(' ')) throw Error('Check tray frame '+name)
  return 'keyframes '+name+':\n'+lines[0]
 }).join('\n\n')
-function trayTiming(direction){
- const line=transitions.split('\n').find(l=>l.startsWith('fn tRise'+direction+'Of('))
- const arms=line?.match(/ = still \? ("[^"]+") : ("[^"]+")$/)
- if(!arms)throw Error('Check tray timing '+direction)
- return '(reduced ? '+arms[1]+' : '+arms[2]+')'
-}
-function fade(direction){
- const match=trayTiming(direction).match(/"tFade(In|Out) (\d+)ms (ease-in|ease-out) both"/)
- if(!match || match[1]!==direction)throw Error('Check reduced tray '+direction)
- return {ms:match[2],transition:literal('opacity '+match[2]+'ms '+match[3])}
-}
-const fadeIn=fade('In'), fadeOut=fade('Out')
 const output=source.replace('// READING_STYLES',styles)
  .replace('// TRAY_KEYFRAMES',frames)
- .replace('transition=trayTransition','transition=(viewport.prefersReducedMotion ? (trayFading ? '+fadeOut.transition+' : '+fadeIn.transition+') : "none")')
- .replace('animation=trayEnter','animation=(viewport.prefersReducedMotion ? "none" : '+trayTiming('In')+')')
+ .replace('animation=trayEnter','animation=(trayFading ? '+fadeOut.animation+' : '+trayTiming('In')+')')
  .replace('after(trayFadeMs,','after('+fadeOut.ms+',')
  .replace('-exact-exit-animation=trayLeave','-exact-exit-animation='+trayTiming('Out'))
  .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))

@@ -270,3 +270,7 @@ tFadeOut on a retained sheet can restart opacity at one, then reopening
 can reset it to zero. Test the rendered opacity between changes of
 direction. The issue clusters with early retirement and duplicate exits.
 One owner should interpolate from the presented frame in each mode.
+
+Review of cf91978bc found the first fade depended on Web starting
+style. Keep both native keyframes in the staged contract and check
+that only the packaged browser overrides them, using the shared timing.

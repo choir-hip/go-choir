@@ -114,12 +114,12 @@ try {
    const alpha=()=>Number(getComputedStyle(sheet).opacity)
    const motion=()=>sheet.getAnimations().find(a=>a.transitionProperty==='opacity')
    const enter=motion()
-   if(!enter)return false
+   if(!enter||getComputedStyle(sheet).transitionDuration!=='0.16s'||getComputedStyle(sheet).transitionTimingFunction!=='ease-out')return false
    enter.pause();enter.currentTime=60
    const start=alpha()
    mark.click();await frame()
    const exit=motion()
-   if(!exit||!sheet.inert||start<0.4||start>0.7)return false
+   if(!exit||getComputedStyle(sheet).transitionDuration!=='0.12s'||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<0.4||start>0.7)return false
    const from=Number(exit.effect.getKeyframes()[0].opacity)
    exit.pause();exit.currentTime=exit.effect.getTiming().duration/2
    const mid=alpha()

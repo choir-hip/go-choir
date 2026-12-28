@@ -53,7 +53,15 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
    const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
    expect(staged).toContain('keyframes '+name+':\n'+frame)
    const timing=source.split('"'+name+' ')[1].split('"')[0]
-   if(name.startsWith('tFade'))expect(tray).toContain('opacity '+timing.replace(' both',''))
+   if(name.startsWith('tFade')){
+    const html=scopedHTML(minimal)
+    const style=html.slice(0,html.indexOf('<script>'))
+    expect(style).toContain('@media(prefers-reduced-motion:reduce)')
+    expect(style).toContain('@starting-style{[data-testid="appearance-menu"]{opacity:0')
+    expect(style).toContain('transition:opacity '+timing.replace(' both',''))
+    expect(style).toContain('[data-testid="appearance-menu"][inert]{opacity:0')
+    expect(tray).toContain('animation=(trayFading ? "tFadeOut')
+   }
    expect(tray).toContain('"'+name+' '+timing+'"')
   }
  } finally {fs.rmSync(tmp,{recursive:true,force:true})}
