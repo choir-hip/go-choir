@@ -1093,3 +1093,22 @@ func TestNoPendingReuseOfFinishedResearch(t *testing.T) {
 		e.Close()
 	}
 }
+
+func TestOfflineActorAndFormat(t *testing.T) {
+	raw := string(mustJSON(mustReceipt(t)))
+	if strings.Contains(raw, "desk:research") || !strings.Contains(raw, "fixture:newsroom:investigator") {
+		t.Error("receipt must attribute inquiries only to the fixture actor")
+	}
+	sc := mustScenario(t)
+	sc.Research = []ResearchFixture{}
+	if !strings.Contains(string(mustJSON(sc)), `"inquiries":[]`) {
+		t.Error("empty fixture list vanished")
+	}
+	sc.Schema = "choir.newsroom-offline-scenario.v1"
+	if _, err := normalizeScenario(sc); err == nil {
+		t.Error("v1 scenario accepted as v2")
+	}
+	if ArchiveSchema == "choir.newsroom-offline-replay-archive.v1" {
+		t.Error("v1 archive identity reused")
+	}
+}

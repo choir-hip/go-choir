@@ -1,5 +1,5 @@
 {
-  "schema": "choir.newsroom-offline-scenario.v1",
+  "schema": "choir.newsroom-offline-scenario.v2",
   "name": "sports-geography-persistent-newsroom",
   "owner_id": "paper-owner",
   "computer_id": "computer-paper",
@@ -34,7 +34,7 @@
     {"slug": "sports", "corroboration_minutes": 16, "followup_minutes": 360},
     {"slug": "geography", "corroboration_minutes": 19, "followup_minutes": 360}
   ],
-  "research": [
+  "inquiries": [
     {
       "question_key": "arena-closure-cause",
       "question": "Why was Crypto.com Arena closed before the NBA final?",

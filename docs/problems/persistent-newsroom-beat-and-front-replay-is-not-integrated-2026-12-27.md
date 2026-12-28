@@ -57,3 +57,10 @@ Fourteen significant digits in the offline receipt yielded byte-identical
 results for this fixture. Other values near rounding boundaries remain
 unproved. Other world-machine writes (Call, Arrive, OpenOutcomeEvent and
 PutEntity) still need conflict review before any activation.
+
+Review of 0c5a18b6a1 identified two identity defects. The fixture actor
+still matched the registered desk, and omitting empty lists changed the
+meaning of v1 digests. Treat these as one format boundary. Require distinct
+fixture evidence, an independent immutable obligation kind, an explicit
+fixture list even when empty and refusal of old archives. Regenerate from
+the source scenario rather than rewriting a sealed archive.

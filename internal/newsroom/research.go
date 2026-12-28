@@ -11,10 +11,10 @@ import (
 )
 
 // The sealed scenario has one synthetic actor. Its local record namespace
-// follows the actor ID and grants no access to a registered desk.
-const fixtureResearchActor = "desk:research"
+// is independent of the actor ID and grants no access to a registered desk.
+const fixtureResearchActor = "fixture:newsroom:investigator"
 
-var inquiryKind = strings.TrimPrefix(fixtureResearchActor, "desk:")
+const inquiryKind = "inquiry"
 
 func (e *Engine) fixtureFor(key string) (ResearchFixture, bool) {
 	for _, f := range e.sc.Research {

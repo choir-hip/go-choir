@@ -17,7 +17,7 @@ Proof: Uncached tests passed for internal/frontoverlay, internal/isolatedmigrati
 internal/editorial and internal/newsroom. Build cmd/choir-newsroom-replay
 and run it twice from the repository root with no arguments. The outputs
 compared byte for byte with SHA-256
-`331a9e0bd3a67934329f7bdfc8b1a54c0379841db597e592d4cc28599e844491`.
+`b9ab31c491de06beedc1cef7e22c414a839d1ff9d1854ecfbddcb0e2821d1450`.
 Each reported two beat trajectories, two research runs, four publications,
 sixteen predictions and four editions. These are scripted examples.
 No live quality, cost, interruption recovery or rollout claim.
@@ -76,7 +76,11 @@ significant digits before hashing. Ranking and world-machine inputs stay
 at full precision. Build the command with CGO_ENABLED=0 and GOARCH set to
 amd64 and arm64, run each with -scenario internal/newsroom/testdata/sports_geography.json
 and compare stdout. Both Mac binaries produced the pinned hash above.
-The synthetic actor ID supplies the namespace for run, obligation and
-evidence records. Empty fixture lists are omitted from scenario JSON, so
-recreate disposable archives with empty lists. Both desk-name checks passed
-unchanged. Revert this change and regenerate offline receipts to undo.
+The v2 fixture actor is fixture:newsroom:investigator. Its records use
+an independent inquiry namespace. Both desk-name checks passed on the
+prior revision. Four format assertions failed there and now pass in the
+race suite. For v1 source fixtures rename the research field to inquiries,
+change the scenario schema suffix to v2 and replay into a fresh directory.
+V2 emits empty lists explicitly. Never edit a sealed v1 archive to relabel
+it. The v2 reader refuses v1 archives. Revert and regenerate disposable
+receipts from the matching fixture to undo.

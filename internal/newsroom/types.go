@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	ScenarioSchema = "choir.newsroom-offline-scenario.v1"
-	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v1"
-	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v1"
-	ReceiptVersion = 1
+	ScenarioSchema = "choir.newsroom-offline-scenario.v2"
+	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v2"
+	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v2"
+	ReceiptVersion = 2
 )
 
 // Scenario is the sealed offline input: seeded beats, desk policies, fixture
@@ -34,7 +34,7 @@ type Scenario struct {
 	ProminenceGraceSeconds int                             `json:"prominence_grace_seconds,omitempty"`
 	Beats                  []worldmachine.NewsroomBeatSpec `json:"beats"`
 	Policies               []BeatPolicy                    `json:"policies,omitempty"`
-	Research               []ResearchFixture               `json:"research,omitempty"`
+	Research               []ResearchFixture               `json:"inquiries"`
 	Batches                []Batch                         `json:"batches"`
 }
 
