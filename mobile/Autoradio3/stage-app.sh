@@ -1,0 +1,16 @@
+#!/bin/bash
+# Exact resolves within one app root. Both native admission and Web release
+# use this same source tree, including the real locator and voice engine.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+stage=${1:?usage: stage-app.sh new-directory}
+mkdir "$stage"
+cp -R "$here"/{app.json,app.contract,assets,themes} "$stage/"
+node "$here/theme-data.mjs" "$stage/app.contract"
+for source in "$here"/{app,cut,briefing}.ts \
+              "$here"/../AutoradioLab/{reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
+  # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the
+  # rewrite to relative module specifiers, including type re-exports.
+  sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z-]+)\\.ts(['\"])#\\1./\\3\\4#g" \
+    "$source" >"$stage/${source##*/}"
+done

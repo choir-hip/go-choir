@@ -1321,3 +1321,14 @@ encoding at both steps sent p2%252B%252F%253D to the publications endpoint.
 Application Back and browser history are distinct. A reader Back action
 followed by browser Back can still leave the paper visible. The fixture
 tests consecutive browser Back separately from the app's reader Back.
+
+### Exact 3 release source admission
+
+Run `bash mobile/Autoradio3/stage-app.sh "$work/app"` with a new destination
+under a temporary directory. The Web release invokes this same script.
+Use the pinned compiler under the Mac build lock for `exact check web`,
+`exact check ios` and `exact check android` against that directory.
+The stage uses extensionless local imports and type re-exports. Keep
+helpers private in app.ts unless declared as Contract operations.
+The native hosts still refuse the fingerprint FFT. The stage includes
+the real audio path and must never substitute the old diagnostic stub.
