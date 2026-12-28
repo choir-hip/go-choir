@@ -22,3 +22,10 @@ Replaced: Full upserts for changed incidents. New incidents retain them.
 
 Undo: Revert and recreate the disposable stores. Never downgrade in
 place. Older desk readers can mistake unfamiliar deltas for baselines.
+
+Cold compatibility follow-up (yellow). TestMixedCheckpointColdChain writes
+baseline, v1 and v2 records in a temporary guest, closes the store and
+reopens it through the production chain readers. It verifies the legacy
+question key, research reuse and both incident captures, and refuses a
+stale suffix and a future desk schema. The uncached newsroom suite passed
+in 9.582 s. This covers the two loaders, not a live upgrade or downgrade.
