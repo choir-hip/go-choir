@@ -1,0 +1,119 @@
+package agentcore
+
+import (
+	"context"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// Test availability of the evidence, not a new write policy. Check both
+// URLs independently, a different path, recency and rebuilt state.
+func TestRecapturePack(t *testing.T) {
+	rt, judge, owner, computer := clusterRuntime(t, map[string]eventAnswer{}, map[string]string{})
+	ctx := context.Background()
+	urls := []string{"https://www.phoronix.com/news/Linux-7.5-Workqueue", "https://techspeeltuin.nl/technieuws/4294/linux-7-5-krijgt-snellere-cpu-initialisatie-voor-grote-systemen"}
+	first := "Microsoft patch speeds Linux 7.5 boot on large many-core systems"
+	second := "Linux 7.5 trims CPU startup time on large systems"
+	judge.eventJudge.answers[second] = eventAnswer{target: first}
+	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
+		capItem("linux1", first, urls[0], "A workqueue change saves 175 milliseconds on a 640-vCPU Hyper-V guest."),
+		capItem("linux2", second, urls[1], "A change to worker pool scanning reduces boot time by 175 ms."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	docs := storyDocs(t, rt, owner, computer)
+	if len(docs) != 1 {
+		t.Fatalf("seed opened %d stories", len(docs))
+	}
+	original := docs[0].DocID
+	for i := 0; i < 243; i++ {
+		openRoutedStory(t, rt, owner, computer, fmt.Sprintf("churn-%d", i), fmt.Sprintf("Unrelated report %d", i), []string{types.OwnerPrivateLabel("capture")})
+	}
+	recent := rt.eventStoryCandidates(ctx, owner, computer)
+	if len(recent) != 60 {
+		t.Fatalf("recent=%d", len(recent))
+	}
+	for _, r := range recent {
+		if r.DocID == original {
+			t.Fatal("control still recent")
+		}
+	}
+	for _, mode := range []string{"warm", "cold"} {
+		idx := rt.eventIndexFor(owner, computer)
+		if mode == "cold" {
+			idx = &eventIndex{events: map[string]*eventView{}, byCapture: map[string]string{}}
+		}
+		idx.mu.Lock()
+		if err := idx.loadLocked(ctx, rt.store, owner, computer); err != nil {
+			idx.mu.Unlock()
+			t.Fatal(err)
+		}
+		// Single-threaded fixture. Copy matching IDs before any store read.
+		wanted := map[string][]string{}
+		for _, v := range idx.events {
+			for _, m := range v.memberships {
+				if !m.Tentative && (m.URL == urls[0] || m.URL == urls[1] || m.URL == urls[0]+"-headsets") {
+					wanted[m.URL] = append(wanted[m.URL], m.CaptureID)
+				}
+			}
+		}
+		idx.mu.Unlock()
+		for i, raw := range []string{urls[0], urls[1], urls[0] + "-headsets"} {
+			input := capItem(fmt.Sprintf("new-%d", i), second, raw, "640-vCPU Hyper-V guest saves 175 milliseconds")
+			if i == 2 {
+				input = capItem("new-2", "Linux adds headset battery reporting", raw, "Headsets")
+			}
+			now := time.Now().UTC()
+			pack := func(rows []storyCandidate) map[string]string {
+				_, _, alias, _, split := eventPrepareChunk(idx, nil, []eventInput{input}, now, rows)
+				if split || len(alias.stories) != 60 {
+					t.Fatalf("split=%v count=%d", split, len(alias.stories))
+				}
+				return alias.stories
+			}
+			before := pack(recent)
+			rows := recent
+			for _, id := range wanted[raw] {
+				d, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), owner, computer, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !found || (d.Kind != types.DispositionOpen && d.Kind != types.DispositionFeed) || !deskmanifest.IsDocumentInbox(d.Inbox) {
+					continue
+				}
+				doc := docOfStoryRef(d.Inbox)
+				story, ok, err := rt.store.LiveStoryDocument(withKernelReader(ctx), owner, computer, doc)
+				if err != nil || !ok {
+					t.Fatalf("story lookup %v %v", ok, err)
+				}
+				opening, ok, err := rt.storyOpeningIfOfferable(withKernelReader(ctx), owner, computer, story)
+				if err != nil || !ok {
+					t.Fatalf("eligibility %v %v", ok, err)
+				}
+				candidate, ok := storyCandidateOf(story.Document, *opening)
+				if !ok {
+					t.Fatal("missing candidate")
+				}
+				rows = append([]storyCandidate{candidate}, recent[:59]...)
+				break
+			}
+			after := pack(rows)
+			hit := false
+			for _, doc := range after {
+				if doc == original {
+					hit = true
+				}
+			}
+			same := reflect.DeepEqual(before, after)
+			fmt.Printf("join index=%s path=%d counted=%d handles=%d recovered=%v unchanged=%v\n", mode, i, len(wanted[raw]), len(after), hit, same)
+			if hit != (i < 2) || same != (i == 2) {
+				t.Error("unexpected selection")
+			}
+		}
+	}
+}
