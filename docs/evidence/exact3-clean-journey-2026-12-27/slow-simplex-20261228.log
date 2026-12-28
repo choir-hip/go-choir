@@ -1,0 +1,38 @@
+454c67707f3b6052186236d72b2a9ddeddc3f2ea9e4f35adfe6445837a66e077  mobile/Autoradio3/app.ts
+ed1e8d21e2b4d95d02ddd9d0f8c08b160903845b6d30b24cce9801d179f0c513  mobile/Autoradio3/app.contract
+9f87ab358d08276bd1b869165c5a7c7622c9cd5a71d460a90a549f8569fb6368  mobile/Autoradio3/theme-check.mjs
+Chromium c3e89171bc before
+slow Simplex false tRiseIn
+Intermediate build, both exits
+chromium 147.0.7727.15 exact3 no-preference close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]],["exit copy",true,"ease-in",120,[["0",null,"linear"]]]]
+webkit 26.4 exact3 no-preference close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]],["exit copy",true,"ease-in",120,[["0",null,"linear"]]]]
+Final. Run tray-motion-20261228.mjs.txt as .mjs with the following line inserted before p.goto
+ await p.addInitScript(()=>Object.defineProperty(navigator,"deviceMemory",{value:4}))
+chromium 147.0.7727.15 exact no-preference open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact no-preference close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+chromium 147.0.7727.15 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+chromium 147.0.7727.15 exact3 no-preference open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact3 no-preference close [["exit copy",true,"ease-in",120,[["0",null,"linear"]]]]
+chromium 147.0.7727.15 exact3 reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact3 reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact no-preference open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact no-preference close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact3 no-preference open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact3 no-preference close [["exit copy",true,"ease-in",120,[["0",null,"linear"]]]]
+webkit 26.4 exact3 reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact3 reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+chromium theme-check.mjs
+slow Simplex true tFadeIn
+ok slow hosts keep the mark still and fade the tray
+ok slow-only dismissal releases the tray immediately to the renderer
+ok tier one keeps a solid Rothko body without washes
+ok scoped assets, focus and page errors
+webkit theme-check.mjs
+slow Simplex true tFadeIn
+ok slow hosts keep the mark still and fade the tray
+ok slow-only dismissal releases the tray immediately to the renderer
+ok tier one keeps a solid Rothko body without washes
+ok scoped assets, focus and page errors

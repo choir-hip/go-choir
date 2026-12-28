@@ -1392,3 +1392,8 @@ the contract retains the inert sheet for the shared fade duration and
 returns focus immediately. A new visit cancels retirement and keys the
 icon scroller afresh. The staging step reads the four tray frames and
 the two timing choices from AutoradioLab/transitions.contract.
+
+The host tier also selects the reduced frames. Only the system media
+preference suppresses the renderer's exit copy. On a slow host with
+normal system motion, let the renderer run the fade once. Keeping the
+sheet for a manual fade there would produce a second exit.

@@ -504,3 +504,17 @@ and endpoints. The normal exit uses ease-in on the Web Animation effect
 and linear keyframes. These traces measure declared effects, leaving
 frame delivery, live and phone proof open. Revert and use
 `scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+### Share the motion decision on slow devices
+
+Simplex now uses the same slow-host reading as Exact 2 alongside the
+system motion preference. The previous system-only check left the mark
+rotating and the tray rising on a simulated 4 GB device. Only a system
+request needs the retained fade because Web still runs exit animations
+on a slow host. The two causes of reduced motion share the same frames.
+Physical device and live results remain open. Revert and use
+`scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+Both packaged browsers held the idle mark and ran one 160 ms entry and
+one 120 ms exit at simulated 4 GB. See slow-simplex-20261228.log in
+the journey evidence for the paired Exact 2 traces.

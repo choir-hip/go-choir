@@ -245,6 +245,8 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
 }
 
 import { isSlowHost } from '../AutoradioLab/slow-host.ts';
+
+export function slowMotionHost(): boolean { return isSlowHost(); }
 import { groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 

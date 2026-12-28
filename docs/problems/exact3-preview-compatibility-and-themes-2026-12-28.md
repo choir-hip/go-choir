@@ -254,3 +254,11 @@ moving mark missed its parent scene. Use the actual transitions.contract
 keyframes and timing expressions. Check entry, dismissal, interruption,
 focus and the persistent bar. The pinned Web host documents skipping
 exit copies under Reduce Motion. Check what it actually emits.
+
+### Slow hosts still move Simplex
+
+The playing card, tray and rotating mark each read motion independently.
+Exact 2 themes.ts combines the host tier with the system request, while the
+preview tray and mark read only the latter. Check a simulated 4 GB boot
+with normal motion requested. The mark should settle and opening should
+fade without travel. Keep paint transparency independent of motion.

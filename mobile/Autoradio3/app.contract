@@ -570,7 +570,8 @@ component App:
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960
-  derive reduced = viewport.prefersReducedMotion
+  resource slowDevice = slowMotionHost() as shape bool else empty()
+  derive reduced = viewport.prefersReducedMotion || slowDevice
   derive current = trackAt(tracks, index)
   derive upcoming = tracks.slice(index + 1)
   derive hasTrack = current.id != ""
@@ -678,7 +679,9 @@ component App:
     after(trayFadeMs, finishFade)
 
   action closeMenu:
-    if reduced && trayOpen:
+    // Only the OS preference suppresses Web exit copies. A slow host
+    // without that preference already gets the renderer's fade.
+    if viewport.prefersReducedMotion && trayOpen:
       trayFading = true
     else:
       resetLauncher()
