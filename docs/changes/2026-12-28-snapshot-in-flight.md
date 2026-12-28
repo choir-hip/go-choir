@@ -33,3 +33,10 @@ health check counted 18 intake polls and routing progress.
 At 14:59:15 UTC the post-sweep health check passed on af569b8d209b
 at boot minute eight with 138 progress lines, 28 intake polls, 2.67 GiB
 RSS, zero current-boot OOM kills and zero open alerts.
+
+The first observed producer evaluation at 14:56:43 UTC matched the host
+snapshot at sequence 19226563 with 11,500 tail events. At 15:06:43 UTC
+the same snapshot had 13,048 tail events. The producer reported no capture
+in flight, no consecutive refusals and no capture due. At the assumed
+113 events per second the estimate rose from 101.77 to 115.47 seconds
+against a 240-second bound. These are estimates. No restore was timed.
