@@ -178,6 +178,12 @@ order() {
   done
 }
 
+# 9a: an early match closes the pipe before the remaining closure is written.
+reset
+awk 'BEGIN { for (i=0; i<20000; i++) print "/nix/store/unrelated-" i }' >>"$tmp/closure-new"
+run 1200
+want 0 "9a matching binary followed by a large closure"
+
 # 9: the happy path, in order, record last
 reset; run 1200
 want 0 "9 a different system switches"

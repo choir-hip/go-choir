@@ -141,7 +141,8 @@ binaries_in() {
     exe=$(readlink -f "$proc_root/$pid/exe") || return 1
     [[ "$exe" == "$store_prefix"* ]] || return 1
     root="$store_prefix$(printf '%s' "${exe#"$store_prefix"}" | cut -d/ -f1)"
-    printf '%s\n' "$closure" | grep -Fxq -- "$root" || return 1
+    # Drain the closure. An early grep -q exit can fail printf under pipefail.
+    printf '%s\n' "$closure" | grep -Fx -- "$root" >/dev/null || return 1
   done
 }
 # The controller is up on system $1: within the wait every unit is active and
