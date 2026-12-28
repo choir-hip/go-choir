@@ -14,3 +14,12 @@ radio source stays paused on the section change. Static build reports 157
 warnings. No live or device proof yet.
 Replaced: Front-only listing derived from the radio clip join.
 Undo: Revert and publish the previous clean preview.
+
+Review follow-up. Older stories continues a cursor even on an empty page.
+The URL stores the opaque cursor for reload and reader return. The source
+takes its decoded value. A first attempt doubled percent escapes. The
+fixture checks the actual query with punctuation. A menu dismissal on
+the front restores Simplex instead of focusing a control at the top.
+Build warnings increased to 158. Browser Back twice and application Back
+are checked separately. Mixing them can revisit the front.
+All 74 offline Chromium checks passed after these changes.

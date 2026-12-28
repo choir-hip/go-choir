@@ -20,6 +20,7 @@ type PaperSection = { id: string, label: string }
 
 type FrontFeed = {
   sections: PaperSection[]?,
+  next_cursor: string?,
   stories: FrontStory[],
 }
 
@@ -196,9 +197,9 @@ source publicFront() -> FrontFeed:
   url "/api/platform/publications/front?limit=100"
   timeout 15000
 
-source sectionFeed(encoded: string) -> FrontFeed:
+source sectionFeed(encoded: string, cursor: string) -> FrontFeed:
   origin serving
-  url "/api/platform/publications/front?limit=100&section={encoded}"
+  url "/api/platform/publications/front?limit=100&section={encoded}&cursor={cursor}"
   timeout 15000
 
 source publicClips() -> ClipFeed:
@@ -213,7 +214,7 @@ source resolveStory(encoded: string) -> Resolved:
 
 routes nav:
   home "/"
-    paper "/paper" ?section: string = ""
+    paper "/paper" ?section: string = "" & cursor: string = "" identity
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -268,6 +269,7 @@ component App:
   state paperTop = 0
   state paperVisit = ""
   state fromPaper = false
+  state enteringPaper = false
   state paperRestore = 0
   state paperOrigin = ""
   state returnFocus = false
@@ -286,13 +288,16 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive paperOpen = top(nav).name == "paper"
-  derive paperKey = `${top(nav).id}|${sectionId}`
-  derive sectionId = paperOpen ? searchParam(top(nav), "section") : ""
+  derive paperKey = `${top(nav).id}|${sectionId}|${paperCursor}`
+  derive sectionId = paperOpen ? searchParam(top(nav), "section").trim() : ""
+  derive paperCursor = paperOpen ? searchParam(top(nav), "cursor") : ""
+  derive firstFront = sectionId == "" && paperCursor == ""
   resource categories = paperSections(front) as shape PaperSection[] else empty()
-  resource category = sectionFeed(encodeURIComponent(sectionId)) when sectionId != "" as shape FrontFeed else empty()
-  resource listings = paperStories(sectionId == "" ? front : category) as shape Track[] else empty()
-  derive listingBusy = pending(listings) || (sectionId == "" ? pending(front) : pending(category))
-  derive listingError = failed(listings) || (sectionId == "" ? failed(front) : failed(category))
+  resource category = sectionFeed(sectionId, paperCursor) when !firstFront as shape FrontFeed else empty()
+  resource listings = paperStories(firstFront ? front : category) as shape Track[] else empty()
+  derive nextPage = (firstFront ? front.next_cursor : category.next_cursor) ?? ""
+  derive listingBusy = pending(listings) || (firstFront ? pending(front) : pending(category))
+  derive listingError = failed(listings) || (firstFront ? failed(front) : failed(category))
   derive readerOpen = top(nav).name == "reader"
   derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
@@ -344,10 +349,12 @@ component App:
     close("simplex")
 
   action menuClosed:
-    if paperOpen:
+    if enteringPaper && paperOpen:
       focus("paper-radio")
     else:
       focus("simplex-button")
+
+    enteringPaper = false
 
   action chooseTheme(value: string):
     chosenPalette = value
@@ -492,13 +499,17 @@ component App:
   action chooseSection(value: string):
     nav = replace(nav, value == "" ? path("paper") : path("paper") + "?section=" + encodeURIComponent(value))
 
+  action olderStories:
+    nav = replace(nav, path("paper") + "?section=" + encodeURIComponent(sectionId) + "&cursor=" + encodeURIComponent(nextPage))
+
   action reloadListings:
-    if sectionId == "":
+    if firstFront:
       refresh front
     else:
       refresh category
 
   action openPaper:
+    enteringPaper = true
     closeMenu()
     nav = push(nav, path("paper"))
 
@@ -742,7 +753,7 @@ component App:
                   elif listingError:
                     text "Stories couldn’t load." class=theme.read color=theme.fg
                     button "Try again" press=reloadListings min-height=44
-                  elif listings.length == 0:
+                  elif listings.length == 0 && nextPage == "":
                     text "There are no stories here right now." class=theme.read color=theme.muted
                     button "Refresh" press=reloadListings min-height=44
                   else:
@@ -752,6 +763,9 @@ component App:
                           text story.title class=theme.read font-size=(n == 0 ? 29 : 21) font-weight=700 color=theme.fg text-align="left" line-height=1.18
                           if story.dek != "":
                             text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
+
+                  if !listingBusy && !listingError && nextPage != "" && nextPage != paperCursor:
+                    button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
           if e.name == "reader":
             scroll navigationKey=`${e.id}` id="reader-scroll" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":

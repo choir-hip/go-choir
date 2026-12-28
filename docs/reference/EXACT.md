@@ -1312,3 +1312,11 @@ The clean preview opens /paper under the radio and pushes /read for an
 article. On Back, restore the front scroller with scrollBy before calling
 focus on the route-keyed button. Web focus may move an offscreen target
 into view. Applying the saved distance afterwards then overshoots.
+
+An Exact 3 Web source URL interpolates the raw cursor argument with
+percent encoding. Pass the decoded searchParam value to the source.
+Encode it when composing a navigation URL. With an opaque p2+/= fixture,
+encoding at both steps sent p2%252B%252F%253D to the publications endpoint.
+Application Back and browser history are distinct. A reader Back action
+followed by browser Back can still leave the paper visible. The fixture
+tests consecutive browser Back separately from the app's reader Back.

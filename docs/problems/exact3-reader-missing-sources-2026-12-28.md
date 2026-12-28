@@ -51,3 +51,15 @@ dedicated section endpoint used by the existing client. Test a section-only
 story, deep reload, Back and switching to the front without changing audio.
 The API may fail or return an empty section. Do not present front rows
 as a successful section response.
+
+The section scan stops after a bounded search. The platform test for
+rare sections permits zero stories with a continuation. A short or empty
+response cannot establish exhaustion while next_cursor is present. Exercise
+an empty first page, an opaque cursor with URL punctuation, the next page
+and a reader round trip on that page. Keep cursor requests out of radio.
+
+Closing Simplex on a scrolled front failed to return focus to the trigger.
+Only navigating from Simplex to the front should target the Radio control.
+Test Done at a deep offset and two browser Back actions. Mixing an in-app
+Back followed by browser Back can revisit the same front, since Exact
+maintains a separate application stack. That combination remains open.
