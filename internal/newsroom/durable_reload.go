@@ -180,7 +180,10 @@ func loadDeskSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerID
 	if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &probe); err != nil {
 		return nil, fmt.Errorf("decode %s trajectory snapshot schema: %w", deskID, err)
 	}
-	if probe.Schema != durableDeskDeltaSchema {
+	if probe.Schema != "" && !(probe.Schema == durableDeskDeltaSchema || probe.Schema == legacyDeskDeltaSchema) {
+		return nil, fmt.Errorf("unknown desk trajectory schema %q", probe.Schema)
+	}
+	if probe.Schema == "" {
 		var s durableDeskSnapshot
 		if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &s); err != nil {
 			return nil, fmt.Errorf("decode desk trajectory %s: %w", deskID, err)
@@ -211,13 +214,16 @@ func loadDeskSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerID
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return nil, fmt.Errorf("decode %s trajectory snapshot schema: %w", deskID, err)
 		}
-		if p.Schema == durableDeskDeltaSchema {
+		if p.Schema == durableDeskDeltaSchema || p.Schema == legacyDeskDeltaSchema {
 			var d durableDeskDelta
 			if err := json.Unmarshal(raw, &d); err != nil {
 				return nil, fmt.Errorf("decode desk delta %s: %w", deskID, err)
 			}
 			deltasRev = append(deltasRev, &d)
 			continue
+		}
+		if p.Schema != "" {
+			return nil, fmt.Errorf("unknown desk baseline schema %q", p.Schema)
 		}
 		var s durableDeskSnapshot
 		if err := json.Unmarshal(raw, &s); err != nil {
@@ -230,7 +236,9 @@ func loadDeskSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerID
 		return nil, fmt.Errorf("desk trajectory %s has no baseline snapshot", deskID)
 	}
 	for i := len(deltasRev) - 1; i >= 0; i-- {
-		applyDeskDelta(base, deltasRev[i])
+		if err := applyDeskDelta(base, deltasRev[i]); err != nil {
+			return nil, fmt.Errorf("apply desk %s delta: %w", deskID, err)
+		}
 	}
 	return base, nil
 }
@@ -248,7 +256,10 @@ func loadFrontSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerI
 	if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &probe); err != nil {
 		return nil, fmt.Errorf("decode front snapshot schema: %w", err)
 	}
-	if probe.Schema != durableFrontDeltaSchema {
+	if probe.Schema != "" && !(probe.Schema == durableFrontDeltaSchema) {
+		return nil, fmt.Errorf("unknown front trajectory schema %q", probe.Schema)
+	}
+	if probe.Schema == "" {
 		var s durableFrontSnapshot
 		if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &s); err != nil {
 			return nil, fmt.Errorf("decode front trajectory snapshot: %w", err)
@@ -285,6 +296,9 @@ func loadFrontSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerI
 			}
 			deltasRev = append(deltasRev, &d)
 			continue
+		}
+		if p.Schema != "" {
+			return nil, fmt.Errorf("unknown front baseline schema %q", p.Schema)
 		}
 		var s durableFrontSnapshot
 		if err := json.Unmarshal(raw, &s); err != nil {

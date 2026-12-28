@@ -144,3 +144,11 @@ measurements miss request and reuse histories. Exercise fixed-width appends,
 wire round trips, rewritten prefixes and incompatible bases separately.
 A smaller wire delta does not constrain in-memory snapshot construction
 or address incident snapshots.
+
+### Changing incident histories
+
+The same repeated-copy risk exists in desk IncidentsUpsert. Distinguish
+an append to a growing incident from a rewritten field. Check mixed old
+and new records, wrong bases and edits. Current trajectory readers also
+mistake unknown nonempty schema names for untagged baseline snapshots.
+Reject unknown schemas before allowing a new delta format.

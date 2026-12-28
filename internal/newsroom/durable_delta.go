@@ -14,7 +14,8 @@ import (
 
 const legacyEngineDeltaSchema = "choir.newsroom-durable-engine-delta.v1"
 const durableEngineDeltaSchema = "choir.newsroom-durable-engine-delta.v2"
-const durableDeskDeltaSchema = "choir.newsroom-durable-desk-delta.v1"
+const legacyDeskDeltaSchema = "choir.newsroom-durable-desk-delta.v1"
+const durableDeskDeltaSchema = "choir.newsroom-durable-desk-delta.v2"
 const durableFrontDeltaSchema = "choir.newsroom-durable-front-delta.v1"
 
 type durableSliceDelta[T any] struct {
@@ -483,6 +484,7 @@ func toBoolAdds(ids []string) map[string]bool {
 }
 
 type durableDeskDelta struct {
+	IncidentChanges []incidentChange                   `json:"incident_changes,omitempty"`
 	Schema          string                             `json:"schema"`
 	ID              string                             `json:"id"`
 	Slug            string                             `json:"slug"`
@@ -519,11 +521,20 @@ func diffDeskSnapshot(prev, cur *durableDeskSnapshot) *durableDeskDelta {
 	}
 	for _, inc := range cur.Incidents {
 		old, ok := prevInc[inc.ID]
-		if !ok || !jsonBytesEqual(old, inc) {
+		if ok {
+			if !jsonBytesEqual(old, inc) {
+				change := changeIncident(old, inc)
+				if change.Base == "" {
+					d.IncidentsUpsert = append(d.IncidentsUpsert, inc)
+				} else {
+					d.IncidentChanges = append(d.IncidentChanges, change)
+				}
+			}
+		} else {
 			d.IncidentsUpsert = append(d.IncidentsUpsert, inc)
 		}
 	}
-	empty := d.IncidentOrder == nil && len(d.IncidentsUpsert) == 0 && d.Decisions == nil &&
+	empty := len(d.IncidentChanges) == 0 && d.IncidentOrder == nil && len(d.IncidentsUpsert) == 0 && d.Decisions == nil &&
 		d.OpenQuestions == nil && d.Lessons == nil && d.ForecastIDs == nil &&
 		prev.Slug == cur.Slug && prev.Label == cur.Label && jsonBytesEqual(prev.Policy, cur.Policy) &&
 		jsonBytesEqual(prev.TopicEntities, cur.TopicEntities)
@@ -533,12 +544,12 @@ func diffDeskSnapshot(prev, cur *durableDeskSnapshot) *durableDeskDelta {
 	return d
 }
 
-func applyDeskDelta(base *durableDeskSnapshot, d *durableDeskDelta) {
-	if d == nil || base == nil {
-		return
+func applyDeskDelta(base *durableDeskSnapshot, d *durableDeskDelta) error {
+	if base == nil || d == nil || (d.Schema != durableDeskDeltaSchema && !(d.Schema == legacyDeskDeltaSchema && len(d.IncidentChanges) == 0)) || (base.ID != "" && base.ID != d.ID) {
+		return fmt.Errorf("incompatible desk delta")
 	}
-	if d.Schema != "" && d.Schema != durableDeskDeltaSchema {
-		return
+	if err := applyIncidentChanges(base, d); err != nil {
+		return err
 	}
 	base.ID = d.ID
 	base.Slug = d.Slug
@@ -564,6 +575,7 @@ func applyDeskDelta(base *durableDeskSnapshot, d *durableDeskDelta) {
 			}
 		}
 	}
+	return nil
 }
 
 type durableFrontDelta struct {
