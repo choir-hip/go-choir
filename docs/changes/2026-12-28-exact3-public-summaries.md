@@ -43,3 +43,10 @@ A [second run](../evidence/exact3-clean-journey-2026-12-27/headline-refusal-2026
 passed 37 Chromium checks. With no dek and voice assets blocked, choosing
 the headline after an excerpt refusal showed Retry, cleared the narration
 offer and made no further episode request.
+
+Simplex now offers the shared narrator catalogue. Each new cut captures
+the saved preference once. Pausing and resuming retains the original
+audio. Changing the preference alone loads no weights. Heart remains the
+default. The loader test failed before this change and now passes for ten
+IDs and an unknown ID. Browser and live proof pending. Revert and publish
+the prior preview to undo.

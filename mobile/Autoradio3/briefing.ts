@@ -1,10 +1,11 @@
 import { createWebMesmLoader, applyVoiceGainAndJoins, splitSentences, SAMPLE_RATE, SILENT_PEAK, type MesmLoader } from '../AutoradioLab/mesm-tts.ts';
-import { HEART } from '../AutoradioLab/voice-catalog.ts';
+import { resolveVoice } from '../AutoradioLab/voice-catalog.ts';
 
 let loader: MesmLoader | undefined;
-export async function renderBriefing(text: string, signal: AbortSignal, load?: MesmLoader) {
+export async function renderBriefing(text: string, signal: AbortSignal, load?: MesmLoader, id = 'heart') {
   signal.throwIfAborted();
-  const engine = await (load ?? (loader ??= createWebMesmLoader()))(HEART, signal);
+  const voice = resolveVoice(id);
+  const engine = await (load ?? (loader ??= createWebMesmLoader()))(voice, signal);
   const chunks: Float32Array[] = [];
   for (const sentence of splitSentences(text)) {
     signal.throwIfAborted();
@@ -13,7 +14,7 @@ export async function renderBriefing(text: string, signal: AbortSignal, load?: M
     if (pcm.some(v => Math.abs(v) >= SILENT_PEAK)) chunks.push(pcm);
   }
   if (!chunks.length) throw new Error('No audible summary');
-  const pcm = applyVoiceGainAndJoins(chunks, HEART);
+  const pcm = applyVoiceGainAndJoins(chunks, voice);
   const bytes = new Uint8Array(44 + pcm.length * 2);
   const data = new DataView(bytes.buffer);
   const tag = (offset: number, name: string) => bytes.set(new TextEncoder().encode(name), offset);

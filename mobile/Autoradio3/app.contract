@@ -45,6 +45,11 @@ type Fingerprint = {
   seekable_by_bitrate: bool,
 }
 
+type Narrator = {
+  id: string,
+  label: string,
+}
+
 type VerifiedCut = {
   key: string,
   url: string,
@@ -279,6 +284,11 @@ component App:
   state elapsed = 0
   state speed = 1 persist
   state duration = 0
+  state narrator = "heart" persist
+  state cutVoice = "heart"
+  state voicesOpen = false
+  resource voices = narrators() as shape Narrator[] else empty()
+  derive voiceLabel = voices.filter(v => v.id == narrator).at(0)?.label ?? "Heart"
   state playSeq = 0
   state error = ""
   state seeded = false
@@ -322,7 +332,7 @@ component App:
   derive upcoming = tracks.slice(index + 1)
   derive hasTrack = current.id != ""
   derive audioKey = `${current.id}|${playSeq}`
-  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
   derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
   derive clipLength = cutReady ? cut.seconds : max(0, current.end - current.start)
@@ -366,6 +376,7 @@ component App:
     close("simplex")
 
   action menuClosed:
+    voicesOpen = false
     if enteringPaper && paperOpen:
       focus("paper-radio")
     else:
@@ -375,6 +386,14 @@ component App:
 
   action chooseTheme(value: string):
     chosenPalette = value
+
+  action toggleVoices:
+    voicesOpen = !voicesOpen
+
+  action chooseVoice(value: string):
+    narrator = value
+    voicesOpen = false
+    focus("voice-menu")
 
   action chooseMode(value: string):
     appearanceMode = value
@@ -399,13 +418,16 @@ component App:
           elapsed = 0
           duration = 0
           sounded = false
+          cutVoice = narrator
           playSeq = playSeq + 1
         elif status == "Failed" || cutFailed:
           elapsed = 0
           duration = 0
           sounded = false
+          cutVoice = narrator
           playSeq = playSeq + 1
         elif playSeq == 0:
+          cutVoice = narrator
           playSeq = 1
         playing = true
         status = "Starting"
@@ -423,6 +445,7 @@ component App:
       sounded = false
       playing = autoplay
       status = autoplay ? "Starting" : "Paused"
+      cutVoice = narrator
       playSeq = playSeq + 1
     elif tracks.length > 0:
       if !pending(front) && !pending(clips):
@@ -487,6 +510,7 @@ component App:
       sounded = false
       playing = true
       status = "Starting"
+      cutVoice = narrator
       playSeq = playSeq + 1
     elif to == index && !playing:
       togglePlay()
@@ -499,6 +523,7 @@ component App:
       sounded = false
       playing = true
       status = "Starting"
+      cutVoice = narrator
       playSeq = playSeq + 1
 
   action readSummary:
@@ -963,6 +988,12 @@ component App:
                   text (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark") font-size=14 color=(appearanceMode == mode ? theme.paper : theme.fg)
             scroll width="100%" height=400 flex-shrink=1:
               column width="100%" gap=8 padding="0 16px 16px" box-sizing="border-box":
+                button press=toggleVoices id="voice-menu" testId="voice-menu" aria-expanded=voicesOpen appearance="none" min-height=48 width="100%" background-color=theme.paper2 border-radius=8:
+                  text `Next narration · ${voiceLabel}` font-size=16 color=theme.accent font-weight=600
+                if voicesOpen:
+                  for voice in voices key=voice.id:
+                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narrator) min-height=44 width="100%" appearance="none" background-color=(voice.id == narrator ? theme.fg : theme.paper2) border-radius=8:
+                      text voice.label font-size=16 color=(voice.id == narrator ? theme.paper : theme.fg)
                 button press=chooseTheme("default") testId="theme-default" aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
                   text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=theme.fg
                 for card in palettes key=card.id:

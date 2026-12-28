@@ -34,3 +34,15 @@ test('an unlocatable story still has a summary instead of an unusable Play contr
   expect(item.record).toBe('');
   expect(item.episodeTitle).toBe('Story summary');
 });
+
+test('the shared catalogue selects each narrator and rejects foreign IDs', async () => {
+  const { VOICES } = await import('../AutoradioLab/voice-catalog.ts');
+  const seen: string[] = [];
+  for (const id of [...VOICES.map(v => v.id), 'obsolete']) {
+    await renderBriefing('Listen.', new AbortController().signal, async voice => {
+      seen.push(voice.id);
+      return { synth: async () => new Float32Array(2400).fill(0.2) };
+    }, id);
+  }
+  expect(seen).toEqual([...VOICES.map(v => v.id), 'heart']);
+});

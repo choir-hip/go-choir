@@ -3,7 +3,7 @@ import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locat
 
 import { renderBriefing } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
-type Brief = (text: string, signal: AbortSignal) => ReturnType<typeof renderBriefing>;
+type Brief = (text: string, signal: AbortSignal, voice: string) => ReturnType<typeof renderBriefing>;
 type Cut = { key: string; url: string; seconds: number; reason: string };
 
 export function playableClip(record: string) {
@@ -15,7 +15,7 @@ export function playableClip(record: string) {
 }
 
 // The selected row owns the only cut. The queue itself holds no media bytes.
-export function createCutSource(locate: Locate, brief: Brief = renderBriefing) {
+export function createCutSource(locate: Locate, brief: Brief = (text, signal, voice) => renderBriefing(text, signal, undefined, voice)) {
   let active: AbortController | undefined;
   let url = '';
   function dispose() {
@@ -24,13 +24,13 @@ export function createCutSource(locate: Locate, brief: Brief = renderBriefing) {
     if (url) URL.revokeObjectURL(url);
     url = '';
   }
-  async function read(record: string, key: string, words = ''): Promise<Cut> {
+  async function read(record: string, key: string, words = '', voice = 'heart'): Promise<Cut> {
     dispose();
     const refused = (reason: string) => ({ key, url: '', seconds: 0, reason });
     if (!record && words.trim()) {
       const owner = active = new AbortController();
       try {
-        const bytes = await brief(words, owner.signal);
+        const bytes = await brief(words, owner.signal, voice);
         if (owner !== active) return refused('Selection changed.');
         url = URL.createObjectURL(new Blob([bytes], {type:'audio/wav'}));
         return { key, url, seconds:(bytes.length-44)/48000, reason:'' };

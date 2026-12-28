@@ -146,8 +146,13 @@ export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
 
 import { readCut, playableClip } from './cut.ts';
 
-export async function verifiedCut(record: string, key: string, words: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
-  return readCut(record, key, words);
+import { VOICES } from '../AutoradioLab/voice-catalog.ts';
+export function narrators(): {id:string; label:string}[] {
+  return VOICES.map(({id,label}) => ({id,label}));
+}
+
+export async function verifiedCut(record: string, key: string, words: string, voice: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
+  return readCut(record, key, words, voice);
 }
 
 export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
