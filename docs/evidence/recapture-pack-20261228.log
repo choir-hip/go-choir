@@ -1,0 +1,8 @@
+join index=warm path=0 counted=1 handles=60 recovered=true unchanged=false
+join index=warm path=1 counted=1 handles=60 recovered=true unchanged=false
+join index=warm path=2 counted=0 handles=60 recovered=false unchanged=true
+join index=cold path=0 counted=1 handles=60 recovered=true unchanged=false
+join index=cold path=1 counted=1 handles=60 recovered=true unchanged=false
+join index=cold path=2 counted=0 handles=60 recovered=false unchanged=true
+--- PASS: TestRecapturePack (1.36s)
+ok  	github.com/yusefmosiah/go-choir/internal/agentcore	2.009s

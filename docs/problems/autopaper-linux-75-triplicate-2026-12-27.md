@@ -308,3 +308,29 @@ printf '{"Replace":{"%s/internal/agentcore/recapture_join_test.go":"%s/docs/evid
 go test -overlay="$overlay" -count=1 -p 1 -v ./internal/agentcore -run '^TestRecaptureJoin$'
 rm "$overlay"
 ```
+
+### Can the existing event index recover the candidate?
+
+[Disposable replay](../evidence/recapture-pack-20261228.go.txt) and
+[results](../evidence/recapture-pack-20261228.log), Dec 28. The warm
+index and a fresh load from the same guest both retained counted members
+for each original URL. After 243 newer synthetic openings, retrieving the
+disposition, rechecking the live opening and prepending it instead of the
+last recent candidate put the original in all four requests. Both different-path
+controls retained the same story alias map. All six requests fit 60 choices
+without splitting. No provider calls, live routing or restart.
+
+The fixture grows the story list only. It does not simulate losing the event
+from the 1,500-event or 3,000-membership cold window. A production design
+must also handle ambiguous dispositions, rolling pages, URL reuse, the
+displaced 60th choice and multiple competing captures in a shared request.
+Recovery proposes a choice. It cannot decide whether to merge.
+
+Run from the repo root with this disposable Go overlay.
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/agentcore/recapture_join_test.go":"%s/docs/evidence/recapture-pack-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -count=1 -v ./internal/agentcore -run '^TestRecapturePack$'
+rm -f "$overlay"
+```
