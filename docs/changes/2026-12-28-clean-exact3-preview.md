@@ -87,3 +87,14 @@ Back in Chromium and WebKit. Median click to two frames was 31 ms and
 tests and 59 offline Chromium checks. No physical phone or full desktop
 parity claim. Restore the prior preview with scripts/deploy-exact-web
 --site exact3 --rollback.
+
+### Keyboard dismissal and focus (orange)
+
+Replace the manually layered appearance menu and delayed focus task with
+an Exact dialog. Previously Escape left the sheet open and the underlying
+screen remained interactive by keyboard. The old package failed the new
+Escape assertion. The local static build passed in Chromium and WebKit
+with focus on Done, return to Simplex after three dismissal paths and
+native modal ownership. The open-reader scenario and playback fixtures
+passed in Chromium. Physical phone and assistive technology checks remain
+open. Undo by reverting the dialog change and rolling the preview back.

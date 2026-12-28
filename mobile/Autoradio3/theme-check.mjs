@@ -36,11 +36,21 @@ try {
    await id('appearance-menu').waitFor()
    timings.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.markAt)))))))
    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
-   await id('menu-close').click()
+   if(n===0){
+     await page.keyboard.press('Escape')
+     await id('appearance-menu').waitFor({state:'hidden'})
+   } else if(n===1){
+     await page.mouse.click(5,5)
+     await id('appearance-menu').waitFor({state:'hidden'})
+   } else {
+     await id('menu-close').click()
+   }
+   await page.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark')
  }
  console.log('click to two frames ms',timings)
  check(timings.sort((a,b)=>a-b)[2]<200,'Simplex median below 200ms')
  await id('bar-mark').click()
+ check(await id('appearance-menu').evaluate(el=>el.matches(':modal')),'Simplex owns modal focus')
  const paper=()=>id('theme-root').evaluate(el=>getComputedStyle(el).backgroundColor)
  const names=['default','rothko','rothko-daylight','lantern','chrome-pastel','gzhel','signal','liquid-metal','depth','newsprint']
  for(const name of names){

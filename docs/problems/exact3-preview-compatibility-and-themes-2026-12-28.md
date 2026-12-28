@@ -52,3 +52,11 @@ one compilation problem. Compile a literal style per distinct stack and
 select it at each reading surface, including both card labels. Verify
 computed stacks against the source data. A computed stack alone cannot
 show which font a device actually has installed.
+
+### One focus owner for Simplex
+
+The manual overlay draws over the radio but leaves its links and buttons
+focusable. It has no Escape action. Require an opaque modal with native
+keyboard containment, dismissal by Done, outside press or Escape and
+return to the invoking button. Preserve the selected theme and audio.
+Test the pinned host's dialog before writing a keyboard loop.

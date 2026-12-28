@@ -241,7 +241,6 @@ keyframes readerIn:
 component App:
   state chosenPalette = "default" persist
   state appearanceMode = "system" persist
-  state menuOpen = false
   derive darkMode = appearanceMode == "dark" || (appearanceMode == "system" && viewport.prefersColorScheme == "dark")
   // THEME_DATA
   state tracks: Track[] = []
@@ -315,17 +314,15 @@ component App:
   task appendQueue when seeded && sourceReady && additions.length > 0:
     after(1, appendFresh)
 
-  action toggleMenu:
-    if menuOpen:
-      focus("simplex-button")
-    menuOpen = !menuOpen
+  action openMenu:
+    showModal("simplex")
+    focus("menu-done")
 
-  action focusMenuNow:
-    if menuOpen:
-      focus("menu-done")
+  action closeMenu:
+    close("simplex")
 
-  task focusMenu when menuOpen:
-    after(1, focusMenuNow)
+  action menuClosed:
+    focus("simplex-button")
 
   action chooseTheme(value: string):
     chosenPalette = value
@@ -727,7 +724,7 @@ component App:
       // Persistent player bar while reading: playback never depends on the reader view.
       if readerOpen && hasTrack:
         row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
-          button press=toggleMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 align-items="center" justify-content="center" border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
+          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 align-items="center" justify-content="center" border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
             text "△" font-family="system-ui" font-size=26 color=(playing ? theme.accent : theme.muted) animation=(playing && !reduced ? "pulse 1.6s ease-in-out infinite alternate" : "none") aria-hidden=true
           column flex=1 min-width=0 gap=4:
             row align-items="center" gap=8:
@@ -741,18 +738,18 @@ component App:
             text (playing ? "Pause" : "Play") font-family="system-ui" font-size=14 font-weight=700 color=theme.accent aria-hidden=true
 
       if !readerOpen || !hasTrack:
-        button press=toggleMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" z-index=4:
+        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" z-index=4:
           text "△" font-family="system-ui" font-size=30 color=theme.accent aria-hidden=true
 
-      if menuOpen:
-        box position="absolute" inset=0 z-index=8 testId="appearance-menu":
-          button press=toggleMenu aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.4)" appearance="none"
+      dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
+        box position="relative" width="100%" height="100%":
+          button press=closeMenu aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.4)" appearance="none"
           column position="absolute" left=12 bottom="max(12px, env(safe-area-inset-bottom))" width="calc(100% - 24px)" max-width=380 max-height="85%" background-color=theme.paper border-radius=theme.radius box-shadow=theme.shadow overflow="hidden":
             row width="100%" align-items="center" justify-content="space-between" padding="8px 16px" box-sizing="border-box":
               link href="https://choir.news/exact/" testId="full-desktop":
                 text "Full desktop" font-size=14 color=theme.accent
               text "Appearance" class=theme.read font-size=22 font-weight=700 color=theme.fg
-              button "Done" press=toggleMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
+              button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
             row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
               for mode in ["system", "light", "dark"] key=mode:
                 button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 border-radius=8 background-color=(appearanceMode == mode ? theme.fg : theme.paper2) appearance="none":

@@ -1299,3 +1299,11 @@ one literal font-family per distinct trimmed palette stack, including
 fallbacks. The card selector uses its own stack independently of the page. The pinned host
 refused a computed family directly on text. Chromium verified the computed
 family after switching an open article between Signal and Newsprint.
+
+### Simplex keyboard ownership on static Web (2026-12-28)
+
+Use the pinned host's dialog with showModal and close. Its close event
+also runs on Escape. A button filling the space outside the panel gives a
+pointer dismissal path. Keep the audio element outside the dialog. Chromium
+and WebKit both reported :modal and returned focus to the invoking button
+after Escape, the outer button and Done. Native phone behavior is unproved.
