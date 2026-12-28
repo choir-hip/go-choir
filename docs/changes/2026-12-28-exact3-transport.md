@@ -97,3 +97,10 @@ Chromium and WebKit both resolved a queued story on choir.news/exact3/,
 returned focus to the row and preserved selection and count without autoplay.
 See live-read-rows-20261228.log and read-queue-live-20261228.* in the clean journey
 evidence. Live automatic advance and physical devices remain unverified.
+
+The reader-handoff-20261228.log follow-up exercises the same packaged
+5b4db32984 build against a long article. Chromium kept the article mounted
+at its scrolled offset through automatic advance. Back followed that story
+to the on-air reading control. A separate advance moved a Heard story down
+one row and Back followed its identity. All 127 offline checks passed.
+This extends test coverage only. Revert the harness change to undo.

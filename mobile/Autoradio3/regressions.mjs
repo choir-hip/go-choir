@@ -100,6 +100,12 @@ try {
         },
         citations: [],
       };
+      if (story === stories[4]) {
+        const block=resolvedFixture.artifact.render_model[0]
+        resolvedFixture.artifact.render_model=Array.from({length:40},(_,n)=>({
+          ...block,id:'paragraph-'+n,kind:'paragraph',text:'Paragraph '+n+'. A library is staying open later this evening.'
+        }))
+      }
       await request.fulfill({json:resolvedFixture});
     });
     const openStory = () => page.getByTestId('radio-onair-cta').click();
@@ -237,13 +243,39 @@ try {
     await page.goBack()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-heard-read-0',null,{timeout:2500})
     check(await pausedNode.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,savedTime),'browser Back restores Heard focus and paused position')
+    // Fail if advancing replaces the article, resets its scroller or restores focus by index.
+    await page.getByTestId('radio-play').click()
+    await page.waitForFunction(()=>!document.querySelector('audio')?.paused)
+    await page.getByTestId('radio-next-read-0').press('Enter')
+    await page.getByTestId('reader-title').waitFor()
+    const readerNode=await page.getByTestId('reader-page').elementHandle()
+    const y=await readerNode.evaluate(el=>{el.scrollTop=480;return el.scrollTop})
+    check(y>300 && await page.getByTestId('reader-title').innerText()==='Report 4','a long upcoming article is open below the fold')
+    await pausedNode.evaluate(a=>{a.currentTime=a.duration-0.1})
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Report 4' && document.querySelector('audio')?.currentTime>0.1,null,{timeout:10000})
+    check(await readerNode.evaluate((el,y)=>el.isConnected && el.scrollTop===y,y) && page.url()===queuedAddress,'becoming current preserves the reader node, scroll and route')
+    await page.getByTestId('reader-back').click()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-onair-cta',null,{timeout:2500})
+    check((await page.getByTestId('radio-onair-cta').getAttribute('aria-label')).includes('Report 4'),'Back follows the story to the on-air reading action')
+    await page.getByTestId('radio-heard-read-0').press('Enter')
+    await page.getByTestId('reader-title').waitFor()
+    check(await page.getByTestId('reader-title').innerText()==='Report 5','Heard opens the displaced on-air story')
+    await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1})
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-heard-read-1"]')?.textContent.includes('Report 5') && document.querySelector('audio')?.currentTime>0.1,null,{timeout:10000})
+    await page.getByTestId('reader-back').click()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-heard-read-1',null,{timeout:2500})
+    check((await page.getByTestId('radio-heard-read-1').innerText()).includes('Report 5'),'Back restores the same Heard story after a new row arrives')
+    await page.getByTestId('radio-play').click()
+    await page.waitForFunction(()=>document.querySelector('audio')?.paused)
+    const beforeChoice=await page.locator('audio').elementHandle()
+    const beforeChoiceTime=await beforeChoice.evaluate(a=>a.currentTime)
     let hadleyRequests=0
     page.on('request',r=>{if(new URL(r.url()).pathname==='/mesm-tts/voices/hadley.pdn') hadleyRequests++})
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('voice-menu').click()
     await page.getByTestId('voice-hadley').press('Enter')
     await page.getByTestId('menu-close').click()
-    check(!hadleyRequests && await pausedNode.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,savedTime),'choosing Hadley preserves paused narration without loading weights')
+    check(!hadleyRequests && await beforeChoice.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,beforeChoiceTime),'choosing Hadley preserves paused narration without loading weights')
     await page.reload()
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('voice-menu').click()
