@@ -1,0 +1,3 @@
+    k26_probe_test.go:30: route=/ status=200 notice=true vmctl=0 type=text/html; charset=utf-8
+    k26_probe_test.go:30: route=/read?page=%2Fpub%2Ftexture%2Fexample status=200 notice=true vmctl=0 type=text/html; charset=utf-8
+ok  	github.com/yusefmosiah/go-choir/internal/proxy	0.348s

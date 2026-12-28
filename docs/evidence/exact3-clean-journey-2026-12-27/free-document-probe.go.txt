@@ -1,0 +1,35 @@
+package proxy
+
+import (
+	"github.com/yusefmosiah/go-choir/internal/server"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// Before changing public routing, measure whether a free account can enter the
+// player and cited reader without creating a guest or looping on a notice.
+func TestK26FreeDocumentProbe(t *testing.T) {
+	h, store, jwt, n := countingEnv(t)
+	if _, err := store.CreateUser("free-route", "free-route@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetComputerEntitlement("free-route", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	srv := server.NewServer("proxy-test", "0")
+	RegisterRoutes(srv, h)
+	for _, path := range []string{"/", "/read?page=%2Fpub%2Ftexture%2Fexample"} {
+		r := httptest.NewRequest("GET", "https://choir.news"+path, nil)
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		r.AddCookie(&http.Cookie{Name: "choir_access", Value: jwt("free-route")})
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		t.Logf("route=%s status=%d notice=%v vmctl=%d type=%s", path, w.Code, strings.Contains(w.Body.String(), "This account has no cloud computer yet"), n.Load(), w.Header().Get("Content-Type"))
+		if n.Load() != 0 {
+			t.Fatal("unexpected computer creation attempt")
+		}
+	}
+}
