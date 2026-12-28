@@ -183,3 +183,35 @@ eb88296d6d82761f61feb832b98545653c02da453bfb4b0e2c2034152dfd157d related6.json
 dea2e11363a506d07f1c14da8d62f7293e16f8711bd43ce1cafd26d0f7af9cee related8.json
 185ba1e637225b5e02ce8e293c4c8910ea1bc6897fca43d3f07bf15a84a0b4bc related9.json
 ```
+
+## Cross-window check, December 28 at 13:31 UTC
+
+[Replay](front-cross-window-20261228.py.txt) and [results](front-cross-window-20261228.log).
+Run the file with python3 -I from the root using the retained local public
+observations. The log lists newest zero-based rank, comparison sample and
+rank, cosine, cited external URL counts and exact intersection size.
+It includes hashes of the front and the 38 responses fetched by permalink
+from /api/platform/publications/resolve?route=… after candidate selection.
+The raw responses are local only. The script rejects a different revision.
+
+Across 1399 distinct publications, 57 of 100 on the latest page were
+unseen. Two of the 57 matched each other and 15 had peers only outside
+the page at 0.30 with IDF fixed across the union. Those 15 yielded 21
+cross-window pairs. Nine pairs involving five new IDs shared at least
+one exact cited URL. Multiple older versions of the Bundestag story
+account for four of these pairs. They are distinct publication IDs.
+These are candidates for review, not a count of duplicate incidents.
+
+| New rank | Interpretation from title, dek and external citations |
+| --- | --- |
+| 15, 59 | Both citations match an older story for each. Keep the location-data proposal separate from the restricted launch of the wallet. |
+| 45, 56 | Repeat candidates for the German IP retention vote and the return of the Brazilian player. Check whether the return adds a development after the exchange. |
+| 31 and 46 | Same AU official and appeal on Sudan and Ethiopia. Zero common URLs despite 0.642 similarity. Test independently sourced accounts. |
+| 43, 13, 26 | Check Mistral sandbox dates, the Anacron discovery and temple shooting for additional facts. No exact URLs shared with their comparison rows. |
+| 58, 18 | Preserve changed firefighter toll and election stage. A later death or confirmed result matters. |
+| 0, 4 | Different hockey opponents and daily military estimates. Keep separate even with similar wording. |
+| 12, 51 | Negotiation conditions and response to a message, or a leader's statement and a government condemnation, may be different developments. |
+
+Test a union of retrieval methods with editorial decisions downstream.
+The comparisons cannot establish what the router saw. The four samples
+cover only selected times and the threshold misses some paraphrases.

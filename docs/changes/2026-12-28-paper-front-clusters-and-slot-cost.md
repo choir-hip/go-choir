@@ -42,3 +42,11 @@ excluding all three controls. See the Linux triplicate problem record for
 the replay. This replaces an assumption about retrieval with a measured
 case. No live ranking, provider request, grant or publication changed.
 Revert the evidence to undo.
+
+### One-page blind spots (yellow)
+
+Added an offline comparison of five retained samples with resolved citation
+checks. Fifteen newly observed publications had lexical candidates only
+outside the latest front. The replay and counterexamples are linked in
+front-new-pairs-20261228.md. This extends page-only review without changing
+live ranking or joining publications. Revert the evidence to undo.

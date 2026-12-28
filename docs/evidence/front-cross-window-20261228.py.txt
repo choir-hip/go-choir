@@ -1,0 +1,30 @@
+# Offline replay. Run from the repository root, passing this file to python3 -I.
+import runpy,pathlib
+base=pathlib.Path.home()/'.local/share/choir/observations'
+m=runpy.run_path('scripts/paper-front-clusters.py')
+old={}
+for sample in ['paper2333','paper28-1055','paper28-1147','paper28-1232']:
+ for row in m['load_pages'](base/sample):
+  old[row['publication_id']]=(sample,row)
+front=m['load_pages'](base/'paper28-1331')
+fresh={i for i,r in enumerate(front) if r['publication_id'] not in old}
+for row in front:old.pop(row['publication_id'],None)
+rows=front+[r for sample,r in old.values()]
+pairs=m['similarity_pairs'](rows,0.30)
+hits=[(x,i,j) for x,a,b in pairs for i,j in [(a,b),(b,a)] if i in fresh]
+here={i for x,i,j in hits if j<len(front)}
+away={i for x,i,j in hits if j>=len(front)}
+print('union',len(rows),'front',len(front),'new',len(fresh),'same',sorted(here),'outside',sorted(away),'only outside',sorted(away-here))
+
+import json
+def reference(k):
+ r=rows[k]
+ sample=old.get(r['publication_id'],('now',))[0]
+ file=base/'paper28-1331'/f"resolve-{sample}-{r['_rank']}.json"
+ article=json.loads(file.read_bytes())
+ assert article['route']['permalink']==r['route']['permalink']
+ return {ref['url'] for ref in article.get('references',[]) if ref.get('kind')=='cited' and ref.get('target_kind')=='external' and ref.get('url')}
+for x,i,j in sorted(hits,key=lambda e:(e[1],-e[0])):
+ if j in fresh and j<i: continue
+ r=rows[j];a,b=reference(i),reference(j)
+ print(i,old.get(r['publication_id'],('now',))[0],r['_rank'],round(x,3),len(a),len(b),len(a&b))
