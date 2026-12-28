@@ -18,3 +18,10 @@ Real podcast delivery, Safari, background controls, automatic handoff,
 and seven narrated stories independent of clip supply remain unproved.
 Replaced: Raw episode fragments in the off-route prototype only.
 Undo: Revert the adapter commit. No live routing or account changes.
+
+The follow-up captured hashes of the two transient public JSON inputs
+and repeated the aggregate browser observation. Raw feed contents were
+not retained in git. The 26-check browser run verified a new range request,
+distinct object URL, active playback and elapsed time inside the new cut
+after terminal refill. The unit run now checks active URL replacement
+and a valid episode record missing its fingerprint.

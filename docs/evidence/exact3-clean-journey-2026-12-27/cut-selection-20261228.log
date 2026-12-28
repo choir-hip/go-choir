@@ -1,0 +1,27 @@
+ok: empty overlap: UI states no overlap instead of loading forever
+ok: empty overlap: no invented track
+ok: empty overlap: empty Playing Next is explicit
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: Pause and resume reuse one verified cut
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: ignored Range refused without episode playback
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+offline fixtures: PASS (live stale-response test excluded)

@@ -86,13 +86,18 @@ try {
     await page.goto(base + '/');
     await page.waitForSelector('[data-testid="radio-onair-title"]');
     check(ranges === 0, 'loading the front requests no episode bytes');
+    let previousURL = '';
     for (let i = 0; i < 2; i++) {
+      const previousRanges = ranges;
       await page.locator('[data-testid="radio-play"]').click();
       await page.waitForFunction(() => {
         const a = document.querySelector('audio');
         return a?.src.startsWith('blob:') && a.currentTime > 0 && !a.paused && Math.abs(a.duration - 30) < 0.2;
       }, null, {timeout: 8000});
       check(Math.abs(offsets.at(-1) - 7.3) < 0.2, 'shifted episode matched and only the 30-second cut plays');
+      const nextURL = await page.locator('audio').evaluate(a => a.src);
+      check(nextURL !== previousURL && ranges > previousRanges, 'each start owns a newly verified URL');
+      previousURL = nextURL;
       if (i === 0) {
         const player = page.locator('audio');
         const before = await player.getAttribute('src');
@@ -108,13 +113,20 @@ try {
         clipRows.push({ ...clip, clip_id: 'two', story: { ...clip.story, route } });
       }
       await page.locator('audio').evaluate(a => { a.currentTime = a.duration - 0.08; });
-      await page.waitForTimeout(600);
+      await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Finished', null, {timeout:5000});
     }
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
     await page.waitForSelector('[data-testid="radio-next-0"]', {timeout: 3000});
     check((await page.locator('[data-testid="radio-next-0"]').innerText()).includes('Later'), 'terminal advance discovers new supply');
+    const beforeLater = ranges;
     await page.locator('[data-testid="radio-play"]').click();
-    await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0, null, {timeout: 8000});
+    await page.waitForFunction(old => {
+      const a = document.querySelector('audio');
+      return a?.src.startsWith('blob:') && a.src !== old && !a.paused &&
+        a.currentTime > 0 && a.currentTime < a.duration &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air';
+    }, previousURL, {timeout: 8000});
+    check(ranges > beforeLater, 'Later fetched its own verified audio');
     check(await page.locator('[data-testid="radio-onair-title"]').innerText() === 'Later', 'Play selects the newly available row');
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'selecting the new row preserves Heard');
     await page.locator('[data-testid="radio-onair-cta"]').click();
