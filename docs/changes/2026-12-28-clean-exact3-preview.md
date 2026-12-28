@@ -218,3 +218,12 @@ Median click through two frames took 31 and 72 ms respectively, with one
 238 ms WebKit sample. These are automated measurements. A one-second
 phone delay remains unexplained. The preview does not install Exact 2's
 slow-host detection script. The tier-one check supplies the signal itself.
+
+The second swap published 08a3672398. Both public browsers passed paging,
+whitespace, reopening, theme, Paper and reader playback checks. The 34 idle
+and 28 transition poses still agreed. Click medians were 31 ms in Chromium
+and 55 ms in WebKit. See tray-live-20261228.log and simplex-exact2 and
+simplex-exact3 captures at 390 by 844. The captures compare launcher layout,
+not identical feed content. Settings now pads the palette name. The remaining
+differences include the sheet material, quick-link fields, title metrics,
+bar controls and private destinations.

@@ -1,0 +1,36 @@
+Public Chromium after second swap
+LIVE PAPER HEALTH: OK
+ok all 46 vertices agree with the Exact 2 resting pose
+ok all 46 vertices agree with the Exact 2 tray pose
+click to two frames ms [ 30, 31, 31, 30, 31 ]
+ok launcher handle dismisses without a Settings header
+ok launcher dock stays below the scroller on short screens
+ok whitespace keeps page two and its indicator together
+ok second launcher page opens Choir Desk
+ok reopening shows the first physical page
+ok scoped assets, focus and page errors
+Verified /exact3/ 08a36723987937cab53263af7be67bb9c7c30797
+Public WebKit
+ok all 46 vertices agree with the Exact 2 resting pose
+ok all 46 vertices agree with the Exact 2 tray pose
+click to two frames ms [ 72, 83, 55, 50, 51 ]
+ok launcher handle dismisses without a Settings header
+ok launcher dock stays below the scroller on short screens
+ok whitespace keeps page two and its indicator together
+ok second launcher page opens Choir Desk
+ok reopening shows the first physical page
+ok scoped assets, focus and page errors
+chromium paper PASS public summary playing, focus, address, Heard
+chromium reader PASS public summary playing, focus, address, Heard
+webkit paper PASS public summary playing, focus, address, Heard
+webkit reader PASS public summary playing, focus, address, Heard
+chromium public-motion
+poses 34 worst coordinate error 5.684341886080802e-14
+webkit public-motion
+poses 34 worst coordinate error 5.684341886080802e-14
+chromium public-tray-motion
+poses 28 worst coordinate error 1.1368683772161603e-13
+webkit public-tray-motion
+poses 28 worst coordinate error 5.684341886080802e-14
+chromium { touchToClick: 1, clickToFrames: 74, navigationToTouch: 581 }
+webkit { touchToClick: 1, clickToFrames: 256, navigationToTouch: 485 }
