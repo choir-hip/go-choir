@@ -34,3 +34,12 @@ was refused by static Web. Try the documented conditional class with two
 literal family styles. Fail if the picker and reading surface diverge, if
 switching back retains sans, or if changing appearance remounts audio.
 This only covers the first family in each shared reading stack.
+
+### Empty front during appearance verification
+
+Intercepting only the public front with an empty stories array on the deployed
+2f806ba4ee shell produced a 3500 ms timeout waiting for radio-onair-title
+after a passing Simplex measurement. The check assumed a populated front.
+Check the rendered empty message too, identify the card by its name and
+distinguish a skipped reader journey from a successful one. A failed feed
+must still be reported as a failure by live verification.

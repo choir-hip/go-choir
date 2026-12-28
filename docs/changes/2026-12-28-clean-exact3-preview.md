@@ -54,3 +54,13 @@ rehearsal, the public Chromium run and a separate public WebKit run on
 opened, reloaded and closed a public story. The brand masthead stays serif.
 Reading family applies to article text, story titles and palette names.
 This does not test an installed iPhone or the full desktop launcher.
+
+### Appearance verification with an empty front (yellow)
+
+The release check now reads the displayed radio heading and identifies
+each palette name directly instead of guessing by font size. Preview paths
+come from BASE. Against the public 2f806ba4ee build the populated journey
+passed through story reload and Back. Intercepting the front with an empty
+stories array reproduced the old heading timeout. The updated check passed
+appearance and explicitly skipped the reader in that case. A simulated 503
+failed verification. Revert the check to undo. No client or routing change.

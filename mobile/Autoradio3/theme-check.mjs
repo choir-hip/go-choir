@@ -1,5 +1,5 @@
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
-// root-relative modules, and a deep link escaping the preview.
+// empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
 import fs from 'node:fs'
 import path from 'node:path'
 const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
@@ -7,6 +7,8 @@ const { chromium } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.
 const browser = await chromium.launch()
 const root = process.env.STATIC_WEB
 const base = process.env.BASE || 'https://choir.news/exact3/'
+const prefix=new URL(base).pathname
+if(!prefix.endsWith('/') || prefix==='/') throw Error('Expected isolated preview directory')
 try {
  const page = await browser.newPage({viewport:{width:390,height:844},colorScheme:'light'})
  page.setDefaultTimeout(3500)
@@ -15,17 +17,17 @@ try {
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
  page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
- page.on('response',r=>{if(new URL(r.url()).pathname.startsWith('/exact3/') && r.status()>=400)errors.push('missing preview resource')})
+ page.on('response',r=>{if(new URL(r.url()).pathname.startsWith(prefix) && r.status()>=400)errors.push('missing preview resource')})
  if(root) await page.route('**/*',r=>{
    const p=new URL(r.request().url()).pathname
    if(p.startsWith('/api/'))return r.fulfill({json:p.includes('resolve')?{route:{bare:'/pub/test',permalink:'/pub/test/v1'},title:'Test',artifact:{render_model:[]}}:p.includes('clips')?{clips:[]}:{stories:[]}})
-   if(!p.startsWith('/exact3/')) return r.abort()
-   const file=path.resolve(root,p.slice(8)||'index.html')
+   if(!p.startsWith(prefix)) return r.abort()
+   const file=path.resolve(root,p.slice(prefix.length)||'index.html')
    return file.startsWith(root+'/') && fs.existsSync(file) && fs.statSync(file).isFile()?r.fulfill({path:file}):r.fulfill({path:path.join(root,'shell.html')})
  })
  await page.goto(base)
  await id('bar-mark').waitFor()
- const brushes=()=>page.waitForFunction(()=>[...document.images].filter(i=>i.src.includes('/exact3/assets/brush/') && i.naturalWidth>0).length>=3)
+ const brushes=()=>page.waitForFunction(prefix=>[...document.images].filter(i=>new URL(i.src).pathname.startsWith(prefix+'assets/brush/') && i.naturalWidth>0).length>=3,prefix)
  await brushes()
  const timings=[]
  for(let n=0;n<5;n++){
@@ -51,9 +53,11 @@ try {
      await page.waitForFunction(hex=>{const e=document.createElement('div');e.style.color=hex;return getComputedStyle(document.querySelector('[data-testid=theme-root]')).backgroundColor===e.style.color},expected)
    }
    const family=doc.type.read.split(',')[0]
-   const heading=root?'radio-no-overlap':'radio-onair-title'
-   if(name!=='default') check(await id('theme-'+name).evaluate((el,f)=>[...el.querySelectorAll('*')].some(n=>n.childElementCount===0 && n.textContent.trim() && getComputedStyle(n).fontFamily.startsWith(f) && parseFloat(getComputedStyle(n).fontSize)===17),family),name+' card reading family')
-   check(await id(heading).evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' selected reading family')
+   const heading=id('radio-onair-title').or(id('radio-no-overlap')).or(id('radio-empty'))
+   await heading.waitFor({timeout:20000})
+   if(await id('radio-empty').count()) throw Error('Public front failed')
+   if(name!=='default') check(await id('theme-'+name).getByText(doc.name,{exact:true}).evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' card reading family')
+   check(await heading.evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' selected reading family')
    check(await id('theme-'+name).getAttribute('aria-pressed')==='true',name+' selected in both modes')
  }
  await id('mode-system').click()
@@ -76,16 +80,22 @@ try {
  if(!root) {
    // A public revision can change mid-check. Compare the stable route.
    page.setDefaultTimeout(20000)
-   await id('radio-onair-cta').click()
-   await id('reader-title').waitFor()
-   const address=new URL(page.url())
-   check(address.pathname==='/exact3/read' && !!address.searchParams.get('page'),'public story address')
-   await page.reload()
-   await id('reader-title').waitFor()
-   check(page.url()===address.href,'same public story after reload')
-   await id('reader-close').click()
-   await id('radio-onair-cta').waitFor()
-   check(new URL(page.url()).pathname==='/exact3/','back to public radio')
+   await id('radio-onair-cta').or(id('radio-no-overlap')).or(id('radio-empty')).waitFor()
+   if(await id('radio-empty').count()) throw Error('Public front failed')
+   if(await id('radio-no-overlap').count()) {
+     console.log('SKIP public reader journey (empty front)')
+   } else {
+     await id('radio-onair-cta').click()
+     await id('reader-title').waitFor()
+     const address=new URL(page.url())
+     check(address.pathname===prefix+'read' && !!address.searchParams.get('page'),'public story address')
+     await page.reload()
+     await id('reader-title').waitFor()
+     check(page.url()===address.href,'same public story after reload')
+     await id('reader-close').click()
+     await id('radio-onair-cta').waitFor()
+     check(new URL(page.url()).pathname===prefix,'back to public radio')
+   }
  }
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))
 } finally {await browser.close()}
