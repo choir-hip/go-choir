@@ -29,3 +29,33 @@ print(len(rows),len(p),sum(x>=.45 for x,i,j in p))
 for x,i,j in p[:10]: print(round(x,4), rows[i]['_rank'],rows[j]['_rank'],rows[i]['title'], '|',rows[j]['title'])
 PY
 ```
+
+## What the public related-story service found
+
+Exploratory follow-up at 11:00 UTC, after seeing the titles. Requested
+/api/platform/publications/related with each original bare route and limit=5.
+Matched links by publication_id. All five responses were non-partial.
+
+| From → to (page0 positions) | Link position | Reason |
+|---|---:|---|
+|11 → 94 and 94 → 11|1 each|semantic|
+|14 → 20 and 20 → 14|1 each|semantic|
+|20 → 32|4|semantic|
+|6 → 77|absent from five|unknown|
+
+Both likely repeats were discoverable in both directions at read time.
+Every matched link reported zero shared events, sources, citers and entities.
+The service found the Russian reaction to the strike too. Do not use a
+semantic link alone to merge. The publication decision could have preceded
+these results. Check the earlier publication's visibility, candidate list
+and disposition at write time before attributing a cause to BM25 or vectors.
+
+Local observation hashes (paper28-1055):
+
+```
+b301930b54f0fde4a903e69ce0077681e524a9c5f05a0ef2b2a63d279ca75cdb  related11.json
+3fbe3a56d65b005b1371ca01663b3d48c3740f1201f627f2c03ec1b11710cb5e  related14.json
+3b5cf23f4ce52c6a3bdca07b9f1c419cfbf5d60e96c72a028c396591bc015d1c  related20.json
+d542e56e2c14f325d9feeeb1eddb0b3d82dbf6518c996b87ef547e2df54eb35c  related6.json
+d19dceff0e65099243674b5f16bd082c563ed4b6c12db947c5f94bc7f04d8cc5  related94.json
+```
