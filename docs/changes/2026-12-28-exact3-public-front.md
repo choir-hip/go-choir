@@ -151,3 +151,14 @@ summary playback, including focus and Heard. Simplex click to two frames
 took 30–63 ms in ten desktop samples. See live-portable-20261228.log and
 paper-play-portable-20261228.log in the same directory. Undo with
 scripts/deploy-exact-web --site exact3 --rollback.
+
+### Share the actual source stage across host checks
+
+The Web release and native checks now use stage-app.sh. This replaces
+Web-only staging and removes the need to edit imports or hide an export
+in a diagnostic copy. Queue tests go through the same fingerprint checks
+as the client. The new export assertion failed first. All 28 Bun tests
+then passed including a staged import and real clip match. Web check
+passed. Both phone checks reach the fingerprint FFT and refuse it.
+Android also refuses fastSeek, scrollBy and two background-image uses.
+Packaged and deployed verification pending. Revert and republish to undo.

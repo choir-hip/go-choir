@@ -1,13 +1,19 @@
 import { expect, test } from 'bun:test';
-import { paperChoices, previousRevision, revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
+import { paperChoices, previousRevision, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
 });
+// A structurally valid pair of packed templates. No audio is fetched.
+const template = Buffer.from([1, 8, 0, 120, ...new Uint8Array(960)]).toString('base64');
+const fingerprint = {version:1, head:template, tail:template, head_at:10, tail_at:28,
+  start:10, end:40, bitrate_kbps:128, seekable_by_bitrate:true};
+const matchedClips = (...args: Parameters<typeof prepareQueue>) =>
+  prepareQueue(...args).filter(track => track.record !== '');
 const clips = (version: number, route: string, id = 'clip-1') => ({
   generated_at: '2026-12-27T20:09:00Z',
   clips: [{
-    clip_id: id,
+    clip_id: id, fingerprint,
     story: { route, version, title: 'Clip title' },
     show: 'Show',
     episode_title: 'Episode',
@@ -20,15 +26,15 @@ const clips = (version: number, route: string, id = 'clip-1') => ({
 });
 
 test('clip source version stays separate from the front article revision', () => {
-  const queue = prepareClips(front(4, '/pub/texture/caricom') as never, clips(3, '/pub/texture/caricom') as never);
+  const queue = matchedClips(front(4, '/pub/texture/caricom') as never, clips(3, '/pub/texture/caricom') as never);
   expect(queue).toHaveLength(1);
   expect(queue[0].clipVersion).toBe(3);
   expect(queue[0].articleRevision).toBe(4);
   expect(queue[0].title).toBe('Front title');
 });
 
-test('empty front/clip overlap produces no queue and no invented track', () => {
-  const queue = prepareClips(front(1, '/pub/texture/front-only') as never, clips(1, '/pub/texture/clip-only') as never);
+test('empty front/clip overlap produces no invented excerpt', () => {
+  const queue = matchedClips(front(1, '/pub/texture/front-only') as never, clips(1, '/pub/texture/clip-only') as never);
   expect(queue).toEqual([]);
 });
 
@@ -45,7 +51,7 @@ test('front order survives beyond the sample, with one entry per route and clip'
   const routes = Array.from({ length: 12 }, (_, i) => '/pub/test/' + i);
   const stories = routes.flatMap(r => front(2, r).stories);
   const matches = routes.flatMap(r => clips(1, r, r).clips).reverse();
-  const queue = prepareClips({stories: [stories[0], ...stories, ...front(1, '/alias').stories]},
+  const queue = matchedClips({stories: [stories[0], ...stories, ...front(1, '/alias').stories]},
     {generated_at: '', clips: [...matches, ...clips(1, '/alias', routes[0]).clips]});
   expect(queue.map(t => t.route)).toEqual(routes);
   expect(queue.slice(1).length).toBeGreaterThanOrEqual(7);
@@ -56,14 +62,14 @@ test('malformed cuts cannot take a route or fall through to full episodes', () =
   const good = clips(1, r, 'good').clips[0];
   const bad = [{start: -1}, {end: 10}, {end: NaN}, {start: Infinity}, {clip_id: ''}]
     .map(fields => ({...good, clip_id: 'bad', ...fields}));
-  expect(prepareClips(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
-  expect(prepareClips(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
+  expect(matchedClips(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
+  expect(matchedClips(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
 });
 
 test('fall through to a distinct cut when a previous route used the first ID', () => {
   const stories = ['/a', '/b', '/b'].flatMap(r => front(1, r).stories);
   const cuts = [['/a','x'], ['/b','x'], ['/b','y'], ['/b','z']].flatMap(([r,id]) => clips(1,r,id).clips);
-  expect(prepareClips({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
+  expect(matchedClips({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
 });
 
 // An external reference must not spoof its host, inject a scheme, repeat
@@ -156,4 +162,34 @@ test('Paper joins queue roles once, using the actual queued rendition', () => {
     ['Play summary now','Play summary next'],
   ]);
   expect(choices.map(c=>c.route)).toEqual(rows.map(r=>r.route));
+});
+
+test('the Contract entry exposes only the full queue operation for matching', async () => {
+  expect(await import('./app.ts')).not.toHaveProperty('prepareClips');
+  const route = '/pub/texture/missing-template';
+  const feed = clips(1, route);
+  const row = {...feed.clips[0], fingerprint:undefined};
+  const queue = prepareQueue(front(2, route), {...feed, clips:[row]});
+  expect(queue).toHaveLength(1);
+  expect(queue[0]).toMatchObject({route, record:'', clipVersion:0});
+});
+
+test('release stage resolves the real clip and narration imports within its root', async () => {
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {execFileSync} = await import('node:child_process');
+  const temp = mkdtempSync(join(tmpdir(), 'exact3-stage-'));
+  try {
+    const root = join(temp, 'app');
+    execFileSync('bash', [join(import.meta.dir, 'stage-app.sh'), root]);
+    const staged = await import(join(root, 'app.ts'));
+    const route = '/pub/texture/staging';
+    expect(staged.prepareQueue(front(2, route), clips(1, route)))
+      .toEqual(prepareQueue(front(2, route), clips(1, route)));
+    expect(staged.narrators().length).toBeGreaterThan(1);
+    expect(staged).not.toHaveProperty('prepareClips');
+  } finally {
+    rmSync(temp, {recursive:true, force:true});
+  }
 });

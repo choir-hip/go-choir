@@ -76,7 +76,7 @@ type DisplayBlock = {
   level: number;
 };
 
-export function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
+function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
   const byStory = new Map<string, Clip[]>();
   for (const clip of clips.clips) {
     const route = clip.story?.route || "";
