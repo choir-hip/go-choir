@@ -643,3 +643,8 @@ Reduce Motion and zero SVG extent error. See radio-height-20261228.log.
 Run the adjacent probe as .mjs with FRONTEND, THEME_BROWSER and optionally
 STATIC_WEB, with public stories. Device and live proof pending. Revert
 and restore the previous exact3 package to undo.
+
+The initial clean run failed the shared paint assertion. The yellow
+fixture update waits for the viewport to match the populated list
+and the full paint to arrive. The same package then passed 181 checks
+(see height-ready-20261228.log). Revert the test change to undo.

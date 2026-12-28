@@ -94,7 +94,13 @@ try {
     await page.reload()
     await page.getByTestId('radio-next-6').waitFor({timeout:5000})
     const queueField=page.getByTestId('radio-queue-card')
-    await queueField.locator('path').first().waitFor({state:'attached',timeout:3000})
+    await page.waitForFunction(()=>{
+      const view=document.querySelector('[data-testid=radio-axis-view]')
+      const rows=document.querySelector('[data-testid=radio-queue]')
+      const field=document.querySelector('[data-testid=radio-queue-card]')
+      return view && rows && rows.clientHeight>400 && view.clientHeight===rows.clientHeight &&
+        field?.querySelectorAll('path').length===9 && field.querySelector('[data-testid=field-strokes]')
+    },null,{timeout:3000})
     check(await queueField.evaluate(el=>{
       const panel=el.parentElement
       const rows=panel.querySelectorAll('[data-testid=radio-next-0],[data-testid=radio-heard-section]')

@@ -1,0 +1,8 @@
+706999fe1758e38ef743622c6d43b029aa48db15888c0ae1a8b02211f2660517  mobile/Autoradio3/regressions.mjs
+Initial clean verification at 3701de268
+Error: regression failed: Up next and Heard share one painted queue
+Same package after waiting for settled height and coats
+ok: Up next and Heard share one painted queue
+ok: Radio axis uses Exact 2 height timing
+offline fixtures: PASS (live stale-response test excluded)
+181

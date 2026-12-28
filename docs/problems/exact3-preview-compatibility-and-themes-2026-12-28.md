@@ -354,3 +354,8 @@ height over 200 ms with ease. Measure both lists independently so the
 animated container cannot feed its own height back into the target.
 Check the timing, intermediate paint extent, final height, expansion,
 reader focus, and immediate reduced-motion changes.
+
+The first clean build reached a path before the initial field finished
+growing. A short field may have only four coats. Require the viewport
+to match the full list and all nine paths and strokes to arrive before
+checking the settled card. Keep the intermediate-frame probe separate.
