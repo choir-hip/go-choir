@@ -604,3 +604,8 @@ With 99 upcoming stories the initial 390 px queue measured 606 px in
 Chromium and 603 in WebKit. See radio-rows-20261228.log. Run the adjacent
 probe as .mjs with FRONTEND, STATIC_WEB and THEME_BROWSER set for each
 browser. Live and device checks pending. Revert and roll back exact3.
+
+The Rothko list drops the ten-point row gap. Read now announces the
+metadata inside the button alongside the full title. The compact draft
+failed this check. All 169 Chromium checks passed after the correction
+(see row-label-20261228.log). Same rollback.

@@ -1,0 +1,8 @@
+Previous compact build a88d4c841
+Error: regression failed: Read announces the visible queue metadata
+Candidate sources and packaged Chromium regressions.mjs
+4081fdb75437e48556a178f01b93dc7fa193784cf298a4c6c5d0277ce63a4b6e  mobile/Autoradio3/app.contract
+2e3b1c1de4ee3e44f8f6949fc81e17882e72e83a3bd9f973ce73ef5f3d0ec0fe  mobile/Autoradio3/regressions.mjs
+ok: Read announces the visible queue metadata
+offline fixtures: PASS (live stale-response test excluded)
+169

@@ -73,6 +73,7 @@ try {
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
+    check(await page.getByTestId("radio-next-read-0").getAttribute("aria-label").then(label=>label.includes("Story summary")),"Read announces the visible queue metadata")
     for(const width of [320,390,430]){
       await page.setViewportSize({width,height:932})
       for(const n of [0,1]){

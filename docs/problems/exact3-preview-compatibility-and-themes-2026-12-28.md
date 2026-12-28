@@ -318,3 +318,7 @@ and 28 px of padding account for 160 px per ordinary row. Exact 2 uses
 64 px rows with horizontal actions. Check the first and later rows,
 44 px targets, narrow screens, names, reading and playback. Keep the
 preview's separate Play next action and the complete queue.
+
+Moving metadata into the Read button hides it behind the explicit
+accessible name. Include the visible summary kind or show and duration
+in that name. Check the summary kind before shipping.
