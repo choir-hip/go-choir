@@ -480,6 +480,8 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		}
 		return intents[i].RecordID < intents[j].RecordID
 	})
+	e.interruptedCaptures = make(map[string]*captureState)
+	e.interruptedSources = make(map[string]string)
 	for _, rec := range intents {
 		var intent durableBatchIntent
 		if err := json.Unmarshal([]byte(rec.Observation.Excerpt), &intent); err != nil {
@@ -490,6 +492,21 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		}
 		if got := shaHex(mustJSON(intent.Batch)); got != intent.BatchDigest {
 			return fmt.Errorf("batch intent %s digest %s does not match input %s", rec.RecordID, intent.BatchDigest, got)
+		}
+		_, interrupted := e.interruptedBatches[intent.BatchID]
+		if interrupted || !e.processedIDs[intent.BatchID] {
+			for _, d := range intent.Batch.Deliveries {
+				id := d.CaptureID
+				if e.captures[id] != nil || e.interruptedCaptures[id] != nil {
+					continue
+				}
+				e.interruptedCaptures[id] = &captureState{captureID: id, digest: deliveryDigest(d)}
+				d.CaptureID = ""
+				key := deliveryDigest(d)
+				if _, seen := e.interruptedSources[key]; !seen {
+					e.interruptedSources[key] = id
+				}
+			}
 		}
 		if e.processedIDs[intent.BatchID] {
 			if prev := e.batchDigests[intent.BatchID]; prev != "" && prev != intent.BatchDigest {

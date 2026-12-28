@@ -86,3 +86,12 @@ Previously a retry could acknowledge speculative state. TestFailedBatchRequiresR
 failed at four boundaries before the fix. The full local newsroom suite passed
 afterward. Revert this correction to undo it. Interrupted identity and attribution,
 concurrent isolation and growth of active incident records remain unproved.
+
+Interrupted input identity. Rebuild a separate duplicate index from validated
+interrupted intents on reopen. This prevents a new batch ID from replaying the
+same capture without admitting unpublished input to research. A changed ID
+and unchanged source content count as a repost. Changed reporting at that URL
+under a new capture ID remains eligible. The failure-first regression observed
+a new incident and one research call before this change. The full local
+newsroom package passed, including four redeliveries across reopen. This is
+offline proof only. Revert the identity change to undo it.

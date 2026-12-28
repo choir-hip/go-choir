@@ -789,3 +789,53 @@ func TestFailedBatchRequiresReopen(t *testing.T) {
 		})
 	}
 }
+
+// A restart closes work, but does not erase the accepted input identity.
+// A new envelope must not cause a repeat wake, nor hide changed content.
+func TestInterruptedCaptureAcrossBatchIDs(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	b := sc.Batches[1]
+	e := openDurableWithHooks(t, sc, dir, true, newCountingResearchExecutor(), crashHooks("after_intent", b.ID, "arena-closure-cause"))
+	if err := e.ProcessBatch(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ProcessBatch(ctx, 1); !errors.Is(err, errCrashInjected) {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"duplicate_capture", "conflict", "duplicate_source", "material"} {
+		exec := newCountingResearchExecutor()
+		e = openDurableWithHooks(t, sc, dir, false, exec, nil)
+		cb := batchToCaptureBatch(b)
+		cb.ID = fmt.Sprintf("new-envelope-%d", i)
+		cb.At = b.At.Add(time.Duration(i+1) * time.Minute)
+		cb.Captures = cb.Captures[:1]
+		if i == 1 {
+			cb.Captures[0].Title += " changed"
+		}
+		if i == 2 {
+			cb.Captures[0].CaptureID = "new-source-copy"
+		}
+		if i == 3 {
+			cb.Captures[0].CaptureID = "updated-source"
+			cb.Captures[0].Title += " reopened after inspection"
+		}
+		n := len(e.deliveryOutcomes)
+		if err := e.Adapter().Submit(ctx, cb); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.deliveryOutcomes[n:]; len(got) != 1 || got[0].Status != want || got[0].Material != (want == "material") || (want != "material" && exec.total() != 0) {
+			t.Fatalf("want %s, got %+v calls=%d", want, got, exec.total())
+		}
+		if _, ok := e.captures[b.Deliveries[0].CaptureID]; ok {
+			t.Fatal("interrupted input became research evidence")
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

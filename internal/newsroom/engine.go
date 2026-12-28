@@ -85,6 +85,10 @@ type Engine struct {
 
 	restart            *RestartRecord
 	interruptedBatches map[string]InterruptedBatchRecord
+	// Derived from validated retained intents on every reopen. These identities
+	// prevent replay but cannot be cited as committed world evidence.
+	interruptedCaptures map[string]*captureState
+	interruptedSources  map[string]string
 
 	// Durable guest-store adapter state (nil for the original in-memory
 	// offline replay). guest is the disposable or persisted internal/store
@@ -619,7 +623,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	digest := deliveryDigest(d)
 	sourceKey := d.Publisher + "|" + normalizeURL(d.URL)
 
-	if existing, ok := e.captures[d.CaptureID]; ok {
+	existing := e.captures[d.CaptureID]
+	if existing == nil {
+		existing = e.interruptedCaptures[d.CaptureID]
+	}
+	if existing != nil {
 		if existing.digest != digest {
 			e.conflicts = append(e.conflicts, ConflictRecord{
 				DeliveryID: d.DeliveryID, CaptureID: d.CaptureID,
@@ -648,7 +656,15 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		})
 		return nil
 	}
-	if priorID, ok := e.sourceKeys[sourceKey]; ok {
+	priorID, seenSource := e.sourceKeys[sourceKey]
+	if !seenSource {
+		// A URL can be a rolling page. Only the same normalized content under
+		// a fresh capture ID is an interrupted repost.
+		copy := d
+		copy.CaptureID = ""
+		priorID, seenSource = e.interruptedSources[deliveryDigest(copy)]
+	}
+	if seenSource {
 		prior := e.captures[priorID]
 		e.noops = append(e.noops, NoOpRecord{
 			BatchID: bs.batch.ID, At: bs.at, Kind: "duplicate_source", Ref: priorID,
