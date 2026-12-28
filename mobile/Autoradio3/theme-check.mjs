@@ -48,6 +48,16 @@ try {
  check(await matches('home'),'all 46 vertices agree with the Exact 2 resting pose')
  await id('bar-mark').click()
  await page.waitForTimeout(500)
+ const lensGeometry=async open=>page.waitForFunction(open=>{
+   const rect=tag=>document.querySelector('[data-testid="'+tag+'"]')?.getBoundingClientRect()
+   const bar=rect('bar-now'),mark=rect('bar-mark'),sheet=rect('menu-sheet')
+   const near=(a,b)=>Math.abs(a-b)<1
+   return near(bar.x,10)&&near(bar.width,innerWidth-20)&&near(bar.bottom,innerHeight-10)&&
+     near(bar.height,open?76:93)&&near(mark.x,24)&&near(mark.bottom,innerHeight-24)&&
+     (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,innerHeight*.62)&&near(sheet.bottom,bar.top-12)))
+ },open)
+ await lensGeometry(true)
+ check(true,'open Simplex shares Exact 2 lens, mark and tray bounds')
  async function checkFieldPaint(name){
  const expected=JSON.parse(execFileSync('bun',['-e',`import {brushPaint} from "./mobile/AutoradioLab/rothko-brush.ts";import {groundTones} from "./mobile/AutoradioLab/rothko-field.ts";import theme from "./mobile/AutoradioLab/themes/${name}.json";const c=theme.colors;console.log(JSON.stringify({colors:brushPaint(c.paper+"|"+c.paper2+"|ground",c).coats.map(x=>x.tint),opacity:groundTones(c).veil}))`],{cwd:path.resolve(import.meta.dirname,"../..")}))
  await page.waitForFunction(expected=>{
@@ -81,6 +91,8 @@ try {
      const bleed=-parseFloat(getComputedStyle(svg).left)
      return wash && getComputedStyle(wash).clipPath.startsWith('polygon(') &&
        [...wash.children].length===3 && [...wash.children].every((el,i)=>el.getAttribute('mask')?.includes('/assets/brush/'+['pigment','light','dark'][i]+'.') && getComputedStyle(el).color!=='rgb(0, 0, 0)') &&
+       Math.abs(svg.getBoundingClientRect().width-field.getBoundingClientRect().width-2*bleed)<1 &&
+       Math.abs(svg.getBoundingClientRect().height-field.getBoundingClientRect().height-2*bleed)<1 &&
        svg.viewBox.baseVal.width===Math.ceil(field.clientWidth/4)*4+2*bleed &&
        svg.viewBox.baseVal.height===Math.ceil(field.clientHeight/4)*4+2*bleed
    })
@@ -89,6 +101,7 @@ try {
      const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()
      return r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1
    }), 'masthead fits radio column at '+width)
+   await lensGeometry(false)
    check(await id('bar-mark').evaluate(button=>{
      const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
      return Math.abs(r.left+r.width/2-mark.left-mark.width/2)<1 && Math.abs(r.top+r.height/2-mark.top-mark.height/2)<1
@@ -157,6 +170,7 @@ try {
  check(await id('launcher-grid-field').locator('path').count()===9,'grid has its own measured contour')
  check(await id('menu-close').evaluate(el=>el.innerText.trim()==='' && el.clientHeight>=44),'launcher handle dismisses without a Settings header')
  await page.setViewportSize({width:320,height:568})
+ await lensGeometry(true)
  check(await id('launcher-dock').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight && !el.closest('[data-testid=launcher-scroll]')),'launcher dock stays below the scroller on short screens')
  check(await id('launcher-dock').evaluate(el=>{
    const max=el.scrollWidth-el.clientWidth

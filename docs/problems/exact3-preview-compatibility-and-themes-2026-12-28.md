@@ -134,3 +134,21 @@ as 1 in Chromium and 0.0512541 in WebKit. The shared value is
 0.05125406117969322. Equality across engines makes a rounding difference
 select the opaque fallback. Compare all rendered coats with the shared
 function and bound selection by the midpoints between its outputs.
+
+### The field depends on its measured box
+
+At 390 × 844 the live Exact 2 bar starts at x=10 and ends ten points
+above the bottom. Opening Simplex keeps its mark at (24,772) while the
+lens shrinks from 93 to 76. On fd348cdacc the mark is at (16,781)
+and the 390-wide bar cuts off the ragged edge. The tray also measures
+390 × 538 instead of 370 × 523. These differences change the inputs to
+groundPaint despite matching the paint arithmetic. Match the bar stack,
+safe inset and 62 percent tray, and verify the resulting paths at phone
+and desktop sizes. Preserve the mark through the transition.
+
+The first paired probe found identical paths but different footprints.
+Exact 2 quantizes the viewBox and keeps the CSS extent at the actual size
+plus bleed. The preview rounded both. After closing the tray and resizing
+to 320, the preview bar also shifted left 24 and up 21. Hidden overflow
+allows the root to scroll to focused controls in the bleed. Exact 2 clips
+the root and leaves only the page scrollers movable.

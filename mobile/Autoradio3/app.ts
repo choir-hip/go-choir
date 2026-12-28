@@ -262,7 +262,7 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
     id, d: coat.d, under, alpha: g.veil ? (tones.veil[id] ?? coat.opacity) : coat.opacity,
     ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
-    offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
+    offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,
     clip: id === 0 ? g.clip : 'none',
     pigment: paint.pigment,
     light: paint.light, dark: paint.dark,

@@ -509,3 +509,8 @@ Rothko parity requires the same calculations and source masks at the same
 measured size. Use PageField's ground wash and the launcher and bar Veil
 seeds and rooms from AutoradioLab. Check ink coverage separately from mask
 size. A square tint inside a wide or tall stamp creates a straight seam.
+
+Exact 3 keeps Simplex at the same screen position through a tray toggle.
+Use Exact 2's 10 point stack insets, bottom safe-area calculation,
+12 point gap and 62 percent tray. Compare the actual SVG bounds as well
+as paths. The viewBox uses quantized dimensions, the visible box does not.

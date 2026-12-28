@@ -968,7 +968,7 @@ component App:
     after(1, restoreReaderScroll)
 
   view:
-    box testId="theme-root" width="100%" height="100%" position="relative" overflow="hidden" background-color=theme.paper color=theme.fg class=theme.read:
+    box testId="theme-root" width="100%" height="100%" position="relative" overflow="clip" background-color=theme.paper color=theme.fg class=theme.read:
       if theme.id == "rothko" || theme.id == "rothko-daylight":
         box testId="page-field" position="absolute" inset=0 overflow="hidden" pointer-events="none" aria-hidden=true:
           for coat in wash key=coat.id:
@@ -990,7 +990,7 @@ component App:
       main navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
           if e.name == "home":
-            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? "calc(164px + env(safe-area-inset-bottom))" : "calc(78px + env(safe-area-inset-bottom))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page":
+            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? "calc(195px + env(safe-area-inset-bottom))" : "calc(103px + env(safe-area-inset-bottom))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page":
               column width="100%" align-items="center" padding-top=6 padding-bottom=32 padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
@@ -1254,40 +1254,45 @@ component App:
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
       if noticeOpen && !readerOpen && !paperOpen:
-        row testId="signedout-banner" position="absolute" bottom="calc(84px + env(safe-area-inset-bottom))" left=12 right=12 z-index=2 align-items="center" gap=8 padding="8px 14px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius:
+        row testId="signedout-banner" position="absolute" bottom="calc(115px + env(safe-area-inset-bottom))" left=12 right=12 z-index=2 align-items="center" gap=8 padding="8px 14px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius:
           text "This is the public paper. Sign in to hear your own programme." font-family="system-ui" font-size=14 color=theme.fg line-height=1.35 flex=1 min-width=0
           button press=dismissNotice testId="signedout-dismiss" aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
             text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
       // The mark owns one clock for the entire app, including an empty queue.
-      row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) border-top-width=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
+      column position="absolute" left=10 right=10 bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" gap=4 padding="8px 14px" box-sizing="border-box" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) border-top-width=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
         if (theme.id == "rothko" || theme.id == "rothko-daylight"):
           PaintedField(tag="veil-bar", layers=barFieldLayers, measure=barFieldSize, body=theme.paper)
-        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
-          row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
-            SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
-        if hasTrack:
-          column flex=1 min-width=0 gap=4:
-            row align-items="center" gap=8:
-              text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
-              text status font-family="system-ui" font-size=11 color=theme.muted testId="bar-status"
-            text current.title class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 testId="bar-title"
-            box width="100%" height=2 background-color=theme.rule border-radius=1 overflow="hidden":
-              box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
-          text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
-          button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" width=52 height=48 padding=0 flex-shrink=0:
-            column width=52 height=48 align-items="center" justify-content="center" gap=2 aria-hidden=true:
-              svg viewBox="0 0 20 20" width=20 height=20 fill=(playing ? theme.accent : theme.muted):
-                if playing:
-                  path d="M4 3H8V17H4Z M12 3H16V17H12Z"
-                else:
-                  path d="M4 2L17 10L4 18Z"
-              text (playing ? "Pause" : "Play") font-family="system-ui" font-size=11 font-weight=600 color=(playing ? theme.accent : theme.muted)
+        if !trayOpen:
+          row height=13 align-items="center" gap=6 padding="0px 4px":
+            box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
+            text `On: ${readerOpen ? articleTitle : (paperOpen ? "Autopaper" : "Autoradio")} · ${stack(nav).length} in the deck` testId="page-indicator" font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0
+        row height=60 align-items="center" gap=8:
+          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
+            row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
+              SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
+          if hasTrack:
+            column flex=1 min-width=0 gap=4:
+              row align-items="center" gap=8:
+                text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
+                text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0 testId="bar-status"
+              text current.title class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 testId="bar-title"
+              box width="100%" height=2 background-color=theme.rule border-radius=1 overflow="hidden":
+                box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
+            text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
+            button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" width=52 height=48 padding=0 flex-shrink=0:
+              column width=52 height=48 align-items="center" justify-content="center" gap=2 aria-hidden=true:
+                svg viewBox="0 0 20 20" width=20 height=20 fill=(playing ? theme.accent : theme.muted):
+                  if playing:
+                    path d="M4 3H8V17H4Z M12 3H16V17H12Z"
+                  else:
+                    path d="M4 2L17 10L4 18Z"
+                text (playing ? "Pause" : "Play") font-family="system-ui" font-size=11 font-weight=600 color=(playing ? theme.accent : theme.muted)
 
       dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
         box position="relative" width="100%" height="100%":
           button press=closeMenu aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none"
-          column testId="menu-sheet" position="absolute" left=0 bottom="calc(92px + env(safe-area-inset-bottom))" width="100%" max-width=400 max-height="calc(100% - 96px - env(safe-area-inset-bottom))" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
+          column testId="menu-sheet" position="absolute" left=10 right=10 bottom="max(98px, calc(68px + env(safe-area-inset-bottom)))" height="62%" max-height="calc(100% - 104px - env(safe-area-inset-bottom))" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
             if (theme.id == "rothko" || theme.id == "rothko-daylight"):
               PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
             if settingsOpen:
@@ -1302,7 +1307,7 @@ component App:
                 row width="100%" justify-content="center" align-items="center" height=44:
                   box width=36 height=3 background-color=theme.rule
             if !settingsOpen:
-              scroll testId="launcher-scroll" width="100%" height=410 min-height=0 flex-shrink=1:
+              scroll testId="launcher-scroll" width="100%" flex=1 min-height=0:
                 column width="100%" padding="8px 28px 16px" gap=18 box-sizing="border-box":
                   row width="100%" padding="8px 14px" box-sizing="border-box" align-items="center" gap=8 position="relative" z-index=0:
                     if theme.id == "rothko" || theme.id == "rothko-daylight":
@@ -1397,7 +1402,7 @@ component App:
                 for mode in ["system", "light", "dark"] key=mode:
                   button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 border-radius=8 background-color=(appearanceMode == mode ? theme.fg : theme.paper2) appearance="none":
                     text (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark") font-size=14 color=(appearanceMode == mode ? theme.paper : theme.fg)
-              scroll width="100%" height=400 flex-shrink=1:
+              scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=8 padding="0 16px 16px" box-sizing="border-box":
                   button press=toggleVoices id="voice-menu" testId="voice-menu" aria-expanded=voicesOpen appearance="none" min-height=48 width="100%" background-color=theme.paper2 border-radius=8:
                     text `Next narration · ${voiceLabel}` font-size=16 color=theme.accent font-weight=600

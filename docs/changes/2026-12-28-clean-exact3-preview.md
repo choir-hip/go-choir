@@ -287,3 +287,23 @@ to two frames measured 33 ms in Chromium and 131 ms in WebKit on the Mac.
 Paper health passed after the swap. See ground-live-20261228.log.
 The full-width bar still clips the outside rim at the viewport edge.
 Queue and reader surfaces and device performance remain separate checks.
+
+### Measured Simplex stack
+
+The public bar was flush against the edges. Use the Exact 2 side and
+bottom insets, the page indicator above the controls, and a tray at 62%
+of the viewport with a 12 point gap. Preserve the mark position on open.
+Use measured extents plus bleed on all painted fields. Only the contour
+and viewBox use four-point buckets. Clip the root to prevent focus from
+scrolling it into the bleed.
+
+The geometry check failed on fd348cdacc. Both packaged browsers passed
+the lens checks and 34 Bun tests passed. In Chromium, all 99 paths,
+view boxes and bounds matched live Exact 2 at 390 × 844, 320 × 568
+and 1280 × 800. See lens-20261228.log in the clean journey evidence.
+Copy lens-20261228.mjs.txt to a temporary .mjs file and run with Node,
+FRONTEND pointing at the installed frontend and STATIC_WEB at the package.
+Omit STATIC_WEB to compare live sites. The first build timed out returning
+to Radio after queue exhaustion. The cause is unconfirmed. Public proof,
+physical safe areas and the modal bar controls remain open.
+Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.

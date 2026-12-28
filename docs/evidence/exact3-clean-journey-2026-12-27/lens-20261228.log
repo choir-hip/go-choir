@@ -1,0 +1,41 @@
+Before on fd348cdacc
+exact 390 false bar 10,741,370,93 bar-mark 24,772,48,48 veil-bar -13,718,416,139
+exact 390 true bar 10,758,370,76 bar-mark 24,772,48,48 launcher 10,223,370,523 veil-bar -8,740,406,112 veil-launcher-layer -27,186,444,597
+exact3 390 false bar-now 0,766,390,78 bar-mark 16,781,48,48 veil-bar 0,766,390,78
+exact3 390 true bar-now 0,766,390,78 bar-mark 16,781,48,48 menu-sheet 0,214,390,538 veil-bar 0,766,390,78 veil-launcher-layer 0,214,390,538
+page.waitForFunction: Timeout 3500ms exceeded.
+After inset change before extent and scroll correction
+390 false veil-bar 0 0 418 142 0 0 418 142 -13,718,416,139 -13,718,418,142 true
+390 true veil-bar 0 0 408 112 0 0 408 112 -8,740,406,112 -8,740,408,112 true
+390 true veil-launcher-layer 0 0 446 598 0 0 446 598 -27,185.734375,444,597.265625 -27,185.734375,446,598 true
+320 false veil-bar 0 0 346 142 0 0 346 142 -13,442,346,139 -37,421,346,142 true
+320 true veil-bar 0 0 336 112 0 0 336 112 -8,464,336,112 -32,443,336,112 true
+320 true veil-launcher-layer 0 0 388 444 0 0 388 444 -34,73.84375,388,440.15625 -34,73.84375,388,444 true
+1280 false veil-bar 0 0 1306 142 0 0 1306 142 -13,674,1306,139 -13,653,1306,142 true
+1280 true veil-bar 0 0 1296 112 0 0 1296 112 -8,696,1296,112 -8,675,1296,112 true
+1280 true veil-launcher-layer 0 0 1304 540 0 0 1304 540 -12,184,1304,540 -12,184,1304,540 true
+Packaged after both changes
+b78e275f4b3cfb68110dce504b9d4bb93105fb64be79cfd002a427f8747e7520  mobile/Autoradio3/app.contract
+0b264789eec4ea61630fe1ff5362eeb6f45cf6bb718d77c7c007306a72c93e8a  mobile/Autoradio3/app.ts
+a5941ad81d25298db4de18b8b8b3dd036f7fdc6de7b3e503194e417db6468aab  mobile/Autoradio3/field.test.ts
+d9db591db9661942f1cdb3bcb3dcebe5fc635e482959b5e916687665978341fa  mobile/Autoradio3/theme-check.mjs
+390 false veil-bar 0 0 418 142 0 0 418 142 -13,718,416,139 -13,718,416,139 true
+390 true veil-bar 0 0 408 112 0 0 408 112 -8,740,406,112 -8,740,406,112 true
+390 true veil-launcher-layer 0 0 446 598 0 0 446 598 -27,185.734375,444,597.265625 -27,185.734375,444,597.265625 true
+320 false veil-bar 0 0 346 142 0 0 346 142 -13,442,346,139 -13,442,346,139 true
+320 true veil-bar 0 0 336 112 0 0 336 112 -8,464,336,112 -8,464,336,112 true
+320 true veil-launcher-layer 0 0 388 444 0 0 388 444 -34,73.84375,388,440.15625 -34,73.84375,388,440.15625 true
+1280 false veil-bar 0 0 1306 142 0 0 1306 142 -13,674,1306,139 -13,674,1306,139 true
+1280 true veil-bar 0 0 1296 112 0 0 1296 112 -8,696,1296,112 -8,696,1296,112 true
+1280 true veil-launcher-layer 0 0 1304 540 0 0 1304 540 -12,184,1304,540 -12,184,1304,540 true
+theme
+ok open Simplex shares Exact 2 lens, mark and tray bounds
+ok scoped assets, focus and page errors
+wk
+ok open Simplex shares Exact 2 lens, mark and tray bounds
+ok scoped assets, focus and page errors
+
+ 34 pass
+ 0 fail
+ 189 expect() calls
+Ran 34 tests across 6 files. [1038.00ms]

@@ -1,0 +1,41 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const {chromium}=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await chromium.launch()
+try{
+const ref=new Map()
+for(const version of ['exact','exact3']){
+ const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+ if(version==='exact3' && process.env.STATIC_WEB) await p.route('**/*',r=>{
+   const q=new URL(r.request().url()).pathname
+   if(q.startsWith('/api/'))return r.fulfill({json:{stories:[],clips:[]}})
+   if(!q.startsWith('/exact3/'))return r.abort()
+   return r.fulfill({path:path.resolve(process.env.STATIC_WEB,q.slice(8)||'index.html')})
+ })
+ await p.goto('https://choir.news/'+version+'/',{waitUntil:'domcontentloaded'})
+ for(const [width,height] of [[390,844],[320,568],[1280,800]]){
+  await p.setViewportSize({width,height})
+  for(const open of [false,true]){
+   if(open)await p.getByTestId('bar-mark').click()
+   await p.waitForTimeout(800)
+   for(const tag of open?['veil-bar','veil-launcher-layer']:['veil-bar']){
+    const value=await p.getByTestId(tag).first().evaluate(el=>{
+      const svg=el.matches('svg')?el:el.querySelector('svg')
+      const r=svg.getBoundingClientRect()
+      return {view:svg.getAttribute('viewBox'),bounds:[r.x,r.y,r.width,r.height],paths:[...svg.querySelectorAll('path')].map(n=>n.getAttribute('d'))}
+    })
+    const k=[width,open,tag].join(' ')
+    if(version==='exact')ref.set(k,value)
+    else{
+     const prev=ref.get(k)
+     const same=prev.paths.length===11&&JSON.stringify(prev.paths)===JSON.stringify(value.paths)
+     console.log(k,prev.view,value.view,prev.bounds.join(','),value.bounds.join(','),same)
+     if(!same)process.exitCode=1
+    }
+   }
+   if(open){await p.getByTestId('bar-mark').click({timeout:500}).catch(()=>p.keyboard.press('Escape'));await p.waitForTimeout(480)}
+  }
+ }
+}
+}finally{await browser.close()}

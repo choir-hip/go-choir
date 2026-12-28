@@ -10,6 +10,8 @@ test('on-air field follows the Exact 2 contour at each measured size', () => {
     const layers = fieldLayers('radio-onair-stage',w,419.5)
     expect(layers.map(l=>l.d)).toEqual(expected.coats.slice(0,9).map(c=>c.d))
     expect(layers[0].view).toBe(`0 0 ${expected.fullWidth} ${expected.fullHeight}`)
+    expect(layers[0].width).toBe(w + 2 * expected.bleed)
+    expect(layers[0].height).toBe(419.5 + 2 * expected.bleed)
   }
 })
 

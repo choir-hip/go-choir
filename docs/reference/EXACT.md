@@ -1366,3 +1366,8 @@ and field strokes. Keep the rectangular screenshot probes in theme-check.mjs.
 Stage the four brush masks directly from AutoradioLab. Generate finite Web
 paint alternatives from shared groundTones for both tiers and split large
 sets into groups to stay within Exact's expression depth.
+
+For measured fields, round the groundPaint request and viewBox only.
+The CSS dimensions equal the measured size plus twice the bleed.
+Use overflow clip on the root so that focus cannot scroll the whole
+app into the overhanging paint when the viewport changes.
