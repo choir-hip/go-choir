@@ -8,3 +8,9 @@ Why: The 1.1 store copy still described the system voice and had no 1.2 release 
 Proof: Local `python3 mobile/scripts/asc-release.py validate --store-dir mobile/store` passed (`validate: ok`; subtitle 29 chars, promotional text 161, keywords 93 bytes, description 3982, what's new 2245, review notes 3982 bytes, no banned strings). `python3 -m unittest mobile/scripts/test_asc_release.py` passed 58 tests, `node mobile/store/media/test-panels.mjs` passed 13 checks, `python3 -I scripts/check-entries` and `python3 -I scripts/check-doc-standing --base origin/main` passed. No upload, external write, capture, native build or device proof was run. Remaining media needs: recapture Rothko screenshots for all accepted sizes and the app preview/film and voice take from the 1.2 candidate, render them, inspect every asset, check audio rights and privacy, and validate with `--media-dir` before `prepare` / `upload-media`.
 Replaced: The 1.1 promotional text, keywords, description, release notes and review notes; `subtitle.txt` and `urls.json` unchanged.
 Undo: Revert this commit; the store copy returns to the 1.1 files.
+
+The inherited listing promised a server computer to every account. The
+entitlement check in internal/auth/computer_entitlement.go distinguishes
+free on-device accounts from accounts granted a computer. The listing and
+reviewer notes now make that distinction. Text validation and all 58 release
+tool tests passed. This does not prove live provisioning.

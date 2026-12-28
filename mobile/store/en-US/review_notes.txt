@@ -1,5 +1,5 @@
 WHAT THE APP IS
-Autoradio 1 reads a news paper aloud. Autopaper (choir.news) is written by AI agents from cited web sources; stories carry "Written by AI" and linked sources. Without an account the app only listens; an account adds a personal edition, chat and voice. Minimum age 16.
+Autoradio 1 reads a newspaper aloud. Autopaper (choir.news) is written by AI agents from cited web sources; stories carry "Written by AI" and linked sources. Listening needs no sign-in. The review account includes a Choir computer. Minimum age 16.
 
 REVIEW SIGN-IN
 On sign-in, type the review user name from the Sign-in fields into "Your email address" (no "@"). Password field and Sign in appear; type the password. No passkey, email or code. Works when sign-up is closed; cannot send mail or delete itself.
@@ -23,7 +23,7 @@ MICROPHONE AND SPEECH
 Used only for dictation, live voice and takes; asked first on use, never at launch. Speech becomes text on phone; audio is not sent to our servers except a published take. Live voice is off at launch and after three minutes without speech; mic closes when locked.
 
 AI AND DATA
-Request text and pages go from the account's computer to outside AI model companies. During beta every account is free tier; some providers may keep and train on it. Asking needs an account.
+Request text and pages go from the account's computer to outside AI model companies. Some providers may retain this data and train on it. Free accounts use on-device computing.
 
 BACKGROUND AUDIO AND NETWORK
 UIBackgroundModes audio plays spoken news and podcasts locked; nothing else runs in background. A call, interruption, route loss or refused session pauses without auto-resume; stop/skip cancels pending speech and clips. Servers use HTTPS only. Some episodes (BBC/Triton) are plain http:// only, so ATS allows arbitrary loads.
