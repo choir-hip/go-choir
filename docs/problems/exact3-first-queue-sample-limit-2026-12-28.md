@@ -69,3 +69,14 @@ single queue traversal per join, constant-time row access, correct labels
 when the queued version differs from the listing, and unchanged focus,
 scroll and playback through queue edits. Check the diagnostic disappears.
 This does not predict a device frame time.
+
+### Radio refill unmounts an open Paper page
+
+The short-queue excerpt fixture at 6fd83b0b9 played a verified 30-second
+cut but failed focus on paper-read-1. Starting the excerpt calls retrySources.
+The shared front immediately becomes pending, replacing the visible rows.
+Keep a visit's displayed front and section catalogue across background Radio
+refreshes, even when new stories arrive. Explicit refresh and a fresh visit
+must see the latest feed. Require the same connected button, focus, correct
+excerpt and headline labels, unchanged media request counts for narration,
+and a newly supplied story available to Radio and on the next Paper visit.

@@ -301,6 +301,7 @@ component App:
   state fromPaper = false
   state enteringPaper = false
   state paperOrigin = ""
+  state retainedFront: FrontFeed[] = []
   state radioOrigin = ""
   state returnFocus = false
   state readerFocus = false
@@ -321,14 +322,17 @@ component App:
   derive sectionId = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "section").trim(), case none => "" }
   derive paperCursor = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "cursor"), case none => "" }
   derive firstFront = sectionId == "" && paperCursor == ""
-  resource categories = paperSections(front) as shape PaperSection[] else empty()
+  derive visitingPaper = stack(nav).filter(e => e.name == "paper").length > 0
+  derive holdingFront = visitingPaper && retainedFront.length > 0
+  derive displayedFront = match retainedFront.at(0) { case some(feed) => visitingPaper ? feed : front, case none => front }
+  resource categories = paperSections(displayedFront) as shape PaperSection[] else empty()
   resource category = sectionFeed(sectionId, paperCursor) when !firstFront as shape FrontFeed else empty()
-  resource listings = paperStories(firstFront ? front : category) as shape Track[] else empty()
+  resource listings = paperStories(firstFront ? displayedFront : category) as shape Track[] else empty()
   resource choices = paperChoices(listings, tracks, index) when seeded && (paperOpen || readerPage != "") as shape PaperChoice[] else empty()
   derive readerChoice = choiceAt(choices.filter(row => row.route == readerPage), 0)
-  derive nextPage = (firstFront ? front.next_cursor : category.next_cursor) ?? ""
-  derive listingBusy = pending(listings) || (firstFront ? pending(front) : pending(category))
-  derive listingError = failed(listings) || (firstFront ? failed(front) : failed(category))
+  derive nextPage = (firstFront ? displayedFront.next_cursor : category.next_cursor) ?? ""
+  derive listingBusy = pending(listings) || (firstFront ? (!holdingFront && pending(front)) : pending(category))
+  derive listingError = failed(listings) || (firstFront ? (!holdingFront && failed(front)) : failed(category))
   derive readerOpen = top(nav).name == "reader"
   derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
   derive identityOk = readerPage != "" && resolved.route.bare == readerPage
@@ -405,7 +409,17 @@ component App:
   action chooseMode(value: string):
     appearanceMode = value
 
+  action releaseFront:
+    if !visitingPaper:
+      retainedFront = []
+
+  task releasePaperVisit when !visitingPaper && retainedFront.length > 0:
+    after(1, releaseFront)
+
   action retrySources:
+    // Retain the visible edition while a playback transition refills Radio.
+    if visitingPaper && !holdingFront && !pending(front) && !failed(front):
+      retainedFront = [front]
     refresh front
     refresh clips
 
@@ -588,6 +602,7 @@ component App:
 
   action reloadListings:
     if firstFront:
+      retainedFront = []
       refresh front
     else:
       refresh category

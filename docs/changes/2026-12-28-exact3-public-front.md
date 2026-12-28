@@ -98,3 +98,11 @@ changed. The action still checks the active queue at press time.
 The 26 Bun tests passed, including counted route reads, history, current,
 next, later, absent, headline and excerpt roles. Browser proof pending.
 Revert and republish the prior preview to undo.
+
+### Preserve the open front during Radio refill
+
+A short queue started the right excerpt but removed the focused Paper row
+on background refresh. Retain the displayed front and section catalogue
+during that visit, including a reader over Paper. Radio still sees new
+stories. Release the retained front on exit or explicit front refresh.
+Browser proof pending. Revert and republish the prior preview to undo.

@@ -467,6 +467,9 @@ try {
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
     check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');
+    // Fail if Paper substitutes the listing summary for a queued excerpt,
+    // preloads media, or loses a headline-only row during a low-queue refresh.
+    frontRows.push({...story,title:'Headline only',route:{bare:'/pub/texture/short',permalink:'/pub/texture/short/v1'}})
     const beforeReload = ranges
     await page.goto(base + prefix + '/')
     await page.getByTestId('radio-onair-title').waitFor()
@@ -474,6 +477,34 @@ try {
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0,null,{timeout:8000})
     check(await page.locator('audio').evaluate(a=>!a.paused && a.playbackRate===1.5),'new audio plays at the saved speed after reopening radio')
+    const beforePaper=await page.locator('audio').evaluate(a=>a.currentSrc)
+    const priorRanges=ranges
+    await page.getByTestId('bar-mark').click()
+    await page.getByTestId('menu-paper').click()
+    const address=page.url()
+    const excerpt=page.getByRole('button',{name:'Play excerpt now · Later',exact:true})
+    await excerpt.waitFor({timeout:3000})
+    check(ranges===priorRanges && await page.getByRole('button',{name:'Play headline now · Headline only',exact:true}).count()===1,'Paper names the queued excerpt and headline without fetching either')
+    const retainedRead=await page.getByTestId('paper-read-1').elementHandle()
+    frontRows.unshift({...story,title:'Breaking news',route:{bare:'/pub/texture/breaking',permalink:'/pub/texture/breaking/v1'}})
+    await excerpt.press('Enter')
+    await page.waitForFunction(src=>{
+      const a=document.querySelector('audio')
+      return a && a.currentSrc!==src && !a.paused && a.currentTime>0.1 && Math.abs(a.duration-30)<0.2 && document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Later'
+    },beforePaper,{timeout:8000})
+    await page.getByTestId('paper-queue-1').waitFor()
+    check(page.url()===address && ranges===priorRanges+1 && Math.abs(offsets.at(-1)-7.3)<0.2 && await page.getByTestId('paper-queue-1').isDisabled(),'Paper starts the verified excerpt once and keeps the refreshed page')
+    check(await retainedRead.evaluate(el=>el.isConnected && document.activeElement===el),'Paper focus survives immediate low-queue refresh')
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-next-read-1"]')?.textContent.includes('Breaking news'),null,{timeout:3000})
+    check((await page.getByTestId('paper-read-0').innerText()).includes('Single'),'refill reaches Radio without replacing the open front')
+    await page.getByTestId('paper-play-2').press('Enter')
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Headline only' && document.querySelector('audio')?.currentTime>0.1,null,{timeout:15000})
+    check(ranges===priorRanges+1 && await page.getByTestId('radio-heard-count').textContent()==='2','headline playback fetches no episode and Heard includes both sounding clips')
+    await page.getByTestId('paper-radio').click()
+    await page.getByTestId('bar-mark').click()
+    await page.getByTestId('menu-paper').click()
+    await page.waitForFunction(()=>document.querySelector('[data-testid="paper-read-0"]')?.textContent.includes('Breaking news'),null,{timeout:3000})
+    check(true,'fresh Paper visit sees the refreshed front')
     await context.close();
   }
 
