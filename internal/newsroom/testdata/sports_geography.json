@@ -1,0 +1,354 @@
+{
+  "schema": "choir.newsroom-offline-scenario.v1",
+  "name": "sports-geography-persistent-newsroom",
+  "owner_id": "paper-owner",
+  "computer_id": "computer-paper",
+  "epoch": "computer-paper:reducer-7",
+  "start": "2026-12-27T11:50:00Z",
+  "prominence_grace_seconds": 60,
+  "beats": [
+    {
+      "slug": "sports",
+      "label": "Sports",
+      "topic_entities": [
+        "entity:basketball",
+        "entity:nba",
+        "entity:team:lakers",
+        "entity:team:celtics"
+      ],
+      "topic_tags": ["sports"]
+    },
+    {
+      "slug": "geography",
+      "label": "Geography",
+      "topic_entities": [
+        "entity:weather",
+        "entity:storm",
+        "entity:city:los-angeles",
+        "entity:city:san-francisco"
+      ],
+      "topic_tags": ["geography"]
+    }
+  ],
+  "policies": [
+    {"slug": "sports", "corroboration_minutes": 16, "followup_minutes": 360},
+    {"slug": "geography", "corroboration_minutes": 19, "followup_minutes": 360}
+  ],
+  "research": [
+    {
+      "question_key": "arena-closure-cause",
+      "question": "Why was Crypto.com Arena closed before the NBA final?",
+      "answer": "A city emergency bulletin says a storm warning closed Crypto.com Arena; the closure order is in effect.",
+      "sufficient": true,
+      "evidence_capture_ids": ["cap-geo-1"],
+      "evidence_source": "city emergency bulletin"
+    },
+    {
+      "question_key": "closure-extension",
+      "question": "Was the Crypto.com Arena closure extended through the evening?",
+      "answer": "A state weather bulletin extended the storm warning; the arena closure continues through the evening.",
+      "sufficient": true,
+      "evidence_capture_ids": ["cap-geo-3"],
+      "evidence_source": "state weather bulletin"
+    }
+  ],
+  "batches": [
+    {
+      "id": "b01-watch-open",
+      "at": "2026-12-27T11:55:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-watch-1",
+          "capture_id": "cap-watch-1",
+          "publisher": "sentinel-sports",
+          "url": "https://example.invalid/sentinel/watch-lakers-celtics",
+          "title": "How to watch Lakers vs Celtics: TV channel, streaming and start time",
+          "body": "The NBA final viewing guide lists the broadcast channel, streaming options and tip-off time for Lakers vs Celtics.",
+          "entities": ["entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics"],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b02-three-deliveries",
+      "at": "2026-12-27T12:05:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-sports-1",
+          "capture_id": "cap-sports-1",
+          "publisher": "la-times",
+          "url": "https://example.invalid/la-times/lakers-celtics-final",
+          "title": "Lakers beat Celtics 112-108 in NBA final",
+          "body": "The Lakers beat the Celtics 112-108 in the NBA final at Crypto.com Arena.",
+          "entities": [
+            "entity:basketball",
+            "entity:nba",
+            "entity:team:lakers",
+            "entity:team:celtics",
+            "entity:venue:crypto-arena"
+          ],
+          "kind": "report",
+          "questions": ["arena-closure-cause"]
+        },
+        {
+          "delivery_id": "d-geo-1",
+          "capture_id": "cap-geo-1",
+          "publisher": "la-weather-wire",
+          "url": "https://example.invalid/la-weather-wire/arena-closure",
+          "title": "Storm warning closes Crypto.com Arena ahead of NBA final",
+          "body": "A storm warning closed Crypto.com Arena in Los Angeles ahead of the NBA final.",
+          "entities": [
+            "entity:weather",
+            "entity:storm",
+            "entity:venue:crypto-arena",
+            "entity:city:los-angeles"
+          ],
+          "kind": "report",
+          "questions": ["arena-closure-cause"]
+        },
+        {
+          "delivery_id": "d-watch-2",
+          "capture_id": "cap-watch-2",
+          "publisher": "metro-guide",
+          "url": "https://example.invalid/metro-guide/watch-lakers-celtics",
+          "title": "Watch guide: Lakers vs Celtics NBA final time, channel and stream",
+          "body": "A viewing guide for the Lakers vs Celtics NBA final gives the start time, television channel and streaming details.",
+          "entities": ["entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics"],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b03-sports-corroboration",
+      "at": "2026-12-27T12:20:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-sports-2",
+          "capture_id": "cap-sports-2",
+          "publisher": "boston-globe",
+          "url": "https://example.invalid/boston-globe/celtics-lakers-final",
+          "title": "Celtics fall to Lakers 112-108 in NBA final",
+          "body": "The Boston Celtics fell to the Los Angeles Lakers 112-108 in the NBA final.",
+          "entities": [
+            "entity:basketball",
+            "entity:nba",
+            "entity:team:lakers",
+            "entity:team:celtics",
+            "entity:venue:crypto-arena"
+          ],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b04-duplicate-sports",
+      "at": "2026-12-27T12:22:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-sports-2-dup",
+          "capture_id": "cap-sports-2",
+          "publisher": "boston-globe",
+          "url": "https://example.invalid/boston-globe/celtics-lakers-final",
+          "title": "Celtics fall to Lakers 112-108 in NBA final",
+          "body": "The Boston Celtics fell to the Los Angeles Lakers 112-108 in the NBA final.",
+          "entities": [
+            "entity:basketball",
+            "entity:nba",
+            "entity:team:lakers",
+            "entity:team:celtics",
+            "entity:venue:crypto-arena"
+          ],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b05-clock-tick",
+      "at": "2026-12-27T12:26:00Z",
+      "tick": true,
+      "deliveries": []
+    },
+    {
+      "id": "b06-edition-1",
+      "at": "2026-12-27T12:30:00Z",
+      "deliveries": [],
+      "edition": {"id": "edition-1", "clock": "2026-12-27T12:30:00Z"}
+    },
+    {
+      "id": "b07-sf-storm-1",
+      "at": "2026-12-27T12:32:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-geo-sf-1",
+          "capture_id": "cap-geo-sf-1",
+          "publisher": "sf-chronicle",
+          "url": "https://example.invalid/sf-chronicle/storm-warning",
+          "title": "Storm warning issued for San Francisco Bay Area",
+          "body": "A storm warning was issued for the San Francisco Bay Area.",
+          "entities": ["entity:weather", "entity:storm", "entity:city:san-francisco"],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b08-geo-corroboration",
+      "at": "2026-12-27T12:35:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-geo-2",
+          "capture_id": "cap-geo-2",
+          "publisher": "la-city-news",
+          "url": "https://example.invalid/la-city-news/arena-closure-extended",
+          "title": "Los Angeles storm warning: Crypto.com Arena closure extended",
+          "body": "Los Angeles officials extended the Crypto.com Arena closure under the storm warning.",
+          "entities": [
+            "entity:weather",
+            "entity:storm",
+            "entity:venue:crypto-arena",
+            "entity:city:los-angeles"
+          ],
+          "kind": "report",
+          "questions": ["arena-closure-cause"]
+        }
+      ]
+    },
+    {
+      "id": "b09-sf-storm-2",
+      "at": "2026-12-27T12:36:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-geo-sf-2",
+          "capture_id": "cap-geo-sf-2",
+          "publisher": "bay-area-press",
+          "url": "https://example.invalid/bay-area-press/storm-warning",
+          "title": "Bay Area storm warning: schools and transit prepare",
+          "body": "Schools and transit agencies in the San Francisco Bay Area prepared as the storm warning continued.",
+          "entities": ["entity:weather", "entity:storm", "entity:city:san-francisco"],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b10-edition-2",
+      "at": "2026-12-27T12:40:00Z",
+      "deliveries": [],
+      "edition": {"id": "edition-2", "clock": "2026-12-27T12:40:00Z"}
+    },
+    {
+      "id": "b11-sports-correction",
+      "at": "2026-12-27T12:45:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-sports-3",
+          "capture_id": "cap-sports-3",
+          "publisher": "la-times",
+          "url": "https://example.invalid/la-times/correction-lakers-celtics-score",
+          "title": "Correction: Lakers beat Celtics 112-110 in NBA final",
+          "body": "Correction: an earlier report said 112-108. The final score was 112-110.",
+          "entities": [
+            "entity:basketball",
+            "entity:nba",
+            "entity:team:lakers",
+            "entity:team:celtics",
+            "entity:venue:crypto-arena"
+          ],
+          "kind": "correction"
+        }
+      ]
+    },
+    {
+      "id": "b12-duplicate-correction-and-repost",
+      "at": "2026-12-27T12:50:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-sports-3-dup",
+          "capture_id": "cap-sports-3",
+          "publisher": "la-times",
+          "url": "https://example.invalid/la-times/correction-lakers-celtics-score",
+          "title": "Correction: Lakers beat Celtics 112-110 in NBA final",
+          "body": "Correction: an earlier report said 112-108. The final score was 112-110.",
+          "entities": [
+            "entity:basketball",
+            "entity:nba",
+            "entity:team:lakers",
+            "entity:team:celtics",
+            "entity:venue:crypto-arena"
+          ],
+          "kind": "correction"
+        },
+        {
+          "delivery_id": "d-watch-2-repost",
+          "capture_id": "cap-watch-2-repost",
+          "publisher": "metro-guide",
+          "url": "https://example.invalid/metro-guide/watch-lakers-celtics",
+          "title": "Watch guide: Lakers vs Celtics NBA final time, channel and stream",
+          "body": "A viewing guide for the Lakers vs Celtics NBA final gives the start time, television channel and streaming details.",
+          "entities": ["entity:basketball", "entity:nba", "entity:team:lakers", "entity:team:celtics"],
+          "kind": "report"
+        }
+      ]
+    },
+    {
+      "id": "b13-edition-3",
+      "at": "2026-12-27T12:55:00Z",
+      "deliveries": [],
+      "edition": {"id": "edition-3", "clock": "2026-12-27T12:55:00Z"}
+    },
+    {
+      "id": "b14-delayed-geography",
+      "at": "2026-12-27T13:10:00Z",
+      "deliveries": [
+        {
+          "delivery_id": "d-geo-3",
+          "capture_id": "cap-geo-3",
+          "publisher": "state-weather-desk",
+          "url": "https://example.invalid/state-weather-desk/closure-extended",
+          "title": "Los Angeles storm warning extended; Crypto.com Arena closure continues",
+          "body": "The state weather desk extended the Los Angeles storm warning and said the Crypto.com Arena closure continues through the evening.",
+          "entities": [
+            "entity:weather",
+            "entity:storm",
+            "entity:venue:crypto-arena",
+            "entity:city:los-angeles"
+          ],
+          "kind": "report",
+          "available_at": "2026-12-27T12:05:00Z",
+          "delivered_at": "2026-12-27T13:10:00Z",
+          "questions": ["closure-extension"]
+        }
+      ]
+    },
+    {
+      "id": "b15-edition-4",
+      "at": "2026-12-27T13:20:00Z",
+      "deliveries": [],
+      "edition": {"id": "edition-4", "clock": "2026-12-27T13:20:00Z"}
+    },
+    {
+      "id": "b16-noop",
+      "at": "2026-12-27T13:30:00Z",
+      "tick": true,
+      "redeliver_last_nomination": true,
+      "deliveries": [
+        {
+          "delivery_id": "d-geo-3-dup",
+          "capture_id": "cap-geo-3",
+          "publisher": "state-weather-desk",
+          "url": "https://example.invalid/state-weather-desk/closure-extended",
+          "title": "Los Angeles storm warning extended; Crypto.com Arena closure continues",
+          "body": "The state weather desk extended the Los Angeles storm warning and said the Crypto.com Arena closure continues through the evening.",
+          "entities": [
+            "entity:weather",
+            "entity:storm",
+            "entity:venue:crypto-arena",
+            "entity:city:los-angeles"
+          ],
+          "kind": "report",
+          "available_at": "2026-12-27T12:05:00Z",
+          "delivered_at": "2026-12-27T13:10:00Z",
+          "questions": ["closure-extension"]
+        }
+      ]
+    }
+  ]
+}

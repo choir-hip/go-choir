@@ -1,0 +1,332 @@
+package newsroom
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+func (e *Engine) fixtureFor(key string) (ResearchFixture, bool) {
+	for _, f := range e.sc.Research {
+		if f.QuestionKey == key {
+			return f, true
+		}
+	}
+	return ResearchFixture{}, false
+}
+
+// processResearchRequests coalesces equivalent questions asked by any desks in
+// one batch into the fewest research runs allowed by the fixture, reuses a
+// sufficient completed result, attributes one result to all interested desks,
+// and leaves a request without a fixture as a durable open obligation.
+func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) error {
+	if len(bs.questions) == 0 {
+		return nil
+	}
+	byKey := map[string][]pendingQuestion{}
+	var keyOrder []string
+	for _, pq := range bs.questions {
+		for _, key := range pq.questionKeys {
+			key = strings.ToLower(strings.TrimSpace(key))
+			if key == "" {
+				continue
+			}
+			if _, ok := byKey[key]; !ok {
+				keyOrder = append(keyOrder, key)
+			}
+			byKey[key] = append(byKey[key], pq)
+		}
+	}
+	sort.Strings(keyOrder)
+	for _, key := range keyOrder {
+		pqs := byKey[key]
+		fixture, hasFixture := e.fixtureFor(key)
+		run := e.research[key]
+		if run != nil && run.Status == "completed" && run.Sufficient {
+			for _, pq := range pqs {
+				req := e.newResearchRequest(key, fixture, pq, bs.at)
+				run.Requests = append(run.Requests, req)
+				run.Reuses = append(run.Reuses, ResearchReuse{
+					At: bs.at, DeskID: req.DeskEntityID, IncidentID: req.IncidentID,
+					CaptureID: req.CaptureID, RequestID: req.ID,
+					Reason:   "sufficient existing result covers the same canonical question; no new investigation",
+					ResultID: run.ResultID,
+				})
+				e.noteOpenQuestion(req, run, "reused")
+				e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
+				if ch := bs.changes[req.DeskEntityID]; ch != nil {
+					ch.actions = append(ch.actions, "research_reused:"+key)
+				}
+			}
+			continue
+		}
+		if run != nil {
+			// Pending run (no fixture yet): coalesce more desk requests into it.
+			for _, pq := range pqs {
+				req := e.newResearchRequest(key, fixture, pq, bs.at)
+				run.Requests = append(run.Requests, req)
+				run.Casts = append(run.Casts, newResearchCastRecord(req, len(run.Casts)+1))
+				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
+				run.Justification = joinJustifications(run.Justification, req.Justification)
+				e.noteOpenQuestion(req, run, run.Status)
+				e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
+			}
+			if run.Status == "pending" && hasFixture {
+				e.completeResearchRun(run, fixture, bs.at)
+			}
+			continue
+		}
+		runID := walkID("research", key)
+		question := fixture.Question
+		if question == "" {
+			question = key
+		}
+		run = &ResearchRun{
+			ID:          runID,
+			QuestionKey: key,
+			Question:    question,
+			Status:      "pending",
+			StartedAt:   bs.at,
+		}
+		for _, pq := range pqs {
+			req := e.newResearchRequest(key, fixture, pq, bs.at)
+			run.Requests = append(run.Requests, req)
+			run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
+			run.Casts = append(run.Casts, newResearchCastRecord(req, len(run.Casts)+1))
+			run.Justification = joinJustifications(run.Justification, req.Justification)
+		}
+		e.research[key] = run
+		e.researchOrder = append(e.researchOrder, key)
+		if hasFixture {
+			e.completeResearchRun(run, fixture, bs.at)
+		} else {
+			obID := walkID("obligation", "research", key)
+			ob := Obligation{
+				ID:            obID,
+				Kind:          "research",
+				DeskID:        run.RequestedBy[0],
+				QuestionKey:   key,
+				ResearchRunID: run.ID,
+				OpenedAt:      bs.at,
+			}
+			e.openObligations[obID] = ob
+			e.obligationOrder = append(e.obligationOrder, obID)
+		}
+		for _, req := range run.Requests {
+			e.noteOpenQuestion(req, run, run.Status)
+			e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
+			if ch := bs.changes[req.DeskEntityID]; ch != nil {
+				if run.Status == "completed" {
+					ch.actions = append(ch.actions, "research_completed:"+key)
+				} else {
+					ch.actions = append(ch.actions, "research_pending:"+key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pendingQuestion, at time.Time) ResearchRequest {
+	question := fixture.Question
+	if question == "" {
+		question = key
+	}
+	reqID := walkID("research_request", pq.deskSlug, key, pq.captureID)
+	reason := pq.reason
+	if strings.TrimSpace(reason) == "" {
+		reason = "material evidence opened a question"
+	}
+	justification := fmt.Sprintf("material question %q on %s incident %s (capture %s): answer can change the beat trajectory or publication decision; shared equivalent questions run once",
+		key, pq.deskSlug, pq.incidentID, pq.captureID)
+	return ResearchRequest{
+		ID:            reqID,
+		DeskID:        pq.deskID,
+		DeskEntityID:  pq.deskID,
+		IncidentID:    pq.incidentID,
+		CaptureID:     pq.captureID,
+		QuestionKey:   key,
+		Question:      question,
+		At:            pq.at,
+		Reason:        reason,
+		Justification: justification,
+	}
+}
+
+func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, at time.Time) {
+	run.Status = "completed"
+	run.CompletedAt = timePtr(at)
+	run.Answer = fixture.Answer
+	run.Sufficient = fixture.Sufficient
+	run.EvidenceCaptureIDs = append([]string(nil), fixture.EvidenceCaptureIDs...)
+	run.EvidenceSource = fixture.EvidenceSource
+	run.ResultID = run.ID + ":result"
+	run.Reports = nil
+	run.Attributions = nil
+	for _, req := range run.Requests {
+		run.Attributions = append(run.Attributions, ResearchAttribution{
+			DeskID: req.DeskEntityID, DeskEntityID: req.DeskEntityID,
+			IncidentID: req.IncidentID, CaptureID: req.CaptureID,
+			RequestID: req.ID, ResultID: run.ResultID,
+		})
+		run.Reports = append(run.Reports, newResearchReportRecord(req, run, fixture, at))
+	}
+	if obID := walkID("obligation", "research", run.QuestionKey); e.openObligations[obID].ID != "" {
+		delete(e.openObligations, obID)
+	}
+}
+
+func (e *Engine) noteOpenQuestion(req ResearchRequest, run *ResearchRun, status string) {
+	desk := e.deskByID(req.DeskEntityID)
+	if desk == nil {
+		return
+	}
+	oq := OpenQuestion{
+		QuestionKey: req.QuestionKey, Question: req.Question,
+		DeskID: req.DeskEntityID, IncidentID: req.IncidentID, CaptureID: req.CaptureID,
+		OpenedAt: req.At, ResearchRunID: run.ID, Status: status,
+	}
+	found := false
+	for i := range desk.openQuestions {
+		if desk.openQuestions[i].QuestionKey == req.QuestionKey && desk.openQuestions[i].IncidentID == req.IncidentID {
+			desk.openQuestions[i] = oq
+			found = true
+			break
+		}
+	}
+	if !found {
+		desk.openQuestions = append(desk.openQuestions, oq)
+	}
+	if inc := e.incidents[req.IncidentID]; inc != nil {
+		found = false
+		for _, existing := range inc.openQuestions {
+			if existing.QuestionKey == req.QuestionKey {
+				found = true
+				break
+			}
+		}
+		if !found {
+			inc.openQuestions = append(inc.openQuestions, oq)
+		}
+	}
+}
+
+func (e *Engine) attachResearchRunToIncident(incidentID, deskEntityID, questionKey, runID string) {
+	inc := e.incidents[incidentID]
+	if inc == nil {
+		return
+	}
+	if !containsString(inc.researchIDs, runID) {
+		inc.researchIDs = append(inc.researchIDs, runID)
+	}
+	_ = deskEntityID
+	_ = questionKey
+}
+
+func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord {
+	at := req.At.UTC().Format(time.RFC3339Nano)
+	p := 0.7
+	return types.CommitmentRecord{
+		SchemaID: types.CommitmentRecordSchemaV1,
+		RecordID: fmt.Sprintf("research:cast:%s:%d", req.ID, seq),
+		Kind:     types.CommitmentKindPrecommit,
+		Prediction: types.CommitmentPrediction{
+			Hypothesis: req.Question, CommittedAt: at,
+		},
+		Observation: types.CommitmentObservation{
+			Excerpt: req.Reason, SourceRef: req.CaptureID, ObservedAt: at,
+		},
+		Scores:      []types.CommitmentScore{},
+		Discrepancy: types.DiscrepancyUnresolved,
+		Provenance: types.CommitmentProvenance{
+			AgentID: req.DeskEntityID, ModelID: "offline-newsroom-policy",
+			ContextRef: req.IncidentID, CommittedAt: at, Desk: req.DeskID,
+		},
+		Precommit: &types.CommitmentPrecommit{
+			Question: req.Question,
+			Distribution: map[string]float64{
+				"answer": 0.7, "unknown": 0.3,
+			},
+			Resolver:     "desk:research",
+			ForecastKind: "research_question",
+		},
+		EmitterKind:  types.CommitmentEmitterAgent,
+		Addressee:    "desk:research",
+		EvidenceRefs: []string{req.CaptureID},
+		SubjectRefs: map[string]string{
+			"question_key": req.QuestionKey, "incident_id": req.IncidentID,
+		},
+		PSuccess: &p,
+	}
+}
+
+func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture ResearchFixture, at time.Time) types.CommitmentRecord {
+	atStr := at.UTC().Format(time.RFC3339Nano)
+	sourceRef := fixture.EvidenceSource
+	if strings.TrimSpace(sourceRef) == "" && len(fixture.EvidenceCaptureIDs) > 0 {
+		sourceRef = fixture.EvidenceCaptureIDs[0]
+	}
+	notes := []string{
+		"adds: attributed result for canonical question " + run.QuestionKey,
+		"missing: offline fixture provides no live web/model evidence",
+	}
+	if !fixture.Sufficient {
+		notes = append(notes, "missing: fixture marked insufficient")
+	}
+	return types.CommitmentRecord{
+		SchemaID: types.CommitmentRecordSchemaV1,
+		RecordID: "research:report:" + req.ID,
+		Kind:     types.CommitmentKindReport,
+		Prediction: types.CommitmentPrediction{
+			Hypothesis: fixture.Answer, CommittedAt: atStr,
+		},
+		Observation: types.CommitmentObservation{
+			Excerpt: fixture.Answer, SourceRef: sourceRef, ObservedAt: atStr,
+		},
+		Scores:      []types.CommitmentScore{},
+		Discrepancy: types.DiscrepancyAnswered,
+		Provenance: types.CommitmentProvenance{
+			AgentID: "desk:research", ModelID: "offline-fixture-research",
+			ContextRef: run.ID, CommittedAt: atStr, ResolvedAt: atStr,
+		},
+		Report: &types.CommitmentReport{
+			Summary: fixture.Answer,
+			Notes:   notes,
+			Claims: []types.ReportClaim{{
+				Text:    fixture.Answer,
+				Sources: append([]string(nil), fixture.EvidenceCaptureIDs...),
+			}},
+			StopReason: "completed",
+		},
+		EmitterKind:  types.CommitmentEmitterAgent,
+		Addressee:    req.DeskEntityID,
+		ParentID:     fmt.Sprintf("research:cast:%s:%d", req.ID, len(run.Casts)),
+		RelatedIDs:   []string{run.ID, run.ResultID},
+		EvidenceRefs: append([]string(nil), fixture.EvidenceCaptureIDs...),
+		SubjectRefs: map[string]string{
+			"question_key": run.QuestionKey, "incident_id": req.IncidentID,
+		},
+		Final: true,
+	}
+}
+
+func appendUnique(in []string, v string) []string {
+	if v == "" || containsString(in, v) {
+		return in
+	}
+	return append(in, v)
+}
+
+func joinJustifications(existing, add string) string {
+	if existing == "" {
+		return add
+	}
+	if add == "" || strings.Contains(existing, add) {
+		return existing
+	}
+	return existing + " | " + add
+}
