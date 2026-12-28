@@ -393,3 +393,6 @@ Offer smaller, default and larger text beside the article metadata. Keep
 the choice across reload and appearance changes. Scale the title, body,
 fallback text, quotations, list items and source excerpts together. Leave
 transport and navigation controls at touch size.
+
+Keep the selected radio speed across reload on the same device. The
+preference alone must never trigger playback or an episode request.

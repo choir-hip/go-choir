@@ -262,7 +262,7 @@ component App:
   state sounded = false
   state status = "Ready"
   state elapsed = 0
-  state speed = 1
+  state speed = 1 persist
   state duration = 0
   state playSeq = 0
   state error = ""

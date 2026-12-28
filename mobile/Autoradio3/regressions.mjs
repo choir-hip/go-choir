@@ -327,6 +327,13 @@ try {
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
     check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');
+    const beforeReload = ranges
+    await page.goto(base + prefix + '/')
+    await page.getByTestId('radio-onair-title').waitFor()
+    check(ranges===beforeReload && await page.locator('audio').count()===0,'restoring speed does not start playback or fetch audio')
+    await page.getByTestId('radio-play').click()
+    await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0,null,{timeout:8000})
+    check(await page.locator('audio').evaluate(a=>!a.paused && a.playbackRate===1.5),'new audio plays at the saved speed after reopening radio')
     await context.close();
   }
 

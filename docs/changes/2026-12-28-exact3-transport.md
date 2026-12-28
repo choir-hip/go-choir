@@ -23,3 +23,11 @@ title and On air status. All 50 checks passed in Chromium on the retained
 transport build (next-pending-20261228.log). This does not distinguish
 browser cancellation from delivery of the stale response. Revert the fixture
 commit to remove that check. No change to production playback.
+
+Persist radio speed as a local Exact setting. Previously a fresh radio
+document reset it to 1× even when replay within the page kept 1.5×.
+The added test failed on the previous build and passed on a new verified
+clip after reopening. The new page created no audio or episode request
+before Play. The full offline pass included temporary front scroll tracing.
+No listening history or playback intent is persisted by this change.
+Undo by reverting and republishing the prior preview.
