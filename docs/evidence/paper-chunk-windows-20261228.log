@@ -1,0 +1,10 @@
+Node B, 2026-12-28 14:32 UTC, read only. Paper file-cas-chunks.
+GNU find -xdev -type f -newermt "2026-12-28 13:00:00 UTC" -exec stat --printf="%W %Y %s %b\n" {} +
+Grouped locally by birth and last modification. No paths retained.
+older < 13:00 UTC, first [13:00,13:43), second [13:43,14:32].
+birth-last_touch files logical_bytes allocated_bytes (512 * blocks)
+first-first 19294 13749043826 13788426240
+first-second 882 516144190 517984256
+older-first 1 819216 823296
+older-second 1350 1015252348 1018011648
+second-second 20421 14459317125 14500712448

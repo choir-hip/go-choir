@@ -51,3 +51,25 @@ The resulting producer observation showed 2,743 tail events, zero
 consecutive refusals, due false and 24.27 seconds estimated replay at the
 assumed 113 events per second. This verifies ordinary retry recovery,
 neither a restore nor execution of the proposed transport change.
+
+### Capture churn and free space
+
+At 14:30 UTC status-storage still raised the fast drain flag. Between
+13:00:30 and 14:00:01 the meter recorded a 30.79 GiB free-space drop.
+Guest releases grew 9.71 GiB in real bytes while the Nix store shrank
+6.55 GiB and the Paper image shrank 2.16 GiB. The hourly samples skipped
+the heavy chunk walk. Do not add the overlapping release counters.
+
+[File time groups](../evidence/paper-chunk-windows-20261228.log) separate
+creation from claims, which update modification time. Files born in the
+first capture window occupied 13.32 GiB. Of those, 882 were touched in
+the second window. Another 1,350 touched then predated both. Together
+these match all 2,232 held chunks. Second-window births match the
+20,421 uploaded chunks and 14,459,317,125 sealed bytes exactly. Their
+allocated size was 13.50 GiB. These windows include three minutes after
+the hourly reading and allocated blocks need not equal exclusive space.
+They explain substantial churn without fully reconciling free space.
+
+The 19,294 first-window files with no later touch are not proved garbage.
+Keep the root checks and 24-hour grace. Compare a later sweep after
+December 29 13:23 UTC. No production data was removed.

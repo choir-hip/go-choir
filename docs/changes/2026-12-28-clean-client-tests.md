@@ -13,7 +13,6 @@ contract suite passed locally. Browser fixtures stay in preview publication.
 Replaced: Shared-code checks covering the older client alone.
 Undo: Revert the CI and fallback change together.
 
-
 Run 52313974928 identified missing security review trailers on the gate
 files. Independent review classified this as a gate change. The additional
 suite changes no guest authority or epoch. The follow-up covers that SHA.
@@ -21,4 +20,3 @@ suite changes no guest authority or epoch. The follow-up covers that SHA.
 The combined local scratch check at 5708a5736e with Bun 1.4.2 reported
 3,862 passes and six skips in AutoradioLab and 19 passes in Autoradio3,
 with no failures in either suite.
-
