@@ -8,3 +8,5 @@ Why: Reopening the live handle rolled back a successful installation and catalog
 Proof: Verified the live restored row and sequence 7, orphan backup refusal, and byte preservation on four incompatible catalog fixtures. Full historycatalog and historyread packages passed locally. Journal path and missing backup failures reproduced on disposable local stores before correction. Focused store and autoputer restore, boot crash matrix and projection base tests passed after both fixes. No live activation, power-cut proof or independent acceptance. The protected boundary is guest snapshot installation and recovery. No change to tape authority or sourcing policy.
 Replaced: Partial path checks and unlink-before-rename rollback in the unpublished storage branch.
 Undo: Revert this change with the unpublished branch before any activation. No production migration occurred.
+
+The yellow receipt-order test now follows Open through restore recovery into the receipt helper. The focused guard and full uncached internal/store suite passed locally (173 seconds for the package). This test-only change leaves runtime behavior unchanged.
