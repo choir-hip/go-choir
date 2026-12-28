@@ -839,3 +839,36 @@ func TestInterruptedCaptureAcrossBatchIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestDurableQuestionScope(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	opts := DurableOptions{GuestStorePath: filepath.Join(dir, "guest"), ProjectionPath: filepath.Join(dir, "editorial.db"), Fresh: true}
+	e, err := OpenDurable(ctx, sc, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	opts.Fresh = false
+	sc.Research[0].Answer += " ignored answer"
+	last := len(sc.Research) - 1
+	sc.Research[0], sc.Research[last] = sc.Research[last], sc.Research[0]
+	e, err = OpenDurable(ctx, sc, opts)
+	if err != nil {
+		t.Fatalf("unused answer or fixture order changed scope: %v", err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sc.Research[last].Question += " changed question"
+	e, err = OpenDurable(ctx, sc, opts)
+	if e != nil {
+		_ = e.Close()
+	}
+	if !errors.Is(err, editorial.ErrScopeMismatch) {
+		t.Fatalf("changed research question: got %v, want ErrScopeMismatch", err)
+	}
+}

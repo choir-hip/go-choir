@@ -95,3 +95,14 @@ under a new capture ID remains eligible. The failure-first regression observed
 a new incident and one research call before this change. The full local
 newsroom package passed, including four redeliveries across reopen. This is
 offline proof only. Revert the identity change to undo it.
+
+### Research scope correction
+
+A changed question previously reopened a durable scenario silently. The
+checkpoint and projection now bind the question text by key, ignoring
+fixture order and scripted answers. TestDurableQuestionScope first failed
+with a nil error and then passed in the full newsroom and editorial suites.
+Earlier disposable stores with configured questions lack this binding and
+will refuse reopen. Keep them intact and use fresh paths for a new replay.
+No live migration or activation. Revert this correction to restore the
+previous scope calculation.

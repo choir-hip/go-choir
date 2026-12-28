@@ -177,6 +177,12 @@ func openGuestStore(path string, fresh bool) (*choirstore.Store, error) {
 }
 
 func (e *Engine) scenarioCoreDigest() string {
+	// Durable casts use question text. The executor ignores scripted answers.
+	// Validated keys are unique and JSON orders them independently of input order.
+	questions := make(map[string]string, len(e.sc.Research))
+	for _, fixture := range e.sc.Research {
+		questions[fixture.QuestionKey] = fixture.Question
+	}
 	core := struct {
 		OwnerID                string                          `json:"owner_id"`
 		ComputerID             string                          `json:"computer_id"`
@@ -186,9 +192,10 @@ func (e *Engine) scenarioCoreDigest() string {
 		ProminenceGraceSeconds int                             `json:"prominence_grace_seconds"`
 		Beats                  []worldmachine.NewsroomBeatSpec `json:"beats"`
 		Policies               []BeatPolicy                    `json:"policies,omitempty"`
+		Questions              map[string]string               `json:"questions,omitempty"`
 	}{
 		e.sc.OwnerID, e.sc.ComputerID, e.sc.Epoch, e.sc.Name, e.sc.Start,
-		e.sc.ProminenceGraceSeconds, e.sc.Beats, e.sc.Policies,
+		e.sc.ProminenceGraceSeconds, e.sc.Beats, e.sc.Policies, questions,
 	}
 	return shaHex(mustJSON(core))
 }
@@ -738,7 +745,7 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 	sort.Strings(keyOrder)
 	for _, key := range keyOrder {
 		pqs := byKey[key]
-		fixture, hasFixture := e.fixtureFor(key)
+		fixture, _ := e.fixtureFor(key)
 		question := fixture.Question
 		if question == "" {
 			question = key
@@ -820,7 +827,6 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 				}
 			}
 		}
-		_ = hasFixture
 		for _, req := range run.Requests {
 			e.noteOpenQuestion(req, run, run.Status)
 			e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)

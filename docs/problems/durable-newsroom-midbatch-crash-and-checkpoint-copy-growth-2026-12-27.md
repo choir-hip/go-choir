@@ -71,3 +71,11 @@ See `internal/newsroom/durable_crash_test.go`:
 This remains an offline deterministic adapter on disposable/test-chosen guest
 stores: no production boot/route activation, no live capture routing, no model
 or provider call, no PostgreSQL host parity, and no two-seat review of N1/N2.
+
+## Question identity on reopen
+
+The durable executor uses the question text but ignores scripted answers.
+The original scope covered neither. A changed question under an existing
+key can change future casts despite a matching checkpoint. Require a
+scope refusal for that case, preserve order independence and accept
+edits to unused answers. This covers offline test stores only.
