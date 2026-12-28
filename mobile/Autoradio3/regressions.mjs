@@ -101,14 +101,31 @@ try {
       return rows.length===2 && [...rows].every(row=>getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)') &&
         el.querySelectorAll('path').length===9 && el.querySelectorAll('[data-testid=field-strokes]').length===1
     }),'Up next and Heard share one painted queue')
+    const axis=page.getByTestId('radio-axis-view')
+    const turn=async heard=>{
+      const button=page.getByTestId(heard?'radio-axis-next':'radio-axis-prev')
+      await button.press('Enter',{timeout:2500})
+      await page.waitForFunction(heard=>{
+        const view=document.querySelector('[data-testid=radio-axis-view]')
+        const pane=document.querySelector(heard?'[data-testid=radio-heard-section]':'[data-testid=radio-queue]')
+        return document.querySelector('[data-testid=radio-page]').scrollLeft===0 && !pane.inert && Math.abs(pane.getBoundingClientRect().left-view.getBoundingClientRect().left)<1
+      },heard,{timeout:2500})
+      check(await button.evaluate(b=>b===document.activeElement && b.getAttribute('aria-pressed')==='true'),'keyboard selects '+(heard?'Heard':'Up next'))
+    }
+    const initialHeight=(await queueField.boundingBox()).height
+    await turn(true)
+    check(await page.getByTestId('radio-queue').evaluate(el=>el.inert) && (await queueField.boundingBox()).height<initialHeight-300,'empty Heard owns the card height and excludes upcoming controls')
+    await axis.evaluate(el=>el.scrollTo({left:0,behavior:'instant'}))
+    await page.waitForFunction(()=>document.querySelector('[data-testid=radio-heard-section]').inert,null,{timeout:2500})
+    check(Math.abs((await queueField.boundingBox()).height-initialHeight)<1,'horizontal scroll restores the queue field')
     const radioPage=page.getByTestId('radio-page')
     await radioPage.evaluate(el=>el.scrollTo({top:el.scrollHeight,behavior:'instant'}))
     await page.waitForFunction(()=>{
       const rect=tag=>document.querySelector('[data-testid="'+tag+'"]').getBoundingClientRect()
-      const gap=rect('signedout-banner').top-rect('radio-heard-section').bottom
+      const gap=rect('signedout-banner').top-rect('radio-axis-view').bottom
       return gap>=12 && gap<=120 && Math.abs(rect('radio-page').bottom-innerHeight)<1
     },null,{timeout:3000})
-    check(true,'Radio scrolls behind the lens and stops with Heard just above the notice')
+    check(true,'Radio scrolls behind the lens and stops with the queue just above the notice')
     await radioPage.evaluate(el=>el.scrollTo({top:0,behavior:'instant'}))
     const bloom=page.getByTestId('onair-bloom')
     const palette=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/rothko.json',import.meta.url)))
@@ -342,6 +359,7 @@ try {
     const pausedNode=await page.locator('audio').elementHandle()
     const savedTime=await pausedNode.evaluate(a=>a.currentTime)
     check(await page.getByTestId('radio-heard-read-0').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-heard-read-0 aligns its headline with the metadata')
+    await turn(true)
     await page.getByTestId('radio-heard-read-0').press('Enter',{timeout:2500})
     await page.getByTestId('reader-title').waitFor({timeout:3000})
     check(await page.getByTestId('reader-title').innerText()==='Section exclusive','Heard opens the earlier story even outside the front listing')
@@ -351,6 +369,7 @@ try {
     // Fail if advancing replaces the article, resets its scroller or restores focus by index.
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>!document.querySelector('audio')?.paused)
+    await turn(false)
     await page.getByTestId('radio-next-read-0').press('Enter')
     await page.getByTestId('reader-title').waitFor()
     const readerNode=await page.getByTestId('reader-page').elementHandle()
@@ -362,6 +381,7 @@ try {
     await page.getByTestId('reader-back').click()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-onair-cta',null,{timeout:2500})
     check((await page.getByTestId('radio-onair-cta').getAttribute('aria-label')).includes('Report 4'),'Back follows the story to the on-air reading action')
+    await turn(true)
     await page.getByTestId('radio-heard-read-0').press('Enter')
     await page.getByTestId('reader-title').waitFor()
     check(await page.getByTestId('reader-title').innerText()==='Report 5','Heard opens the displaced on-air story')
@@ -915,7 +935,7 @@ try {
     check(await page.getByTestId('radio-next-play-2').evaluate(el=>el===document.activeElement),'removing the tail focuses its predecessor')
     for(let i=0;i<3;i++) await page.getByTestId('radio-next-remove-0').press('Enter',{timeout:2500})
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-browse-paper',null,{timeout:2500})
-    check(await page.getByTestId('radio-browse-paper').evaluate(el=>el===document.activeElement) && await page.getByTestId('radio-next-heading').count()===0,'empty queue hands focus to Browse Paper')
+    check(await page.getByTestId('radio-browse-paper').evaluate(el=>el===document.activeElement) && await page.getByTestId('radio-up-next').innerText()==='UP NEXT','empty queue hands focus to Browse Paper')
     await next.click()
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-browse-paper"]'),null,{timeout:3000})
     await page.waitForTimeout(500)

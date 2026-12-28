@@ -1415,3 +1415,9 @@ The first carries pigment and the next two share grain geometry. Their
 minimum lengths use the live wash box plus the difference between the
 seeded tile size and measured drawing size. Keep numeric sizes and
 origins from brushTiles for settled paint and other hosts.
+
+For the Exact 3 Radio axis use scrollIntoView with block and inline
+both set to "nearest". Aligning to "start" also moved the outer Radio
+scroll container into its paint bleed. The pinned static Web emitter
+requires literal behavior values, so branch in the action between
+"instant" for reduced motion and "smooth" otherwise.

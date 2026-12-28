@@ -609,3 +609,17 @@ The Rothko list drops the ten-point row gap. Read now announces the
 metadata inside the button alongside the full title. The compact draft
 failed this check. All 169 Chromium checks passed after the correction
 (see row-label-20261228.log). Same rollback.
+
+### Switch between Up next and Heard on one Radio field (orange)
+
+Replace the vertical stack with Exact 2's two destinations and ornament
+geometry. The active list sets the field height. The other stays mounted
+and inert. Back selects the pane containing the story before focusing it.
+Use host scroll snapping and the nearest edge for horizontal navigation.
+The custom spring, velocity threshold and moving petals remain different.
+
+37 Bun and 175 Chromium checks passed. At 390 × 844 both packaged browsers
+measured 540 px for seven rows, 112 for empty Heard and 540 on return.
+Chromium also accepted a simulated touch swipe. See radio-axis-20261228.log.
+Run its adjacent probe as .mjs with FRONTEND, THEME_BROWSER and optionally
+STATIC_WEB. Live and physical checks pending. Revert and restore exact3.

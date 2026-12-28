@@ -1,0 +1,33 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+await p.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+const id=t=>p.getByTestId('radio-'+t)
+await id('next-6').waitFor({timeout:9000})
+const heights=[]
+for(const side of ['prev','next','prev']){
+ await id('axis-'+side).click({timeout:3500})
+ await p.waitForTimeout(650)
+ if(await id("page").evaluate(el=>el.scrollLeft!==0))throw Error("outer Radio moved")
+ const info=await id('axis-view').evaluate(el=>[el.clientWidth,el.scrollLeft,el.getBoundingClientRect().top,document.querySelector('[data-testid=radio-queue-card]').clientHeight,document.querySelector('[data-testid=radio-queue]').inert])
+ console.log(browser.version(),side,info)
+ if(Math.abs(info[1]-(side==='prev'?0:info[0]))>1||info[4]!== (side==='next'))throw Error('pane mismatch')
+ heights.push(info[3])
+}
+if(heights[0]-heights[1]<=300||Math.abs(heights[0]-heights[2])>1)throw Error('height')
+if(process.env.THEME_BROWSER==="chromium"){
+ const c=await p.context().newCDPSession(p)
+ const y=(await id("axis-view").boundingBox()).y+32
+ const touch=(type,x)=>c.send("Input.dispatchTouchEvent",{type,touchPoints:type==="touchEnd"?[]:[{x,y}]})
+ await touch("touchStart",290)
+ for(let x=280;x>=65;x-=15){await touch("touchMove",x);await p.waitForTimeout(16)}
+ await touch("touchEnd",65)
+ await p.waitForFunction(()=>document.querySelector("[data-testid=radio-axis-next]").getAttribute("aria-pressed")==="true",null,{timeout:2500})
+ console.log("touch swipe to Heard passed")
+}
+}finally{await browser.close()}

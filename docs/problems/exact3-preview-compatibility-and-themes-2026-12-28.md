@@ -322,3 +322,21 @@ preview's separate Play next action and the complete queue.
 Moving metadata into the Read button hides it behind the explicit
 accessible name. Include the visible summary kind or show and duration
 in that name. Check the summary kind before shipping.
+
+### Radio queue has two stacked lists
+
+Exact 2's radio.contract uses one axis and sizes its field to the
+selected pane. The preview still paints the sum of the two heights.
+This belongs to the same field-extent cluster as expanded rows and
+vertical controls. Change the content layout, leaving paint alone.
+Check empty Heard, physical page, inactive controls, horizontal scroll,
+focus after reading, queue preservation, and the gap above the notice.
+
+The first split-pane test lost focus when a new Heard entry arrived
+during reading. On Back the intended row still contained Report 5,
+but scrollLeft was zero and Heard was inert. Restore the pane from
+the current track identity before requesting focus.
+
+The first physical switch moved radio-page itself 19 px horizontally.
+The start alignment applied to every scroll ancestor including paint
+bleed. Require zero outer horizontal displacement after both switches.
