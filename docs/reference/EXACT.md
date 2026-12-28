@@ -119,6 +119,14 @@ after rejection and retry. On Android an appended child cost input focus
 even though the slider object survived. The isolated append diff retained
 focus. Inspect attachment, focus, new field visibility and values separately.
 
+### Seeking in the clean player
+
+The Web host routes `fastSeek` through `focusById`, which ignores a target
+or ancestor marked `aria-hidden=true`. Give the audio element an accessible
+name and check the actual paused media position after a transport press.
+A changed progress label alone missed this failure. See the [transport
+regression](../../mobile/Autoradio3/regressions.mjs).
+
 ### Autoradio 1 queue identity
 
 Project Playing Next from the same ordered track IDs that the player

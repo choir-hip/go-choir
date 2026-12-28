@@ -161,12 +161,32 @@ try {
       check(Math.abs(offsets.at(-1) - 7.3) < 0.2, 'shifted episode matched and only the 30-second cut plays');
       const nextURL = await page.locator('audio').evaluate(a => a.src);
       check(nextURL !== previousURL && ranges > previousRanges, 'each start owns a newly verified URL');
+      if (i === 1) check(await page.locator('audio').evaluate(a => a.playbackRate === 1.25), 'replay keeps the selected speed');
       previousURL = nextURL;
       if (i === 0) {
         const player = page.locator('audio');
         const before = await player.getAttribute('src');
         await page.locator('[data-testid="radio-play"]').click();
         await page.waitForFunction(() => document.querySelector('audio')?.paused, null, { timeout: 3000 });
+        const transport = async id => page.locator('[data-testid="radio-' + id + '"]').click({timeout: 2000});
+        const at = async seconds => page.waitForFunction(n => {
+          const a = document.querySelector('audio');
+          return a.paused && Math.abs(a.currentTime - n) < 0.5;
+        }, seconds, {timeout: 3000});
+        await transport('previous');
+        await at(0);
+        await transport('forward');
+        await at(15);
+        await transport('forward');
+        await at(29);
+        await transport('backward');
+        await at(14);
+        await transport('previous');
+        await at(0);
+        check(await player.evaluate(a => a.paused && !a.ended), 'Previous and bounded seeks stay paused inside the verified cut');
+        await transport('speed');
+        await page.waitForFunction(() => document.querySelector('audio')?.playbackRate === 1.25, null, {timeout:3000});
+        check(await player.evaluate(a => a.paused) && ranges === 1, 'rate change preserves pause without refetching');
         await page.locator('[data-testid="radio-play"]').click();
         await page.waitForFunction(() => document.querySelector('audio')?.paused === false, null, { timeout: 3000 });
         check(before === await player.getAttribute('src') && ranges === 1, 'Pause and resume reuse one verified cut');
