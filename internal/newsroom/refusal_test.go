@@ -119,7 +119,7 @@ func TestReplayStoredConflicts(t *testing.T) {
 	if backing.SourceID == "" {
 		t.Fatal("fixture missing backing")
 	}
-	for _, kind := range []string{"identical", "source", "outcome", "attachment", "prediction", "revision"} {
+	for _, kind := range []string{"identical", "source", "outcome", "attachment", "prediction", "revision", "story", "teaching", "prominence"} {
 		t.Run(kind, func(t *testing.T) {
 			e := open(t)
 			want := worldmachine.ErrAlreadyExists
@@ -143,13 +143,49 @@ func TestReplayStoredConflicts(t *testing.T) {
 				if err := e.wm.Attach(ctx, src.ID, backing.EventID, "other", backing.AttachedAt); err != nil {
 					t.Fatal(err)
 				}
-			case "prediction", "revision":
+			case "story":
+				var row worldmachine.Entity
+				for id, entity := range snap.Entities {
+					if entity.Metadata[worldmachine.NewsroomRoleKey] == worldmachine.NewsroomRoleStory && (row.ID == "" || id < row.ID) {
+						row = entity
+					}
+				}
+				if row.ID == "" {
+					t.Fatal("missing story")
+				}
+				row.ParentEntityID = worldmachine.NewsroomFrontEntityID
+				if err := e.wm.PutEntity(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+			case "teaching":
+				var score worldmachine.Event
+				for id, event := range snap.Events {
+					if event.Payload != nil && event.Payload.Score != nil && event.Payload.Score.Direction == worldmachine.ScoreHostRule && event.Payload.Score.SubjectEntityID == worldmachine.NewsroomFrontEntityID && (score.Envelope.ID == "" || id < score.Envelope.ID) {
+						score = event
+					}
+				}
+				if score.Envelope.ID == "" {
+					t.Fatal("missing teaching score")
+				}
+				if err := e.wm.Call(ctx, snap.Events[score.Payload.Score.ForecastEventID]); err != nil {
+					t.Fatal(err)
+				}
+				score.Envelope.PayloadDigest = ""
+				payload := *score.Payload
+				spec := *payload.Score
+				spec.Notes += " changed"
+				payload.Score = &spec
+				score.Payload = &payload
+				if err := e.wm.RecordScore(ctx, score); err != nil {
+					t.Fatal(err)
+				}
+			case "prediction", "revision", "prominence":
 				var chosen worldmachine.Event
 				for id, event := range snap.Events {
 					if event.Payload == nil || event.Payload.Claim == nil {
 						continue
 					}
-					if kind == "prediction" && clean.predictions[id] == nil || kind == "revision" && event.Payload.Claim.TargetKind != "texture_revision" {
+					if (kind == "prediction" && (clean.predictions[id] == nil || event.Envelope.AuthorEntityID == worldmachine.NewsroomFrontEntityID)) || (kind == "revision" && event.Payload.Claim.TargetKind != "texture_revision") || (kind == "prominence" && clean.prominenceByEvent[id].eventID == "") {
 						continue
 					}
 					if chosen.Envelope.ID == "" || id < chosen.Envelope.ID {

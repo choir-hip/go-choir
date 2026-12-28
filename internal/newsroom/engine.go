@@ -1570,3 +1570,14 @@ func slugify(s string) string {
 	}
 	return out
 }
+
+// The shared helpers can reuse prior records. Each replay owns a fresh,
+// single-writer store and emits each forecast and score just once.
+func (e *Engine) requireNewEvent(ctx context.Context, id string) error {
+	if _, found, err := e.wm.GetEvent(ctx, id); err != nil {
+		return err
+	} else if found {
+		return fmt.Errorf("unexpected prior event %s: %w", id, worldmachine.ErrAlreadyExists)
+	}
+	return nil
+}

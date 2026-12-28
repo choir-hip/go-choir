@@ -106,3 +106,17 @@ The five cases exclude the shared helpers for story registration,
 prominence forecasts and front teaching scores. Those helpers can return
 success on a prior record. The direct-call checks establish no protection
 against those conflicts.
+
+### Shared helper conflicts in disposable replay
+
+The private replay now requires a fresh story ID at first publication
+and its continued presence on later revisions. It registers the story once.
+It also requires new IDs before issuing prominence forecasts and front
+teaching scores. In this one-writer fixture even an identical prior event
+in those slots is unexpected. Shared production helpers are unchanged.
+
+[Recorded tests](../evidence/newsroom-helper-conflicts-20261228.log)
+show all three unexpected prior records accepted before and refused after.
+Both uncached race suites passed with the same pinned CLI receipt.
+This check is specific to a fresh private store. Revert and recreate the
+disposable replay to undo.

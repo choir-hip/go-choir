@@ -1,0 +1,54 @@
+19180880bb plus new refusal tests via Go overlay
+go test -count=1 -run ^TestReplayStoredConflicts$ -v ./internal/newsroom
+=== RUN   TestReplayStoredConflicts
+=== RUN   TestReplayStoredConflicts/identical
+=== RUN   TestReplayStoredConflicts/source
+=== RUN   TestReplayStoredConflicts/outcome
+=== RUN   TestReplayStoredConflicts/attachment
+=== RUN   TestReplayStoredConflicts/prediction
+=== RUN   TestReplayStoredConflicts/revision
+=== RUN   TestReplayStoredConflicts/story
+    refusal_test.go:216: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/teaching
+    refusal_test.go:216: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/prominence
+    refusal_test.go:216: wanted stored conflict, got <nil>
+--- FAIL: TestReplayStoredConflicts (0.73s)
+    --- PASS: TestReplayStoredConflicts/identical (0.11s)
+    --- PASS: TestReplayStoredConflicts/source (0.01s)
+    --- PASS: TestReplayStoredConflicts/outcome (0.01s)
+    --- PASS: TestReplayStoredConflicts/attachment (0.01s)
+    --- PASS: TestReplayStoredConflicts/prediction (0.02s)
+    --- PASS: TestReplayStoredConflicts/revision (0.05s)
+    --- FAIL: TestReplayStoredConflicts/story (0.14s)
+    --- FAIL: TestReplayStoredConflicts/teaching (0.12s)
+    --- FAIL: TestReplayStoredConflicts/prominence (0.12s)
+FAIL
+FAIL	github.com/yusefmosiah/go-choir/internal/newsroom	0.923s
+FAIL
+Same test with private store checks
+=== RUN   TestReplayStoredConflicts
+=== RUN   TestReplayStoredConflicts/identical
+=== RUN   TestReplayStoredConflicts/source
+=== RUN   TestReplayStoredConflicts/outcome
+=== RUN   TestReplayStoredConflicts/attachment
+=== RUN   TestReplayStoredConflicts/prediction
+=== RUN   TestReplayStoredConflicts/revision
+=== RUN   TestReplayStoredConflicts/story
+=== RUN   TestReplayStoredConflicts/teaching
+=== RUN   TestReplayStoredConflicts/prominence
+--- PASS: TestReplayStoredConflicts (0.59s)
+    --- PASS: TestReplayStoredConflicts/identical (0.15s)
+    --- PASS: TestReplayStoredConflicts/source (0.01s)
+    --- PASS: TestReplayStoredConflicts/outcome (0.01s)
+    --- PASS: TestReplayStoredConflicts/attachment (0.01s)
+    --- PASS: TestReplayStoredConflicts/prediction (0.02s)
+    --- PASS: TestReplayStoredConflicts/revision (0.05s)
+    --- PASS: TestReplayStoredConflicts/story (0.05s)
+    --- PASS: TestReplayStoredConflicts/teaching (0.08s)
+    --- PASS: TestReplayStoredConflicts/prominence (0.05s)
+PASS
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	0.895s
+go test -p 1 -count=1 -race ./internal/newsroom ./cmd/choir-newsroom-replay
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	44.112s
+ok  	github.com/yusefmosiah/go-choir/cmd/choir-newsroom-replay	4.486s

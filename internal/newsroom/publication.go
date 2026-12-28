@@ -165,10 +165,21 @@ func (e *Engine) publishRevision(
 		return nil, RevisionRecord{}, fmt.Errorf("publication %s has no doc id", pub.PublicationID)
 	}
 	storyEntityID := worldmachine.NewsroomStoryEntityID(pub.DocID)
-	if _, err := worldmachine.RegisterNewsroomStory(ctx, e.wm, pub.DocID, desk.slug, pub.Title, at); err != nil {
-		return nil, RevisionRecord{}, fmt.Errorf("register story entity: %w", err)
+	// The private projection has one writer. A story can be reused only
+	// after this engine has published its first revision.
+	if _, found, err := e.wm.GetEntity(ctx, storyEntityID); err != nil {
+		return nil, RevisionRecord{}, err
+	} else if !found && prev != nil {
+		return nil, RevisionRecord{}, fmt.Errorf("missing story registration %s: %w", storyEntityID, worldmachine.ErrNotFound)
+	} else if found && prev == nil {
+		return nil, RevisionRecord{}, fmt.Errorf("unexpected story registration %s: %w", storyEntityID, worldmachine.ErrAlreadyExists)
 	}
+	if prev == nil {
+		if _, err := worldmachine.RegisterNewsroomStory(ctx, e.wm, pub.DocID, desk.slug, pub.Title, at); err != nil {
+			return nil, RevisionRecord{}, fmt.Errorf("register story entity: %w", err)
+		}
 
+	}
 	title := inc.title
 	body := inc.currentBody
 	if prev != nil {
@@ -284,6 +295,10 @@ func (e *Engine) publishRevision(
 	grace := time.Duration(e.sc.ProminenceGraceSeconds) * time.Second
 	promItems := make([]worldmachine.ProminenceForecastItem, 0, len(worldmachine.ProminenceHorizonsHours))
 	for _, h := range worldmachine.ProminenceHorizonsHours {
+		id := worldmachine.ProminenceForecastEventID(pub.DocID, revID, h)
+		if err := e.requireNewEvent(ctx, id); err != nil {
+			return nil, RevisionRecord{}, err
+		}
 		promItems = append(promItems, worldmachine.ProminenceForecastItem{
 			HorizonHours: h,
 			Probability:  prominence,

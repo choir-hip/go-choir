@@ -426,7 +426,12 @@ func (e *Engine) scoreFrontPrediction(ctx context.Context, p *PredictionRecord, 
 	if score > 1 {
 		score = 1
 	}
+	scoreID := worldmachine.NewsroomFrontScoreEventID(worldmachine.HostRuleScorerEntityID, p.EventID, worldmachine.ScoreHostRule)
+	if err := e.requireNewEvent(ctx, scoreID); err != nil {
+		return err
+	}
 	ev, err := worldmachine.RecordFrontTeachingScore(ctx, e.wm, worldmachine.FrontTeachingScoreInput{
+		ScoreEventID:    scoreID,
 		ScorerEntityID:  worldmachine.HostRuleScorerEntityID,
 		Direction:       worldmachine.ScoreHostRule,
 		ForecastEventID: p.EventID,

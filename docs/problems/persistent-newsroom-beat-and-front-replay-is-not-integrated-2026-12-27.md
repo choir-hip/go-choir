@@ -94,3 +94,9 @@ before sealing. A later revision legitimately reuses the original story creation
 time, so a blanket byte comparison of proposed story entities would be wrong.
 These shared helpers also serve other callers. Keep offline enforcement in
 the replay until their independent contracts have been examined.
+
+Preloading a story under the wrong parent, an altered prominence event
+and a teaching score with different notes reproduced three silent successes.
+The disposable single-writer replay can refuse occupied first-write IDs
+before invoking the helpers. Later revisions reuse the story it registered.
+This reasoning does not extend to concurrent stores.
