@@ -1,10 +1,10 @@
-Autoradio 1 is a radio that reads a news paper aloud.
+Autoradio 1 is a radio that reads a newspaper aloud.
 
 Autopaper's stories are written by AI agents from cited web sources; every story is labelled "Written by AI" and shows sources as links you can check. Stories can contain mistakes.
 
 Press Play and listen. You do not need an account. The radio speaks with Mesm voices included on the phone: Heart, Miles, Maeve and Hadley take turns, offline; pin one or download optional larger voices in Settings. It keeps playing with the screen locked and shows lock screen controls. The visual stage shows artwork uncropped behind the Simplex mark, which moves as the radio listens and speaks. Picture-in-Picture keeps it on screen while you use other apps. The sign-in reminder can be dismissed; signed-out listening avoids repeats, queues stories and matching podcast clips, and adapts to what you skip or finish.
 
-With an account you get more:
+Free accounts run on your phone. Some features below require a Choir computer.
 
 A personal edition. Choose topics by tapping or speaking, and how much of each you want. Tap more or less on stories to adjust.
 
@@ -20,7 +20,7 @@ Mail, Files, Notebook and Takes. Read and write mail and keep files on your comp
 
 Looks. Rothko Triad, Rothko Daylight and Gzhel are built in, with painted Rothko fields across the bar, menu and cards and more in Settings. Playback runs 0.5x to 3x with pitch kept.
 
-Your Choir computer. Each account has its own computer on our server, opened from the Simplex launcher. It holds what you make and what you ask the radio to remember.
+Your Choir computer. Open it from the Simplex launcher. It holds what you make and what you ask the radio to remember.
 
 Sign in with a passkey. There are no passwords. A new account first checks your email address with a code we send, and you make the passkey on your phone. You can delete the account in the app, in Settings. Your access ends at once, and your account, your computer and your data are permanently removed after 72 hours. You must be 16 or older.
 
