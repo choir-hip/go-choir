@@ -20,13 +20,17 @@ test('supersession aborts work and discards late matches, disposal revokes the a
   complete(cut);
   expect((await a).url).toBe('');
   expect((await fetch(b.url)).ok).toBe(true);
+  const replacement = await source.read(record('c'),'c');
+  await expect(fetch(b.url)).rejects.toThrow();
+  expect((await fetch(replacement.url)).ok).toBe(true);
   source.dispose();
+  await expect(fetch(replacement.url)).rejects.toThrow();
   await expect(fetch(b.url)).rejects.toThrow();
 });
 test('missing or unsafe records and refused windows never hand out an episode',async()=>{
   let calls=0;
   const source=createCutSource(async()=>{calls++;return {refused:'range refused'}});
-  for(const r of ['', '{}', record('a').replace('https:', 'http:'),record('a')])
+  for(const r of ['', '{}', JSON.stringify({...JSON.parse(record('a')), fingerprint:undefined}), record('a').replace('https:', 'http:'),record('a')])
     expect((await source.read(r,'a')).url).toBe('');
   expect(calls).toBe(1);
 });
