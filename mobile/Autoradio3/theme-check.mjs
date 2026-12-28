@@ -3,8 +3,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
-const { chromium } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
-const browser = await chromium.launch()
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
 const root = process.env.STATIC_WEB
 const base = process.env.BASE || 'https://choir.news/exact3/'
 const prefix=new URL(base).pathname
@@ -56,7 +56,7 @@ try {
      const css=document.createElement('span').style
      css.fontFamily=expected
      return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
-   },doc.type.read)
+   },doc.type.read.trim())
    const heading=id('radio-onair-title').or(id('radio-no-overlap')).or(id('radio-empty'))
    await heading.waitFor({timeout:20000})
    if(await id('radio-empty').count()) throw Error('Public front failed')
@@ -64,6 +64,12 @@ try {
      const card=id('theme-'+name)
      check(await stack(card.getByText(doc.name,{exact:true})),name+' card reading family')
      check(await stack(card.getByText(/^(Always )?(light|dark)$/)),name+' scheme reading family')
+     // Force a different surrounding stack, even for consecutive serif cards.
+     const other=doc.type.read.trim().startsWith('system-ui')?'rothko':'signal'
+     await id('theme-'+other).click()
+     check(!await stack(id('theme-root')) && await stack(card.getByText(doc.name,{exact:true})) &&
+       await stack(card.getByText(/^(Always )?(light|dark)$/)),name+' independent card and scheme')
+     await card.click()
    }
    check(await stack(heading) && await stack(id('radio-title')) && await stack(id('theme-root')),name+' selected reading family')
    check(await id('theme-'+name).getAttribute('aria-pressed')==='true',name+' selected in both modes')

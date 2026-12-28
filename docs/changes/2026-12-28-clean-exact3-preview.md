@@ -74,3 +74,8 @@ check failed on the previous default and passed for all choices in local
 Chromium and WebKit. Static build still reports 143 warnings. Computed CSS
 does not establish which fonts are installed. Public proof pending.
 Undo by reverting this change and restoring the prior preview.
+
+Independent review identified that an incorrectly inherited card stack
+would also pass while selected. Force a different page stack and check
+both card labels for each of the nine unselected cards. All nine passed
+locally in both engines. Set THEME_BROWSER=webkit for the WebKit run.
