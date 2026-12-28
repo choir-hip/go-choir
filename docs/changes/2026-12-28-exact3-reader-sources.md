@@ -31,3 +31,15 @@ referrer and no opener. Local replay of the seven pinned public responses
 from front-new-pairs-20261228.md matched all 15 expected HTTPS links in order.
 See citation-order-20261228.log. Internal stories, related links, excerpts and
 non-HTTPS sources remain outside this change. Revert both commits to undo.
+
+Replay from the repository root on the retained offline sample. The probe
+checks the seven version permalinks and response byte hashes before comparing
+the browser destinations with the published reading order. Set STATIC_WEB to
+the static output of mobile/Autoradio3/build-web.sh and FRONTEND to the
+installed frontend directory. The raw responses stay outside Git. Refreshing
+from the public API may change response bytes even for a pinned article.
+
+```sh
+export SAMPLE="$HOME/.local/share/choir/observations/paper28-1055"
+node --input-type=module < docs/evidence/exact3-clean-journey-2026-12-27/pinned-sources.mjs.txt
+```

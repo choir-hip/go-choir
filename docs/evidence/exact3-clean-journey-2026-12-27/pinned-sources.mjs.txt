@@ -1,0 +1,75 @@
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+
+// STATIC_WEB=/path/to/static-build runs only intercepted fixtures, offline.
+const repoFrontend = process.env.FRONTEND || path.resolve(import.meta.dirname, '../../frontend');
+const pnpm = path.join(repoFrontend, 'node_modules/.pnpm');
+const playwrightDir = fs.readdirSync(pnpm).find((name) => name.startsWith('playwright@'));
+const { chromium } = await import(path.join(pnpm, playwrightDir, 'node_modules/playwright/index.mjs'));
+const base = process.env.BASE || 'http://127.0.0.1:8788';
+
+const staticRoot = process.env.STATIC_WEB && path.resolve(process.env.STATIC_WEB);
+async function fixturePage(context) {
+  const page = await context.newPage();
+  if (staticRoot) await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== new URL(base).origin) return route.abort();
+    const file = path.resolve(staticRoot, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
+      ? route.fulfill({ path: file }) : route.abort();
+  });
+  return page;
+}
+if (!staticRoot || !process.env.SAMPLE) throw Error('Supply STATIC_WEB and SAMPLE');
+const pins = {
+  "11": [
+    "/pub/texture/german-arms-export-approvals-hit-record-20-71-billion-pub07f414e37/v3",
+    "2744bb6edf209893ed108743f124dc68a6ef3d8f534550b2d2d9399dce05e629"
+  ],
+  "94": [
+    "/pub/texture/germany-approves-record-20-71-billion-in-arms-exports-for-2026-pub7ab40239c/v3",
+    "b87816e9e163d010b39c9a203c0722e3bd7f8c645e9808a6aed28faeedd80545"
+  ],
+  "14": [
+    "/pub/texture/trump-says-u-s-strikes-havana-naval-shipyard-in-bid-to-destroy-cuban-weapons-pub235b471fe/v7",
+    "f9ec534d8c62c62eaaff75c032cf7c27a52bd8b825cbdd5da8804edccd124f13"
+  ],
+  "20": [
+    "/pub/texture/us-strikes-military-site-in-havana-port-trump-says-pub376543bd0/v2",
+    "48ac9e5e5951faedd6a85c51abb97ebb794c70805b22d65444286f8e86fa260a"
+  ],
+  "32": [
+    "/pub/texture/russia-condemns-us-strike-in-havana-as-unprovoked-aggression-pub4f71b4482/v2",
+    "18aa22b93c5639ef9c1257b6943f2bdca145e2df97ab9af55a363b006ddcdc51"
+  ],
+  "6": [
+    "/pub/texture/russia-condemns-u-s-military-strike-on-cuba-pubbf10af054/v3",
+    "b501e2d7c0e2d4aa902d9f0b1123844c07f06f0761b50f81d232572ea118334f"
+  ],
+  "77": [
+    "/pub/texture/iran-condemns-us-strike-on-cuba-as-violation-of-un-charter-pubd27dd25f5/v2",
+    "309b40f0efc5e0b9c429a2457d867b0e709e7c01ec31b28a5cfd6367feaae4dd"
+  ]
+};
+const browser=await chromium.launch({headless:true});
+try {
+for (const n of [11,94,14,20,32,6,77]){
+ const bytes=fs.readFileSync(path.join(process.env.SAMPLE,'resolve'+n+'.json'));
+ const j=JSON.parse(bytes);
+ if (j.route.permalink!==pins[n][0] || createHash('sha256').update(bytes).digest('hex')!==pins[n][1]) throw Error('snapshot changed: '+n);
+ const ctx=await browser.newContext({viewport:{width:390,height:844}});
+ const p=await fixturePage(ctx);
+ await p.route('**/read?*',r=>r.fulfill({path:path.join(staticRoot,'read/index.html'),contentType:'text/html'}));
+ await p.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories:[]}}));
+ await p.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}));
+ await p.route('**/api/platform/publications/resolve*',r=>new URL(r.request().url()).searchParams.get('route')===j.route.bare?r.fulfill({json:j}):r.abort());
+ await p.goto(base+'/read?page='+encodeURIComponent(j.route.bare));
+ await p.waitForSelector('[data-testid="reader-reference-0"],[data-testid="reader-failed"]',{timeout:5000});
+ const a=await p.locator('[data-testid^="reader-reference-"]').evaluateAll(els=>els.map(e=>e.href));
+ const expected=j.references.filter(x=>x.kind==='cited'&&x.target_kind==='external'&&x.url.startsWith('https:')).sort((x,y)=>(x.citation_numbers?.[0]??Infinity)-(y.citation_numbers?.[0]??Infinity)).map(x=>new URL(x.url).href);
+ if (JSON.stringify(a)!==JSON.stringify(expected)||!a.length) throw Error("mismatch "+n);
+ console.log(n,j.version.revision,a.length,expected.length,JSON.stringify(a)===JSON.stringify(expected),await p.getByTestId('reader-failed').count());
+ await ctx.close();
+}
+} finally {await browser.close()}
