@@ -243,3 +243,29 @@ func TestStagedDecision(t *testing.T) {
 		})
 	}
 }
+
+// The first conflict must be stable even if the insert order is reversed.
+func TestStagedSkippedEdgeConflictOrder(t *testing.T) {
+	ctx := WithWriter(context.Background(), WriterKernel)
+	base := NewSQLStore(openTestDB(t))
+	if err := base.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stage := NewStagedStore(base, base)
+	for _, id := range []string{"z", "y", "x", "w", "v", "u", "t", "s", "a"} {
+		e := Edge{EdgeID: id, FromID: "from", ToID: "to", Kind: "run_agent", Metadata: []byte("{}"), CreatedAt: time.Now().UTC()}
+		if err := base.PutEdge(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		if err := stage.InsertEdgeIfAbsent(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := base.db.ExecContext(ctx, "DELETE FROM og_edges"); err != nil {
+		t.Fatal(err)
+	}
+	err := stage.Commit(ctx, base)
+	if !errors.Is(err, ErrConflict) || err.Error() != ErrConflict.Error()+": edge a changed" {
+		t.Fatalf("first conflict = %v, want edge a", err)
+	}
+}

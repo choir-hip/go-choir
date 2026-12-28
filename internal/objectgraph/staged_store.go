@@ -560,6 +560,7 @@ func (s *StagedStore) Commit(ctx context.Context, target ConditionalBatchStore) 
 	if len(objects) == 0 && len(checks) == 0 && len(conditions) == 0 {
 		return nil
 	}
+	sort.Slice(checks, func(i, j int) bool { return checks[i].id < checks[j].id })
 	sort.Slice(conditions, func(i, j int) bool { return conditions[i].CanonicalID < conditions[j].CanonicalID })
 	batch := Batch{Objects: objects, Edges: edges}
 	if len(checks) == 0 {

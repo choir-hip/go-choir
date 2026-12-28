@@ -185,3 +185,10 @@ The focused TestStaged suite passed afterward, including the overlay control.
 This covers direct local guest SQL only. A caller receiving a conflict must
 discard the stage. No live change or general snapshot isolation is claimed.
 Revert this commit to undo the additional predicates.
+
+The uncached objectgraph, newsroom and store suites passed after the guard
+change. Independent review found no blocker. Three subsequent runs with nine
+purged edges reported different first conflicts (s, y, t). Sorting a private
+copy of the edge checks by ID now gives the same first conflict, a, in ten
+runs. Uncached objectgraph and newsroom passed again. The sort changes
+diagnostic order only. Revert the sorting commit to restore prior ordering.

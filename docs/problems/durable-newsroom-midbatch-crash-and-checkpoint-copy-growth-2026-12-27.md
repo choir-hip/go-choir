@@ -132,3 +132,7 @@ can also lose its object or edge to a purge. Test both with a companion write.
 The common requirement is to keep every base dependency of a write decision,
 including a decision to skip an insert. Overlay conditions still describe
 intermediate staged values. Ordinary read-only scans remain outside this scope.
+
+Conflict diagnostics can vary when several skipped edges disappear because
+the check list is populated from a map. Require stable first-failure reporting
+by edge ID, just as object conditions already sort by canonical ID.
