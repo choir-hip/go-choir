@@ -493,3 +493,9 @@ On Paper and in an open article with a matching Paper row, offer immediate
 playback beside Play next. Name the excerpt, summary or headline. Promote
 the chosen story before starting it so no intervening upcoming item is
 lost. Stay on the same page and use the same focus handoff as Play next.
+
+Match the Simplex phone tray to the Exact 2 launcher at 390 by 844.
+Keep the small grab handle as an accessible dismissal control. Show the
+desktop link and palette details inside Settings. Follow the first nine
+destinations with the Choir Desk page, horizontal swipe and two 44-point
+page controls. Preserve search and the quick strip across page turns.

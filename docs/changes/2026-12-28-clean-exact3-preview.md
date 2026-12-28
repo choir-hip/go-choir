@@ -176,3 +176,11 @@ Recheck these arms when changing the shared palette or coat tables.
 The 32-point fixture failed beforehand. Packaged Chromium and WebKit
 now verify four computed opacities, opaque body color and absent wash
 on a simulated slow host. Public and device proof pending.
+
+The launcher replaces the desktop header with a 44-point close handle,
+moves Full desktop to Settings and restores the second icon page. Reach
+Choir Desk by scrolling or a page button. The three quick links sit below
+the scroller. These remain fixed shortcuts with plain backgrounds. The
+full client's recent page dock, draggable sheet and live bar behind the
+modal are still open. Packaged and public verification pending. Roll back
+with scripts/deploy-exact-web --site exact3 --rollback.

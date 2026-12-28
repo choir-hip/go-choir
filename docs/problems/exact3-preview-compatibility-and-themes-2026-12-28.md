@@ -100,3 +100,9 @@ with the bounding rectangle.
 Review found that indexing the nine standard opacities also mispaints
 the four-coat short and tier-one variants. A 52-point tile ends in a
 solid body at index three. Bind each Ground coat's own role and opacity.
+
+Matched 390 by 844 captures show an extra desktop and palette header,
+a narrower inset sheet and no Choir Desk page or page marks. These all
+come from keeping the Settings container around the launcher. Compare
+the handle, grid and search bounds, check page turns in both directions,
+and keep a keyboard dismissal path. Dock paint and bar usability remain open.
