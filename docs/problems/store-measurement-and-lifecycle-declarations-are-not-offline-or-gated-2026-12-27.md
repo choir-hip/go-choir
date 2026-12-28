@@ -85,3 +85,12 @@ separate the legacy `dolt` registration label from the physical store; and the
 lifecycle inventory carries privacy, hot lookback, historical readers and
 dependency fields (unknown retained), with the K27 editorial inventory checked
 in.
+
+### Internal consistency of exported page totals
+
+ValidateReport compares the stated sum with the file total but trusts
+the breakdown. A reporter defect can therefore pass validation with
+a freshly calculated digest and contradictory page categories. Test changed
+overflow, free bytes, tree completeness, file size and reconciliation fields
+after recomputing the digest. A consistent report alone cannot establish
+that an input was an authorized copy or that two heads share a lineage.

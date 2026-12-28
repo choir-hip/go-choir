@@ -325,7 +325,7 @@ func (s *Scanner) read(ctx context.Context, db *sql.DB, budget time.Duration, on
 		}
 		r.Trees = append(r.Trees, tr)
 	}
-	r.Tables = rollUp(r.Trees)
+	r.Tables = TableTotals(r.Trees)
 	if len(r.Only) > 0 {
 		counts := map[string]int{}
 		for _, tr := range r.Trees {
@@ -517,7 +517,8 @@ func readExtents(ctx context.Context, db Queryer, tr *Tree, deadline time.Time) 
 	tr.RowidMin, tr.RowidMax = &lo.Int64, &hi.Int64
 }
 
-func rollUp(trees []Tree) []TableTotal {
+// TableTotals groups the recorded trees by table, including owned indexes.
+func TableTotals(trees []Tree) []TableTotal {
 	byTable := map[string]*TableTotal{}
 	var order []string
 	for _, tr := range trees {

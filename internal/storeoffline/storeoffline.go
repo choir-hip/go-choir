@@ -42,6 +42,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -383,7 +384,7 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err := checkExpected(snapshot, opts); err != nil {
 		return nil, err
 	}
-	physical, err := buildPhysical(reading, before)
+	physical, err := buildPhysical(reading, before.Size())
 	if err != nil {
 		return nil, err
 	}
@@ -650,8 +651,18 @@ func ValidateReport(rep *Report) error {
 	if !validSHA256(rep.Snapshot.ContentSHA256) {
 		return errors.New("storeoffline: report has no valid input content sha256")
 	}
-	if !rep.Physical.Reconciliation.Exact || rep.Physical.Reconciliation.SumPages != rep.Physical.PageCount || rep.Physical.Reconciliation.SumBytes != rep.Physical.FileBytes {
-		return errors.New("storeoffline: report physical reconciliation is not exact")
+	// Rebuild the page categories from the recorded trees. A digest can
+	// match a report whose producer wrote contradictory totals.
+	p := rep.Physical
+	rebuilt, err := buildPhysical(&storetables.Reading{
+		Header: storetables.Header{PageSize: p.PageSize, PageCount: p.PageCount, FileBytes: p.FileBytes, AutoVacuum: p.AutoVacuum, FreelistCount: p.FreelistPages, FreeBytes: p.FreelistBytes},
+		Trees:  p.Trees, Tables: storetables.TableTotals(p.Trees), UnattributedBytes: p.OtherBytes,
+	}, rep.Snapshot.File.Bytes)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rebuilt, p) {
+		return errors.New("storeoffline: physical breakdown disagrees with recorded trees")
 	}
 	if !rep.Logical.Coverage.Complete {
 		return errors.New("storeoffline: report logical coverage is not complete")
@@ -718,7 +729,7 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
-func buildPhysical(reading *storetables.Reading, fi os.FileInfo) (Physical, error) {
+func buildPhysical(reading *storetables.Reading, size int64) (Physical, error) {
 	if reading == nil {
 		return Physical{}, errors.New("storeoffline: no physical reading")
 	}
@@ -726,21 +737,21 @@ func buildPhysical(reading *storetables.Reading, fi os.FileInfo) (Physical, erro
 	if h.Error != "" {
 		return Physical{}, fmt.Errorf("storeoffline: physical header error: %s", h.Error)
 	}
-	if h.PageSize <= 0 || h.PageCount <= 0 || h.FreelistCount < 0 {
+	if h.PageSize <= 0 || h.PageCount <= 0 || h.FreelistCount < 0 || h.FreelistCount > h.PageCount || size <= 0 || h.PageCount > size/h.PageSize {
 		return Physical{}, errors.New("storeoffline: invalid SQLite page header")
 	}
 	fileBytes := h.PageCount * h.PageSize
 	if h.FileBytes != fileBytes || h.FreeBytes != h.FreelistCount*h.PageSize {
 		return Physical{}, errors.New("storeoffline: SQLite header accounting does not add up")
 	}
-	if fi.Size() != fileBytes {
-		return Physical{}, fmt.Errorf("storeoffline: file size %d differs from header page geometry %d", fi.Size(), fileBytes)
+	if size != fileBytes {
+		return Physical{}, fmt.Errorf("storeoffline: file size %d differs from header page geometry %d", size, fileBytes)
 	}
 	p := Physical{
 		PageSize:      h.PageSize,
 		PageCount:     h.PageCount,
 		FileBytes:     fileBytes,
-		StatBytes:     fi.Size(),
+		StatBytes:     size,
 		AutoVacuum:    h.AutoVacuum,
 		FreelistPages: h.FreelistCount,
 		FreelistBytes: h.FreeBytes,

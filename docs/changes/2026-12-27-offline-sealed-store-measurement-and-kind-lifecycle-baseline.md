@@ -10,3 +10,13 @@ Replaced: Nothing runtime; existing `storetables` live behavior, runtime APIs, t
 Undo: Revert this change; the diagnostic, baseline/gate and docs are additive and no runtime path calls them.
 
 December 28 integration check. Uncached tests passed in cmd/choir-store-measure, internal/storeoffline, internal/storagelifecycle, internal/storetables, internal/appdesk and internal/objectgraph. The CLI fixture also verifies that a wrong expected SHA-256 leaves no output file. No production copy was opened.
+
+### Recheck physical accounting on import (orange)
+
+ValidateReport now rebuilds the physical breakdown and per-table totals
+from the recorded trees and snapshot file size. It used to trust the
+reported sums even when their components disagreed. Seven independently
+rehashed contradictions passed the old checks and are refused now.
+Uncached storetables, storeoffline and choir-store-measure tests passed.
+No live data was read, and internal agreement does not authenticate a
+snapshot. Revert this change to restore the previous validator.

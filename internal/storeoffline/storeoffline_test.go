@@ -652,3 +652,39 @@ func TestExplicitNonShadowDenominatorExcludesFTSShadowTables(t *testing.T) {
 		t.Fatal("report leaked shadow table content")
 	}
 }
+
+func TestRehashedPhysicalContradictions(t *testing.T) {
+	f := buildFixture(t, false)
+	rep, err := Run(context.Background(), Options{Path: f.path, SnapshotID: "geometry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*Report){
+		"overflow": func(r *Report) { r.Physical.TableOverflowPages++ },
+		"free":     func(r *Report) { r.Physical.FreelistBytes++ },
+		"tree":     func(r *Report) { r.Physical.Trees[0].Complete = false },
+		"file":     func(r *Report) { r.Snapshot.File.Bytes++ },
+		"sum":      func(r *Report) { r.Physical.Reconciliation.IndexBTreePages++ },
+		"table":    func(r *Report) { r.Physical.TableBreakdown[0].TotalBytes++ },
+		"total":    func(r *Report) { r.Physical.Tables[0].Bytes++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(rep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var bad Report
+			if err := json.Unmarshal(raw, &bad); err != nil {
+				t.Fatal(err)
+			}
+			change(&bad)
+			bad.ReportSHA256, err = CanonicalReportSHA256(&bad)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ValidateReport(&bad) == nil {
+				t.Fatal("accepted conflicting physical totals")
+			}
+		})
+	}
+}

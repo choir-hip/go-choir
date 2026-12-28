@@ -64,7 +64,7 @@ func ReadComplete(ctx context.Context, db Queryer) (*Reading, error) {
 		}
 		r.Trees = append(r.Trees, tr)
 	}
-	r.Tables = rollUp(r.Trees)
+	r.Tables = TableTotals(r.Trees)
 	var seen int64
 	for _, tr := range r.Trees {
 		seen += tr.Bytes
