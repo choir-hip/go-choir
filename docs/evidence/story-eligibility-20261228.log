@@ -1,0 +1,4 @@
+window newer=59 eligible=60 packed=60 original=true direct=true
+window newer=60 eligible=59 packed=59 original=false direct=true
+window newer=61 eligible=59 packed=59 original=false direct=true
+--- PASS: TestStoryEligibilityWindow (0.37s)

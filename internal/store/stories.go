@@ -102,24 +102,39 @@ type StoryDocument struct {
 // passed since: its cost grows with what was written since then, not with the
 // library.
 func (s *Store) RecentStoryDocuments(ctx context.Context, ownerID, computerID string, since time.Time, page, limit int) ([]StoryDocument, error) {
+	var out []StoryDocument
+	err := s.VisitRecentStoryDocuments(ctx, ownerID, computerID, since, page, limit, func(story StoryDocument) bool {
+		out = append(out, story)
+		return len(out) < limit
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// VisitRecentStoryDocuments scans the same pages as RecentStoryDocuments.
+// A visitor may stop early by returning false or finish the already fetched
+// page to replace rejected entries. Rejections never trigger another page.
+func (s *Store) VisitRecentStoryDocuments(ctx context.Context, ownerID, computerID string, since time.Time, page, limit int, visit func(StoryDocument) bool) error {
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	if ownerID == "" || computerID == "" {
-		return nil, fmt.Errorf("stories: owner_id and computer_id are required")
+		return fmt.Errorf("stories: owner_id and computer_id are required")
 	}
 	if page <= 0 || limit <= 0 {
-		return nil, nil
+		return nil
 	}
 	live := false
-	var out []StoryDocument
+	liveCount := 0
 	seen := map[string]bool{}
 	for read := page; ; read *= 2 {
 		objs, err := s.ogListObjectsRead(ctx, objectgraph.ListFilter{Kind: ogKindTexDoc, OwnerID: ownerID, ComputerID: computerID, Tombstone: &live, Limit: read})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, obj := range objs {
 			if obj.UpdatedAt.Before(since) {
-				return out, nil
+				return nil
 			}
 			if seen[obj.CanonicalID] {
 				continue
@@ -127,17 +142,18 @@ func (s *Store) RecentStoryDocuments(ctx context.Context, ownerID, computerID st
 			seen[obj.CanonicalID] = true
 			story, ok, err := s.liveStory(ctx, ownerID, computerID, obj)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			if !ok {
 				continue
 			}
-			if out = append(out, story); len(out) >= limit {
-				return out, nil
+			liveCount++
+			if !visit(story) {
+				return nil
 			}
 		}
-		if len(objs) < read {
-			return out, nil
+		if liveCount >= limit || len(objs) < read {
+			return nil
 		}
 	}
 }

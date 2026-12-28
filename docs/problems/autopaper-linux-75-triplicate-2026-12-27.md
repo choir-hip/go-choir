@@ -215,3 +215,19 @@ printf '{"Replace":{"%s/internal/agentcore/front_prefix_test.go":"%s/docs/eviden
 go test -overlay="$overlay" -p 1 -count=1 -v ./internal/agentcore -run '^TestFrontPrefix$'
 rm "$overlay"
 ```
+
+## December 28 eligibility ordering
+
+A local guest with a synthetic opening and 59 newer eligible stories
+offered all 60 to a repeat. A sixtieth newer story with a private mail
+label correctly stayed out but displaced the original, leaving 59 handles.
+The original remained directly matchable. The [pre-fix counts](../evidence/story-eligibility-20261228.log)
+measure the real store, eligibility and request builder on synthetic casts.
+No provider call. This is one mechanism, not proof of the Linux disposition.
+
+The common failure across recency, eligibility and packing is that a later
+stage cannot recover candidates already discarded. Preserve the eligible
+prefix in order and backfill only from documents already fetched. Keep
+the scope, horizon, deadline, opening-only text, request budget and privacy
+checks. A fully eligible newer window can still displace a repeat. Stable
+source and incident retrieval remain separate work.

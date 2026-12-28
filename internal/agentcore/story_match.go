@@ -29,8 +29,8 @@ import (
 // long the story's history is.
 
 var (
-	// eventStoryListTimeout bounds the candidate-story read of a flush; on
-	// failure the flush goes on with no stories offered.
+	// eventStoryListTimeout bounds the candidate-story read of a flush; the
+	// flush keeps only candidates checked before the deadline.
 	eventStoryListTimeout = 10 * time.Second
 	// storyKnownOriginsTimeout bounds all the reads of one matched story's
 	// origins together, so they never stall a flush.
@@ -129,28 +129,27 @@ func storyCandidateOf(doc types.Document, opening types.CommitmentRecord) (story
 }
 
 // eventStoryCandidates are the recent stories one flush offers, newest first.
-// The read is bounded and best-effort: a failure offers none.
+// Keep only checked openings, even if a later lookup fails.
 func (rt *Runtime) eventStoryCandidates(ctx context.Context, ownerID, computerID string) []storyCandidate {
 	ctx, cancel := context.WithTimeout(withKernelReader(ctx), eventStoryListTimeout)
 	defer cancel()
-	stories, err := rt.store.RecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-eventStoryHorizon), eventStoryScan, eventStoryCandidates)
-	if err != nil {
-		log.Printf("event layer: story candidates unavailable: %v", err)
-		return nil
-	}
-	out := make([]storyCandidate, 0, len(stories))
-	for _, story := range stories {
+	out := make([]storyCandidate, 0, eventStoryCandidates)
+	err := rt.store.VisitRecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-eventStoryHorizon), eventStoryScan, eventStoryCandidates, func(story store.StoryDocument) bool {
 		opening, ok, err := rt.storyOpeningIfOfferable(ctx, ownerID, computerID, story)
 		if err != nil {
 			log.Printf("event layer: story candidate %s not offered: %v", story.Document.DocID, err)
-			continue
+			return true
 		}
 		if !ok {
-			continue
+			return true
 		}
 		if c, ok := storyCandidateOf(story.Document, *opening); ok {
 			out = append(out, c)
 		}
+		return len(out) < eventStoryCandidates && ctx.Err() == nil
+	})
+	if err != nil {
+		log.Printf("event layer: story candidate scan stopped after %d eligible stories: %v", len(out), err)
 	}
 	return out
 }
