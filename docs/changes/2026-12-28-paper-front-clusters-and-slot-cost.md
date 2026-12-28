@@ -22,3 +22,14 @@ Replaced: A manual top-pair comparison without reviewed cluster classes,
 ranked slot accounting or false-merge controls. No production behavior changed.
 Undo: Revert the diagnostic script, test, labels and evidence; no runtime state
 or behavior is affected.
+
+### Read current router decisions separately (yellow)
+
+status-story-choice now reports capture router actions alongside the older
+management series. Previously the reader could show zero decisions during
+active intake. C8 failed first. All 230 status checks then passed. A
+read-only 07:00–13:00 UTC query on December 28 found 240 open, 41 feed,
+68 attach_quiet, 1,076 search_1source and 181 park lines in the retained
+logs. These counts include replays and omit rotated evidence. No inferred
+unique incidents, completed effects or publication rates. Revert the
+report and fixture to undo. No runtime change.
