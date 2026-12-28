@@ -1,0 +1,50 @@
+Before conflict correction, expanded refusal test on 13d6a1746 replay implementation
+--- FAIL: TestReplayRefusesMissingEvidence (0.38s)
+    --- FAIL: TestReplayRefusesMissingEvidence/supports/worldmachine:_not_found (0.01s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/prediction/worldmachine:_not_found (0.01s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/transcludes/worldmachine:_not_found (0.01s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/correction_stays_same_route/worldmachine:_not_found (0.05s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/delayed_update_revises_account/worldmachine:_not_found (0.07s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/front_open_incident_omission/worldmachine:_not_found (0.03s)
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/supports/worldmachine:_already_exists (0.02s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/prediction/worldmachine:_already_exists (0.02s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/transcludes/worldmachine:_already_exists (0.02s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/correction_stays_same_route/worldmachine:_already_exists (0.05s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/delayed_update_revises_account/worldmachine:_already_exists (0.07s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+    --- FAIL: TestReplayRefusesMissingEvidence/front_open_incident_omission/worldmachine:_already_exists (0.02s)
+        refusal_test.go:58: refusal lost: <nil>
+        refusal_test.go:62: partial retry: <nil>
+        refusal_test.go:65: sealed a failed engine
+FAIL
+FAIL	github.com/yusefmosiah/go-choir/internal/newsroom	0.542s
+FAIL
+After correction: go test -p 1 -count=1 -race ./internal/newsroom ./cmd/choir-newsroom-replay
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	27.742s
+ok  	github.com/yusefmosiah/go-choir/cmd/choir-newsroom-replay	3.697s

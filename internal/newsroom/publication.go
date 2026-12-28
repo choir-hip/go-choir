@@ -229,7 +229,7 @@ func (e *Engine) publishRevision(
 			FromEventID: revEventID, ToEventID: c.outcomeEventID,
 			Kind: worldmachine.CiteSupports, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 		}
-		if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+		if err := e.evidence.Cite(ctx, cite); err != nil {
 			return nil, RevisionRecord{}, fmt.Errorf("cite support %s: %w", cid, err)
 		}
 		wmCitations = append(wmCitations, cite)
@@ -246,7 +246,7 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: pred.EventID,
 				Kind: worldmachine.CitePrediction, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+			if err := e.evidence.Cite(ctx, cite); err != nil {
 				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
 			predictionCitations = append(predictionCitations, pred.EventID)
@@ -271,7 +271,7 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
 				Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.evidence.Cite(ctx, cite); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+			if err := e.evidence.Cite(ctx, cite); err != nil {
 				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
 			transcluded = append(transcluded, targetRev.RevisionID)

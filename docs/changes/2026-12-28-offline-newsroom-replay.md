@@ -54,3 +54,19 @@ lead-miss lesson, so that seventh path has code inspection only.
 The newsroom and replay command passed uncached race tests, including
 the existing pinned receipt. Discard a failed disposable replay. There
 is no in-memory rollback or live activation. Revert this change to undo.
+
+An identical Cite or Learn write already returns nil. The offline engine
+now propagates ErrAlreadyExists for conflicting bodies as well. Once
+batch work begins, a failure makes the engine unusable for another batch.
+Archive and BuildReceipt return zero values without digests. A rejected
+index before execution still permits the correct next batch. This
+discards partial work at the replay boundary without undoing writes.
+Start over with a fresh projection.
+
+[Before and after](../evidence/newsroom-evidence-refusals-20261228.log)
+shows six lost conflicts and successful retries on partial state before
+the correction. Both uncached race suites passed afterward, including
+twelve refusal cases and a clean retry after an invalid index. These
+checks cover Cite and Learn in the offline fixture. They do not establish
+conflict handling for every world-machine operation. Revert the change
+and discard the disposable projection to undo it.

@@ -8,7 +8,11 @@ import (
 )
 
 // BuildReceipt assembles the deterministic receipt from the engine state.
+// A failed active batch invalidates the engine and yields a zero receipt.
 func (e *Engine) BuildReceipt() Receipt {
+	if e.batchFailure != nil {
+		return Receipt{}
+	}
 	snap, _ := e.wm.Snapshot(context.Background())
 	head := HeadState{
 		ProjectionHead:       e.projCursor.HeadSequence,

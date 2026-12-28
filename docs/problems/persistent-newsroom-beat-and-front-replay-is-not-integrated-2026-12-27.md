@@ -31,3 +31,10 @@ world-machine operation into apparent progress. Inject a missing target
 at the write boundary and require the batch to return the refusal. Check
 the unmodified sealed scenario still produces its pinned receipt. This
 does not establish rollback of an in-memory batch or live desk behavior.
+
+The next review identified a second refusal class. Store.Cite and
+Store.Learn return nil for an identical body and ErrAlreadyExists on a
+different body. Treating that conflict as success fabricated an accepted
+write. Check both errors at each exercised boundary. After a batch has
+started mutating, refuse retry and withhold sealed receipts and archives
+on failure. Preflight validation should leave the engine usable.

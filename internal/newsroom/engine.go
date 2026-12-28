@@ -43,6 +43,7 @@ type Engine struct {
 	emitted    map[string]string
 
 	processedBatches int
+	batchFailure     error
 	lastBatchAt      time.Time
 
 	desks     map[string]*deskState
@@ -421,11 +422,12 @@ func (e *Engine) Close() error {
 
 func (e *Engine) scenario() Scenario { return e.sc }
 
-// ProcessBatch processes one scenario batch in order. Batches are atomic at
-// the replay boundary: all deliveries, coalesced research, desk decisions,
-// due mechanical settlements, front inbox intake and an optional edition are
-// applied before processedBatches advances.
-func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
+// ProcessBatch validates the index before starting. A failed active batch
+// can leave partial effects. Discard the engine and replay from clean inputs.
+func (e *Engine) ProcessBatch(ctx context.Context, idx int) (result error) {
+	if e.batchFailure != nil {
+		return e.batchFailure
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -435,6 +437,7 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 	if idx < 0 || idx >= len(e.sc.Batches) {
 		return fmt.Errorf("batch index %d out of range", idx)
 	}
+	defer func() { e.batchFailure = result }()
 	batch := e.sc.Batches[idx]
 	at := batch.At.UTC()
 	bs := &batchState{batch: batch, at: at, changes: map[string]*batchDesk{}}
@@ -494,8 +497,11 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
 	return nil
 }
 
-// Archive returns the durable resume state for this engine.
+// Archive returns the durable resume state, or a zero archive after a batch failure.
 func (e *Engine) Archive() Archive {
+	if e.batchFailure != nil {
+		return Archive{}
+	}
 	arc := Archive{
 		Schema:           ArchiveSchema,
 		Scenario:         e.sc,
@@ -1249,7 +1255,7 @@ func (e *Engine) writeLesson(ctx context.Context, lesson LessonRecord, inc *inci
 			},
 		},
 	}
-	if err := e.evidence.Learn(ctx, ev, lesson.CitedEvents); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+	if err := e.evidence.Learn(ctx, ev, lesson.CitedEvents); err != nil {
 		return err
 	}
 	e.lessonSeen[lesson.EventID] = true
