@@ -478,6 +478,7 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	}
 	e.predictionOrder = append([]string(nil), s.PredictionOrder...)
 	e.wakes = append([]WakeRecord(nil), s.Wakes...)
+	e.latestByQuestion = nil
 	e.research = map[string]*ResearchRun{}
 	for k, v := range s.Research {
 		if v == nil {

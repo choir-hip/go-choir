@@ -115,3 +115,19 @@ Omitted creation and update times reuse the stored values. Sixteen staged
 and committed conflict assertions failed before the correction and passed
 after it, together with the full newsroom suite. This does not establish
 isolation against a concurrent writer. Revert this correction to undo it.
+
+### Fresh research after an interrupted investigation
+
+The offline guest adapter now retains each closed investigation in receipt
+order and derives the latest run per question when restoring a checkpoint.
+A new material request after interruption creates a separate batch-specific
+cast and obligation. Recovery and duplicate delivery never start research.
+Previously the new request attached to a closed run indefinitely.
+
+The new regression failed before the change when fresh evidence returned
+success without reaching precommit. It now exercises two successive crashes
+after precommit, original input replay, a fresh completed investigation and
+another reopen. It requires three run identities, two distinct closure IDs
+and one executor call. No provider or production path was activated.
+Revert before activation and recreate disposable test stores to roll back.
+Full uncached newsroom and editorial suites passed locally with the Go race detector.

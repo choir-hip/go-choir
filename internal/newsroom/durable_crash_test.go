@@ -872,3 +872,78 @@ func TestDurableQuestionScope(t *testing.T) {
 		t.Fatalf("changed research question: got %v, want ErrScopeMismatch", err)
 	}
 }
+
+func TestNewEvidenceAfterInterruptedResearch(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	b := sc.Batches[1]
+	const key = "arena-closure-cause"
+	dir := t.TempDir()
+	exec := newCountingResearchExecutor()
+	e := openDurableWithHooks(t, sc, dir, true, exec, crashHooks("after_precommit", b.ID, key))
+	if err := e.ProcessBatch(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ProcessBatch(ctx, 1); !errors.Is(err, errCrashInjected) {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		cb := batchToCaptureBatch(b)
+		cb.ID = fmt.Sprintf("fresh-%d", i)
+		cb.At = b.At.Add(time.Duration(i) * time.Minute)
+		for j := range cb.Captures {
+			c := &cb.Captures[j]
+			c.CaptureID = fmt.Sprintf("fresh-%d-%d", i, j)
+			c.Title += fmt.Sprintf(" new inspection %d", i)
+		}
+		var hooks *durableHooks
+		if i == 1 {
+			hooks = crashHooks("after_precommit", cb.ID, key)
+		}
+		e = openDurableWithHooks(t, sc, dir, false, exec, hooks)
+		if err := e.Adapter().Submit(ctx, batchToCaptureBatch(b)); err != nil {
+			t.Fatal(err)
+		}
+		if exec.count(key) != 0 {
+			t.Fatal("replayed old investigation")
+		}
+		err := e.Adapter().Submit(ctx, cb)
+		if i == 1 && !errors.Is(err, errCrashInjected) {
+			t.Fatalf("fresh evidence never reached a new cast: %v", err)
+		}
+		if i == 2 && err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e = openDurableWithHooks(t, sc, dir, false, exec, nil)
+	defer e.Close()
+	ids := map[string]bool{}
+	for _, r := range e.buildResearchRuns() {
+		if r.QuestionKey != key {
+			continue
+		}
+		want := "interrupted_by_restart"
+		if len(ids) == 2 {
+			want = "completed"
+		}
+		if ids[r.ID] || r.Status != want {
+			t.Fatalf("unexpected run %s %s", r.ID, r.Status)
+		}
+		ids[r.ID] = true
+	}
+	closed := map[string]bool{}
+	for _, ob := range e.restart.ClosedObligations {
+		if ob.QuestionKey == key {
+			closed[ob.ID] = true
+		}
+	}
+	if len(ids) != 3 || len(closed) != 2 || exec.count(key) != 1 {
+		t.Fatalf("runs=%v closures=%v calls=%d", ids, closed, exec.count(key))
+	}
+}

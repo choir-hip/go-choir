@@ -88,3 +88,11 @@ Exercise changed settlement rules, versions, sequences, terminal refs and
 timestamps both before and after commit. Omitted generated timestamps on
 a retry should reuse the original values. Refusals must leave the original
 record readable.
+
+### Independent requests after restart
+
+The question key currently selects an interrupted run for coalescing. Check that a
+new material capture opens a distinct investigation, that replay of the original
+input does no work, and that both dispositions survive a second reopen. A second
+crash must also close its own obligation exactly once. This is offline guest
+recovery work (orange, rollback by reverting before any activation).

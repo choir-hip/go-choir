@@ -53,9 +53,10 @@ type Engine struct {
 	predictions     map[string]*PredictionRecord
 	predictionOrder []string
 
-	wakes         []WakeRecord
-	research      map[string]*ResearchRun
-	researchOrder []string
+	wakes            []WakeRecord
+	research         map[string]*ResearchRun
+	researchOrder    []string
+	latestByQuestion map[string]*ResearchRun // derived from durable receipt order
 
 	publications     map[string]*PublicationRecord
 	publicationOrder []string

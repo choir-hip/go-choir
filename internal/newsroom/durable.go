@@ -460,7 +460,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			}
 			delete(e.openObligations, id)
 			if ob.Kind == "research" {
-				if run := e.research[ob.QuestionKey]; run != nil && run.Status == "pending" {
+				if run := e.latestDurableRun(ob.QuestionKey); run != nil && run.ID == ob.ResearchRunID && run.Status == "pending" {
 					run.Status = "interrupted_by_restart"
 					run.ClosedReason = "interrupted by a restart"
 					run.CompletedAt = nil
@@ -553,8 +553,8 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			desks := parseCastDesks(cast)
 			runID := strings.TrimPrefix(cast.RecordID, "research:cast:")
 			reports := reportsByParent[cast.RecordID]
-			run := e.research[qk]
-			if run == nil {
+			run := e.latestDurableRun(qk)
+			if run == nil || run.ID != runID {
 				started := parseCommitmentTime(cast.Observation.ObservedAt)
 				if started.IsZero() {
 					started = parseCommitmentTime(cast.Provenance.CommittedAt)
@@ -578,14 +578,15 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 						})
 					}
 				}
-				e.research[qk] = run
-				e.researchOrder = append(e.researchOrder, qk)
+				if err := e.addDurableRun(run); err != nil {
+					return err
+				}
 			} else if run.Status == "pending" {
 				run.Status = "interrupted_by_restart"
 				run.ClosedReason = "interrupted by a restart"
 				run.CompletedAt = nil
 			}
-			obID := walkID("obligation", "research", qk)
+			obID := walkID("obligation", run.ID)
 			if !closedSet[obID] {
 				deskID := ""
 				if len(desks) > 0 {
@@ -750,7 +751,14 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 		if question == "" {
 			question = key
 		}
-		run := e.research[key]
+		run := e.latestDurableRun(key)
+		id := walkID("research", key)
+		if run != nil && run.Status == "interrupted_by_restart" {
+			// Only a new material request reaches here. Preserve the closed
+			// cast and give this batch its own run and obligation identity.
+			id = "research-attempt:" + string(mustJSON([2]string{key, bs.batch.ID}))
+			run = nil
+		}
 		if run != nil && run.Status == "completed" && run.Sufficient {
 			for _, pq := range pqs {
 				req := e.newDurableResearchRequest(key, question, pq, bs.at)
@@ -790,7 +798,7 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			continue
 		}
 		run = &ResearchRun{
-			ID: walkID("research", key), QuestionKey: key, Question: question,
+			ID: id, QuestionKey: key, Question: question,
 			Status: "pending", StartedAt: bs.at,
 		}
 		for _, pq := range pqs {
@@ -802,8 +810,9 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 		// One deduped cross-desk precommitment record for the canonical question.
 		cast := newDurableResearchCast(run, pqs, bs.at, bs.batch.ID)
 		run.Casts = []types.CommitmentRecord{cast}
-		e.research[key] = run
-		e.researchOrder = append(e.researchOrder, key)
+		if err := e.addDurableRun(run); err != nil {
+			return err
+		}
 		if err := e.persistCanonicalResearchRecord(ctx, bs.batch.ID, key, "precommit", cast, bs.at); err != nil {
 			return fmt.Errorf("persist research precommit %s: %w", key, err)
 		}
@@ -812,7 +821,7 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			return fmt.Errorf("research executor %s: %w", key, err)
 		}
 		if result.Pending {
-			obID := walkID("obligation", "research", key)
+			obID := walkID("obligation", run.ID)
 			ob := Obligation{
 				ID: obID, Kind: "research", DeskID: run.RequestedBy[0], QuestionKey: key,
 				ResearchRunID: run.ID, OpenedAt: bs.at,
@@ -955,7 +964,7 @@ func (e *Engine) completeDurableResearchRun(run *ResearchRun, result ResearchRes
 		})
 		run.Reports = append(run.Reports, newDurableResearchReport(req, run, result, parentID, at, batchID))
 	}
-	if obID := walkID("obligation", "research", run.QuestionKey); e.openObligations[obID].ID != "" {
+	if obID := walkID("obligation", run.ID); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
 	}
 }
@@ -1008,4 +1017,30 @@ func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result Rese
 		}(),
 		Final: true,
 	}
+}
+
+// Older snapshots index runs by question. Read both layouts in receipt order
+// so closed attempts remain visible after applying append-only deltas.
+func (e *Engine) latestDurableRun(question string) *ResearchRun {
+	if e.latestByQuestion == nil {
+		e.latestByQuestion = make(map[string]*ResearchRun, len(e.researchOrder))
+		for _, k := range e.researchOrder {
+			if r := e.research[k]; r != nil {
+				e.latestByQuestion[r.QuestionKey] = r
+			}
+		}
+	}
+	return e.latestByQuestion[question]
+}
+
+func (e *Engine) addDurableRun(r *ResearchRun) error {
+	if _, ok := e.research[r.ID]; ok {
+		return fmt.Errorf("research run key already present: %q", r.ID)
+	}
+	if e.latestByQuestion != nil {
+		e.latestByQuestion[r.QuestionKey] = r
+	}
+	e.research[r.ID] = r
+	e.researchOrder = append(e.researchOrder, r.ID)
+	return nil
 }
