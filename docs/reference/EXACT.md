@@ -5,6 +5,9 @@
 Owner direction, 2026-12-27. [K26](../definitions/choir-exact-mobile-and-release-2026-12-27.md)
 tests clean Exact 3 at `f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8`.
 Exact 2 remains the shipping reference. Keep the adapter preview parked.
+
+December 28 queue experiment. A ten-track intercepted front yielded nine upcoming rows in Chromium after removing the sample cap. Empty overlap yielded zero. This proves display order only. Narrated refill and fingerprint playback remain open.
+
 For each experiment update this section with the question, observed result,
 limit and consequence for Autoradio 1. Keep the commands, failed controls,
 pins and device receipts in [the experiment record](../evidence/exact3-port-texture.md).
