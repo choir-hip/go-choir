@@ -15,3 +15,18 @@ Remaining work is to trace the opening dispositions and offered handles, replay 
 Four routes repeat the Carson City eBay announcement. Three headset routes repeat the exact same pair of sources. The Japanese transport designations match on the decision and breakdown despite disjoint URLs. The concert crush needs an evolving casualty count with attribution. Preserve prior versions and separate new reporting from repetition of the same toll. The refinery and Porvoo examples need editorial review. The three different Linux subsystems are a negative control.
 
 Read-only publication creation times place the CPU, headset and eBay repeats at 15:21:43, 15:22:24 and 15:22:50 UTC on December 27. The CPU and headset stories recur again at 23:03:35 and 23:00:35. Check capture replay, prior dispositions and candidate visibility around both bursts before attributing cause. These examples are for development. Keep incident families together and score on a separate unseen period.
+
+## Router evidence from the second burst
+
+The production storyOpeningIDs function in internal/store/story_open.go maps the logged event ID through the router command and opening record to the public Texture document. Both computed document IDs matched the public body_doc roots and the console's Texture capture reads. All times below are December 27 UTC.
+
+| Public story | Router event | One-source search | One new origin | Open | Texture read |
+| --- | --- | --- | --- | --- | --- |
+| CPU startup | ev-16f5d014f470b3679a5f | 22:51:55 | 22:52:06 | 22:52:17 | 22:54:46 |
+| Headset batteries | ev-84349c95c1ae669657ab | 22:51:56 | 22:52:07 | 22:52:24 | 22:54:50 |
+
+Each three-version sample (one pinned version per distinct publication) has six different web capture IDs across the same two source URLs. Intersecting the nonempty transclusion content hashes across each triple gives two common hashes for CPU and three for headsets. A prior disposition keyed only by capture ID cannot recover these earlier sources. The public related-story path can group captures by scoped canonical URL. Exclude rolling live pages when testing that signal.
+
+The flush summaries at 22:51:57, 22:52:21 and 22:52:30 report 31/33, 26/26 and 6/6 captures without vectors yet. All vector requests reported ok. The last two batches were entirely research reads with zero vector rows. This is timing evidence at batch scope. No per-capture shortlist or rejection score was logged. The first batch still had 24 neighbour rows. Do not infer a vector outage or a specific Jev answer.
+
+The next hour provides a comparison. Filter retained Paper console summaries for event layer resolved, op=event_flush, 23:00 inclusive to midnight exclusive. All 41 reported vector_state=ok. Sum missing_unembedded over queued, counting deliveries rather than unique IDs. The result was 54/192, well below the predicted majority. Research-only batches had 21/44 missing, non-research batches 25/122 and mixed batches 8/26. Test recapture matching before embeddings are ready as well as after, with both identical sources and different URLs. Treat shared text as a candidate signal, never an automatic merge.
