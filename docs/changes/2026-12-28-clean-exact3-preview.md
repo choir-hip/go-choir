@@ -374,3 +374,24 @@ See live-stack-20261228.log in the clean journey evidence. Run the adjacent
 mjs.txt probes as .mjs with FRONTEND pointing at the installed frontend
 and STATIC_WEB unset. Use THEME_BROWSER=webkit for the second engine and
 DAY=1 for Daylight in veil-raster. The log suffix 1 denotes Daylight.
+
+### Composite the two translucent fields separately
+
+The Web package hints will-change opacity on the bar and launcher veil
+groups only. This replaces default browser grouping for those two surfaces.
+The same Exact 2 strokes, paths and opacity functions still supply the paint.
+Ordinary cards and the tall queue keep default compositing.
+
+The prior package failed the veil style check. In the browser experiment
+at 320 and 1280, both palettes improved in Chromium and WebKit's counts
+were unchanged. The actual static package against public Exact 2 at 320,
+390 and 1280 differed on 149, 68 and 179 pixels in Chromium for Rothko
+and 54, 0 and 0 for Daylight. Results vary with rendering context.
+The build passed 34 Bun tests, 153 Chromium fixtures and 97 theme checks
+in each browser. The hint can cost compositor memory. Device memory and
+live results remain open. Roll back the preview and revert the change.
+
+See compare-layers-20261228.log and paired-veil-20261228.log in the clean
+journey evidence. Run the matching mjs.txt probes as .mjs with FRONTEND
+set, W and H in pixels, DAY=1 for Daylight and THEME_BROWSER=webkit for
+WebKit. Omit STATIC_WEB to compare deployed builds.

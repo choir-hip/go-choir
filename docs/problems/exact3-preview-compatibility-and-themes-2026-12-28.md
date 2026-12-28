@@ -182,3 +182,10 @@ layout. Exact 2 sets cover and resizes-content and gates the account notice
 on an empty layer. Check the actual viewport, hide the notice during the
 tray, exclude the scrim from Tab, and test Escape after focus leaves the
 root. Physical keyboard and phone safe areas still require device proof.
+
+At 9b2e5a7dff the two isolated open veils at 390 by 844 agree on the
+paths and opacities. Chromium still differs on 39714 pixels in Rothko.
+Hiding the three strokes leaves 39351 differing pixels. Separating the
+veil composites in a browser probe removed the difference at this size.
+Check other widths before changing the renderer. Avoid allocating extra
+layers for tall queues or repeating cards.

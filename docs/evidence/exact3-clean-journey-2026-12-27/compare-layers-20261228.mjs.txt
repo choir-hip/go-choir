@@ -1,0 +1,76 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const shots=[]
+for(const version of ['exact','exact3']){
+ const p=await browser.newPage({viewport:{width:Number(process.env.W),height:Number(process.env.H)},colorScheme:'dark'})
+ if(version==='exact3' && process.env.STATIC_WEB) await p.route('**/*',r=>{
+   const q=new URL(r.request().url()).pathname
+   if(q.startsWith('/api/'))return r.fulfill({json:{stories:[],clips:[]}})
+   if(!q.startsWith('/exact3/'))return r.abort()
+   return r.fulfill({path:path.resolve(process.env.STATIC_WEB,q.slice(8)||'index.html')})
+ })
+ await p.goto('https://choir.news/'+version+'/',{waitUntil:'domcontentloaded'})
+ await p.getByTestId('bar-mark').click()
+ if(process.env.DAY){
+  p.setDefaultTimeout(5000)
+  if(version==='exact'){
+   await p.getByTestId('place-settings').click()
+   await p.getByTestId('settings-theme-rothko-daylight').click()
+   await p.getByTestId('bar-mark').click()
+   await p.getByTestId('place-radio').click()
+   await p.waitForTimeout(700)
+   await p.getByTestId('bar-mark').click()
+  }else{
+   await p.getByTestId('menu-settings').click()
+   await p.getByTestId('theme-rothko-daylight').click()
+   await p.getByTestId('launcher-back').click()
+  }
+ }
+ await p.waitForTimeout(1500)
+ for(const tag of ['veil-bar','veil-launcher-layer']){
+   const veil=p.getByTestId(tag).first()
+   await veil.waitFor()
+   await veil.evaluate(el=>{
+     const group=el.matches('svg')?el.parentElement:el
+     if(group.querySelectorAll('path').length!==11 || !group.querySelector('[data-testid=field-strokes]'))throw Error('missing veil')
+     group.setAttribute('data-compare','yes')
+   })
+ }
+ await p.addStyleTag({content:'html,body{background:#808080!important}body *{visibility:hidden!important}[data-compare],[data-compare] *{visibility:visible!important}'})
+ if(version==='exact'){shots.push((await p.screenshot()).toString('base64'));continue}
+ for(const sel of ['none','will-change:opacity']){
+ const css='[data-testid=veil-bar],[data-testid=veil-launcher-layer]{'+sel+'!important}'
+ const style=await p.addStyleTag({content:css})
+ await p.waitForTimeout(200)
+ shots[1]=(await p.screenshot()).toString('base64')
+ await style.evaluate(e=>e.remove())
+ console.log(sel,await p.evaluate(async shots=>{
+ const arrays=[]
+ for(const data of shots){
+  const img=new Image()
+  img.src='data:image/png;base64,'+data
+  await img.decode()
+  const c=document.createElement('canvas')
+  c.width=img.width;c.height=img.height
+  const ctx=c.getContext('2d')
+  ctx.drawImage(img,0,0)
+  arrays.push(ctx.getImageData(0,0,c.width,c.height).data)
+ }
+ const [a,b]=arrays
+ let count=0,max=0,total=0
+ for(let i=0;i<a.length;i+=4){
+  let delta=0
+  for(let k=0;k<3;k++)delta=Math.max(delta,Math.abs(a[i+k]-b[i+k]))
+  count+=delta>0?1:0
+  total+=delta
+  max=Math.max(max,delta)
+ }
+ return {pixels:a.length/4,different:count,max,mean:4*total/a.length,samples:arrays.map(a=>[a.slice(0,3).join(','),a.slice(a.length/2,a.length/2+3).join(',')])}
+},shots))
+ }
+}
+}finally{await browser.close()}

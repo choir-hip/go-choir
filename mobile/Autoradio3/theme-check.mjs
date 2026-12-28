@@ -75,8 +75,10 @@ try {
  console.log('ok',name,'page colors and all 22 veil opacities match Exact 2')
  }
  await checkFieldPaint('rothko')
+ check(await id('onair-field').evaluate(el=>getComputedStyle(el).willChange==='auto'),'ordinary cards keep default compositing')
  for(const tag of ['veil-bar','veil-launcher-layer']){
    await page.waitForFunction(tag=>document.querySelectorAll('[data-testid="'+tag+'"] path').length===11,tag)
+   check(await id(tag).evaluate(el=>getComputedStyle(el).willChange==='opacity'),tag+' composites its coats together')
    check(await id(tag).getByTestId('field-strokes').count()===1,tag+' uses the eleven-coat veil and clipped wash')
  }
  check(await id('bar-mark').evaluate(b=>b.getBoundingClientRect().top>=document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().bottom),'tray leaves the moving mark visible')

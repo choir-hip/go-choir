@@ -26,7 +26,9 @@ export function scopedHTML(input) {
   // Template masks are CSS URLs. Exact exports --wash on each card but
   // static Web only admits literal clip-path values in Contract styles.
   html=html.replaceAll('url(/assets/','url(/exact3/assets/')
-  html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
+  // Keep the two translucent stacks on separate compositing layers.
+  // Ordinary cards can be thousands of pixels tall and need no extra layer.
+  html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
