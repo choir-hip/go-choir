@@ -38,6 +38,7 @@ shape ModelsView
   jobs: ModelSection[]
   rev: number
   voiceReady: bool
+  includedVoice: bool
   hearingReady: bool
   setupTotal: string
   voiceNote: string

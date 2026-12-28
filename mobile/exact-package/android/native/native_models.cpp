@@ -485,8 +485,8 @@ void native_unload(JNIEnv *, jclass, jlong handle) {
 }
 
 jstring native_tts_capabilities(JNIEnv * env, jclass) {
-    return to_java(env, "{\"available\":false,\"modelId\":\"tiny-voca\",\"voices\":[\"F2\",\"M2\"],"
-                       "\"reason\":\"Tiny Voca synthesis is not implemented on Android.\"}");
+    return to_java(env, "{\"available\":false,\"modelId\":\"\",\"voices\":[],"
+                       "\"reason\":\"On-device speech synthesis is not implemented on Android.\"}");
 }
 
 } // namespace

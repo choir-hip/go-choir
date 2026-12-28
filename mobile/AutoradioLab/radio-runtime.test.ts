@@ -24,7 +24,7 @@
 //  T13 a sign-out wipe forgets the sheet, the held items and what was on air: the deck is stopped and a late journal line for the old account does nothing.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { RadioRuntime, type Resolvers, type NativeFacts } from './radio-runtime.ts';
-import { DECK_HELD_MAX, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
+import { DECK_HELD_MAX, item as deckItem, type DeckEvent, type DeckItem, type DeckOp, type DeckPort, type DeckState, type DeckWhy } from './deck.ts';
 import type { Storage } from './runsheet-store.ts';
 import type { Entry, Op } from './runsheet-model.ts';
 import { clock } from './clock.ts';
@@ -1051,5 +1051,117 @@ describe('the welcome-back line', () => {
   test('W8 an opening or a transition gets no line', () => {
     expect(buildWelcomeBackLine({ ...story('o'), kind: 'opening' }, [story('a')], at(9))).toBe('');
     expect(buildWelcomeBackLine(transition('t', 'a', 'b'), [story('a')], at(9))).toBe('');
+  });
+});
+
+describe('shared voice selection for the native deck (voice-choice.ts)', () => {
+  const compact = ['heart', 'miles', 'maeve', 'hadley'];
+  test('auto rotates the compact cast per unique entry id and never repeats adjacent voices', async () => {
+    facts.voiceCompact = true; facts.voiceAvailable = compact;
+    rt.play(story('a', { placed_by: 'listener' }));
+    for (const id of ['b', 'c', 'd']) rt.director.applyFromDesk(placeOp(story(id)), 'extend');
+    await idle(); await rt.pump(); await idle();
+    expect(deck.played[0].voice).toBe('heart');
+    expect(deck.held.map((h) => h.id)).toEqual(['b', 'c', 'd']);
+    expect(deck.held.map((h) => h.voice)).toEqual(['miles', 'maeve', 'hadley']);
+    expect(new Set(deck.held.map((h) => h.id)).size).toBe(deck.held.length);
+  });
+
+  test('remembered item voice wins on repeat and the map is bounded', async () => {
+    facts.voiceCompact = true; facts.voiceAvailable = compact;
+    const choose = (id: string): string => (rt as unknown as { withVoice(i: DeckItem): DeckItem }).withVoice(deckItem({ id, kind: 'speech', paragraphs: 'Words.', segment: 'story' })).voice;
+    expect(choose('a')).toBe('heart');
+    expect(choose('b')).toBe('miles');
+    expect(choose('c')).toBe('maeve');
+    expect(choose('a')).toBe('heart');
+    const map = (rt as unknown as { itemVoices: Map<string, string> }).itemVoices;
+    for (let i = 0; i < 300; i++) choose('item-' + i);
+    expect(map.size).toBe(256);
+  });
+
+  test('an explicit pin wins for every item; an unavailable pin falls back to auto rotation', async () => {
+    facts.voiceCompact = true; facts.voiceAvailable = compact; facts.voicePreference = 'maeve';
+    rt.play(story('a', { placed_by: 'listener' }));
+    rt.director.applyFromDesk(placeOp(story('b')), 'extend');
+    await idle(); await rt.pump(); await idle();
+    expect([deck.played[0].voice, ...deck.held.map((h) => h.voice)]).toEqual(['maeve', 'maeve']);
+
+    deck = new FakeDeck(); files = new Map();
+    facts.voicePreference = 'edwin';
+    const rt2 = make();
+    rt2.play(story('a2', { placed_by: 'listener' }));
+    await idle();
+    expect(deck.played[0].voice).toBe('heart');
+  });
+
+  test('a fresh runtime after wipe resets rotation to Heart', async () => {
+    facts.voiceCompact = true; facts.voiceAvailable = compact;
+    rt.play(story('a', { placed_by: 'listener' }));
+    await idle();
+    rt.play(story('b', { placed_by: 'listener' }));
+    await idle();
+    expect(deck.played.map((p) => p.voice)).toEqual(['heart', 'miles']);
+    deck = new FakeDeck(); files = new Map();
+    const fresh = make();
+    fresh.play(story('a', { placed_by: 'listener' }));
+    await idle();
+    expect(deck.played[0].voice).toBe('heart');
+  });
+});
+
+describe('voice pin and availability changes invalidate the native held queue', () => {
+  const compact = ['heart', 'miles', 'maeve', 'hadley'];
+  async function startHeld(): Promise<void> {
+    facts.voiceCompact = true; facts.voiceAvailable = compact;
+    rt.play(story('a', { placed_by: 'listener' }));
+    for (const id of ['b', 'c']) rt.director.applyFromDesk(placeOp(story(id)), 'extend');
+    await idle(); await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.id)).toEqual(['b', 'c']);
+    expect(deck.held.map((h) => h.voice)).toEqual(['miles', 'maeve']);
+  }
+  test('a new pin arriving during enqueue survives completion of the earlier sync', async () => {
+    await startHeld();
+    const enqueue = deck.enqueue.bind(deck);
+    let changed = false;
+    deck.enqueue = async (item, at) => {
+      if (!changed) { changed = true; facts.voicePreference = 'heart'; rt.useFacts({ ...facts }); }
+      return enqueue(item, at);
+    };
+    facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });
+    await rt.pump(); await idle();
+    expect(changed).toBe(true);
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map(h => h.voice)).toEqual(['heart', 'heart']);
+  });
+  test('reuse after sign-out starts rotation from scratch even for a known item', async () => {
+    await startHeld();
+    await rt.signOut();
+    rt.useFacts({ ...facts });
+    rt.play(story('b', { placed_by: 'listener' }));
+    await idle();
+    expect(deck.played.at(-1)?.voice).toBe('heart');
+  });
+  test('a pin change re-sends the held items with the pinned voice', async () => {
+    await startHeld();
+    facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => [h.id, h.voice])).toEqual([['b', 'hadley'], ['c', 'hadley']]);
+  });
+  test('availability changes re-send the held items and explicit empty availability means no voice', async () => {
+    await startHeld();
+    facts.voiceAvailable = ['heart']; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['heart', 'heart']);
+    facts.voiceAvailable = []; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['', ''], 'an explicit empty installed-cast list never falls back to Heart');
+    facts.voiceAvailable = compact; rt.useFacts({ ...facts });
+    expect(rt.needsWork()).toBe(true);
+    await rt.pump(); await idle();
+    expect(deck.held.map((h) => h.voice)).toEqual(['heart', 'heart']);
   });
 });

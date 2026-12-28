@@ -10,7 +10,7 @@ duplicate entry or a symlink out of the bundle is refused, and the same copy is 
 the entitlements carry the application-identifier the embedded profile grants and no get-task-allow. Tools are /usr/bin's, never the caller's PATH (`--tools <dir>` is a test's argument). Used by archive-store.sh after the build and by upload-store.sh before the upload, so an .ipa from any other source is held to the
 same rules. Exit 0 and a summary on stdout, or exit 1 and the reason on
 stderr; it prints no certificate, hash or key, and not the build machine's host name (Exact stamps it: it says the key is there)."""
-import os, plistlib, posixpath, re, stat, subprocess, sys, tempfile, zipfile
+import filecmp, os, plistlib, posixpath, re, stat, subprocess, sys, tempfile, zipfile
 
 # Names the PRODUCT's own code holds (the voice model hub, the app module): if no Mach-O holds one the search may be blind (stripped, or code somewhere it did not look); printed as a warning, never a refusal.
 PRODUCT = ("ModelProof", "AutoradioModule")
@@ -202,13 +202,25 @@ with tempfile.TemporaryDirectory() as d:
     signed_team = [l[len("TeamIdentifier="):] for l in vlines if l.startswith("TeamIdentifier=")]
     if signed_team != [team]:
         no("its signature's team is not the team of its embedded profile")
-    # Exact stages a declared resource tree under ExactResources/Resources; a flat bundle keeps it at the root.
-    voice = next((d for d in (os.path.join(appdir, "ExactResources", "Resources", "TinyVoca"), os.path.join(appdir, "TinyVoca")) if os.path.isdir(d)), None)
-    if voice is None:
-        no("its signed app has no TinyVoca resource tree (ExactResources/Resources/TinyVoca)")
-    check = run_tool(["/usr/bin/python3", "-I", os.path.join(here, "check-tiny-voca-assets.py"), voice, "ios"])
+    # Exact stages a declared resource tree under ExactResources/Resources; the Mesm assets live in one checked tree and the generated glue stays outside it.
+    mesm = next((d for d in (os.path.join(appdir, "ExactResources", "Resources", "Mesm"), os.path.join(appdir, "Mesm")) if os.path.isdir(d)), None)
+    if mesm is None:
+        no("its signed app has no Mesm resource tree (ExactResources/Resources/Mesm)")
+    check = run_tool(["/usr/bin/python3", "-I", os.path.join(here, "check-mesm-assets.py"), mesm])
     if check.returncode != 0:
-        no(check.stderr.decode("utf8", "replace").strip() or "its signed app has no valid TinyVoca resource tree")
+        no(check.stderr.decode("utf8", "replace").strip() or "its signed app has no valid compact Mesm resource tree")
+    glue = os.path.join(os.path.dirname(mesm), "MesmGlue", "mesm.bundle.js")
+    if not os.path.isfile(glue) or os.path.islink(glue) or os.path.getsize(glue) == 0:
+        no("its signed app has no generated Mesm glue beside the verified asset tree")
+    # Rebuild from the verified assets and the trusted checkout. Never execute
+    # the archive's glue or use its contents as the expected value.
+    with tempfile.TemporaryDirectory() as staging:
+        expected = os.path.join(staging, "expected.js")
+        result = run_tool(["/bin/sh", os.path.join(here, "build-mesm-glue.sh"), mesm, expected])
+        if result.returncode or not os.path.isfile(expected):
+            no("could not rebuild Mesm glue for comparison, check the release checkout and Bun")
+        if not filecmp.cmp(glue, expected, shallow=False):
+            no("signed Mesm glue differs from the verified assets and release adapter")
 signed_id = ents.get("application-identifier")
 if ents.get("get-task-allow") is True:
     no("its signature carries get-task-allow (a development signature)")
@@ -221,7 +233,7 @@ print("bundle id: " + bid)
 print("version: " + ver)
 print("build number: " + build)
 print("ITSAppUsesNonExemptEncryption: false")
-print("Tiny Voca: compiled iOS models, the Dizione phonemizer data and the notices are verified in the signed app")
+print("Mesm: compact iOS assets verified against the shared pins, generated glue outside the asset tree")
 print("Mach-O files searched for developer-only names: %d (%s)" % (len(searched), ", ".join(sorted(searched))))
 if len(searched) < 2:
     print("WARNING: only one Mach-O file was searched; Exact puts the app module in libexact_modules.dylib or Frameworks/ExactModules.framework, so a layout with none is new: read the unpacked app before trusting this")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# LEAD-ONLY. Drive the v1.1 app on a slim simulator and capture everything the panels and the films need into --cap-dir:
+# LEAD-ONLY. Drive the installed app on a slim simulator and capture everything the panels and the films need into --cap-dir:
 #   <cap>/radio-stage.png story-sources.png shows.png chat-voice.png reader-blocks.png pip.png imports.png launcher.png   (stills, 1320 x 2868)
 #   <cap>/theme-rothko-triad.png theme-rothko-daylight.png theme-gzhel.png                                              (the radio page in each look)
 #   <cap>/clips/<live|reader|shows|chat|imports|launcher>/f00001.jpg ...                                                (30 fps frames of silent scripted scenes)
@@ -28,6 +28,8 @@ while [ $# -gt 0 ]; do
     *) echo "capture-sim: unknown argument $1" >&2; exit 2 ;;
   esac
 done
+refuse() { echo "capture-sim: $*" >&2; exit 1; }
+printf '%s\n' "$ONLY" | grep -Eq '^(stills|themes|clips|take)(,(stills|themes|clips|take))*$' || refuse "invalid selection"
 [ -n "$VERSION" ] || VERSION="$("$HERE/app-identity.sh" version)" || exit 1
 [ -n "$CAP" ] || CAP="$HOME/.cache/autoradio-store-media/$VERSION/cap"
 KEYFILE="${AR_QA_KEYFILE:-$HOME/.config/choir-qa/keys/d-e.key}"
@@ -36,11 +38,26 @@ for t in ffmpeg xcrun; do command -v "$t" >/dev/null 2>&1 || { echo "capture-sim
 mkdir -p "$CAP/clips" "$CAP/audio"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/capture-sim.XXXXXX")"; SHOTS="$WORK/shots"; mkdir -p "$SHOTS"
 
-export EXACT_SIM="$("$HERE/sim-device.sh")" || exit 1
+EXACT_SIM="$("$HERE/sim-device.sh")" || refuse "simulator setup failed"
+[ -n "$EXACT_SIM" ] || refuse "missing simulator"
+export EXACT_SIM
 unset DEVELOPER_DIR SDKROOT
 . "$HERE/proof-common.sh"          # fail, SIM, step, wait_, place, run_drive (sets its own EXIT trap, replaced below)
 . "$HERE/proof-key.sh"             # proof_mint, proof_seed, proof_unseed, proof_key_cleanup
-trap 'rc=$?; proof_key_cleanup || rc=1; rm -rf "$SCRATCH" "$WORK"; exit $rc' EXIT
+cleanup() {
+  rc=$?
+  for pid in "${RPID:-}" "${APID:-}"; do
+    [ -n "$pid" ] || continue
+    kill -TERM "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+  done
+  if [ -n "${CONT:-}" ]; then rm -f "$CONT/Documents/proof-key"; fi
+  proof_key_cleanup || rc=1
+  SIM shutdown "$EXACT_SIM" >/dev/null 2>&1 || rc=1
+  rm -rf "$SCRATCH" "$WORK"
+  exit "$rc"
+}
+trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 PROOF_KEEP_GOING=1
 SEED_NATIVE=1
@@ -72,20 +89,19 @@ reset_state() {
   rm -f "$S/open-pages.json" "$S/onboarding.json" "$S/voice-setup.json" "$S/signals.jsonl" "$S/recent-files.json"
   rm -rf "$S/themes" "$CONT"/Library/Application\ Support/exact/*/data/theme-choice.json "$CONT"/Library/Caches/exact/*/agent/*/data/theme-choice.json
   # the native side (voice, the bar's questions) reads its key from the Keychain; a simulator build imports Documents/proof-key at launch
-  proof_mint; mkdir -p "$CONT/Documents"; ( umask 077; cp "$SCRATCH/minted.key" "$CONT/Documents/proof-key" )
-  if [ -n "${SEED_THEME:-}" ]; then   # SEED_THEME='"rothko"' SEED_MODE=dark
-    for d in "$CONT"/Library/Caches/exact/*/agent/*/data; do [ -d "$d" ] && printf '{"theme":%s,"mode":"%s"}' "$SEED_THEME" "${SEED_MODE:-light}" > "$d/theme-choice.json"; done
-  fi
+  proof_mint; mkdir -p "$CONT/Documents" && ( umask 077; cp "$SCRATCH/minted.key" "$CONT/Documents/proof-key" ) || refuse "native proof seed failed"
   proof_seed "$CONT"
   for d in "$CONT"/Library/Caches/exact/*/agent/*/data "$CONT"/Library/Application\ Support/exact/*/data; do
+    [ -d "$d" ] || continue
+    printf '{"theme":%s,"mode":"%s"}' "$SEED_THEME" "$SEED_MODE" > "$d/theme-choice.json" || refuse "theme seed failed"
     [ -d "$d" ] && printf '%s' '{"offered":true,"editionDone":true}' > "$d/onboarding.json"
   done
 }
 shot() { step "screenshot $SHOTS/$1.png display"; }
 view() { wait_ "${2:-800}"; step tree; shot "$1"; }
-drive() { run_drive "$1" light "" --touch platform --scale 3; }
+drive() { run_drive "$1" "$SEED_MODE" "" --touch platform --scale 3 || refuse "drive $1 failed"; [ -z "$DRIVES_FAILED" ] || refuse "failed drives $DRIVES_FAILED"; }
 real() { step "clock +$1 real"; step "clock data"; }
-keep() { [ -s "$SHOTS/$1.png" ] && cp "$SHOTS/$1.png" "$CAP/$2.png" && echo "captured $2" || echo "MISSING: $2 (the drive did not produce $1)"; }
+keep() { [ -s "$SHOTS/$1.png" ] && cp "$SHOTS/$1.png" "$CAP/$2.png" && echo "captured $2" || refuse "MISSING: $2 (the drive did not produce $1)"; }
 open_front() { step "clock data"; wait_ 6000; real 2000; step "tap radio-next"; wait_ 1500; step "tap $S_OPEN_STORY"; wait_ 3500; }
 set_look() { SEED_THEME="\"$1\""; SEED_MODE="$2"; }
 
@@ -95,9 +111,13 @@ rec() {
   DEVELOPER_DIR=$DD /usr/bin/xcrun simctl io "$EXACT_SIM" recordVideo --codec h264 --force "$mov" 2>/dev/null &
   RPID=$!
   drive "clip-$1"
-  kill -INT $RPID; wait $RPID 2>/dev/null
-  rm -rf "$CAP/clips/$1"; mkdir -p "$CAP/clips/$1"
-  ffmpeg -y -loglevel error -i "$mov" -vf "fps=30,scale=1320:-2" -q:v 2 -start_number 1 "$CAP/clips/$1/f%05d.jpg" && echo "clip $1: $(ls "$CAP/clips/$1" | wc -l | tr -d ' ') frames"
+  kill -INT "$RPID" 2>/dev/null
+  wait "$RPID" 2>/dev/null; RPID=""
+  frames="$WORK/frames-$1"
+  mkdir "$frames" || refuse "cannot stage frames"
+  ffmpeg -nostdin -xerror -loglevel error -i "$mov" -vf "fps=30,scale=1320:-2" -q:v 2 -start_number 1 "$frames/f%05d.jpg" || refuse "frame extraction failed for $1"
+  [ -s "$frames/f00001.jpg" ] || refuse "empty clip $1"
+  rm -rf "$CAP/clips/$1" && mv "$frames" "$CAP/clips/$1" || refuse "cannot save clip $1"
 }
 
 if want stills; then
@@ -145,21 +165,26 @@ if want clips; then
   step "clock data"; wait_ 6000; step "tap bar-mark"; real 3000; rec launcher
 fi
 
-# One real-time take with sound (the app's own voice, from the front of the run sheet the drives left): the Mac's system audio by ScreenCaptureKit
+# One real-time take with sound (the app's own voice, from the front of the run sheet the drives left): only the launched app's audio by ScreenCaptureKit
 # (tools/sysaudio.swift, compiled here into the scratch directory) beside the simulator's screen. The preview and the film lay this voice under the silent scenes.
 if want take; then
-  command -v swiftc >/dev/null 2>&1 || { echo "capture-sim: swiftc not found: no voice take"; exit 0; }
-  swiftc -O -o "$WORK/sysaudio" "$HERE_S/tools/sysaudio.swift" 2>/dev/null || { echo "capture-sim: could not compile sysaudio.swift: no voice take"; exit 0; }
+  DEVELOPER_DIR=$DD /usr/bin/xcrun --sdk macosx swiftc -O -o "$WORK/sysaudio" "$HERE_S/tools/sysaudio.swift" 2>/dev/null || { echo "capture-sim: could not compile sysaudio.swift: no voice take"; exit 1; }
   SECS="${AR_TAKE_SECONDS:-60}"
   set_look rothko dark; reset_state
   SIM status_bar "$EXACT_SIM" override --time "9:41" >/dev/null 2>&1
-  "$WORK/sysaudio" "$CAP/audio/live.wav" $((SECS + 30)) 2>"$WORK/audio.log" &
+  launch=$(SIM launch "$EXACT_SIM" "$APP") || refuse "app launch failed"
+  app_pid=${launch##* }
+  case "$app_pid" in ""|*[!0-9]*) refuse "missing app PID";; esac
+  "$WORK/sysaudio" "$WORK/live.wav" "$SECS" "$app_pid" 2>"$WORK/audio.log" &
   APID=$!
-  sleep 3; SIM launch "$EXACT_SIM" "$APP" >/dev/null; sleep "$SECS"
-  kill -INT $APID 2>/dev/null; sleep 2; SIM terminate "$EXACT_SIM" "$APP" >/dev/null 2>&1; wait $APID 2>/dev/null
+  wait "$APID"; result=$?; APID=""
+  SIM terminate "$EXACT_SIM" "$APP" >/dev/null 2>&1
+  [ "$result" -eq 0 ] && [ -s "$WORK/live.wav" ] || refuse "app audio capture failed"
+  ffmpeg -nostdin -xerror -hide_banner -i "$WORK/live.wav" -af astats -f null - 2>"$WORK/stats" || refuse "voice decode failed"
+  grep -Eq 'Peak level dB: -?[0-9]' "$WORK/stats" || refuse "silent voice take"
+  mv "$WORK/live.wav" "$CAP/audio/live.wav" || refuse "cannot save voice take"
   echo "voice take: $CAP/audio/live.wav (listen to it once before it goes under a video)"
 fi
 
-SIM shutdown "$EXACT_SIM" >/dev/null 2>&1
 echo "capture-sim: done; captures in $CAP"
 [ -z "$DRIVES_FAILED" ] || { echo "capture-sim: drives failed:$DRIVES_FAILED"; exit 1; }

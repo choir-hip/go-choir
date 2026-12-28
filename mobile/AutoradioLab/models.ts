@@ -7,14 +7,14 @@
 //
 // READY, per job (from the native code, AutoradioKit): the jobs are the ones voice setup fetches (every offered job but search, withheld-only jobs aside). A job is done when ANY of its models is `ready`, which native writes only
 // after the model passed its check on this phone (a file that is only on disk is not ready; the voice print, which has no check, is its files). Hearing you and knowing when you speak are what the bar's microphone needs
-// (`hearingReady`, spine.contract); until then the radio reads with its built-in voice (Tiny Voca, which needs no download) and cannot be talked to. The voice job is done by a neural voice; until then the built-in one speaks.
+// (`hearingReady`, spine.contract); until then the radio reads with its included Mesm voices (which need no download) and cannot be talked to. The voice job is done by a neural voice; until then the included Mesm voices speak.
 import type { Storage } from './app.contract.d.ts';
 import { agreementKey, consentAgree, consentPick, consentPicks, consentView, NOT_RECORDED_LINE } from './consent.ts';
 import { accountGeneration, nativeLater } from './api.ts';
 import { kickSearch, testSearch } from './search-kick.ts';
 import { clock } from './clock.ts';   // the time a data source may know: the device's own, handed in as a fact
 import { noVoice, type ModelTest, type VoiceFacts } from './onboarding.ts';
-import { deviceMemoryLabel, forFirstRun, needsForDevice, requiredStorageBytes, selectForDevice, setupBytes, sizeLabel, storageHeadroom, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
+import { deviceMemoryLabel, fitsDeviceMemory, forFirstRun, needsForDevice, requiredStorageBytes, selectForDevice, setupBytes, sizeLabel, storageHeadroom, STAGE_JOBS, type OfferJob, type Option } from './offers.ts';
 
 export { sizeLabel };
 export type ModelRow = {
@@ -24,7 +24,7 @@ export type ModelRow = {
 export type ModelSection = { section: string; job: string; title: string; why: string; options: ModelRow[] };
 export type FirstLine = { id: string; text: string; credit: string };
 export type ModelsView = {
-  jobs: ModelSection[]; rev: number; voiceReady: boolean; hearingReady: boolean; setupTotal: string; voiceNote: string; deviceNote: string; storageWarning: string; lines: FirstLine[]; voiceOffer: ModelRow[];
+  jobs: ModelSection[]; rev: number; voiceReady: boolean; includedVoice: boolean; hearingReady: boolean; setupTotal: string; voiceNote: string; deviceNote: string; storageWarning: string; lines: FirstLine[]; voiceOffer: ModelRow[];
   /** The top of the page. `state`: ready | missing | downloading | failed | none (nothing can be fetched here). */
   state: string; status: string; statusNote: string;
   /** The one button: what it fetches (one line per file), its total, and the ids its press agrees to (empty: no button). */
@@ -37,7 +37,7 @@ const TITLES: Record<string, [string, string]> = {
   transcriber: ['Hearing you', 'Turns what you say into words when you stop speaking. Until one is on this phone the radio uses Apple\'s recogniser.'],
   live: ['Live words as you speak', 'Shows words while you are still talking, so the radio can tell when you are done.'],
   bounds: ['Knowing when you speak', 'Tells your voice from silence, so the radio knows when to listen.'],
-  voice: ['The voice', 'What the radio speaks with. Until one is on this phone the radio uses its built-in voice.'],
+  voice: ['The voice', 'What the radio speaks with. Included voices work without a download; optional larger voices can be downloaded here.'],
   responder: ['The answering model', 'Answers while the computer works, on this phone.'],
   decision: ['Quick decisions', 'A small model that decides what to do with what you said.'],
   speaker: ['Knowing your voice', 'Tells your voice from a TV or another person. Your voice print stays on this phone.'],
@@ -47,8 +47,9 @@ const TITLES: Record<string, [string, string]> = {
 const PLAIN: Record<string, string> = { transcriber: 'Hearing you', bounds: 'Knowing when you speak', voice: 'The voice', decision: 'Quick decisions', responder: 'Answering', speaker: 'Knowing your voice' };
 /** The native job a section runs as (live words are the recogniser job). */
 const nativeJob = (section: string): string => (section === 'live' ? 'transcriber' : section);
-/** The first run's one line when the voice on offer is withheld (a neural voice is fetched from Voice and models first). */
-export const VOICE_NOTE = "The radio uses its built-in voice for now. A better voice is in Settings, Voice and models.";
+/** The first run's one line when every voice option is withheld from automatic setup (it uses included voices; explicit opt-in offers are in onboarding and Settings). */
+export const VOICE_NOTE = "The radio uses the voices included on this device for now. More voices are in Settings, Voice and models.";
+export const MESM_VOICE_NOTE = "The radio uses its included Mesm voices for now. More voices are in Settings, Voice and models.";
 
 /** The tests Exact runs itself (search: the index is shared code); native's are in the facts. */
 const local = new Map<string, ModelTest>();
@@ -172,7 +173,7 @@ export function modelsView(f: VoiceFacts, searchPresent: boolean | null, rev: nu
   } else if (need.unmet.length > 0) {
     state = need.files.length > 0 ? 'missing' : 'none';
     status = need.files.length === 0 ? 'Some of voice is not available on this phone.' : need.files.length === 1 ? 'Voice needs 1 more download.' : `Voice needs ${need.files.length} more downloads.`;
-    statusNote = !hears ? 'Until then the radio reads with its built-in voice, and you cannot talk to it.' : 'You can talk to the radio now.';
+    statusNote = !hears ? (f.includedVoice === true ? 'Until then the radio reads with its included Mesm voices, and you cannot talk to it.' : 'Until then the radio reads to you, and you cannot talk to it.') : 'You can talk to the radio now.';
   }
 
   const offering = !busy && need.files.length > 0;
@@ -192,13 +193,19 @@ export function modelsView(f: VoiceFacts, searchPresent: boolean | null, rev: nu
   const deviceParts = [deviceTierLabel, free > 0 ? `About ${sizeLabel(free)} of storage is free` : ''].filter((x) => x !== '');
   const deviceNote = deviceParts.length > 0 ? `${deviceParts.join(' · ')}.` : '';
   const voiceJob = offers.find((j) => j.job === 'voice');
-  const voiceFirst = voiceJob ? forFirstRun([voiceJob])[0] : undefined;
-  const rec = voiceFirst ? selectForDevice(voiceFirst, picks, f.memoryBytes) : undefined;
+  // The signed-out welcome's larger-voice offer is an explicit opt-in list, not the automatic first run: it includes withheld
+  // library voices (which forFirstRun keeps out of setup) when they fit this phone and can be pressed now, each with its size.
+  const voiceOffer: ModelRow[] = voiceJob
+    ? voiceJob.options
+      .filter((o) => !o.ready && fitsDeviceMemory(o, f.memoryBytes))
+      .map((o) => row(f, voiceJob, o, 'voice', blocked))
+      .filter((r) => r.canDownload)
+    : [];
   return {
-    jobs, rev, voiceReady: f.voiceReady, hearingReady: f.hearingReady, setupTotal: first.total, lines: first.lines,
+    jobs, rev, voiceReady: f.voiceReady, includedVoice: f.includedVoice === true, hearingReady: f.hearingReady, setupTotal: first.total, lines: first.lines,
     deviceNote, storageWarning: storageHeadroom(offers, picks, f.freeStorageBytes, f.memoryBytes).warning,
-    voiceNote: offers.some((j) => j.job === 'voice') && !forFirstRun(offers).some((j) => j.job === 'voice') ? VOICE_NOTE : '',
-    voiceOffer: voiceJob && rec ? [row(f, voiceJob, rec, 'voice', blocked)] : [],
+    voiceNote: offers.some((j) => j.job === 'voice') && !forFirstRun(offers).some((j) => j.job === 'voice') ? (f.includedVoice === true ? MESM_VOICE_NOTE : VOICE_NOTE) : '',
+    voiceOffer,
     state, status, statusNote,
     need: offering ? need.files.map((x) => ({ id: x.id, text: `${joined(x.titles)}, ${sizeLabel(x.bytes)}`, credit: '' })) : [],
     needIds: offering && headroom.fits ? needed.join(',') : '',

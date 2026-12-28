@@ -31,7 +31,8 @@ import Foundation
 @MainActor public protocol PlaybackEngine: AnyObject {
     /// Speak `paragraphs` as the document `documentID` (one segment named by what it is: `kind` is opening, transition, answer, result, mail; "" a story), replacing what is playing. False: nothing started.
     /// `source` is the item's `paragraphs` string exactly as the deck received it: the place reported while it speaks is a range into it.
-    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool
+    /// `voice` is the shared voice-choice.ts voice id for this segment (pin/replay/rotation); empty means the configured voice.
+    func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String, voice: String) async -> Bool
     /// The spoken entry from the block that did not play (the engine was lost mid-entry and is back).
     func resumeSpoken()
     /// The spoken entry from its start.
@@ -107,6 +108,8 @@ public struct DeckItem: Equatable, Sendable {
     public var artwork = ""
     /// A podcast clip's server row as JSON (fingerprint included), when this audio item is a clip; native relocates it before playing. Empty for everything else.
     public var clipRecord = ""
+    /// The Mesm voice id shared code chose for this speech item using voice-choice.ts (pin wins, stable replay, natural rotation); empty means use the configured voice.
+    public var voice = ""
     public init(id: String, kind: String) { self.id = id; self.kind = kind }
     var paragraphList: [String] { paragraphs.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
     var documentID: String { document.isEmpty ? "deck:" + id : document }
@@ -455,9 +458,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         for t in prefetchedClips.values { t.task.cancel() }
         prefetchedClips = [:]
         activeClip = nil; continuedClipStart = nil; pendingAudio = nil
-        let wasPlaying = current != nil
         current = nil; held = []; why = .empty; sounded = false; commanded = false; silentRun = 0; lastHeard = false; attempts = 0
-        if wasPlaying { stopEngine() }
+        stopEngine()                                          // unconditionally: a voice/programme can still be sounding with no current item
         locator.wipe()
         journal.wipe()
         changed()
@@ -856,7 +858,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             if startingGeneration == my { startingGeneration = nil }      // ultra-short audio may end before playRemote returns
             ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: startArg, end: endArg, artwork: item.artwork)
         } else if item.kind == "speech" {
-            ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs, artwork: item.artwork)
+            ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs, artwork: item.artwork, voice: item.voice)
         }
         guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }       // wiped while it started: no sound for the next account
         if ok, item.kind == "audio" {

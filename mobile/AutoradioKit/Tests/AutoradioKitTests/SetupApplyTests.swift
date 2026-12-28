@@ -11,7 +11,7 @@ final class SetupApplyTests: XCTestCase {
     /// The bundled voice is native (AutoradioModels); this stands in for it in a Kit test so the registry has the stage the setup chose.
     final class Bundled: Voice, @unchecked Sendable {
         static let stageID = VoiceCatalog.bundledStageID
-        static var descriptor: StageDescriptor { StageDescriptor(displayName: "Tiny Voca") }
+        static var descriptor: StageDescriptor { StageDescriptor(displayName: "Mesm voices") }
         init(_ p: StageParams) {}
         func speak(_ text: AsyncStream<String>) -> AsyncThrowingStream<AudioFrame, Error> { AsyncThrowingStream { $0.finish() } }
     }

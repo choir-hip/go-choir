@@ -350,6 +350,7 @@ final class OnboardingController: @unchecked Sendable {
                 "totalLabel": setup?.totalLabel ?? SetupCatalog.totalLabel(bytes: SetupCatalog.totalBytes(SetupCatalog.plan(for: profile)), onWiFi: profile.onWiFi),
                 "offers": offers, "modelRuns": runs, "modelTests": trials, "enrol": capture.facts(), "runStages": runStages, "voiceReady": ready.contains("voice"), "hearingReady": ready.contains("transcriber") && ready.contains("bounds"),
                 "device": device, "onWiFi": profile.onWiFi, "setupStarted": setup?.isStarted ?? false, "setupFinished": setup?.isFinished ?? false,
+                "includedVoice": module.runtime.registry.stages(.voice).contains { $0.id == VoiceCatalog.bundledStageID } && MesmResources.availableVoices().contains("heart"),
                 "mic": mic, "level": level, "heard": heard, "route": route, "talking": talking, "voicePicked": picked, "finishAsked": finishAsked]
     }
 }

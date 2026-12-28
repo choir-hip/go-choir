@@ -9,10 +9,10 @@ import Foundation
 
     public init(app: ChoirApp) { self.app = app }
 
-    public func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String) async -> Bool {
+    public func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String, voice: String) async -> Bool {
         remote.stop()
         app.runtime.player.setArtwork(artwork, forDocument: documentID)      // before the document is set, so the first lock-screen publish already has the picture (or the app icon)
-        return await app.speakSegment(documentID: documentID, entryID: entryID, title: title, kind: kind, paragraphs: paragraphs, source: source)
+        return await app.speakSegment(documentID: documentID, entryID: entryID, title: title, kind: kind, paragraphs: paragraphs, source: source, voice: voice)
     }
     public func spokenPlace() -> DeckPlace { app.runtime.player.spokenPlace() }
 

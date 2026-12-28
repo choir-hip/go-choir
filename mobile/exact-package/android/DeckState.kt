@@ -19,6 +19,8 @@ data class DeckItem(
     val artwork: String = "",
     /** A podcast clip's server row as JSON (fingerprint included) when this is a clip; "" for everything else. */
     val clipRecord: String = "",
+    /** The shared voice-choice.ts voice id for a speech item (pin/replay/rotation); "" when none applies. */
+    val voice: String = "",
 ) {
     val paragraphList: List<String>
         get() = paragraphs.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }

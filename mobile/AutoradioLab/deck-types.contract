@@ -12,6 +12,7 @@
 // itself: it plays only if the item before it ended "finished" with sound rendered (a transition after a skipped story is not played).
 // `clipRecord` is a podcast clip's server row as JSON (fingerprint included), when `kind` is "audio" and the item is a clip: the deck
 // relocates the clip in the served file by fingerprint before playing and plays the exact cut clip bytes; "" for everything else.
+// `voice` is the speaking voice id shared code chose for this speech item with voice-choice.ts (`pickSegmentVoice`/pin/replay rules); "" for audio or when no voice is chosen.
 shape DeckItem
   id: string
   kind: string
@@ -28,6 +29,7 @@ shape DeckItem
   segment: string
   artwork: string
   clipRecord: string
+  voice: string
 
 // One line of the journal. `type`: "started" (the item began; `rendered` is false until sound reaches the output, so a
 // "started" line is written again as "sounding" with rendered true), "sounding", "ended" (`end` says how), "remote" (the lock

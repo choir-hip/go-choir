@@ -23,6 +23,8 @@ export type DeckItem = {
   artwork: string;
   /** A podcast clip's server row as JSON (fingerprint included), when this audio item is a clip: native relocates the clip in the served file by fingerprint before playing. Empty for everything else. */
   clipRecord: string;
+  /** The speaking voice id shared code chose for this speech item with voice-choice.ts (pin wins, stable on replay, natural rotation otherwise); "" for audio or when no voice applies. */
+  voice: string;
 };
 
 /** `starting`: an item is on the deck and meant to play, but no sound is coming out yet (or has stopped coming out). Only the browser deck says it (deck-web.ts); the native decks never do. */
@@ -106,7 +108,7 @@ export type DeckPort = {
 };
 
 export const EMPTY_ITEM: DeckItem = {
-  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '', artwork: '', clipRecord: '',
+  id: '', kind: 'speech', title: '', show: '', document: '', paragraphs: '', url: '', start: 0, end: 0, block: 0, seconds: 0, requiresPreviousHeard: false, segment: '', artwork: '', clipRecord: '', voice: '',
 };
 
 /** A DeckItem with every field present, so what crosses the interface never carries a missing one. */

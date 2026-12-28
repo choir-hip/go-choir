@@ -207,7 +207,7 @@ describe('B3-1 spoken seek bar speed & duration accuracy', () => {
     const text = 'Alpha beta gamma delta epsilon zeta eta theta. '.repeat(25); // ~1175 chars
     const prior = rt.spokenDuration1x('e1', text);
     expect(prior).toBeCloseTo(estimateSeconds(text), 2);
-    // Suppose Tiny Voca actually speaks slower (say 10 chars/sec -> 40s for a 400-char block):
+    // Suppose the voice actually speaks slower (say 10 chars/sec -> 40s for a 400-char block):
     const d = digestOf(text);
     rt.seeDeck({
       ...EMPTY_DS,

@@ -9,14 +9,14 @@ extension StageRegistry {
         r.register(.desk, AutoradioDeskStage.self) { AutoradioDeskStage($0) }
     }
 
-    /// What the listener's app runs: the real programme, System 1 and desk on the listener's computer; the listening stages come from the model list (`ListenerPipeline.choose`): the best ready models, the level detector and Apple's recogniser until then. The voice is the saved choice, or on a fresh install bundled Tiny Voca (the speaker
-    /// falls back to it while a downloaded voice's model is not on the phone, `makeSpeaker`). Stubs and fixtures stay registered and selectable in the Lab tab.
+    /// What the listener's app runs: the real programme, System 1 and desk on the listener's computer; the listening stages come from the model list (`ListenerPipeline.choose`): the best ready models, the level detector and Apple's recogniser until then. The voice is the saved choice, or on a fresh install the bundled Mesm natural rotation (the speaker
+    /// falls back to bundled Mesm while a downloaded voice's model is not on the phone, `makeSpeaker`). Stubs and fixtures stay registered and selectable in the Lab tab.
     public static func listenerConfiguration(voice: StageSetting = VoiceCatalog.defaultOption.setting, registry: StageRegistry? = nil, readiness: VoiceReadiness = Voices.readiness) -> LabConfiguration {
         let heard = ListenerPipeline.choose(registry: registry, readiness: readiness)
         var c = LabConfiguration(name: "listener", stages: [
             .micSource: .init(id: "builtin"), .addressing: .init(id: "open"), .speechBounds: heard.bounds,
             .speakerCheck: .init(id: "none"), .transcriber: heard.transcriber, .yieldPolicy: .init(id: "dip-then-pause"),
-            .system1: .init(id: ChoirSystem1.stageID), .holder: .init(id: SavedAnswerHolder.stageID), .voice: voice,
+            .system1: .init(id: ChoirSystem1.stageID), .holder: .init(id: SavedAnswerHolder.stageID), .voice: VoiceChoiceStore.normalized(voice),
             .desk: .init(id: AutoradioDeskStage.stageID), .programme: .init(id: RadioProgramme.stageID),
         ])
         c.audioPolicy = .alwaysTalking          // hands-free: voice processing for the whole session, so the radio's voice is cancelled from the microphone
@@ -163,12 +163,12 @@ public final class ChoirApp: @unchecked Sendable {
     // MARK: What the engine does for the run sheet
 
     /// Speak words as a document of one segment, from the start. The segment is named by what it is, not by a run sheet entry (the deck's item).
-    func speakSegment(documentID: String, entryID: String, title: String, kind: String, cites: [ProgrammeCite] = [], paragraphs: [String], source: String? = nil) async -> Bool {
+    func speakSegment(documentID: String, entryID: String, title: String, kind: String, cites: [ProgrammeCite] = [], paragraphs: [String], source: String? = nil, voice: String = "") async -> Bool {
         let incoming = IncomingSegment(stretchID: "rs", segmentID: entryID, kind: kind.isEmpty ? "story" : kind, title: title, text: paragraphs.joined(separator: "\n\n"), cites: cites, blockCount: nil, source: source)
         guard let prepared = SegmentPrep.prepare(incoming) else { return false }
         var doc = ProgrammeDocument(id: documentID, title: title.isEmpty ? "Autoradio" : title, blocks: [])
         doc.append(prepared)
-        runtime.player.setDocument(doc)
+        runtime.player.setDocument(doc, voice: voiceSetting(for: voice))
         runtime.player.begin(at: 0)
         onChange?()
         return true
@@ -207,7 +207,7 @@ public final class ChoirApp: @unchecked Sendable {
     private func signOutOnce() async {
         await runtime.closeVoiceForSignOut()                     // first, before the wait and the key: the microphone closes, the turn is cancelled; the old key is still held for the post below
         lock.lock(); loading = false; lock.unlock(); runtime.player.pause(reason: "sign out")
-        runtime.player.clearQueue(); runtime.player.setDocument(ProgrammeDocument(id: "none", title: "", blocks: []))
+        runtime.player.resetForAccountSwitch()
         await MainActor.run { Deck.shared.engine?.stopSpoken(); Deck.shared.engine?.stopRemote() }; RadioBridge.shared.send("stopAll")      // shared code's run sheet leaves the air (`left`) and posts, then the account wipe runs
         await RadioBridge.shared.waitSignedOut(seconds: 5)      // until shared code says it is done (its own wait for the route is 3 s), with the old key still held
         await signIn.signOut(); lock.lock(); message = ""; lock.unlock(); onChange?()
@@ -218,7 +218,7 @@ public final class ChoirApp: @unchecked Sendable {
     private func registerAccountWipe() {
         let kept = runtime.store
         // Registered at once (not in a later task): a sign-out before the main actor ran a task would wipe nothing.
-        onMainThread { [accountWipe] in accountWipe.registerStandard(keptTurns: kept) }
+        onMainThread { [accountWipe, runtime] in accountWipe.registerStandard(keptTurns: kept, voiceReset: { runtime.resetVoiceForAccountSwitch() }) }
         signIn.onSignOut = { [accountWipe] in await accountWipe.run() }
     }
 

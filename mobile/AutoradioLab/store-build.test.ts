@@ -14,6 +14,7 @@
 //  S3 the archive does not carry what the store needs to Exact: EXACT_VERSION 1.0, a build number that rises, EXACT_NON_EXEMPT_ENCRYPTION=false,
 //     EXACT_DEV_MENU=0 (Exact's iOS developer menu is on in a release build unless the build says off), and the signing pair.
 //  S4 the .ipa is not read back: a wrong id, version, build number, a missing export-compliance answer, a developer menu left on, a non-archive kind must fail the script.
+//  S4b missing, stale or mislocated Mesm glue must fail even when publisher assets verify.
 //  S5 key material or an App Store Connect credential is printed (the identity's name, the profile's certificate, the key id, the issuer).
 //  S6 the upload runs without an ipa, a key, an issuer or a key file, or for an ipa that is not the production app, or echoes the credentials.
 //  K1 the store kind ships the developer launch hooks (ModelProof and EmbedDeviceTrial launch arguments, the embedder fixture); the development kind loses them.
@@ -91,7 +92,7 @@ describe('the build identity (app-identity.sh over the real app.json)', () => {
     expect(id('id').out.trim()).toBe(PROD);
     expect(id('name').out.trim()).toBe('Autoradio 1');
     expect(id('variant').out.trim()).toBe('');
-    expect(id('version').out.trim()).toBe('1.1');
+    expect(id('version').out.trim()).toBe('1.2');
     expect(APP_JSON.app.id).toBe(PROD);
     expect(APP_JSON.id).toBe(PROD);
     expect(APP_JSON.app.name).toBe('Autoradio 1');
@@ -150,13 +151,15 @@ function pinnedExact() {                                                        
 // ---- a copy of the tree over stubs ----------------------------------------------------------------------------------------------------------------------
 type Tree = { t: string; m: string; bin: string; env: (extra?: Record<string, string>) => Record<string, string>; cleanup: () => void };
 type TreeOpts = { realStage?: boolean; systemTools?: boolean };
-// The Tiny Voca tree the store check requires (scripts/check-tiny-voca-assets.py): fake compiled
-// models and data, recorded into its own manifest here so the real checker accepts the fixture.
-const tinyVocaFiles = [
-  ...['Encoder', 'Decoder', 'Vocoder'].flatMap((n) => ['model.mil', 'coremldata.bin', 'weights/weight.bin'].map((f) => `${n}.mlmodelc/${f}`)),
-  ...['lexicon.tsv', 'align.json', 'g2p.json', 'g2p.npz', 'homographs.json'].map((f) => `phonemizer/${f}`),
-  'tiny-voca-coreml.json', 'Licenses/LICENSE.apache-2.0', 'Licenses/LICENSE.cmudict',
-  'Licenses/LICENSE.homograph-data', 'Licenses/NOTICE', 'Licenses/phonemizer-sources.json',
+// The compact Mesm asset tree the store check requires (scripts/check-mesm-assets.py): fake files with the
+// pinned shapes; the temp tree's checker stub verifies the exact tree while the real checker's own tests
+// (scripts/test_mesm_assets.py) prove the pins and hashes.
+const mesmFiles = [
+  'LICENSE', 'NOTICE', 'pv/engine/pdn.mjs', 'pv/engine/pdn.wasm', 'pv/engine/pdn_r.wasm',
+  'v3/engine/pdn.mjs', 'v3/engine/pdn.wasm', 'v3/engine/pdn_r.wasm', 'v3/frontend/espeak_chain.mjs',
+  'v3/frontend/misaki.js', 'v3/frontend/misaki_lite.mjs', 'v3/frontend/plx2.mjs', 'v3/frontend/plx2_nn.wasm',
+  'v3/frontend/tokenizer.json', 'v3/frontend/tokenizer.mjs', 'v3/frontend/us.plx2', 'v3/models/v3.pdn',
+  'v3/paradee.mjs', 'voices/hadley.pdn', 'voices/maeve.pdn', 'voices/miles.pdn',
 ];   // systemTools: the two checkers are the real ones with no tools argument (the system's own tools, not this tree's stubs)
 function tree(opts: TreeOpts = {}): Tree {
   const t = mkdtempSync(join(tmpdir(), 'store-build-'));
@@ -164,10 +167,24 @@ function tree(opts: TreeOpts = {}): Tree {
   for (const d of [join(m, 'AutoradioLab'), bin, join(home, 'Library')]) mkdirSync(d, { recursive: true });
   cpSync(join(MOBILE, 'scripts'), join(m, 'scripts'), { recursive: true });
   {
-    const voice = join(bin, 'TinyVoca');
-    for (const f of tinyVocaFiles) { mkdirSync(dirname(join(voice, f)), { recursive: true }); writeFileSync(join(voice, f), 'fixture: ' + f); }
-    const recorded = run(['/usr/bin/python3', '-I', join(m, 'scripts', 'check-tiny-voca-assets.py'), voice, 'ios', '--record'], BASE);
-    expect(recorded.code, recorded.err).toBe(0);
+    const voice = join(bin, 'Mesm');
+    for (const f of mesmFiles) { mkdirSync(dirname(join(voice, f)), { recursive: true }); writeFileSync(join(voice, f), 'fixture: ' + f); }
+    mkdirSync(join(bin, 'MesmGlue'), { recursive: true });
+    writeFileSync(join(bin, 'MesmGlue', 'mesm.bundle.js'), 'fixture: bundle');
+    writeFileSync(join(m, 'scripts', 'build-mesm-glue.sh'), 'printf "fixture: bundle" > "$2"\n');
+    writeFileSync(join(m, 'scripts', 'check-mesm-assets.py'), `#!/usr/bin/python3 -I
+import os, sys
+root = sys.argv[1]
+want = ${JSON.stringify(mesmFiles)}
+seen = []
+for folder, dirs, names in os.walk(root):
+    for name in names: seen.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, '/'))
+if sorted(seen) != sorted(want): sys.exit('check-mesm-assets: unexpected or missing files')
+for rel in want:
+    p = os.path.join(root, rel)
+    if os.path.islink(p) or os.path.getsize(p) == 0: sys.exit('check-mesm-assets: empty or invalid ' + rel)
+print('Compact Mesm assets verified (fixture)')
+`);
   }
   if (!opts.systemTools) {
     // The checkers find codesign, ditto and security in /usr/bin and nowhere else; a test's stubs reach them through their own `--tools <dir>` argument, which archive-store.sh and
@@ -233,11 +250,17 @@ with zipfile.ZipFile(out, "w") as z:
     z.writestr("Payload/Autoradio 1.app/Autoradio1", exe)
     if os.path.exists(sys.argv[4] + "/framework-extra"): z.writestr("Payload/Autoradio 1.app/Frameworks/ExactModules.framework/ExactModules", b"\\xcf\\xfa\\xed\\xfe\\x0c\\x00\\x00\\x01" + open(sys.argv[4] + "/framework-extra", "rb").read())
     if mode != "no-voice":
-        voice = sys.argv[4] + "/TinyVoca"
-        for folder, _, files in os.walk(voice):
-            for name in files:
-                local = os.path.join(folder, name)
-                z.write(local, "Payload/Autoradio 1.app/ExactResources/Resources/TinyVoca/" + os.path.relpath(local, voice))
+        for dirname, dest in [("Mesm", "ExactResources/Resources/Mesm"), ("MesmGlue", "ExactResources/Resources/MesmGlue")]:
+            if mode == "no-glue" and dirname == "MesmGlue": continue
+            if mode == "wrong-glue" and dirname == "MesmGlue":
+                z.writestr("Payload/Autoradio 1.app/" + dest + "/mesm.bundle.js", b"fixture: broken")
+                continue
+            if mode == "misplaced-glue" and dirname == "MesmGlue": dest = "MesmGlue"
+            voice = sys.argv[4] + "/" + dirname
+            for folder, _, files in os.walk(voice):
+                for name in files:
+                    local = os.path.join(folder, name)
+                    z.write(local, "Payload/Autoradio 1.app/" + dest + "/" + os.path.relpath(local, voice))
     if mode != "no-profile": z.writestr("Payload/Autoradio 1.app/embedded.mobileprovision", b"x")
 print("null" if mode == "json-null" else json.dumps({"path": out, "target": "ios", "trust": "production", "signing": os.environ.get("EXACT_IDENTITY", "ad-hoc")}))
 PY
@@ -307,11 +330,12 @@ function makeIpa(tr: Tree, name: string, o: { id?: string; info?: Record<string,
   const r = run(['/usr/bin/python3', '-I', '-c', 'import json,plistlib,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1],"w")\nz.writestr("Payload/A.app/Info.plist",b"not a plist" if sys.argv[3]=="1" else plistlib.dumps(json.loads(sys.argv[2])))\nif sys.argv[5]=="1": z.writestr("Payload/A.app/embedded.mobileprovision",b"x")\nif sys.argv[4]!="-": z.writestr("Payload/A.app/A",sys.argv[4].encode())\nz.close()',
     p, JSON.stringify(info), o.corrupt ? '1' : '0', o.exe === null ? '-' : (o.exe ?? 'a fixture executable'), o.profile === false ? '0' : '1'], BASE);
   expect(r.code, r.err).toBe(0);
-  // Every ipa these tests build carries the voice tree, where Exact stages it; a test that
-  // wants it absent removes it by name in its own copy.
-  const voice = join(tr.bin, 'TinyVoca');
+  // Every ipa these tests build carries the Mesm tree and its glue outside, where Exact stages them; a test that
+  // wants one absent removes it by name in its own copy.
+  const voice = join(tr.bin, 'Mesm');
   const files: Record<string, string> = {};
-  for (const f of [...tinyVocaFiles, 'asset-manifest.json']) files[`Payload/A.app/ExactResources/Resources/TinyVoca/${f}`] = readFileSync(join(voice, f), 'utf8');
+  for (const f of mesmFiles) files[`Payload/A.app/ExactResources/Resources/Mesm/${f}`] = readFileSync(join(voice, f), 'utf8');
+  files['Payload/A.app/ExactResources/Resources/MesmGlue/mesm.bundle.js'] = readFileSync(join(tr.bin, 'MesmGlue', 'mesm.bundle.js'), 'utf8');
   return filesIn(p, files);
 }
 /** Adds files to an ipa already written (a store ipa often grows after the fixture). */
@@ -503,7 +527,7 @@ describe.skipIf(!MAC)('archive-store.sh builds and reads the ipa back', () => {
   });
   test('S4 an ipa that is not what was asked for fails the script', () => {
     for (const [mode, words] of [['wrong-id', 'bundle id'], ['wrong-build', 'build number'], ['wrong-version', 'version'], ['no-encryption', 'ITSAppUsesNonExemptEncryption'],
-      ['encryption-true', 'ITSAppUsesNonExemptEncryption'], ['devmenu-on', 'developer menu'], ['debug-kind', 'ExactBuildKind'], ['dev-scheme', 'ExactDevelopment'], ['no-profile', 'provisioning profile']] as const) {
+      ['encryption-true', 'ITSAppUsesNonExemptEncryption'], ['devmenu-on', 'developer menu'], ['debug-kind', 'ExactBuildKind'], ['dev-scheme', 'ExactDevelopment'], ['no-profile', 'provisioning profile'], ['no-voice', 'Mesm resource tree'], ['no-glue', 'Mesm glue'], ['wrong-glue', 'Mesm glue'], ['misplaced-glue', 'Mesm glue']] as const) {
       const tr = tree();
       try {
         const profile = writeSigning(tr);
@@ -1309,7 +1333,14 @@ describe.skipIf(!MAC)('F3 the tools are the system\'s, not the caller\'s PATH', 
     try {
       writeSigning(tr);
       const ipa = makeIpa(tr, 'direct.ipa');
-      const direct = (tools: string[]) => run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), ...tools, 'direct', ipa, PROD, APP_JSON.version], BASE);
+      // Run the real checker with the tree's fixture Mesm checker beside it (the real Mesm pins are checked in mobile/scripts/test_mesm_assets.py).
+      const checkDir = join(tr.t, 'checker'); mkdirSync(checkDir);
+      cpSync(join(MOBILE, 'scripts', 'check-store-ipa.py'), join(checkDir, 'check-store-ipa.py'));
+      cpSync(join(MOBILE, 'scripts', 'check-store-signing.py'), join(checkDir, 'check-store-signing.py'));
+      cpSync(join(MOBILE, 'scripts', 'store-dev-names.txt'), join(checkDir, 'store-dev-names.txt'));
+      cpSync(join(tr.m, 'scripts', 'check-mesm-assets.py'), join(checkDir, 'check-mesm-assets.py'));
+      cpSync(join(tr.m, 'scripts', 'build-mesm-glue.sh'), join(checkDir, 'build-mesm-glue.sh'));
+      const direct = (tools: string[]) => run(['/usr/bin/python3', '-I', join(checkDir, 'check-store-ipa.py'), ...tools, 'direct', ipa, PROD, APP_JSON.version], BASE);
       expect(direct([]).code).not.toBe(0);                                                  // no tools directory: the system's tools, which refuse a fixture
       const r = direct(['--tools', tr.bin]); expect(r.code, r.err).toBe(0);
     } finally { tr.cleanup(); }
@@ -1611,4 +1642,55 @@ describe('the Android build harness', () => {
       }
     } finally { tr.cleanup(); }
   });
+});
+
+// Exercise the real release checkers with staged binary weights. Only the
+// signature and provisioning tools are fixtures. No Apple account is used.
+test.skipIf(!MAC || !process.env.MESM_RESOURCE_ROOT)('S4b verified compact archive refuses modified glue and damaged weights', () => {
+  const tr = tree();
+  try {
+    writeSigning(tr);
+    const root = process.env.MESM_RESOURCE_ROOT!;
+    const base = makeIpa(tr, 'template.ipa');
+    for (const mode of ['ok', 'glue', 'weight']) {
+      const ipa = join(tr.t, mode + '.ipa');
+      const made = run(['/usr/bin/python3', '-I', '-c', `
+from pathlib import Path
+import sys, zipfile
+base, root, path, mode = sys.argv[1:]
+prefix = 'Payload/A.app/ExactResources/Resources/'
+with zipfile.ZipFile(base) as src, zipfile.ZipFile(path, 'w') as dst:
+    for name in src.namelist():
+        if not name.startswith(prefix):
+            dst.writestr(name, src.read(name))
+            continue
+        rel = name[len(prefix):].replace('MesmGlue/', 'glue/')
+        data = (Path(root) / rel).read_bytes()
+        if (mode == 'glue' and rel.endswith('bundle.js')) or (mode == 'weight' and rel.endswith('miles.pdn')):
+            data = data[:-1] + bytes([data[-1] ^ 1])
+        dst.writestr(name, data)
+`, base, root, ipa, mode], BASE);
+      expect(made.code, made.err).toBe(0);
+      const result = run(['/usr/bin/python3', '-I', join(MOBILE, 'scripts', 'check-store-ipa.py'), '--tools', tr.bin, 'direct', ipa, PROD, APP_JSON.version], BASE);
+      if (mode === 'ok') expect(result.code, result.err).toBe(0);
+      else refuses(result, [mode === 'glue' ? 'Mesm glue differs' : 'miles.pdn'], 'direct:');
+    }
+  } finally { tr.cleanup(); }
+}, 60000);
+
+// S4c a caller-selected executable must never produce the reference bundle.
+test.skipIf(!MAC || !process.env.MESM_RESOURCE_ROOT)('S4c rebuild ignores caller tools and Bun overrides', () => {
+  const t = mkdtempSync(join(tmpdir(), 'mesm-tool-test-'));
+  try {
+    for (const name of ['bun', 'dirname', 'mktemp', 'cp', 'rm']) {
+      writeFileSync(join(t, name), '#!/bin/sh\ntouch "$SENTINEL"\nexit 99\n', { mode: 0o755 });
+    }
+    const output = join(t, 'expected.js');
+    const root = process.env.MESM_RESOURCE_ROOT!;
+    const result = run(['/bin/sh', join(MOBILE,'scripts','build-mesm-glue.sh'), join(root,'Mesm'), output],
+      {...BASE, PATH: t + ':/usr/bin:/bin', BUN: join(t,'bun'), HOME: t, SENTINEL: join(t,'used')});
+    expect(existsSync(join(t,'used'))).toBe(false);
+    expect(result.code, result.err).toBe(0);
+    expect(readFileSync(output).equals(readFileSync(join(root,'glue','mesm.bundle.js')))).toBe(true);
+  } finally { rmSync(t, {recursive:true,force:true}); }
 });

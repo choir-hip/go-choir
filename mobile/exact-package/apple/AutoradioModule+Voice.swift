@@ -47,6 +47,9 @@ final class VoiceController: @unchecked Sendable {
     /// Say the option's sample in THAT voice. There is no fall back here: a card for Heart that played the phone's voice would be a lie.
     @discardableResult
     static func play(_ option: VoiceOption, on rt: LabRuntime) async throws -> Double {
+        guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else {
+            throw LabError.unavailable("This voice is missing from the installed app.")
+        }
         let t0 = DispatchTime.now()
         await rt.start(virtual: false)                            // does nothing when the radio is already running
         var cfg = rt.configuration
@@ -111,5 +114,18 @@ extension AutoradioModule {
             OnboardingController.shared?.voiceNext()
             reply(c.view())
         }
+    }
+}
+
+extension AutoradioModule {
+    /// Shared code chooses per-segment Mesm voices with voice-choice.ts; native reports the listener's saved preference and the
+    /// Mesm voices actually present in this app's resources (not a hard-coded cast), including an explicit empty list.
+    func radioVoiceFacts() -> [String: Any] {
+        let voice = runtime.configuration.setting(.voice) ?? VoiceCatalog.defaultOption.setting
+        var preference = "auto"
+        if voice.id == VoiceCatalog.bundledStageID, case .string(let value)? = voice.params["voice"], !value.isEmpty { preference = value }
+        let available = MesmResources.availableVoices()
+        if preference != "auto" && !available.contains(preference) { preference = "auto" }
+        return ["voiceCompact": true, "voicePreference": preference, "voiceAvailable": available]
     }
 }

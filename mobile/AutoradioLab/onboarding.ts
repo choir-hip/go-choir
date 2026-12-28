@@ -60,6 +60,8 @@ export type VoiceFacts = {
   rows: Row[]; summary: string[]; totalLabel: string; device: string; onWiFi: boolean; setupStarted: boolean; setupFinished: boolean;
   mic: string; level: number; heard: string; route: string; talking: boolean; voicePicked: number; finishAsked: number;
   offers: OfferJob[]; runStages: string[]; voiceReady: boolean; hearingReady: boolean; enrol: Enrol;
+  /** True only on a host whose native app actually includes the Mesm voices; shared copy must not promise them elsewhere. */
+  includedVoice?: boolean;
   /** Optional native device-capacity facts (bytes). Omitted or <= 0: the native recommendation and no storage block, exactly as before. */
   memoryBytes?: number; freeStorageBytes?: number;
   /** Per model id: the state of the download the person pressed on its row (native: the setup row of its stage). */
@@ -69,7 +71,7 @@ export type VoiceFacts = {
 };
 export type ModelRun = { id: string; state: string; progress: number; line: string };
 export type ModelTest = { key: string; state: string; line: string; ms: number };
-export const noVoice = (): VoiceFacts => ({ rows: [], summary: [], totalLabel: '', device: '', onWiFi: true, setupStarted: false, setupFinished: false, mic: 'unasked', level: 0, heard: '', route: '', talking: false, voicePicked: 0, finishAsked: 0, offers: [], runStages: [], voiceReady: false, hearingReady: false, enrol: noEnrol() });
+export const noVoice = (): VoiceFacts => ({ rows: [], summary: [], totalLabel: '', device: '', onWiFi: true, setupStarted: false, setupFinished: false, mic: 'unasked', level: 0, heard: '', route: '', talking: false, voicePicked: 0, finishAsked: 0, offers: [], runStages: [], voiceReady: false, hearingReady: false, enrol: noEnrol(), includedVoice: false });
 
 export type Onboarding = {
   step: string; title: string; message: string; totalLabel: string; device: string; deviceTierLabel: string; storageWarning: string; canStartSetup: boolean; mic: string; heard: string; route: string; editionStatus: string; writingLine: string; editionError: string;

@@ -7,7 +7,7 @@ import org.junit.Test
 class NativeModelCatalogTest {
     @Test fun idsAndPinsMatchSharedIosCatalog() {
         assertEquals(
-            listOf("qwen3-0.6b-q4_k_m", "qwen3-0.6b-q8_0", "embeddinggemma-2-q8_0", "silero-vad-v6.2.1", "tiny-voca"),
+            listOf("qwen3-0.6b-q4_k_m", "qwen3-0.6b-q8_0", "embeddinggemma-2-q8_0", "silero-vad-v6.2.1"),
             NativeModelCatalog.models.map { it.id },
         )
         assertEquals(396_705_472L, NativeModelCatalog.require("qwen3-0.6b-q4_k_m").bytes)
@@ -17,7 +17,6 @@ class NativeModelCatalogTest {
             "7ed98ddbad84ccac4cd0aeb3099049280713df825c610a8ed34543318f1b2c49",
             NativeModelCatalog.require("silero-vad-v6.2.1").files.single().sha256,
         )
-        assertEquals(listOf("F2", "M2"), NativeModelCatalog.require("tiny-voca").supportedVoices)
     }
 
     @Test fun unknownOrPathLikeIdIsRefused() {

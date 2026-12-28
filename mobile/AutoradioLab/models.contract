@@ -100,7 +100,7 @@ component ModelsFirstLines
     if dl.storageWarning != ""
       text dl.storageWarning testId="md-storage-warning" font-family=th.fontLabel font-size="-exact-footnote" line-height=1.4 color=th.danger
 
-// The signed-out first run: the one voice download, with its size and one press (the press is the agreement to that voice's files).
+// The signed-out first run: the explicit larger-voice offers, each with its size and one press (the press is the agreement to that voice's files).
 component ModelsVoiceOffer
   inject
     th: Theme

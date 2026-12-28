@@ -59,8 +59,8 @@ if [ -d "$HERE/.deps/xcframeworks/FluidAudio.xcframework" ]; then
     fi
     sed -e 's/^import AutoradioKit$/import ExactPkg_autoradio/' "$f" > "$APPMOD/Models_$b"
   done
-  for fw in "$HERE"/.deps/xcframeworks/*.xcframework; do cp -R "$fw" "$APPMOD/"; done
-  echo "app module: $(ls "$APPMOD"/Models_*.swift | wc -l | tr -d ' ') model files, $(ls -d "$APPMOD"/*.xcframework | wc -l | tr -d ' ') xcframeworks"
+  for fw in FluidAudio llama; do [ -d "$HERE/.deps/xcframeworks/$fw.xcframework" ] && cp -R "$HERE/.deps/xcframeworks/$fw.xcframework" "$APPMOD/"; done
+  echo "app module: $(ls "$APPMOD"/Models_*.swift | wc -l | tr -d ' ') model files, $(ls -d "$APPMOD"/*.xcframework 2>/dev/null | wc -l | tr -d ' ') xcframeworks"
 else
   if [ -z "${ALLOW_NO_MODELS:-}" ]; then
     echo "app module: no .deps/xcframeworks/FluidAudio.xcframework. A build without the model libraries has no voice models, only fallbacks (run scripts/ensure-deps.sh, or set ALLOW_NO_MODELS=1 to build one on purpose)" >&2

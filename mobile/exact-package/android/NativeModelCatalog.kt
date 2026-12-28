@@ -54,16 +54,6 @@ object NativeModelCatalog {
             embeddingDimension = 0,
             supportedVoices = listOf(),
         ),
-        NativeModelSpec(
-            id = "tiny-voca",
-            kind = NativeModelKind.TTS,
-            files = listOf(
-                NativeModelFile(name = "tiny-voca-F32.gguf", url = "https://huggingface.co/ggml-org/tiny-voca-GGUF/resolve/main/tiny-voca-F32.gguf", sha256 = "6cc38fe1a32ac312d906da6549a142de8cb6a2d0d1f10e63966a8f7c49be72cc", bytes = 12169280L),
-                NativeModelFile(name = "mmproj-tiny-voca-F32.gguf", url = "https://huggingface.co/ggml-org/tiny-voca-GGUF/resolve/main/mmproj-tiny-voca-F32.gguf", sha256 = "c70b6ba351335bb72bdd1ae42412f64490816c3accaec2a2c2990fbcfc33c48c", bytes = 13641888L),
-            ),
-            embeddingDimension = 0,
-            supportedVoices = listOf("F2", "M2"),
-        ),
     )
 
     fun require(id: String): NativeModelSpec {
