@@ -35,3 +35,13 @@ and reloading. A real public reader route survived reload and Back.
 See [the captured output](../evidence/exact3-clean-journey-2026-12-27/live-preview-20261228.log).
 Paper stayed ready on 583eee8e7299 after the static swap. No service restart.
 The full desktop link still goes to Exact 2. No iPhone or Safari proof.
+
+Reading type follow-up (orange). The palette data already names the first
+reading family. Conditional Exact classes now apply it to cards, articles
+and radio text instead of forcing serif throughout. Chromium failed the
+Chrome Pastel card on the prior release, then passed every card and theme,
+including Signal to Newsprint on an open article. All 19 unit tests and 58
+offline journey checks passed. The full shared Exact 2 rerun passed 3,866
+tests with two skipped after a cold compiler timeout in the first run.
+The platform still chooses fallback fonts. Roll back by reverting the type
+change and publishing the previous preview.

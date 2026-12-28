@@ -50,6 +50,10 @@ try {
      const expected=typeof c==='string'?c:c[mode]
      await page.waitForFunction(hex=>{const e=document.createElement('div');e.style.color=hex;return getComputedStyle(document.querySelector('[data-testid=theme-root]')).backgroundColor===e.style.color},expected)
    }
+   const family=doc.type.read.split(',')[0]
+   const heading=root?'radio-no-overlap':'radio-onair-title'
+   if(name!=='default') check(await id('theme-'+name).evaluate((el,f)=>[...el.querySelectorAll('*')].some(n=>n.childElementCount===0 && n.textContent.trim() && getComputedStyle(n).fontFamily.startsWith(f) && parseFloat(getComputedStyle(n).fontSize)===17),family),name+' card reading family')
+   check(await id(heading).evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' selected reading family')
    check(await id('theme-'+name).getAttribute('aria-pressed')==='true',name+' selected in both modes')
  }
  await id('mode-system').click()

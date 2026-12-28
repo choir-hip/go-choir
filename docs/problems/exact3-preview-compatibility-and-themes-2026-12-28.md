@@ -26,3 +26,11 @@ HTML. Static brush URLs were correctly scoped and this compiler emitted
 no manifest. Reject new manifest output until it has a scoped install
 identity. Require the dynamic helpers and module references to stay local,
 fail browser checks on escaped assets and test menu focus after render.
+
+Typography follow-up. The first published clean build reads the palette's
+type.read, then draws every article and palette name with ui-serif. Signal,
+Chrome Pastel and Liquid Metal specify system-ui. Direct dynamic font-family
+was refused by static Web. Try the documented conditional class with two
+literal family styles. Fail if the picker and reading surface diverge, if
+switching back retains sans, or if changing appearance remounts audio.
+This only covers the first family in each shared reading stack.

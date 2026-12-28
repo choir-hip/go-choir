@@ -236,6 +236,12 @@ keyframes readerIn:
   from opacity=0 translate="0 14px"
   to opacity=1 translate="0 0"
 
+style ReadingSerif:
+  font-family="ui-serif"
+
+style ReadingSans:
+  font-family="system-ui"
+
 component App:
   state chosenPalette = "default" persist
   state appearanceMode = "system" persist
@@ -546,7 +552,7 @@ component App:
 
                   if failed(front):
                     column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
-                      text "The public paper could not be loaded." font-family="ui-serif" font-size=18 color=theme.fg
+                      text "The public paper could not be loaded." class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=18 color=theme.fg
                       button "Try again" press=retrySources testId="radio-retry"
 
                   // The on-air window (painted paper field, WIMP-like window chrome)
@@ -567,9 +573,9 @@ component App:
                           text (current.episodeTitle == "" ? "Public clip" : current.episodeTitle) font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 testId="radio-onair-show"
                           box flex=1
                           text (current.record == "" ? `FRONT v${current.articleRevision}` : `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}`) font-family="ui-monospace" font-size=11 color=theme.accent2 testId="radio-clip-version"
-                        text current.title font-family="ui-serif" font-size=(wide ? 38 : 29) font-weight=700 line-height=1.13 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
+                        text current.title class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=(wide ? 38 : 29) font-weight=700 line-height=1.13 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
                         if current.quote != "":
-                          text current.quote font-family="ui-serif" font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
+                          text current.quote class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
 
                         // Progress line and transport
                         column width="100%" gap=6:
@@ -614,17 +620,17 @@ component App:
                     else:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
                         if failed(front):
-                          text "Public listening is unavailable right now." font-family="ui-serif" font-size=20 color=theme.fg testId="radio-empty"
+                          text "Public listening is unavailable right now." class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=20 color=theme.fg testId="radio-empty"
                         elif sourceReady:
-                          text "There are no front-page stories right now." font-family="ui-serif" font-size=20 color=theme.fg testId="radio-no-overlap"
+                          text "There are no front-page stories right now." class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=20 color=theme.fg testId="radio-no-overlap"
                         else:
-                          text "Loading the public paper…" font-family="ui-serif" font-size=20 color=theme.muted testId="radio-loading"
+                          text "Loading the public paper…" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=20 color=theme.muted testId="radio-loading"
 
                   // Playing Next — the one queue
                   column width="100%" gap=10 testId="radio-queue":
                     row width="100%" align-items="center" justify-content="space-between":
                       text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.4 color=theme.accent2 testId="radio-up-next"
-                      text "Playing Next" font-family="ui-serif" font-size=17 color=theme.fg testId="radio-next-heading"
+                      text "Playing Next" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=17 color=theme.fg testId="radio-next-heading"
                     if upcoming.length == 0:
                       text "The queue is clear." font-family="system-ui" font-size=14 color=theme.muted testId="radio-next-empty"
                     for item, n in upcoming key=item.id:
@@ -632,7 +638,7 @@ component App:
                         column width=28 height=28 align-items="center" justify-content="center" background-color=theme.paper border-radius=14 flex-shrink=0:
                           text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
                         column flex=1 min-width=0 gap=3:
-                          text item.title font-family="ui-serif" font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
+                          text item.title class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
                           text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
                         button press=playNow(index + 1 + n) testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
                           text "Play now" font-family="system-ui" font-size=13 font-weight=600 color=theme.accent
@@ -648,7 +654,7 @@ component App:
                       row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule border-radius=10 testId=`radio-heard-${n}`:
                         text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
                         column flex=1 min-width=0:
-                          text item.title font-family="ui-serif" font-size=15 color=theme.muted line-clamp=1
+                          text item.title class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=15 color=theme.muted line-clamp=1
                           text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
                         text "played" font-family="system-ui" font-size=11 color=theme.accent
 
@@ -666,29 +672,29 @@ component App:
                       box width=11 height=11 border-radius=6 background-color=theme.danger aria-hidden=true
                       box width=11 height=11 border-radius=6 background-color=theme.accent2 aria-hidden=true
                       box width=11 height=11 border-radius=6 background-color=theme.accent aria-hidden=true
-                    text "AUTOPAPER" font-family="ui-serif" font-size=14 font-weight=700 letter-spacing=2 color=theme.fg flex=1
+                    text "AUTOPAPER" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=14 font-weight=700 letter-spacing=2 color=theme.fg flex=1
                     button press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44:
                       text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
                   if readerPage == "":
                     column padding=28 gap=12:
-                      text "No story selected." font-family="ui-serif" font-size=22 color=theme.fg testId="reader-empty"
+                      text "No story selected." class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=22 color=theme.fg testId="reader-empty"
                       button "Back to radio" press=closeReader testId="reader-empty-back"
                   elif failed(resolved) || (!pending(resolved) && !identityOk):
                     column padding=28 gap=12 testId="reader-failed":
-                      text "The story could not be loaded." font-family="ui-serif" font-size=22 color=theme.fg
+                      text "The story could not be loaded." class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=22 color=theme.fg
                       text readerPage font-family="ui-monospace" font-size=12 color=theme.muted
                       button "Try again" press=retryReader testId="reader-retry"
                   elif pending(resolved):
                     column padding=28 gap=10 testId="reader-loading":
-                      text "Loading the story…" font-family="ui-serif" font-size=20 color=theme.muted
+                      text "Loading the story…" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=20 color=theme.muted
                   else:
                     column width="100%" padding=(wide ? "30px 42px 44px" : "22px 20px 36px") gap=14 box-sizing="border-box":
                       row gap=8 align-items="center" flex-wrap="wrap":
                         text "AUTOPAPER" font-family="system-ui" font-size=11 font-weight=700 letter-spacing=1.3 color=theme.accent testId="reader-kicker"
                         if versionLine != "":
                           text `· ${versionLine}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-version"
-                      text articleTitle font-family="ui-serif" font-size=(wide ? 36 : 29) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
+                      text articleTitle class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=(wide ? 36 : 29) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
                       row gap=10 align-items="center" flex-wrap="wrap":
                         text (resolved.publication.kind == "" ? "story" : resolved.publication.kind) font-family="system-ui" font-size=12 font-weight=600 letter-spacing=1 color=theme.accent2 testId="reader-kind"
                         text `· ${resolved.publication.slug}` font-family="ui-monospace" font-size=11 color=theme.muted line-clamp=1 testId="reader-slug"
@@ -696,30 +702,30 @@ component App:
                         text `Newer article than this clip: clip source v${readerClipVersion} → resolved v${resolved.version.revision}.` font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
                       box width="100%" height=1 background-color=theme.rule margin-top=2 margin-bottom=2 aria-hidden=true
                       if blocks.length == 0:
-                        text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) font-family="ui-serif" font-size=18 line-height=1.62 color=theme.fg testId="reader-content"
+                        text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=18 line-height=1.62 color=theme.fg testId="reader-content"
                       for block in blocks key=`${block.spanId}|${block.id}`:
                         if block.kind == "heading":
-                          text block.text role="heading" aria-level=2 font-family="ui-serif" font-size=(block.level == 1 ? 26 : 22) font-weight=700 line-height=1.2 color=theme.fg margin-top=8 testId=`reader-block-${block.id}`
+                          text block.text role="heading" aria-level=2 class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=(block.level == 1 ? 26 : 22) font-weight=700 line-height=1.2 color=theme.fg margin-top=8 testId=`reader-block-${block.id}`
                         elif block.kind == "quote":
                           row width="100%" gap=12:
                             box width=3 background-color=theme.accent2 flex-shrink=0 aria-hidden=true
-                            text block.text font-family="ui-serif" font-size=19 font-style="italic" line-height=1.58 color=theme.muted flex=1 testId=`reader-block-${block.id}`
+                            text block.text class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=19 font-style="italic" line-height=1.58 color=theme.muted flex=1 testId=`reader-block-${block.id}`
                         elif block.kind == "list_item":
                           row width="100%" gap=10 align-items="flex-start":
                             text "•" font-family="system-ui" font-size=17 color=theme.accent aria-hidden=true
-                            text block.text font-family="ui-serif" font-size=19 line-height=1.6 color=theme.fg flex=1 testId=`reader-block-${block.id}`
+                            text block.text class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=19 line-height=1.6 color=theme.fg flex=1 testId=`reader-block-${block.id}`
                         else:
-                          text block.text font-family="ui-serif" font-size=19 line-height=1.6 color=theme.fg testId=`reader-block-${block.id}`
+                          text block.text class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=19 line-height=1.6 color=theme.fg testId=`reader-block-${block.id}`
                       column width="100%" gap=4 margin-top=12 padding-top=12 border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
                         if sources.length > 0 && !pending(sources) && !failed(sources):
-                          text "Sources" font-family="ui-serif" font-size=21 font-weight=700 color=theme.fg testId="reader-sources"
+                          text "Sources" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=21 font-weight=700 color=theme.fg testId="reader-sources"
                           for source, n in sources key=source.url:
                             link href=source.url target="_blank" rel="noopener noreferrer" testId=`reader-reference-${n}` aria-label=`${source.numbers} ${source.title}, ${source.host}. ${source.excerpt} Opens in a new tab`:
                               column gap=4 padding="10px 0" min-height=44:
                                 text `${source.numbers != "" ? source.numbers + " · " : ""}${source.host} ↗` font-family="system-ui" font-size=12 color=theme.accent
-                                text source.title font-family="ui-serif" font-size=18 color=theme.fg
+                                text source.title class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=18 color=theme.fg
                                 if source.excerpt != "":
-                                  text source.excerpt font-family="ui-serif" font-size=16 color=theme.muted
+                                  text source.excerpt class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=16 color=theme.muted
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
       // Persistent player bar while reading: playback never depends on the reader view.
@@ -731,7 +737,7 @@ component App:
             row align-items="center" gap=8:
               text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
               text status font-family="system-ui" font-size=11 color=theme.muted testId="bar-status"
-            text current.title font-family="ui-serif" font-size=15 font-weight=600 color=theme.fg line-clamp=1 testId="bar-title"
+            text current.title class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=15 font-weight=600 color=theme.fg line-clamp=1 testId="bar-title"
             box width="100%" height=2 background-color=theme.rule border-radius=1 overflow="hidden":
               box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
           text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
@@ -749,7 +755,7 @@ component App:
             row width="100%" align-items="center" justify-content="space-between" padding="8px 16px" box-sizing="border-box":
               link href="https://choir.news/exact/" testId="full-desktop":
                 text "Full desktop" font-size=14 color=theme.accent
-              text "Appearance" font-family="ui-serif" font-size=22 font-weight=700 color=theme.fg
+              text "Appearance" class=(theme.read == "system-ui" ? ReadingSans : ReadingSerif) font-size=22 font-weight=700 color=theme.fg
               button "Done" press=toggleMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
             row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
               for mode in ["system", "light", "dark"] key=mode:
@@ -763,7 +769,7 @@ component App:
                   button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none":
                     row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box" background-color=card.paper border-radius=card.radius border-width=1 border-style="solid" border-color=card.rule box-shadow=card.shadow:
                       column flex=1 min-width=0 gap=4:
-                        text card.name color=card.fg font-size=17 font-family="ui-serif" font-weight=600
+                        text card.name color=card.fg font-size=17 class=(card.read == "system-ui" ? ReadingSans : ReadingSerif) font-weight=600
                         text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted
                       box width=14 height=14 background-color=card.accent border-radius=7
                       box width=14 height=14 background-color=card.accent2 border-radius=7

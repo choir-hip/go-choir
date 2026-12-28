@@ -618,6 +618,10 @@ try {
       await page.getByTestId('reader-title').waitFor({timeout:5000})
       check(await page.getByTestId('reader-title').isVisible(), 'direct reader reload resolves in the clean shell')
     }
+    for (const [choice, family] of [['signal','system-ui'],['newsprint','ui-serif']]) {
+      for (const id of ['bar-mark', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
+      check(await page.getByTestId('reader-title').evaluate((el,expected)=>getComputedStyle(el).fontFamily.startsWith(expected),family),choice+' changes the open article reading family')
+    }
     const source = page.getByTestId('reader-reference-0');
     const laterText = await page.getByTestId('reader-reference-1').innerText();
     check((await source.innerText()).includes('The measured gain was 175 ms.') && laterText.split('A second report.').length === 2 && laterText.includes('Details follow.'), 'source context preserves excerpts and uses a host-only headline once');

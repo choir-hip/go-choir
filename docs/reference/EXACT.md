@@ -1290,3 +1290,10 @@ there. Only use local pinned assets. Serve .js and .mjs as JavaScript.
 A front story without a usable fingerprint now has a labeled spoken
 headline or summary. The old clip-only overlap counts describe the prior
 experiment.
+
+### Conditional reading families on static Web (2026-12-28)
+
+The clean reader uses conditional classes selecting ReadingSans or
+ReadingSerif. Each style holds a literal font-family. The pinned host
+refused a computed family directly on text. Chromium verified the computed
+family after switching an open article between Signal and Newsprint.
