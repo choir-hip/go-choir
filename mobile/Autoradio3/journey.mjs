@@ -122,7 +122,7 @@ async function narrowJourney(browser) {
   const readerVersion = await page.locator('[data-testid="reader-version"]').innerText();
   const articleMatch = /ARTICLE v(\d+)/.exec(readerVersion);
   check(!!articleMatch && Number(articleMatch[1]) >= Number(clipMatch[1]), `phone: resolved article version is real (${readerVersion})`);
-  check(await page.locator('[data-testid="reader-identity-warning"]').count() === 0, 'phone: resolved identity matches the requested source route');
+  check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'phone: resolved identity matches the requested source route');
   const sourceLine = await page.locator('[data-testid="reader-source"]').innerText();
   check(sourceLine.includes(`/v${articleMatch[1]}`), 'phone: source line names the resolved version permalink');
   if (Number(articleMatch[1]) > Number(clipMatch[1])) {

@@ -276,6 +276,8 @@ component App:
       else:
         error = ""
         if status == "Finished":
+          if index + 1 < tracks.length:
+            index = index + 1
           elapsed = 0
           duration = 0
           sounded = false
@@ -298,6 +300,8 @@ component App:
       status = autoplay ? "Starting" : "Paused"
       playSeq = playSeq + 1
     elif tracks.length > 0:
+      if !pending(front) && !pending(clips):
+        retrySources()
       if sounded:
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
       playing = false

@@ -2,6 +2,7 @@ ok: empty overlap: UI states no overlap instead of loading forever
 ok: empty overlap: no invented track
 ok: empty overlap: empty Playing Next is explicit
 ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
 ok: mismatched story is refused
 ok: ten distinct tracks leave nine upcoming
 ok: last match remains in front order

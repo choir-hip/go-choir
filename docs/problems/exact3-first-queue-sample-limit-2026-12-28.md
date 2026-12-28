@@ -16,3 +16,7 @@ Review found three identity failures. A clip ID shared across routes can
 hide an alternative clip on the second route. Replaying the last track
 can duplicate its Heard key. A mismatched reader route still shows another
 story under a warning. Test each boundary and retain separate dated logs.
+
+A terminal advance had no successor and skipped the refresh branch entirely.
+Start with one track, finish it twice with a new match on the second finish,
+and require the new row to appear without replaying the finished item.
