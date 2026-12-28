@@ -93,3 +93,99 @@ stay local. Refreshing the live front changes the sample.
 ```sh
 python3 -I scripts/paper-repeat-replay.py PAGE_DIR docs/evidence/paper-repeat-sample-2026-12-27.json
 ```
+
+## Front clusters and ranked slot cost, December 28
+
+Only one directory exists under `~/.local/share/choir/observations/` today:
+`paper2333`, the same twelve Dec 27 response bodies (hashes in the
+[evidence](../evidence/paper-front-clusters-2026-12-28.json)). No independent
+second snapshot exists locally and live access is disallowed, so this replay
+is not independent and estimates no prevalence. The 1,200 rows are unique
+publications and routes in descending `updated_at` order
+(2026-12-27T23:29:28Z to 2026-12-26T03:23:34Z). Prominence is degenerate:
+1,113 rows report 0.5, 26 report 0.475 and 61 absent or negative values. The
+front order is update time, not editorial rank, so prominence cannot weight
+the slot cost.
+
+[The offline diagnostic](../../scripts/paper-front-clusters.py) validates
+pages and members, scans TF-IDF cosine on lowercased title plus dek token sets
+(`[a-z0-9]{3,}`, fixed stopwords), and reads a manually reviewed
+[labels file](../evidence/paper-front-clusters-labels-2026-12-28.json) covering
+all 381 publications in the cosine >= 0.30 components (132 components). Every
+exact-title duplicate fell inside those components. Mixed components were
+split into editorial incident groups and split duplicates were merged.
+
+Reviewed sample (not an estimate of the whole front): 144 groups, 381 rows.
+
+| Reviewed class | Groups | Publications | Avoidable slots, all rows | Top 60 slots | Top 100 slots |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Repeat | 99 | 254 | 155 | 2 | 2 |
+| Genuine update | 20 | 61 | 41 | 0 | 0 |
+| Repeat or update | 119 | 315 | 196 | 2 | 2 |
+| Related but separate | 14 | 27 | 0 | 0 | 0 |
+| Lexical false-merge controls | 11 | 39 | 0 | 0 | 0 |
+
+Avoidable slots count all but one member of repeat and update groups; related
+and control groups count zero because their stories should stay separate. By
+rank window (zero-based row index): 3 reviewed rows in the top 10 with 0
+avoidable slots, 11 in top 25 with 1, 20 in top 60 with 2, 35 in top 100 with
+2, 102 in top 300 with 26, and all 381 with 196. The two duplicate collisions
+inside the first 100 are Bundestag IP-retention rows 6 and 17 and Diaz-Canel
+Cuba rows 33 and 54. Another 33 first-100 rows are single visible copies whose
+incidents recur or update deeper in the 1,200; 29 of those are repeat/update
+stories and 6 are related or control rows. They are exposure, not a same-screen
+collision; omitting older copies would free slots across the paged front, not
+change those 100 titles.
+
+Genuine updates change a material fact in the same account rather than
+repeating it: Yaoundé crush toll 8 to 9 to 21 with repeats at 21; the Beirut
+strike on Hezbollah chief from targeting to confirmed death and funeral;
+Zaporizhzhia casualty reports changing five injured, one killed and five
+injured, four injured; Porto Belo fire toll reported 14, 13, 14 with rescue
+detail; Amkor's $266 million figure corrected to $190 million / 266.1 billion
+won; ISS spacewalk begun then pump installed; Niigata boy found unconscious
+then died; American Dream mall initial all-clear then police searching for a
+shooter; US tanker count almost 20 then at least 22; Manchester United previews
+then 2-0 win; South Korea submarine will begin, begun, mid-2030s target.
+
+Related but separate stories share an entity, place or event family without
+being the same account: Serbia's election day in three angles; Gaza Sunday's
+four deaths versus the earlier ceasefire tally of 11; Hasina's return
+announcement versus arrest threat, security tightening, border-trader impact,
+West Bengal offer and unrest; Seoul student rally versus Dongguk campus
+resolution; Malaysia King decree versus Zahid thanks; Finland's Dec 23
+misdirected missile versus the Dec 25 second violation; Porto Belo fire versus
+Lula's inspection call; Rowling praise versus critics split; two São Paulo
+heat records from different days and stations; Belichick return remarks versus
+Mayo Bowl result; separate Spurs/Knicks injury, extension and game items.
+
+Controls show why lexical links cannot cluster by threshold alone. At cosine
+0.30 the largest component merges eleven distinct ransomware leak-site victim
+claims by template text; another merges nine distinct earthquakes; others
+merge four TheGentlemen claims, distinct Top 14 fixtures (while also chaining
+four repeat Toulouse-Toulon previews), three NHL watch guides, distinct
+Canadiens games, different Russian strike incidents, different figure-skating
+titles, Lille and Paris tree recycling, and different Arsenal and Manchester
+City fixtures.
+
+| Cosine threshold | Lexical components | Rows in components | Excess publications |
+| --- | ---: | ---: | ---: |
+| 0.30 | 132 | 381 | 249 |
+| 0.35 | 126 | 338 | 212 |
+| 0.40 | 110 | 273 | 163 |
+| 0.45 | 85 | 205 | 120 |
+| 0.50 | 65 | 154 | 89 |
+
+The 0.30 sample still selects by text similarity: the 819 unreviewed rows may
+contain paraphrased repeats below threshold, and labels are one reader's
+judgment from titles and deks. Local observations carry no source URLs,
+captures, event IDs, bodies, creation times, revision history or routing
+decisions. They cannot prove whether repeats were separate router openings,
+backfills or edits, which candidates the publisher saw, or what hidden stories
+were omitted. A public update time is not an editorial rank. No merge,
+demotion, production change, provider call or live request was made.
+
+```sh
+python3 -I scripts/test_paper_front_clusters.py
+python3 -I scripts/paper-front-clusters.py ~/.local/share/choir/observations/paper2333 docs/evidence/paper-front-clusters-labels-2026-12-28.json
+```

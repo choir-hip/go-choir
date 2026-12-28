@@ -1,0 +1,1394 @@
+{
+  "selection": "Manual review of all publications in TF-IDF cosine >=0.30 title+dek components (381 publications, 132 components) plus any exact-title duplicate outside those components (none outside after component expansion). Mixed lexical components were split into separate editorial incident groups and split duplicates were merged; controls are lexical false merges or distinct events. Non-independent: only paper2333 exists locally; not a prevalence estimate.",
+  "groups": [
+    {
+      "id": "g001",
+      "label": "control",
+      "members": [
+        "pub-76b6cd736722bede05d9624f09c5ae57",
+        "pub-9f48a87e50e8dc4d5c8f698a0e2796d0",
+        "pub-0a4eb1ec5d855390f8ed5c52bb602cab",
+        "pub-379e579b352a52e10e1aec9eaefd925f",
+        "pub-e23af480a03037274d44e68d5c2300c9",
+        "pub-7912e834044fef4490a0aaeb8706c58d",
+        "pub-75a9811bd9ed292348d3576c791d8402",
+        "pub-98e9832311f3bc01f8a39bc9c498dfc6",
+        "pub-f6d6a878e84b3a7f015fdad99f935756",
+        "pub-fac5fa27a1bc3db617a24c42a8123b20",
+        "pub-973917875d4d5e5b631f66ea02fb2e29"
+      ],
+      "reason": "eleven distinct ransomware leak-site victim claims merged by template text"
+    },
+    {
+      "id": "g002",
+      "label": "related",
+      "members": [
+        "pub-d982b7650ada7498d5de506c4aec00b6",
+        "pub-9f42858b8264857a6ad22f342e579df6",
+        "pub-7ea5a684cc24d654709ab2edce2c0459"
+      ],
+      "reason": "separate Spurs/Knicks items: Wembanyama ankle injury, Towns contract extension and Christmas Day game result"
+    },
+    {
+      "id": "g003",
+      "label": "repeat",
+      "members": [
+        "pub-ada977fd9b347d59595d738a2e96e865",
+        "pub-33bd64b999bce91d6c28558337c803f4",
+        "pub-994c3404d830c6d555488f127d937920",
+        "pub-1af3bb0d67a6b6ae8a64a85416ca80e6",
+        "pub-7c4b55473830597031d5be8cc7263219"
+      ],
+      "reason": "same Bundestag approval of three-month warrantless IP address retention, including privacy-watchdog coverage"
+    },
+    {
+      "id": "g004",
+      "label": "repeat",
+      "members": [
+        "pub-95802cba2d06bf52ca1fccecff5d2966",
+        "pub-9aff305beca1539b4b3369dff1fd3ea7",
+        "pub-0a7ff29cc66f700277c79de7452be1b6"
+      ],
+      "reason": "same Linux 7.5 workqueue patch cutting secondary-CPU startup by 175 ms in a 640-vCPU Hyper-V test (includes previously identified Microsoft-patch report at rank 549)"
+    },
+    {
+      "id": "g005",
+      "label": "repeat",
+      "members": [
+        "pub-1149c55eef49a0a88ccf598cf90a8301",
+        "pub-32e38f157c7ce2fdafe04a99950d8f31",
+        "pub-5aea01a59b13d7e2926575c5d3b07fd8",
+        "pub-4d634ca715032d8abadd48c8df8dd5bb"
+      ],
+      "reason": "same Mesa 27.0 removal of Google GFXSTREAM Vulkan driver, including two exact-title duplicates outside the similarity threshold"
+    },
+    {
+      "id": "g006",
+      "label": "repeat",
+      "members": [
+        "pub-2df13d412857326bc0719c1e04dfe754",
+        "pub-4696e9f560bfa3e30b6823e9e3936c22"
+      ],
+      "reason": "same German digital ministry proposal for EU wallet location/risk signals to banks"
+    },
+    {
+      "id": "g007",
+      "label": "repeat",
+      "members": [
+        "pub-43329564a1467aa1133e028835dd149c",
+        "pub-f1f5e31256191ed060aeb4c1ea947dbc",
+        "pub-72b7c9353b33ccb9ac9d13aa49974ce5",
+        "pub-faade522b7ff613378c14fdd958e24cc"
+      ],
+      "reason": "same AI Forensics and GFF lawsuit against Zalando in Berlin over DSA research access"
+    },
+    {
+      "id": "g008",
+      "label": "repeat",
+      "members": [
+        "pub-9f9a10c55d7092b15be6aac58b9c7a3d",
+        "pub-9becd1eada59fdb31352cae8382d62d8",
+        "pub-90db96120d31ac09bf84b1a638cad5f5"
+      ],
+      "reason": "same Linux 7.5 HID battery drivers for select HyperX/Logitech wireless headsets"
+    },
+    {
+      "id": "g009",
+      "label": "repeat",
+      "members": [
+        "pub-a2e13a530f66c33416bb89d88b6a928b",
+        "pub-96bd5472d9d51b3c1ce0dab091f0af7f"
+      ],
+      "reason": "same Asahi Linux Mac trackpad improvement and M3 virtualization support"
+    },
+    {
+      "id": "g010",
+      "label": "repeat",
+      "members": [
+        "pub-c61dbb55e75941ccd0ad18a31fab0faa",
+        "pub-bdee1759c1a5e9b424906e6a1b0912ab",
+        "pub-8aceef79ed95ed500f88393c2b67fc5b",
+        "pub-a5d01cf4e0b4921c7614f21c92ea73f7"
+      ],
+      "reason": "same Sudan accusation that Ethiopia is an aggressor state / declared war over RSF border attack"
+    },
+    {
+      "id": "g011",
+      "label": "update",
+      "members": [
+        "pub-bdf3b95a04574224285adbe20a3409be",
+        "pub-12672e6272e2dd2d896f75c09600d101",
+        "pub-13adde2cd90b0a928f62bcb4998190f4",
+        "pub-0c8f63db92de5ea9bf0e6919a8959602",
+        "pub-a198738d3943da4624a6ae3e447934e6",
+        "pub-a39bef11675355179e6b85a9e4e7f283"
+      ],
+      "reason": "same Beirut strike on Hezbollah chief Bilal Abu Issa: unconfirmed/targeting, likely killed, confirmation, funeral and Israel announcement"
+    },
+    {
+      "id": "g012",
+      "label": "control",
+      "members": [
+        "pub-345b7f82b8635e1bf8fe7ee922972657",
+        "pub-9ece0dbbeb61ea4ad789dd8e6112cf12",
+        "pub-a39dac837d572c2e1fad06bb737c33d9",
+        "pub-7ed1e0221bf1acb071302c2f2d02585a",
+        "pub-49de2e22b121beee3fc82b4d20df1bdf",
+        "pub-6b332eed3718f12e1910ea380e857462",
+        "pub-aa368323b6b07013a014375c0106575b",
+        "pub-55ffee399eabe3375faf6959af0c1a2c",
+        "pub-72c416a1cef9dfa3c972517052a45959"
+      ],
+      "reason": "nine distinct earthquakes worldwide merged by earthquake-template deks"
+    },
+    {
+      "id": "g013",
+      "label": "repeat",
+      "members": [
+        "pub-ba26bd8ab8be9f8faf8d4de8f24dfddf",
+        "pub-10782be68d1f5eaf563184e56fd8f7ea"
+      ],
+      "reason": "same Trump statement on banning US money transfers to Somalia"
+    },
+    {
+      "id": "g014",
+      "label": "repeat",
+      "members": [
+        "pub-cdd6ab236240bbd005e023f922f57a19",
+        "pub-ea44d1db922bcd016410e18fc64d2b02",
+        "pub-b6f7bfcc5ff86da6b99c135edff98df5",
+        "pub-e9229b8fef7bb0382f29ad91b8b7ec57",
+        "pub-6e9d7f7a368193c3b39f644b649ecd9e"
+      ],
+      "reason": "same Diaz-Canel vows Cuba will defend itself / not surrender amid US military pressure"
+    },
+    {
+      "id": "g015",
+      "label": "repeat",
+      "members": [
+        "pub-f7f38fe3e983b14adf5129b38cefa43a",
+        "pub-07f94c36a9e8ba10ddaa50b384548799"
+      ],
+      "reason": "same Ethiopian denial of RSF attack allegations originating on its soil; separate side of the Sudan-Ethiopia exchange"
+    },
+    {
+      "id": "g016",
+      "label": "repeat",
+      "members": [
+        "pub-93b9a9b10a5ee2b2fdacf99cb286134f",
+        "pub-efbaed4b0db43949a308259b8d96421a",
+        "pub-e05341a22a48ef414c34d57915995d98"
+      ],
+      "reason": "same Dominican Republic seizure of about 70,200 gallons of Cuba-bound diesel at Port of Haina"
+    },
+    {
+      "id": "g017",
+      "label": "repeat",
+      "members": [
+        "pub-08c33f2d11d1ac0fd610d888fa57e85b",
+        "pub-b46eb0defb252c55a28cf6500502edb5"
+      ],
+      "reason": "same US Northeast nor'easter forecast"
+    },
+    {
+      "id": "g018",
+      "label": "repeat",
+      "members": [
+        "pub-1f3ac62446a523eb487823e9e5255c1a",
+        "pub-74ff84d36e8eba4def426d6f7dc67daf"
+      ],
+      "reason": "same Lula plan to attend Davos in January after two decades away"
+    },
+    {
+      "id": "g019",
+      "label": "repeat",
+      "members": [
+        "pub-e485f6bcac5a25e4a054188213ce3c4a",
+        "pub-c5a5e7e9bbceb306ad9f66336593de30"
+      ],
+      "reason": "same Vodafone UK cyberattack disclosure affecting fewer than 25,000 customers"
+    },
+    {
+      "id": "g020",
+      "label": "update",
+      "members": [
+        "pub-8afb1a2c47c0005b76ec1d4a99227960",
+        "pub-ce1d1c3f262cc7989852db17af5ee083",
+        "pub-f2c976521f098ac9a6cd93f268e6a596",
+        "pub-d15f18f4f2bffbecae0bb1272ea5225c",
+        "pub-810999a5d57f7f9bca197bdbb7ac05ca",
+        "pub-f0bdfdacfaf7400b196005023a688f0e"
+      ],
+      "reason": "same Yaound\u00e9 Tiakola concert crush: toll rises from eight to nine to 21 with additional victim details and repeats at 21"
+    },
+    {
+      "id": "g021",
+      "label": "update",
+      "members": [
+        "pub-6c23f5c36e1ad0d0df9e36dde9488b9f",
+        "pub-78ccc13b43f3811d6e29a6458bcef3f6"
+      ],
+      "reason": "same Iwanai Hokkaido fire with body count rising from three to four"
+    },
+    {
+      "id": "g022",
+      "label": "update",
+      "members": [
+        "pub-29e65dca349d31655c29dd30ec0e50cb",
+        "pub-7a7f090548230d79b7a2a97c2497db93",
+        "pub-85021b6495b2d3a927a1dc18d92bb040",
+        "pub-9f5167b2e953b4f31bb99743c44e3234"
+      ],
+      "reason": "same Ukrainian strike on Elektrodetal plant in Karachev/Bryansk: reported strike, three injured, plant targeted and first all-Ukrainian-made missile strike"
+    },
+    {
+      "id": "g023",
+      "label": "repeat",
+      "members": [
+        "pub-5dc6d649c89ebf14f6bfbf32666bc556",
+        "pub-0b35668dacf4c9b00c2ddda84adc77b2"
+      ],
+      "reason": "same Sivers $5.8 million initial laser order from WT Microelectronics"
+    },
+    {
+      "id": "g024",
+      "label": "repeat",
+      "members": [
+        "pub-f425a8c12a4f1d5c42031d2106eefa42",
+        "pub-0536d1a56c58dc69e3a9437768972d76"
+      ],
+      "reason": "same MemStera EUR 2.5 million pre-seed round; description differs on magnetic versus light-driven memory"
+    },
+    {
+      "id": "g025",
+      "label": "repeat",
+      "members": [
+        "pub-f9db63f95bc2ebd464d9efdcb908eae6",
+        "pub-2432416e138b9d89266f7a256ec8d246"
+      ],
+      "reason": "same ZEISS SMT partnership with Ignite Next"
+    },
+    {
+      "id": "g026",
+      "label": "update",
+      "members": [
+        "pub-824b08bf02fef59cee6e79df68f8d14f",
+        "pub-aa6ab735a9b528c9537e5acfacf4650e"
+      ],
+      "reason": "same Amkor Songdo plant opening, later report corrects figure to $190 million / 266.1 billion won from $266 million"
+    },
+    {
+      "id": "g027",
+      "label": "repeat",
+      "members": [
+        "pub-40c2e3e9fd5ba08173cb4b38de4a05b7",
+        "pub-6915fd7b64d0d32d9bf6e7e3cd3c828f"
+      ],
+      "reason": "same Toray and AEMC Taiwan polyimide joint venture"
+    },
+    {
+      "id": "g028",
+      "label": "repeat",
+      "members": [
+        "pub-63a90964dc797c285950535ad247ae86",
+        "pub-3ce2c988c11da155ea6b914dc6e61cc4"
+      ],
+      "reason": "same Infineon and Resonac 200 mm silicon carbide supply agreement"
+    },
+    {
+      "id": "g029",
+      "label": "repeat",
+      "members": [
+        "pub-9cf2b370721ea6f1ced523867b0dec00",
+        "pub-13660aaea23b97984e913412880a7128",
+        "pub-9e85b1eb2a986dc963b4318b2c44fbed",
+        "pub-97779dcb84db2e7388f3508d85b1fa2d",
+        "pub-f9145b486ea89c5db920620b326416d5"
+      ],
+      "reason": "same bipartisan US lawmakers warning against military action in Cuba without Congress"
+    },
+    {
+      "id": "g030",
+      "label": "repeat",
+      "members": [
+        "pub-6686b292eebe03a4bee82912491f9d13",
+        "pub-d4e87b674c21ae141f5b82ce45c4c74b"
+      ],
+      "reason": "same homophobic attack on a 33-year-old man at a Prenzlauer Berg bar in Berlin"
+    },
+    {
+      "id": "g031",
+      "label": "update",
+      "members": [
+        "pub-95f66408e199486598a08ba8e81e1b8f",
+        "pub-32e2831b912805dbcdcc2f85e9106a6d",
+        "pub-5a2c017f8f8e7a9b75b7fdbf8d3f723d",
+        "pub-0f9af141eb5a138d92388639b79162a6"
+      ],
+      "reason": "same Manchester United vs Nottingham Forest fixture: Pochettino must-win and previews, then 2-0 win"
+    },
+    {
+      "id": "g032",
+      "label": "related",
+      "members": [
+        "pub-a0bfcfb92f2f72cf14bec9b8985aedde"
+      ],
+      "reason": "Ilves Tampere 4-1 Adler Mannheim at Spengler Cup, separate match related to SCL Tigers result"
+    },
+    {
+      "id": "g033",
+      "label": "repeat",
+      "members": [
+        "pub-6585bf327a94b56a312758344ac1aef5",
+        "pub-786fa72af95027ceae293494dd144f67"
+      ],
+      "reason": "same Sao Paulo nursing-home fire killing a 78-year-old woman and injuring four"
+    },
+    {
+      "id": "g034",
+      "label": "repeat",
+      "members": [
+        "pub-75be15a80f8784fb258c1bcca066d5bb",
+        "pub-08dbc4b22e238338221c016d37066be7"
+      ],
+      "reason": "same Israeli strikes on Hezbollah targets in Bekaa Valley"
+    },
+    {
+      "id": "g035",
+      "label": "repeat",
+      "members": [
+        "pub-b1692eaf837d9e2e7e15967ddc490894",
+        "pub-cb24b50d661e7b3a2553c3e8aec289fc"
+      ],
+      "reason": "same Frank Ocean surprise holiday song release"
+    },
+    {
+      "id": "g036",
+      "label": "update",
+      "members": [
+        "pub-5734503cf3bdf6aaf85379ca90ae9e8c",
+        "pub-95426afbda8eda9b523139353e60a623"
+      ],
+      "reason": "same ISS spacewalk: begun, then finished with spare pump installed but a third spacewalk still needed"
+    },
+    {
+      "id": "g037",
+      "label": "repeat",
+      "members": [
+        "pub-153873ea5b96d77a2321f9c3424fc3ba",
+        "pub-a26162e86cab732d26681e32e41308d1"
+      ],
+      "reason": "same CARICOM offer to mediate between Cuba and the United States"
+    },
+    {
+      "id": "g038",
+      "label": "repeat",
+      "members": [
+        "pub-6b8576c2b453778d5193c11e281e2487",
+        "pub-9a15d283aae038c3d3c82320994292cf"
+      ],
+      "reason": "same Take-Two SixM trademark filings"
+    },
+    {
+      "id": "g039",
+      "label": "control",
+      "members": [
+        "pub-4aa313c55808f1feaf8122629499bd49"
+      ],
+      "reason": "Arsenal vs Crystal Palace preview, distinct Premier League fixture linked by template to Manchester City match"
+    },
+    {
+      "id": "g040",
+      "label": "repeat",
+      "members": [
+        "pub-74f677dbdec64fc543eb06e7da779ec8",
+        "pub-4d2ca7416725123a35cb6c8fc7caafb0"
+      ],
+      "reason": "same Simrik Air helicopter crash killing four in Nepal Dolakha"
+    },
+    {
+      "id": "g041",
+      "label": "repeat",
+      "members": [
+        "pub-3d0ffd5a6310d20a4db161408017ed7d",
+        "pub-438c068469cd10907c13fc582be36987"
+      ],
+      "reason": "same arrest in Lille of convicted Breton doctor Antoine Devulder"
+    },
+    {
+      "id": "g042",
+      "label": "related",
+      "members": [
+        "pub-4540b976b8fc2812d0d243d001cc39a5",
+        "pub-a546682a2aba0931664fdf76e364f790"
+      ],
+      "reason": "Gaza attack tallies on different days: four killed on Sunday after earlier ceasefire report of 11 killed"
+    },
+    {
+      "id": "g043",
+      "label": "update",
+      "members": [
+        "pub-6edf8568c9f4481756270ce77ae57c3f",
+        "pub-45415b63721a122a3669672fbf171b8c",
+        "pub-27b4d5721c15a2bc0e07347386e7ffdb",
+        "pub-33428fba5dbe4e4d203fd4382eb1df22"
+      ],
+      "reason": "same Tel Aviv protest clashes with changing injury/arrest figures and Eisenkot warning"
+    },
+    {
+      "id": "g044",
+      "label": "repeat",
+      "members": [
+        "pub-fff47d7bb995e191035666984b686dc4",
+        "pub-36d28832601ea2ca347818eb5c4d5583",
+        "pub-d833a75eb85adc8c2435a3fd82617c39"
+      ],
+      "reason": "same Iraqi order raising nationwide military/security alert after Kataib Hezbollah threat"
+    },
+    {
+      "id": "g045",
+      "label": "repeat",
+      "members": [
+        "pub-dc2d750ff3d465c6205af0ad433d3529",
+        "pub-8925ae95adb9d6ab31f7ad1b5862f347"
+      ],
+      "reason": "same return/deportation of Syrian mother and four-year-old daughter from Munich airport transit to Damascus"
+    },
+    {
+      "id": "g046",
+      "label": "repeat",
+      "members": [
+        "pub-d4a50ef128c449b7fed99fe43502974a",
+        "pub-632601cfdae1dad290e500ccd5a0cd8e"
+      ],
+      "reason": "same Shah Rukh Khan film King cutting a Durga-themed fight scene after protests"
+    },
+    {
+      "id": "g047",
+      "label": "repeat",
+      "members": [
+        "pub-8bec2eb96bf1cab3260846a670626f10",
+        "pub-906a67fd4b653732fb90941c73123494",
+        "pub-d9e96152cba28b6dd4ccd6e439aa4673"
+      ],
+      "reason": "same Chinese Commerce Ministry completion of two US trade-barrier probes with findings withheld"
+    },
+    {
+      "id": "g048",
+      "label": "control",
+      "members": [
+        "pub-f3341e22e8acbc3b5c55286563cfb96b",
+        "pub-5f774cfc363ab67bb2a42c550dfdffce"
+      ],
+      "reason": "distinct NHL games (Stars-Canadiens; Maple Leafs-Canadiens) linked by Canadiens preview template"
+    },
+    {
+      "id": "g049",
+      "label": "control",
+      "members": [
+        "pub-9e21b9081ae006d85ac654b8df044475",
+        "pub-1eb25d9cb5a240a4b0aa1efbfc409422",
+        "pub-a221b384bb2e099cbb94a8edf4f155a9"
+      ],
+      "reason": "three distinct NHL watch guides (Senators-Islanders; Bruins-Devils; Flyers-Blackhawks) linked by template"
+    },
+    {
+      "id": "g050",
+      "label": "related",
+      "members": [
+        "pub-85eaf84792f38b33929c0d055b1495cb",
+        "pub-c3c770ca0182d32c89e7f5c27a37da3a",
+        "pub-b3926517bbe28bfc68557fa79f6bdd14"
+      ],
+      "reason": "same Serbian presidential election day, three separate angles: vote underway, student-backed favourite and Baric blast shadow"
+    },
+    {
+      "id": "g051",
+      "label": "control",
+      "members": [
+        "pub-43cd2249929560817346ef4ca78b18f6"
+      ],
+      "reason": "Oilers vs Blue Jackets preview, distinct NHL game linked by Blue Jackets team name to Capitals game"
+    },
+    {
+      "id": "g052",
+      "label": "update",
+      "members": [
+        "pub-d52059cfee67f24ef8cfdcb92d78d0db",
+        "pub-cc2d9b5c2e466ad8777e3314b51a6000",
+        "pub-e45b83efe5c6c06a6a119c713ba1975f",
+        "pub-79a9f119d1f1ee8d1cb87a4411786cc8"
+      ],
+      "reason": "same three-year-old boy found unconscious in Niigata ditch, then died; later report includes nursery parent briefing"
+    },
+    {
+      "id": "g053",
+      "label": "repeat",
+      "members": [
+        "pub-a17c2e8149bf98a13525bf80c8c3040c",
+        "pub-7d926c057920638250c951c6541e8441"
+      ],
+      "reason": "same IOM estimate of nearly 5,000 fleeing Gallabat in one day"
+    },
+    {
+      "id": "g054",
+      "label": "repeat",
+      "members": [
+        "pub-5aff63cfcfb9aa9b191065c5255d7f8c",
+        "pub-f63b6950328a98f7ae322a00a5b07504"
+      ],
+      "reason": "same Andy Burnham call for Europeans to unlock frozen Russian assets for Ukraine"
+    },
+    {
+      "id": "g055",
+      "label": "repeat",
+      "members": [
+        "pub-57ff2eeecea84fe0fd0b43cb9b07b2e3",
+        "pub-52d1f416282913de359689ea81105342",
+        "pub-8a36eba0d1bdff8297386a42f0c22ea3"
+      ],
+      "reason": "same Harry Potter HBO premiere drawing 2.7 million UK viewers"
+    },
+    {
+      "id": "g056",
+      "label": "repeat",
+      "members": [
+        "pub-a9453e4ca54d3a9830ab76b03b2bf510",
+        "pub-8dd73fbd596045d8217bee72f3ff6546",
+        "pub-12c9920597ac908ceafefdc608577a2d",
+        "pub-c74cde7848aaa559007a65e8d23e50fd"
+      ],
+      "reason": "same eBay 24.9 MW waterless data center announcement in Carson City"
+    },
+    {
+      "id": "g057",
+      "label": "update",
+      "members": [
+        "pub-5259f3fe066a1da4f73ee89f4a628d46",
+        "pub-94384e46ef0fd42e9a2bff45771dc8b8"
+      ],
+      "reason": "same American Dream mall gunfire incident: initial all-clear report, later police search for shooter"
+    },
+    {
+      "id": "g058",
+      "label": "repeat",
+      "members": [
+        "pub-2f0835a5a9e319219f920e748bba0ce0",
+        "pub-d69d7fcab41c4d23de64f542d2d54cde"
+      ],
+      "reason": "same Megaport talks on a $140 million AI infrastructure deal through Latitude.sh"
+    },
+    {
+      "id": "g059",
+      "label": "repeat",
+      "members": [
+        "pub-7fcaceb59046fd94f0f1206a4fa594f9",
+        "pub-9f292923719de0443b5b3fa7a469a262",
+        "pub-871e35a849b1198ebb8c73bd760000eb"
+      ],
+      "reason": "same Mike Waltz statement calling Cuba government shaky"
+    },
+    {
+      "id": "g060",
+      "label": "repeat",
+      "members": [
+        "pub-a587465d573d05b2ce102fe3d2ee66af",
+        "pub-7d586f561e20a0005b36e155d824df8f"
+      ],
+      "reason": "same FCC delay on Verizon copper retirement applications"
+    },
+    {
+      "id": "g061",
+      "label": "repeat",
+      "members": [
+        "pub-b35efe0b81ab91213d0b07ecb7384e8a",
+        "pub-0b27772229b9886a5c75832cb3e0831a",
+        "pub-10dc008be8218235feda74b4f82f4d0e"
+      ],
+      "reason": "same EU appointment of Bruno Gencarelli as European Data Protection Supervisor"
+    },
+    {
+      "id": "g062",
+      "label": "repeat",
+      "members": [
+        "pub-fa6a358e530d29e2fa2a71a050f5904b",
+        "pub-96c5bd61a8f85180255ca5ef2a11848c",
+        "pub-cc41502957f8a163e3006c93c1559911"
+      ],
+      "reason": "same Humain power infrastructure contracts with Saudi Energy subsidiaries"
+    },
+    {
+      "id": "g063",
+      "label": "repeat",
+      "members": [
+        "pub-f96c9e5cd98f9effb060222083b1ab32",
+        "pub-b4a99dcaff48e038189fc244432e7f65"
+      ],
+      "reason": "same Sovereign Green Compute 1.2 GW data-center campus plan near Geraldton"
+    },
+    {
+      "id": "g064",
+      "label": "related",
+      "members": [
+        "pub-9d9668378fd3758992f2871d8abaeb75",
+        "pub-711f2d1a7736c243f7facb7c604ac461"
+      ],
+      "reason": "Malaysia King decree keeping Barisan ministers and Zahid response, related separate stories"
+    },
+    {
+      "id": "g065",
+      "label": "repeat",
+      "members": [
+        "pub-4809125b382e25f5285c53c9a4983be2",
+        "pub-051129d44d6b47789341dedc79a4ab8c",
+        "pub-beb35df9d0a11a2f4df817b0b229ba81"
+      ],
+      "reason": "same Thales/S3NS Google-backed sovereign cloud launch in Germany"
+    },
+    {
+      "id": "g066",
+      "label": "repeat",
+      "members": [
+        "pub-8108070557e1f3b1fdadc69db973d4ad",
+        "pub-8b6ba886fbefef7dfece29d8a7d5f720",
+        "pub-8659edf783935628da1d378187bc3a6b"
+      ],
+      "reason": "same SliTaz 5.1 stable Linux release"
+    },
+    {
+      "id": "g067",
+      "label": "repeat",
+      "members": [
+        "pub-bfd051cfef13017c2b74d05c4bc5e40f",
+        "pub-ff991b81a3a7200a88e52977ca665cbe",
+        "pub-e337c65005afc43fb3133052d22fbce7"
+      ],
+      "reason": "same 17-year-old hunting shooting death in France Somme"
+    },
+    {
+      "id": "g068",
+      "label": "repeat",
+      "members": [
+        "pub-4955e20d35b1035adba918a86965a5c1",
+        "pub-c7c03a020d1fda0f9ccd289bceb05ad4"
+      ],
+      "reason": "same Putin remarks on trust and chemistry with Trump"
+    },
+    {
+      "id": "g069",
+      "label": "related",
+      "members": [
+        "pub-813bf4404324634bd951c699a9b83f4c",
+        "pub-7c72c4808154f0e8f740bc8da4c1feee",
+        "pub-8f4a436c7b0bcee69bebb66e9b235193",
+        "pub-4dc6ae58447e387b24ad25d51c7ea732"
+      ],
+      "reason": "separate Hasina-return stories: arrest threat, West Bengal security offer, Indian border trader impact and unrest ahead of return"
+    },
+    {
+      "id": "g070",
+      "label": "repeat",
+      "members": [
+        "pub-a5854dae65bdd2e18448ac549a8432d4",
+        "pub-fb6acfb401e0f804f26b8fd49bce7efc"
+      ],
+      "reason": "same Manchester City 2-1 Newcastle match report"
+    },
+    {
+      "id": "g071",
+      "label": "related",
+      "members": [
+        "pub-2b2fde79f63f9dee36fd0cbece31fa8c",
+        "pub-d931bfa9eecbe945752f55dd391954e1"
+      ],
+      "reason": "separate Lee appeals to Bank of Korea union and PPP on same Sejong relocation plan"
+    },
+    {
+      "id": "g072",
+      "label": "repeat",
+      "members": [
+        "pub-201445e1efa355260c9ac80ca3d259f4",
+        "pub-fcf4f1aaf98b341672799da409314e77",
+        "pub-9b86f5ab8e00018bcea1a2ff9454655a"
+      ],
+      "reason": "same St Petersburg Florida stabbing killing three children and a woman"
+    },
+    {
+      "id": "g073",
+      "label": "repeat",
+      "members": [
+        "pub-7abe7b0a84cb5c5b5321a12946c3fd45",
+        "pub-75f5d66980205f00e92b9399168467cf",
+        "pub-4b0d3bd9a1667ec1e37e2a73b82cd4c9",
+        "pub-58c3d0bdcf01b2f224653c5be43915f0"
+      ],
+      "reason": "same Toulouse vs Toulon Top 14 fixture previews; kickoff detail differs slightly"
+    },
+    {
+      "id": "g074",
+      "label": "related",
+      "members": [
+        "pub-50a3578fc59a5831f317d998ca5187d5",
+        "pub-3fb9b16f8d7b79c1e26302a6f1ad1689"
+      ],
+      "reason": "Illinois Mayo Bowl win and Belichick comments on NFL return, related separate stories"
+    },
+    {
+      "id": "g075",
+      "label": "control",
+      "members": [
+        "pub-67ca7f77a174ed84ced55f5e4f92d660",
+        "pub-3e6cb239e3ba175a939b4757e94426a3"
+      ],
+      "reason": "distinct Russian strike incidents in Kremenchuk and Kharkiv region linked by strike template"
+    },
+    {
+      "id": "g076",
+      "label": "repeat",
+      "members": [
+        "pub-c852c96769615d89ddd105e496b6d9f2",
+        "pub-13352b41ae8c8b6c2df42d67517cdfd7",
+        "pub-a0c3d0e742d2cd2912f78289e0ec8143"
+      ],
+      "reason": "same missing 15-year-old Joy Valentin in Meurthe-et-Moselle"
+    },
+    {
+      "id": "g077",
+      "label": "repeat",
+      "members": [
+        "pub-34b0175c712d2b96873b1a6ded2473e1",
+        "pub-066108797e443eeecdccd0910a0972ff"
+      ],
+      "reason": "same Mizuho plan to widen Japanese retail access to US-listed stocks"
+    },
+    {
+      "id": "g078",
+      "label": "control",
+      "members": [
+        "pub-811539bf003f7cde257784709366a76c",
+        "pub-f54bf05a4b1d6d01dc37ba9de22c1807"
+      ],
+      "reason": "distinct Japan figure skating national title events: pairs vs women"
+    },
+    {
+      "id": "g079",
+      "label": "update",
+      "members": [
+        "pub-1e77a4cb5a6d89e461197d3c69eb5f59",
+        "pub-9319431e919a5172bfc8ee5a87bd6615"
+      ],
+      "reason": "same US tanker aircraft movement to Florida with count revised from almost 20 to at least 22"
+    },
+    {
+      "id": "g080",
+      "label": "update",
+      "members": [
+        "pub-ade1f3ff25fd39598cda1ccbc209cd99",
+        "pub-2fc0c4302b2bdcb559a803890408bb1b"
+      ],
+      "reason": "same Capitals vs Blue Jackets game: preview, then Capitals comeback result"
+    },
+    {
+      "id": "g081",
+      "label": "update",
+      "members": [
+        "pub-e7fef2be06317d6417dfee8d41de78b2",
+        "pub-6823bb35c0419bbfab51656fb803e601"
+      ],
+      "reason": "same South Africa vs England Centurion Test: Bavuma wins toss and bats, then 106 for four at lunch"
+    },
+    {
+      "id": "g082",
+      "label": "update",
+      "members": [
+        "pub-df4c649fabd88869139f2a3babb5fb78",
+        "pub-0b5301010f52a516fb36728618fc907f",
+        "pub-2dda4ac14cc0852c9c735fee029b6643"
+      ],
+      "reason": "same South Korea nuclear-powered submarine plan: will soon begin work, has begun construction and Lee sets mid-2030s target"
+    },
+    {
+      "id": "g083",
+      "label": "repeat",
+      "members": [
+        "pub-b2eb7b684885e6ca163e9eddc2bde940",
+        "pub-40888c3d276beb41ee2ccb1f55320b29"
+      ],
+      "reason": "same Serbian military shooting down a drone near Prva Iskra plant in Baric"
+    },
+    {
+      "id": "g084",
+      "label": "repeat",
+      "members": [
+        "pub-e1634b18cbeccdbf56942fec30c91477",
+        "pub-3a9b61e6a0c7551d67f5a93686238ad4"
+      ],
+      "reason": "same Seoul school-uniform student rally against Chief Justice Cho impeachment; crowd estimate differs"
+    },
+    {
+      "id": "g085",
+      "label": "repeat",
+      "members": [
+        "pub-d91ed19afe615e1d581e6d65c38ff188",
+        "pub-c8e15d1f02b52bf61d11ebcb02cdff53"
+      ],
+      "reason": "same heavy snow forecast for Japan Sea of Japan coast / Hokuriku"
+    },
+    {
+      "id": "g086",
+      "label": "repeat",
+      "members": [
+        "pub-9aa775718d7d498e688257939e4e9773",
+        "pub-49472962e341f8f6b9772fe5b211408e"
+      ],
+      "reason": "same Keidanren record average winter bonus of 1,049,991 yen"
+    },
+    {
+      "id": "g087",
+      "label": "repeat",
+      "members": [
+        "pub-9c6c6c16813978d5619c7956cffd9a6a",
+        "pub-f07db0d5c6767fcbf84b182982245882"
+      ],
+      "reason": "same Electrolux Australia cyber breach affecting 18,000 customers"
+    },
+    {
+      "id": "g088",
+      "label": "repeat",
+      "members": [
+        "pub-268c27fb20ffd8aa67150e21bd3a225c",
+        "pub-a513dcd4e862dcd00c04431d627b5c0a",
+        "pub-8aac292c9b3ea2c004ff25868861ce71"
+      ],
+      "reason": "same Hilary Swank birth announcement, including exact-title duplicate at rank 941"
+    },
+    {
+      "id": "g089",
+      "label": "repeat",
+      "members": [
+        "pub-580084c7a0b637f7b4e298ecb18121db",
+        "pub-4498f88c949655f399b7087f6b347382"
+      ],
+      "reason": "same Russian drone breaching Polish airspace near Hrubieszow"
+    },
+    {
+      "id": "g090",
+      "label": "update",
+      "members": [
+        "pub-e8b6f0ac97454bdcbda355e23e2b5de8",
+        "pub-d0bb5e76344d5b2940faa80909fb805d",
+        "pub-6b4a4b6508e435341e5e6cf4b3535e40"
+      ],
+      "reason": "same Zaporizhzhia apartment-block strike with casualty reports changing across publications (five injured; one killed and five injured; four injured)"
+    },
+    {
+      "id": "g091",
+      "label": "repeat",
+      "members": [
+        "pub-b69775c0dd68d61403d6240e2d81b33b",
+        "pub-e6bbb9fbf26f49fbc9644e677221ecef"
+      ],
+      "reason": "same Barcelona pause on new data-center licences for a year"
+    },
+    {
+      "id": "g092",
+      "label": "repeat",
+      "members": [
+        "pub-59ed28f4e9485a88e37c73654b86daeb",
+        "pub-42ec4d0247af36d7a6f254cb9584c773"
+      ],
+      "reason": "same Japan designation of 18 more airports and 17 seaports for SDF and coast guard"
+    },
+    {
+      "id": "g093",
+      "label": "repeat",
+      "members": [
+        "pub-312e5b585b18f9bcdef7da1652b3bac1",
+        "pub-a85f6cb66c9a0dfb1ffecd9621de3a30"
+      ],
+      "reason": "same Iraqi Badr chief Hadi al-Amiri delegation visit to Tehran after tanker attacks"
+    },
+    {
+      "id": "g094",
+      "label": "repeat",
+      "members": [
+        "pub-d81c2281f0ab5f81c41f91eec99029f9",
+        "pub-7b14453647c81b0bfd5184c5eac4be71"
+      ],
+      "reason": "same Bangladesh security tightening ahead of Hasina announced return"
+    },
+    {
+      "id": "g095",
+      "label": "repeat",
+      "members": [
+        "pub-e76195f9802a260dacecf3a48832432a",
+        "pub-45301c4bd16f71ba1720b87c4aa4fef9"
+      ],
+      "reason": "same South African influencer Sbahle Mpisane found stabbed to death in Johannesburg"
+    },
+    {
+      "id": "g096",
+      "label": "related",
+      "members": [
+        "pub-805e735eaf9951d6555611e77368464c",
+        "pub-40b7be75e3067533cc44ff69bb61a143"
+      ],
+      "reason": "separate Sao Paulo heat records: 37.2C on Dec 26 for hottest day of 2026 vs 36.6C on Dec 25 at another station"
+    },
+    {
+      "id": "g097",
+      "label": "repeat",
+      "members": [
+        "pub-c43ed8201fd78dfd500ab362949894e4",
+        "pub-92ae36361650d1520179d81db96f758b"
+      ],
+      "reason": "same Rio Cidade de Deus shooting death of Daniel dos Santos, 16"
+    },
+    {
+      "id": "g098",
+      "label": "repeat",
+      "members": [
+        "pub-1d3e4e474cf467ae91f25c1148787dbf",
+        "pub-601abb746ac608e0523943972eb6863e",
+        "pub-977b510be52ca2eedd0d89825565d4d9"
+      ],
+      "reason": "same Russian missile strike on Kyiv after Christmas ceasefire expires"
+    },
+    {
+      "id": "g099",
+      "label": "control",
+      "members": [
+        "pub-bce0063c3a5d223ff3891c8762a63c4b",
+        "pub-eb92302b905eb5e3040ff48ccd524f42"
+      ],
+      "reason": "distinct Top 14 fixtures (Castres vs Bordeaux-Begles; UBB vs Pau) linked by preview template"
+    },
+    {
+      "id": "g100",
+      "label": "repeat",
+      "members": [
+        "pub-75353b9c579e9898f399b50d8f35f035",
+        "pub-7be8e470696d71223aedde07083ea611",
+        "pub-87eb7653be1cc9488e099695470fe1d0",
+        "pub-2293290d4a976b3c5333ac4a726b23b1",
+        "pub-be18d451df0a25cca4c3e2b24472893a",
+        "pub-97504532fc703f00269157c16360911a"
+      ],
+      "reason": "same sighting of USS Hershel Woody Williams off Cuba on Christmas Eve"
+    },
+    {
+      "id": "g101",
+      "label": "update",
+      "members": [
+        "pub-3f35f47b665d05782f67bc6e26dfa2f0",
+        "pub-b5c08af0db1b692efedc5a9d32f9e414",
+        "pub-1940689b1df6fcc671163b64a91b604c",
+        "pub-79a4fad6c70931f16fa472e9fc80d145",
+        "pub-6d719a6b597ac90345b3011c971e1a11"
+      ],
+      "reason": "same Porto Belo retirement-home fire with toll reported around 14/13 and later rescue detail; separate country inspection response at rank 852"
+    },
+    {
+      "id": "g102",
+      "label": "repeat",
+      "members": [
+        "pub-6f6787582e1c5b039ac19b780175facd",
+        "pub-a9d4330122ec00aa41d2826e3877d48d"
+      ],
+      "reason": "same Ruby 4.1.0 release with ZJIT and post-quantum cryptography"
+    },
+    {
+      "id": "g103",
+      "label": "repeat",
+      "members": [
+        "pub-3b7d51f8828a2938cf596e3c1ff20deb",
+        "pub-b24e15b6835e3d377afd6e3126a6a3fd",
+        "pub-81fd871bacaffae664f80fc7380c4be9",
+        "pub-eeb6946aa2d8d58e5cd833cd4b18fdb5"
+      ],
+      "reason": "same suspected Russian aircraft airspace violation near Porvoo on Christmas Day"
+    },
+    {
+      "id": "g104",
+      "label": "repeat",
+      "members": [
+        "pub-12a0dca78a9a538ef708c4635fac2ccd",
+        "pub-db1b6127ec5cf5304184063856edf087"
+      ],
+      "reason": "same Niccolo Venerandi Tokamak personal Plasma style proposal"
+    },
+    {
+      "id": "g105",
+      "label": "repeat",
+      "members": [
+        "pub-dee20306dc0146e5d6af9af09a15f694",
+        "pub-a62d031bc9040cdcfa1789d9effb4134"
+      ],
+      "reason": "same Justice Department request to reassign judge in lawsuit over Trump construction/New Year Eve meeting"
+    },
+    {
+      "id": "g106",
+      "label": "repeat",
+      "members": [
+        "pub-578f8411bd4f8fcdaceefcc73a0eec12",
+        "pub-df4cd1de78128dea0c4a981b358b9f8d"
+      ],
+      "reason": "same Vodafone Athens 4G/5G antenna trial"
+    },
+    {
+      "id": "g107",
+      "label": "repeat",
+      "members": [
+        "pub-c09859285bfcdf14cf437b7e0a29ee42",
+        "pub-2e05f5e9831a626a1ae212e4fe3559c7",
+        "pub-b96f52dedab744cd03096561336db7a6"
+      ],
+      "reason": "same Hezbollah protest blocking Beirut airport road"
+    },
+    {
+      "id": "g108",
+      "label": "repeat",
+      "members": [
+        "pub-4063ef74b9703a474b2119383976fd9d",
+        "pub-f339846679f2a70783e362f10aacc1b2"
+      ],
+      "reason": "same PJM 2029/30 capacity auction 16.3 GW reliability shortfall"
+    },
+    {
+      "id": "g109",
+      "label": "repeat",
+      "members": [
+        "pub-2f3405c92318a262736218bc4034efd9",
+        "pub-d3342860a56b109f88c3dba01c713be6",
+        "pub-c1b4c66425021570f0a3bb28b50a4987",
+        "pub-c019b87f5031406fda71617f4a9c4720"
+      ],
+      "reason": "same Kim Jong Un Samjiyon ski resort opening"
+    },
+    {
+      "id": "g110",
+      "label": "update",
+      "members": [
+        "pub-f1ab22c87707b79bac10a6b8b6747228",
+        "pub-9f0b65ed47406f3a2e323818ecf7c291"
+      ],
+      "reason": "same Jafer Chohan SCG boundary collision: taken off in ambulance, then surgery and ruled out"
+    },
+    {
+      "id": "g111",
+      "label": "repeat",
+      "members": [
+        "pub-262e48643b9f17652289eddccc744cb3",
+        "pub-1f01824c9f634ab7fef5ff5e9b3311e6",
+        "pub-21238d2f8abaff34cb74ccfdd89c72f0"
+      ],
+      "reason": "same Polish fighter interception of Russian Il-20 over Baltic Sea"
+    },
+    {
+      "id": "g112",
+      "label": "repeat",
+      "members": [
+        "pub-d4cb5f141d7b9b6946780d418e720807",
+        "pub-f2541b0367437d12f8696184876504a5",
+        "pub-0a9189a9fdc8700aafb9e704273ac13b",
+        "pub-ce5f0dfab298b0bce9e74267579ee76b",
+        "pub-c8e74bc0ab37d5c7b0afd2bef8f77a62",
+        "pub-4f285c2c982a2532fcbb44bf1b0605fc"
+      ],
+      "reason": "same Pakistan closure of Al Jazeera Islamabad bureau over Reko Diq coverage/permit dispute"
+    },
+    {
+      "id": "g113",
+      "label": "repeat",
+      "members": [
+        "pub-15ea3325f1e9b1ca7efd87e0d1ab3e96",
+        "pub-3fb40d148d28d47a7cac1554c36ba9af",
+        "pub-bf85a79398f373414c96f10da1ef95d9"
+      ],
+      "reason": "same Putin decree setting 2027 conscription target at 286,000"
+    },
+    {
+      "id": "g114",
+      "label": "repeat",
+      "members": [
+        "pub-5d790e3912edfbd2e2f7a959d27914cc",
+        "pub-fa52daa878760b08573c209f01e1d922"
+      ],
+      "reason": "same Roupa Nova retirement from live performances after nearly 50 years"
+    },
+    {
+      "id": "g115",
+      "label": "repeat",
+      "members": [
+        "pub-8d90cfd1f3b7ef857cc99e6c16ac1a0c",
+        "pub-d8e5f7a4be6bed42fc45edb43330b4cf",
+        "pub-1a0edba831b120760a29af5b4043c06d"
+      ],
+      "reason": "same German shift from fixed border checkpoints to mobile patrols from Jan 1"
+    },
+    {
+      "id": "g116",
+      "label": "repeat",
+      "members": [
+        "pub-b65ff28cd545f73dc58748d496b11f72",
+        "pub-dc5b0103ccbf236e5d4e95f6a24e1aca",
+        "pub-dd5ec3d30994660c13acafbbe53a944f"
+      ],
+      "reason": "same Iran designation of Australian navy as terrorist organisation after IRGC listing"
+    },
+    {
+      "id": "g117",
+      "label": "repeat",
+      "members": [
+        "pub-fd5a43a5e329ec7083c4c45586c23a74",
+        "pub-7d6286dc41b8eed681744c5a95250370",
+        "pub-2def2843bcd1130e1c9ecb3fc3ae5a7f"
+      ],
+      "reason": "same DR Congo Ebola outbreak passing 7,021 deaths and nearly 14,000 cases"
+    },
+    {
+      "id": "g118",
+      "label": "update",
+      "members": [
+        "pub-3e5a2f75afbd508d6ac4aff5976615d4",
+        "pub-c30d0106930d70772e846dea0354757d"
+      ],
+      "reason": "same Sydney-Hobart race: Tribeca Loyal takes early lead, then leads fleet down NSW coast"
+    },
+    {
+      "id": "g119",
+      "label": "repeat",
+      "members": [
+        "pub-37710038321d08f5f7f09fc071ee409c",
+        "pub-2536bb4a44893c2905a74ad1e6d25307"
+      ],
+      "reason": "same Paraguay evacuation of Alberdi amid river flooding"
+    },
+    {
+      "id": "g120",
+      "label": "repeat",
+      "members": [
+        "pub-fa032b26a6e354735c1c559cbbfd2590",
+        "pub-1bf0bd8fa204536e64401a72f5531726"
+      ],
+      "reason": "same J.K. Rowling praise of HBO Harry Potter series after family viewing"
+    },
+    {
+      "id": "g121",
+      "label": "related",
+      "members": [
+        "pub-f9b407db4eae31af23238b0948f1142a"
+      ],
+      "reason": "Zelensky warning of a possible Russian missile attack before New Year, separate from the Bryansk plant strike"
+    },
+    {
+      "id": "g122",
+      "label": "related",
+      "members": [
+        "pub-1d548dc0e78741a010ccffeb85a1cfb1",
+        "pub-15c779e5505073b932dcd7933619b2ca"
+      ],
+      "reason": "two separate Finland airspace incidents: Dec 23 misdirected Russian cruise missile and Friday second airspace violation"
+    },
+    {
+      "id": "g123",
+      "label": "repeat",
+      "members": [
+        "pub-bc8a91be1e896ff692912593d8b0741a",
+        "pub-4e1beb021116d92f23aeaf42b181f4e0"
+      ],
+      "reason": "same Washington Commanders at Minnesota Vikings Week 16 game preview"
+    },
+    {
+      "id": "g124",
+      "label": "control",
+      "members": [
+        "pub-ff76dca9a96878f445732d425f5f1561",
+        "pub-d54bf496bdf4482b1c1d60d688653212",
+        "pub-174354b9b58c26069acf17034a76b632",
+        "pub-b4035e57b68775870e184f74b4a10480"
+      ],
+      "reason": "distinct TheGentlemen ransomware claims against Calbee America, Secure America, Lumos Nigeria and a Pattaya hotel linked by template"
+    },
+    {
+      "id": "g125",
+      "label": "update",
+      "members": [
+        "pub-c7156ef0ab8ad86107685da4163a6081",
+        "pub-b734066e3f15c07cf5d4abe6d9f10b1a"
+      ],
+      "reason": "same Strait of Hormuz tanker mine-strike series with changing tanker count and third tanker fire"
+    },
+    {
+      "id": "g126",
+      "label": "update",
+      "members": [
+        "pub-8aab5c12112a40f6c017c00954f2076a",
+        "pub-804b41d3baa0356354dc3a71e6d870fa"
+      ],
+      "reason": "same SCL Tigers Spengler Cup debut: preview first appearance, then 4-2 win over Adler Mannheim"
+    },
+    {
+      "id": "g127",
+      "label": "repeat",
+      "members": [
+        "pub-9a1a0ae4ab57575c80aff7b4fa51d632",
+        "pub-70472e03a658236f6d0bd47a55c626a9",
+        "pub-cc48689310fa58204eabbcad883d699b",
+        "pub-0a1278969ab29ae25878279d6dd0759d"
+      ],
+      "reason": "same Ecuador floods and landslides killing at least 17; one report includes refinery shutdown detail"
+    },
+    {
+      "id": "g128",
+      "label": "related",
+      "members": [
+        "pub-919db84f2731efa5a65b08fd368074ee"
+      ],
+      "reason": "Dongguk University student resolution against Chief Justice Cho impeachment, related campus action separate from Seoul rally"
+    },
+    {
+      "id": "g129",
+      "label": "related",
+      "members": [
+        "pub-8f1f16ff383a0d243aef00eb255a2928"
+      ],
+      "reason": "Lula call for nationwide elder-care inspections after the Porto Belo fire, separate policy response"
+    },
+    {
+      "id": "g130",
+      "label": "repeat",
+      "members": [
+        "pub-5722529b7004be897a69cb772d3621f0",
+        "pub-75b5a1b6a62047056eb7f9b17a6fb2f2"
+      ],
+      "reason": "same UK ban on unlicensed gambling sponsorship from August 2027"
+    },
+    {
+      "id": "g131",
+      "label": "repeat",
+      "members": [
+        "pub-02da1daaac6da32eefd8db2c0bfc3c11",
+        "pub-333c2924b1f8cc3dbfc3b3abf508ad80"
+      ],
+      "reason": "same Kataib Hezbollah warning to Baghdad residents and Iraqi Interior Ministry Baghdad deployment"
+    },
+    {
+      "id": "g132",
+      "label": "repeat",
+      "members": [
+        "pub-7db6a92390c96ea626f7d084c3f6d5ad",
+        "pub-9d4bd206272e7fa89aa114ea3e23dac3"
+      ],
+      "reason": "same Amsterdam court order halting Meta smart glasses sales in the Netherlands"
+    },
+    {
+      "id": "g133",
+      "label": "repeat",
+      "members": [
+        "pub-847a9817d6c5af8fe176f604a11adf27",
+        "pub-799b0c4c57161da29ce5f5a04e1af71f"
+      ],
+      "reason": "same Awami League / Sheikh Hasina announcement of December 28 return to Bangladesh"
+    },
+    {
+      "id": "g134",
+      "label": "repeat",
+      "members": [
+        "pub-560822c480ceaf3af3d716286fecac10",
+        "pub-134a913675549a7e7245c7b90d0b2831"
+      ],
+      "reason": "same Peru Puno mudslide killing at least 73"
+    },
+    {
+      "id": "g135",
+      "label": "repeat",
+      "members": [
+        "pub-42d099f94697e843ec92e7d224b1a53e",
+        "pub-f933032c1b0fb54e364d2d01a54503ec"
+      ],
+      "reason": "same Indonesia Defence Ministry denial of S-400 purchase/transfer from Turkey"
+    },
+    {
+      "id": "g136",
+      "label": "repeat",
+      "members": [
+        "pub-95a40be998ef44c2d1014223df5875d1",
+        "pub-3d7b5df86daacf466592fc5a8950b79a"
+      ],
+      "reason": "same Russian air defence repelling drone attack over Perm"
+    },
+    {
+      "id": "g137",
+      "label": "repeat",
+      "members": [
+        "pub-92f6b68a22a3bd94fdd50af88de1143e",
+        "pub-3d3077f54568614ba1dec4b4b4356a73",
+        "pub-b53785d889be62685cf8c5e5c5ba8b20"
+      ],
+      "reason": "same Boko Haram attack killing 56 Chadian soldiers and wounding 145"
+    },
+    {
+      "id": "g138",
+      "label": "related",
+      "members": [
+        "pub-22fe37aa88671705147a254a1bd5488e"
+      ],
+      "reason": "HBO Harry Potter critics split coverage, related separate story from Rowling praise"
+    },
+    {
+      "id": "g139",
+      "label": "repeat",
+      "members": [
+        "pub-bcebfffa4bc6a42ca975f1d3c74baa7a",
+        "pub-65936d9e117824d9a0505910a5192835"
+      ],
+      "reason": "same heavy Christmas snowfall and avalanche danger across the Alps / Tyrol"
+    },
+    {
+      "id": "g140",
+      "label": "repeat",
+      "members": [
+        "pub-2fddabe2277863fd8e5ff25a31f7e031",
+        "pub-eb6c2060f8693979e987dc0799f88433"
+      ],
+      "reason": "same King Charles Christmas message warning about AI and technology"
+    },
+    {
+      "id": "g141",
+      "label": "control",
+      "members": [
+        "pub-a7efdb161628d021cf616dbff3719f17",
+        "pub-5d65d7d59fa4060b03e0d27d9cb329e0"
+      ],
+      "reason": "distinct Lille and Paris Christmas-tree recycling programmes linked by recycling template"
+    },
+    {
+      "id": "g142",
+      "label": "repeat",
+      "members": [
+        "pub-446a19b79908b28811cbdfb31a53a4fc",
+        "pub-3c63bbf53453c29c9a650c61be115836"
+      ],
+      "reason": "same Israeli defence minister asking attorney general to weigh criminal probe of Netanyahu over Iran strike order"
+    },
+    {
+      "id": "g143",
+      "label": "repeat",
+      "members": [
+        "pub-d856d2c15e13c1d2a17baf94850967e8",
+        "pub-bbddeb3bdaf999e6e91e37ff0c7daf61"
+      ],
+      "reason": "same European Commission EUR 1.91 billion fine on TikTok over addictive design"
+    },
+    {
+      "id": "g144",
+      "label": "repeat",
+      "members": [
+        "pub-e46009f212ced059a9edc7126243e1b3",
+        "pub-92091a6f04fb16b70136add5cca35556"
+      ],
+      "reason": "same COROS APEX 2 Pro Bluetooth vulnerability fixed in firmware 3.2008.0"
+    }
+  ]
+}

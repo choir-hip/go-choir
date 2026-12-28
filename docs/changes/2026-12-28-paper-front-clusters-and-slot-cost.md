@@ -1,0 +1,24 @@
+---
+date: 2026-12-28
+title: Measure visible front clusters and rank-slot cost
+class: yellow
+---
+What: Add an offline public-front diagnostic and tests that measure lexical
+cluster sensitivity, manually reviewed editorial groups and ranked slot cost
+from local page responses, with explicit related-story and false-merge
+controls.
+Why: K27 front ranking and clustering need to distinguish repeated
+publications, genuine updates and related but separate stories before changing
+ranking or merge behavior.
+Proof: `python3 -I scripts/test_paper_front_clusters.py` passed 5 tests; offline
+replay on local `paper2333` matched
+`docs/evidence/paper-front-clusters-2026-12-28.json` byte for byte. Reviewed
+381 rows in 144 editorial groups: 119 repeat/update groups with 196 avoidable
+slots overall (2 inside top 100), 14 related groups and 11 lexical false-merge
+controls with zero avoidable slots. Only `paper2333` exists locally; this is a
+non-independent selected sample, not a prevalence estimate, with no live
+request, production change or provider call.
+Replaced: A manual top-pair comparison without reviewed cluster classes,
+ranked slot accounting or false-merge controls. No production behavior changed.
+Undo: Revert the diagnostic script, test, labels and evidence; no runtime state
+or behavior is affected.
