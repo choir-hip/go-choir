@@ -161,7 +161,7 @@ try {
       check(Math.abs(offsets.at(-1) - 7.3) < 0.2, 'shifted episode matched and only the 30-second cut plays');
       const nextURL = await page.locator('audio').evaluate(a => a.src);
       check(nextURL !== previousURL && ranges > previousRanges, 'each start owns a newly verified URL');
-      if (i === 1) check(await page.locator('audio').evaluate(a => a.playbackRate === 1.25), 'replay keeps the selected speed');
+      if (i === 1) check(await page.locator('audio').evaluate(a => a.playbackRate === 1.5), 'replay keeps the selected speed');
       previousURL = nextURL;
       if (i === 0) {
         const player = page.locator('audio');
@@ -190,6 +190,19 @@ try {
         await page.locator('[data-testid="radio-play"]').click();
         await page.waitForFunction(() => document.querySelector('audio')?.paused === false, null, { timeout: 3000 });
         check(before === await player.getAttribute('src') && ranges === 1, 'Pause and resume reuse one verified cut');
+        const original = await player.elementHandle();
+        await transport('forward');
+        await page.waitForFunction(a => a.isConnected && !a.paused && a.currentTime >= 15 && a.currentTime < 20, original, {timeout:3000});
+        const position = await original.evaluate(a => a.currentTime);
+        await transport('speed');
+        await page.waitForFunction(({a, position}) => a.isConnected && !a.paused &&
+          a.playbackRate === 1.5 && a.currentTime > position + 0.2 && a.currentTime < position + 5,
+          {a:original, position}, {timeout:3000});
+        check(await original.evaluate(a => a.src) === before && ranges === 1, 'playing seek and rate preserve the element, source and advancing sound');
+        await transport('previous');
+        await page.waitForFunction(a => a.isConnected && !a.paused && a.currentTime < 3, original, {timeout:3000});
+        check(ranges === 1, 'Previous restarts in place while playing');
+        await original.dispose();
       }
       if (i === 1) {
         const route = '/pub/texture/later';
@@ -363,13 +376,13 @@ try {
       await page.locator('[data-testid="radio-error"]').isVisible() &&
       await page.locator('audio').count() === 0 && mediaRequests === 1,
       'a refused cut while paused reports Failed instead of sticking Paused');
-    await page.getByTestId('radio-retry-track').click();
+    await page.getByTestId('radio-play').click();
     await page.waitForFunction(() => {
       const a = document.querySelector('audio');
       return a?.src.startsWith('blob:') && !a.paused && a.currentTime > 0.15 &&
         document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air';
     }, null, { timeout: 8000 });
-    check(mediaRequests === 2, 'Retry after a paused cut failure requests fresh verified audio');
+    check(mediaRequests === 2, 'Play after a paused cut failure requests fresh verified audio');
     await context.close();
   }
   if (staticRoot) {

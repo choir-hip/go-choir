@@ -13,3 +13,5 @@ targets. The Chromium regression checks the actual paused element and position.
 Live playback, screen-reader use and native builds remain unproved.
 Replaced: Play and Next alone in the clean shared client.
 Undo: Revert the transport commit. Public routes are unchanged.
+
+The follow-up offline Chromium run passed 49 checks (transport-active-20261228.log), including seek, speed and Previous during active playback on the same element, and fresh verified audio via Play after a paused refusal. Live and device behavior remain unproved.
