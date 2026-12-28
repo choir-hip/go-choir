@@ -82,3 +82,14 @@ the same paths across hosts and expose only real Contract operations.
 Test clip choices through prepareQueue with a valid fingerprint and check
 rejection of missing fingerprints. Preserve malformed, duplicate and
 out-of-order candidate coverage. Native audio admission remains separate.
+
+### Apple cut handoff
+
+Both native compilers stop inside Web fingerprint code. The iOS host
+already has an AVFoundation locator, but Exact's AudioPlayer.url refuses
+a file scheme. Test a unique temporary directory per selection with
+the shifted Web fixture. Require a single range read, a decodable local
+cut, no remaining access after discard, and refusal for missing evidence.
+Measure the bridge before committing to a provider. A Mac probe cannot
+prove native module linkage, cancellation during app retirement or audible
+playback on a phone.
