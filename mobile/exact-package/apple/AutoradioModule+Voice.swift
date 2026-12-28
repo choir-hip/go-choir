@@ -31,10 +31,12 @@ final class VoiceController: @unchecked Sendable {
         let verifier = virtual ? ReadinessVerifier(record: MemoryVoiceReadiness()) : Voices.verifier
         let readiness: VoiceReadiness = verifier.reading
         let current = VoiceCatalog.option(matching: rt.configuration.setting(.voice) ?? VoiceCatalog.defaultOption.setting)?.id ?? VoiceCatalog.defaultOption.id
+        let installed = MesmResources.availableVoices()
         sampler = VoiceSampler(
-            options: VoiceCatalog.offered(),            // a voice no download group contains is not shown
+            options: VoiceCatalog.offered().filter { $0.canPreview(withMesmCast: installed) },            // a voice no download group contains is not shown
             selected: current, readiness: readiness,
             say: { option in
+                guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else { throw LabError.unavailable("This voice is missing from the installed app.") }
                 if virtual { try await Task.sleep(nanoseconds: 1_200_000_000); return }
                 try await VoiceController.play(option, on: rt)
             },

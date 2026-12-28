@@ -9,3 +9,14 @@ An intact archive still needs a device playback and interruption test.
 ### Account reset and playback commit boundary
 
 Three reviews found variants of the same lifetime defect. Checking when work begins cannot protect output committed after a reset. A registered continuation can schedule stale PCM after the playhead check. Serialize final validate-and-schedule with node stop, and test a reset immediately before that commit. In shared code test a pin change during enqueue and sign-out followed by reuse of the same runtime. Keep the held voice fact revision pending until its matching sync completes.
+
+### Scheduling cluster, December 27
+
+Review found one lifetime problem across programme buffers, streaming voice
+frames and held items. A document epoch cannot express a hardware stop,
+and an already issued enqueue cannot be recalled by setting a dirty flag.
+Use explicit stop tokens for each output under the engine gate. Keep route
+recovery separate so it can replay a frozen offset. Reconcile changed voice
+facts before yielding the current pump, and filter unavailable sampler options
+before both virtual and real playback. Verify late work after stop, voice
+reset, and a pin change during the first enqueue. Device timing remains open.

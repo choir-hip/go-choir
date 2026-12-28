@@ -1065,23 +1065,33 @@ export class RadioRuntime {
   // therefore hold the next entries itself (up to Deck.heldMax, only those whose sound needs no fetch) and play on alone; this keeps that list full while shared code runs. Unrun on a locked phone.
   private async keepHeld(freshDeck = false): Promise<void> {
     const epoch = this.epoch;
-    const air = this.store.onAir();
-    const parked = Boolean(air && this.parked === air.id);
-    // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
-    if (parked || (air && this.deckState?.item !== air.id)) return;
-    const heldVoiceSignature = this.voiceSignature;
-    const wanted = this.director.wants || air ? this.holdable() : [];
-    if (epoch !== this.epoch) return;
-    for (const w of wanted) this.known.set(w.id, w);
-    for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
-    for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
-    for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
-    // A voice-fact change (pin, available cast, compactness) invalidates every item the deck already holds: force heldPlan to stop at the first id and re-enqueue all wanted items.
-    if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
-    try {
-      await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined);
-      if (epoch === this.epoch && heldVoiceSignature === this.voiceSignature) this.voiceChanged = false;
-    } catch { /* the deck did not answer: the next pump holds again */ }
+    while (epoch === this.epoch) {
+      const air = this.store.onAir();
+      const parked = Boolean(air && this.parked === air.id);
+      // Never enqueue ahead items before the on-air entry is on the deck (or while parked paused): Deck.enqueue immediately calls playOn() when current == nil and why != stopped.
+      if (parked || (air && this.deckState?.item !== air.id)) return;
+      const heldVoiceSignature = this.voiceSignature;
+      const wanted = this.director.wants || air ? this.holdable() : [];
+      if (epoch !== this.epoch) return;
+      for (const w of wanted) this.known.set(w.id, w);
+      for (const id of [...this.known.keys()]) if (!this.store.entry(id)) this.known.delete(id);        // what left the sheet is forgotten (each held up to 8 KB of words)
+      for (const id of [...this.twinCache.keys()]) if (!this.store.entry(id)) this.twinCache.delete(id);
+      for (const id of [...this.heldSent.keys()]) if (!this.store.entry(id)) this.heldSent.delete(id);   // and so is what was handed to the deck for it (whole items as JSON)
+      // A voice-fact change (pin, available cast, compactness) invalidates every item the deck already holds: force heldPlan to stop at the first id and re-enqueue all wanted items.
+      if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
+      try {
+        const current = () => epoch === this.epoch && heldVoiceSignature === this.voiceSignature;
+        await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
+        if (epoch !== this.epoch) return;
+        if (current()) { this.voiceChanged = false; return; }
+        // A bridge call already in flight may have committed. Read back before
+        // replacing its item, even if shared code will freeze after this pump.
+        const latest = await this.deck.state();
+        if (epoch !== this.epoch) return;
+        this.deckState = latest;
+        freshDeck = true;
+      } catch { return; /* the next pump holds again */ }
+    }
   }
 
   // ---- restart and sign-out ----
@@ -1231,13 +1241,14 @@ export class RadioRuntime {
     this.director.message = ''; this.director.messageAt = 0;
     this.pendingStarts = []; this.known.clear(); this.kept.clear(); this.dropWelcome();
     this.parked = undefined; this.pauseStamp = undefined; this.restoredPause = undefined; this.livePauseAt = undefined; this.tookUp = undefined; this.resumeAt.clear(); this.resumeBase.clear(); this.savedPlace = undefined; this.savedPlaceAt = 0;
+    this.itemVoices.clear(); this.lastAssignedVoice = ''; this.castIndex = 0;
+    this.voiceSignature = undefined; this.voiceChanged = false;
+    this.facts = NO_FACTS; this.factsFresh = false;
     try { await this.deck.act('stop'); } catch { /* the deck is gone */ }
     if (this.store.poster) await this.store.settlePending(3000);          // the `left` report reaches the computer while the old key is still held; what is not answered by then is dropped, never sent under a later account
     await this.store.wipe();
     if (this.placeStore) { try { await this.placeStore.remove(); } catch { /* the bridge's wipe removes the file too */ } }
-    this.itemVoices.clear(); this.lastAssignedVoice = ''; this.castIndex = 0;
-    this.voiceSignature = undefined; this.voiceChanged = false;
-    this.facts = NO_FACTS; this.factsFresh = false; this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
+    this.deckState = undefined; this.blockDurations = { id: '', digest: '', units: new Map() }; this.spokenPriorCache = { id: '', text: '', sec: 0 }; this.heldSent.clear(); this.spoken = { id: '', ms: 0, last: -1 };
     this.onChange?.();
   }
 }

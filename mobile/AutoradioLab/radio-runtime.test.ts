@@ -1130,8 +1130,6 @@ describe('voice pin and availability changes invalidate the native held queue', 
     facts.voicePreference = 'hadley'; rt.useFacts({ ...facts });
     await rt.pump(); await idle();
     expect(changed).toBe(true);
-    expect(rt.needsWork()).toBe(true);
-    await rt.pump(); await idle();
     expect(deck.held.map(h => h.voice)).toEqual(['heart', 'heart']);
   });
   test('reuse after sign-out starts rotation from scratch even for a known item', async () => {

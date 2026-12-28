@@ -160,6 +160,27 @@ final class MesmVoiceNativeTests: XCTestCase {
         XCTAssertFalse(log.finished.contains { $0.text == "Second block waits." }, "the dropped lookahead was cancelled")
     }
 
+    func testStopWinsWithoutDocumentChange() {
+        for full in [false, true] {
+            let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
+            p.audio.beforeProgrammeScheduleForTesting = { [weak p] in
+                if full { p?.audio.stop() } else { p?.audio.programmeStop() }
+            }
+            XCTAssertFalse(p.audio.commitProgrammeBuffer(valid: { true }) { XCTFail("late PCM") })
+        }
+    }
+
+    func testVoiceStopRejectsLateFrameButAcceptsFreshStream() {
+        let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
+        let old = p.audio.voiceToken()
+        p.audio.stopVoice()
+        XCTAssertFalse(p.audio.commitVoiceFrame(old) { XCTFail("late voice frame") })
+        XCTAssertTrue(p.audio.commitVoiceFrame(p.audio.voiceToken()) {})
+        let fresh = p.audio.voiceToken()
+        p.audio.stop()
+        XCTAssertFalse(p.audio.commitVoiceFrame(fresh) { XCTFail("late frame after teardown") })
+    }
+
     func testResetJustBeforeScheduleRefusesOldPCM() async {
         let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
         var scheduled = false

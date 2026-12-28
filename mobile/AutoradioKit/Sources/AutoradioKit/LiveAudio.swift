@@ -333,15 +333,19 @@ public final class LiveAudio: @unchecked Sendable {
         observe()
     }
 
+    // Explicit transport stops invalidate producers. Route restarts instead use
+    // generation to continue the same programme from its frozen offset.
+    private let programmeStops = Locked<Int>(0)
+    private var voiceStops = 0 // engineGate
+
     public func stop() {
-        if virtual { running = false; micActive = false; virtualPaused = true; return }
-        defer { releaseWaiters() }
-        wantPlaying = false                              // also when the engine is down: a block must not ask for it back after a stop
-        guard running else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
+        programmeStops.write { $0 &+= 1 }
+        voiceStops &+= 1
         wantPlaying = false
-        programmeNode.stop(); voiceNode.stop(); nodeStopped = true
+        if virtual { running = false; micActive = false; virtualPaused = true; releaseWaiters(); return }
+        guard running else { releaseWaiters(); return }
+        if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
         takeDown()
     }
 
@@ -568,6 +572,7 @@ public final class LiveAudio: @unchecked Sendable {
     public func programmeStop() {
         engineGate.lock(); defer { engineGate.unlock() }
         wantPlaying = false
+        programmeStops.write { $0 &+= 1 }
         if virtual { virtualPaused = true } else { programmeNode.stop(); nodeStopped = true; releaseWaiters() }
     }
 
@@ -576,9 +581,10 @@ public final class LiveAudio: @unchecked Sendable {
     // Stop and output commit share the gate. If stop wins, stale work cannot
     // schedule. If output wins, stop removes its buffer before returning.
     func commitProgrammeBuffer(valid: () -> Bool, schedule: () -> Void) -> Bool {
+        let token = programmeStops.read { $0 }
         beforeProgrammeScheduleForTesting?()
         engineGate.lock(); defer { engineGate.unlock() }
-        guard !Task.isCancelled, valid() else { return false }
+        guard !Task.isCancelled, programmeStops.read({ $0 == token }), valid() else { return false }
         schedule()
         return true
     }
@@ -608,6 +614,18 @@ public final class LiveAudio: @unchecked Sendable {
 
     // MARK: Playing
 
+    func voiceToken() -> Int {
+        engineGate.lock(); defer { engineGate.unlock() }
+        return voiceStops
+    }
+
+    func commitVoiceFrame(_ token: Int, schedule: () -> Void) -> Bool {
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard token == voiceStops, !Task.isCancelled, virtual || running else { return false }
+        schedule()
+        return true
+    }
+
     private func startVoiceNodeIfRunning() {
         engineGate.lock(); defer { engineGate.unlock() }
         if running, ensureEngineRunningLocked() { voiceNode.play() }
@@ -615,6 +633,7 @@ public final class LiveAudio: @unchecked Sendable {
 
     /// Play voice frames now (acknowledgement, holding lines). Returns when the last frame has been heard.
     public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line") async {
+        let token = voiceToken()
         voiceBegan(reason: reason)
         defer { voiceEnded() }
         if virtual {
@@ -624,7 +643,7 @@ public final class LiveAudio: @unchecked Sendable {
             return
         }
         let rs = Resampler(rate: LiveAudio.playRate)
-        startVoiceNodeIfRunning()
+        guard commitVoiceFrame(token, schedule: { startVoiceNodeIfRunning() }) else { return }
         let gate = NSLock()
         var pending = 0
         var finished = false
@@ -640,10 +659,12 @@ public final class LiveAudio: @unchecked Sendable {
                 guard running, let inb = monoBuffer(f.samples, rate: f.sampleRate) else { continue }
                 let s = rs.convert(inb)
                 guard let ob = monoBuffer(s, rate: LiveAudio.playRate), ob.frameLength > 0 else { continue }
-                gate.lock(); pending += 1; scheduledSeconds += Double(ob.frameLength) / LiveAudio.playRate; gate.unlock()
-                voiceNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in
-                    gate.lock(); pending -= 1; gate.unlock(); settle()
-                }
+                guard commitVoiceFrame(token, schedule: {
+                    gate.lock(); pending += 1; scheduledSeconds += Double(ob.frameLength) / LiveAudio.playRate; gate.unlock()
+                    voiceNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in
+                        gate.lock(); pending -= 1; gate.unlock(); settle()
+                    }
+                }) else { return }
             }
         } catch {}
         gate.lock(); finished = true; let done = pending == 0; let secs = scheduledSeconds; gate.unlock()
@@ -659,8 +680,9 @@ public final class LiveAudio: @unchecked Sendable {
 
     /// Stop the voice node at once and release whoever waits on it (the listener spoke over the radio).
     public func stopVoice() {
-        guard !virtual, running else { return }
-        voiceNode.stop()
+        engineGate.lock(); defer { engineGate.unlock() }
+        voiceStops &+= 1
+        if !virtual && running { voiceNode.stop() }
         releaseVoiceWaiters()
     }
 
@@ -670,7 +692,10 @@ public final class LiveAudio: @unchecked Sendable {
     /// ready (or the wait was cancelled while it was down): nothing was heard, and the caller must not count it as heard.
     @discardableResult
     func playProgramme(_ samples: [Float], rate: Double, tag: Int = -1, gen docGen: Int = 0, validate: (@Sendable () -> Bool)? = nil) async -> Bool {
-        let valid: @Sendable () -> Bool = validate ?? { true }
+        let token = programmeStops.read { $0 }
+        let valid: @Sendable () -> Bool = { [self] in
+            programmeStops.read { $0 == token } && (validate?() ?? true)
+        }
         guard valid() else { return false }
         beforePlayheadInstallForTesting?()
         lock.lock()
@@ -739,7 +764,10 @@ public final class LiveAudio: @unchecked Sendable {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                     once.arm(c)
-                    let accepted = commitProgrammeBuffer(valid: valid) {
+                    let accepted = commitProgrammeBuffer(valid: {
+                        self.lock.lock(); let sameEngine = self.generation == gen; self.lock.unlock()
+                        return sameEngine && valid()
+                    }) {
                         programmeNode.scheduleBuffer(ob, completionCallbackType: .dataPlayedBack) { _ in once.resume(()) }
                         if running, wantPlaying, !voiceIsSpeaking, !programmeNode.isPlaying, ensureEngineRunningLocked() { programmeNode.play(); nodeStopped = false }
                     }

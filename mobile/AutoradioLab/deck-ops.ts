@@ -20,12 +20,18 @@ export function heldPlan(held: string[], wanted: DeckItem[], max = DECK_HELD_MAX
 
 /** Make the deck hold `wanted`. The first `enqueue` already drops what follows its place, so a trim is only for a shorter list.
  *  When `currentHeld` is already known from a fresh `state()` read, pass it to avoid a redundant native bridge round-trip. */
-export async function syncHeld(port: DeckPort, wanted: DeckItem[], sent?: Map<string, string>, currentHeld?: string[]): Promise<void> {
+export async function syncHeld(port: DeckPort, wanted: DeckItem[], sent?: Map<string, string>, currentHeld?: string[], current: () => boolean = () => true): Promise<void> {
   const held = currentHeld ?? (await port.state()).held;
+  if (!current()) return;
   const plan = heldPlan(held, wanted, undefined, sent);
   if (plan.enqueue.length === 0) {
     if (held.length > plan.keep) await port.act('trim', plan.keep);
     return;
   }
-  for (const e of plan.enqueue) { await port.enqueue(e.item, e.at); sent?.set(e.item.id, JSON.stringify(e.item)); }
+  for (const e of plan.enqueue) {
+    if (!current()) return;
+    await port.enqueue(e.item, e.at);
+    if (!current()) return;
+    sent?.set(e.item.id, JSON.stringify(e.item));
+  }
 }
