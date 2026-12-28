@@ -4,14 +4,16 @@ title: Run the beat and front replay independently of guest storage changes
 class: orange
 ---
 
-Bring the offline packages and command from 9207ae59ae into a standalone
+What: Bring the offline packages and command from 9207ae59ae into a standalone
 fixture run. Sports and Geography nominate stories to a separate front
 editor. The editorial projection uses fixed heads and clocks, score overlays
 and the existing front ranker. The migration tests use disposable copies.
-This replaces running the experiment from a branch with unrelated guest
+
+Why: Measure replay without altering a live guest.
+Replaced: Running the experiment from a branch with unrelated guest
 changes. No new runtime wiring, provider calls or live migrations.
 
-Uncached tests passed for internal/frontoverlay, internal/isolatedmigration,
+Proof: Uncached tests passed for internal/frontoverlay, internal/isolatedmigration,
 internal/editorial and internal/newsroom. Build cmd/choir-newsroom-replay
 and run it twice from the repository root with no arguments. The outputs
 compared byte for byte with SHA-256
@@ -20,4 +22,4 @@ Each reported two beat trajectories, two research runs, four publications,
 sixteen predictions and four editions. These are scripted examples.
 No live quality, cost, interruption recovery or rollout claim.
 
-Revert the addition to remove the command and supporting packages.
+Undo: Revert the addition to remove the command and supporting packages.
