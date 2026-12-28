@@ -1,0 +1,241 @@
+2026-12-28 UTC. Selected output from scripts/publish-exact3-web at ba1a3b2f717aa8bd4707a6432c83e60cdaab6fe9, clean Autoradio3.
+8788167ba94fb85f91b69bef181f357a89af8a55f649537ef62b43efa26fef7c  mobile/Autoradio3/app.contract
+428a8f359e05fd949bc41c6af0075733c6e666af442325a9adc6464708230801  mobile/Autoradio3/app.ts
+4a7f84484d62c0c1e8d77d6b7fad68171e137e73cd89330b9aca3b23140cb6e6  mobile/Autoradio3/theme-check.mjs
+295f39db4963d35b90d8d6d8aeb8c60ba40e149632ea2eb5cb5ac2c60f4c44c1  mobile/Autoradio3/regressions.mjs
+warning: run `exact check web` to read 171 compiler warnings
+ 19 pass
+ 0 fail
+ok: seventeen upcoming summaries despite failed podcast catalogue
+ok: real local Mesm summary advances
+ok: automatic advance plays the next summary
+ok: Play next keeps audio advancing and focus on the moved story
+ok: summary reader opens B before A returns
+ok: browser cancelled pending A before B opened
+ok: superseding A leaves reader B and its playing summary intact
+ok: Simplex opens the public front at its own address
+ok: front scrolls vertically without overflow
+ok: closing Simplex restores its trigger without moving the front
+ok: front opens a story other than the selection
+ok: front preserves the originating row and scroll position across frames
+ok: Back restores the front and preserves the paused player
+ok: browser Back returns from the front to radio
+ok: fresh front visit ignores the prior scroll anchor
+ok: same playing element advances through front, reader and browser Back
+ok: empty page with continuation is not exhausted
+ok: section uses its own feed without changing radio
+ok: paper names the story and distinguishes its summary
+ok: paper moves an existing upcoming story without duplicating it
+ok: a section choice preserves the page and paused player
+ok: the new section story can only be queued once
+ok: Next plays the section summary before the previously promoted story
+ok: the selected section stays mounted behind the reader
+ok: Back restores the deep section position and focus
+ok: reader returns to the selected section page after reload
+ok: failed section hides earlier rows
+ok: retry can distinguish empty section from failure
+ok: reloaded front returns to radio
+ok: pending catalogue cannot lock in a summary
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: theme changes preserve advancing audio, node, URL and range count
+ok: Previous and bounded seeks stay paused inside the verified cut
+ok: rate change preserves pause without refetching
+ok: Pause and resume reuse one verified cut
+ok: playing seek and rate preserve the element, source and advancing sound
+ok: Previous restarts in place while playing
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps the selected speed
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: restoring speed does not start playback or fetch audio
+ok: new audio plays at the saved speed after reopening radio
+ok: ignored Range refused without episode playback
+ok: summary choice never retries the refused episode
+ok: summary replaces clip metadata on the same story
+ok: summary preserves the next story
+ok: one Heard row after fallback and automatic advance without another episode request
+ok: ignored Range refused without episode playback
+ok: empty dek offers a headline
+ok: missing narration offers only retry without another episode request
+ok: Next during verification keeps B playing after A cancels or refuses Range
+ok: pausing a pending cut installs no player before verification
+ok: resuming a paused pending cut reuses its verified audio
+ok: a refused cut while paused reports Failed instead of sticking Paused
+ok: Play after a paused cut failure requests fresh verified audio
+ok: pausing pending narration installs no player
+ok: a refused narration while paused reports Failed without offering itself again
+ok: Retry after a paused narration failure loads the voice and plays
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: Play next moves only the selected story
+ok: Play next leaves the current selection, history and feed alone
+ok: Next consumes the promoted story
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+ok: reader stays under the preview base
+ok: direct reader reload resolves in the clean shell
+ok: larger reader text keeps the article address
+ok: reading size survives reload
+ok: signal changes the open article reading family
+ok: newsprint changes the open article reading family
+ok: rothko changes the open article reading family
+ok: reading size survives family changes without horizontal overflow
+ok: reader can use smaller type
+ok: reset restores the default reading size
+ok: maximum reader size doubles the body without overflow
+ok: reader-title wraps unbroken text within the card at 200% on 320px
+ok: reader-block-body wraps unbroken text within the card at 200% on 320px
+ok: reader-reference-0 wraps unbroken text within the card at 200% on 320px
+ok: reader-title wraps unbroken text within the card at 200% on 390px
+ok: reader-block-body wraps unbroken text within the card at 200% on 390px
+ok: reader-reference-0 wraps unbroken text within the card at 200% on 390px
+ok: source context preserves excerpts and uses a host-only headline once
+ok: reader exposes a cited HTTPS link with the destination host and rejects unsafe links
+ok: source opens in an isolated tab and leaves the article in place
+offline fixtures: PASS (live stale-response test excluded)
+Public Chromium
+click to two frames ms [ 77, 32, 31, 31, 31 ]
+ok Simplex median below 200ms
+ok Simplex owns modal focus
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok article text size increases
+ok public story address
+ok same public story after reload
+ok larger article survives reload
+ok article text size resets
+ok back to public radio
+ok public front address
+ok public section address and response
+ok return to unfiltered front
+ok reloaded front returns to radio
+ok scoped assets, focus and page errors
+Verified /exact3/ ba1a3b2f717aa8bd4707a6432c83e60cdaab6fe9
+Public THEME_BROWSER=webkit node mobile/Autoradio3/theme-check.mjs
+click to two frames ms [ 54, 27, 27, 29, 27 ]
+ok Simplex median below 200ms
+ok Simplex owns modal focus
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko scheme reading family
+ok rothko independent card and scheme
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight scheme reading family
+ok rothko-daylight independent card and scheme
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern scheme reading family
+ok lantern independent card and scheme
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel scheme reading family
+ok chrome-pastel independent card and scheme
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel scheme reading family
+ok gzhel independent card and scheme
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal scheme reading family
+ok signal independent card and scheme
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal scheme reading family
+ok liquid-metal independent card and scheme
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth scheme reading family
+ok depth independent card and scheme
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint scheme reading family
+ok newsprint independent card and scheme
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok article text size increases
+ok public story address
+ok same public story after reload
+ok larger article survives reload
+ok article text size resets
+ok back to public radio
+ok public front address
+ok public section address and response
+ok return to unfiltered front
+ok reloaded front returns to radio
+ok scoped assets, focus and page errors
