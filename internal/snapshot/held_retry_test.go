@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,10 +27,16 @@ func TestCaptureInventoryRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			attempts := 0
+			attempts, capabilities := 0, 0
 			var first string
-			h := HTTPChunks{BaseURL: "https://host.invalid", ComputerID: "machine", Client: &http.Client{Transport: inventoryTransport(func(r *http.Request) (*http.Response, error) {
+			h := HTTPChunks{BaseURL: "https://host.invalid", ComputerID: "machine", Capability: func(context.Context) (string, error) {
+				capabilities++
+				return "fixture", nil
+			}, Client: &http.Client{Transport: inventoryTransport(func(r *http.Request) (*http.Response, error) {
 				attempts++
+				if r.Header.Get("Authorization") != "Bearer fixture" {
+					t.Fatal("missing fixture authorization")
+				}
 				defer r.Body.Close()
 				b, err := io.ReadAll(r.Body)
 				if err != nil {
@@ -58,13 +65,16 @@ func TestCaptureInventoryRefusal(t *testing.T) {
 				case "reset":
 					return nil, syscall.ECONNRESET
 				}
-				return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+				return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
 			})}}
 			ask := h.HoldsChunks
 			if tc.name == "restore" {
 				ask = h.RestorableChunks
 			}
 			held, err := ask(ctx, []string{"a", "b"})
+			if capabilities != 1 {
+				t.Fatalf("capability requested %d times", capabilities)
+			}
 			if attempts != tc.want {
 				t.Fatalf("attempts=%d want=%d err=%v", attempts, tc.want, err)
 			}

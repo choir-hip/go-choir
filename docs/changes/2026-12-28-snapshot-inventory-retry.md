@@ -17,3 +17,8 @@ All 76 top-level snapshot tests passed locally with go test -count=1
 ./internal/snapshot. The package test setup reduces PUT backoff to one
 millisecond. No live recovery, restore, or deployment proof yet.
 Revert the transport and tests to undo. No migration.
+
+The transport fixture now wraps the refused connection in the operating
+system's connect error, checks the fixture authorization header on every
+attempt and requires exactly one capability lookup. The full uncached
+snapshot package passed again in 27.452 seconds.
