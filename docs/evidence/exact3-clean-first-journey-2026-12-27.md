@@ -1,5 +1,26 @@
 # Clean Exact 3 first journey — Web proof (27 December 2026)
 
+## December 28 follow-up
+
+The December 27 record below preserves the original five-track sample,
+three tests, four upcoming rows and screenshots. Those counts describe
+that build only. The follow-up removed the cap and refreshes both lists
+on a move that leaves fewer than seven tracks ahead. Each route and cut
+can appear once. Playing the same track again moves its Heard row to
+the top. The reader refuses a missing or different route.
+
+Run `bun test mobile/Autoradio3/domain.test.ts` from the repo root.
+Build from mobile/Autoradio3 with `exact --static-web build . --out /tmp/k26web28`
+and run `STATIC_WEB=/tmp/k26web28 node regressions.mjs` there. FRONTEND
+can point to a separate frontend checkout with Playwright installed.
+The build reported 115 compiler warnings. Six domain tests and 15
+offline Chromium checks passed. See [domain results](exact3-clean-journey-2026-12-27/domain-20261228.log)
+and [fixture results](exact3-clean-journey-2026-12-27/fixtures-20261228.log).
+No live stale-response rerun or real playback proof for this change.
+An unchanged feed cannot supply additional tracks.
+
+## December 27 baseline
+
 First clean Exact 3 client slice, in local lane `k26-clean-journey` only
 (branch `k26-clean-journey`, base `be228e5c1a`). No production deployment,
 push, store action, account or server-data mutation occurred. This is the

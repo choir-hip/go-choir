@@ -222,7 +222,7 @@ component App:
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive readerOpen = top(nav).name == "reader"
   derive sourceReady = !pending(front) && !failed(front) && !pending(clips) && !failed(clips)
-  derive identityOk = resolved.route.bare == "" || resolved.route.bare == readerPage
+  derive identityOk = readerPage != "" && resolved.route.bare == readerPage
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960
   derive reduced = viewport.prefersReducedMotion
@@ -252,6 +252,15 @@ component App:
   task seedQueue when !seeded && prepared.length > 0:
     after(1, seedNow)
 
+  derive additions = prepared.filter(candidate => tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)
+
+  action appendFresh:
+    if seeded && sourceReady && additions.length > 0:
+      tracks = tracks.concat(additions)
+
+  task appendQueue when seeded && sourceReady && additions.length > 0:
+    after(1, appendFresh)
+
   action retrySources:
     refresh front
     refresh clips
@@ -277,7 +286,9 @@ component App:
   action advance(autoplay: bool):
     if index + 1 < tracks.length:
       if sounded:
-        heard = [current].concat(heard).slice(0, 8)
+        heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
+      if tracks.length - index - 2 < 7 && !pending(front) && !pending(clips):
+        retrySources()
       index = index + 1
       elapsed = 0
       duration = 0
@@ -288,7 +299,7 @@ component App:
       playSeq = playSeq + 1
     elif tracks.length > 0:
       if sounded:
-        heard = [current].concat(heard).slice(0, 8)
+        heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
       playing = false
       sounded = false
       status = "Finished"
@@ -300,7 +311,9 @@ component App:
   action playNow(to: number):
     if to >= 0 && to < tracks.length && to != index:
       if sounded:
-        heard = [current].concat(heard).slice(0, 8)
+        heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
+      if tracks.length - to - 1 < 7 && !pending(front) && !pending(clips):
+        retrySources()
       index = to
       elapsed = 0
       duration = 0
@@ -548,12 +561,12 @@ component App:
                     column padding=28 gap=12:
                       text "No story selected." font-family="ui-serif" font-size=22 color="#F4ECE2" testId="reader-empty"
                       button "Back to radio" press=closeReader testId="reader-empty-back"
-                  elif failed(resolved):
+                  elif failed(resolved) || (!pending(resolved) && !identityOk):
                     column padding=28 gap=12 testId="reader-failed":
                       text "The story could not be loaded." font-family="ui-serif" font-size=22 color="#F4ECE2"
                       text readerPage font-family="ui-monospace" font-size=12 color="#D6BEA6"
                       button "Try again" press=retryReader testId="reader-retry"
-                  elif pending(resolved) && blocks.length == 0:
+                  elif pending(resolved):
                     column padding=28 gap=10 testId="reader-loading":
                       text "Loading the story…" font-family="ui-serif" font-size=20 color="#D6BEA6"
                   else:
@@ -568,8 +581,6 @@ component App:
                         text `· ${resolved.publication.slug}` font-family="ui-monospace" font-size=11 color="#D6BEA6" line-clamp=1 testId="reader-slug"
                       if newerThanClip:
                         text `Newer article than this clip: clip source v${readerClipVersion} → resolved v${resolved.version.revision}.` font-family="system-ui" font-size=13 font-weight=600 color="#E8C67D" testId="reader-newer"
-                      if !identityOk:
-                        text "The resolved story does not match the requested source." font-family="system-ui" font-size=13 font-weight=600 color="#FF8577" role="alert" testId="reader-identity-warning"
                       box width="100%" height=1 background-color="rgba(223,172,84,0.22)" margin-top=2 margin-bottom=2 aria-hidden=true
                       if blocks.length == 0:
                         text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) font-family="ui-serif" font-size=18 line-height=1.62 color="#F4ECE2" testId="reader-content"

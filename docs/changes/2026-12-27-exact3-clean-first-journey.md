@@ -56,3 +56,10 @@ stale-response case was not rerun. Clip supply still determines queue depth.
 Recorded timestamps cannot verify shifted excerpts. Keep this prototype off
 production routes until fingerprint relocation and narrated refill are proved.
 Revert the queue change to restore the five-track sample.
+
+Review follow-up on December 28 fixed cross-route clip collisions, repeated
+Heard keys and reader identity refusal. A low queue refreshes on advance
+or row selection and appends new matches without replacing the active row.
+Six domain tests and 15 offline Chromium checks passed on the revised
+build with 115 warnings. The dated logs and hashes preserve both runs.
+Revert this follow-up to restore the one-shot queue.
