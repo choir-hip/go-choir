@@ -13,3 +13,10 @@ deep links and media identity. Check root and Exact 2 separately.
 Remaining error: the clean client is public radio and reader only. The
 desktop, sign-in, editing, voice input and other app workflows remain
 on their existing routes. No root replacement or framework migration here.
+
+During staging run 52289552688 two Paper health probes timed out around
+guest startup. Publication stopped pending recovery. The same script
+returned ready at three minutes and seven minutes on 583eee8e7299, with
+zero OOM kills, five intake polls by minute seven and no open alerts.
+No manual restart or preview swap occurred during the timeout. The cause
+of the timeout is unconfirmed.

@@ -683,7 +683,7 @@ def selftest():
         codes.append(rollback(*site, "--verify-url", url))
         check("F19 exact3 installs, checks and rolls back beside exact",
               [c for c, _ in codes] == [0, 0, 0]
-              and seen == ["/exact3/", "/exact3/p/choir-desk:root", 
+              and seen == ["/exact3/", "/exact3/p/choir-desk:root",
                            "/exact3/exact-app-modules/abc/index.mjs", "/"]
               and "e31" in read("root", "exact3-current", "shell.html")
               and "e32" in read("root", "exact3-previous", "shell.html")

@@ -302,7 +302,7 @@ a fixed-scheme card. Its contrast should survive. At large type, let badges
 wrap below the name. Open the launcher, player and article menu over body
 text. No underlying words should show through their controls.
 
-The [preview conversion](../../mobile/exact3-web/prepare.ts#L38) inserted
+The retired preview conversion at 583eee8e72 inserted
 “Reading mode” above the reader and Paper. The [shared action](../../mobile/AutoradioLab/members-reading.contract#L18)
 requires a non-browser reading surface. Omit the injected button on Web.
 Keep ordinary clicks, text selection and links. On phone preserve the
