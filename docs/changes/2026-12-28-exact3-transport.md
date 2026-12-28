@@ -91,3 +91,9 @@ passed. A later story stayed open across automatic advance and Back found
 its shifted row. Browser Back from Heard preserved the paused player and
 position. Physical devices and live automatic advance remain unverified.
 Revert this change and republish the previous preview to undo it.
+
+Public preview bfb9c4c1b7 passed 118 offline Chromium checks and 21 Bun tests.
+Chromium and WebKit both resolved a queued story on choir.news/exact3/,
+returned focus to the row and preserved selection and count without autoplay.
+See live-read-rows-20261228.log and read-queue-live-20261228.* in the clean journey
+evidence. Live automatic advance and physical devices remain unverified.
