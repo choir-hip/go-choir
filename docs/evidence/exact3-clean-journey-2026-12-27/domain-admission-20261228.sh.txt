@@ -1,0 +1,39 @@
+#!/bin/bash
+# Run from this revision's root with pinned Exact 3 on PATH under the Mac build lock.
+# Diagnostic copies only. Never package any transformed stage.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+echo "source $(git rev-parse HEAD)"
+echo "pinned $(cat mobile/exact3-web.pin)"
+here="$PWD/mobile/Autoradio3"
+stage="$work/app"
+mkdir "$stage"
+cp -R "$here"/{app.json,app.contract,assets,themes} "$stage/"
+node "$here/theme-data.mjs" "$stage/app.contract"
+cp "$here"/../AutoradioLab/{reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts "$stage/"
+for file in app cut briefing; do
+  sed 's|\.\./AutoradioLab/|./|g' "$here/$file.ts" >"$stage/$file.ts"
+done
+for step in extensionless internal-helper no-audio; do
+  case "$step" in
+    extensionless) perl -pi -e 's{(from [\x27"]\./[\w-]+)\.ts([\x27"])}{$1$2}g' "$stage"/*.ts ;;
+    internal-helper) perl -pi -e 's/^export function prepareClips/function prepareClips/' "$stage/app.ts" ;;
+    no-audio)
+      cat >"$stage/cut.ts" <<'TS'
+export function playableClip(record: string) { return null }
+export function readCut(record: string, key: string, words: string, voice: string) {
+  return {key, url:"", seconds:0, reason:"Diagnostic only. Audio unavailable."}
+}
+TS
+      ;;
+  esac
+  for host in web ios android; do
+    rc=0
+    exact check "$host" "$stage" >"$work/check" 2>&1 || rc=$?
+    echo "$step exact check $host exit=$rc"
+    if [ "$rc" != 0 ]; then
+      grep -E '^  \[check.finding\]| TS[0-9]+' "$work/check" | sed -E 's|^/.*/app/||' || exit 1
+    fi
+  done
+done

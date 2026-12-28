@@ -132,3 +132,14 @@ docs/evidence/exact3-clean-journey-2026-12-27. A background failure can
 leave the retained edition visible until exit. Same-tick re-entry, reader
 overlay during refill and physical device behavior remain unverified.
 Undo with scripts/deploy-exact-web --site exact3 --rollback.
+
+### Native queue lookup
+
+Read the matched track with Array.at instead of a computed property.
+Every index comes from traversing that same array. All 26 Bun tests passed.
+The disposable domain-admission-20261228 probe and domain-before/after
+logs in docs/evidence/exact3-clean-journey-2026-12-27 show the iOS check
+passing only with extensionless imports, an internal helper and all audio
+refused in the diagnostic copy. Android still refuses seek, scroll and two
+gradients. The real audio imports still block native admission. The probe
+never packages the diagnostic copy. Revert and republish to undo.
