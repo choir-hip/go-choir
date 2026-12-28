@@ -1,0 +1,8 @@
+pass: Built 9 files
+note: early presses in index.html, read/index.html: a press runs no action before the page's script has run
+warning: app.contract:469:19: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: app.contract:489:19: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: app.contract:581:17: [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+warning: run `exact check web` to read 114 compiler warnings
+Other pages carry the views of: reader. See route_loading in --json
+Largest page: read/index.html, 142.7 kB, 32.8 kB compressed

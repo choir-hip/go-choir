@@ -1,0 +1,21 @@
+---
+date: 2026-12-28
+title: Read public summaries between verified podcast clips in clean Exact 3
+class: orange
+---
+What: The off-route Web client keeps one entry per distinct front route.
+It reads the public headline and dek with Heart when no usable fingerprint
+is supplied. The reader opens the canonical publication. The shared voice
+catalogue now lives separately from device preferences.
+Why: Podcast coverage alone left three upcoming rows on a 100-story front.
+Proof: The same public inputs produced 99 upcoming rows with no external
+media requests before Play. Eleven Bun tests, 65 shared voice checks and
+26 Chromium checks passed. With the catalogue returning 503, Chromium
+played two successive summaries using local Mesm assets and showed seven
+upcoming rows at launch. See [logs](../evidence/exact3-clean-journey-2026-12-27/captures.sha256).
+The build reported 114 warnings. No live activation, physical phone,
+Safari, authenticated queue or full-article speech proof. Different routes
+can still describe the same event. A refused range remains a visible error.
+Replaced: Clip-only queue supply and direct dependence on account settings
+for browser voice metadata.
+Undo: Revert the summary change, including the catalogue extraction.

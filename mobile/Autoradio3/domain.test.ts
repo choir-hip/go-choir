@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prepareQueue, presentBlocks } from './app.ts';
+import { prepareClips, presentBlocks } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -20,7 +20,7 @@ const clips = (version: number, route: string, id = 'clip-1') => ({
 });
 
 test('clip source version stays separate from the front article revision', () => {
-  const queue = prepareQueue(front(4, '/pub/texture/caricom') as never, clips(3, '/pub/texture/caricom') as never);
+  const queue = prepareClips(front(4, '/pub/texture/caricom') as never, clips(3, '/pub/texture/caricom') as never);
   expect(queue).toHaveLength(1);
   expect(queue[0].clipVersion).toBe(3);
   expect(queue[0].articleRevision).toBe(4);
@@ -28,7 +28,7 @@ test('clip source version stays separate from the front article revision', () =>
 });
 
 test('empty front/clip overlap produces no queue and no invented track', () => {
-  const queue = prepareQueue(front(1, '/pub/texture/front-only') as never, clips(1, '/pub/texture/clip-only') as never);
+  const queue = prepareClips(front(1, '/pub/texture/front-only') as never, clips(1, '/pub/texture/clip-only') as never);
   expect(queue).toEqual([]);
 });
 
@@ -45,7 +45,7 @@ test('front order survives beyond the sample, with one entry per route and clip'
   const routes = Array.from({ length: 12 }, (_, i) => '/pub/test/' + i);
   const stories = routes.flatMap(r => front(2, r).stories);
   const matches = routes.flatMap(r => clips(1, r, r).clips).reverse();
-  const queue = prepareQueue({stories: [stories[0], ...stories, ...front(1, '/alias').stories]},
+  const queue = prepareClips({stories: [stories[0], ...stories, ...front(1, '/alias').stories]},
     {generated_at: '', clips: [...matches, ...clips(1, '/alias', routes[0]).clips]});
   expect(queue.map(t => t.route)).toEqual(routes);
   expect(queue.slice(1).length).toBeGreaterThanOrEqual(7);
@@ -56,12 +56,12 @@ test('malformed cuts cannot take a route or fall through to full episodes', () =
   const good = clips(1, r, 'good').clips[0];
   const bad = [{start: -1}, {end: 10}, {end: NaN}, {start: Infinity}, {clip_id: ''}]
     .map(fields => ({...good, clip_id: 'bad', ...fields}));
-  expect(prepareQueue(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
-  expect(prepareQueue(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
+  expect(prepareClips(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
+  expect(prepareClips(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
 });
 
 test('fall through to a distinct cut when a previous route used the first ID', () => {
   const stories = ['/a', '/b', '/b'].flatMap(r => front(1, r).stories);
   const cuts = [['/a','x'], ['/b','x'], ['/b','y'], ['/b','z']].flatMap(([r,id]) => clips(1,r,id).clips);
-  expect(prepareQueue({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
+  expect(prepareClips({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
 });

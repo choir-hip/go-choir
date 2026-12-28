@@ -9,36 +9,8 @@ import { defaultVoicePreviewer, type VoicePreviewer } from './voice-demo.ts';
 
 export const VOICE_CHOICE_FILE = 'app:/data/voice-choice.json';
 
-export type VoiceAccent = 'us' | 'uk';
-export type VoiceEngine = 'heart-v3' | 'phonon';
-export type Voice = Readonly<{
-  id: string; label: string; accent: VoiceAccent; engine: VoiceEngine; sampleRateHz: 24000;
-  gainDb: number;
-  /** Silence kept before every sentence after the first. Not used when `trailingGapScale` is 1. */
-  leadingSilenceMs: number;
-  /** The share of a sentence's trailing silence kept before the next one; 1 is plain concatenation. */
-  trailingGapScale: number;
-  /** May be named by a multi-voice script (resolveSpeakerVoice). */
-  multiVoiceReady: true;
-}>;
-
-const voice = (id: string, label: string, accent: VoiceAccent, engine: VoiceEngine, gainDb: number, trailingGapScale: number): Voice =>
-  Object.freeze({ id, label, accent, engine, sampleRateHz: 24000 as const, gainDb, leadingSilenceMs: 20, trailingGapScale, multiVoiceReady: true as const });
-
-const HEART = voice('heart', 'Heart', 'us', 'heart-v3', 2.4, 1);
-export const VOICES: readonly Voice[] = Object.freeze([
-  HEART,
-  voice('wren', 'Wren', 'us', 'phonon', 1.4, 0.787),
-  voice('everly', 'Everly', 'us', 'phonon', 1.7, 0.741),
-  voice('hadley', 'Hadley', 'us', 'phonon', 2.2, 0.496),
-  voice('miles', 'Miles', 'us', 'phonon', 2.8, 0.597),
-  voice('trevor', 'Trevor', 'us', 'phonon', 1.2, 0.905),
-  voice('bryony', 'Bryony', 'uk', 'phonon', 0.1, 0.75),
-  voice('maeve', 'Maeve', 'uk', 'phonon', 1.4, 0.756),
-  voice('edwin', 'Edwin', 'uk', 'phonon', -1.8, 0.92),
-  voice('hugh', 'Hugh', 'uk', 'phonon', -1.8, 0.898),
-]);
-export const DEFAULT_VOICE_ID = HEART.id;
+import { VOICES, DEFAULT_VOICE_ID, HEART, known, resolveVoice, type Voice } from './voice-catalog.ts';
+export { VOICES, DEFAULT_VOICE_ID, resolveVoice, type Voice, type VoiceAccent, type VoiceEngine } from './voice-catalog.ts';
 
 /** The listening preference for natural DJ rotation: no single pinned voice. Stored as voice-choice.json {"v":1,"voice":"auto"}. */
 export const AUTO_VOICE_ID = 'auto';
@@ -60,8 +32,7 @@ export const NATIVE_VOICE_MAP: Readonly<Record<string, { iosKokoro: string; andr
   hugh: Object.freeze({ iosKokoro: 'bm_lewis', androidSlot: 9 }),
 });
 
-const known = (id: unknown): Voice | undefined => VOICES.find((v) => v.id === id);
-export const resolveVoice = (id: unknown): Voice => known(id) ?? HEART;
+
 
 // The choice in memory, so a Play tap on Exact Web can open speech with the listener's voice synchronously (the audio device must open
 // inside the tap's turn, before any await). Kept under the account generation: a sign-out resets it to natural rotation even before the file wipe runs.

@@ -410,3 +410,13 @@ NOTICE, v3, pv and voices. The verifier reads COMPACT_ROTATION_CAST and
 the same pinned assets as scripts/deploy-mesm-tts. Keep generated engine
 glue outside that directory. A successful check establishes file integrity
 only. Test actual offline rotation and speech on the signed build separately.
+
+### Clean Exact 3 Web summary experiment, December 28
+
+The isolated browser entry uses the same loader, Heart gain and sentence
+joins as Exact 2. Pure voice metadata is in `voice-catalog.ts`, re-exported
+through `voice-choice.ts` for existing callers. This avoids bringing account
+storage and preview code into the public renderer. For the selected title
+and dek only, `briefing.ts` produces a 24 kHz mono WAV for the same object
+URL lifecycle as verified excerpts. It buffers the summary and checks abort
+between sentences. This is not full-document streaming.

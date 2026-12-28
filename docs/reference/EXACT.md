@@ -1262,3 +1262,10 @@ Run `bun test mobile/Autoradio3` and
 Bun, FFmpeg and the frontend Playwright installation. The fixture uses
 speech-shaped noise and blocks outside requests. Trusted sources have
 page privileges. This is a public-only client without account support.
+
+The subsequent clean Web summary fixture also requires MESM_ROOT pointing
+to the local pinned Mesm tree including v3. Chromium intercepts /mesm-tts/
+there. Only use local pinned assets. Serve .js and .mjs as JavaScript.
+A front story without a usable fingerprint now has a labeled spoken
+headline or summary. The old clip-only overlap counts describe the prior
+experiment.

@@ -34,25 +34,33 @@ async function fixturePage(context) {
 
 const browser = await chromium.launch({ headless: true });
 try {
-  // 1. Empty overlap: both public reads succeed, but no story has a clip and no clip has a front story.
+  // Exercise the public summary path with a failed clip catalogue and real Heart assets.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await fixturePage(context);
-    await page.route('**/api/platform/publications/front**', (route) => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ stories: [{ title: 'Front only', dek: '', latest_revision: 1, route: { bare: '/pub/texture/front-only', permalink: '/pub/texture/front-only/v1' } }] }),
-    }));
-    await page.route('**/api/platform/podcast-clips**', (route) => route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ generated_at: '2026-12-27T20:09:00Z', clips: [] }),
-    }));
-    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-testid="radio-no-overlap"]', { timeout: 15000 });
-    check((await page.locator('[data-testid="radio-no-overlap"]').innerText()).includes('No public clips'), 'empty overlap: UI states no overlap instead of loading forever');
-    check(await page.locator('[data-testid="radio-onair-title"]').count() === 0, 'empty overlap: no invented track');
-    check(await page.locator('[data-testid="radio-next-empty"]').count() === 1, 'empty overlap: empty Playing Next is explicit');
+    const stories = Array.from({length:8}, (_, i) => {
+      const bare = '/pub/texture/summary-' + i;
+      return {title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
+    });
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({json:{stories}}));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
+    if (staticRoot) {
+      const root = path.resolve(process.env.MESM_ROOT);
+      await page.route(base + '/mesm-tts/**', r => {
+        const file = path.resolve(root, new URL(r.request().url()).pathname.slice('/mesm-tts/'.length));
+        if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) return r.abort();
+        return r.fulfill({path:file, contentType: (file.endsWith('.mjs') || file.endsWith('.js')) ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream'});
+      });
+    }
+    await page.goto(base + '/');
+    await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
+    check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'seven upcoming summaries despite failed podcast catalogue');
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
+    check(await page.locator('audio').evaluate(a=>a.duration>1 && a.src.startsWith('blob:')), 'real local Mesm summary advances');
+    await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1});
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
+    check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
     await context.close();
   }
 
@@ -249,7 +257,7 @@ try {
       clip_id: 'clip-fixture-old-version',
       story: { route, version: 3, title: 'Fixture story' },
       show: 'Fixture Show', episode_title: 'Fixture episode',
-      audio_url: 'https://media.example/fixture.mp3', duration_seconds: 60, start: 5, end: 20,
+      fingerprint, audio_url: 'https://media.example/fixture.mp3', duration_seconds: 60, start: 5, end: 20,
       quote: 'Fixture quote for the version regression.',
     }] };
     const resolvedFixture = {

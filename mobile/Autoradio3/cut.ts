@@ -1,8 +1,17 @@
 import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
 import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
 
+import { renderBriefing } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
 type Cut = { key: string; url: string; seconds: number; reason: string };
+
+export function playableClip(record: string) {
+  const clip = parsePodcastClip(record);
+  if (!clip || !clip.fingerprint || !usableFingerprint(clip.fingerprint) ||
+      clip.fingerprint.start < 0 || clip.fingerprint.end - clip.fingerprint.start > 900 ||
+      new URL(clip.audioURL).protocol !== 'https:') return null;
+  return clip;
+}
 
 // The selected row owns the only cut. The queue itself holds no media bytes.
 export function createCutSource(locate: Locate) {
@@ -14,13 +23,22 @@ export function createCutSource(locate: Locate) {
     if (url) URL.revokeObjectURL(url);
     url = '';
   }
-  async function read(record: string, key: string): Promise<Cut> {
+  async function read(record: string, key: string, words = ''): Promise<Cut> {
     dispose();
     const refused = (reason: string) => ({ key, url: '', seconds: 0, reason });
-    const clip = parsePodcastClip(record);
-    if (!clip || !usableFingerprint(clip.fingerprint) || !clip.fingerprint ||
-        clip.fingerprint.start < 0 || clip.fingerprint.end - clip.fingerprint.start > 900 ||
-        new URL(clip.audioURL).protocol !== 'https:') return refused('No verifiable excerpt.');
+    if (!record && words.trim()) {
+      const owner = active = new AbortController();
+      try {
+        const bytes = await renderBriefing(words, owner.signal);
+        if (owner !== active) return refused('Selection changed.');
+        url = URL.createObjectURL(new Blob([bytes], {type:'audio/wav'}));
+        return { key, url, seconds:(bytes.length-44)/48000, reason:'' };
+      } catch {
+        return refused('Could not read this summary.');
+      }
+    }
+    const clip = playableClip(record);
+    if (!clip) return refused('No verifiable excerpt.');
     const owner = active = new AbortController();
     try {
       const result = await locate(clip, owner.signal);
