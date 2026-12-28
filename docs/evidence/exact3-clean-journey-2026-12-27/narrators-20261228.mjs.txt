@@ -1,0 +1,45 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
+try {
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(15000)
+ const id=t=>page.getByTestId(t)
+ const base='https://choir.news/exact3/'
+ if(process.env.STATIC_WEB) await page.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ let weights=[]
+ page.on('request',r=>{const p=new URL(r.url()).pathname;if(p.startsWith('/mesm-tts/voices/'))weights.push(p)})
+ await page.goto(base,{waitUntil:'domcontentloaded'})
+ await id('radio-onair-title').waitFor()
+ await id('bar-mark').click()
+ await id('voice-menu').click()
+ await id('voice-maeve').click()
+ await id('menu-close').click()
+ await page.reload({waitUntil:'domcontentloaded'})
+ await id('bar-mark').click()
+ await id('voice-menu').click()
+ if(await id('voice-maeve').getAttribute('aria-pressed')!=='true'||weights.length||await page.locator('audio').count())throw Error('choice changed or media requested')
+ await id('menu-close').click()
+ console.log(browser.browserType().name(),'public front, Maeve saved, no autoplay or voice request PASS')
+ // Force the public front down its summary path without relying on clip availability.
+ await page.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}))
+ await page.reload()
+ await id('radio-onair-title').waitFor()
+ await id('radio-play').click()
+ await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0.15,null,{timeout:30000})
+ if(weights.length!==1||!weights[0].endsWith('/maeve.pdn'))throw Error('unexpected weights '+weights)
+ console.log(browser.browserType().name(),'empty clip fixture, public Maeve weights and running audio PASS')
+ const active=await page.locator('audio').elementHandle()
+ const before=await active.evaluate(a=>[a.currentSrc,a.currentTime])
+ for(const key of ['bar-mark','voice-menu','voice-miles','menu-close'])await id(key).click()
+ if(!await active.evaluate((a,[src,t])=>a===document.querySelector('audio') && !a.paused && a.currentSrc===src && a.currentTime>t,before)||weights.length!==1)throw Error('voice change disturbed playback')
+ await id('radio-next').click()
+ await page.waitForFunction(src=>document.querySelector('audio')?.currentSrc!==src && document.querySelector('audio')?.currentTime>0.1,before[0],{timeout:30000})
+ if(weights.length!==2||!weights[1].endsWith('/miles.pdn'))throw Error('missing Miles')
+ console.log(browser.browserType().name(),'same moving Maeve audio, Miles loads on Next PASS')
+} finally {await browser.close()}

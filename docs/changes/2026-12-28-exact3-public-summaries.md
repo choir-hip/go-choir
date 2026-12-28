@@ -50,3 +50,10 @@ audio. Changing the preference alone loads no weights. Heart remains the
 default. The loader test failed before this change and now passes for ten
 IDs and an unknown ID. Browser and live proof pending. Revert and publish
 the prior preview to undo.
+
+At a06bf0a100 the offline Chromium suite passed 121 checks and Bun passed 22
+tests. Using the local package with public resources, Chromium and WebKit
+both kept Maeve playing during a change to Miles, then loaded Miles on Next.
+The probe supplies an empty clip catalogue for this playback check. See
+narrators-20261228.log and its companion script in the clean journey evidence.
+No phone or listening-quality result is implied.

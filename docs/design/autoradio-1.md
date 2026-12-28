@@ -477,3 +477,9 @@ now a separate action. If the audio advances, leave the open article and
 its scroll position alone. On Back, return focus to the same story by
 identity even when its row moved. If the story is now on air, use the
 on-air Read story button. Never substitute a different row at the old index.
+
+In Simplex, Next narration shows the saved voice. Open it to choose from
+the shared catalogue. A new selection, retry or replay takes the saved voice.
+Keep an already requested briefing intact, including while loading or paused.
+Changing voices never starts playback or downloads a model by itself.
+Podcast excerpts keep their recorded speakers.

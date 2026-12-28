@@ -1,0 +1,40 @@
+Local packaged a06bf0a100cbc5662ccefae87ff5140f756f98e5 with public front and assets. Empty clip catalogue intercepted for playback.
+chromium public front, Maeve saved, no autoplay or voice request PASS
+chromium empty clip fixture, public Maeve weights and running audio PASS
+chromium same moving Maeve audio, Miles loads on Next PASS
+webkit public front, Maeve saved, no autoplay or voice request PASS
+webkit empty clip fixture, public Maeve weights and running audio PASS
+webkit same moving Maeve audio, Miles loads on Next PASS
+Public /mesm-tts/ assets matched verifyMesmAsset (bytes and SHA-256)
+verified LICENSE 11358
+verified NOTICE 1886
+verified v3/paradee.mjs 5605
+verified v3/engine/pdn.mjs 6140
+verified v3/engine/pdn.wasm 208710
+verified v3/engine/pdn_r.wasm 217039
+verified v3/frontend/plx2.mjs 19308
+verified v3/frontend/plx2_nn.wasm 10897
+verified v3/frontend/us.plx2 487707
+verified v3/frontend/misaki_lite.mjs 24562
+verified v3/frontend/misaki.js 1568
+verified v3/frontend/espeak_chain.mjs 1240
+verified v3/frontend/tokenizer.mjs 864
+verified v3/frontend/tokenizer.json 3497
+verified v3/models/v3.pdn 929992
+verified pv/engine/pdn.mjs 7372
+verified pv/engine/pdn.wasm 149288
+verified pv/engine/pdn_r.wasm 149486
+verified voices/wren.pdn 5753308
+verified voices/everly.pdn 5753308
+verified voices/hadley.pdn 5753308
+verified voices/miles.pdn 5753308
+verified voices/trevor.pdn 5753308
+verified voices/bryony.pdn 5753308
+verified voices/maeve.pdn 5753308
+verified voices/edwin.pdn 6914412
+verified voices/hugh.pdn 5753308
+Local Chromium offline fixtures
+ok: choosing Hadley preserves paused narration without loading weights
+ok: saved narrator survives reload without autoplay
+ok: next briefing plays using the selected Hadley weights
+offline fixtures: PASS (live stale-response test excluded)
