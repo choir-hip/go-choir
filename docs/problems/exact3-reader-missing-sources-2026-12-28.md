@@ -17,3 +17,12 @@ Filtering internal stories before numbering can shift every later citation.
 Preserve gaps, combine numbers on duplicate pages and never invent a number
 for a source without one. The seven observed versions are the positions in
 docs/evidence/front-new-pairs-20261228.md, pinned reference check.
+
+### Source context
+
+The clean ArticleReference omits PublicationReference.excerpt. A host-only
+title repeats the host and loses the supporting passage. Source identity,
+numbering and presentation are separate decisions. Keep the existing
+destination and number checks, then reuse the shared reader formatter.
+Exercise absent text, a host title, and a real headline with an excerpt.
+Internal story navigation and inline marks remain separate gaps.

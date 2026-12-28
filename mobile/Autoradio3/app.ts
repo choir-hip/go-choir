@@ -1,3 +1,4 @@
+import { headlineAndRest } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
 // and podcast clips are joined by their canonical story route, and the
 // resolved canonical render model is reduced to display blocks. No protocol
@@ -158,11 +159,11 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   return rows;
 }
 
-type ArticleReference = { citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
-type ReaderSource = { numbers: string; url: string; host: string; title: string };
+type ArticleReference = { excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
+type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
 export function presentSources(refs: ArticleReference[] | null): ReaderSource[] {
-  const pages = new Map<string, { url: string; host: string; title: string; marks: Set<number> }>();
+  const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();
   for (const ref of refs ?? []) {
     if (ref.kind !== 'cited' || ref.target_kind !== 'external' || !ref.url) continue;
     let target: URL;
@@ -170,7 +171,7 @@ export function presentSources(refs: ArticleReference[] | null): ReaderSource[] 
     if (target.protocol !== 'https:' || target.username || target.password) continue;
     const key = target.host.replace(/^www[.]/, '') + target.pathname.replace(/[/]+$/, '') + target.search;
     const page = pages.get(key) ?? {
-      url: target.href, host: target.host, title: ref.title?.trim() || target.host, marks: new Set<number>(),
+      url: target.href, host: target.host, ...headlineAndRest(ref.title ?? '', target.hostname, ref.excerpt ?? '', [], target.href), marks: new Set<number>(),
     };
     for (const n of ref.citation_numbers ?? []) {
       if (Number.isSafeInteger(n) && n > 0) page.marks.add(n);

@@ -583,9 +583,9 @@ try {
         render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }],
       },
       references: [
-        { kind: 'cited', target_kind: 'external', title: 'Later source', url: 'https://later.example/report', citation_numbers: [4] },
+        { kind: 'cited', target_kind: 'external', title: 'later.example', excerpt: 'A second report. Details follow.', url: 'https://later.example/report', citation_numbers: [4] },
         { kind: 'cited', target_kind: 'story', title: 'Internal', citation_numbers: [1] },
-        { kind: 'cited', target_kind: 'external', title: 'Source report', citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
+        { kind: 'cited', target_kind: 'external', title: 'Source report', excerpt: 'The measured gain was 175 ms.', citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
         { kind: 'cited', target_kind: 'external', title: 'Unsafe', url: 'javascript:alert(1)' },
       ],
       citations: [],
@@ -604,6 +604,8 @@ try {
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     const source = page.getByTestId('reader-reference-0');
+    const laterText = await page.getByTestId('reader-reference-1').innerText();
+    check((await source.innerText()).includes('The measured gain was 175 ms.') && laterText.split('A second report.').length === 2 && laterText.includes('Details follow.'), 'source context preserves excerpts and uses a host-only headline once');
     await source.waitFor({timeout:3000});
     check(await source.getAttribute('href') === 'https://news.example/report' &&
       await source.getAttribute('target') === '_blank' && (await source.innerText()).toLowerCase().includes('news.example') &&

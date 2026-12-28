@@ -1,3 +1,5 @@
+import { bareHost, clean, cleanExcerpt, headlineAndRest, hostKey, safeUrl } from './reader-source-text.ts';
+export { cleanExcerpt, headlineOf, safeUrl } from './reader-source-text.ts';
 // The reader's one list of "Sources & related stories", in shared code for both platforms. It joins what a story cites (Slice A's `PublicationBundle.references`, or for an older bundle the
 // `sources` the reader builds from the citations) with the stories the related route answers, so a story that is both cited and related is ONE row (kind "both"). Every row has a headline and a short
 // excerpt, never just a host: a title that is empty or only the host takes its headline from the excerpt, a quote or the URL's slug. The page shows the first COLLAPSED_REFS rows and the rest on a tap;
@@ -7,8 +9,6 @@ import { artworkAddress, storyImage } from './artwork.ts';
 export const COLLAPSED_REFS = 6;
 /** The most cited rows the collapsed view prefers when both kinds exist; related rows get at least the rest (2 when there are 2). */
 const CITED_FIRST = 4;
-const HEADLINE_MAX = 90;
-const EXCERPT_MAX = 240;
 
 export type Ref = {
   key: string; kind: string; targetKind: string; title: string; excerpt: string; url: string; host: string; route: string;
@@ -20,11 +20,7 @@ type Related = { address: string; title: string; dek: string; imageUrl: string; 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const clean = (s: string): string => s.replace(/[\s ]+/g, ' ').trim();
 
-/** An http(s) URL, or '' (a reference's URL comes from the server and is opened in the page's web layer). */
-export const safeUrl = (u: string): string => (/^https?:\/\/[^\s]+$/i.test(u.trim()) ? u.trim() : '');
-const hostKey = (h: string): string => h.trim().toLowerCase().replace(/^www\./, '');
 function hostOfUrl(u: string): string { const m = /^https?:\/\/([^/?#:]+)/i.exec(u); return m ? hostKey(m[1]) : ''; }
 /** scheme, `www.`, fragment and a trailing slash do not tell two pages apart. */
 export function urlKey(u: string): string {
@@ -44,52 +40,6 @@ function storyRouteOfUrl(u: string): string {
 }
 const addressOfRoute = (route: string): string => { const r = route.trim().replace(/^\/+/, ''); return r === '' ? '' : `pub:${r}`; };
 
-function cutWord(s: string, max: number): { head: string; used: number } {
-  if (s.length <= max) return { head: s, used: s.length };
-  let i = s.lastIndexOf(' ', max);
-  if (i < max / 2) i = max;
-  return { head: s.slice(0, i).replace(/[\s,;:–—-]+$/, ''), used: i };
-}
-/** The excerpt as the page shows it: one line of text, at most EXCERPT_MAX characters, cut at a word with an ellipsis. */
-export function cleanExcerpt(s: string): string {
-  const t = clean(s);
-  if (t.length <= EXCERPT_MAX) return t;
-  return `${cutWord(t, EXCERPT_MAX).head}…`;
-}
-/** The first sentence or clause of a text, at most HEADLINE_MAX characters, and how much of the text it consumed. */
-function firstClause(text: string): { head: string; used: number } {
-  const m = /^(.+?[.!?…]["'”’)]*)(?:\s|$)/.exec(text);
-  const sentence = m ? m[1] : text;
-  if (sentence.length <= HEADLINE_MAX) return { head: sentence, used: sentence.length };
-  const window = sentence.slice(0, HEADLINE_MAX + 1);
-  const at = Math.max(window.lastIndexOf(', '), window.lastIndexOf('; '), window.lastIndexOf(': '), window.lastIndexOf(' – '), window.lastIndexOf(' — '));
-  if (at >= 30) return { head: window.slice(0, at), used: at + 1 };
-  const cut = cutWord(sentence, HEADLINE_MAX);
-  return { head: `${cut.head}…`, used: cut.used };
-}
-function slugHeadline(url: string): string {
-  const path = safeUrl(url).replace(/^https?:\/\/[^/]+/i, '').replace(/[?#].*$/, '');
-  const segs = path.split('/').filter((x) => x !== '');
-  for (let i = segs.length - 1; i >= 0; i--) {
-    let seg = segs[i]; try { seg = decodeURIComponent(seg); } catch { /* keep */ }
-    const words = seg.replace(/\.[a-z0-9]{2,5}$/i, '').split(/[-_+]+/).filter((w) => w !== '');
-    if (words.length >= 2 && words.some((w) => /[a-z]{3,}/i.test(w))) { const t = words.join(' '); return t.charAt(0).toUpperCase() + t.slice(1); }
-  }
-  return '';
-}
-const bareHost = (title: string, host: string): boolean => { const t = hostKey(title); return t === '' || t === 'source' || (host !== '' && t === hostKey(host)) || /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(t); };
-
-/** The headline and the rest of the excerpt: a real title stays; an empty one, or a bare host, is taken from the excerpt (or the first quote), then the URL's slug, then the host. */
-function headlineAndRest(title: string, host: string, excerpt: string, quotes: string[], url: string): { title: string; excerpt: string } {
-  const t = clean(title);
-  const text = clean(excerpt) !== '' ? clean(excerpt) : clean(quotes[0] ?? '');
-  if (!bareHost(t, host)) return { title: t, excerpt: cleanExcerpt(text) };
-  if (text !== '') { const c = firstClause(text); return { title: c.head, excerpt: cleanExcerpt(text.slice(c.used)) }; }
-  const slug = slugHeadline(url);
-  if (slug !== '') return { title: slug, excerpt: '' };
-  return { title: t !== '' && t !== 'Source' ? t : host !== '' ? host : 'Source', excerpt: '' };
-}
-export function headlineOf(title: string, host: string, excerpt: string, quotes: string[], url: string): string { return headlineAndRest(title, host, excerpt, quotes, url).title; }
 
 function formatPodcastTime(sec: number): string {
   const total = Math.floor(sec);

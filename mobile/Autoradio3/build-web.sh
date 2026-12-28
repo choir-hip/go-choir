@@ -7,9 +7,9 @@ out=${1:?usage: build-web.sh output-directory}
 case "$out" in /*) ;; *) out="$PWD/$out";; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-cp -R "$here"/{app.ts,app.json,app.contract,assets,themes} "$stage/"
-cp "$here"/../AutoradioLab/{clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts "$stage/"
-for file in cut briefing; do
+cp -R "$here"/{app.json,app.contract,assets,themes} "$stage/"
+cp "$here"/../AutoradioLab/{reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts "$stage/"
+for file in app cut briefing; do
   sed 's|\.\./AutoradioLab/|./|g' "$here/$file.ts" >"$stage/$file.ts"
 done
 "${EXACT3:-exact}" --static-web build "$stage" --out "$out"

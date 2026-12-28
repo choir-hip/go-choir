@@ -73,8 +73,8 @@ test('reader keeps distinct safe external citations in published order', () => {
   expect(presentSources([ref, {...ref,url:'https://news.example/a'}, {...ref,url:'javascript:alert(1)'},
     {...ref,url:'https://name:pass@news.example/a'}, {...ref,target_kind:'story'}, {...ref,kind:'related',url:'https://other.example/'},
     {...ref,url:'https://next.example/b',title:''}])).toEqual([
-      {url:'https://news.example/a',host:'news.example',title:'Original',numbers:''},
-      {url:'https://next.example/b',host:'next.example',title:'next.example',numbers:''},
+      {url:'https://news.example/a',host:'news.example',title:'Original',numbers:'',excerpt:''},
+      {url:'https://next.example/b',host:'next.example',title:'next.example',numbers:'',excerpt:''},
     ]);
   expect(presentSources([])).toEqual([]);
   expect(presentSources(null)).toEqual([]);
@@ -88,4 +88,14 @@ test('citation order preserves gaps and joins repeated pages without inventing n
     {...ref,url:'https://www.news.example/story/#part',citation_numbers:[4,5]},
   ]);
   expect(rows.map(r => [r.host,r.numbers])).toEqual([['second.example','2'],['news.example','4, 5, 7'],['other.example','']]);
+});
+
+test('published source context keeps real titles and uses a host-only excerpt once', () => {
+  const source = {kind:'cited', target_kind:'external', url:'https://news.example/report', title:'news.example'};
+  const excerpt = 'A test on 640 CPUs.   The measured gain was 175 ms.';
+  const [first, second] = presentSources([{...source,excerpt}, {...source,url:source.url+'2',title:'Measurements',excerpt}]);
+  expect(first.title).toBe('A test on 640 CPUs.');
+  expect(first.excerpt).toBe('The measured gain was 175 ms.');
+  expect(second.title).toBe('Measurements');
+  expect(second.excerpt).toBe('A test on 640 CPUs. The measured gain was 175 ms.');
 });
