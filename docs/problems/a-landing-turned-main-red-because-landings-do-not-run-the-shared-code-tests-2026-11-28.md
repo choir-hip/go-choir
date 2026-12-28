@@ -36,3 +36,11 @@ Two things are wrong, and only the first is fixed.
 - Seen on the first real run: the CI-shaped suite takes about six minutes here (365 s of tests), not the 20 s `ci.yml` says. Whether a runner is faster is not checked.
 - Open: the run with Exact present, as a lane runs it. It needs the build tree's Exact checkout and `scripts/sync-exact-package.sh` in the copy, and would add those minutes to a landing or need the Mac build lock to run beside the suites. A test that fails only where Exact is present still reaches main unseen.
 - The symbol test no longer runs in CI, so CI does not guard against a new blank icon. Only a `bun test` in a lane or the build tree does. The open run above is what would catch it.
+
+### Clean client coverage, December 28
+
+Changing mobile/Autoradio3/app.contract returned mobile=false. The
+local fallback also skipped the clean client and its packaging input
+(two failing self-tests). Release-time tests alone leave a main landing
+unprotected. Include both clients in the same named CI step and the
+scratch run. Static browser and device checks remain separate.

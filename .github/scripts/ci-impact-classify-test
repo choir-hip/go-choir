@@ -121,6 +121,9 @@ assert_output nix-docs-and-dev-scripts-do-not-select-it $'docs/problems/x.md\nsc
 # native interface it types against, or the workflow that wires it changes, and not for Swift only, docs or the Go side.
 assert_output mobile-shared-code $'mobile/AutoradioLab/signin-sheet.ts\n' \
   'mobile=true' 'go=false' 'frontend=false' 'docs_only=false'
+# Failure list: a clean client or its build input changes without the shared suite.
+assert_output clean-reader $'mobile/Autoradio3/app.contract\n' 'mobile=true'
+assert_output clean-packager $'scripts/build-exact3-web\n' 'mobile=true'
 assert_output mobile-contract-file $'mobile/AutoradioLab/account.contract\n' 'mobile=true'
 assert_output mobile-interface $'mobile/exact-package/exact.json\nmobile/scripts/gen-exact-interface.py\n' 'mobile=true'
 # The scheme handoff is shell (mobile/scripts/exact.sh passes SIGNIN_SCHEME=<app-identity.sh id>); the bun lane reads it (signin-sheet.test.ts S8b), so a change to it selects the lane.

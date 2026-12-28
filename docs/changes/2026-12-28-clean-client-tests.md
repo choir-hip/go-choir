@@ -1,0 +1,14 @@
+---
+date: 2026-12-28
+title: Include the clean Exact client in shared-code checks
+class: yellow
+---
+What: Select the mobile test job on Autoradio3 and build-exact3-web
+changes. Run both Bun suites in its existing shared-code step. Include
+the build script in the local archive for the packaging contract.
+Why: The clean reader alone produced mobile=false and the landing
+fallback skipped both new inputs.
+Proof: The classifier suite, all 36 fallback self-tests and the workflow
+contract suite passed locally. Browser fixtures stay in preview publication.
+Replaced: Shared-code checks covering the older client alone.
+Undo: Revert the CI and fallback change together.

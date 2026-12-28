@@ -2,7 +2,7 @@
 """A landing that touches the phone app's shared code runs its tests the way CI runs them.
 
 CI has a job, "Autoradio Shared-Code Tests" (.github/workflows/ci.yml): no Exact checkout, a stub
-package for @exact/passkeys, `bun install --frozen-lockfile`, `bun test` in mobile/AutoradioLab, with
+package for @exact/passkeys, `bun install --frozen-lockfile`, `bun test` in mobile/AutoradioLab and `bun test mobile/Autoradio3`, with
 the pinned Bun. A landing turned main red because nothing local ran it
 (docs/problems/a-landing-turned-main-red-because-landings-do-not-run-the-shared-code-tests-2026-11-28.md).
 Android native compilation is ON HOLD until marketing readiness (owner, 2026-12-19).
@@ -48,6 +48,8 @@ TIMEOUT = 900
 # case, plus the interface and scripts they read). Prefixes end in /, the rest are whole paths.
 NEEDED = [
     "mobile/AutoradioLab/",
+    "mobile/Autoradio3/",
+    "scripts/build-exact3-web",
     "mobile/exact-package/",
     "mobile/scripts/",
     "mobile/fixtures/",
@@ -64,7 +66,7 @@ NEEDED = [
     "scripts/android-deck-tests/",  # android-package.test.ts checks that the Kotlin deck test exists
 ]
 # unpacked into the scratch copy: all of mobile/, and the files outside it the tests read by relative path
-ARCHIVE = ["mobile", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "internal/texturedoc/golden", "internal/texturedoc/lock", "frontend/src/lib/surface", "frontend/src/lib/slow-host.js", "skills/rothko-surfaces", "scripts/android-deck-tests"]
+ARCHIVE = ["mobile", "scripts/build-exact3-web", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "internal/texturedoc/golden", "internal/texturedoc/lock", "frontend/src/lib/surface", "frontend/src/lib/slow-host.js", "skills/rothko-surfaces", "scripts/android-deck-tests"]
 STUB = '{"name":"@exact/passkeys","version":"1.0.0","private":true}\n'
 FAILING = re.compile(r"^\s*\(fail\)\s+(.*?)(?:\s+\[[\d.]+ ?m?s\])?\s*$")
 
@@ -93,8 +95,8 @@ def real_runner(scratch, bun, timeout):
     lab = os.path.join(scratch, "mobile", "AutoradioLab")
     env = dict(os.environ, CI="true")
     log = ""
-    for cmd in ([bun, "install", "--frozen-lockfile"], [bun, "test"]):
-        p = subprocess.Popen(cmd, cwd=lab, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    for cwd, cmd in ((lab, [bun, "install", "--frozen-lockfile"]), (lab, [bun, "test"]), (scratch, [bun, "test", "mobile/Autoradio3"])):
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
             out, _ = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -280,6 +282,8 @@ def selftest():
     T = tempfile.mkdtemp(prefix="shared-code-selftest.")
     try:
         # the path list
+        check("clean reader needs it", needed(["mobile/Autoradio3/app.contract"]))
+        check("clean packaging input needs it", needed(["scripts/build-exact3-web"]))
         check("app code needs it", needed(["mobile/AutoradioLab/api.ts"]))
         check("interface and scripts need it", all(needed([f]) for f in ["mobile/exact-package/interface/a.json", "mobile/exact-package/apple/A.swift", "mobile/scripts/gen-build-info.sh"]))
         check("fixtures, golden docs, queue struct need it", all(needed([f]) for f in ["mobile/fixtures/a.json", "internal/texturedoc/golden/a.json", "internal/texturedoc/lock/a.json", "internal/autoradioqueue/queue.go", "internal/proxy/youtube.go", "mobile/docs/typography.md", "scripts/android-deck-tests/kotlin/a.kt"]))
@@ -298,7 +302,7 @@ def selftest():
         os.makedirs(os.path.join(repo, "scripts/android-deck-tests"))
         os.makedirs(os.path.join(repo, "frontend/src/lib/surface"))
         os.makedirs(os.path.join(repo, "skills/rothko-surfaces"))
-        for f, c in [("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("frontend/src/lib/surface/index.js", "export {};"), ("frontend/src/lib/slow-host.js", "export {};"), ("skills/rothko-surfaces/brush.mjs", "export {};"), ("internal/proxy/youtube.go", "package proxy"), ("internal/texturedoc/golden/g.json", "{}"), ("internal/texturedoc/lock/l.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
+        for f, c in [("scripts/build-exact3-web", "build"), ("mobile/AutoradioLab/a.test.ts", "x"), ("mobile/AutoradioLab/package.json", "{}"), ("internal/autoradioqueue/queue.go", "package q"), ("frontend/src/lib/surface/index.js", "export {};"), ("frontend/src/lib/slow-host.js", "export {};"), ("skills/rothko-surfaces/brush.mjs", "export {};"), ("internal/proxy/youtube.go", "package proxy"), ("internal/texturedoc/golden/g.json", "{}"), ("internal/texturedoc/lock/l.json", "{}"), ("scripts/android-deck-tests/k.kt", "k"), ("docs.md", "d")]:
             with open(os.path.join(repo, f), "w") as h:
                 h.write(c)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
@@ -342,6 +346,7 @@ def selftest():
                     "youtube": os.path.isfile(os.path.join(scratch, "internal/proxy/youtube.go")),
                     "golden": os.path.isfile(os.path.join(scratch, "internal/texturedoc/golden/g.json")),
                     "lock": os.path.isfile(os.path.join(scratch, "internal/texturedoc/lock/l.json")),
+                    "preview": os.path.isfile(os.path.join(scratch, "scripts/build-exact3-web")),
                     "deck": os.path.isfile(os.path.join(scratch, "scripts/android-deck-tests/k.kt")),
                     "surface": os.path.isfile(os.path.join(scratch, "frontend/src/lib/surface/index.js")),
                     "slow": os.path.isfile(os.path.join(scratch, "frontend/src/lib/slow-host.js")),
