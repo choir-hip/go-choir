@@ -62,6 +62,6 @@ button. There is no change to Heard or the playing item.
 
 The prior build timed out looking for the removal control. The new build
 passed 21 Bun tests and 113 offline Chromium checks including playing
-audio, adjacent focus, exhaustion, refill and explicit re-add. Native
-focus and persistence across reload remain unproved. Revert the queue
+audio, adjacent focus, exhaustion, refill and explicit re-add. See the [recorded checks](../evidence/exact3-clean-journey-2026-12-27/remove-20261228.log).
+Native focus remains unproved. Reload starts a new session and clears removals. Revert the queue
 change and republish the previous preview to undo it.
