@@ -629,3 +629,17 @@ revised axis preserves the outer offset across expanded-list switches
 and Heard reader return. See radio-axis-scroll-20261228.log. Height
 changes at the midpoint without Exact 2's easing. The shorter page
 may clamp to its new end. Android scrollBy support remains open.
+
+### Ease Radio pane height with the shared AxisView timing (orange)
+
+Measure both nonshrinking lists independently. Transition the viewport
+to the selected height over 200 ms with ease, replacing the midpoint
+jump. Skip the transition for reduced motion and slow hosts. Leave
+horizontal snapping, petal geometry and the shared paint functions alone.
+
+37 Bun and 181 Chromium checks passed. Packaged Chromium and WebKit
+sampled 10–11 intermediate heights in each direction, zero under
+Reduce Motion and zero SVG extent error. See radio-height-20261228.log.
+Run the adjacent probe as .mjs with FRONTEND, THEME_BROWSER and optionally
+STATIC_WEB, with public stories. Device and live proof pending. Revert
+and restore the previous exact3 package to undo.

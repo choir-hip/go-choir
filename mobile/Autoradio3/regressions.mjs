@@ -102,6 +102,15 @@ try {
         el.querySelectorAll('path').length===9 && el.querySelectorAll('[data-testid=field-strokes]').length===1
     }),'Up next and Heard share one painted queue')
     const axis=page.getByTestId('radio-axis-view')
+    const settledAxis=()=>axis.evaluate(async el=>{
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+      await Promise.allSettled(el.getAnimations().map(a=>a.finished))
+    })
+    await settledAxis()
+    check(await axis.evaluate(el=>{
+      const s=getComputedStyle(el)
+      return s.transitionProperty==='height' && s.transitionDuration==='0.2s' && s.transitionTimingFunction==='ease'
+    }),'Radio axis uses Exact 2 height timing')
     const turn=async heard=>{
       const button=page.getByTestId(heard?'radio-axis-next':'radio-axis-prev')
       await button.press('Enter',{timeout:2500})
@@ -110,6 +119,7 @@ try {
         const pane=document.querySelector(heard?'[data-testid=radio-heard-section]':'[data-testid=radio-queue]')
         return document.querySelector('[data-testid=radio-page]').scrollLeft===0 && !pane.inert && Math.abs(pane.getBoundingClientRect().left-view.getBoundingClientRect().left)<1
       },heard,{timeout:2500})
+      await settledAxis()
       check(await button.evaluate(b=>b===document.activeElement && b.getAttribute('aria-pressed')==='true'),'keyboard selects '+(heard?'Heard':'Up next'))
     }
     const scrollRadio=page.getByTestId('radio-page')
@@ -121,13 +131,16 @@ try {
     check(await page.getByTestId('radio-queue').evaluate(el=>el.inert) && (await queueField.boundingBox()).height<initialHeight-300,'empty Heard owns the card height and excludes upcoming controls')
     await axis.evaluate(el=>el.scrollTo({left:0,behavior:'instant'}))
     await page.waitForFunction(()=>document.querySelector('[data-testid=radio-heard-section]').inert,null,{timeout:2500})
+    await settledAxis()
     check(Math.abs((await queueField.boundingBox()).height-initialHeight)<1,'horizontal scroll restores the queue field')
     await page.getByTestId('radio-next-all').click()
+    await settledAxis()
     await scrollRadio.evaluate(el=>el.scrollTop=270)
     await turn(true)
     await turn(false)
     check(Math.abs(await scrollRadio.evaluate(el=>el.scrollTop)-270)<1 && await page.getByTestId('radio-next-16').count()===1,'expanded queue and outer position survive both pane switches')
     await page.getByTestId('radio-next-all').click()
+    await settledAxis()
     await page.setViewportSize({width:430,height:932})
     const radioPage=page.getByTestId('radio-page')
     await radioPage.evaluate(el=>el.scrollTo({top:el.scrollHeight,behavior:'instant'}))

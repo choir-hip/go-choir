@@ -437,6 +437,15 @@ component App:
   state radioAll = false
   state showingHeard = false
   state axisWidth = 0
+  state upcomingHeight = 0
+  state heardHeight = 0
+  derive axisHeight = showingHeard ? heardHeight : upcomingHeight
+
+  action sizeUpcoming(width: number, height: number):
+    upcomingHeight = height
+
+  action sizeHeard(width: number, height: number):
+    heardHeight = height
 
   action sizeAxis(width: number, height: number):
     axisWidth = width
@@ -1206,10 +1215,10 @@ component App:
                           if heard.length > 0:
                             text "·" color=theme.muted
                           text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
-                    scroll id="radio-panes" scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
-                      row width="100%" align-items="stretch":
+                    scroll id="radio-panes" height=axisHeight transition=(reduced ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
+                      row width="100%" align-items="flex-start" flex-shrink=0:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
-                          column width="100%" position=(showingHeard ? "absolute" : "relative") inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
+                          column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
                             if upcoming.length == 0 && hasTrack:
                               button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
                             if upcoming.length > 7:
@@ -1238,7 +1247,7 @@ component App:
                                         path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
 
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
-                          column width="100%" position=(showingHeard ? "relative" : "absolute") inert=(!showingHeard) gap=8 min-height=64 testId="radio-heard-section":
+                          column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=8 min-height=64 testId="radio-heard-section":
                             if heard.length == 0:
                               text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
                             for item, n in heard key=item.id:

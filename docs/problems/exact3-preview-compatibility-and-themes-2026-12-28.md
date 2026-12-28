@@ -345,3 +345,12 @@ The nearest-edge fix still targets a tall descendant. A 540 to 112 px
 height reduction can legitimately clamp the outer page to its new end.
 Test from a position valid for both panes and require the same scrollTop
 there, including when All is expanded. Limit movement to the inner axis.
+
+### The queue snaps between field heights
+
+The horizontal axis changes layout participation at the midpoint. That
+jumps between 540 and 112 px. Exact 2 AxisView interpolates its numeric
+height over 200 ms with ease. Measure both lists independently so the
+animated container cannot feed its own height back into the target.
+Check the timing, intermediate paint extent, final height, expansion,
+reader focus, and immediate reduced-motion changes.
