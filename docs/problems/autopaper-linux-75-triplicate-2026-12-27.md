@@ -56,3 +56,40 @@ Nigeria. One questions presidential capacity and the other concerns a
 candidate’s asset declarations. Treat it as a negative control. None of
 these labels is a merge instruction. This ranked sample cannot estimate
 prevalence or tell us which candidates the publisher saw.
+
+## How far back the earlier story was, December 28
+
+[The replay](../evidence/paper-repeat-recall-2026-12-28.json) covers all 34
+distinct within-group pairs in the [pinned examples](../evidence/paper-repeat-sample-2026-12-27.json).
+Order the 1,200 public rows by update time, breaking ties by publication ID.
+Query only preceding rows with the later headline and dek. Gap counts
+positions, so an adjacent pair has gap one. Rank starts at one.
+
+| Prior assessment | Pairs | Gap over 60 | Earlier story's BM25 rank |
+| --- | ---: | ---: | ---: |
+| Repeat | 14 | 13 | 1–3 |
+| Update | 3 | 3 | 1–2 |
+| Editorial review | 14 | 13 | 1–4 |
+| Distinct Linux patches | 3 | 2 | 3–6 |
+
+The four Carson City reports span 955 positions. The Japanese transport
+decision pair ranks first despite disjoint URLs. The Linux negative
+control also yields close matches. Use retrieval to offer evidence to the
+story decision. Require that decision to distinguish the actual patch,
+incident or announcement, the new fact and a separate editorial angle.
+Do not auto-merge or demote a story on rank alone.
+
+This sample was selected for text overlap. The public ordering is a proxy
+for guest recency, and later revisions can contain information unavailable
+at opening. These counts measure neither live misses nor general recall.
+Next compare actual offered handles and original captures on unseen
+incidents. Count missed updates and false merges separately before
+changing routing or front prominence.
+
+Reproduce with the original twelve response bodies named page0 through
+page11 in PAGE_DIR. Their SHA-256 hashes are in the result. The bodies
+stay local. Refreshing the live front changes the sample.
+
+```sh
+python3 -I scripts/paper-repeat-replay.py PAGE_DIR docs/evidence/paper-repeat-sample-2026-12-27.json
+```

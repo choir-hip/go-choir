@@ -6,7 +6,11 @@ kind: experiment
 p: 0.65
 settle_by: 2026-12-29T08:48Z
 evidence_source: Pair counts on the twelve frozen December 27 front pages using the pinned examples in docs/evidence/paper-repeat-sample-2026-12-27.json
-status: open
+status: settled
+settled: 2026-12-28T09:48Z
+outcome: true
+evidence: 13 of 14 repeat pairs exceeded 60 positions and ranked in the first three. See docs/evidence/paper-repeat-recall-2026-12-28.json.
+brier: 0.1225
 ---
 Among pairs within groups marked repeat, at least two pairs more than
 60 positions apart by update time will rank in the first ten by BM25
