@@ -370,3 +370,11 @@ opening Simplex. The opening task focuses menu-close asynchronously.
 Traces of successful runs show that focus before the page-button press.
 Require it in the fixture before sending Enter. This checks the opening
 handoff explicitly. The original intermittent cause remains unconfirmed.
+
+### WebKit cannot deliver the parent resize in the same cycle
+
+Two public WebKit theme runs at 43abd8891 reported five undelivered
+ResizeObserver notifications each. Empty fixtures passed. Child list
+measurements immediately change the observed parent, a depth inversion.
+Test populated loads and reloads under WebKit, then separate measurement
+from the write and repeat the public suite without suppressing errors.

@@ -657,3 +657,15 @@ remaining animations in either direction. See height-interrupt-20261228.log.
 182 Chromium fixture checks passed. The Simplex interruption test now
 requires initial Close focus before paging. Both theme suites passed.
 Same orange rollback.
+
+### Deliver queue measurements after the resize callback (orange)
+
+WebKit reported five undelivered resize notifications on the live
+theme journey. A populated fixture reproduced one per load. Defer the
+parent height write with a one-shot Contract task. The packaged theme
+suite now loads a populated queue and still fails on any page error.
+Four loads in each engine settled at 492 px with no errors. See
+axis-cycle-20261228.log and the adjacent probe, run as .mjs with
+STATIC_WEB, FRONTEND and THEME_BROWSER. Both theme suites, 37 Bun
+tests and 182 Chromium checks passed. Live recheck pending. Revert
+and restore the previous verified exact3 package to undo.

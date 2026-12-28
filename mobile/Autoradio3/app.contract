@@ -440,13 +440,23 @@ component App:
   state axisInteracted = false
   state upcomingHeight = 0
   state heardHeight = 0
+  // Publish child measurements after ResizeObserver finishes delivering this frame.
+  state measuredUpcoming = 0
+  state measuredHeard = 0
   derive axisHeight = showingHeard ? heardHeight : upcomingHeight
 
+  task publishPaneSizes when measuredUpcoming != upcomingHeight || measuredHeard != heardHeight:
+    after(1, applyPaneSizes)
+
+  action applyPaneSizes:
+    upcomingHeight = measuredUpcoming
+    heardHeight = measuredHeard
+
   action sizeUpcoming(width: number, height: number):
-    upcomingHeight = height
+    measuredUpcoming = height
 
   action sizeHeard(width: number, height: number):
-    heardHeight = height
+    measuredHeard = height
 
   action sizeAxis(width: number, height: number):
     if axisWidth != width:

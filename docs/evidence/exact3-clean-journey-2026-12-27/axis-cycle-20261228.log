@@ -1,0 +1,27 @@
+f1d8e490b38393b6ecbb817b51828c8bf6abc76e6ca27ba5969897373cc8e729  mobile/Autoradio3/app.contract
+8396816958b82817be6e190118c631d5b202952f8334d142661f04fc9fab81a3  mobile/Autoradio3/theme-check.mjs
+43abd8891 packaged WebKit
+26.4 0 492 1
+26.4 1 492 2
+26.4 2 492 3
+26.4 3 492 4
+Error: ResizeObserver loop completed with undelivered notifications. / ResizeObserver loop completed with undelivered notifications. / ResizeObserver loop completed with undelivered notifications. / ResizeObserver loop completed with undelivered notifications.
+Candidate packaged runs
+26.4 0 492 0
+26.4 1 492 0
+26.4 2 492 0
+26.4 3 492 0
+ok populated queue settles without resize errors
+ok scoped assets, focus and page errors
+147.0.7727.15 0 492 0
+147.0.7727.15 1 492 0
+147.0.7727.15 2 492 0
+147.0.7727.15 3 492 0
+ok populated queue settles without resize errors
+ok scoped assets, focus and page errors
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [463.00ms]
+182
+offline fixtures: PASS (live stale-response test excluded)

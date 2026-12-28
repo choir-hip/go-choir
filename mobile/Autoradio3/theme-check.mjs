@@ -469,6 +469,19 @@ try {
    }
  }
  if(root){
+   // A populated child list used to resize its observed parent in the same delivery.
+   const stories=Array.from({length:18},(_,i)=>({
+     title:'Report '+i,dek:'Queue fixture',latest_revision:1,
+     route:{bare:'/pub/texture/test-'+i,permalink:'/pub/texture/test-'+i+'/v1'}
+   }))
+   const populated=r=>r.fulfill({json:r.request().url().includes('clips')?{clips:[]}:{stories}})
+   await page.route('**/api/**',populated)
+   await page.goto(base)
+   await id('radio-next-6').waitFor()
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===492)
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   check(!errors.length,'populated queue settles without resize errors '+errors.join(', '))
+   await page.unroute('**/api/**',populated)
    await page.addInitScript(()=>{Object.defineProperty(navigator,'deviceMemory',{value:4})})
    await page.goto(base)
    await page.waitForFunction(()=>document.querySelectorAll('[data-testid=onair-field] path').length===4)
