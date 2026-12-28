@@ -1,0 +1,45 @@
+30e6fbcd9ccff537074da9c26657b21d91f4dd71bc6e91044066bb9fbb3aa8ee  mobile/Autoradio3/app.contract
+7b345bb81215f998d1e51cc4e2c179653e74e207059c82129f83f80cc1c91256  mobile/Autoradio3/package-web.mjs
+0d82b2a72780b14895493af7d9b5f1bfc9555b894948c29711bc6aeb739423f6  mobile/Autoradio3/theme-check.mjs
+42cc40ea0 public before enforcing the one-pixel bound
+chromium 147.0.7727.15 57 frames min scroll 797 max uncovered px 256
+[
+  [
+    428, 874, 94,  0,
+      0, 100, 68, 68
+  ],
+  [
+    640, 797, 250,
+    108, 108, 256,
+    218, 218
+  ],
+  [
+    390, 900, 56,  0,
+      0,  62, 30, 30
+  ]
+]
+webkit 26.4 50 frames min scroll 900 max uncovered px 256
+[
+  [
+    428, 900, 94,  0,
+      0, 100, 68, 68
+  ],
+  [
+    640, 900, 250,
+    108, 108, 256,
+    218, 218
+  ],
+  [
+    390, 900, 56,  0,
+      0,  62, 30, 30
+  ]
+]
+Packaged
+chromium 147.0.7727.15 57 frames min scroll 797 max uncovered px 0
+[]
+webkit 26.4 53 frames min scroll 900 max uncovered px 0
+[]
+chromium
+ok contour, three brush pictures and playback overlay follow both axes before remeasurement
+webkit
+ok contour, three brush pictures and playback overlay follow both axes before remeasurement

@@ -155,17 +155,37 @@ try {
    const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
    const bloom=card.querySelector('[data-testid=onair-bloom] svg')
    const bleed=-parseFloat(getComputedStyle(svg).left)
+   const pictures=[...wash.children]
+   const geometry=()=>pictures.map(pic=>{
+     const {x,y,width,height}=pic.getBoundingClientRect()
+     return [x,y,width,height]
+   })
+   const settled=JSON.stringify(geometry())
+   const saved=pictures.map(pic=>pic.style.cssText)
+   try {
+     for(const pic of pictures){
+       pic.style.setProperty('min-width','0','important')
+       pic.style.setProperty('min-height','0','important')
+     }
+     if(JSON.stringify(geometry())!==settled)return false
+   } finally {pictures.forEach((pic,i)=>{pic.style.cssText=saved[i]})}
    try {
      card.style.setProperty('width',original.width-48+'px','important')
-     card.style.setProperty('height',original.height+32+'px','important')
+     if(Math.abs(svg.getBoundingClientRect().width-field.getBoundingClientRect().width-2*bleed)>1)return false
+     card.style.setProperty('width',original.width+96+'px','important')
+     card.style.setProperty('height',original.height+120+'px','important')
      const box=field.getBoundingClientRect()
-     return original.width-box.width>40 && box.height-original.height>24 &&
+     return box.width-original.width>90 && box.height-original.height>110 &&
+       wash.children.length===3 && [...wash.children].every(pic=>{
+         const r=pic.getBoundingClientRect()
+         return r.left<=box.left && r.top<=box.top && r.right>=box.right && r.bottom>=box.bottom
+       }) &&
        [svg,wash,bloom].every(layer=>{
          const rect=layer.getBoundingClientRect()
          return Math.abs(rect.width-box.width-2*bleed)<1 && Math.abs(rect.height-box.height-2*bleed)<1
        })
    } finally {card.style.cssText=style}
- }),'contour, wash and playback overlay follow both axes before remeasurement')
+ }),'contour, three brush pictures and playback overlay follow both axes before remeasurement')
  const originalSize=page.viewportSize()
  for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:812})

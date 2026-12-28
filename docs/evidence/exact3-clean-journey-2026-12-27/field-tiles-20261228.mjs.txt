@@ -1,0 +1,47 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const e of ['chromium','webkit']){
+ const b=await pw[e].launch()
+ try{
+ const p=await b.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'})
+ if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.join(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+ await p.goto('https://choir.news/exact3/')
+ const mark=p.getByTestId('bar-mark')
+ await mark.waitFor()
+ await p.waitForFunction(()=>document.querySelector('[data-testid=radio-queue-card] [data-testid=field-strokes]'))
+ await p.waitForFunction(()=>document.querySelector('[data-testid=radio-page]').scrollHeight>2400)
+ await p.waitForTimeout(800)
+ await p.evaluate(()=>{
+   window.samples=[]
+   const radio=document.querySelector('[data-testid=radio-page]')
+   radio.scrollTop=900
+   const sample=()=>{
+     const row=[innerWidth,radio.scrollTop]
+     for(const tag of ['radio-queue-card','veil-bar']){
+       const el=document.querySelector('[data-testid='+tag+']')
+       const svg=el.querySelector('svg'),wash=el.querySelector('[data-testid=field-strokes]')
+       if(!svg||!wash){row.push(9999);continue}
+       const box=el.getBoundingClientRect()
+       for(const pic of wash.children){
+         const r=pic.getBoundingClientRect()
+         row.push(Math.max(0,box.right-r.right,box.bottom-r.bottom,r.left-box.left,r.top-box.top))
+       }
+     }
+     window.samples.push(row)
+     requestAnimationFrame(sample)
+   }
+   requestAnimationFrame(sample)
+ })
+ for(const width of [320,428,375,640,320,390]){
+   await p.setViewportSize({width,height:844})
+   await p.waitForTimeout(180)
+ }
+ const samples=await p.evaluate(()=>window.samples)
+ console.log(e,b.version(),samples.length,'frames','min scroll',Math.min(...samples.map(r=>r[1])),'max uncovered px',Math.max(...samples.flatMap(r=>r.slice(2))))
+ if(samples.length<6||samples.some(row=>row.length!==8||row.slice(2).some(n=>!(n<1))))throw Error("incomplete brush coverage")
+ if(samples.some(row=>row[1]<100))throw Error('queue did not stay scrolled')
+ console.log(samples.filter(r=>r.slice(2).some(x=>x>0)).slice(0,3))
+ }finally{await b.close()}
+}

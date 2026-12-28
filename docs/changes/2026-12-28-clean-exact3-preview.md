@@ -559,3 +559,15 @@ See field-size-20261228.log and run the field-check and field-scroll
 companions as .mjs with FRONTEND set and STATIC_WEB pointing to a
 package or unset for public. Revert and use
 `scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+The contour correction alone left up to 256 px without brush coverage
+when a field grew. On Web each brush picture now keeps at least its
+original size plus any growth of the containing drawing until the
+shared brushTiles result arrives. Seeded origins stay fixed. This
+extends Exact 2's resize behavior while keeping its settled paint.
+The on-air test checks the settled rectangles with and without the
+minimum and all three pictures on expansion. The field-tiles probe
+found zero uncovered pixels on the queue and bar across six viewport
+changes in packaged Chromium and WebKit. See field-tiles-20261228.log.
+This measures picture bounds. Live and physical device proof remain
+open. Use the same revert and preview rollback.

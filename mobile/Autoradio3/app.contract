@@ -1591,7 +1591,7 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
           for coat in layers key=coat.id:
             path d=coat.d fill=coat.ink opacity=coat.alpha
         if bounds.pigment != "":
-          box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
+          box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip --pigment-x=`${bounds.pw - bounds.width}px` --pigment-y=`${bounds.ph - bounds.height}px` --grain-x=`${bounds.ww - bounds.width}px` --grain-y=`${bounds.wh - bounds.height}px` pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
             image "light" alt="" object-fit="fill" color=bounds.light -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
             image "dark" alt="" object-fit="fill" color=bounds.dark -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh

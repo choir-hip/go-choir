@@ -1409,3 +1409,9 @@ SVG. Keep measured numeric dimensions as fallback. The preview package
 sizes field-contour and its sibling field-strokes from the containing
 box plus --field-extra, twice the shared bleed, as FieldGround does.
 Only the viewBox and contour generation use the four-point buckets.
+
+The three Web brush templates are direct SVG children of field-strokes.
+The first carries pigment and the next two share grain geometry. Their
+minimum lengths use the live wash box plus the difference between the
+seeded tile size and measured drawing size. Keep numeric sizes and
+origins from brushTiles for settled paint and other hosts.

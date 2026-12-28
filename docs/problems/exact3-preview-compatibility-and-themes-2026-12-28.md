@@ -285,3 +285,12 @@ the observer to catch up. Exact 2 FieldGround sizes these outer layers
 against the current containing box with twice the shared bleed added.
 Check both axes before observer delivery and the final contour after it.
 This measures layout and does not establish how many frames were visible.
+
+### Brush pictures during expansion
+
+The frame test for 42cc40ea0 covered the clip but missed its three
+children. Measuring each picture against the live box showed up to
+256 px without coverage during expansion in both packaged browsers.
+Keep the tile origins from brushTiles and preserve the measured excess
+of each picture over the drawing until new tiles arrive. Check settled
+positions and dimensions as well as coverage on expansion.
