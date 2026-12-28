@@ -12,3 +12,7 @@ Proof: The classifier suite, all 36 fallback self-tests and the workflow
 contract suite passed locally. Browser fixtures stay in preview publication.
 Replaced: Shared-code checks covering the older client alone.
 Undo: Revert the CI and fallback change together.
+
+Run 52313974928 identified missing security review trailers on the gate
+files. Independent review classified this as a gate change. The additional
+suite changes no guest authority or epoch. The follow-up covers that SHA.
