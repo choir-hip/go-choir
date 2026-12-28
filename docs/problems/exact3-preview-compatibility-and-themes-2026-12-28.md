@@ -119,3 +119,12 @@ and a 52 by 48 play control. The common fault is duplicating the
 appearance in literals. Generate finite Web paint choices from the
 same Ground and dock functions used at runtime. Compare computed fills,
 short tile clipping, and bar geometry. Private recency remains separate.
+
+### Straight edges across Rothko fields
+
+At 390 × 844 the launcher pigment template measured 364 × 296 but its
+square SVG fill measured 296 × 296. The mask stretched while its ink
+stopped at two straight edges. The page also used fixed black overlays.
+These failures share a boundary with the short-coat and tint defects.
+Keep both paint calculation and mask sources in AutoradioLab, and test
+the rendered extent independently of the mask dimensions on both axes.
