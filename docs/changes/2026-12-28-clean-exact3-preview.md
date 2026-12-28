@@ -430,3 +430,21 @@ WebKit first missed the 200 ms threshold twice. Consecutive baseline
 and candidate runs measured 76 and 69 ms medians. Timing under load,
 native rendering and unsampled transitions remain open. Revert and
 run `scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+Public verification of `e03744338f` passed in Chromium and WebKit.
+Each browser passed 108 theme checks, Paper and reader playback, and
+28 matched poses each with and without reduced motion. The earlier
+0.015 figure was a spot check, with only its summary retained. A clean
+package run timed out once returning to Radio after restoring a removed
+row. The full suite passed on the same package on rerun. Cause open.
+
+For the separate raster check see `blade-raster-20261228.log` and its
+two companion scripts in the Exact 3 journey evidence. Copy them into
+an empty directory without the .txt extensions. Set FRONTEND to the
+absolute frontend directory, STATIC_WEB to the verified package and
+CALM=1. Run the .mjs with Node once per THEME_BROWSER (chromium and
+webkit), then the .py with Pillow. For nine transition frames per
+browser, applying the public Exact 2 opacity values directly to the
+preview polygons changed zero pixels. Forcing opaque blades changed
+341–353 pixels per frame. This isolates fade rendering on the preview
+geometry. Whole-screen parity and native rendering remain open.

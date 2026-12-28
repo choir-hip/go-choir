@@ -1,0 +1,7 @@
+from PIL import Image,ImageChops
+import glob
+for a in sorted(glob.glob('*-actual.png')):
+ def delta(kind):
+  diff=ImageChops.difference(Image.open(a).convert('RGB'),Image.open(a.replace('actual',kind)).convert('RGB'))
+  return sum(p!=(0,0,0) for p in diff.getdata()), max(v for _,v in diff.getextrema())
+ print(a,delta('reference'),delta('opaque'))

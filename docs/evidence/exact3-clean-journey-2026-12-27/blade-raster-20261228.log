@@ -1,0 +1,47 @@
+{"commit":"e03744338f6b59c93a4872c2a81366ee08538fbf","client":"Autoradio3"}
+
+chromium 336x16900 queue paths match Exact 2
+chromium paper PASS public summary playing, focus, address, Heard
+chromium reader PASS public summary playing, focus, address, Heard
+webkit 336x16900 queue paths match Exact 2
+webkit paper PASS public summary playing, focus, address, Heard
+webkit reader PASS public summary playing, focus, address, Heard
+public checks
+108
+click to two frames ms [ 31, 32, 34, 64, 81 ]
+publicwk checks
+108
+click to two frames ms [ 79, 78, 78, 107, 91 ]
+chromium 147.0.7727.15
+CALM=
+blade samples 84 max alpha error 0 reference shades 17
+poses 28 worst coordinate error 1.1368683772161603e-13
+CALM=1
+blade samples 84 max alpha error 0 reference shades 11
+poses 28 worst coordinate error 5.684341886080802e-14
+webkit 26.4
+CALM=
+blade samples 84 max alpha error 0 reference shades 17
+poses 28 worst coordinate error 5.684341886080802e-14
+CALM=1
+blade samples 84 max alpha error 0 reference shades 11
+poses 28 worst coordinate error 0
+Packaged candidate vs direct Exact 2 opacity then opaque control (pixels, peak channel)
+chromium-1300-actual.png (0, 0) (344, 59)
+chromium-1350-actual.png (0, 0) (344, 98)
+chromium-1400-actual.png (0, 0) (349, 90)
+chromium-1450-actual.png (0, 0) (349, 52)
+chromium-550-actual.png (0, 0) (341, 22)
+chromium-610-actual.png (0, 0) (349, 67)
+chromium-650-actual.png (0, 0) (349, 98)
+chromium-700-actual.png (0, 0) (344, 90)
+chromium-750-actual.png (0, 0) (344, 52)
+webkit-1300-actual.png (0, 0) (350, 60)
+webkit-1350-actual.png (0, 0) (351, 97)
+webkit-1400-actual.png (0, 0) (353, 90)
+webkit-1450-actual.png (0, 0) (348, 52)
+webkit-550-actual.png (0, 0) (352, 22)
+webkit-610-actual.png (0, 0) (353, 67)
+webkit-650-actual.png (0, 0) (353, 97)
+webkit-700-actual.png (0, 0) (351, 90)
+webkit-750-actual.png (0, 0) (350, 52)

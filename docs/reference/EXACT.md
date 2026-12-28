@@ -1340,8 +1340,9 @@ Simplex on the pinned static Web compiler uses dynamic polygon points.
 A continuous fill-opacity or a fill taken from a projected row was refused
 by web.static-required. Custom properties directly on polygons are
 also refused. Pass palette ink directly. The enclosing box carries the
-three projected alphas in paint order as CSS properties. Static Web
-binds them to the corresponding polygon fill opacities by position.
+three projected alphas in paint order as CSS properties. The preview packager
+(`mobile/Autoradio3/package-web.mjs`) binds them to polygon fill
+opacities by position. Raw compiler output lacks this binding.
 The per-frame clock lives in the mark component.
 The first component in the staged contract must remain App for root nav
 and persistence.
