@@ -86,3 +86,102 @@ func TestReplayPreflightCanRetry(t *testing.T) {
 		t.Fatal("preflight failure poisoned clean batch")
 	}
 }
+
+// Preload real world-machine records rather than synthesizing error codes.
+func TestReplayStoredConflicts(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	open := func(t *testing.T) *Engine {
+		t.Helper()
+		e, err := Open(ctx, sc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "projection.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { e.Close() })
+		return e
+	}
+	clean := open(t)
+	for i := range sc.Batches {
+		if err := clean.ProcessBatch(ctx, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := clean.wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backing worldmachine.Backing
+	for _, b := range snap.Backings {
+		if backing.SourceID == "" || b.SourceID < backing.SourceID {
+			backing = b
+		}
+	}
+	if backing.SourceID == "" {
+		t.Fatal("fixture missing backing")
+	}
+	for _, kind := range []string{"identical", "source", "outcome", "attachment", "prediction", "revision"} {
+		t.Run(kind, func(t *testing.T) {
+			e := open(t)
+			want := worldmachine.ErrAlreadyExists
+			src := snap.Sources[backing.SourceID]
+			outcome := snap.Events[backing.EventID]
+			if kind == "source" {
+				src.BodyRef += ":changed"
+			}
+			if kind == "outcome" {
+				outcome.Envelope.TopicTags = []string{"changed"}
+			}
+			if err := e.wm.Arrive(ctx, src); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.wm.OpenOutcomeEvent(ctx, outcome); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "attachment":
+				want = worldmachine.ErrAlreadyAttached
+				if err := e.wm.Attach(ctx, src.ID, backing.EventID, "other", backing.AttachedAt); err != nil {
+					t.Fatal(err)
+				}
+			case "prediction", "revision":
+				var chosen worldmachine.Event
+				for id, event := range snap.Events {
+					if event.Payload == nil || event.Payload.Claim == nil {
+						continue
+					}
+					if kind == "prediction" && clean.predictions[id] == nil || kind == "revision" && event.Payload.Claim.TargetKind != "texture_revision" {
+						continue
+					}
+					if chosen.Envelope.ID == "" || id < chosen.Envelope.ID {
+						chosen = event
+					}
+				}
+				if chosen.Envelope.ID == "" {
+					t.Fatal("missing event")
+				}
+				chosen.Envelope.TopicTags = []string{"changed"}
+				if err := e.wm.Call(ctx, chosen); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			for i := range sc.Batches {
+				if err = e.ProcessBatch(ctx, i); err != nil {
+					break
+				}
+			}
+			if kind == "identical" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("wanted stored conflict, got %v", err)
+			}
+			if !errors.Is(e.ProcessBatch(ctx, 0), want) || e.Archive().Digest != "" || e.BuildReceipt().Digest != "" {
+				t.Fatal("conflicted batch was reusable")
+			}
+		})
+	}
+}

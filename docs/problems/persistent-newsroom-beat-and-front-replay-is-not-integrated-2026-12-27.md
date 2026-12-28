@@ -69,3 +69,15 @@ The v2 review exposed one remaining input ambiguity. Omitted or null
 inquiries and an empty array mean the same thing to the executor but the
 first two encoded as null. Require identical normalized scenario bytes for
 all three forms at the loader boundary, including programmatic normalization.
+
+### Stored evidence conflicts beyond citations
+
+The same error handling pattern affects desk registration, capture arrival,
+outcome creation, backing attachment and both event calls. The store accepts
+identical entities, sources and events without error. A conflict means their
+bodies disagree. Attach refuses every occupied slot. The engine has already
+handled duplicate deliveries before reaching that operation. Treat these as
+one boundary. Expect seeded conflicting bodies or an occupied backing to
+prevent any receipt, archive or subsequent batch. Require clean identical
+source and event writes to remain usable. This covers the disposable replay
+engine only, without a claim about transactional rollback or live desks.

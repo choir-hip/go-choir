@@ -1,0 +1,44 @@
+cb92c72882 with new refusal_test.go only
+go test -p 1 -count=1 -run ^TestReplayStoredConflicts$ -v ./internal/newsroom
+=== RUN   TestReplayStoredConflicts
+=== RUN   TestReplayStoredConflicts/identical
+=== RUN   TestReplayStoredConflicts/source
+    refusal_test.go:180: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/outcome
+    refusal_test.go:180: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/attachment
+    refusal_test.go:180: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/prediction
+    refusal_test.go:180: wanted stored conflict, got <nil>
+=== RUN   TestReplayStoredConflicts/revision
+    refusal_test.go:180: wanted stored conflict, got <nil>
+--- FAIL: TestReplayStoredConflicts (0.55s)
+    --- PASS: TestReplayStoredConflicts/identical (0.09s)
+    --- FAIL: TestReplayStoredConflicts/source (0.07s)
+    --- FAIL: TestReplayStoredConflicts/outcome (0.07s)
+    --- FAIL: TestReplayStoredConflicts/attachment (0.07s)
+    --- FAIL: TestReplayStoredConflicts/prediction (0.10s)
+    --- FAIL: TestReplayStoredConflicts/revision (0.08s)
+FAIL
+FAIL	github.com/yusefmosiah/go-choir/internal/newsroom	0.722s
+FAIL
+Same test after propagation
+=== RUN   TestReplayStoredConflicts
+=== RUN   TestReplayStoredConflicts/identical
+=== RUN   TestReplayStoredConflicts/source
+=== RUN   TestReplayStoredConflicts/outcome
+=== RUN   TestReplayStoredConflicts/attachment
+=== RUN   TestReplayStoredConflicts/prediction
+=== RUN   TestReplayStoredConflicts/revision
+--- PASS: TestReplayStoredConflicts (0.26s)
+    --- PASS: TestReplayStoredConflicts/identical (0.08s)
+    --- PASS: TestReplayStoredConflicts/source (0.01s)
+    --- PASS: TestReplayStoredConflicts/outcome (0.01s)
+    --- PASS: TestReplayStoredConflicts/attachment (0.01s)
+    --- PASS: TestReplayStoredConflicts/prediction (0.01s)
+    --- PASS: TestReplayStoredConflicts/revision (0.04s)
+PASS
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	0.412s
+go test -race -p 1 -count=1 ./internal/newsroom ./cmd/choir-newsroom-replay
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	22.748s
+ok  	github.com/yusefmosiah/go-choir/cmd/choir-newsroom-replay	3.190s

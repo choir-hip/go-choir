@@ -3,7 +3,6 @@ package newsroom
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -214,7 +213,7 @@ func (e *Engine) publishRevision(
 			Probability: 1.0, TargetKind: "texture_revision", Summary: reason,
 		}},
 	}
-	if err := e.wm.Call(ctx, revEv); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+	if err := e.wm.Call(ctx, revEv); err != nil {
 		return nil, RevisionRecord{}, fmt.Errorf("call revision event: %w", err)
 	}
 

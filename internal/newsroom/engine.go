@@ -284,7 +284,7 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		Kind:      worldmachine.EntityDesk,
 		Label:     "Research",
 		CreatedAt: sc.Start,
-	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrConflict) {
+	}); err != nil {
 		return nil, fmt.Errorf("register research desk: %w", err)
 	}
 	if err := wm.PutEntity(ctx, worldmachine.Entity{
@@ -292,7 +292,7 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		Kind:      worldmachine.EntityDesk,
 		Label:     "Capture",
 		CreatedAt: sc.Start,
-	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrConflict) {
+	}); err != nil {
 		return nil, fmt.Errorf("register capture desk: %w", err)
 	}
 	// Sequence numbers start at one. Reserve a new regular path before
@@ -726,7 +726,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 			"available_at": availableAt.Format(time.RFC3339Nano),
 			"delivery_id":  d.DeliveryID,
 		},
-	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+	}); err != nil {
 		return err
 	}
 	if isNewIncident {
@@ -742,11 +742,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 				Span:             worldmachine.TimeSpan{Start: deliveredAt},
 				JoinedEntities:   inc.entities,
 			},
-		}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+		}); err != nil {
 			return fmt.Errorf("open outcome event: %w", err)
 		}
 	}
-	if err := e.wm.Attach(ctx, sourceID, inc.outcomeEventID, "desk:capture", deliveredAt); err != nil && !errors.Is(err, worldmachine.ErrAlreadyAttached) {
+	if err := e.wm.Attach(ctx, sourceID, inc.outcomeEventID, "desk:capture", deliveredAt); err != nil {
 		return fmt.Errorf("attach source: %w", err)
 	}
 
@@ -1170,7 +1170,7 @@ func (e *Engine) recordPrediction(ctx context.Context, rec PredictionRecord, inc
 			Summary:     "offline beat subscription: " + kind,
 		}},
 	}
-	if err := e.wm.Call(ctx, ev); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) {
+	if err := e.wm.Call(ctx, ev); err != nil {
 		return err
 	}
 	rec.Grace = 0

@@ -84,3 +84,19 @@ change the scenario schema suffix to v2 and replay into a fresh directory.
 V2 normalizes omitted, null and empty inquiries to an explicit empty array. Never edit a sealed v1 archive to relabel
 it. The v2 reader refuses v1 archives. Revert and regenerate disposable
 receipts from the matching fixture to undo.
+
+### Conflicting world-machine records
+
+A replay could publish a receipt after the store rejected a source, outcome,
+attachment, forecast or revision. Replay now propagates each error and
+refuses to seal the partially applied batch. Setup also propagates both desk
+registration errors. The store accepts identical sources and events itself.
+An occupied attachment slot always fails because the store cannot confirm
+identity through that error. Duplicate delivery handling is unchanged.
+
+[Before and after](../evidence/newsroom-stored-conflicts-20261228.log)
+shows the five conflicting records accepted before and refused after, with
+the identical source and event accepted both times. Both race suites passed,
+including the pinned CLI receipt. Registration conflicts were checked by
+inspection. Revert and discard the disposable replay to undo. No live desk
+or durable guest changed.
