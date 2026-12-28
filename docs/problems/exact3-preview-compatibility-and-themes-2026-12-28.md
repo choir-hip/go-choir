@@ -106,3 +106,9 @@ a narrower inset sheet and no Choir Desk page or page marks. These all
 come from keeping the Settings container around the launcher. Compare
 the handle, grid and search bounds, check page turns in both directions,
 and keep a keyboard dismissal path. Dock paint and bar usability remain open.
+
+On page two a whitespace search resets the dot while leaving the same
+scroller mounted. The relative page command then computes zero for page
+one. Target the visible destination directly and keep the scroller as
+the source of truth until it unmounts. Check its physical offset, focus
+and close/reopen. The existing reader scrollBy is also refused on Android.

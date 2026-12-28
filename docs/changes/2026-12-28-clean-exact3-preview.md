@@ -184,3 +184,11 @@ the scroller. These remain fixed shortcuts with plain backgrounds. The
 full client's recent page dock, draggable sheet and live bar behind the
 modal are still open. Packaged and public verification pending. Roll back
 with scripts/deploy-exact-web --site exact3 --rollback.
+
+A space on page two left the second page visible with the first dot lit.
+The whitespace regression failed on 353c3e090c. Preserve that page while
+the grid remains and remount the grid on reopen. Page buttons focus the
+first destination so the browser scrolls it into view. This removes the
+relative scroll command. Chromium and WebKit passed the packaged offset,
+focus, reopen and whitespace checks. Physical swipe and native hosts remain
+unverified.
