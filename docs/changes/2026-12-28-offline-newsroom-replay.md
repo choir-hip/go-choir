@@ -85,10 +85,11 @@ V2 normalizes omitted, null and empty inquiries to an explicit empty array. Neve
 it. The v2 reader refuses v1 archives. Revert and regenerate disposable
 receipts from the matching fixture to undo.
 
-### Conflicting world-machine records
+### Conflicts returned directly to the offline engine
 
 A replay could publish a receipt after the store rejected a source, outcome,
-attachment, forecast or revision. Replay now propagates each error and
+attachment, beat prediction or revision event. These direct Store calls
+now propagate errors and the offline engine
 refuses to seal the partially applied batch. Setup also propagates both desk
 registration errors. The store accepts identical sources and events itself.
 An occupied attachment slot always fails because the store cannot confirm
@@ -100,3 +101,8 @@ the identical source and event accepted both times. Both race suites passed,
 including the pinned CLI receipt. Registration conflicts were checked by
 inspection. Revert and discard the disposable replay to undo. No live desk
 or durable guest changed.
+
+The five cases exclude the shared helpers for story registration,
+prominence forecasts and front teaching scores. Those helpers can return
+success on a prior record. The direct-call checks establish no protection
+against those conflicts.

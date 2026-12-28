@@ -81,3 +81,16 @@ one boundary. Expect seeded conflicting bodies or an occupied backing to
 prevent any receipt, archive or subsequent batch. Require clean identical
 source and event writes to remain usable. This covers the disposable replay
 engine only, without a claim about transactional rollback or live desks.
+
+### Shared helper reuse is a separate receipt risk
+
+The five seeded cases above cover direct calls only. RecordStoryProminenceForecasts
+can return the requested events after a conflicting Call. RegisterNewsroomStory
+and RecordFrontTeachingScore can return an existing entity or score. Publication
+then projects the requested forecasts and edition scoring records the requested
+value. A prior record can differ. Check the stored forecast, the stable story
+identity across revisions and the actual score against the intended evidence
+before sealing. A later revision legitimately reuses the original story creation
+time, so a blanket byte comparison of proposed story entities would be wrong.
+These shared helpers also serve other callers. Keep offline enforcement in
+the replay until their independent contracts have been examined.
