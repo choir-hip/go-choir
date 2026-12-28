@@ -437,6 +437,7 @@ component App:
   state radioAll = false
   state showingHeard = false
   state axisWidth = 0
+  state axisInteracted = false
   state upcomingHeight = 0
   state heardHeight = 0
   derive axisHeight = showingHeard ? heardHeight : upcomingHeight
@@ -448,9 +449,12 @@ component App:
     heardHeight = height
 
   action sizeAxis(width: number, height: number):
-    axisWidth = width
+    if axisWidth != width:
+      axisWidth = width
 
   action axisScrolled(x: number, y: number):
+    if x > 0 && axisWidth > 0:
+      axisInteracted = true
     showingHeard = x > axisWidth / 2
 
   action selectQueue:
@@ -816,6 +820,7 @@ component App:
         focus(focusTarget)
 
   action toggleAll():
+    axisInteracted = true
     radioAll = !radioAll
 
   task focusRevealedRow when boundaryFocus != "":
@@ -1215,7 +1220,7 @@ component App:
                           if heard.length > 0:
                             text "·" color=theme.muted
                           text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
-                    scroll id="radio-panes" height=axisHeight transition=(reduced ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
+                    scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
                       row width="100%" align-items="flex-start" flex-shrink=0:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                           column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":

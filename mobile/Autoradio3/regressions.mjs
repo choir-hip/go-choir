@@ -113,10 +113,7 @@ try {
       await Promise.allSettled(el.getAnimations().map(a=>a.finished))
     })
     await settledAxis()
-    check(await axis.evaluate(el=>{
-      const s=getComputedStyle(el)
-      return s.transitionProperty==='height' && s.transitionDuration==='0.2s' && s.transitionTimingFunction==='ease'
-    }),'Radio axis uses Exact 2 height timing')
+    check(await axis.evaluate(el=>getComputedStyle(el).transitionProperty==='none'),'initial queue measurement is still')
     const turn=async heard=>{
       const button=page.getByTestId(heard?'radio-axis-next':'radio-axis-prev')
       await button.press('Enter',{timeout:2500})
@@ -133,6 +130,10 @@ try {
     await scrollRadio.evaluate(el=>el.scrollTop=260)
     const initialHeight=(await queueField.boundingBox()).height
     await turn(true)
+    check(await axis.evaluate(el=>{
+      const s=getComputedStyle(el)
+      return s.transitionProperty==='height' && s.transitionDuration==='0.2s' && s.transitionTimingFunction==='ease'
+    }),'Radio axis uses Exact 2 height timing')
     check(Math.abs(await scrollRadio.evaluate(el=>el.scrollTop)-260)<1,'switching to Heard retains the outer Radio position')
     check(await page.getByTestId('radio-queue').evaluate(el=>el.inert) && (await queueField.boundingBox()).height<initialHeight-300,'empty Heard owns the card height and excludes upcoming controls')
     await axis.evaluate(el=>el.scrollTo({left:0,behavior:'instant'}))

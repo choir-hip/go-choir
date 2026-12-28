@@ -1,0 +1,60 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+await p.addInitScript(()=>{
+ window.heightStarts=0
+ document.addEventListener('transitionrun',e=>{
+  if(e.target.dataset.testid==='radio-axis-view' && e.propertyName==='height')window.heightStarts++
+ })
+})
+await p.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+const id=t=>p.getByTestId('radio-'+t)
+await id('next-6').waitFor({timeout:9000})
+await p.waitForTimeout(650)
+const starts=await p.evaluate(()=>window.heightStarts)
+console.log('cold height starts',starts)
+if(starts)throw Error('cold motion')
+for(const side of ['next','prev']){
+ await p.emulateMedia({reducedMotion:'no-preference'})
+ await p.waitForTimeout(200)
+ await id('axis-'+side).evaluate(el=>el.click())
+ await p.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]').getAnimations().some(a=>a.transitionProperty==='height'),null,{timeout:3000})
+ const mid=await id('axis-view').evaluate(el=>{
+   const a=el.getAnimations().find(a=>a.transitionProperty==='height')
+   a.pause();a.currentTime=80;return el.clientHeight
+ })
+ if(mid<=64||mid>=492)throw Error('no intermediate height')
+ await p.emulateMedia({reducedMotion:'reduce'})
+ await p.waitForFunction(()=>getComputedStyle(document.querySelector('[data-testid=radio-axis-view]')).transitionProperty==='none',null,{timeout:1500})
+ const final=await id('axis-view').evaluate(el=>[el.clientHeight,el.getAnimations().length,el.scrollTop])
+ console.log('interrupted',side,mid,final)
+ if(final[0]!== (side==='next'?64:492)||final[1]||final[2])throw Error('motion continued')
+}
+for(const reduced of [false,true]){
+ await p.emulateMedia({reducedMotion:reduced?'reduce':'no-preference'})
+ await p.waitForTimeout(300)
+ for(const side of ['next','prev']){
+  const result=await p.evaluate(async side=>{
+   const el=name=>document.querySelector('[data-testid=radio-'+name+']')
+   const axis=el('axis-view'), field=el('queue-card'), svg=field.querySelector('svg')
+   const frames=[],times=[]
+   axis.ontransitionrun=e=>{if(e.propertyName==='height')times.push(getComputedStyle(axis).transitionDuration)}
+   el('axis-'+side).click()
+   const t=performance.now()
+   do{
+    await new Promise(requestAnimationFrame)
+    const h=field.getBoundingClientRect().height
+    frames.push([h,Math.abs(svg.getBoundingClientRect().height-h+2*parseFloat(getComputedStyle(svg).top)),axis.scrollTop])
+   }while(performance.now()-t<850)
+   return {times,intermediate:frames.filter(([h])=>h>113&&h<539).length,end:frames.at(-1)[0],error:Math.max(...frames.map(f=>f[1])),scroll:Math.max(...frames.map(f=>f[2]))}
+  },side)
+  console.log(browser.version(),{reduced,side,...result})
+  if(result.end!==(side==='next'?112:540)||result.error>=1||result.scroll!==0||(reduced?(result.times.length||result.intermediate):(!result.intermediate||result.times.join()!=='0.2s')))throw Error('height transition')
+ }
+}
+}finally{await browser.close()}

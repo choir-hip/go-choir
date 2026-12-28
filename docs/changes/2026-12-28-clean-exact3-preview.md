@@ -648,3 +648,12 @@ The initial clean run failed the shared paint assertion. The yellow
 fixture update waits for the viewport to match the populated list
 and the full paint to arrive. The same package then passed 181 checks
 (see height-ready-20261228.log). Revert the test change to undo.
+
+Keep initial measurement still until horizontal movement or All/Fewer.
+Skip height easing on reader return. The packaged cold-start probe
+went from one height animation to zero. Both browsers cancelled
+transitions paused at 80 ms when Reduce Motion was enabled, with zero
+remaining animations in either direction. See height-interrupt-20261228.log.
+182 Chromium fixture checks passed. The Simplex interruption test now
+requires initial Close focus before paging. Both theme suites passed.
+Same orange rollback.

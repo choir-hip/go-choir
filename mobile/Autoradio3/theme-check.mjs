@@ -133,6 +133,7 @@ try {
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
  await id('bar-mark').click()
+ await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
  await id('launcher-page-2').press('Enter')
  await id('launcher-page-shown-2').waitFor()
  await id('bar-mark').evaluate(async mark=>{

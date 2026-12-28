@@ -359,3 +359,14 @@ The first clean build reached a path before the initial field finished
 growing. A short field may have only four coats. Require the viewport
 to match the full list and all nine paths and strokes to arrive before
 checking the settled card. Keep the intermediate-frame probe separate.
+
+A zero initial measurement can produce a cold-open animation. Check
+transition events from document creation, enable easing only on user
+navigation or expansion, and interrupt both directions with the system
+Reduce Motion setting. Verify the settled viewport has no vertical pan.
+
+The interrupted tray fixture twice timed out looking for page two after
+opening Simplex. The opening task focuses menu-close asynchronously.
+Traces of successful runs show that focus before the page-button press.
+Require it in the fixture before sending Enter. This checks the opening
+handoff explicitly. The original intermittent cause remains unconfirmed.
