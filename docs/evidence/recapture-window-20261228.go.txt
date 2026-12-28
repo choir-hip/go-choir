@@ -1,0 +1,49 @@
+package platform
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+)
+
+// At the boundary a caller filtering after retrieval can lose the sole
+// prior capture. Check both sides and a second independent URL.
+func TestRecaptureBatchBoundary(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestPlatformStore(t)
+	og := NewObjectGraphStore(s)
+	limit := defaultRelatedTuning().MaxSiblings
+	now := time.Now().UTC().Add(-time.Hour)
+	const page = "https://example.com/article"
+	var keys []captureSiblingKey
+	var ids [2][]string
+	for j, url := range []string{page, page + "-other"} {
+		keys = append(keys, captureSiblingKey{idx: j, owner: "owner-a", computer: "computer-a", column: "canonical_key", key: captureURLKey(url)})
+		for i := 0; i <= limit-j; i++ {
+			obj := testCapture(t, "owner-a", "computer-a", fmt.Sprintf("page-%d-%d", j, i), "Report", url, now.Add(time.Duration(i)*time.Second))
+			if _, err := og.InsertObjectIfAbsent(ctx, obj); err != nil {
+				t.Fatal(err)
+			}
+			ids[j] = append(ids[j], obj.CanonicalID)
+		}
+	}
+	for _, n := range []int{limit, limit + 1} {
+		got, err := s.capturesSharingKeysBatched(ctx, keys, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j, all := range ids {
+			prior := slices.DeleteFunc(slices.Clone(got[j]), func(id string) bool { return slices.Contains(all[1:], id) })
+			t.Logf("bound=%d incoming=%d returned=%d prior=%d", n, len(all)-1, len(got[j]), len(prior))
+			want := all[:0]
+			if len(all) <= n {
+				want = all[:1]
+			}
+			if !slices.Equal(prior, want) || len(got[j]) != min(n, len(all)) {
+				t.Fatal("unexpected scoped result")
+			}
+		}
+	}
+}

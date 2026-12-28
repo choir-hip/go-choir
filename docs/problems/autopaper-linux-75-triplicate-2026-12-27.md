@@ -402,3 +402,13 @@ printf '{"Replace":{"%s/internal/platform/scoped_recapture_test.go":"%s/docs/evi
 go test -overlay="$overlay" -count=1 -v ./internal/platform -run '^TestScopedRecapture$'
 rm -f "$overlay"
 ```
+
+### Same-batch exclusion at the sibling boundary
+
+The host query orders all matching captures newest first, then truncates
+each result in Go. Excluding current-batch captures afterward may leave no
+prior capture. Test two pages in one request, one on either side of the
+configured sibling bound. Use the scoped overlay recipe above with
+recapture-window-20261228.go.txt and TestRecaptureBatchBoundary.
+Claim 20261228T1556Z-recapture-window is open. Do not infer that widening
+a public related-story query makes a safe intake lookup.
