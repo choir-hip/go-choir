@@ -1,6 +1,6 @@
 // Autoradio 3 — the clean Exact 3 first-journey client. The working spec is
 // docs/design/autoradio-1.md; this app is not the parked staged preview and
-// carries nothing from the Exact 2 client. Public front stories and podcast
+// shares the renderer-independent clip locator. Public front stories and podcast
 // clips are joined by canonical route; the source article is the resolved
 // canonical Texture revision rendered through shared Exact layout.
 
@@ -26,7 +26,30 @@ type ClipStory = {
   title: string,
 }
 
+type Fingerprint = {
+  version: number,
+  head: string,
+  tail: string,
+  head_at: number,
+  tail_at: number,
+  start: number,
+  end: number,
+  file_bytes: number,
+  file_seconds: number,
+  first_frame_offset: number = 0,
+  bitrate_kbps: number = 0,
+  seekable_by_bitrate: bool,
+}
+
+type VerifiedCut = {
+  key: string,
+  url: string,
+  seconds: number,
+  reason: string,
+}
+
 type Clip = {
+  fingerprint: Fingerprint?,
   clip_id: string,
   story: ClipStory,
   show: string,
@@ -53,7 +76,7 @@ type Track = {
   show: string,
   episodeTitle: string,
   quote: string,
-  audioUrl: string,
+  record: string,
   start: number,
   end: number,
   durationSeconds: number,
@@ -175,7 +198,7 @@ fn clock(seconds: number) -> string:
 fn trackAt(tracks: Track[], at: number) -> Track:
   match tracks.at(at) {
     case some(track) => track,
-    case none => Track(id="", title="", dek="", route="", clipVersion=0, articleRevision=0, show="", episodeTitle="", quote="", audioUrl="", start=0, end=0, durationSeconds=0)
+    case none => Track(id="", title="", dek="", route="", clipVersion=0, articleRevision=0, show="", episodeTitle="", quote="", record="", start=0, end=0, durationSeconds=0)
   }
 
 fn savedTop(places: ReaderPlace[], page: string) -> number:
@@ -229,13 +252,13 @@ component App:
   derive current = trackAt(tracks, index)
   derive upcoming = tracks.slice(index + 1)
   derive hasTrack = current.id != ""
-  derive clipLength = current.end > current.start ? current.end - current.start : duration
-  derive shownElapsed = current.end > current.start ? max(0, elapsed - current.start) : max(0, elapsed)
-  derive clampedElapsed = min(clipLength, shownElapsed)
+  derive audioKey = `${current.id}|${playSeq}`
+  resource cut = verifiedCut(current.record, audioKey) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
+  derive clipLength = cutReady ? cut.seconds : max(0, current.end - current.start)
+  derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
-  derive audioKey = `${current.id}|${playSeq}`
-  derive audioSrc = current.end > current.start ? `${current.audioUrl}#t=${current.start},${current.end}` : current.audioUrl
   derive playLabel = playing ? "Pause the radio" : "Play the radio"
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
   resource blocks = presentBlocks(resolved.artifact.render_model) when readerPage != "" as shape DisplayBlock[] else empty()
@@ -282,6 +305,8 @@ component App:
           duration = 0
           sounded = false
           playSeq = playSeq + 1
+        elif playSeq == 0:
+          playSeq = 1
         playing = true
         status = "Starting"
 
@@ -345,13 +370,11 @@ component App:
     status = "On air"
 
   action onPause:
-    if !playing && status != "Failed":
+    if !playing && status != "Failed" && status != "Finished":
       status = "Paused"
 
   action onTime(seconds: number):
     elapsed = seconds
-    if playing && current.end > current.start && seconds >= current.end - 0.3:
-      advance(true)
 
   action onDuration(seconds: number):
     duration = seconds
@@ -359,6 +382,13 @@ component App:
   action onEnded:
     if playing:
       advance(true)
+
+  action refuseCut:
+    if playing && !pending(cut) && !cutReady:
+      onError("The excerpt could not be verified.")
+
+  task cutFailure when playing && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == "")):
+    after(1, refuseCut)
 
   action retryReader:
     refresh resolved
@@ -423,9 +453,9 @@ component App:
       image "assets/brush/light.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.05 pointer-events="none" aria-hidden=true
       image "assets/brush/dark.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.09 pointer-events="none" aria-hidden=true
 
-      if hasTrack:
+      if cutReady:
         for load in [audioKey] key=load:
-          audio audioSrc id="radio-audio" paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-hidden=true
+          audio cut.url id="radio-audio" paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-hidden=true
 
       main navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
@@ -461,7 +491,7 @@ component App:
                         box width=12 height=12 border-radius=6 background-color="#E8C67D" aria-hidden=true
                         box width=12 height=12 border-radius=6 background-color="#27B2AA" aria-hidden=true
                       text "NOW PLAYING" font-family="system-ui" font-size=11 font-weight=700 letter-spacing=1.4 color="#D6BEA6"
-                      text clock(shownElapsed) font-family="ui-monospace" font-size=12 color="#D6BEA6" testId="radio-top-elapsed"
+                      text clock(clampedElapsed) font-family="ui-monospace" font-size=12 color="#D6BEA6" testId="radio-top-elapsed"
 
                     if hasTrack:
                       column width="100%" padding=(wide ? 34 : 22) gap=14 box-sizing="border-box":

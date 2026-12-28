@@ -1246,3 +1246,19 @@ probe injected the fingerprint and used one clip. It does not establish
 live host access, lifecycle cleanup, background operation or safe full
 queue loading. The prototype still uses recorded timestamps. Keep the
 trusted adapter confined to the experiment pending a per-item design.
+
+### December 28 per-item clip follow-up
+
+The isolated first journey now uses the trusted browser source for one
+selected clip. Use `EXACT3=/path/to/exact mobile/Autoradio3/build-web.sh /new/output`
+with a fresh destination. Exact resolves relative imports inside the app
+root, so the script stages the two shared locator files beside the adapter.
+No Exact 2 runtime is bundled. The fingerprint field is optional. Omitted
+first-frame offsets and rates default to zero, consistent with the locator.
+Missing rates are refused for playback. The reader can still open.
+
+Run `bun test mobile/Autoradio3` and
+`STATIC_WEB=/new/output node mobile/Autoradio3/regressions.mjs` with
+Bun, FFmpeg and the frontend Playwright installation. The fixture uses
+speech-shaped noise and blocks outside requests. Trusted sources have
+page privileges. This is a public-only client without account support.

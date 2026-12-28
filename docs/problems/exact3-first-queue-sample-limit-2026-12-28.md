@@ -20,3 +20,19 @@ story under a warning. Test each boundary and retain separate dated logs.
 A terminal advance had no successor and skipped the refresh branch entirely.
 Start with one track, finish it twice with a new match on the second finish,
 and require the new row to appear without replaying the finished item.
+
+## Per-item playback failure list
+
+The isolated browser probe proved a single matched blob can play. It injected
+one fingerprint and would fetch every queued item if generalized directly.
+Instead, verify only the selected item, carry the public fingerprint through
+the queue, cancel stale work and revoke replaced URLs. Missing fingerprints,
+an ignored Range request and unsafe sources must not fall back to episode
+audio. A delayed first result cannot override Next. A paused clip must keep
+its cut. Observe an inserted lead using generated non-musical audio.
+
+Replaying the public 100-story and 200-clip metadata snapshot in Chromium
+showed the source retry control with zero queued rows. Fifteen records
+omitted first_frame_offset and eleven omitted bitrate_kbps. The matcher
+already treats absent values as zero and refuses unusable rates. Match
+these defaults at the Contract boundary, before per-item selection.
