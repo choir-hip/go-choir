@@ -219,7 +219,8 @@ class DeckController(
             "skip" -> skip()
             "seekStart", "seekTo" -> if (current?.kind == "audio") {
                 val target = if (op == "seekStart") {
-                    continuedClipStart?.takeIf { it.first == current?.id }?.second ?: current?.start ?: 0.0
+                    continuedClipStart?.takeIf { it.first == current?.id }?.second
+                        ?: activeClip?.clip?.fingerprint?.start ?: clipOf(current)?.fingerprint?.start ?: current?.start ?: 0.0
                 } else DeckContract.finite(value)
                 val active = activeClip
                 val cur = current
@@ -373,7 +374,7 @@ class DeckController(
                         active != null && active.itemId == item.id -> engine.seekTo(0.0)
                         pending != null -> {
                             val clip = clipOf(item)
-                            pending.seekTarget = clip?.fingerprint?.start ?: clip?.start ?: item.start
+                            pending.seekTarget = continuedClipStart?.takeIf { it.first == item.id }?.second ?: clip?.fingerprint?.start ?: clip?.start ?: item.start
                         }
                         continued != null && continued.first == item.id -> engine.seekTo(continued.second)
                         else -> engine.seekTo(item.start)
@@ -499,6 +500,7 @@ class DeckController(
                 activeClip = null
                 // Retain the measured clip start in the served episode for Previous after the handoff.
                 continuedClipStart = itemID to (base + active.located.offsetSeconds)
+                pendingClip = PendingClip(generation, itemID, seekTarget = active.located.clipEndInEpisode)
                 locator?.discardLocated(active.located)
                 changed()
                 Handoff(item, active.clip, active.located.clipEndInEpisode, active.located.resolvedURL ?: active.clip.audioURL)
@@ -506,12 +508,22 @@ class DeckController(
             if (handoff != null) {
                 val urls = listOf(handoff.url, handoff.clip.audioURL).distinct()
                 for (url in urls) {
-                    val ep = handoff.item.copy(url = url, start = 0.0, end = 0.0, seconds = handoff.clipEnd, clipRecord = "")
+                    val target = mutex.withLock {
+                        if (generation != this.generation || current?.id != itemID) return
+                        pendingClip?.seekTarget ?: handoff.clipEnd
+                    }
+                    val ep = handoff.item.copy(url = url, start = 0.0, end = 0.0, seconds = target, clipRecord = "")
                     val ok = try { engine.play(ep, generation) } catch (_: Exception) { false }
                     if (ok) {
                         val paused = mutex.withLock {
-                            if (generation != this.generation || current?.id != itemID) return
-                            current = ep
+                            if (generation != this.generation || current?.id != itemID) {
+                                engine.stopIfGeneration(generation)
+                                return
+                            }
+                            val latest = pendingClip?.seekTarget ?: target
+                            pendingClip = null
+                            current = ep.copy(seconds = latest)
+                            if (latest != target) engine.seekTo(latest)
                             changed()
                             why != DeckWhy.PLAYING
                         }

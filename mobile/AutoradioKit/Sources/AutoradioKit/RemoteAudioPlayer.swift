@@ -89,7 +89,7 @@ import MediaPlayer
         if let hook = playForTest { hook(p) } else { p.play() }
     }
 
-    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int, artworkURL: String = "") async -> Bool {
+    public func play(url: URL, title: String, show: String, start: Double?, end: Double?, rate: Double, generation: Int, artworkURL: String = "", initiallyPaused: Bool = false) async -> Bool {
         stop()
         startToken &+= 1
         let token = startToken
@@ -101,7 +101,7 @@ import MediaPlayer
         p.defaultRate = Float(self.rate)
         player = p; item = it
         startupInFlight = true
-        wantPlaying = true
+        wantPlaying = !initiallyPaused
         pendingSeek = nil
         suppressBoundary = false
         startPosition = start.flatMap { $0 > 0 ? $0 : nil } ?? 0

@@ -31,7 +31,8 @@ final class FakeEngine: PlaybackEngine {
     func spokenPosition() -> (block: Int, seconds: Double) { position }
     func stopSpoken() { log.append("stopSpoken") }
     func endSpokenAfterCurrentBlock() { log.append("endAfterBlock") }
-    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
+    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String, initiallyPaused: Bool) async -> Bool {
+        if initiallyPaused { log.append("startPaused") }
         await holdRemote?()
         artworks.append(artwork)
         log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return !failRemoteLastPath.contains(url.lastPathComponent)
@@ -410,7 +411,7 @@ final class DeckTests: XCTestCase {
         await settle()
         XCTAssertEqual(loc.located, ["clip-0000000000c1"])
         await d.act("clearEnd")
-        XCTAssertEqual(d.current?.clipRecord, "", "Keep listening clears the clip record while locating")
+        XCTAssertFalse(d.current?.clipRecord.isEmpty ?? true, "session retry still needs the fingerprint")
         release?.resume(); release = nil
         _ = await playing.value
         await settle()
@@ -436,6 +437,8 @@ final class DeckTests: XCTestCase {
         _ = await playing.value
         await settle()
         XCTAssertEqual(d.current?.id, "c1")
+        XCTAssertTrue(e.log.contains("startPaused"))
+        XCTAssertFalse(d.journal.lines.contains { $0.type == "sounding" })
         XCTAssertEqual(d.why, .pausedListener, "pause during locate is not overwritten by the cut start")
         guard let remoteIndex = e.log.firstIndex(where: { $0.hasPrefix("remote:") }),
               let lastPause = e.log.lastIndex(of: "pauseRemote") else {
@@ -444,6 +447,9 @@ final class DeckTests: XCTestCase {
         XCTAssertGreaterThan(lastPause, remoteIndex, "the located clip is paused after it is handed to the engine: \(e.log)")
         await d.act("resume")
         XCTAssertEqual(d.why, .playing)
+        e.rendersSound = true
+        _ = d.snapshot()
+        XCTAssertEqual(d.journal.lines.filter { $0.type == "sounding" }.count, 1)
         XCTAssertTrue(e.log.contains("resumeRemote"), "resume plays the loaded cut: \(e.log)")
     }
 

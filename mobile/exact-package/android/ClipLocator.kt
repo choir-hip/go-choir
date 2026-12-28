@@ -539,7 +539,7 @@ class HttpUrlClipFetcher internal constructor(
         fun cancel() {
             cancelled.set(true)
             abortCurrent()
-            thread?.interrupt()
+            synchronized(this) { thread?.interrupt() }
         }
 
         fun succeed(result: ClipFetchResult) {
@@ -605,7 +605,7 @@ class HttpUrlClipFetcher internal constructor(
             active += attempt
             val task = try {
                 pool.submit(Runnable {
-                    attempt.thread = Thread.currentThread()
+                    synchronized(attempt) { attempt.thread = Thread.currentThread() }
                     try {
                         if (attempt.cancelled.get()) throw AttemptCancelled()
                         val result = attemptBlocking(url, range, deadlineAt, attempt)
@@ -615,9 +615,11 @@ class HttpUrlClipFetcher internal constructor(
                     } catch (e: Throwable) {
                         attempt.fail(e)
                     } finally {
-                        attempt.thread = null
+                        synchronized(attempt) {
+                            attempt.thread = null
+                            Thread.interrupted()
+                        }
                         active -= attempt
-                        Thread.interrupted()
                     }
                 })
             } catch (_: RejectedExecutionException) {

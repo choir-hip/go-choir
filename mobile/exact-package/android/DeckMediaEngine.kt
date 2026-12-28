@@ -244,6 +244,7 @@ class DeckMediaEngine(
         playbackClaim?.close(); playbackClaim = null
     }
 
+    override fun stopIfGeneration(expected: Long) { if (generation == expected) stopItem() }
     override suspend fun play(item: DeckItem, generation: Long): Boolean {
         if (released) return false
         shouldPause = false

@@ -353,8 +353,14 @@ describe('C6 Keep listening continues the episode at the measured end', () => {
     expect(s.seconds).toBeCloseTo(47.3, 1);
     await r.deck.act('seekStart');
     expect(ep.currentTime).toBeCloseTo(17.3, 1);
-    await r.deck.act('seekTo', 0);
+    await r.deck.act('seekTo', 40);
+    ep.currentTime = 0; // the browser has not accepted the pre-metadata seek
+    expect((await r.deck.state()).seconds).toBe(40);
+    await r.deck.act('seekBy', 5);
+    ep.currentTime = 0;
     ep.emit('loadedmetadata');
+    expect(ep.currentTime).toBe(45);
+    await r.deck.act('seekTo', 0);
     expect(ep.currentTime).toBe(0);
     ep.currentTime = 80;
     ep.emit('ended');

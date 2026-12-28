@@ -289,6 +289,7 @@ type Current = {
   episodeDuration?: number;
   /** A seek asked while the clip was still locating (episode seconds). */
   pendingSeek?: number;
+  awaitingEpisodeMetadata?: boolean;
   /** The seconds to report if the Keep-listening handoff cannot start the full episode. */
   continuedClipStart?: number;
   continuationSeconds?: number;
@@ -405,6 +406,7 @@ class WebDeckImpl implements WebDeck {
       if (cur.speech) cur.elapsed = Math.max(cur.elapsed, cur.speech.progress().at * cur.duration);
       return cur.elapsed;
     }
+    if (cur.awaitingEpisodeMetadata) return cur.pendingSeek ?? cur.elapsed;
     if (cur.clip?.phase === 'locating') return cur.elapsed;
     if (cur.clip?.phase === 'clip') {
       if (cur.audio) {
@@ -1016,6 +1018,7 @@ class WebDeckImpl implements WebDeck {
       try { cur.audio.src = ''; } catch { /* gone */ }
       cur.audio = undefined;
     }
+    cur.awaitingEpisodeMetadata = true;
     const url = urls[index];
     let el: WebAudioElement | null = null;
     try { el = this.createAudio(url); } catch { el = null; }
@@ -1040,7 +1043,13 @@ class WebDeckImpl implements WebDeck {
       const c = this.current;
       if (!c) return;
       if (el) applyAudioSpeed(el, this.curSpeed);
-      try { if (el && (cur.pendingSeek !== undefined || Number(el.currentTime) === 0)) el.currentTime = cur.pendingSeek ?? startSeconds; } catch { /* ignored */ }
+      if (!cur.awaitingEpisodeMetadata) return;
+      try {
+        if (el && (cur.pendingSeek !== undefined || Number(el.currentTime) === 0)) el.currentTime = cur.pendingSeek ?? startSeconds;
+      } catch { /* the browser may still refuse a seek */ } finally {
+        cur.awaitingEpisodeMetadata = false;
+        cur.pendingSeek = undefined;
+      }
     });
     cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
     cur.elapsed = startSeconds;
@@ -1220,7 +1229,7 @@ class WebDeckImpl implements WebDeck {
           if (cur.since !== null) cur.since = this.now();
           break;
         }
-        if (cur.continuedClipStart !== undefined) cur.pendingSeek = t;
+        if (cur.awaitingEpisodeMetadata) cur.pendingSeek = t;
         try { if (cur.audio) cur.audio.currentTime = t; } catch { /* not seekable */ }
         cur.elapsed = t;
         if (cur.since !== null) cur.since = this.now();

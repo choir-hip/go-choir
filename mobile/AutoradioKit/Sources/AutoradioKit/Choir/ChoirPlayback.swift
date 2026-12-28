@@ -57,9 +57,9 @@ import Foundation
 
     public func endSpokenAfterCurrentBlock() { app.runtime.player.endAfterCurrentBlock() }
 
-    public func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool {
+    public func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String, initiallyPaused: Bool) async -> Bool {
         stopSpoken()                                    // the programme's voice stops (the listener's pause is not touched)
-        return await remote.play(url: url, title: title, show: show, start: start, end: end, rate: BarTracker.shared.speed, generation: 0, artworkURL: artwork)
+        return await remote.play(url: url, title: title, show: show, start: start, end: end, rate: BarTracker.shared.speed, generation: 0, artworkURL: artwork, initiallyPaused: initiallyPaused)
     }
 
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { await remote.duration(of: url, deadline: deadline) }

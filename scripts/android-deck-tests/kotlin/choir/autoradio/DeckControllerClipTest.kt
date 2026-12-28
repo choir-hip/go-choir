@@ -36,11 +36,14 @@ class DeckControllerClipTest {
         var lastGeneration = 0L
         var currentId = ""
         var failUrls = setOf<String>()
+        var beforePlay: (suspend () -> Unit)? = null
         var prepareOk = true
         var sessionLive = false
         override suspend fun prepareSession(): Boolean { if (prepareOk) sessionLive = true; return prepareOk }
         override fun hasLiveSession(): Boolean = sessionLive
+        override fun stopIfGeneration(expected: Long) { if (lastGeneration == expected) stopItem() }
         override suspend fun play(item: DeckItem, generation: Long): Boolean {
+            beforePlay?.invoke()
             played += item; calls += "play:${item.id}"
             lastGeneration = generation; currentId = item.id
             if (item.url in failUrls) return false
@@ -245,6 +248,40 @@ class DeckControllerClipTest {
         assertEquals("seek:0.0", r.engine.calls.last())
         r.controller.act("seekTo", 35.0)
         assertEquals("seek:25.0", r.engine.calls.last())
+    }
+
+    @Test fun repairedClipAndSuspendedContinuationUseMeasuredPrevious() = runBlocking {
+        val (served, rec) = shifted()
+        val r = rig(ServedFile(served))
+        assertTrue(r.controller.play(clipItem(rec).copy(start = rec.start + 4.0)))
+        eventually("cut") { r.engine.played.size == 1 }
+        r.controller.act("seekStart")
+        assertEquals("seek:0.0", r.engine.calls.last())
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        r.engine.beforePlay = { entered.complete(Unit); resume.await() }
+        r.controller.act("clearEnd")
+        r.engine.ended()
+        eventually("waiting") { entered.isCompleted }
+        r.controller.remotePrevious()
+        r.controller.act("seekBy", 5.0)
+        resume.complete(Unit)
+        eventually("episode seek") { r.engine.calls.lastOrNull() == "seek:22.3" }
+    }
+
+    @Test fun stoppedContinuationCannotReturnAsCurrent() = runBlocking {
+        val (served, rec) = shifted()
+        val r = rig(ServedFile(served))
+        assertTrue(r.controller.play(clipItem(rec)))
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        r.engine.beforePlay = { entered.complete(Unit); resume.await() }
+        r.controller.act("clearEnd")
+        r.engine.ended()
+        eventually("waiting") { entered.isCompleted }
+        r.controller.act("stop")
+        resume.complete(Unit)
+        eventually("stale episode stopped") { r.engine.played.size == 2 && r.engine.currentId == "" }
     }
 
     @Test fun keepListeningHandsOffAtMeasuredEndAndPreviousRestartsAtMeasuredStart() = runBlocking {

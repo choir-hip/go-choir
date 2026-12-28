@@ -52,7 +52,7 @@ import Foundation
     /// The spoken entry says no more than the block it is on (the rest is replaced): whole sentences, no word cut.
     func endSpokenAfterCurrentBlock()
     /// Play remote audio from `start` (seconds) and stop at `end` when there is one.
-    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String) async -> Bool
+    func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String, initiallyPaused: Bool) async -> Bool
     func pauseRemote()
     func resumeRemote()
     /// Silence remote audio.
@@ -586,7 +586,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             if var pending = pendingAudio, pending.itemId == current?.id, pending.generation == generation {
                 pending.keep = true
                 pendingAudio = pending
-                current?.clipRecord = ""      // a heldSession retry calls begin(c): it must not re-locate and restart the clip from 0
+                // Keep the fingerprint through session retries until the cut is located.
             } else if var active = activeClip, active.itemId == current?.id {
                 active.kept = true
                 activeClip = active
@@ -693,12 +693,12 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
                 guard let self else { return }
                 guard my == self.generation, self.current?.id == c.id, self.pendingHandoff(itemId: c.id, generation: my) != nil else { return }
                 var attemptStart = self.pendingHandoff(itemId: c.id, generation: my)?.seek ?? start
-                var ok = await self.engine?.playRemote(url: url, title: c.title, show: c.show, start: attemptStart, end: nil, artwork: c.artwork) ?? false
+                var ok = await self.engine?.playRemote(url: url, title: c.title, show: c.show, start: attemptStart, end: nil, artwork: c.artwork, initiallyPaused: self.startPaused) ?? false
                 guard my == self.generation, self.current?.id == c.id else { if ok, self.current == nil { self.stopEngine() }; return }
                 // NB-3: a redirected URL the engine rejects falls back once to the record's own audio URL, carrying the latest intent.
                 if !ok, let resolved = loc.resolvedURL, resolved != clip.audioURL {
                     attemptStart = self.pendingHandoff(itemId: c.id, generation: my)?.seek ?? attemptStart
-                    ok = await self.engine?.playRemote(url: clip.audioURL, title: c.title, show: c.show, start: attemptStart, end: nil, artwork: c.artwork) ?? false
+                    ok = await self.engine?.playRemote(url: clip.audioURL, title: c.title, show: c.show, start: attemptStart, end: nil, artwork: c.artwork, initiallyPaused: self.startPaused) ?? false
                     guard my == self.generation, self.current?.id == c.id else { if ok, self.current == nil { self.stopEngine() }; return }
                 }
                 if !ok {
@@ -766,6 +766,8 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         return await begin(item)
     }
 
+    private var startPaused: Bool { why == .pausedListener || why == .pausedSystem }
+
     private func begin(_ item: DeckItem) async -> Bool {
         let my = generation
         startingGeneration = my
@@ -829,10 +831,10 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
                 pendingAudio = nil
                 note(system: "clip-located offset_s=\(String(format: "%.2f", loc.offsetSeconds))")
                 if startingGeneration == my { startingGeneration = nil }      // ultra-short audio may end before playRemote returns
-                ok = await engine.playRemote(url: loc.file, title: item.title, show: item.show, start: clipStart, end: nil, artwork: item.artwork)
+                ok = await engine.playRemote(url: loc.file, title: item.title, show: item.show, start: clipStart, end: nil, artwork: item.artwork, initiallyPaused: startPaused)
                 guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }
                 if ok {
-                    soundBegan(block: 0, seconds: baseStart + clipStart)
+                    if !startPaused { soundBegan(block: 0, seconds: baseStart + clipStart) }
                     if why == .pausedListener || why == .pausedSystem { engine.pauseRemote() }
                 } else {
                     if let active = activeClip, active.itemId == item.id {
@@ -856,7 +858,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             audioKept = pending?.keep == true
             pendingAudio = nil
             if startingGeneration == my { startingGeneration = nil }      // ultra-short audio may end before playRemote returns
-            ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: startArg, end: endArg, artwork: item.artwork)
+            ok = await engine.playRemote(url: url, title: item.title, show: item.show, start: startArg, end: endArg, artwork: item.artwork, initiallyPaused: startPaused)
         } else if item.kind == "speech" {
             ok = await engine.speak(documentID: item.documentID, entryID: item.id, title: item.title, kind: item.segment, paragraphs: item.paragraphList, source: item.paragraphs, artwork: item.artwork, voice: item.voice)
         }
@@ -864,7 +866,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         if ok, item.kind == "audio" {
             if audioKept { engine.clearRemoteEnd() }
             if why == .pausedListener || why == .pausedSystem { engine.pauseRemote() }
-            soundBegan(block: 0, seconds: audioStartSeconds)        // the player took the audio and started it: the journal's `sounding` line (speech: `senseSound`, from what the engine renders)
+            if !startPaused { soundBegan(block: 0, seconds: audioStartSeconds) }        // the player took the audio and started it: the journal's `sounding` line (speech: `senseSound`, from what the engine renders)
         }
         if !ok {
             ended(.failed, reason: "the engine could not start it")
@@ -969,7 +971,14 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     /// Spoken sound reached the output: the engine renders audio for the item on air (it is asked whenever shared code reads the state, about once a second, and before an end is written), so the journal gets its `sounding` line.
     /// Nothing is written for an item the engine has not rendered, so a silent item is never journalled as heard.
     private func senseSound() {
-        guard let c = current, c.kind == "speech", !sounded, why == .playing, engine?.rendering() == true else { return }
+        guard let c = current, !sounded, why == .playing, engine?.rendering() == true else { return }
+        if c.kind == "audio" {
+            // A cut prepared while paused is first heard after resume.
+            guard pendingAudio == nil, startingGeneration == nil else { return }
+            soundBegan(seconds: position().seconds)
+            return
+        }
+        guard c.kind == "speech" else { return }
         let r = engine?.spokenReport() ?? (block: 0, final: 0, seconds: 0)
         soundBegan(block: r.block, seconds: r.seconds, final: r.final)
     }

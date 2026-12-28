@@ -21,3 +21,16 @@ Review of the iOS podcast clip path found two windows where controls issued by t
 Belief: the deck and player must keep the latest control intent per current item/start and apply it after each async start step, while clearing it on end/stop/replacement. A fallback for the same item carries the intent; a superseded or stopped transition must not touch the engine or start stale audio.
 
 Remaining error: Swift package tests use fake engines and injected ready/seek/play seams, so no device or simulator has exercised real AVPlayer readiness/seek timing or audible pause/handoff behavior. Stage/device acceptance remains outstanding.
+
+Review cluster. The same startup boundary loses transport intent in three
+ways. A pause applied only after AVPlayer starts allows a burst of sound.
+Clearing a clip record before location lets session retry use the raw episode.
+A browser reporting zero before metadata erases the base for relative seek.
+Carry initial pause into player creation, retain identity until resolution,
+and treat the pending position as authoritative until metadata arrives.
+
+Android follow-up. A repaired fingerprint can disagree with item.start.
+Previous needs the fingerprint before continuation and the measured offset
+afterward. Suspend a fake episode start to test pending Previous and relative
+seek, including a stop before the attempt returns. A pooled HTTP worker must
+also detach from its attempt before that attempt can interrupt another job.

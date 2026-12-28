@@ -23,6 +23,20 @@ final class PendingAudioControlTests: XCTestCase {
         XCTFail("timed out waiting for \(what)")
     }
 
+    func testInitialPauseNeverStartsSoundBeforeResume() async {
+        let r = RemoteAudioPlayer()
+        r.awaitReadyForTest = { _ in true }
+        r.seekForTest = { _, _ in }
+        var plays = 0
+        r.playForTest = { _ in plays += 1 }
+        let ok = await r.play(url: url(), title: "T", show: "S", start: 12, end: nil, rate: 1, generation: 1, initiallyPaused: true)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(plays, 0)
+        r.resume()
+        XCTAssertEqual(plays, 1)
+        r.stop()
+    }
+
     func testP1_PauseWhileWaitingForReadyIsNotUndoneByReadyOrPlay() async {
         let r = RemoteAudioPlayer()
         var entered = false

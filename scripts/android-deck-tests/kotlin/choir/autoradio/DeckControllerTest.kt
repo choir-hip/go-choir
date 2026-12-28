@@ -437,6 +437,7 @@ private class FakeEngine(var fail: Set<String> = emptySet()) : DeckEngine {
     override fun hasLiveSession(): Boolean = sessionLive
     override fun stopItem() { calls += "stopItem"; current = "" }
     override fun releaseSession() { calls += "releaseSession"; sessionLive = false }
+    override fun stopIfGeneration(expected: Long) { if (generation == expected) stopItem() }
     override suspend fun play(item: DeckItem, generation: Long): Boolean {
         holdPlay?.invoke()
         this.generation = generation; current = item.id
