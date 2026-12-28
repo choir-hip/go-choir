@@ -11,7 +11,8 @@ const cards = ids.map(id=>{
      return [k,typeof c==='string'?c:c[scheme]]
    }))
    const inks=[colors.fg,colors.muted,colors.accent,colors.accent2,colors.onAccent,colors.success,colors.danger].join(";")
-   const data={inks,id,name:t.name,scheme,...colors,read:t.type.read.trim(),radius:parseInt(t.radii.card,10),shadow:t.elevation['2'].shadow||'none',material:t.elevation['2'].material||'solid',fixed:t.schemes.length===1}
+   const data={elevated:t.field?.fieldElevated ?? colors.paper2,bloom:t.field?.stateBloom ?? 0,
+     bloomTransition:'opacity '+t.motion.fast,inks,id,name:t.name,scheme,...colors,read:t.type.read.trim(),radius:parseInt(t.radii.card,10),shadow:t.elevation['2'].shadow||'none',material:t.elevation['2'].material||'solid',fixed:t.schemes.length===1}
    for(const [key,value] of Object.entries(data)) if(value==null)throw Error(id+' lacks '+key)
    return {...data,glow:'radial-gradient(ellipse at 15% 0%, '+colors.accent+'22, transparent 70%)'}
  }
@@ -72,7 +73,8 @@ function finite(name,values,fallback){
  return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
 }
 const output=source.replace('// READING_STYLES',styles)
- .replace('fill=coat.ink opacity=coat.alpha','fill='+finite('coat.ink',inks,'body')+' opacity='+opacity([...alpha].sort((a,b)=>a-b)))
+ .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))
+ .replace('fill=coat.ink','fill='+finite('coat.ink',inks,'body'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=card.read','class='+reading('card.read'))
  .replace('// THEME_DATA',bindings.join('\n  '))

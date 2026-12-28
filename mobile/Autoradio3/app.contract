@@ -422,7 +422,7 @@ fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
 
 type PageCoat = { id: number, tint: string }
-type FieldLayer = { id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
+type FieldLayer = { role: string, warm: bool, animated: bool, id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 component App:
   state readingPercent = 100 persist
@@ -1039,6 +1039,12 @@ component App:
                   column width="100%" position="relative" z-index=0:
                     if theme.id == "rothko" || theme.id == "rothko-daylight":
                       PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
+                      // Exact 2 Radio lights the same contour without a second brush wash.
+                      for bounds in layers.slice(0,1) key=bounds.id:
+                        box testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && sounded && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
+                          svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+                            for coat in layers key=coat.id:
+                              path d=coat.d fill=(coat.role == "body" ? theme.elevated : (coat.role == "halo" || !coat.warm ? theme.accent : theme.accent2)) opacity=coat.alpha
                     else:
                       box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
 

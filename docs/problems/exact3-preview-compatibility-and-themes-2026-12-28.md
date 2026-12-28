@@ -209,3 +209,14 @@ The enclosing box carries the three projected values into the packaged
 SVG. Matched clocks yielded zero computed alpha difference in Chromium
 and WebKit for the recorded normal and reduced motion samples. This
 checks the sampled poses and paint, leaving physical devices open.
+
+### Missing playing state on the Radio card
+
+Exact 2 radio.contract overlays the same ground in the elevated tone
+while playing. The preview only mounts the ordinary card. This belongs
+to the earlier group of field differences caused by translating the
+geometry and omitting the paint consumer. Preserve the base wash and
+reuse its measured coats for the unbrushed overlay. Check for missing
+or displaced paths, duplicate pigment, incorrect palette, lighting
+before sound or after pause, and motion despite Reduce Motion. This
+difference alone does not explain all reported sharp edges.

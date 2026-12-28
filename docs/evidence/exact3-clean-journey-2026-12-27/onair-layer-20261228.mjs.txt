@@ -1,0 +1,47 @@
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(20000)
+ if(process.env.STATIC_WEB) await p.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ else assert.equal((await (await p.request.get(base+'app.version.json')).json()).commit,process.argv[2])
+ const id=t=>p.getByTestId(t)
+ await p.goto(base)
+ await id('radio-next-4').waitFor()
+ await p.waitForFunction(()=>document.querySelectorAll('[data-testid=radio-queue-card] path').length===9)
+ const field=id('radio-queue-card')
+ const dims=await field.evaluate(el=>[el.clientWidth,el.clientHeight].map(v=>Math.ceil(v/4)*4).join('x'))
+ const paths=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts"; console.log(JSON.stringify(groundPaint("radio-queue-card|${dims}").coats.map(c=>c.d)))`],{maxBuffer:4194304}))
+ await p.waitForFunction(paths=>JSON.stringify([...document.querySelectorAll('[data-testid=radio-queue-card] path')].map(n=>n.getAttribute('d')))===JSON.stringify(paths),paths)
+ console.log(engine.name(),dims,'queue paths match Exact 2')
+ for(const name of ['rothko','rothko-daylight']){
+  if(name!=='rothko')for(const tag of ['bar-mark','menu-settings','theme-'+name,'menu-close'])await id(tag).click()
+  const t=JSON.parse(fs.readFileSync('mobile/AutoradioLab/themes/'+name+'.json'))
+  const at=opacity=>p.waitForFunction(v=>Number(getComputedStyle(document.querySelector('[data-testid=onair-bloom]')).opacity)===v,opacity)
+  await at(0)
+  await id('radio-play').click()
+  await p.waitForFunction(()=>document.querySelector('audio')?.currentTime>0.1&&!document.querySelector('audio').paused)
+  await at(t.field.stateBloom)
+  const lit=id('onair-bloom')
+  const box=await lit.evaluate(el=>[el.clientWidth,el.clientHeight].map(x=>4*Math.ceil(x/4)).join('x'))
+  const coats=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("radio-onair-stage|${box}"); console.log(JSON.stringify(g.coats.map(c=>[c.d,c.opacity,c.role==='body'?'body':c.role==='halo'||!g.warm?'accent':'accent2'])))`]))
+  const colors={...t.colors,body:t.field.fieldElevated}
+  const actual=await lit.evaluate(el=>[...el.querySelectorAll('path')].map(n=>[n.getAttribute('d'),Number(getComputedStyle(n).opacity),getComputedStyle(n).fill]))
+  assert.deepEqual(actual,coats.map(([d,a,k])=>[d,a,'rgb('+colors[k].slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')']))
+  assert.equal(await lit.evaluate(el=>getComputedStyle(el).transitionDuration),parseFloat(t.motion.fast)/1000+'s')
+  await id('radio-play').click()
+  await at(0)
+  console.log(engine.name(),b.version(),name,box,coats.length,'playing paths, fills, alpha, transition and pause PASS')
+ }
+ }finally{await b.close()}
+}

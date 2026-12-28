@@ -244,6 +244,7 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
   });
 }
 
+import { isSlowHost } from '../AutoradioLab/slow-host.ts';
 import { groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
@@ -259,7 +260,7 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
   const surface = tileBody || (room ? paper : body);
   const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
   return g.coats.map((coat, id) => ({
-    id, d: coat.d, under, alpha: g.veil ? (tones.veil[id] ?? coat.opacity) : coat.opacity,
+    id, d: coat.d, under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[id] ?? coat.opacity) : coat.opacity,
     ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,

@@ -448,3 +448,21 @@ browser, applying the public Exact 2 opacity values directly to the
 preview polygons changed zero pixels. Forcing opaque blades changed
 341–353 pixels per frame. This isolates fade rendering on the preview
 geometry. Whole-screen parity and native rendering remain open.
+
+### Light the playing Radio card
+
+The preview previously left the on-air card unchanged during playback.
+Reuse its measured Exact 2 ground coats for the unbrushed playing layer
+in radio.contract. The two Rothko themes supply the elevated fill,
+accent colors, opacity and fast transition. Wait for playback to start.
+Pause, Reduce Motion and the slow host tier suppress the light.
+
+The packaged preview passed 34 Bun tests, 156 Chromium fixture checks
+and 98 theme checks in each browser. The new fixture timed out waiting
+for the absent layer on e03744338f. See onair-layer-20261228.log and the
+companion .mjs.txt in the journey evidence. Copy the probe to .mjs and
+run it from the repo root with FRONTEND and STATIC_WEB set to absolute
+directories. For a deployed check unset STATIC_WEB and pass the expected
+SHA. Both browsers matched the shared coat geometry and colors for both
+palettes. Physical devices and live proof remain open. Revert and use
+`scripts/deploy-exact-web --site exact3 --rollback` to undo.

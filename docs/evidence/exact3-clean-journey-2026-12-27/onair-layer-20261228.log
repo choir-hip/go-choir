@@ -1,0 +1,27 @@
+df72e03035861ee45546a71303c3eb8f1ccc94530057a2ed7f4890cece1ca36c  mobile/Autoradio3/app.contract
+e9e2e67d74da243ad183994af2921649ede5cd9a9e61bb9ecd1013904d2ae7fc  mobile/Autoradio3/app.ts
+66c3c98548589226dbd32da33506500e25dff8f5c13a8c0553be5195af1d4a41  mobile/Autoradio3/theme-data.mjs
+d22a59a88b55e7230401e6e759abdf0fbbf8e45e26b921cccb6601fc3d04aa4c  mobile/Autoradio3/regressions.mjs
+Before e03744338f
+page.waitForFunction: Timeout 3000ms exceeded.
+    at bloomAt (mobile/Autoradio3/regressions.mjs:85:37)
+pass: Built 11 files
+note: early presses in index.html, paper/index.html, read/index.html: a press runs no action before the page's script has run
+warning: run `exact check web` to read 205 compiler warnings
+ 34 pass
+ 0 fail
+ 189 expect() calls
+Ran 34 tests across 6 files. [584.00ms]
+ok: playing light reuses the measured coats without a second wash
+ok: Reduce Motion suppresses only the playing light
+ok: pause dims the on-air card
+offline fixtures: PASS (live stale-response test excluded)
+chromium checks 98
+webkit checks 98
+reg checks 156
+chromium 336x16900 queue paths match Exact 2
+chromium 147.0.7727.15 rothko 336x500 9 playing paths, fills, alpha, transition and pause PASS
+chromium 147.0.7727.15 rothko-daylight 336x500 9 playing paths, fills, alpha, transition and pause PASS
+webkit 336x16900 queue paths match Exact 2
+webkit 26.4 rothko 336x500 9 playing paths, fills, alpha, transition and pause PASS
+webkit 26.4 rothko-daylight 336x500 9 playing paths, fills, alpha, transition and pause PASS

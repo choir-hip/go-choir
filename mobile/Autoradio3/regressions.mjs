@@ -80,11 +80,33 @@ try {
       return rows.length===2 && [...rows].every(row=>getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)') &&
         el.querySelectorAll('path').length===9 && el.querySelectorAll('[data-testid=field-strokes]').length===1
     }),'Up next and Heard share one painted queue')
+    const bloom=page.getByTestId('onair-bloom')
+    const palette=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/rothko.json',import.meta.url)))
+    const bloomAt=async value=>page.waitForFunction(value=>{
+      const node=document.querySelector('[data-testid=onair-bloom]')
+      return node && Number(getComputedStyle(node).opacity)===value
+    },value,{timeout:3000})
+    await bloomAt(0)
     const pageWash=await page.getByTestId('page-field').elementHandle()
     const transparent=tag=>page.getByTestId(tag).evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')
     const covered=tag=>page.getByTestId(tag).evaluate(el=>el.isConnected && getComputedStyle(el).opacity==='0')
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
+    await bloomAt(palette.field.stateBloom)
+    check(await bloom.evaluate((el,t)=>{
+      const base=document.querySelectorAll('[data-testid=onair-field] path')
+      const lit=[...el.querySelectorAll('path')]
+      const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')'
+      return lit.length===base.length && lit.length>0 && !el.querySelector('img,[data-testid=field-strokes]') &&
+        lit.every((p,i)=>p.getAttribute('d')===base[i].getAttribute('d') && getComputedStyle(p).opacity===getComputedStyle(base[i]).opacity) &&
+        getComputedStyle(lit.at(-1)).fill===rgb(t.field.fieldElevated) && getComputedStyle(lit[0]).fill!==rgb(t.field.fieldElevated)
+    },palette),'playing light reuses the measured coats without a second wash')
+    await page.emulateMedia({reducedMotion:'reduce'})
+    await bloomAt(0)
+    await page.emulateMedia({reducedMotion:'no-preference'})
+    await bloomAt(palette.field.stateBloom)
+    check(!await page.locator('audio').evaluate(a=>a.paused),'Reduce Motion suppresses only the playing light')
+
     check(await page.locator('audio').evaluate(a=>a.duration>1 && a.src.startsWith('blob:')), 'real local Mesm summary advances');
     let releaseFirst;
     const gate = new Promise(resolve => { releaseFirst = resolve; });
@@ -155,6 +177,8 @@ try {
     await page.getByTestId('reader-close').click()
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
+    await bloomAt(0)
+    check(true,'pause dims the on-air card')
     const prior=await page.locator('audio').evaluate(a=>[a.src,a.currentTime])
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('launcher-search').fill('Report 12')
