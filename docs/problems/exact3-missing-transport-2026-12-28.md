@@ -48,3 +48,19 @@ width. The queue buttons compute centered text despite flex alignment on a
 block button. The speed label announces “1 times”. Check the actual bounds,
 left alignment in both lists, a centered Simplex glyph and the normal and
 fractional speed labels. This is Web evidence only.
+
+### Native admission at 81c3f0415d
+
+[Probe](../evidence/exact3-clean-journey-2026-12-27/host-check-20261228.sh.txt)
+and [results](../evidence/exact3-clean-journey-2026-12-27/host-check-20261228.log).
+Run the script from the lane root with the pinned Exact 3 binary on PATH under
+the Mac build lock. It checks disposable copies and publishes nothing.
+
+The Web bundle passes Web checking. Both native hosts reject the TypeScript
+import suffixes. Resolving imports without suffixes exposes an undeclared
+prepareClips export. Keeping that helper internal exposes the fingerprint
+FFT's dynamic typed-array write. Android also rejects fastSeek, scrollBy
+and two background images. Removing Web-only dependencies from the shared
+domain entry and isolating host audio work should be tested before changing
+the signal processing code. These are the first surfaced errors. No clean
+native build, playback, permission or renderer parity follows from this check.

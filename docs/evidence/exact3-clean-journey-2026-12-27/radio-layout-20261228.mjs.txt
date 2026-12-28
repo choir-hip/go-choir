@@ -1,0 +1,42 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+const stories=Array.from({length:100},(_,i)=>{
+ const bare='/pub/texture/report-'+i
+ return {title:'Report '+i,dek:'A new report from the library.',latest_revision:1,route:{bare,permalink:bare+'/v1'}}
+})
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ for(const root of process.argv.slice(2)){
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(10000)
+ await p.route(base+'**',r=>r.fulfill({path:path.join(root,new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html')}))
+ await p.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories}}))
+ await p.route('**/api/platform/podcast-clips**',r=>r.fulfill({status:503,body:'Unavailable'}))
+ await p.goto(base)
+ const id=t=>p.getByTestId(t)
+ await id('radio-next-98').waitFor()
+ for(const width of [320,390,1280]){
+ await p.setViewportSize({width,height:812})
+ await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+ console.log(engine.name(),width,await p.evaluate(()=>{
+ const id=t=>document.querySelector('[data-testid="'+t+'"]')
+ const title=id('radio-title')
+ const chain=[]
+ let el=title
+ for(let i=0;i<5&&el;i++,el=el.parentElement){
+ const r=el.getBoundingClientRect()
+ chain.push([r.left,r.width,r.right,getComputedStyle(el).boxSizing])
+ }
+ const mark=id('bar-mark'), a=mark.getBoundingClientRect(), b=mark.firstElementChild?.getBoundingClientRect()
+ return JSON.stringify({chain, offset:b?[b.x+b.width/2-a.x-a.width/2,b.y+b.height/2-a.y-a.height/2]:null,speed:id('radio-speed').getAttribute('aria-label'),align:getComputedStyle(id('radio-next-read-1')).textAlign})
+ }))
+ }
+ await p.close()
+ }
+ }finally{await b.close()}
+}

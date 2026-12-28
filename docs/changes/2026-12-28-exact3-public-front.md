@@ -106,3 +106,13 @@ on background refresh. Retain the displayed front and section catalogue
 during that visit, including a reader over Paper. Radio still sees new
 stories. Release the retained front on exit or explicit front refresh.
 Browser proof pending. Revert and republish the prior preview to undo.
+
+### Indexed rendering evidence
+
+Under docs/evidence/exact3-clean-journey-2026-12-27, queue-index-20261228
+records 100-story deep queue promotions on the previous build (pp), the
+indexed build (ix) and the final retained edition. The masthead step (mh)
+was checked separately. The lower-row-lookup finding disappeared. Both
+engines kept scroll and focus. The two-frame samples overlap and establish
+no user-visible speedup. Run the saved Node probe with FRONTEND pointing
+to installed dependencies and packaged Web directories as arguments.

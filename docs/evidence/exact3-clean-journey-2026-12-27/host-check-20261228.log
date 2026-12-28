@@ -1,0 +1,46 @@
+source 81c3f0415da2a82bae45c97e23b1fa86f37fa2af
+pinned f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8
+original exact check web exit=0
+original exact check ios exit=1
+  [check.finding] app.ts [contract-ts-typecheck]: TypeScript type check failed:
+app.ts(1,33) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+app.ts(147,39) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+app.ts(149,24) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+briefing.ts(1,137) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+briefing.ts(2,30) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+clip-locator.ts(8,8) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(1,71) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(2,54) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(4,27) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+mesm-tts.ts(9,42) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+original exact check android exit=1
+  [check.finding] android host does not admit `command.fastSeek` (1 occurrence)
+  [check.finding] android host does not admit `command.scrollBy` (1 occurrence)
+  [check.finding] android host does not admit `value.style.background_image` (2 occurrences); fix: On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)".
+  [check.finding] app.ts [contract-ts-typecheck]: TypeScript type check failed:
+app.ts(1,33) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+app.ts(147,39) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+app.ts(149,24) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+briefing.ts(1,137) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+briefing.ts(2,30) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+clip-locator.ts(8,8) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(1,71) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(2,54) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+cut.ts(4,27) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+mesm-tts.ts(9,42) TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+extensionless exact check web exit=0
+extensionless exact check ios exit=1
+  [check.finding] app.ts [contract-ts-exports]: app.ts exports undeclared export(s): prepareClips (remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract)
+extensionless exact check android exit=1
+  [check.finding] android host does not admit `command.fastSeek` (1 occurrence)
+  [check.finding] android host does not admit `command.scrollBy` (1 occurrence)
+  [check.finding] android host does not admit `value.style.background_image` (2 occurrences); fix: On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)".
+  [check.finding] app.ts [contract-ts-exports]: app.ts exports undeclared export(s): prepareClips (remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract)
+internal-helper exact check web exit=0
+internal-helper exact check ios exit=1
+  [check.finding] app.ts [contract-ts-admission]: JS admission refused `[<dynamic>]` in app at clip-fingerprint.ts:91:5 (bundle line 77): unresolved dynamic computed member/property key is build-refused. Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end.
+internal-helper exact check android exit=1
+  [check.finding] android host does not admit `command.fastSeek` (1 occurrence)
+  [check.finding] android host does not admit `command.scrollBy` (1 occurrence)
+  [check.finding] android host does not admit `value.style.background_image` (2 occurrences); fix: On iOS and macOS, use one to four literal linear or radial gradients on a view, with percentage stops. On Android, use one linear gradient, as in background-image="linear-gradient(white, black)".
+  [check.finding] app.ts [contract-ts-admission]: JS admission refused `[<dynamic>]` in app at clip-fingerprint.ts:91:5 (bundle line 77): unresolved dynamic computed member/property key is build-refused. Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end.

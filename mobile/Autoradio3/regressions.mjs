@@ -184,6 +184,13 @@ try {
     await page.evaluate(()=>{window.frontAudio=document.querySelector('audio');window.frontTime=window.frontAudio.currentTime})
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('menu-paper').click()
+    await page.getByTestId('paper-read-1').waitFor()
+    check(await page.getByTestId('bar-mark').evaluate(button=>{
+      const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
+      return !window.frontAudio.paused && getComputedStyle(button).width==="44px" && r.width>=44 && mark.width>0 && mark.height>0 &&
+        Math.abs(r.left+r.width/2-mark.left-mark.width/2)<1 &&
+        Math.abs(r.top+r.height/2-mark.top-mark.height/2)<1
+    }), 'playing Paper bar centers its 44px Simplex button mark')
     await page.getByTestId('paper-read-1').click()
     await page.getByTestId('reader-title').waitFor()
     await page.goBack()

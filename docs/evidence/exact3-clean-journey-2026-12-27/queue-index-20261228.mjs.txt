@@ -1,0 +1,52 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+const stories=Array.from({length:100},(_,i)=>{
+ const bare='/pub/texture/report-'+i
+ return {title:'Report '+i,dek:'A new report from the library.',latest_revision:1,route:{bare,permalink:bare+'/v1'}}
+})
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ for(const root of process.argv.slice(2)){
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(10000)
+ await p.route(base+'**',r=>r.fulfill({path:path.join(root,new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html')}))
+ await p.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories}}))
+ await p.route('**/api/platform/podcast-clips**',r=>r.fulfill({status:503,body:'Unavailable'}))
+ await p.goto(base)
+ const id=t=>p.getByTestId(t)
+ await id('radio-next-98').waitFor()
+ await id('bar-mark').click()
+ await id('menu-paper').click()
+ await id('paper-queue-91').waitFor()
+ const times=[]
+ for(const n of [91,92,91,92,91,92,91,92]){
+ const btn=id('paper-queue-'+n)
+ await btn.scrollIntoViewIfNeeded()
+ const result=await btn.evaluate(async (el,n)=>{
+ const scroller=document.querySelector('[data-testid="paper-page"]')
+ const read=document.querySelector('[data-testid="paper-read-'+n+'"]')
+ const y=scroller.scrollTop
+ const start=performance.now()
+ el.click()
+ for(let i=0;i<60;i++){
+ await new Promise(requestAnimationFrame)
+ if(document.querySelector('[data-testid="paper-queue-'+n+'"]')?.disabled)break
+ }
+ await new Promise(requestAnimationFrame)
+ return [Math.round(performance.now()-start),read===document.activeElement,scroller.scrollTop-y,document.querySelector('[data-testid="paper-queue-'+n+'"]')?.disabled]
+ },n)
+ assert.equal(result[3],true)
+ assert.equal(result[1],true)
+ assert(Math.abs(result[2])<2,JSON.stringify(result))
+ times.push(result[0])
+ }
+ console.log(engine.name(),JSON.parse(fs.readFileSync(path.join(root,'app.version.json'))).commit,'100 rows, deep promotion to two frames (ms), focus and scroll retained',JSON.stringify(times))
+ await p.close()
+ }
+ }finally{await b.close()}
+}

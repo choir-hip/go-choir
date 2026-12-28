@@ -1,0 +1,22 @@
+chromium 0def002a3d14f7a5e01ecf98a479d27de8fb0b0e 100 rows, deep promotion to two frames (ms), focus and scroll retained [24,27,28,26,26,28,25,29]
+chromium 020a9a4f98c80128f44541f79c8200f74b6aefb3 100 rows, deep promotion to two frames (ms), focus and scroll retained [26,25,26,29,29,27,27,28]
+webkit 0def002a3d14f7a5e01ecf98a479d27de8fb0b0e 100 rows, deep promotion to two frames (ms), focus and scroll retained [25,26,27,28,28,29,27,25]
+webkit 020a9a4f98c80128f44541f79c8200f74b6aefb3 100 rows, deep promotion to two frames (ms), focus and scroll retained [26,28,26,29,31,26,29,28]
+chromium 81c3f0415da2a82bae45c97e23b1fa86f37fa2af 100 rows, deep promotion to two frames (ms), focus and scroll retained [23,25,25,26,25,25,26,27]
+webkit 81c3f0415da2a82bae45c97e23b1fa86f37fa2af 100 rows, deep promotion to two frames (ms), focus and scroll retained [42,25,28,23,21,20,25,20]
+exact check web, selected diagnostic counts from staged Contract
+pp
+    160   actual    [lower-colour-one-scheme]
+      1   actual    [lower-count-plural]
+      3   actual    [lower-flex-on-block]
+      1   actual    [lower-row-lookup]
+      1   actual    [lower-width-padding]
+ix
+    160   actual    [lower-colour-one-scheme]
+      1   actual    [lower-count-plural]
+      3   actual    [lower-flex-on-block]
+      1   actual    [lower-width-padding]
+mh
+    160   actual    [lower-colour-one-scheme]
+retained
+    160   actual    [lower-colour-one-scheme]

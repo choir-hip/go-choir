@@ -109,6 +109,9 @@ This extends test coverage only. Revert the harness change to undo.
 
 Include the masthead padding in its width. Align Playing Next and Heard
 headlines with their metadata, remove ineffective flex alignment from the
-Simplex button and announce 1× as normal speed. The previous build failed
-the 320px masthead check. New browser checks pending. Revert and republish
+Simplex button and announce 1× as normal speed. The saved radio-layout-20261228 probe measured
+16px of overflow before the fix and none afterward in Chromium and WebKit.
+The playing-bar-20261228 log records 144 packaged Chromium checks including
+the persistent Paper button during playback (44px content plus borders).
+Both logs are in docs/evidence/exact3-clean-journey-2026-12-27. Revert and republish
 the previous preview to undo.
