@@ -1,0 +1,9 @@
+75d9e9485d. Go overlay internal/agentcore/cold_handles_test.go from cold-handles-20261228.go.txt
+GOMAXPROCS=2 go test -overlay="$overlay" -count=1 -p 1 -v ./internal/agentcore -run ^TestColdStoryHandles$ (selected lines)
+=== RUN   TestColdStoryHandles
+    cold_handles_test.go:73: cold mappings=3000 seed mappings=0
+cold path=0 handles=60 recovered=true unchanged=false
+cold path=1 handles=60 recovered=true unchanged=false
+cold path=2 handles=60 recovered=false unchanged=true
+--- PASS: TestColdStoryHandles (7.51s)
+ok  	github.com/yusefmosiah/go-choir/internal/agentcore	8.294s

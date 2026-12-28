@@ -6,7 +6,11 @@ kind: experiment
 p: 0.7
 settle_by: 2026-12-29T14:26Z
 evidence_source: Disposable agentcore replay using EventMembershipOf, CaptureDispositionOf and eventPrepareChunk after both load windows turn over
-status: open
+status: settled
+settled: 2026-12-28T16:23Z
+outcome: true
+evidence: docs/evidence/cold-handles-20261228.log shows 3000 cold mappings, no seed mappings, two recoveries and one unchanged control.
+brier: 0.09
 ---
 After 243 newer story openings and 3,000 newer event memberships,
 both supplied Linux capture IDs will be absent from a cold membership

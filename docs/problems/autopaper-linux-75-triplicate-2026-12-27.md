@@ -412,3 +412,15 @@ configured sibling bound. Use the scoped overlay recipe above with
 recapture-window-20261228.go.txt and TestRecaptureBatchBoundary.
 Claim 20261228T1556Z-recapture-window is open. Do not infer that widening
 a public related-story query makes a safe intake lookup.
+
+### Cold story handles after both windows turn over
+
+[Replay](../evidence/cold-handles-20261228.go.txt) and
+[observations](../evidence/cold-handles-20261228.log) for the precommitted
+20261228T1426Z-cold-story-handles experiment. After 243 newer openings and
+3,000 newer memberships, the rebuilt index contained neither seed. Supplying
+the two capture IDs independently recovered the same original opening through
+scoped membership and disposition reads. Both requests still fit 60 story
+handles. A different URL left the entire candidate map unchanged. The next
+question is how to discover those IDs safely across delivery batches. This
+test provides them and makes no live assignment or false-merge claim.
