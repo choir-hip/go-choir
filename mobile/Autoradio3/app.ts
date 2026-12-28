@@ -68,13 +68,17 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
     const route = clip.story?.route || "";
     if (route === "" || byStory.has(route)) continue;
     if (!/^https?:\/\//i.test(clip.audio_url || "")) continue;
+    if (!clip.clip_id?.trim() || !Number.isFinite(clip.start) || !Number.isFinite(clip.end)
+        || clip.start < 0 || clip.end <= clip.start) continue;
     byStory.set(route, clip);
   }
   const tracks: Track[] = [];
+  const used = new Set<string>();
   for (const story of front.stories) {
     const route = story.route?.bare || "";
     const clip = byStory.get(route);
-    if (!clip) continue;
+    if (!clip || used.has(clip.clip_id)) continue;
+    used.add(clip.clip_id);
     tracks.push({
       id: clip.clip_id,
       title: story.title || clip.story.title,
@@ -90,7 +94,6 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
       end: clip.end || 0,
       durationSeconds: clip.duration_seconds || 0,
     });
-    if (tracks.length >= 5) break;
   }
   return tracks;
 }

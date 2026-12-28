@@ -41,6 +41,29 @@ try {
     await context.close();
   }
 
+  // More than a sample page, including a repeated front row.
+  {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    const stories = Array.from({ length: 10 }, (_, i) => {
+      const bare = '/pub/texture/sample-' + i;
+      return { title: 'Sample ' + i, dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    });
+    const clips = stories.map(({ route, title }, i) => ({
+      clip_id: 'cut-' + i, story: { route: route.bare, version: 1, title },
+      show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3',
+      duration_seconds: 120, start: 10, end: 40, quote: 'Sample quote.',
+    }));
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [stories[0], ...stories] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '2026-12-27T20:09:00Z', clips } }));
+    await page.route('https://media.example/**', r => r.abort());
+    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-testid="radio-next-8"]', { timeout: 15000 });
+    check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
+    check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
+    await context.close();
+  }
+
   // 2. Stale response after Next/Back: hold the first resolve, return to radio, Next, then release it.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });

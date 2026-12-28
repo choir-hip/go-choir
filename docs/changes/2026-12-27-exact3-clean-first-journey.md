@@ -45,3 +45,14 @@ theme/system parity, and sign-in/account access.
 Replaced: Added a separate clean app; did not modify the parked staged preview,
 Exact 2 app, production app, or the baseline records on the M0 branch.
 Undo: Revert this commit in the lane; no deployment or runtime route exists.
+
+On December 28 the clean prototype resumed after the 1.2 submission.
+The queue now keeps every distinct usable front match in order, skipping
+invalid intervals and duplicate IDs. Two new domain tests failed on the
+five-track implementation. All five passed after the change. The static
+Web build emitted 114 warnings. In headless Chromium the empty and ten-track
+fixtures passed five checks, including nine upcoming rows in order. The live
+stale-response case was not rerun. Clip supply still determines queue depth.
+Recorded timestamps cannot verify shifted excerpts. Keep this prototype off
+production routes until fingerprint relocation and narrated refill are proved.
+Revert the queue change to restore the five-track sample.
