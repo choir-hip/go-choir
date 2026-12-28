@@ -88,3 +88,91 @@ func TestStagedFirstRead(t *testing.T) {
 		})
 	}
 }
+
+func TestStagedEdge(t *testing.T) {
+	for _, mode := range []string{"existing", "create", "update", "list", "delete", "batch", "clean", "intercept"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := WithWriter(context.Background(), WriterKernel)
+			base := NewSQLStore(openTestDB(t))
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(base.EnsureSchema(ctx))
+			edge := Edge{EdgeID: "e", FromID: "from", ToID: "to", Kind: "run_agent", Metadata: []byte("{}"), CreatedAt: time.Now().UTC()}
+			if mode != "create" {
+				check(base.PutEdge(ctx, edge))
+			}
+			stage := NewStagedStore(base, base)
+			winner := edge
+			winner.Metadata = []byte(`{"new":true}`)
+			if mode == "list" {
+				rows, err := stage.ListEdges(ctx, EdgeFilter{FromID: "from"})
+				check(err)
+				if len(rows) != 1 {
+					t.Fatal("missing edge")
+				}
+				rows[0].Metadata[0] = '!'
+				check(base.PutEdge(ctx, winner))
+			}
+			proposed := edge
+			proposed.ToID = "changed"
+			switch mode {
+			case "create", "existing":
+				check(stage.InsertEdgeIfAbsent(ctx, proposed))
+			case "batch":
+				check(stage.PutBatch(ctx, Batch{Edges: []Edge{proposed}}))
+			default:
+				check(stage.PutEdge(ctx, proposed))
+			}
+			companion := edge
+			companion.EdgeID = "side"
+			check(stage.PutEdge(ctx, companion))
+			switch mode {
+			case "existing", "clean", "list":
+			case "intercept":
+				base.SetMutationInterceptor(func(context.Context, []Object, []Edge) error { t.Fatal("unconditional projection"); return nil })
+				if err := stage.Commit(ctx, base); err == nil {
+					t.Fatal("missing refusal")
+				}
+				return
+			default:
+				if mode == "delete" {
+					winner = edge
+					winner.Tombstone = true
+				}
+				check(base.PutEdge(ctx, winner))
+			}
+			err := stage.Commit(ctx, base)
+			success := mode == "existing" || mode == "clean"
+			if success {
+				check(err)
+			} else if !errors.Is(err, ErrConflict) {
+				t.Fatalf("stale edge commit %v", err)
+			}
+			rows, err := base.ListEdges(ctx, EdgeFilter{FromID: "from"})
+			check(err)
+			if success {
+				if len(rows) != 2 {
+					t.Fatal("companion missing")
+				}
+			} else if len(rows) != 1 {
+				t.Fatal("companion leaked")
+			}
+			for _, got := range rows {
+				if got.EdgeID == "e" {
+					if mode == "existing" {
+						winner = edge
+					} else if mode == "clean" {
+						winner = proposed
+					}
+					if got.ToID != winner.ToID || got.Tombstone != winner.Tombstone || string(got.Metadata) != string(winner.Metadata) {
+						t.Fatalf("wrong edge %+v", got)
+					}
+				}
+			}
+		})
+	}
+}

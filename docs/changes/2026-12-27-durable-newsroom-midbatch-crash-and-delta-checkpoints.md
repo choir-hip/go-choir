@@ -159,3 +159,15 @@ All six stale-update fixtures committed before the fix. The focused race
 suite now refuses them without leaking the companion write and still accepts
 an uncontended batch. This provides optimistic checks for written objects,
 not snapshot isolation. Revert before activation to undo it.
+
+### Concurrent edge checks on the disposable guest
+
+Local staged edges now retain the first observed row, including metadata and
+deletion state. Commit compares it in the same SQLite transaction as the
+object checks. Insert-if-absent respects existing rows. Intercepted targets
+refuse staged edge writes because projection cannot carry these predicates.
+Ordinary direct writes are unchanged. This does not protect list phantoms.
+
+Seven edge checks failed before the change. Staged object and edge race
+tests passed after it. Full uncached objectgraph, newsroom and store tests
+passed locally. No live activation. Revert before activation to undo.

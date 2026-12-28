@@ -1244,6 +1244,27 @@ func (s *SQLStore) putBatch(ctx context.Context, conditions []ObjectCondition, b
 
 // putBatchChecked is putBatch after the write gate has passed.
 func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondition, batch Batch) error {
+	return s.putBatchCheckedEdges(ctx, conditions, batch, nil)
+}
+
+func readEdgeObservation(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (edgeObservation, error) {
+	e, err := scanEdge(db.QueryRowContext(ctx, "SELECT edge_id, from_id, to_id, kind, metadata, created_at, tombstone FROM og_edges WHERE edge_id = ?", id))
+	if err == ErrNotFound {
+		return edgeObservation{id: id}, nil
+	}
+	if err != nil {
+		return edgeObservation{}, err
+	}
+	return observedEdge(e), nil
+}
+
+func (s *SQLStore) putBatchCheckedEdges(ctx context.Context, conditions []ObjectCondition, batch Batch, checks []edgeObservation) error {
+	if len(checks) > 0 && s != nil && s.intercept != nil {
+		return fmt.Errorf("staged edge conditions cannot be forwarded through projection")
+	}
+
 	if s == nil || s.db == nil {
 		return fmt.Errorf("objectgraph sql: nil store")
 	}
@@ -1281,6 +1302,16 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 
 	if err := CheckConditions(ctx, tx, conditions); err != nil {
 		return err
+	}
+
+	for _, want := range checks {
+		got, err := readEdgeObservation(ctx, tx, want.id)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("%w: edge %s changed", ErrConflict, want.id)
+		}
 	}
 
 	if err := s.putBatchTx(ctx, tx, batch, s.derived); err != nil {

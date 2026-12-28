@@ -30,6 +30,7 @@ type StagedStore struct {
 	objectOrder    []string
 	edges          map[string]Edge
 	edgeOrder      []string
+	edgeBase       map[string]edgeObservation
 	observed       map[string]ObjectCondition
 	conditions     map[string]ObjectCondition
 	conditionOrder []string
@@ -42,6 +43,7 @@ func NewStagedStore(baseRead, baseWrite Store) *StagedStore {
 		baseRead = baseWrite
 	}
 	return &StagedStore{
+		edgeBase:   map[string]edgeObservation{},
 		baseRead:   baseRead,
 		baseWrite:  baseWrite,
 		objects:    map[string]Object{},
@@ -140,6 +142,35 @@ func (s *StagedStore) stageObject(id string, obj Object) {
 	s.objects[id] = obj
 }
 
+// Edge rows have no version column. Preserve a value copy of the row,
+// including metadata, so mutations by a reader cannot change the predicate.
+type edgeObservation struct {
+	id, from, to, metadata string
+	kind                   EdgeKind
+	created                time.Time
+	tombstone              bool
+	exists                 bool
+}
+
+func observedEdge(e Edge) edgeObservation {
+	return edgeObservation{id: e.EdgeID, from: e.FromID, to: e.ToID, metadata: string(e.Metadata), kind: e.Kind, created: e.CreatedAt.UTC(), tombstone: e.Tombstone, exists: true}
+}
+func (s *StagedStore) rememberEdge(ctx context.Context, id string) error {
+	if _, ok := s.edgeBase[id]; ok {
+		return nil
+	}
+	base, ok := s.baseRead.(*SQLStore)
+	if !ok || base == nil || base.db == nil {
+		return fmt.Errorf("staged edges require a local SQL reader")
+	}
+	row, err := readEdgeObservation(ctx, base.db, id)
+	if err != nil {
+		return err
+	}
+	s.edgeBase[id] = row
+	return nil
+}
+
 func (s *StagedStore) stageEdge(edge Edge) {
 	if _, ok := s.edges[edge.EdgeID]; !ok {
 		s.edgeOrder = append(s.edgeOrder, edge.EdgeID)
@@ -205,6 +236,9 @@ func (s *StagedStore) PutEdge(ctx context.Context, edge Edge) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.rememberEdge(ctx, edge.EdgeID); err != nil {
+		return err
+	}
 	s.stageEdge(edge)
 	return nil
 }
@@ -216,7 +250,10 @@ func (s *StagedStore) InsertEdgeIfAbsent(ctx context.Context, edge Edge) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.edges[edge.EdgeID]; !ok {
+	if err := s.rememberEdge(ctx, edge.EdgeID); err != nil {
+		return err
+	}
+	if _, ok := s.edges[edge.EdgeID]; !ok && !s.edgeBase[edge.EdgeID].exists {
 		s.stageEdge(edge)
 	}
 	return nil
@@ -291,6 +328,9 @@ func (s *StagedStore) ListEdges(ctx context.Context, filter EdgeFilter) ([]Edge,
 	}
 	byID := make(map[string]Edge, len(base)+len(s.edges))
 	for _, edge := range base {
+		if _, ok := s.edgeBase[edge.EdgeID]; !ok {
+			s.edgeBase[edge.EdgeID] = observedEdge(edge)
+		}
 		byID[edge.EdgeID] = edge
 	}
 	for id, edge := range s.edges {
@@ -423,6 +463,11 @@ func (s *StagedStore) PutBatchConditional(ctx context.Context, conditions []Obje
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, edge := range batch.Edges {
+		if err := s.rememberEdge(ctx, edge.EdgeID); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, cond := range conditions {
 		id := strings.TrimSpace(cond.CanonicalID)
@@ -477,7 +522,9 @@ func (s *StagedStore) Commit(ctx context.Context, target ConditionalBatchStore) 
 		objects = append(objects, s.objects[id])
 	}
 	edges := make([]Edge, 0, len(s.edgeOrder))
+	checks := make([]edgeObservation, 0, len(s.edgeOrder))
 	for _, id := range s.edgeOrder {
+		checks = append(checks, s.edgeBase[id])
 		edges = append(edges, s.edges[id])
 	}
 	s.mu.Unlock()
@@ -485,7 +532,18 @@ func (s *StagedStore) Commit(ctx context.Context, target ConditionalBatchStore) 
 		return nil
 	}
 	sort.Slice(conditions, func(i, j int) bool { return conditions[i].CanonicalID < conditions[j].CanonicalID })
-	return target.PutBatchConditional(ctx, conditions, Batch{Objects: objects, Edges: edges})
+	batch := Batch{Objects: objects, Edges: edges}
+	if len(checks) == 0 {
+		return target.PutBatchConditional(ctx, conditions, batch)
+	}
+	db, ok := target.(*SQLStore)
+	if !ok {
+		return fmt.Errorf("staged edges require local SQL commit")
+	}
+	if err := CheckWriteAs(ctx, objects, edges); err != nil {
+		return err
+	}
+	return db.putBatchCheckedEdges(ctx, conditions, batch, checks)
 }
 
 // Close is a no-op; the staged store owns no resources.

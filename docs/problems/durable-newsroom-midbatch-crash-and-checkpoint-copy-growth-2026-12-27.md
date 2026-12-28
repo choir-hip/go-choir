@@ -114,3 +114,11 @@ snapshots. Require conflict and no companion write. This orange correction
 targets object write conflicts only. Cross-object read dependencies, phantom
 inserts and edge isolation need separate verification. Roll back by reverting
 before activation.
+
+### Concurrent staged edges
+
+Edge writes bypass object predicates. Test insert-if-absent against a present
+base edge, competing creation, list followed by a stale update, tombstoning,
+and a second writer after staging. A losing batch must leave no companion row.
+The offline guest uses direct SQLite. Do not let an intercepted projection
+silently discard a new edge comparison it cannot transport.
