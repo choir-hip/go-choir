@@ -1,35 +1,38 @@
 WHAT THE APP IS
-Autoradio 1 is a radio that reads a news paper aloud. The paper, Autopaper (choir.news), is written by AI agents from cited web sources. Every story is labelled "Written by AI" and lists its sources as links. Without an account the app is listening only. With an account the listener gets a personal edition, chat and voice. Minimum age is 16.
+Autoradio 1 reads a news paper aloud. Autopaper (choir.news) is written by AI agents from cited web sources; stories carry "Written by AI" and linked sources. Without an account the app only listens; an account adds a personal edition, chat and voice. Minimum age 16.
 
-SIGN IN WITH THE REVIEW ACCOUNT
-On the sign-in screen, type the review user name from the Sign-in fields of this form into the "Your email address" field (it has no "@"). A password field and a Sign in button appear; type the password from the same form. No passkey, email address or code is involved. It works even when sign-up is closed, and cannot send mail or delete itself.
+REVIEW SIGN-IN
+On sign-in, type the review user name from the Sign-in fields into "Your email address" (no "@"). Password field and Sign in appear; type the password. No passkey, email or code. Works when sign-up is closed; cannot send mail or delete itself.
 
 SEE IT WORK, NO ACCOUNT
-Open the app: the front page loads with no permission prompt. Tap Play: the first story is read with the system voice over the visual stage and Simplex mark; locking the screen shows the title and controls. Open a story: Sources expands its links, and the full-screen button reads it full screen. Asking the radio a question while signed out asks to sign in.
+Open the app: front page loads, no permission prompt. Tap Play: first story reads in included Mesm voices over the visual stage (Heart, Miles, Maeve, Hadley take turns, offline). Lock: title and controls show. Open a story: unfolds with a breadcrumb; Sources expands; full-screen reads; fold back returns to the spot. Sign-in reminder closes; Settings keeps Sign in. Asking signed out asks to sign in.
 
-WHERE EVERYTHING IS (signed in)
-Radio and Paper: the first page. Chat and Voice: the bar on the radio; its full-screen button opens Chat and Voice, and the microphone turns live voice on. Launcher: the Simplex mark button opens a grid: Shows, Reader, Imported (files, web addresses, pasted text), Mail, Files, Notebook, Takes, Settings. Shows has tabs Latest, Podcasts, YouTube, Playlists, Subscriptions. Settings: Account (sign out, Delete account), Appearance (themes), Voice and models, Computer, About.
+WHERE EVERYTHING IS
+Radio: first page. Chat and Voice: bar on radio; full-screen opens it; mic turns live voice on. Launcher (Simplex mark): Autoradio, Notebook, Paper, Textures, Files, Mail, Imported, Shows, Settings; page two: Choir Desk. Takes: radio foot. Settings: Account and devices (sign out, Delete account, Blocked publishers, Unblock), Appearance, Voice and models, Computer, About.
 
 PICTURE IN PICTURE
-While the radio plays, the Picture-in-Picture button shows the visual stage in a small window. Private items (mail, notes, imported documents, answers) show no artwork or text there.
+Picture-in-Picture shows the visual stage, needs a picture (or says why). Story artwork is uncropped there and on the Lock Screen. Private items (mail, notes, imports, answers) show nothing.
 
 SHOWS AND YOUTUBE
-Podcast search is Apple's; episodes stream from publishers. A pasted YouTube link plays in YouTube's own embedded player. Connecting a YouTube account (Google sign-in, read-only) is optional, for Playlists and Subscriptions only; Disconnect ends it.
+Podcast search is Apple's; episodes stream from publishers. Shows tabs: Latest, Podcasts, YouTube, Playlists, Subscriptions. A pasted YouTube link plays in YouTube's player on one tap. Connecting YouTube (Google sign-in, read-only) is optional for Playlists and Subscriptions; Disconnect ends it.
 
-CREATE AN ACCOUNT AND DELETE IT
-Tap Make an account. Enter any email address; we mail an 8-digit code, type it, then the phone's passkey screen makes the passkey. The line above the button states age 16+, the Privacy Policy and Terms, and the AI-provider notice. To delete: Settings, Account, Delete account, confirm with the passkey. Access ends at once and everything is removed after 72 hours; signing in within 72 hours and choosing Cancel deletion stops it. The review account cannot be deleted; make a new account to see deletion.
+ACCOUNT AND DELETION
+Make an account: enter any email; we mail an 8-digit code; type it, then make the phone passkey. Above the button: 16+, Privacy Policy and Terms, AI-provider notice. Delete: Settings, Account and devices, Delete account, passkey. Access ends at once; removed after 72 hours unless Cancel deletion within 72 hours. Review account cannot be deleted; make another to see.
 
 MICROPHONE AND SPEECH
-Used only for dictation, live voice and recording a take, asked when first turned on, never at launch. Speech becomes text on the phone; audio is not sent to our servers except a take the listener publishes. Live voice is off at launch and after three minutes without speech; the microphone closes when the screen locks.
+Used only for dictation, live voice and takes; asked first on use, never at launch. Speech becomes text on phone; audio is not sent to our servers except a published take. Live voice is off at launch and after three minutes without speech; mic closes when locked.
 
 AI AND DATA
-The text of a request and the pages it needs go from the account's computer to outside AI model companies. During the beta every account is free tier and some providers may keep this and train on it. Asking needs an account.
+Request text and pages go from the account's computer to outside AI model companies. During beta every account is free tier; some providers may keep and train on it. Asking needs an account.
 
 BACKGROUND AUDIO AND NETWORK
-UIBackgroundModes audio keeps spoken news and podcasts playing with the screen locked; nothing else runs in the background. Choir's servers use HTTPS only. Some podcast episodes (BBC via Triton Digital) are served only over plain http:// and refuse https, so ATS allows arbitrary loads.
+UIBackgroundModes audio plays spoken news and podcasts locked; nothing else runs in background. A call, interruption, route loss or refused session pauses without auto-resume; stop/skip cancels pending speech and clips. Servers use HTTPS only. Some episodes (BBC/Triton) are plain http:// only, so ATS allows arbitrary loads.
 
-MODEL FILES
-Speech and language model data files download from huggingface.co only after the listener agrees in voice setup, which shows the total size. They are data, not code; the app works with the system voice without them.
+MODELS AND VOICES
+Mesm voices Heart, Miles, Maeve and Hadley are included offline, no download. Optional larger voices and model files download from huggingface.co only after Download or setup agreement; sizes shown. Voice and models shows readiness, missing files, mic check, storage, Remove unused. Files are data read by existing code, not executable code; no feature arrives.
+
+TAKES
+A take is a 3 to 60 second clip, published only on Publish, deletable by its listener. For another's on-air take, a signed-in listener can Report (spam, harassment, illegal content, other; optional note) or Block its publisher; blocked publishers are in Settings, Account and devices, with Unblock.
 
 OTHER
-No purchases, advertising or tracking. A take is a 3 to 60 second voice clip published only when the listener presses Publish, and deletable. Publisher: Choir Harmonic Intelligence Platform, Inc. Contact 000@choir.news.
+Native cross-platform framework; native interface. No purchases, ads, tracking. Publisher: Choir Harmonic Intelligence Platform, Inc. Contact 000@choir.news.
