@@ -63,3 +63,11 @@ failed and obsolete engines and clears the idle engine on final page exit.
 A stale selection marks Heart in the picker. The retry test now checks the
 failed branch including its saved voice. All 24 Bun tests passed. Revert
 the narrator changes together and republish the preceding preview to undo.
+
+With the same fixture sentence and public model files, Chromium and WebKit
+each played ten distinct WAVs and requested nine Phonon weight files.
+Two Hadley summaries used one weight request in the separate reuse test.
+See narrators-all-20261228.log and the adjacent probe. Run the probe with
+FRONTEND pointing at the installed frontend and STATIC_WEB at the packaged
+preview. Repeat with THEME_BROWSER=webkit. Distinct audio does not judge
+pronunciation or naturalness.

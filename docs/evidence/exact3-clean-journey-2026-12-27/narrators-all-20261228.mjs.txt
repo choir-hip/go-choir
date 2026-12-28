@@ -1,0 +1,43 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
+try {
+ const page=await browser.newPage({viewport:{width:375,height:812}})
+ page.setDefaultTimeout(15000)
+ const id=t=>page.getByTestId(t)
+ const base='https://choir.news/exact3/'
+ if(process.env.STATIC_WEB) await page.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ let weights=[]
+ page.on('request',r=>{const p=new URL(r.url()).pathname;if(p.startsWith('/mesm-tts/voices/'))weights.push(p)})
+ const voices=['heart','wren','everly','hadley','miles','trevor','bryony','maeve','edwin','hugh']
+ const stories=voices.map((_,i)=>{
+   const bare='/pub/texture/voice-'+i
+   return {title:'The morning edition',dek:'A local library is staying open later this evening.',latest_revision:1,route:{bare,permalink:bare+'/v1'}}
+ })
+ await page.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories}}))
+ await page.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}))
+ await page.goto(base)
+ await id('radio-onair-title').waitFor()
+ let src=''
+ const unique=new Set()
+ for(const voice of voices){
+   for(const key of ['bar-mark','voice-menu','voice-'+voice,'menu-close'])await id(key).click()
+   await id(src?'radio-next':'radio-play').click()
+   await page.waitForFunction(old=>{const a=document.querySelector('audio');return a && a.currentSrc!==old && a.currentTime>0 && !a.paused},src,{timeout:30000})
+   const [url,hash,seconds]=await page.locator('audio').evaluate(async a=>{
+     const bytes=await (await fetch(a.currentSrc)).arrayBuffer()
+     const hash=await crypto.subtle.digest('SHA-256',bytes)
+     return [a.currentSrc,Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join(''),a.duration]
+   })
+   if(unique.has(hash)||!(seconds>0)||(voice!=='heart'&&!weights.at(-1)?.endsWith('/'+voice+'.pdn')))throw Error('unexpected rendering for '+voice)
+   unique.add(hash);src=url
+   await id('radio-play').click()
+   console.log(browser.browserType().name(),voice,seconds.toFixed(2),hash)
+ }
+ if(weights.length!==9)throw Error('unexpected model downloads '+weights.length)
+}finally{await browser.close()}

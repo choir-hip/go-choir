@@ -1,0 +1,33 @@
+Packaged 5b4db32984b8a94e159711d49edf945ec8f03d97 with fixture text and public MESM assets. Columns: engine, voice, seconds, SHA-256 of WAV bytes.
+chromium heart 5.38 d4051f4fe2a8df411e584f20ffc9dea32c707819921eaba4e184bbae94f67a49
+chromium wren 4.94 4de14cedd2e2abbc7d114c1490d9c1db633f8ce0ab9c46d9ee26e8cb51b061a6
+chromium everly 5.19 046e5686b0e6d681077dd954011159e5dfe98461c997436ad072a49aae7e5378
+chromium hadley 5.19 0023e3ba85e30ed9df2fe4f2d98b32d526c29a39558915f442b72e1b354e3de1
+chromium miles 4.88 e5f40f55a355d4ac0c9fb6d69cec1da4b276f65182616384c597f2b23d28408c
+chromium trevor 5.18 63b1615ed3fae3aa4fcae99be5ecdfc941806f48ee12852ff7a73ab7ba557949
+chromium bryony 4.95 bff9b91dc2309830ceca8c95fee009094d1d4257a854d77cf117e243c9bd9e96
+chromium maeve 5.34 0cad95946154c54665c30841e05dae9c8b0636b41cc0374e20d6027b97b2804f
+chromium edwin 5.04 2fdfe08d87bece83bd0898d9a8d52c3e817b16b2235bc4704acd142e460eeb6b
+chromium hugh 5.12 5cd19d76edb7f5866bfe5d34003a10bb8ff7dd1762d37a8da35b7d80a398e848
+webkit heart 5.38 9ac0f0a635f5d32bfdc629396ced35fa78fe127021547a13f5f5fd4b242c9f13
+webkit wren 4.94 b7d00c4d2f19ba0007f08b9204bdc5d73537d37621be5f3dd3ad572b15681802
+webkit everly 5.19 69171e5dbf14a22c9f710d069bee1a5d68eaf913342dd84148e0130179cd5365
+webkit hadley 5.19 a4329989ab42e19235b0a21485cd51c34f339c014ff5fdd7a54c23c90e947520
+webkit miles 4.88 9c537bfc1c0977b97c0aa14e028e9d5328e39fd4e6c664ae45b9f406b041e835
+webkit trevor 5.18 fa2722c6af154fa4b7e145e14bf0eeb0c03dd6fe7f8ec6998ced8e0350944f22
+webkit bryony 4.95 519f5e714ab89fd1f87602a8882506c58ab6cdc3fafce6b41c8ac451180898d0
+webkit maeve 5.34 f5a10b54393192ced8004f4150d1af427e0b76fa7857384d6c0db599ab63558c
+webkit edwin 5.04 2d6679eebe44a1eb2c2a088b98ba09a7731ba4114f6d7ca6140dcc5eb7c08fa9
+webkit hugh 5.12 a62c1aa5e2152238ac2454a33d963b278ab3699cc1faff455746a6005dc70b00
+Before engine reuse:
+Error: regression failed: two distinct Hadley briefings load the voice weights once
+After engine reuse:
+ok: choosing Hadley preserves paused narration without loading weights
+ok: next briefing plays using the selected Hadley weights
+ok: two distinct Hadley briefings load the voice weights once
+offline fixtures: PASS (live stale-response test excluded)
+
+ 24 pass
+ 0 fail
+ 111 expect() calls
+Ran 24 tests across 5 files. [310.00ms]
