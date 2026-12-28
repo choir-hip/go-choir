@@ -1359,3 +1359,10 @@ carries seed, body, undercoat and halo separated by pipes. Only these
 generated keys contain pipes. Web SVG fills and opacities are finite
 literal alternatives derived from the same functions. The app still
 measures the tile before calculating the contour and clipped wash.
+
+Exact 3 Web image templates keep a square SVG view box even with a stretched
+mask. The preview paints currentColor across the masked viewport for page
+and field strokes. Keep the rectangular screenshot probes in theme-check.mjs.
+Stage the four brush masks directly from AutoradioLab. Generate finite Web
+paint alternatives from shared groundTones for both tiers and split large
+sets into groups to stay within Exact's expression depth.

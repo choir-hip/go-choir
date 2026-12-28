@@ -1,0 +1,32 @@
+Before on packaged 1b4b45e5b2 with the new raster probe
+Error: template paints all corners at 120x40
+After on the packaged static preview
+923fef91d68bd01e89bab01f8049c514c0b47ec7eb60c0b4fe61f3bfbb1f6dec  mobile/Autoradio3/app.contract
+96ee455a711df0578d9ec76f3dabe70680311b31ac199ac9c1065d2b1ccc417c  mobile/Autoradio3/app.ts
+4394377ed983cc0ef9ca7d29d530e0f270487aabb09e87c72d6ce502b85f78a8  mobile/Autoradio3/theme-check.mjs
+8a74c216cc96ef2e9345fb09249d6453ba2546d7fb72b5f3cb7c394e0c903687  mobile/Autoradio3/theme-data.mjs
+9b2475e1f3b52706b80a9e4949948ef4bc9331c1b45ec3028d22becf6f460273  mobile/Autoradio3/package-web.mjs
+87d3c3d2467563f804a23d71ddbb6452d3805bd79090493a66ea4d5395aad2c7  mobile/Autoradio3/stage-app.sh
+b2d8251660f6ed793f7a3b7f98caa2d68fea5ab24a70930833f1ea4b992797b1  mobile/Autoradio3/field.test.ts
+pass: Built 11 files
+note: early presses in index.html, paper/index.html, read/index.html: a press runs no action before the page's script has run
+warning: run `exact check web` to read 201 compiler warnings
+Other pages carry the views of: paper, reader. See route_loading in --json
+Largest page: read/index.html, 484.1 kB, 75.4 kB compressed
+theme
+ok veil-bar uses the eleven-coat veil and clipped wash
+ok veil-launcher-layer uses the eleven-coat veil and clipped wash
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+ok scoped assets, focus and page errors
+wk
+ok veil-bar uses the eleven-coat veil and clipped wash
+ok veil-launcher-layer uses the eleven-coat veil and clipped wash
+ok template paints all corners at 120x40
+ok template paints all corners at 40x120
+ok scoped assets, focus and page errors
+
+ 34 pass
+ 0 fail
+ 181 expect() calls
+Ran 34 tests across 6 files. [855.00ms]

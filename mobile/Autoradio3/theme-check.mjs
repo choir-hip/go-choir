@@ -47,6 +47,10 @@ try {
  check(await matches('home'),'all 46 vertices agree with the Exact 2 resting pose')
  await id('bar-mark').click()
  await page.waitForTimeout(500)
+ for(const tag of ['veil-bar','veil-launcher-layer']){
+   await page.waitForFunction(tag=>document.querySelectorAll('[data-testid="'+tag+'"] path').length===11,tag)
+   check(await id(tag).getByTestId('field-strokes').count()===1,tag+' uses the eleven-coat veil and clipped wash')
+ }
  check(await id('bar-mark').evaluate(b=>b.getBoundingClientRect().top>=document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().bottom),'tray leaves the moving mark visible')
  check(await matches('menu'),'all 46 vertices agree with the Exact 2 tray pose')
  await page.keyboard.press('Escape')
@@ -77,7 +81,40 @@ try {
    }), 'Simplex mark stays centered at '+width)
  }
  await page.setViewportSize(originalSize)
- const brushes=()=>page.waitForFunction(prefix=>[...document.images].filter(i=>new URL(i.src).pathname.startsWith(prefix+'assets/brush/') && i.naturalWidth>0).length>=3,prefix)
+ // Isolate tint coverage from the mask's own transparent edges.
+ for(const [width,height] of [[120,40],[40,120]]){
+   await page.evaluate(({width,height})=>{
+     const host=document.createElement('div')
+     host.dataset.testid='field-strokes'
+     host.id='extent-probe'
+     host.style.cssText='position:fixed;top:0;left:0;z-index:99999;background:white;width:'+width+'px;height:'+height+'px'
+     const ink=document.querySelector('[data-testid=onair-field] [data-testid=field-strokes] svg').cloneNode(true)
+     ink.style.cssText+=';inset:0;width:100%;height:100%;color:red;mask:linear-gradient(black,black)'
+     host.append(ink)
+     document.body.append(host)
+   },{width,height})
+   const png=await page.screenshot({clip:{x:0,y:0,width,height}})
+   const covered=await page.evaluate(async data=>{
+     document.getElementById('extent-probe').remove()
+     const img=new Image()
+     img.src='data:image/png;base64,'+data
+     await img.decode()
+     const canvas=document.createElement('canvas')
+     canvas.width=img.width
+     canvas.height=img.height
+     const ctx=canvas.getContext('2d')
+     ctx.drawImage(img,0,0)
+     return [2, img.width-3].every(x=>[2,img.height-3].every(y=>{
+       const [r,g,b]=ctx.getImageData(x,y,1,1).data
+       return r>245 && g<10 && b<10
+     }))
+   },png.toString('base64'))
+   check(covered,'template paints all corners at '+width+'x'+height)
+ }
+ const brushes=()=>page.waitForFunction(prefix=>{
+   const layers=[...document.querySelectorAll('[data-testid=page-field] > svg')]
+   return layers.length===3 && layers.every((el,i)=>el.getAttribute('mask')?.includes(prefix+'assets/brush/'+['block','light','dark'][i]+'.') && getComputedStyle(el).backgroundColor===getComputedStyle(el).color)
+ },prefix)
  await brushes()
  const timings=[]
  for(let n=0;n<5;n++){
@@ -206,7 +243,7 @@ try {
  await id('menu-settings').click()
  check(await paper()===dark && (await id('theme-name').innerText()).includes('Newsprint'),'OS scheme and persisted choice')
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile width')
- check(await page.locator('img[src*="/assets/brush/"]').count()===0,'Newsprint omits painted layers')
+ check(await id('page-field').count()===0,'Newsprint omits painted layers')
  await id('theme-rothko').click()
  await id('menu-close').click()
  await brushes()

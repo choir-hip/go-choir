@@ -421,6 +421,7 @@ fn tfacing(ns: number[][], mq: number[]) -> number[][]:
 fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number[], cys: number[], nT: number[][], AX: number[][], AY: number[][], BX: number[][], BY: number[][], BZ: number[][], RU: number[][], fill: string, step: number) -> TetraPoly[]:
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
 
+type PageCoat = { id: number, tint: string }
 type FieldLayer = { id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 component App:
@@ -465,6 +466,7 @@ component App:
   action measure(width: number, height: number):
     w = width
     h = height
+  resource wash = pageCoats(theme.paper, theme.paper2, theme.inks, viewport.prefersReducedTransparency) when (theme.id == "rothko" || theme.id == "rothko-daylight") as shape PageCoat[] else empty()
   resource layers = fieldLayers("radio-onair-stage", w, h, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && w > 0 && h > 0 as shape FieldLayer[] else empty()
   state searchW = 0
   state searchH = 0
@@ -478,6 +480,18 @@ component App:
     gridW = width
     gridH = height
   resource gridLayers = fieldLayers("launcher-key-card", gridW, gridH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && gridW > 0 && gridH > 0 as shape FieldLayer[] else empty()
+  state barFieldW = 0
+  state barFieldH = 0
+  action barFieldSize(width: number, height: number):
+    barFieldW = width
+    barFieldH = height
+  resource barFieldLayers = fieldLayers("bar", barFieldW, barFieldH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && barFieldW > 0 && barFieldH > 0 as shape FieldLayer[] else empty()
+  state trayFieldW = 0
+  state trayFieldH = 0
+  action trayFieldSize(width: number, height: number):
+    trayFieldW = width
+    trayFieldH = height
+  resource trayFieldLayers = fieldLayers("launcher-layer", trayFieldW, trayFieldH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && trayFieldW > 0 && trayFieldH > 0 as shape FieldLayer[] else empty()
   state radioTileWidth = 0
   action radioTileSize(width: number, height: number):
     radioTileWidth = width
@@ -956,9 +970,16 @@ component App:
   view:
     box testId="theme-root" width="100%" height="100%" position="relative" overflow="hidden" background-color=theme.paper color=theme.fg class=theme.read:
       if theme.id == "rothko" || theme.id == "rothko-daylight":
-        image "assets/brush/block.png" alt="" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="fill" opacity=0.08 pointer-events="none" aria-hidden=true
-        image "assets/brush/light.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.05 pointer-events="none" aria-hidden=true
-        image "assets/brush/dark.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.09 pointer-events="none" aria-hidden=true
+        box testId="page-field" position="absolute" inset=0 overflow="hidden" pointer-events="none" aria-hidden=true:
+          for coat in wash key=coat.id:
+            if coat.id == 0:
+              box position="absolute" inset=0 background-color=coat.tint
+            elif coat.id == 1:
+              image "block" alt="" object-fit="fill" color=coat.tint -exact-tint-color="currentColor" position="absolute" left="0%" top="0%" width="100%" height="100%"
+            elif coat.id == 2:
+              image "light" alt="" object-fit="fill" color=coat.tint -exact-tint-color="currentColor" position="absolute" left="-20%" top="-20%" width="150%" height="150%"
+            elif coat.id == 3:
+              image "dark" alt="" object-fit="fill" color=coat.tint -exact-tint-color="currentColor" position="absolute" left="-20%" top="-20%" width="150%" height="150%"
       elif theme.material == "glass":
         box position="absolute" inset=0 background-image=theme.glow aria-hidden=true
 
@@ -1239,7 +1260,9 @@ component App:
             text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
       // The mark owns one clock for the entire app, including an empty queue.
-      row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
+      row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) border-top-width=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
+        if (theme.id == "rothko" || theme.id == "rothko-daylight"):
+          PaintedField(tag="veil-bar", layers=barFieldLayers, measure=barFieldSize, body=theme.paper)
         button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
           row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
             SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
@@ -1264,7 +1287,9 @@ component App:
       dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
         box position="relative" width="100%" height="100%":
           button press=closeMenu aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none"
-          column testId="menu-sheet" position="absolute" left=0 bottom="calc(92px + env(safe-area-inset-bottom))" width="100%" max-width=400 max-height="calc(100% - 96px - env(safe-area-inset-bottom))" background-color=theme.paper border-radius=theme.radius box-shadow=theme.shadow overflow="hidden":
+          column testId="menu-sheet" position="absolute" left=0 bottom="calc(92px + env(safe-area-inset-bottom))" width="100%" max-width=400 max-height="calc(100% - 96px - env(safe-area-inset-bottom))" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
+            if (theme.id == "rothko" || theme.id == "rothko-daylight"):
+              PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
             if settingsOpen:
               row width="100%" align-items="center" justify-content="space-between" padding="8px 16px" box-sizing="border-box":
                 button "Back" press=showLauncher appearance="none" min-height=44 color=theme.accent testId="launcher-back"

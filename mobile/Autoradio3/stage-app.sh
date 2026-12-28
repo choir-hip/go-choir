@@ -5,7 +5,9 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 stage=${1:?usage: stage-app.sh new-directory}
 mkdir "$stage"
-cp -R "$here"/{app.json,app.contract,assets,themes} "$stage/"
+cp -R "$here"/{app.json,app.contract,themes} "$stage/"
+mkdir "$stage/assets"
+cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
 bun "$here/theme-data.mjs" "$stage/app.contract"
 for source in "$here"/{app,cut,briefing}.ts \
               "$here"/../AutoradioLab/{rothko-field,rothko-brush,rothko-dab,slow-host,theme-color,reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do

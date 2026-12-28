@@ -250,15 +250,16 @@ import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '') {
   // A dock tile supplies the paint computed for its address at staging.
   const [identity, tileBody, tileUnder, tileHalo] = seed.split('|');
-  const g = groundPaint(`${identity}|${Math.ceil(width / 4) * 4}x${Math.ceil(height / 4) * 4}`);
-  const [fg, muted, accent, accent2] = inks.split(';');
-  const palette = {paper, paper2: body, fg, muted, accent, accent2};
+  const room = identity === 'bar' ? '~14x8' : identity === 'launcher-layer' ? '~20x12' : '';
+  const g = groundPaint(`${identity}|${Math.ceil(width / 4) * 4}x${Math.ceil(height / 4) * 4}${reduced ? "" : room}`);
+  const [fg, muted, accent, accent2, onAccent, success, danger] = inks.split(';');
+  const palette = {paper, paper2: body, fg, muted, accent, accent2, onAccent, success, danger};
   const tones = groundTones(palette);
-  const under = tileUnder || (g.warm ? tones.glowWarm : tones.glow);
-  const surface = tileBody || body;
-  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : inks}`, palette) : { pigment: '', light: '', dark: '' };
+  const under = tileUnder || (room ? (g.warm ? tones.deepWarm : tones.deep) : g.warm ? tones.glowWarm : tones.glow);
+  const surface = tileBody || (room ? paper : body);
+  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
   return g.coats.map((coat, id) => ({
-    id, d: coat.d, under, alpha: coat.opacity,
+    id, d: coat.d, under, alpha: g.veil ? (tones.veil[id] ?? coat.opacity) : coat.opacity,
     ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
@@ -268,4 +269,11 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
     px: g.bleed + g.px, py: g.bleed + g.py, pw: g.pw, ph: g.ph,
     wx: g.bleed + g.wx, wy: g.bleed + g.wy, ww: g.ww, wh: g.wh,
   }));
+}
+
+export function pageCoats(paper: string, paper2: string, inks: string, reduced: boolean) {
+  const [fg, muted, accent, accent2, onAccent, success, danger] = inks.split(';');
+  const palette = {paper, paper2, fg, muted, accent, accent2, onAccent, success, danger};
+  if (reduced || !groundTones(palette).brushed) return [];
+  return brushPaint(`${paper}|${paper2}|ground`, palette).coats;
 }

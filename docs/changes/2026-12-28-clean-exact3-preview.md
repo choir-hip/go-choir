@@ -240,3 +240,15 @@ the three Exact 2 coat sequences and checked Daylight, scroll and clipping.
 198 warnings. Public proof pending. The private recent-page list, full bar
 interaction while the sheet is open and native hosts remain open. Undo with
 scripts/deploy-exact-web --site exact3 --rollback or revert and republish.
+
+### Shared page wash and launcher veils
+
+The preview now calls AutoradioLab brushPaint for the page and groundPaint
+and groundTones for the measured launcher and bar. These replace the
+fixed black page overlays and flat sheet and bar in both Rothko palettes.
+Stage the original masks once. Paint the entire rectangular mask viewport
+to remove sharp edges from the square SVG ink. The new 120 × 40 raster
+check failed on 1b4b45e5b2. Chromium and WebKit passed both orientations
+and both veil checks on the packaged build. See ground-extent-20261228.log
+in the clean journey evidence. 34 Bun tests passed. Public proof pending.
+Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.

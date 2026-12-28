@@ -504,3 +504,8 @@ For the three public shortcuts, match the Exact 2 dock tiles by address
 and display title. Use the same 52-point paint height, active stripe, side
 scroll and tinted brush clip. Keep 48-point mark and captioned play controls
 in the persistent bar. A private page stack awaits the Texture work.
+
+Rothko parity requires the same calculations and source masks at the same
+measured size. Use PageField's ground wash and the launcher and bar Veil
+seeds and rooms from AutoradioLab. Check ink coverage separately from mask
+size. A square tint inside a wide or tall stamp creates a straight seam.

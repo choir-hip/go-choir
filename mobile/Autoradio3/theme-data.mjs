@@ -40,19 +40,27 @@ function reading(selector) {
 }
 // All three preview shortcuts are fixed. Calculate their paint with the
 // same address, title and palette as the full client before Web lowering.
+const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
 const inks=new Set()
 const docks=[['radio','radio:','Autoradio'],['paper','paper:front','Autopaper'],['textures','textures:','Textures']]
 for(const palette of [cards[0][0],cards[1][0]]){
- const {glow,glowWarm,halo}=groundTones(palette)
- for(const color of [glow,glowWarm,halo,palette.paper2]) inks.add(color)
+ for(const tier of [1,2]) for(const value of groundTones(palette,tier).veil) alpha.add(value)
+ const {glow,glowWarm,halo,deep,deepWarm}=groundTones(palette)
+ for(const color of [glow,glowWarm,halo,deep,deepWarm,palette.paper,palette.paper2]) inks.add(color)
  for(const [key,address,title] of docks){
    const {paint}=dockPaintFor(address,title,{...palette,fieldMode:'color-field'})
    for(const color of [paint.body,paint.undercoat,paint.halo]) inks.add(color)
    bindings.push('derive '+key+(palette.id==='rothko'?'Night':'Day')+'Paint = '+literal([paint.seed,paint.body,paint.undercoat,paint.halo].join('|')))
  }
 }
-const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
 function finite(name,values,fallback){
+ // Keep the generated Exact expression below the compiler's depth limit.
+ if(values.size>12){
+   const list=[...values]
+   const mid=Math.floor(list.length/2)
+   const member=list.slice(0,mid).map(v=>name+' == '+literal(v)).join(' || ')
+   return '(('+member+') ? '+finite(name,new Set(list.slice(0,mid)),fallback)+' : '+finite(name,new Set(list.slice(mid)),fallback)+')'
+ }
  return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
 }
 const output=source.replace('// READING_STYLES',styles)

@@ -37,3 +37,31 @@ test('short and full fields paint every shared coat with an opaque body', () => 
     expect(layers.findLast(c=>c.alpha===1)?.ink).toBe(night.colors.paper2)
   }
 })
+
+import { pageCoats } from './app.ts'
+test('page paints the Exact 2 ground in order and respects reduced transparency', () => {
+  for (const {colors:c} of [night,day]) {
+    const inks=[c.fg,c.muted,c.accent,c.accent2,c.onAccent,c.success,c.danger].join(';')
+    expect(pageCoats(c.paper,c.paper2,inks,false)).toEqual(brushPaint(c.paper+'|'+c.paper2+'|ground',c).coats)
+    expect(pageCoats(c.paper,c.paper2,inks,true)).toEqual([])
+  }
+})
+
+import { groundTones } from '../AutoradioLab/rothko-field.ts'
+test('launcher and bar use shared veil geometry, contrast and brush colors', () => {
+  for (const {colors:c} of [night,day]) {
+    const inks=[c.fg,c.muted,c.accent,c.accent2,c.onAccent,c.success,c.danger].join(';')
+    const tones=groundTones(c)
+    for (const [seed,room,h] of [['bar','~14x8',80],['launcher-layer','~20x12',540]] as const) {
+      const g=groundPaint(seed+'|392x'+h+room)
+      const layers=fieldLayers(seed,390,h,c.paper2,inks,false,c.paper)
+      const under=g.warm ? tones.deepWarm : tones.deep
+      expect(layers.map(l=>[l.ink,l.alpha,l.d===g.coats[l.id]?.d])).toEqual(g.coats.map(coat=>[
+        coat.role==='body'?c.paper:coat.role==='halo'?tones.halo:under,tones.veil[coat.id]??coat.opacity,true]))
+      expect(layers[0].pigment).toBe(brushPaint(c.paper+'|'+under+'|',c).pigment)
+      const flat=fieldLayers(seed,390,h,c.paper2,inks,true,c.paper)
+      expect(flat[0].pigment).toBe('')
+      expect(flat[0].d).toBe(groundPaint(seed+'|392x'+h).coats[0].d)
+    }
+  }
+})
