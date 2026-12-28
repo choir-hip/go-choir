@@ -435,3 +435,39 @@ session must respect removal by story route even if the clip changes.
 A listener may explicitly add that story again from Paper. After removal
 focus the following Play now button, the preceding one at the end, or
 Browse Paper when empty. Replace an empty queue heading with Browse Paper.
+
+### Web bookmark inventory before M3.5
+
+The December 28 audit used the Exact 2 [address reader](../../mobile/AutoradioLab/web-route.ts),
+[page codec](../../mobile/AutoradioLab/desk-layout.ts), [Svelte entry](../../frontend/src/App.svelte)
+and the three declared [Exact 3 routes](../../mobile/Autoradio3/app.contract).
+These are acceptance cases for the future root change. No redirect or
+account handoff ships with this inventory.
+
+| Incoming address | Required destination and check |
+| --- | --- |
+| `/exact/`, `/exact/p/radio`, `/exact3/` | Radio. Restore the correct listener's queue without starting audio. |
+| `/exact/p/paper`, `/exact3/paper` | Paper front. Preserve Exact 3 section and cursor through reload, including an empty page with a next cursor. |
+| `/exact3/read?page=%2Fpub%2Ftexture%2Fstory` | Resolve that bare publication and refuse another identity. Back must return to the correct paper entry or player. |
+| `/exact/pub/texture/story/v4`, `/exact/?page=/pub/texture/story/v4`, `/exact/#/pub/texture/story/v4` | Preserve version 4 even after a newer version appears. A latest-only reader cannot satisfy this case. |
+| `/exact/p/mailbox`, `/exact/p/file`, `/exact/p/settings` | Inbox, root folder and settings root respectively. Verify nested paths with the intended account. No radio fallback. |
+| `/exact/p/textures`, `/exact/p/shows`, `/exact/p/notebook`, `/exact/p/imported`, `/exact/p/choir-desk` | Keep each page and its nested address. These destinations are absent from the three-route client. |
+| `/autopaper`, `/autopaper/story/v4` | Preserve the legacy home and versioned publication redirects, including query and fragment. |
+| `/recover`, `/signin/email`, `/device`, `/account/delete` | Keep dedicated entry handling with and without trailing slash. Never forward recovery fragments to the story reader or log them. Test with disposable identities. |
+| `/privacy`, `/terms`, `/support` | Open directly without a computer, with and without trailing slash. |
+| `/pub/texture/…`, embeds, API and media paths | Keep the server responses and content types. A successful HTML shell response alone fails this check. |
+
+Parse by incoming base first. Under Exact 2, a recognized fragment prefix
+wins over the page query, which wins over the path. Test all ten page kinds
+as paths, queries and fragments. Under Exact 3 the reader's page query is
+a story route. Stripping the prefix first loses that distinction. Check
+malformed escapes, history traversal, unrelated query preservation and
+reload. The old codec recognizes takes and reader as kinds but its Web
+address reader explicitly refuses those windows. Neither counts as a
+working legacy page.
+
+Reproduce the codec checks from mobile/AutoradioLab with
+`bun test web-route.test.ts desk-layout.test.ts` (37 passed). This confirms
+the old behavior only. Root desktop layout, package-contributed deep links,
+authentication callbacks, media and embed responses still require live
+acceptance before removing either Web client.
