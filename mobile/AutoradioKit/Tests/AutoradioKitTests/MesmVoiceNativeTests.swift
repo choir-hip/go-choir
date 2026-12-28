@@ -170,6 +170,53 @@ final class MesmVoiceNativeTests: XCTestCase {
         }
     }
 
+    func testLateProducerCannotEnterAfterResetOrInterruption() async {
+        let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
+        let before = p.audio.voiceToken()
+        p.resetForAccountSwitch()
+        let holds = Locked<Int>(0)
+        p.audio.onVoiceHold = { on in if on { holds.write { $0 += 1 } } }
+        await LiveAudio.$producerToken.withValue(before) {
+            await p.speak(LocalSpeaker.stream([]))
+        }
+        XCTAssertEqual(holds.value, 0)
+        let oldNode = p.audio.voiceToken()
+        p.audio.interrupted()
+        XCTAssertFalse(p.audio.commitVoiceFrame(oldNode) { XCTFail("frame crossed engine lifetime") })
+        let oldAccount = p.audio.voiceToken()
+        AccountWipe.bumpGeneration()
+        XCTAssertFalse(p.audio.commitVoiceFrame(oldAccount) { XCTFail("frame crossed account lifetime") })
+    }
+
+    func testStopReleasesVoiceWaitingForFirstFrame() async {
+        let a = virtualAudio()
+        let held = Locked<Bool>(false)
+        a.onVoiceHold = { value in held.write { $0 = value } }
+        let (stream, producer) = AsyncThrowingStream<AudioFrame, Error>.makeStream()
+        let playing = Task { await a.playVoice(stream) }
+        let started = await poll(1) { held.value }
+        XCTAssertTrue(started)
+        a.stopVoice()
+        let released = await poll(0.5) { !held.value }
+        producer.finish()
+        await playing.value
+        XCTAssertTrue(released)
+    }
+
+    func testVirtualStopReleasesVoiceHoldPromptly() async {
+        let a = virtualAudio()
+        let held = Locked<Bool>(false)
+        a.onVoiceHold = { value in held.write { $0 = value } }
+        let task = Task { await a.playVoice(LocalSpeaker.stream([AudioFrame(samples: Array(repeating: 0, count: 48000), sampleRate: 16000, t: 0)])) }
+        let started = await poll(1) { held.value }
+        XCTAssertTrue(started)
+        a.stopVoice()
+        let stopped = await poll(0.5) { !held.value }
+        task.cancel()
+        await task.value
+        XCTAssertTrue(stopped)
+    }
+
     func testVoiceStopRejectsLateFrameButAcceptsFreshStream() {
         let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
         let old = p.audio.voiceToken()

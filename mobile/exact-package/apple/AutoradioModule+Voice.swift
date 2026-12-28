@@ -52,6 +52,7 @@ final class VoiceController: @unchecked Sendable {
         guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else {
             throw LabError.unavailable("This voice is missing from the installed app.")
         }
+        let producer = rt.audio.voiceToken()
         let t0 = DispatchTime.now()
         await rt.start(virtual: false)                            // does nothing when the radio is already running
         var cfg = rt.configuration
@@ -67,7 +68,7 @@ final class VoiceController: @unchecked Sendable {
             }
             c.onTermination = { _ in t.cancel() }
         }
-        await rt.audio.playVoice(frames)
+        await rt.audio.playVoice(frames, producer: producer)
         let (error, n) = outcome.result()
         if let error { throw error }
         if n == 0 && !Task.isCancelled { throw LabError.unavailable("the voice \(option.id) made no sound") }
@@ -77,6 +78,7 @@ final class VoiceController: @unchecked Sendable {
     /// Speak one line with the voice the listener has chosen (the neural one; the phone's voice if it is not ready). The radio must be running.
     func speak(_ text: String) async {
         let rt = module.runtime!
+        let producer = rt.audio.voiceToken()
         do {
             let voice = try rt.registry.makeSpeaker(rt.configuration, log: rt.log)
             let frames = AsyncThrowingStream<AudioFrame, Error> { c in
@@ -86,7 +88,7 @@ final class VoiceController: @unchecked Sendable {
                 }
                 c.onTermination = { _ in t.cancel() }
             }
-            await rt.audio.playVoice(frames)
+            await rt.audio.playVoice(frames, producer: producer)
         } catch { rt.log.emit(.error(stage: "voice", message: "\(error)")) }
     }
 

@@ -1131,6 +1131,7 @@ describe('voice pin and availability changes invalidate the native held queue', 
     await rt.pump(); await idle();
     expect(changed).toBe(true);
     expect(deck.held.map(h => h.voice)).toEqual(['heart', 'heart']);
+    expect(rt.needsWork()).toBe(false);
   });
   test('reuse after sign-out starts rotation from scratch even for a known item', async () => {
     await startHeld();

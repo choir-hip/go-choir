@@ -1081,9 +1081,14 @@ export class RadioRuntime {
       if (this.voiceChanged && this.deckState) for (const id of this.deckState.held) this.heldSent.set(id, '\u0000voice-changed');
       try {
         const current = () => epoch === this.epoch && heldVoiceSignature === this.voiceSignature;
-        await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
+        const snapshot = this.deckState;
+        const held = await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
         if (epoch !== this.epoch) return;
-        if (current()) { this.voiceChanged = false; return; }
+        if (current()) {
+          if (held && snapshot && snapshot === this.deckState) this.deckState = { ...snapshot, held };
+          this.voiceChanged = false;
+          return;
+        }
         // A bridge call already in flight may have committed. Read back before
         // replacing its item, even if shared code will freeze after this pump.
         const latest = await this.deck.state();

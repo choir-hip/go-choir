@@ -228,7 +228,7 @@ public final class LiveAudio: @unchecked Sendable {
     public func quiesce() {
         guard running, !virtual else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         takeDown()
     }
@@ -288,7 +288,7 @@ public final class LiveAudio: @unchecked Sendable {
         } catch {
             Self.printFault("engine wake from pause failed", error)
         }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         takeDown()
         down = true
@@ -311,7 +311,7 @@ public final class LiveAudio: @unchecked Sendable {
         guard !virtual, bus != nil else { return }
         engineGate.lock(); defer { engineGate.unlock() }
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         freezePlayhead()
         running = false; micActive = false
         nodeStopped = true; releaseWaiters(); replaceEngine()
@@ -323,7 +323,7 @@ public final class LiveAudio: @unchecked Sendable {
     private func replaceEngine() {
         if let o = observer { NotificationCenter.default.removeObserver(o); observer = nil }
         // Whoever waits on the old nodes carries on from the playhead (a changed generation), never "played through".
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
         releaseWaiters()
         let old = engine
         if old.isRunning { old.stop() }
@@ -337,11 +337,26 @@ public final class LiveAudio: @unchecked Sendable {
     // generation to continue the same programme from its frozen offset.
     private let programmeStops = Locked<Int>(0)
     private var voiceStops = 0 // engineGate
+    private var streams: [UUID: Task<Void, Never>] = [:]
+
+    private func invalidateVoiceStreams() {
+        voiceStops &+= 1
+        let old = streams
+        streams.removeAll()
+        for task in old.values { task.cancel() }
+    }
+
+    // Every node replacement or interruption invalidates the voice stream.
+    // Programme buffers can recover their offset, a voice stream cannot.
+    private func invalidateEngineOutput() {
+        invalidateVoiceStreams()
+        lock.lock(); generation += 1; lock.unlock()
+    }
 
     public func stop() {
         engineGate.lock(); defer { engineGate.unlock() }
         programmeStops.write { $0 &+= 1 }
-        voiceStops &+= 1
+        invalidateVoiceStreams()
         wantPlaying = false
         if virtual { running = false; micActive = false; virtualPaused = true; releaseWaiters(); return }
         guard running else { releaseWaiters(); return }
@@ -535,9 +550,9 @@ public final class LiveAudio: @unchecked Sendable {
 
     /// The system took the session (a call): stop pretending the engine runs.
     public func interrupted() {
-        guard !virtual else { return }
         engineGate.lock(); defer { engineGate.unlock() }
-        lock.lock(); generation += 1; lock.unlock()
+        invalidateEngineOutput()
+        if virtual { releaseWaiters(); return }
         freezePlayhead()
         if running { takeDown() }
         down = true
@@ -614,14 +629,21 @@ public final class LiveAudio: @unchecked Sendable {
 
     // MARK: Playing
 
-    func voiceToken() -> Int {
+    public struct VoiceToken: Sendable {
+        fileprivate let stop: Int
+        fileprivate let account: Int
+        fileprivate let epoch: Int
+    }
+    @TaskLocal static var producerToken: VoiceToken?
+
+    public func voiceToken(account: Int = AccountWipe.generation, epoch: Int = TurnGate.shared.epoch) -> VoiceToken {
         engineGate.lock(); defer { engineGate.unlock() }
-        return voiceStops
+        return VoiceToken(stop: voiceStops, account: account, epoch: epoch)
     }
 
-    func commitVoiceFrame(_ token: Int, schedule: () -> Void) -> Bool {
+    func commitVoiceFrame(_ token: VoiceToken, schedule: () -> Void) -> Bool {
         engineGate.lock(); defer { engineGate.unlock() }
-        guard token == voiceStops, !Task.isCancelled, virtual || running else { return false }
+        guard token.stop == voiceStops, token.account == AccountWipe.generation, TurnGate.shared.admits(token.epoch), !Task.isCancelled, virtual || running else { return false }
         schedule()
         return true
     }
@@ -632,13 +654,40 @@ public final class LiveAudio: @unchecked Sendable {
     }
 
     /// Play voice frames now (acknowledgement, holding lines). Returns when the last frame has been heard.
-    public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line") async {
-        let token = voiceToken()
+    public func playVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String = "a voice line", producer: VoiceToken? = nil) async {
+        let token = producer ?? Self.producerToken ?? voiceToken()
+        let id = UUID()
+        // Register before the consumer can wait on the first frame. Cancelling
+        // the task also ends AsyncThrowingStream iteration for a silent source.
+        var consumer: Task<Void, Never>?
+        guard commitVoiceFrame(token, schedule: {
+            let task = Task { await self.consumeVoice(frames, reason: reason, token: token) }
+            streams[id] = task
+            consumer = task
+        }), let task = consumer else { return }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: { task.cancel() }
+        removeVoiceStream(id)
+    }
+
+    private func removeVoiceStream(_ id: UUID) {
+        engineGate.lock(); defer { engineGate.unlock() }
+        streams[id] = nil
+    }
+
+    private func consumeVoice(_ frames: AsyncThrowingStream<AudioFrame, Error>, reason: String, token: VoiceToken) async {
+        guard commitVoiceFrame(token, schedule: {}) else { return }
         voiceBegan(reason: reason)
         defer { voiceEnded() }
         if virtual {
             var secs = 0.0
-            do { for try await f in frames { secs += f.duration } } catch {}
+            do {
+                for try await f in frames {
+                    guard commitVoiceFrame(token, schedule: {}) else { return }
+                    secs += f.duration
+                }
+            } catch { return }
             try? await Task.sleep(nanoseconds: UInt64(min(secs, 30) * 1e9))
             return
         }
@@ -681,7 +730,7 @@ public final class LiveAudio: @unchecked Sendable {
     /// Stop the voice node at once and release whoever waits on it (the listener spoke over the radio).
     public func stopVoice() {
         engineGate.lock(); defer { engineGate.unlock() }
-        voiceStops &+= 1
+        invalidateVoiceStreams()
         if !virtual && running { voiceNode.stop() }
         releaseVoiceWaiters()
     }

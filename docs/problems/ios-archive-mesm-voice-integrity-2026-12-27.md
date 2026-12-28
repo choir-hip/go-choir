@@ -20,3 +20,13 @@ recovery separate so it can replay a frozen offset. Reconcile changed voice
 facts before yielding the current pump, and filter unavailable sampler options
 before both virtual and real playback. Verify late work after stop, voice
 reset, and a pin change during the first enqueue. Device timing remains open.
+
+### Producer lifetime
+
+The previous stop check began at the audio consumer. It could miss an
+answer that started synthesis in an earlier account and reached playback
+only after reset. A route rebuild also replaces both output nodes without
+a listener stop. Capture the account generation and transport lifetime
+before synthesis, then validate both when admitting each frame. The virtual
+engine must reject the same stale producers. Test delayed entry after reset,
+an interruption between frames, and cancellation while a virtual line sleeps.
