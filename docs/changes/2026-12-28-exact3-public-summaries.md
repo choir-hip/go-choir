@@ -71,3 +71,12 @@ See narrators-all-20261228.log and the adjacent probe. Run the probe with
 FRONTEND pointing at the installed frontend and STATIC_WEB at the packaged
 preview. Repeat with THEME_BROWSER=webkit. Distinct audio does not judge
 pronunciation or naturalness.
+
+Published /exact3/ at 5b4db32984. The publisher passed 24 Bun tests, 122
+offline Chromium checks and Paper health before and after the swap.
+The public build and real front retained Maeve without autoplay in both
+Chromium and WebKit. With only the clip catalogue intercepted as empty,
+both browsers played the public model, retained the moving audio while
+selecting Miles, and fetched Miles on Next. See live-voices-20261228.log
+and voice-switch-live-20261228.* in the same evidence directory. Undo
+with scripts/deploy-exact-web --site exact3 --rollback.
