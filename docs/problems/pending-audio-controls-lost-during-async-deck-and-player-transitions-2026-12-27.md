@@ -1,0 +1,23 @@
+# Pending audio controls are lost during async deck and player transitions (2026-12-27)
+
+Standing: governing | kind: happened | settled-by: the interleaving tests drive pause, Previous/seekTo/seekBy/clearEnd, fallback, stop and replacement across the async cut-locate, Keep listening handoff and RemoteAudioPlayer ready/initial-seek windows and the final state follows the latest intent with no stale playback
+
+## Problem
+
+Review of the iOS podcast clip path found two windows where controls issued by the listener or shared code are overwritten or ignored:
+
+- During `RemoteAudioPlayer.play(url:...)`, the player awaits `ready(it)` and then awaits the initial `seek(to: start)`. A pause, seek or `clearEnd` issued in that window is lost: the tail of `play` sets `wantPlaying = true` and calls `play()` unconditionally, the initial seek overwrites a newer seek, and a boundary installed after `clearEnd` still ends the clip.
+- During `Deck.begin`, a located clip awaits the `locator.locate` task before `activeClip` exists. `clearEnd`, pause and `seekTo`/`seekBy`/Previous in that window are sent to the stopped/old engine (or ignored) and are not preserved when the located cut starts.
+- During the async `Keep listening` handoff in `Deck.remoteEnded`, controls can arrive while the resolved URL's `playRemote` is starting, and a failed resolved URL falls back to the record's `audio_url`. The fallback used the original `clipEndInEpisode` start and did not reapply pause or a newer seek/Previous; stop or replacement during the first attempt could still launch the stale fallback, replacing the new item's player.
+
+## Evidence
+
+- `mobile/AutoradioKit/Sources/AutoradioKit/RemoteAudioPlayer.swift` `play`: `wantPlaying = true`, `if !held { p.play() }`, the initial `await p.seek`, and `setBoundary` after the awaits all run after suspension points without consulting a newer pause/seek/clearEnd intent.
+- `Deck.swift` `act` (`clearEnd`, `seekTo`, `seekBy`, `previousItemPosition`), `begin` and the handoff `Task` in `remoteEnded`: `activeClip` and the handoff task are not yet visible to those commands; the handoff `Task` calls the fallback with the captured original `start` and only guards `my == self.generation` after both attempts.
+- Failure list and interleaving tests added first: `DeckTests` 39-47 (pending Keep/pause/seek/Previous while locating; pause/seek/Previous during handoff; pause/seek/Previous through fallback; stop/replacement during handoff and stale-intent replacement) and `PendingAudioControlTests` P1-P8 (pause during ready/initial seek; seek/seekBy during ready/initial seek; clearEnd during ready/initial seek; level pause; stop/replacement during ready).
+
+## Belief and remaining error
+
+Belief: the deck and player must keep the latest control intent per current item/start and apply it after each async start step, while clearing it on end/stop/replacement. A fallback for the same item carries the intent; a superseded or stopped transition must not touch the engine or start stale audio.
+
+Remaining error: Swift package tests use fake engines and injected ready/seek/play seams, so no device or simulator has exercised real AVPlayer readiness/seek timing or audible pause/handoff behavior. Stage/device acceptance remains outstanding.
