@@ -91,6 +91,10 @@ try {
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
     await page.waitForSelector('[data-testid="radio-next-0"]', {timeout: 3000});
     check((await page.locator('[data-testid="radio-next-0"]').innerText()).includes('Later'), 'terminal advance discovers new supply');
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.locator('audio').dispatchEvent('play');
+    check(await page.locator('[data-testid="radio-onair-title"]').innerText() === 'Later', 'Play selects the newly available row');
+    check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'selecting the new row preserves Heard');
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
     check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');
