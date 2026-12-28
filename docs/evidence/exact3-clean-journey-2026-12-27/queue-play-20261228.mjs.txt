@@ -1,0 +1,63 @@
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(20000)
+ if(process.env.STATIC_WEB) await p.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ else assert.equal((await (await p.request.get(base+'app.version.json')).json()).commit,process.argv[2])
+ const id=t=>p.getByTestId(t)
+ await p.goto(base)
+ await id('radio-next-4').waitFor()
+ await p.waitForFunction(()=>document.querySelectorAll('[data-testid=radio-queue-card] path').length===9)
+ const field=id('radio-queue-card')
+ const dims=await field.evaluate(el=>[el.clientWidth,el.clientHeight].map(v=>Math.ceil(v/4)*4).join('x'))
+ const paths=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts"; console.log(JSON.stringify(groundPaint("radio-queue-card|${dims}").coats.map(c=>c.d)))`],{maxBuffer:4194304}))
+ await p.waitForFunction(paths=>JSON.stringify([...document.querySelectorAll('[data-testid=radio-queue-card] path')].map(n=>n.getAttribute('d')))===JSON.stringify(paths),paths)
+ console.log(engine.name(),dims,'queue paths match Exact 2')
+ const ground=await id('page-field').elementHandle()
+ await id('bar-mark').click()
+ await id('menu-paper').click()
+ const paper=p.url()
+ const style=(tag,key)=>id(tag).evaluate((el,k)=>getComputedStyle(el)[k],key)
+ await id('paper-title').waitFor()
+ assert.equal(await style('radio-page','opacity'),'0')
+ assert.equal(await style('paper-page','backgroundColor'),'rgba(0, 0, 0, 0)')
+ const choices=p.locator('[data-testid^="paper-play-"][aria-label^="Play summary now"]')
+ await choices.nth(3).waitFor()
+ const indexes=await choices.evaluateAll(els=>els.slice(1,3).map(el=>el.dataset.testid.split('-').at(-1)))
+ let previous=''
+ for(const [i,n] of indexes.entries()){
+ const title=(await id('paper-read-'+n).getAttribute('aria-label')).slice(5)
+ let address=paper
+ if(i){
+ await id('paper-read-'+n).click()
+ await id('reader-title').waitFor()
+ address=p.url()
+ assert.equal(await style('paper-page','opacity'),'0')
+ assert.equal(await style('reader-window','backgroundColor'),'rgba(0, 0, 0, 0)')
+ assert(await ground.evaluate(el=>el.isConnected))
+ assert.equal(await id('reader-title').textContent(),title)
+ }
+ await id(i?'reader-play':'paper-play-'+n).press('Enter')
+ await p.waitForFunction(({title,previous})=>{
+ const a=document.querySelector('audio')
+ return a && !a.paused && a.currentSrc!==previous && a.currentTime>0.1 && document.querySelector('[data-testid="radio-onair-title"]')?.textContent===title
+ },{title,previous})
+ previous=await p.locator('audio').evaluate(a=>a.currentSrc)
+ assert.equal(p.url(),address)
+ assert.equal(await p.evaluate(()=>document.activeElement.dataset.testid),i?'reader-back':'paper-read-'+n)
+ assert.equal(await id('radio-heard-count').textContent(),String(i))
+ console.log(engine.name(),i?'reader':'paper','PASS public summary playing, focus, address, Heard')
+ }
+ }finally{await b.close()}
+}

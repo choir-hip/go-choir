@@ -209,6 +209,13 @@ try {
     check(await page.getByTestId('bar-play').evaluate(el=>el.clientWidth===52 && el.clientHeight===48 && !!el.querySelector('svg') && el.innerText.includes('Pause')), 'playing bar shows a captioned 52 by 48 Pause control')
     await page.evaluate(()=>{window.frontMark=document.querySelector('[data-testid=bar-mark] svg');window.frontAudio=document.querySelector('audio');window.frontTime=window.frontAudio.currentTime})
     await page.getByTestId('bar-mark').click()
+    await page.getByTestId('bar-play').click({timeout:2500})
+    await page.waitForFunction(()=>window.frontAudio.paused,null,{timeout:2000})
+    check(await page.getByTestId('menu-sheet').isVisible(),'Pause works with Simplex open')
+    await page.getByTestId('bar-play').click({timeout:2500})
+    await page.waitForFunction(()=>!window.frontAudio.paused && window.frontAudio.currentTime>window.frontTime,null,{timeout:2500})
+    check(await page.getByTestId('menu-sheet').isVisible(),'Play keeps Simplex open and resumes the same element')
+
     await page.getByTestId('menu-paper').click()
     await page.getByTestId('paper-read-1').waitFor()
     check(await page.getByTestId('bar-mark').evaluate(button=>{

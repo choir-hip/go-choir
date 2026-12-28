@@ -29,12 +29,12 @@ for(const version of ['exact','exact3']){
     if(version==='exact')ref.set(k,value)
     else{
      const prev=ref.get(k)
-     const same=prev.paths.length===11&&JSON.stringify(prev.paths)===JSON.stringify(value.paths)
+     const same=prev.view===value.view&&prev.bounds.every((v,i)=>Math.abs(v-value.bounds[i])<1)&&prev.paths.length===11&&JSON.stringify(prev.paths)===JSON.stringify(value.paths)
      console.log(k,prev.view,value.view,prev.bounds.join(','),value.bounds.join(','),same)
      if(!same)process.exitCode=1
     }
    }
-   if(open){await p.getByTestId('bar-mark').click({timeout:500}).catch(()=>p.keyboard.press('Escape'));await p.waitForTimeout(480)}
+   if(open){await p.getByTestId('bar-mark').click({timeout:3000});await p.waitForTimeout(480)}
   }
  }
 }

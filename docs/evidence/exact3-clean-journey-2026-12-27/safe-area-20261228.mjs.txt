@@ -1,0 +1,30 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const {chromium,webkit}=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:390,height:844}})
+ await p.route('**/*',r=>{
+ const q=new URL(r.request().url()).pathname
+ if(q.startsWith('/api/'))return r.fulfill({json:{stories:[],clips:[]}})
+ if(!q.startsWith('/exact3/'))return r.abort()
+ const f=path.resolve(process.env.STATIC_WEB,q.slice(8)||'index.html')
+ if(q==='/exact3/')return r.fulfill({contentType:'text/html',body:fs.readFileSync(f,'utf8').replaceAll('env(safe-area-inset-bottom)','34px')})
+ return r.fulfill({path:f})
+ })
+ await p.goto('https://choir.news/exact3/')
+ for(const open of [false,true]){
+ if(open)await p.getByTestId('bar-mark').click()
+ await p.waitForTimeout(500)
+ const gaps=await p.evaluate(open=>{
+ const rect=id=>document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect()
+ const bar=rect('bar-now'),note=rect('signedout-banner')
+ return [innerHeight-bar.bottom,(open?rect('menu-sheet'):bar).top-note.bottom,open?bar.top-rect('menu-sheet').bottom:note.top-rect('radio-page').bottom]
+ },open)
+ console.log(engine.name(),open,gaps)
+ if(gaps.some((v,i)=>Math.abs(v-[14,12,12][i])>0.05))process.exitCode=1
+ }
+ }finally{await b.close()}
+}

@@ -161,3 +161,17 @@ solid Paper layer and reader window over the shared wash. Merely clearing
 those fills risks showing a retained route underneath. Check one measured
 queue field, transparent pages, and that covered entries remain mounted
 but invisible through both reader entry paths.
+
+### Signed-out card
+
+The 320 × 568 queue capture still showed a rounded, ruled rectangle
+below the field. SignedOutBanner in AutoradioLab instead passes its
+message to Ground as a card seed. The preview also budgets a fixed
+height for the notice even if the text wraps. Measure the notice for
+both its paint and its clearance. Check that dismissal frees the space.
+
+Geometry review exposed three coupled errors. The native modal makes the
+player inert. Independently positioned siblings place the banner under the
+tray and add 30 extra points of bottom space with a 34 point safe area.
+Use one column with a single safe inset, inert the page behind it and test
+the active controls, dismissal, focus and actual gaps with the tray open.

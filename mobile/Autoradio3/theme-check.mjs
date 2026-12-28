@@ -57,6 +57,7 @@ try {
      (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,innerHeight*.62)&&near(sheet.bottom,bar.top-12)))
  },open)
  await lensGeometry(true)
+ check(await id('signedout-banner').evaluate(el=>Math.abs(document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().top-el.getBoundingClientRect().bottom-12)<1),'notice stays above the tray')
  check(true,'open Simplex shares Exact 2 lens, mark and tray bounds')
  async function checkFieldPaint(name){
  const expected=JSON.parse(execFileSync('bun',['-e',`import {brushPaint} from "./mobile/AutoradioLab/rothko-brush.ts";import {groundTones} from "./mobile/AutoradioLab/rothko-field.ts";import theme from "./mobile/AutoradioLab/themes/${name}.json";const c=theme.colors;console.log(JSON.stringify({colors:brushPaint(c.paper+"|"+c.paper2+"|ground",c).coats.map(x=>x.tint),opacity:groundTones(c).veil}))`],{cwd:path.resolve(import.meta.dirname,"../..")}))
@@ -101,6 +102,15 @@ try {
      const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()
      return r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1
    }), 'masthead fits radio column at '+width)
+   await page.waitForFunction(()=>{
+     const banner=document.querySelector('[data-testid=signedout-banner]')
+     const paint=banner?.querySelector('[data-testid=notice-field] svg')
+     const radio=document.querySelector('[data-testid=radio-page]')
+     return paint && paint.querySelectorAll('path').length===9 &&
+       getComputedStyle(banner).backgroundColor==='rgba(0, 0, 0, 0)' &&
+       radio.getBoundingClientRect().bottom<=banner.getBoundingClientRect().top
+   })
+   check(true,'signed-out card has a measured field clear of Radio at '+width)
    await lensGeometry(false)
    check(await id('bar-mark').evaluate(button=>{
      const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
@@ -108,6 +118,10 @@ try {
    }), 'Simplex mark stays centered at '+width)
  }
  await page.setViewportSize(originalSize)
+ const reserved=await id('radio-page').evaluate(el=>el.clientHeight)
+ await id('signedout-dismiss').click()
+ await page.waitForFunction(h=>document.querySelector('[data-testid=radio-page]').clientHeight>h,reserved)
+ check(await id('signedout-banner').count()===0,'dismissing the reminder returns the reserved space')
  // Isolate tint coverage from the mask's own transparent edges.
  for(const [width,height] of [[120,40],[40,120]]){
    await page.evaluate(({width,height})=>{
@@ -164,7 +178,11 @@ try {
  console.log('click to two frames ms',timings)
  check(timings.sort((a,b)=>a-b)[2]<200,'Simplex median below 200ms')
  await id('bar-mark').click()
- check(await id('appearance-menu').evaluate(el=>el.matches(':modal')),'Simplex owns modal focus')
+ check(await page.locator('main').evaluate(el=>el.inert),'Simplex makes the page behind the bar inert')
+ await id('bar-mark').click({timeout:2000})
+ await id('appearance-menu').waitFor({state:'hidden'})
+ check(await id('bar-mark').evaluate(el=>document.activeElement===el),'Simplex toggles closed from its own mark')
+ await id('bar-mark').click()
  check(await id('launcher-first').locator('button svg, a svg').count()===9,'Simplex opens the nine destination grid')
  await page.waitForFunction(()=>document.querySelectorAll('[data-testid=launcher-grid] [data-testid=launcher-grid-field] path').length>=9)
  check(await id('launcher-grid-field').locator('path').count()===9,'grid has its own measured contour')

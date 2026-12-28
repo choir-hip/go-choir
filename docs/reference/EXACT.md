@@ -1302,11 +1302,11 @@ family after switching an open article between Signal and Newsprint.
 
 ### Simplex keyboard ownership on static Web (2026-12-28)
 
-Use the pinned host's dialog with showModal and close. Its close event
-also runs on Escape. A button filling the space outside the panel gives a
-pointer dismissal path. Keep the audio element outside the dialog. Chromium
-and WebKit both reported :modal and returned focus to the invoking button
-after Escape, the outer button and Done. Native phone behavior is unproved.
+Simplex shares a bottom stack with the player and the measured notice.
+Make main inert while the tray is open. A modal dialog also disables the
+player, so the stack handles Escape and the outside button dismisses the
+tray. Focus the handle after mount and return focus to the persistent
+mark on dismissal. Keep audio outside main. Native behavior remains open.
 
 The clean preview opens /paper under the radio and pushes /read for an
 article. Read the section and cursor from the last paper entry in

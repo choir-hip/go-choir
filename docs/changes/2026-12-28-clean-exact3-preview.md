@@ -320,3 +320,19 @@ WebKit. See queue-wash-20261228.log in the clean journey evidence. A
 100-story fixture measured 16900 px of queue height. Native performance
 at that size, the Exact 2 horizontal queue axis and live proof remain open.
 Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.
+
+### Keep the player usable in Simplex
+
+The signed-out notice now uses the shared card calculation seeded by its
+message. One bottom stack positions notice, tray and player with 12px gaps
+and one safe inset. This replaces the modal that covered the notice and
+blocked playback controls. Radio still reserves space above the closed bar.
+
+The previous package failed the notice gap check. The new package passed
+34 Bun tests, 153 Chromium fixture checks including Play and Pause with the
+tray open, and 91 theme checks per browser in Chromium and WebKit. With
+34px substituted for the safe inset both measured 14px bottom clearance
+within 0.05px. The Exact 2 comparison checked 99 paths, their view boxes
+and bounds at three widths. See stack-20261228.log in the clean journey
+evidence. Live and physical phone checks remain open. Undo with
+scripts/deploy-exact-web --site exact3 --rollback and revert.
