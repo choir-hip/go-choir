@@ -64,3 +64,8 @@ meaning of v1 digests. Treat these as one format boundary. Require distinct
 fixture evidence, an independent immutable obligation kind, an explicit
 fixture list even when empty and refusal of old archives. Regenerate from
 the source scenario rather than rewriting a sealed archive.
+
+The v2 review exposed one remaining input ambiguity. Omitted or null
+inquiries and an empty array mean the same thing to the executor but the
+first two encoded as null. Require identical normalized scenario bytes for
+all three forms at the loader boundary, including programmatic normalization.

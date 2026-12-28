@@ -111,6 +111,9 @@ func LoadScenarioFile(path string) (Scenario, error) {
 }
 
 func normalizeScenario(sc Scenario) (Scenario, error) {
+	if sc.Research == nil {
+		sc.Research = []ResearchFixture{}
+	}
 	if strings.TrimSpace(sc.Schema) == "" {
 		sc.Schema = ScenarioSchema
 	}

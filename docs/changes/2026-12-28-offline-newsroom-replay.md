@@ -81,6 +81,6 @@ an independent inquiry namespace. Both desk-name checks passed on the
 prior revision. Four format assertions failed there and now pass in the
 race suite. For v1 source fixtures rename the research field to inquiries,
 change the scenario schema suffix to v2 and replay into a fresh directory.
-V2 emits empty lists explicitly. Never edit a sealed v1 archive to relabel
+V2 normalizes omitted, null and empty inquiries to an explicit empty array. Never edit a sealed v1 archive to relabel
 it. The v2 reader refuses v1 archives. Revert and regenerate disposable
 receipts from the matching fixture to undo.

@@ -3,6 +3,7 @@ package newsroom
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1110,5 +1111,38 @@ func TestOfflineActorAndFormat(t *testing.T) {
 	}
 	if ArchiveSchema == "choir.newsroom-offline-replay-archive.v1" {
 		t.Error("v1 archive identity reused")
+	}
+}
+
+func TestEmptyInquiryInputs(t *testing.T) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(mustJSON(mustScenario(t)), &fields); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "case.json")
+	var want string
+	for _, form := range []string{"[]", "null", ""} {
+		if form == "" {
+			delete(fields, "inquiries")
+		} else {
+			fields["inquiries"] = json.RawMessage(form)
+		}
+		if err := os.WriteFile(file, mustJSON(fields), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sc, err := LoadScenarioFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := string(mustJSON(sc))
+		if want == "" {
+			want = got
+		}
+		if got != want || sc.Research == nil {
+			t.Errorf("input %q did not normalize to []", form)
+		}
+	}
+	if _, err := Resume(context.Background(), Archive{Schema: "choir.newsroom-offline-replay-archive.v1"}, RunOptions{}); err == nil || !strings.Contains(err.Error(), "archive schema") {
+		t.Fatalf("v1 archive was not refused by schema: %v", err)
 	}
 }
