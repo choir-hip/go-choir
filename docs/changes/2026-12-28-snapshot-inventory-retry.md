@@ -27,3 +27,7 @@ The transport fixture now wraps the refused connection in the operating
 system's connect error, checks the fixture authorization header on every
 attempt and requires exactly one capability lookup. The full uncached
 snapshot package passed again in 27.452 seconds.
+
+Deployment 52316257874 installed af569b8d209b on staging and Paper.
+The earlier 14:03 UTC snapshot predates this deployment. It cannot serve
+as proof of the retry. No refused dial was induced in production.

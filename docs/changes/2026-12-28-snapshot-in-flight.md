@@ -12,3 +12,24 @@ The uncached TestProducer selection passed with true during Take and
 explicit false after completion. No live proof or progress guarantee.
 Replaced: Inferring activity from timestamps and the last outcome.
 Undo: Revert the status field and its test.
+
+### Staging observation
+
+[Deployment 52316257874](https://github.com/choir-hip/go-choir/actions/runs/52316257874)
+put af569b8d209b on both staging and Paper. One health sample during guest
+replacement could not identify the guest or its process memory. On Dec 28
+at 14:51 UTC the next two checks returned ready with zero current-boot OOM
+kills. The live producer returned explicit `in_flight: false` before its
+first scheduled tick. Its zero sequence counters at that point do not
+establish absence of a snapshot. No capture or restart was forced.
+
+At 14:55 UTC the host inventory still showed the 14:03 snapshot at
+sequence 19226563 with 22,653 chunks and 11,362 tail events. The guest
+still had no evaluation timestamp. The timer starts three minutes after
+producer startup and can skip a tick during boot or maintenance. The
+sample alone does not distinguish these cases. By boot minute five the
+health check counted 18 intake polls and routing progress.
+
+At 14:59:15 UTC the post-sweep health check passed on af569b8d209b
+at boot minute eight with 138 progress lines, 28 intake polls, 2.67 GiB
+RSS, zero current-boot OOM kills and zero open alerts.

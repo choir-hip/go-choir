@@ -71,3 +71,9 @@ The first version omitted Unicode letters and numbers that the platform
 slugifier permits. A mixed-script slug failed before the correction. The
 revised helper passes 20 Bun tests and the 106 offline Chromium checks
 include a mismatched revision with no link.
+
+At 14:56 UTC the isolated /exact3/ preview served 22ea306756. Both
+Chromium and WebKit matched the link to the public story path and
+revision. [Selected release output](../evidence/exact3-clean-journey-2026-12-27/live-vl-20261228.log).
+This does not verify every slug or device. Roll back the preview with
+`scripts/deploy-exact-web --site exact3 --rollback`.
