@@ -365,3 +365,13 @@ printf '{"Replace":{"%s/internal/agentcore/cold_recapture_test.go":"%s/docs/evid
 go test -overlay="$overlay" -count=1 -v ./internal/agentcore -run '^TestColdRecaptureWindow$'
 rm -f "$overlay"
 ```
+
+### December 28 routing counts
+
+At 13:15 UTC status-story-choice reported no management choices over
+07:00–13:00 UTC. status-paper-throughput showed current router opens,
+feeds and quiet attachments in retained console data, a different window.
+The former grep only reads legacy choices and research lines. Count the
+current capture router action lines separately. A logged action does not
+prove commitment, unique events, publication or duplication. Console
+rotation limits the evidence even inside a requested interval.

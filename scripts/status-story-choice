@@ -12,7 +12,9 @@ lines with no network (scripts/test-status-scripts.sh).
 
 T is YYYY-MM-DDTHH:MMZ; the window is [since, until). Exit 0, or 2 when the fetch failed.
 
-It reads two console lines, written by internal/agentcore management_story_choice.go:
+The separate router_actions totals count capture_router.go action lines,
+including replays. They do not count publications or committed effects.
+The following legacy management series does not include these actions:
   management story choice run= choice=(open|feed|decline) story= verb_shown= captures=<n>
       main_point=<chars> succeeds=(-|doc) capture_ids=
       (since K9 WM11 no story page or candidates are offered, so the page and candidate counts
@@ -57,6 +59,7 @@ import time
 PAPER_VM = "vm-1669020adcece51c2f5ff9b6df399ef5"
 NODE = "node-b"
 STAMP = r"(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d)"
+ROUTER_RE = re.compile(STAMP + r" capture router: event=\S+ action=(open|feed|attach_quiet|search_1source|park) origins=\d+\b")
 LINE_RE = re.compile(STAMP + r" management story choice (.*)$")
 KV_RE = re.compile(r"(\w+)=(\S*)")
 
@@ -98,9 +101,16 @@ def compute(text, since=None, until=None):
     (they share its one story), a decline is `decline`. Lines from before the
     main-point judgment have no captures= and count one capture each."""
     hours, total = {}, new_counts()
+    router = dict.fromkeys(("open", "feed", "attach_quiet", "search_1source", "park"), 0)
     story_captures, opened, succ, fed = {}, set(), set(), set()
     research, refused, gate = [], [], {"skipped": 0, "released": 0}
     for ln in text.splitlines():
+        action = ROUTER_RE.search(ln)
+        if action:
+            t = stamp_epoch(action.group(1))
+            if (since is None or t >= since) and (until is None or t < until):
+                router[action.group(2)] += 1
+            continue
         m = LINE_RE.search(ln)
         r = RESEARCH_RE.search(ln) if not m else None
         x = REFUSED_RE.search(ln) if not m and not r else None
@@ -205,7 +215,7 @@ def compute(text, since=None, until=None):
     for n in story_captures.values():
         dist[bucket(n)] += 1
     total["captures_per_trajectory"] = dist
-    return {"hours": rows, "summary": total}
+    return {"hours": rows, "summary": total, "router_actions": router}
 
 
 def pct(n, d):
@@ -214,7 +224,9 @@ def pct(n, d):
 
 def render(res):
     rows, t = res["hours"], res["summary"]
-    out = ["hour           decisions  captures  opens  feeds  declines  same  next  same_as_batch  new  decline  cand_near  cand_lead  page_cut  median_page"]
+    out = ["Capture router actions (retained lines, including replays, not publications): " +
+           " ".join(f"{key}={n}" for key, n in res["router_actions"].items()),
+           "Legacy management decisions", "hour           decisions  captures  opens  feeds  declines  same  next  same_as_batch  new  decline  cand_near  cand_lead  page_cut  median_page"]
     for r in rows:
         out.append("%-14s %9d %9d %6d %6d %9d %5d %5d %14d %4d %8d %10d %10d %9d %12d" % (
             r["hour"], r["decisions"], r["captures"], r["opens"], r["feeds"], r["declines"], r["same"], r["next"],
@@ -248,7 +260,7 @@ dir=/var/lib/go-choir/vm-state/@VM@
 sudo -n true 2>/dev/null || echo "##NOSUDO"
 echo "##CONSOLE"
 sudo -n sh -c "cd $dir && for f in console.log.4 console.log.3 console.log.2 console.log.1 console.log; do [ -f \$f ] && cat \$f; done" 2>/dev/null |
-  grep -a -E 'management story choice run=|story research cast run=|story research refused run=|story research gate (skipped|released) run=' | sed -E 's/^.*([0-9]{4}\/[0-9]{2}\/[0-9]{2} [0-9:]{8} (management story choice|story research cast|story research refused|story research gate (skipped|released)))/\1/'
+  grep -a -E 'capture router: event=|management story choice run=|story research cast run=|story research refused run=|story research gate (skipped|released) run=' | sed -E 's/^.*([0-9]{4}\/[0-9]{2}\/[0-9]{2} [0-9:]{8} (capture router: event=|management story choice|story research cast|story research refused|story research gate (skipped|released)))/\1/'
 echo "##END"
 """.replace("@VM@", PAPER_VM)
 

@@ -914,6 +914,8 @@ check "S5 --history prints the widened file with the new columns" 'head -n1 "$ro
 #      opens with an offer that answered every candidate offered (answers= next or new for
 #      each doc in offered=; none or missing is unanswered); lines without main_point= are
 #      from before the judgment and are in neither denominator
+#  C8 current router actions disappear, inflate legacy decisions, include
+#     shadow routes or leak event IDs. Count replays, exclude the upper bound.
 storychoice="$here/status-story-choice"
 python3 - "$root" <<'PY'
 import sys
@@ -939,9 +941,14 @@ lines = [
   P + "2026/11/20 21:36:00 story research refused run=t-1 story=s1 unread=1\n",
   P + "2026/11/20 20:30:00 story research refused run=t-1 story=sx unread=9\n",
 ]
+for a in ["open","feed","attach_quiet","search_1source","park","feed"]:
+    lines.append(P + f"2026/11/20 21:00:00 capture router: event=private-id action={a} origins=2 posteriors=0.0 uplift=0.0 reason=story_match\n")
+lines.append(P + "2026/11/20 23:00:00 capture router: event=late action=open origins=2\n")
+lines.append(P + "2026/11/20 21:00:00 event layer shadow route: event=shadow action=would_open total_origins=2\n")
 open(root + "/sc.log", "w").write("".join(lines))
 PY
 env -u BASH_ENV python3 "$storychoice" --fixture "$root/sc.log" --since 2026-11-20T21:00Z --until 2026-11-20T23:00Z --json >"$root/out" 2>&1
+check "C8 current router counts separate from legacy decisions" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d[\"router_actions\"]==dict(open=1,feed=2,attach_quiet=1,search_1source=1,park=1) and \"private-id\" not in str(d)" "$root/out"'
 check "C1 two hours in the window, the 20:59 line out" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1]))[\"hours\"]; assert [r[\"hour\"] for r in d]==[\"2026-11-20T21Z\",\"2026-11-20T22Z\"], d" "$root/out"'
 check "C2 window: 6 decisions are 2 opens, 3 feeds, 1 decline (the weird line out); 21h has 4" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); t=d[\"summary\"]; h=d[\"hours\"][0]; assert (t[\"decisions\"],t[\"opens\"],t[\"feeds\"],t[\"declines\"],h[\"decisions\"])==(6,2,3,1,4), (t,h)" "$root/out"'
 check "C3 answers: same 4 (2+1+1 captures, the old-format feed counts 1), next 1, new 1, same_as_batch 2, decline 4" 'python3 -c "import json,sys; t=json.load(open(sys.argv[1]))[\"summary\"]; assert (t[\"same\"],t[\"next\"],t[\"new\"],t[\"same_as_batch\"],t[\"decline\"],t[\"captures\"])==(4,1,1,2,4,12), t" "$root/out"'
