@@ -466,3 +466,22 @@ directories. For a deployed check unset STATIC_WEB and pass the expected
 SHA. Both browsers matched the shared coat geometry and colors for both
 palettes. Physical devices and live proof remain open. Revert and use
 `scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+### Let Radio scroll under the lens
+
+Move the 191-point viewport cutoff to the two Exact 2 BarClear end
+spacings and focus padding. Clip oversized stroke images to their bleed
+box. On the measured tall queue this removes 5,120 points of invisible
+overscroll without changing the paint math. The playing layer follows
+On air, including resume and media pause, instead of prior play history.
+The package runs the shared slow-host detector before field selection.
+
+The candidate passed 35 Bun tests, 158 Chromium fixtures and 99 theme
+checks per browser. See radio-edge-20261228.log. Run the radio-edge,
+radio-inset and radio-slow companion probes as .mjs from the repository
+root with FRONTEND and STATIC_WEB set to absolute directories. Run
+radio-edge with THEME_BROWSER set to chromium and webkit. The last row
+cleared the stack by 54–68 points across both phone sizes. The 34-point
+inset and 4 GB memory signal were simulated. Public and physical device
+proof remain open. Revert the Radio changes and use
+`scripts/deploy-exact-web --site exact3 --rollback` to undo.

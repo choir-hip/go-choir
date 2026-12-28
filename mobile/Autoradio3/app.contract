@@ -829,7 +829,7 @@ component App:
     status = "On air"
 
   action onPause:
-    if !playing && status != "Failed" && status != "Finished":
+    if status == "On air":
       status = "Paused"
 
   action cycleSpeed:
@@ -1003,8 +1003,8 @@ component App:
       main inert=trayOpen navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
           if e.name == "home":
-            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? `max(${127 + noticeH}px, calc(${97 + noticeH}px + env(safe-area-inset-bottom)))` : "max(103px, calc(73px + env(safe-area-inset-bottom)))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page" opacity=((readerOpen || paperOpen) ? 0 : 1):
-              column width="100%" align-items="center" padding-top=6 padding-bottom=32 padding-left=20 padding-right=20 box-sizing="border-box":
+            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" inert=(readerOpen || paperOpen) testId="radio-page" opacity=((readerOpen || paperOpen) ? 0 : 1):
+              column width="100%" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
                     column gap=8 width="100%":
@@ -1041,7 +1041,7 @@ component App:
                       PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
                       // Exact 2 Radio lights the same contour without a second brush wash.
                       for bounds in layers.slice(0,1) key=bounds.id:
-                        box testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && sounded && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
+                        box testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
                           svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
                             for coat in layers key=coat.id:
                               path d=coat.d fill=(coat.role == "body" ? theme.elevated : (coat.role == "halo" || !coat.warm ? theme.accent : theme.accent2)) opacity=coat.alpha
@@ -1565,7 +1565,7 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
           for coat in layers key=coat.id:
             path d=coat.d fill=coat.ink opacity=coat.alpha
         if bounds.pigment != "":
-          box testId="field-strokes" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
+          box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
             image "light" alt="" object-fit="fill" color=bounds.light -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
             image "dark" alt="" object-fit="fill" color=bounds.dark -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh

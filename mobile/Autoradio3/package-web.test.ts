@@ -27,3 +27,14 @@ test('template mask URLs stay inside the preview',()=>{
  expect(scopedHTML(minimal+'url(/assets/brush/light.123.png)')).toContain('url(/exact3/assets/brush/light.123.png)')
  expect(()=>scopedHTML(minimal+'url( /assets/brush/light.png)')).toThrow()
 })
+
+test('slow-host decision runs before the first application script',()=>{
+ const html=scopedHTML(minimal)
+ const scripts=html.match(/<script>.*?<\/script>/gs) || []
+ expect(scripts).toHaveLength(2)
+ const flags=new Set<string>()
+ const document={documentElement:{setAttribute:(k:string)=>flags.add(k),hasAttribute:(k:string)=>flags.has(k)}}
+ const w={navigator:{deviceMemory:4},document} as any
+ new Function('window','document',scripts[0].slice(8,-9))(w,document)
+ expect(w.choirWeb.slow()).toBe(true)
+})

@@ -1,0 +1,57 @@
+5e65abdce5d5f17edc236b1f926f5a92362c7b875ae3545c9f5a5a97a309cf01  mobile/Autoradio3/app.contract
+d9e270e236a35e9273687bd44643cc98304ce6ae82af04187a3b98dfdd1be041  mobile/Autoradio3/package-web.mjs
+2899dc86d89ba5b42ac58122525be53b48b881b5c18c54510a56e32205d12fab  mobile/Autoradio3/package-web.test.ts
+1ee56046b37ee1acf3f2fd1786aab0823b67cccf485c79addcafc1d9060ef91f  mobile/Autoradio3/regressions.mjs
+0e15ba00d0a92cf07b361a87591abc7c1e3ce36c4774bef7137f1433ec4dd6e9  mobile/Autoradio3/theme-check.mjs
+Before 300611648, isolated overflow measurement
+chromium 147.0.7727.15 undefined undefined night
+exact 390 bottom 844 viewport 844
+exact 320 bottom 568 viewport 568
+exact3 390 bottom 653 viewport 844
+scroll extent before and after clipping stroke containers [
+  22641,
+  17521,
+  [ [ 523, 614, 'visible' ], [ 16978, 22098, 'visible' ] ]
+]
+tail gap 5186.875
+After
+chromium 147.0.7727.15 undefined undefined night
+exact 390 bottom 844 viewport 844
+exact 320 bottom 568 viewport 568
+exact3 390 bottom 844 viewport 844
+tail gap 55.21875
+tail gap 67.21875
+exact3 320 bottom 568 viewport 568
+tail gap 55.015625
+tail gap 67.015625
+webkit 26.4 undefined undefined night
+exact 390 bottom 844 viewport 844
+exact 320 bottom 568 viewport 568
+exact3 390 bottom 843.984375 viewport 844
+tail gap 55.34375
+tail gap 67.34375
+exact3 320 bottom 568 viewport 568
+tail gap 54.84375
+tail gap 66.84375
+chromium false [ 14, 12, 0, 222 ]
+chromium true [ 14, 12 ]
+webkit false [ 14.015625, 12, 0.015625, 222 ]
+webkit true [ 14.015625, 12 ]
+chromium 147.0.7727.15 4GB boot, 4 coats, playing with bloom disabled PASS
+webkit 26.4 4GB boot, 4 coats, playing with bloom disabled PASS
+chromium 336x16900 queue paths match Exact 2
+chromium 147.0.7727.15 rothko 336x524 9 playing paths, fills, alpha, transition and pause PASS
+chromium 147.0.7727.15 rothko-daylight 336x524 9 playing paths, fills, alpha, transition and pause PASS
+webkit 336x16900 queue paths match Exact 2
+webkit 26.4 rothko 336x524 9 playing paths, fills, alpha, transition and pause PASS
+webkit 26.4 rothko-daylight 336x524 9 playing paths, fills, alpha, transition and pause PASS
+ 35 pass
+ 0 fail
+ 191 expect() calls
+Ran 35 tests across 6 files. [381.00ms]
+ok: Radio scrolls behind the lens and stops with Heard just above the notice
+ok: pending resume leaves the card dim
+offline fixtures: PASS (live stale-response test excluded)
+reg 158
+chromium 99
+webkit 99

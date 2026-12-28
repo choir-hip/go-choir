@@ -1,0 +1,29 @@
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ await p.addInitScript(()=>Object.defineProperty(navigator,'deviceMemory',{value:4}))
+ p.setDefaultTimeout(20000)
+ if(process.env.STATIC_WEB) await p.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ else assert.equal((await (await p.request.get(base+'app.version.json')).json()).commit,process.argv[2])
+ const id=t=>p.getByTestId(t)
+ await p.goto(base)
+ await id('radio-next-4').waitFor()
+ await p.waitForFunction(()=>document.querySelectorAll('[data-testid=onair-field] path').length===4)
+ await id('radio-play').click()
+ await p.waitForFunction(()=>document.querySelector('audio')?.currentTime>0.25)
+ assert.equal(await id('radio-status').innerText(),'On air')
+ assert.deepEqual(await id('onair-bloom').evaluate(el=>[getComputedStyle(el).opacity,getComputedStyle(el).transitionDuration,document.documentElement.hasAttribute('data-slow')]),['0','0s',true])
+ console.log(engine.name(),b.version(),'4GB boot, 4 coats, playing with bloom disabled PASS')
+ }finally{await b.close()}
+}

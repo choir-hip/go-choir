@@ -1,6 +1,7 @@
 // Static Exact emits root-relative URLs. Scope only generated asset addresses
 // and history I/O. API endpoints, external links and reader IDs stay intact.
 import fs from 'node:fs'
+import { slowHost } from '../../frontend/src/lib/slow-host.js'
 import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
@@ -29,6 +30,10 @@ export function scopedHTML(input) {
   // Keep the two translucent stacks on separate compositing layers.
   // Ordinary cards can be thousands of pixels tall and need no extra layer.
   html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="mark-glyph"] polygon:nth-of-type(1){fill-opacity:var(--blade-a)}[data-testid="mark-glyph"] polygon:nth-of-type(2){fill-opacity:var(--blade-b)}[data-testid="mark-glyph"] polygon:nth-of-type(3){fill-opacity:var(--blade-c)}[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
+  // Run the same standalone detector as Exact 2 before fieldTier is cached.
+  const detect=slowHost.toString()
+  if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
+  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

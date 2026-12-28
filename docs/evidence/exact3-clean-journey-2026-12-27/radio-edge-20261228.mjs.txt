@@ -1,0 +1,44 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+console.log(process.env.THEME_BROWSER,browser.version(),process.env.W, process.env.H,process.env.DAY?'day':'night')
+for(const version of ['exact','exact3']){
+ const p=await browser.newPage({viewport:{width:390,height:844}})
+ if(version==='exact3'&&process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.join(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+ await p.goto('https://choir.news/'+version+'/')
+ const radio=p.getByTestId(version==='exact'?'radio-scroll':'radio-page').first()
+ await radio.waitFor({timeout:10000})
+ if(version==='exact3')await p.getByTestId('radio-next-4').waitFor({state:'attached'})
+ await p.waitForTimeout(1200)
+ for(const [width,height] of [[390,844],[320,568]]){
+  await p.setViewportSize({width,height})
+  await p.waitForTimeout(500)
+  const bottom=await radio.evaluate(el=>el.getBoundingClientRect().bottom)
+  console.log(version,width,'bottom',bottom,'viewport',height)
+  if(Math.abs(bottom-height)>1)process.exitCode=1
+  if(version==='exact3'){
+   const check=async()=>{
+    await p.waitForFunction(()=>!!document.querySelector('[data-testid=radio-queue-card] [data-testid=field-strokes]'))
+    await p.waitForTimeout(700)
+    await radio.evaluate(el=>el.scrollTo({top:el.scrollHeight,behavior:'instant'}))
+    await p.waitForTimeout(300)
+    const gap=await radio.evaluate(el=>{
+      const top=(document.querySelector('[data-testid=signedout-banner]')||document.querySelector('[data-testid=bar-now]')).getBoundingClientRect().top
+      return top-el.querySelector('[data-testid=radio-heard-section]').getBoundingClientRect().bottom
+    })
+    console.log('tail gap',gap)
+    if(gap<12||gap>120)process.exitCode=1
+   }
+   await check()
+   await p.getByTestId('signedout-dismiss').click()
+   await check()
+   await p.reload()
+   await p.getByTestId('radio-next-4').waitFor({state:'attached'})
+  }
+ }
+ await p.close()
+}
+}finally{await browser.close()}

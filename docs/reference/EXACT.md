@@ -1378,3 +1378,9 @@ For measured fields, round the groundPaint request and viewBox only.
 The CSS dimensions equal the measured size plus twice the bleed.
 Use overflow clip on the root so that focus cannot scroll the whole
 app into the overhanging paint when the viewport changes.
+
+The packaged preview runs the standalone frontend slowHost function
+before field selection. The compiler requires finite scroll-padding-bottom
+values. Use the two Exact 2 BarClear alternatives for both scroll padding
+and content clearance. Clip oversized brush images to their bleed box as
+well as the painted polygon. A clip path alone still adds scroll extent.

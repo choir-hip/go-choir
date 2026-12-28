@@ -123,7 +123,8 @@ try {
      const radio=document.querySelector('[data-testid=radio-page]')
      return paint && paint.querySelectorAll('path').length===9 &&
        getComputedStyle(banner).backgroundColor==='rgba(0, 0, 0, 0)' &&
-       radio.getBoundingClientRect().bottom<=banner.getBoundingClientRect().top
+       Math.abs(radio.getBoundingClientRect().bottom-innerHeight)<1 &&
+       parseFloat(getComputedStyle(radio.firstElementChild).paddingBottom)>=innerHeight-banner.getBoundingClientRect().top
    })
    const dims=await id('notice-field').evaluate(el=>[el.clientWidth,el.clientHeight].map(x=>Math.ceil(x/4)*4).join('x'))
    const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("This is the public paper. Sign in to hear your own programme.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
@@ -131,7 +132,7 @@ try {
      const svg=document.querySelector('[data-testid=notice-field] svg')
      return svg?.getAttribute('viewBox')===g.view && JSON.stringify([...svg.querySelectorAll('path')].map(c=>c.getAttribute('d')))===JSON.stringify(g.paths)
    },ground)
-   check(true,'signed-out card matches Exact 2 paths and view box clear of Radio at '+width)
+   check(true,'signed-out card matches Exact 2 paths and view box over full-height Radio at '+width)
    await lensGeometry(false)
    check(await id('bar-mark').evaluate(button=>{
      const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
@@ -139,10 +140,14 @@ try {
    }), 'Simplex mark stays centered at '+width)
  }
  await page.setViewportSize(originalSize)
- const reserved=await id('radio-page').evaluate(el=>el.clientHeight)
+ const reserved=await id('radio-page').evaluate(el=>parseFloat(getComputedStyle(el.firstElementChild).paddingBottom))
  await id('signedout-dismiss').press('Enter')
  await page.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark')
- await page.waitForFunction(h=>document.querySelector('[data-testid=radio-page]').clientHeight>h,reserved)
+ await page.waitForFunction(h=>{
+   const radio=document.querySelector('[data-testid=radio-page]')
+   return Math.abs(radio.getBoundingClientRect().bottom-innerHeight)<1 &&
+     parseFloat(getComputedStyle(radio.firstElementChild).paddingBottom)<h
+ },reserved)
  check(await id('signedout-banner').count()===0,'dismissing the reminder returns the reserved space')
  // Isolate tint coverage from the mask's own transparent edges.
  for(const [width,height] of [[120,40],[40,120]]){
@@ -373,9 +378,10 @@ try {
    }
  }
  if(root){
-   await page.addInitScript(()=>{window.choirWeb={slow:()=>true}})
+   await page.addInitScript(()=>{Object.defineProperty(navigator,'deviceMemory',{value:4})})
    await page.goto(base)
    await page.waitForFunction(()=>document.querySelectorAll('[data-testid=onair-field] path').length===4)
+   check(await page.evaluate(()=>document.documentElement.hasAttribute('data-slow') && getComputedStyle(document.querySelector('[data-testid=onair-bloom]')).transitionDuration==='0s'),'shared slow-host detector disables playing transitions')
    const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el).opacity,getComputedStyle(el).fill]))
    check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.00001) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
  }

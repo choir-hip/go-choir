@@ -220,3 +220,27 @@ reuse its measured coats for the unbrushed overlay. Check for missing
 or displaced paths, duplicate pigment, incorrect palette, lighting
 before sound or after pause, and motion despite Reduce Motion. This
 difference alone does not explain all reported sharp edges.
+
+### Radio clips the wash above the lens
+
+At 390×844 and 320×568 the public preview Radio scroll ends 191 points
+above the viewport bottom with the notice visible. Exact 2 ends at
+844 and 568 respectively in Chromium and WebKit. The same field math
+can still leave a straight cut because the scroll viewport clips its
+contents. This is a layout boundary shared by every card. Move the
+clearance to the scroll content and its focus padding as in BarClear.
+Test the full viewport, the tail at maximum scroll, notice dismissal
+and focused controls. This does not explain differences inside a coat.
+
+On a 390-point public-feed fixture, the queue stroke box measured
+16,978 points high but its images reached 22,098. Chromium counted
+the invisible overshoot in scrollHeight despite the polygon mask.
+Applying overflow clip to stroke boxes alone changed scrollHeight
+from 22,641 to 17,521. Contain the oversized images inside the bleed
+rectangle, keeping the existing polygon and brush calculations.
+
+Review of the playing layer found that sounded is track history and
+survives pause, so resume can light the card while still Starting.
+Hold play() pending on resume and require a dark card. The preview
+also lacked the Web slow-host boot function. Test the actual low-memory
+signal instead of stubbing the decision, including the playing layer.

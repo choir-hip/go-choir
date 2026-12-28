@@ -80,6 +80,15 @@ try {
       return rows.length===2 && [...rows].every(row=>getComputedStyle(row).backgroundColor==='rgba(0, 0, 0, 0)') &&
         el.querySelectorAll('path').length===9 && el.querySelectorAll('[data-testid=field-strokes]').length===1
     }),'Up next and Heard share one painted queue')
+    const radioPage=page.getByTestId('radio-page')
+    await radioPage.evaluate(el=>el.scrollTo({top:el.scrollHeight,behavior:'instant'}))
+    await page.waitForFunction(()=>{
+      const rect=tag=>document.querySelector('[data-testid="'+tag+'"]').getBoundingClientRect()
+      const gap=rect('signedout-banner').top-rect('radio-heard-section').bottom
+      return gap>=12 && gap<=120 && Math.abs(rect('radio-page').bottom-innerHeight)<1
+    },null,{timeout:3000})
+    check(true,'Radio scrolls behind the lens and stops with Heard just above the notice')
+    await radioPage.evaluate(el=>el.scrollTo({top:0,behavior:'instant'}))
     const bloom=page.getByTestId('onair-bloom')
     const palette=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/rothko.json',import.meta.url)))
     const bloomAt=async value=>page.waitForFunction(value=>{
@@ -179,6 +188,15 @@ try {
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     await bloomAt(0)
     check(true,'pause dims the on-air card')
+    await page.locator('audio').evaluate(a=>{
+      a.play=()=>new Promise(resolve=>{window.resumePending=resolve})
+    })
+    await page.getByTestId('radio-play').click()
+    await page.waitForFunction(()=>!!window.resumePending,null,{timeout:3000})
+    await page.waitForTimeout(250)
+    check(await bloom.evaluate(el=>getComputedStyle(el).opacity==='0'),'pending resume leaves the card dim')
+    await page.getByTestId('radio-play').click()
+    await page.locator('audio').evaluate(a=>{delete a.play;window.resumePending()})
     const prior=await page.locator('audio').evaluate(a=>[a.src,a.currentTime])
     await page.getByTestId('bar-mark').click()
     await page.getByTestId('launcher-search').fill('Report 12')
