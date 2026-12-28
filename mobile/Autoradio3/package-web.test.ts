@@ -1,0 +1,18 @@
+// Failure list: adapter included, root assets or route writes escape preview,
+// silently accepting a changed generator or a second packaging pass.
+import { test, expect } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { scopedHTML } from './package-web.mjs'
+const minimal = `<meta charset="utf-8"><img src="/assets/a.png"><script>import("/exact-modules.a.mjs");import("/exact-app-modules/f/index.mjs");const routeAddress=()=>location.pathname+location.search;history[push?'pushState':'replaceState'](null,'',published?url:url+location.hash)</script>`
+test('site assets and history are scoped exactly once',()=>{
+ const html=scopedHTML(minimal)
+ expect(html).toContain('/exact3/assets/a.png')
+ expect(html).toContain('/exact3/exact-app-modules/f/index.mjs')
+ expect(()=>scopedHTML(html)).toThrow()
+ expect(()=>scopedHTML(minimal.replace('location.pathname','changed'))).toThrow()
+})
+test('release builds clean client only',()=>{
+ const build=readFileSync(new URL('../../scripts/build-exact3-web',import.meta.url),'utf8')
+ expect(build).toContain('Autoradio3/build-web.sh')
+ expect(build).not.toContain('stage.ts')
+})

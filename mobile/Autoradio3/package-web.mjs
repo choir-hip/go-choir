@@ -1,0 +1,41 @@
+// Static Exact emits root-relative URLs. Scope only generated asset addresses
+// and history I/O. API endpoints, external links and reader IDs stay intact.
+import fs from 'node:fs'
+import path from 'node:path'
+import {pathToFileURL} from 'node:url'
+
+export function scopedHTML(input) {
+  function once(text, from, to) {
+    const parts=text.split(from)
+    if(parts.length!==2) throw Error('Expected one generated '+from)
+    return parts.join(to)
+  }
+  let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/exact3/">')
+  html=once(html,'routeAddress=()=>location.pathname+location.search',
+    "routeAddress=()=>location.pathname.slice('/exact3'.length)+location.search")
+  html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
+  for(const prefix of ['assets/','exact-modules.','exact-app-modules/']) {
+    if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
+    html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
+  }
+  return html
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const [, ,dir,commit]=process.argv
+  if(!/^[a-f0-9]{40}$/.test(commit)) throw Error('Missing build commit')
+  const files={}
+  for(const f of fs.readdirSync(dir,{recursive:true})) {
+    if(!fs.statSync(path.join(dir,f)).isFile()) continue
+    if(f.endsWith('.html')) {
+      const name=path.join(dir,f)
+      if(f==='404.html'){fs.unlinkSync(name);continue}
+      fs.writeFileSync(name,scopedHTML(fs.readFileSync(name,'utf8')))
+    } else if(f!=='routes.json') {
+      if(!/[./][0-9a-f]{12}[./]/.test(f)) throw Error('Unknown asset '+f)
+      files[f]=f
+    }
+  }
+  fs.copyFileSync(path.join(dir,'index.html'),path.join(dir,'shell.html'))
+  fs.writeFileSync(path.join(dir,'routes.json'),JSON.stringify({base:'/exact3/',files}))
+  fs.writeFileSync(path.join(dir,'app.version.json'),JSON.stringify({commit,client:'Autoradio3'})+'\n')
+}

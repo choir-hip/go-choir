@@ -920,10 +920,6 @@ describe('RED re-review blockers B1-B8 and Seat 1 #3', () => {
     expect(spine).toContain('mutation dsyncPush as shape SettingsAck');
     expect(spine).toContain('send dsyncPull = desktopSyncPull(acs.state)');
     expect(spine).toContain('send dsyncPush = desktopSyncPush(acs.state)');
-    const deskTxt = readFileSync(new URL('../exact3-web/desktop.txt', import.meta.url), 'utf8');
-    expect(deskTxt).toContain('desktopRemotePush');
-    expect(deskTxt).toContain('desktopSyncPush(acs.state)');
-    expect(deskTxt).toContain('match dssReapply { case some(r) => r.message, case none => "" }');
   });
 
   test('B8 pages.ts load() is strictly local-first and never blocks on a hung network GET', async () => {

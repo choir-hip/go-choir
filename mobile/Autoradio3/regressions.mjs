@@ -20,12 +20,15 @@ function check(ok, message) {
 }
 
 const staticRoot = process.env.STATIC_WEB && path.resolve(process.env.STATIC_WEB);
+const prefix = staticRoot && fs.existsSync(path.join(staticRoot, 'shell.html')) ? '/exact3' : '';
 async function fixturePage(context) {
   const page = await context.newPage();
   if (staticRoot) await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== new URL(base).origin) return route.abort();
-    const file = path.resolve(staticRoot, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    if (!url.pathname.startsWith(prefix+'/')) return route.abort();
+    const local=url.pathname.slice(prefix.length);
+    const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : local === '/read' && prefix ? '/shell.html' : local));
     return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
       ? route.fulfill({ path: file }) : route.abort();
   });
@@ -52,7 +55,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({json:{stories}}));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'seven upcoming summaries despite failed podcast catalogue');
     await page.locator('[data-testid="radio-play"]').click();
@@ -143,7 +146,7 @@ try {
       await r.fulfill({json:{generated_at:'', clips:clipRows}});
     });
     await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await (await frontDone).finished();
     await page.waitForTimeout(350);
     check(await page.getByTestId('radio-onair-title').count() === 0, 'pending catalogue cannot lock in a summary');
@@ -251,7 +254,7 @@ try {
     let refusedRequests = 0;
     page.on('request', req => { if (req.url().startsWith('https://media.example/')) refusedRequests++; });
     await page.route('https://media.example/**', r => r.fulfill({status:200, body:bytes, headers:{'Access-Control-Allow-Origin':'*'}}));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 5000 });
     check(await page.locator('audio').count() === 0, 'ignored Range refused without episode playback');
@@ -314,7 +317,7 @@ try {
     } }));
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story, next] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip, other] } }));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     const requested = page.waitForRequest(clip.audio_url, { timeout: 5000 });
     await page.getByTestId('radio-play').click();
     await requested;
@@ -359,7 +362,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
     await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
@@ -407,7 +410,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
     await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
@@ -449,7 +452,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ status: 503, body: 'Unavailable' }));
-    await page.goto(base + '/');
+    await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 5000 });
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
@@ -493,7 +496,7 @@ try {
     });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '2026-12-27T20:09:00Z', clips } }));
     await page.route('https://media.example/**', r => r.abort());
-    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-next-8"]', { timeout: 15000 });
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
     check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
@@ -528,7 +531,7 @@ try {
       }
       try { await route.continue(); } catch { /* the browser may have cancelled it */ }
     });
-    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 20000 });
     const titleA = await page.locator('[data-testid="radio-onair-title"]').innerText();
     const clipA = await page.locator('[data-testid="radio-clip-version"]').innerText();
@@ -593,7 +596,7 @@ try {
     await page.route('**/api/platform/publications/front**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(frontFixture) }));
     await page.route('**/api/platform/podcast-clips**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(clipFixture) }));
     await page.route('**/api/platform/publications/resolve**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resolvedFixture) }));
-    await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 15000 });
     check(await page.locator('[data-testid="radio-clip-version"]').innerText() === 'CLIP v3 · FRONT v4', 'version: clip v3 and front v4 stay separate on home');
     await page.locator('[data-testid="radio-onair-cta"]').click();
@@ -603,6 +606,12 @@ try {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
+    if (prefix) {
+      check(new URL(page.url()).pathname === prefix+'/read', 'reader stays under the preview base');
+      await page.reload()
+      await page.getByTestId('reader-title').waitFor({timeout:5000})
+      check(await page.getByTestId('reader-title').isVisible(), 'direct reader reload resolves in the clean shell')
+    }
     const source = page.getByTestId('reader-reference-0');
     const laterText = await page.getByTestId('reader-reference-1').innerText();
     check((await source.innerText()).includes('The measured gain was 175 ms.') && laterText.split('A second report.').length === 2 && laterText.includes('Details follow.'), 'source context preserves excerpts and uses a host-only headline once');
