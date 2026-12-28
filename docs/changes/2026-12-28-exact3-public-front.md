@@ -96,7 +96,7 @@ story. Compute control labels in one route join and keep story buttons
 mounted independently. Prefer the queued rendition when the listing has
 changed. The action still checks the active queue at press time.
 The 26 Bun tests passed, including counted route reads, history, current,
-next, later, absent, headline and excerpt roles. Browser proof pending.
+next, later, absent, headline and excerpt roles. See the public checks below.
 Revert and republish the prior preview to undo.
 
 ### Preserve the open front during Radio refill
@@ -105,7 +105,7 @@ A short queue started the right excerpt but removed the focused Paper row
 on background refresh. Retain the displayed front and section catalogue
 during that visit, including a reader over Paper. Radio still sees new
 stories. Release the retained front on exit or explicit front refresh.
-Browser proof pending. Revert and republish the prior preview to undo.
+See the public checks below. Revert and republish the prior preview to undo.
 
 ### Indexed rendering evidence
 
@@ -116,3 +116,19 @@ was checked separately. The lower-row-lookup finding disappeared. Both
 engines kept scroll and focus. The two-frame samples overlap and establish
 no user-visible speedup. Run the saved Node probe with FRONTEND pointing
 to installed dependencies and packaged Web directories as arguments.
+
+### Public checks at e7571286f6
+
+scripts/publish-exact3-web verified the public Autoradio3 commit, 26 Bun
+tests, 144 packaged Chromium checks and healthy Paper before and after
+the swap. Web compiler warnings went from 195 to 186. Public Chromium
+and WebKit checked themes, section navigation and immediate summary
+playback from both Paper and reader. Simplex click to two animation
+frames took 27–92 ms across ten desktop automation samples. These numbers
+do not establish physical phone latency or a queue speedup.
+
+See live-retained-20261228.log and paper-play-retained-20261228.log under
+docs/evidence/exact3-clean-journey-2026-12-27. A background failure can
+leave the retained edition visible until exit. Same-tick re-entry, reader
+overlay during refill and physical device behavior remain unverified.
+Undo with scripts/deploy-exact-web --site exact3 --rollback.
