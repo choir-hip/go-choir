@@ -2,15 +2,18 @@ package newsroom
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/editorial"
 )
 
-const durableEngineDeltaSchema = "choir.newsroom-durable-engine-delta.v1"
+const legacyEngineDeltaSchema = "choir.newsroom-durable-engine-delta.v1"
+const durableEngineDeltaSchema = "choir.newsroom-durable-engine-delta.v2"
 const durableDeskDeltaSchema = "choir.newsroom-durable-desk-delta.v1"
 const durableFrontDeltaSchema = "choir.newsroom-durable-front-delta.v1"
 
@@ -170,20 +173,64 @@ func pubMeta(p *PublicationRecord) durablePublicationMeta {
 	}
 }
 
+type researchSuffix struct {
+	Base     string            `json:"base"`
+	Requests []ResearchRequest `json:"requests"`
+	Reuses   []ResearchReuse   `json:"reuses"`
+}
+
+// Only paired additions to an otherwise identical run can omit the prefix.
+// Corrections, first writes and other mutations retain the full upsert.
+func (d *durableEngineDelta) compactResearch(previous map[string]*ResearchRun) {
+	for key, next := range d.ResearchUpsert {
+		old := previous[key]
+		if old == nil || next == nil {
+			continue
+		}
+		n, m := len(old.Requests), len(old.Reuses)
+		if len(next.Requests) <= n || len(next.Requests)-n != len(next.Reuses)-m {
+			continue
+		}
+		prefix := *next
+		prefix.Requests = next.Requests[:n]
+		prefix.Reuses = next.Reuses[:m]
+		if n == 0 {
+			prefix.Requests = old.Requests
+		}
+		if m == 0 {
+			prefix.Reuses = old.Reuses
+		}
+		a, err := json.Marshal(old)
+		if err != nil {
+			continue
+		}
+		b, err := json.Marshal(prefix)
+		if err != nil || !bytes.Equal(a, b) {
+			continue
+		}
+		if d.ResearchAppend == nil {
+			d.ResearchAppend = make(map[string]researchSuffix)
+		}
+		d.ResearchAppend[key] = researchSuffix{Base: fmt.Sprintf("%x", sha256.Sum256(a)), Requests: slices.Clone(next.Requests[n:]), Reuses: slices.Clone(next.Reuses[m:])}
+		delete(d.ResearchUpsert, key)
+	}
+}
+
 type durableEngineDelta struct {
-	Schema             string            `json:"schema"`
-	Version            uint64            `json:"version"`
-	BaseVersion        uint64            `json:"base_version"`
-	BatchID            string            `json:"batch_id,omitempty"`
-	BatchDigest        string            `json:"batch_digest,omitempty"`
-	ScenarioCoreDigest string            `json:"scenario_core_digest"`
-	ProjectionEvents   []editorial.Event `json:"projection_events,omitempty"`
-	ProcessedBatches   int               `json:"processed_batches"`
-	LastBatchAt        time.Time         `json:"last_batch_at,omitempty"`
-	ProjSeq            uint64            `json:"proj_seq"`
-	ProjectionCursor   editorial.Cursor  `json:"projection_cursor"`
-	Restart            *RestartRecord    `json:"restart,omitempty"`
-	RestartSet         bool              `json:"restart_set,omitempty"`
+	ResearchAppend     map[string]researchSuffix `json:"research_append,omitempty"`
+	Schema             string                    `json:"schema"`
+	Version            uint64                    `json:"version"`
+	BaseVersion        uint64                    `json:"base_version"`
+	BatchID            string                    `json:"batch_id,omitempty"`
+	BatchDigest        string                    `json:"batch_digest,omitempty"`
+	ScenarioCoreDigest string                    `json:"scenario_core_digest"`
+	ProjectionEvents   []editorial.Event         `json:"projection_events,omitempty"`
+	ProcessedBatches   int                       `json:"processed_batches"`
+	LastBatchAt        time.Time                 `json:"last_batch_at,omitempty"`
+	ProjSeq            uint64                    `json:"proj_seq"`
+	ProjectionCursor   editorial.Cursor          `json:"projection_cursor"`
+	Restart            *RestartRecord            `json:"restart,omitempty"`
+	RestartSet         bool                      `json:"restart_set,omitempty"`
 
 	ProcessedBatchIDsAdd     []string                                      `json:"processed_batch_ids_add,omitempty"`
 	ProcessedBatchDigestsAdd map[string]string                             `json:"processed_batch_digests_add,omitempty"`
@@ -261,6 +308,7 @@ func diffEngineSnapshot(prev, cur *durableEngineSnapshot, version uint64, batch 
 	d.PredictionOrderAppend = diffStringSliceSet(prev.PredictionOrder, cur.PredictionOrder)
 	d.WakesAppend = append([]WakeRecord(nil), cur.Wakes[len(prev.Wakes):]...)
 	d.ResearchUpsert, d.ResearchDelete = diffStringMap(prev.Research, cur.Research)
+	d.compactResearch(prev.Research)
 	d.ResearchOrderAppend = diffStringSliceSet(prev.ResearchOrder, cur.ResearchOrder)
 	// Publications: metadata and revision history are incremental deltas.
 	pubMetaUpsert := map[string]durablePublicationMeta{}
@@ -329,7 +377,7 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	if d == nil {
 		return fmt.Errorf("nil engine delta")
 	}
-	if d.Schema != durableEngineDeltaSchema {
+	if d.Schema != durableEngineDeltaSchema && !(d.Schema == legacyEngineDeltaSchema && len(d.ResearchAppend) == 0) {
 		return fmt.Errorf("unknown engine delta schema %q", d.Schema)
 	}
 	if d.BaseVersion != s.PersistVersion || d.Version != s.PersistVersion+1 {
@@ -337,6 +385,15 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	}
 	if d.ScenarioCoreDigest != s.ScenarioCoreDigest {
 		return fmt.Errorf("engine delta scenario core digest %s does not match %s", d.ScenarioCoreDigest, s.ScenarioCoreDigest)
+	}
+	// Validate every dependency before advancing any field of the snapshot.
+	for key, tail := range d.ResearchAppend {
+		old := s.Research[key]
+		_, replaced := d.ResearchUpsert[key]
+		raw, err := json.Marshal(old)
+		if old == nil || replaced || slices.Contains(d.ResearchDelete, key) || len(tail.Requests) == 0 || len(tail.Requests) != len(tail.Reuses) || err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != tail.Base {
+			return fmt.Errorf("invalid research suffix for %q", key)
+		}
 	}
 	s.PersistVersion = d.Version
 	s.ProcessedBatches = d.ProcessedBatches
@@ -356,6 +413,12 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	s.PredictionOrder = append(s.PredictionOrder, d.PredictionOrderAppend...)
 	s.Wakes = append(s.Wakes, d.WakesAppend...)
 	s.Research = applyStringMap(s.Research, d.ResearchUpsert, d.ResearchDelete)
+	for key, tail := range d.ResearchAppend {
+		run := *s.Research[key]
+		run.Requests = append(slices.Clip(run.Requests), tail.Requests...)
+		run.Reuses = append(slices.Clip(run.Reuses), tail.Reuses...)
+		s.Research[key] = &run
+	}
 	s.ResearchOrder = append(s.ResearchOrder, d.ResearchOrderAppend...)
 	if s.Publications == nil {
 		s.Publications = map[string]*PublicationRecord{}

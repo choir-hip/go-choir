@@ -136,3 +136,11 @@ intermediate staged values. Ordinary read-only scans remain outside this scope.
 Conflict diagnostics can vary when several skipped edges disappear because
 the check list is populated from a map. Require stable first-failure reporting
 by edge ID, just as object conditions already sort by canonical ID.
+
+### Reused questions
+
+Review found that a changed run is always replaced wholesale. Tick-only
+measurements miss request and reuse histories. Exercise fixed-width appends,
+wire round trips, rewritten prefixes and incompatible bases separately.
+A smaller wire delta does not constrain in-memory snapshot construction
+or address incident snapshots.

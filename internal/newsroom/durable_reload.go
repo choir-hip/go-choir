@@ -130,7 +130,7 @@ func loadEngineCheckpointChain(ctx context.Context, guest *choirstore.Store, own
 			return nil, nil, fmt.Errorf("durable newsroom: decode engine record %s schema: %w", curID, err)
 		}
 		switch probe.Schema {
-		case durableEngineDeltaSchema:
+		case durableEngineDeltaSchema, legacyEngineDeltaSchema:
 			var d durableEngineDelta
 			if err := json.Unmarshal(raw, &d); err != nil {
 				return nil, nil, fmt.Errorf("durable newsroom: decode engine delta %s: %w", curID, err)

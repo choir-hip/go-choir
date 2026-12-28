@@ -1,0 +1,8 @@
+go test -count=1 -v ./internal/newsroom -run TestResearchDeltaGrowth (before)
+    durable_growth_test.go:43: bytes32=145211 bytes64=537195 ratio=3.699
+--- FAIL: TestResearchDeltaGrowth (0.02s)
+go test -count=1 -v ./internal/newsroom (after, selected output)
+    durable_growth_test.go:43: bytes32=23722 bytes64=47370 ratio=1.997
+--- PASS: TestResearchDeltaGrowth (0.01s)
+--- PASS: TestResearchDeltaPrefix (0.00s)
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	7.397s
