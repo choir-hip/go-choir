@@ -93,6 +93,7 @@ reset_state() {
   proof_seed "$CONT"
   for d in "$CONT"/Library/Caches/exact/*/agent/*/data "$CONT"/Library/Application\ Support/exact/*/data; do
     [ -d "$d" ] || continue
+    rm -f "$d/open-pages-shared.json" || refuse "cannot reset simulator page selection"
     printf '{"theme":%s,"mode":"%s"}' "$SEED_THEME" "$SEED_MODE" > "$d/theme-choice.json" || refuse "theme seed failed"
     [ -d "$d" ] && printf '%s' '{"offered":true,"editionDone":true}' > "$d/onboarding.json"
   done
