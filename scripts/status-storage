@@ -72,10 +72,10 @@ def parse_ledger(text):
             rows.append((ts, int(a.group(1))))
         for key in (CHUNKS_KEY, IMG_KEY, RECEIPTS_KEY):
             m = re.search(r'"%s":\s*([0-9]+)' % re.escape(key), ln)
-            if m:
+            if m and (key not in heavy or ts >= heavy[key][0]):
                 heavy[key] = (ts, int(m.group(1)))
     rows.sort()
-    return rows, {k: v[1] for k, v in heavy.items()}
+    return rows, heavy
 
 
 def parse_wedge(text):
@@ -146,7 +146,9 @@ def compute(raw):
         p = ln.split()
         if len(p) >= 6 and p[-1] == "/" and p[3].isdigit():
             free_mib = int(p[3])
-    rows, heavy = parse_ledger(raw.get("ledger", ""))
+    rows, samples = parse_ledger(raw.get("ledger", ""))
+    heavy = {key: value for key, (_, value) in samples.items()}
+    ages = {key: (now - ts) / 3600.0 for key, (ts, _) in samples.items()}
     fc = raw.get("forecast", "")
     snap = parse_snapshot(raw.get("snapshot", ""), now)
     d1, d6 = drain(rows, 1), drain(rows, 6)
@@ -157,7 +159,10 @@ def compute(raw):
                      "growers": last_line(fc, r"disk growers")},
         "drain_gib_per_h": {"1h": d1, "6h": d6},
         "ledger_newest_age_h": ((now - rows[-1][0]) / 3600.0) if rows else None,
-        "paper": {"chunks_gib": heavy[CHUNKS_KEY] / GIB if CHUNKS_KEY in heavy else None,
+        "receipts_age_h": ages.get(RECEIPTS_KEY),
+        "paper": {"chunks_age_h": ages.get(CHUNKS_KEY),
+                  "data_img_age_h": ages.get(IMG_KEY),
+                  "chunks_gib": heavy[CHUNKS_KEY] / GIB if CHUNKS_KEY in heavy else None,
                   "data_img_gib": heavy[IMG_KEY] / GIB if IMG_KEY in heavy else None},
         "snapshot": snap,
         "receipts_since_last": heavy.get(RECEIPTS_KEY),
@@ -206,12 +211,13 @@ def render(r):
     o.append("drain, GiB/h (positive = falling): last 1 h %s, last 6 h %s; newest ledger row %s h old"
              % (g(r["drain_gib_per_h"]["1h"], "%+.2f"), g(r["drain_gib_per_h"]["6h"], "%+.2f"),
                 g(r["ledger_newest_age_h"])))
-    o.append("paper footprint: chunks %s GiB + data image %s GiB"
-             % (g(r["paper"]["chunks_gib"]), g(r["paper"]["data_img_gib"])))
+    o.append("paper footprint: chunks %s GiB (%s h old), data image %s GiB (%s h old)"
+             % (g(r["paper"]["chunks_gib"]), g(r["paper"]["chunks_age_h"]),
+                g(r["paper"]["data_img_gib"]), g(r["paper"]["data_img_age_h"])))
     rc = r["receipts_since_last"]
     w = r["wedge"]
-    o.append("paper receipts_since_last (newest ledger row): %s; guest wedge lines in console.log*: %s"
-             % ("n/a" if rc is None else rc,
+    o.append("paper receipts_since_last (%s h old): %s; guest wedge lines in console.log*: %s"
+             % (g(r["receipts_age_h"]), "n/a" if rc is None else rc,
                 "unreadable (no sudo or no console.log)" if w is None else "began %d, continues %d, cleared %d" % (w["began"], w["continues"], w["cleared"])))
     s = r["snapshot"]
     if s:

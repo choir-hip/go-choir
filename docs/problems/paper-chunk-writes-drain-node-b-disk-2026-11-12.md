@@ -86,3 +86,17 @@ dead stuff"): a fix lane (`lane/snapshot-loop`: backoff after a failed
 attempt, witness before upload, a 90-minute attempt deadline, a 3-hour
 window for unrooted chunks) is being built; the destroyed-computer sweep
 is in dry run to release about 35 GiB first.
+
+## 2026-12-28 measurement age
+
+At 15:14 UTC the newest chunk observation came from Dec 27 at 19:01:11
+and the image from Dec 28 at 15:02:03. The storage report showed one
+ledger age beside both. The meter normally measures expensive stores
+only every 23 hours. Repeated displays of 62.84 GiB therefore cannot
+establish constant chunk usage during the six-hour warning. Preserve the
+timestamp of each value, even with unordered input or missing fields.
+From 09:00:22 to 15:02:03 UTC root available space fell 35.467 GiB.
+Guest release physical usage rose 6.474 GiB and the aggregate guest
+image reading rose 0.617 GiB. These counters cannot explain the whole
+drop. Shared blocks and missing contemporaneous chunk samples still
+prevent attribution.

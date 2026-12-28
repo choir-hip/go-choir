@@ -201,6 +201,19 @@ check "S2 forecast lines shown" 'jq_ "d[\"forecast\"][\"forecast\"]" | grep -q "
 check "S3 drain 1 h = 0.25 GiB/h" '[ "$(jq_ "round(d[\"drain_gib_per_h\"][\"1h\"],2)")" = 0.25 ]'
 check "S3 drain 6 h = 0.25 GiB/h" '[ "$(jq_ "round(d[\"drain_gib_per_h\"][\"6h\"],2)")" = 0.25 ]'
 check "S4 footprint chunks 150 GiB, data image 52 GiB" '[ "$(jq_ "round(d[\"paper\"][\"chunks_gib\"])")" = 150 ] && [ "$(jq_ "round(d[\"paper\"][\"data_img_gib\"])")" = 52 ]'
+# S4b: independent ages, a later line with older data and no receipt sample.
+python3 - "$storage" <<'PYAGES'
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+def row(hour, key, count):
+    return '"ts":"2026-12-28T%02d:00:00Z" "%s":%d' % (hour, m[key], count * m['GIB'])
+r = m['compute']({'now': m['iso_epoch']('2026-12-28T16:00:00Z'), 'ledger': '\n'.join([
+    row(6, 'CHUNKS_KEY', 62), row(15, 'IMG_KEY', 96), row(3, 'CHUNKS_KEY', 70)])})
+assert r['paper']['chunks_gib'] == 62 and r['paper']['chunks_age_h'] == 10
+assert r['paper']['data_img_age_h'] == 1 and r['receipts_age_h'] is None
+assert '62.0 GiB (10.0 h old)' in r['text'] and '96.0 GiB (1.0 h old)' in r['text']
+PYAGES
+check "S4b footprint samples retain independent ages" "test $? -eq 0"
 check "S5 snapshot head sequence and age 3 h" '[ "$(jq_ "d[\"snapshot\"][\"head_sequence\"]")" = 10978774 ] && [ "$(jq_ "round(d[\"snapshot\"][\"age_h\"],1)")" = 3.0 ]'
 # S5b: legacy reports have unknown tail, ahead roots retain their sign.
 python3 - "$storage" <<'PYTAIL'
