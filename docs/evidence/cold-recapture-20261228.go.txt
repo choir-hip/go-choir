@@ -1,0 +1,67 @@
+package agentcore
+
+import (
+	"context"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/store"
+
+	"testing"
+	"time"
+)
+
+// Failures: orphaned capture mapping, lost URL visibility or a missing warm control.
+func TestColdRecaptureWindow(t *testing.T) {
+	rt, judge, owner, computer := clusterRuntime(t, map[string]eventAnswer{}, map[string]string{})
+	ctx := context.Background()
+	urls := []string{"https://www.phoronix.com/news/Linux-7.5-Workqueue", "https://techspeeltuin.nl/technieuws/4294/linux-7-5-krijgt-snellere-cpu-initialisatie-voor-grote-systemen"}
+	first := "Microsoft patch speeds Linux 7.5 boot on large many-core systems"
+	second := "Linux 7.5 trims CPU startup time on large systems"
+	judge.eventJudge.answers[second] = eventAnswer{target: first}
+	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
+		capItem("linux1", first, urls[0], "A workqueue change saves 175 milliseconds on a 640-vCPU Hyper-V guest."),
+		capItem("linux2", second, urls[1], "A change to worker pool scanning reduces boot time by 175 ms."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	warm := rt.eventIndexFor(owner, computer)
+	for i := 0; i < eventIndexLoadEvents; i++ {
+		id := fmt.Sprintf("newer-%05d", i)
+		at := time.Now().UTC().Add(time.Duration(i+1) * time.Second)
+		ev, _, err := rt.store.PutWorldEvent(withKindCustodian(ctx, "choir.world_event"), store.WorldEvent{OwnerID: owner, ComputerID: computer, EventID: id, Headline: "Unrelated", OpenedBy: id, OpenedOutlet: "example.org", FirstSeen: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _, err := rt.store.PutEventMembership(withKindCustodian(ctx, "choir.event_membership"), store.EventMembership{OwnerID: owner, ComputerID: computer, CaptureID: id, EventID: id, Outlet: "example.org", URL: "https://example.org/" + id, Title: id, CapturedAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		warm.mu.Lock()
+		v := &eventView{ev: ev, outlets: map[string]bool{}, origins: map[string]bool{}, last: at}
+		v.apply(m)
+		warm.events[id] = v
+		warm.byCapture[id] = id
+		warm.mu.Unlock()
+	}
+	for i, idx := range []*eventIndex{warm, {events: map[string]*eventView{}, byCapture: map[string]string{}}} {
+		idx.mu.Lock()
+		if err := idx.loadLocked(ctx, rt.store, owner, computer); err != nil {
+			idx.mu.Unlock()
+			t.Fatal(err)
+		}
+		n := 0
+		for _, v := range idx.events {
+			for _, m := range v.memberships {
+				if m.URL == urls[0] || m.URL == urls[1] {
+					n++
+				}
+			}
+		}
+		mapped := idx.byCapture["linux1"] != ""
+		t.Logf("cold=%t events=%d mappings=%d seedMapped=%t urls=%d", i == 1, len(idx.events), len(idx.byCapture), mapped, n)
+		idx.mu.Unlock()
+		if !mapped || n != 2-2*i {
+			t.Errorf("unexpected seed visibility")
+		}
+	}
+}

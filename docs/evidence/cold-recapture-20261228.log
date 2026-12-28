@@ -1,0 +1,4 @@
+    cold_recapture_test.go:61: cold=false events=1501 mappings=1502 seedMapped=true urls=2
+    cold_recapture_test.go:61: cold=true events=1500 mappings=1502 seedMapped=true urls=0
+--- PASS: TestColdRecaptureWindow (2.22s)
+ok  	github.com/yusefmosiah/go-choir/internal/agentcore	3.181s
