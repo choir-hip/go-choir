@@ -334,3 +334,12 @@ printf '{"Replace":{"%s/internal/agentcore/recapture_join_test.go":"%s/docs/evid
 go test -overlay="$overlay" -count=1 -v ./internal/agentcore -run '^TestRecapturePack$'
 rm -f "$overlay"
 ```
+
+December 28, 12:32 UTC. [New sample](../evidence/front-new-pairs-20261228.md)
+found 34 older source links for ten of fifteen new rows even though none
+of the new rows had a lexical match within the first page. Eight had
+a source neighbor within 72 hours. Two were older. Preserve these as
+separate tests of truncation and time horizon. Test source-key retrieval
+before packing, retaining the existing eligibility checks. A wider scan
+alone cannot address out-of-horizon cases. No live merge or attribution
+of an individual opening to a particular missing candidate is justified.
