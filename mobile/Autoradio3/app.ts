@@ -63,21 +63,24 @@ type DisplayBlock = {
 };
 
 export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
-  const byStory = new Map<string, Clip>();
+  const byStory = new Map<string, Clip[]>();
   for (const clip of clips.clips) {
     const route = clip.story?.route || "";
-    if (route === "" || byStory.has(route)) continue;
+    if (route === "") continue;
     if (!/^https?:\/\//i.test(clip.audio_url || "")) continue;
     if (!clip.clip_id?.trim() || !Number.isFinite(clip.start) || !Number.isFinite(clip.end)
         || clip.start < 0 || clip.end <= clip.start) continue;
-    byStory.set(route, clip);
+    const candidates = byStory.get(route) ?? [];
+    candidates.push(clip);
+    byStory.set(route, candidates);
   }
   const tracks: Track[] = [];
   const used = new Set<string>();
   for (const story of front.stories) {
     const route = story.route?.bare || "";
-    const clip = byStory.get(route);
-    if (!clip || used.has(clip.clip_id)) continue;
+    const clip = byStory.get(route)?.find(candidate => !used.has(candidate.clip_id));
+    if (!clip) continue;
+    byStory.delete(route);
     used.add(clip.clip_id);
     tracks.push({
       id: clip.clip_id,

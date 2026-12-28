@@ -1,0 +1,14 @@
+bun test v1.3.14 (0d9b296a)
+
+mobile/Autoradio3/domain.test.ts:
+(pass) clip source version stays separate from the front article revision [2.78ms]
+(pass) empty front/clip overlap produces no queue and no invented track [0.24ms]
+(pass) presentBlocks keeps the source block and span identity while cleaning display text [1.07ms]
+(pass) front order survives beyond the sample, with one entry per route and clip [0.73ms]
+(pass) malformed cuts cannot take a route or fall through to full episodes [0.24ms]
+(pass) fall through to a distinct cut when a previous route used the first ID [0.07ms]
+
+ 6 pass
+ 0 fail
+ 12 expect() calls
+Ran 6 tests across 1 file. [184.00ms]

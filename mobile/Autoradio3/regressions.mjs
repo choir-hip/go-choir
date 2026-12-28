@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const repoFrontend = path.resolve(import.meta.dirname, '../../frontend');
+// STATIC_WEB=/path/to/static-build runs only intercepted fixtures, offline.
+const repoFrontend = process.env.FRONTEND || path.resolve(import.meta.dirname, '../../frontend');
 const pnpm = path.join(repoFrontend, 'node_modules/.pnpm');
 const playwrightDir = fs.readdirSync(pnpm).find((name) => name.startsWith('playwright@'));
 const { chromium } = await import(path.join(pnpm, playwrightDir, 'node_modules/playwright/index.mjs'));
@@ -17,12 +18,25 @@ function check(ok, message) {
   console.log(`ok: ${message}`);
 }
 
+const staticRoot = process.env.STATIC_WEB && path.resolve(process.env.STATIC_WEB);
+async function fixturePage(context) {
+  const page = await context.newPage();
+  if (staticRoot) await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== new URL(base).origin) return route.abort();
+    const file = path.resolve(staticRoot, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
+      ? route.fulfill({ path: file }) : route.abort();
+  });
+  return page;
+}
+
 const browser = await chromium.launch({ headless: true });
 try {
   // 1. Empty overlap: both public reads succeed, but no story has a clip and no clip has a front story.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     await page.route('**/api/platform/publications/front**', (route) => route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -41,10 +55,39 @@ try {
     await context.close();
   }
 
+  // Simulate playback events without loading a remote episode.
+  {
+    const context = await browser.newContext();
+    const page = await fixturePage(context);
+    const bare = '/pub/texture/single';
+    const story = { title: 'Single', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    const clip = { clip_id: 'one', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
+    await page.addInitScript(() => {
+      HTMLMediaElement.prototype.play = async function () {};
+      HTMLMediaElement.prototype.load = function () {};
+    });
+    await page.route('https://media.example/**', r => r.abort());
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
+    await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
+    await page.goto(base + '/');
+    for (let i = 0; i < 2; i++) {
+      await page.locator('[data-testid="radio-play"]').click();
+      await page.locator('audio').dispatchEvent('play');
+      await page.locator('audio').dispatchEvent('ended');
+      await page.waitForTimeout(600);
+    }
+    check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
+    await page.locator('[data-testid="radio-onair-cta"]').click();
+    await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
+    check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');
+    await context.close();
+  }
+
   // More than a sample page, including a repeated front row.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     const stories = Array.from({ length: 10 }, (_, i) => {
       const bare = '/pub/texture/sample-' + i;
       return { title: 'Sample ' + i, dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
@@ -54,20 +97,36 @@ try {
       show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3',
       duration_seconds: 120, start: 10, end: 40, quote: 'Sample quote.',
     }));
-    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [stories[0], ...stories] } }));
+    let reads = 0;
+    await page.route('**/api/platform/publications/front**', r => {
+      reads++;
+      return r.fulfill({ json: { stories: [stories[0], ...stories] } });
+    });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '2026-12-27T20:09:00Z', clips } }));
     await page.route('https://media.example/**', r => r.abort());
     await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-next-8"]', { timeout: 15000 });
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
     check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
+    const bare = '/pub/texture/new';
+    stories.push({ ...stories[0], title: 'Fresh report', route: { bare, permalink: bare + '/v1' } });
+    clips.unshift({ ...clips[0], clip_id: 'replacement' });
+    clips.push({ ...clips[0], clip_id: 'fresh', story: { route: bare, title: 'Fresh report', version: 1 } });
+    const next = page.locator('[data-testid="radio-next"]');
+    for (let n = 0; n < 3; n++) await next.click();
+    await page.getByText('Fresh report', { exact: true }).first().waitFor({ timeout: 5000 });
+    check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 7'), 'refresh appends only unseen stories');
+    check((await page.locator('[data-testid="radio-next-6"]').innerText()).includes('Fresh report'), 'refresh preserves upcoming order');
+    await next.click();
+    await page.waitForTimeout(500);
+    check(reads === 3, 'each low-queue advance refreshes once, including unchanged results');
     await context.close();
   }
 
   // 2. Stale response after Next/Back: hold the first resolve, return to radio, Next, then release it.
-  {
+  if (!staticRoot) {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     let heldRoute = null;
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
@@ -107,7 +166,7 @@ try {
     await page.waitForSelector('[data-testid="reader-title"]', { timeout: 20000 });
     await page.waitForTimeout(500);
     check(await page.locator('[data-testid="reader-title"]').innerText() === titleB, 'stale: opening B resolves and shows B only');
-    check(await page.locator('[data-testid="reader-identity-warning"]').count() === 0, 'stale: B resolved identity matches requested B');
+    check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'stale: B resolved identity matches requested B');
     console.log('stale: A clip label', clipA, 'B clip label', clipB);
     await context.close();
   }
@@ -115,7 +174,7 @@ try {
   // 3. Older clip version vs newer front/resolved article: version identities stay separate and the newer article is explicit.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
-    const page = await context.newPage();
+    const page = await fixturePage(context);
     const route = '/pub/texture/fixture-version';
     const frontFixture = { stories: [{ title: 'Fixture story', dek: 'Fixture dek', latest_revision: 4, route: { bare: route, permalink: `${route}/v4` } }] };
     const clipFixture = { generated_at: '2026-12-27T20:09:00Z', clips: [{
@@ -148,10 +207,10 @@ try {
     check(v.includes('ARTICLE v4') && v.includes('CLIP v3'), 'version: reader shows resolved article v4 and clip source v3');
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
-    check(await page.locator('[data-testid="reader-identity-warning"]').count() === 0, 'version: resolved route identity matches');
+    check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     await context.close();
   }
 } finally {
   await browser.close();
 }
-console.log('regressions: PASS');
+console.log(staticRoot ? 'offline fixtures: PASS (live stale-response test excluded)' : 'regressions: PASS');

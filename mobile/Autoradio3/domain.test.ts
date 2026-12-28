@@ -59,3 +59,9 @@ test('malformed cuts cannot take a route or fall through to full episodes', () =
   expect(prepareQueue(front(2, r), {generated_at: '', clips: bad})).toEqual([]);
   expect(prepareQueue(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
 });
+
+test('fall through to a distinct cut when a previous route used the first ID', () => {
+  const stories = ['/a', '/b', '/b'].flatMap(r => front(1, r).stories);
+  const cuts = [['/a','x'], ['/b','x'], ['/b','y'], ['/b','z']].flatMap(([r,id]) => clips(1,r,id).clips);
+  expect(prepareQueue({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
+});
