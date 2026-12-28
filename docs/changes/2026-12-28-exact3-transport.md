@@ -41,3 +41,11 @@ checks, including the same advancing audio node, keyboard focus, exact
 nine-row order, history, Next and refill. All 19 Bun tests passed.
 Live playback and native devices remain unverified. Undo by reverting
 and republishing the prior preview.
+
+Public preview 2599be66f4 served the clean client on December 28. In
+a signed-out desktop tab, Play next moved the Nairobi Christmas market
+story from second to first, kept the Cuba story second and the third
+story in place. The count stayed 99 and focus moved to the Nairobi
+Play now button. Radio remained idle. This was a pointer action, not a
+keyboard activation test. The advancing audio proof used the local fixture.
+[Publication and browser checks](../evidence/exact3-clean-journey-2026-12-27/live-next-20261228.log).

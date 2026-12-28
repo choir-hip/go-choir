@@ -28,3 +28,10 @@ passed on the rebuilt shell (86 browser checks total). An earlier run
 timed out restoring front scroll before reaching the reader. The rerun
 passed unchanged, so the intermittent Back failure remains open.
 Rollback the preview with scripts/deploy-exact-web --site exact3 --rollback.
+
+Public verification at af569b8d20 on December 28 passed in Chromium
+and WebKit. Both opened a public story, enlarged its title, reloaded the
+same address, confirmed the larger title and reset it. The publication
+gate also passed 90 offline checks, including the six narrow line checks.
+[Selected results](../evidence/exact3-clean-journey-2026-12-27/live-speed-20261228.log).
+The deep scroll and saved audio speed checks used local fixtures.
