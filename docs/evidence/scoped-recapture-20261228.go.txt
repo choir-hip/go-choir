@@ -1,0 +1,43 @@
+package platform
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+// Fail if the previous capture is lost, if another scope leaks into
+// candidates, or if a different article on this domain is considered.
+func TestScopedRecapture(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestPlatformStore(t)
+	og := NewObjectGraphStore(s)
+	const page = "https://example.com/linux-75"
+	var ids []string
+	for i, r := range [][3]string{
+		{"owner-a", "computer-a", page},
+		{"owner-a", "computer-a", page},
+		{"owner-b", "computer-a", page},
+		{"owner-a", "computer-b", page},
+		{"owner-a", "computer-a", page + "-battery"},
+	} {
+		obj := testCapture(t, r[0], r[1], string(rune('a'+i)), "Linux", r[2], time.Now().UTC().Add(time.Duration(i-5)*time.Hour))
+		if _, err := og.InsertObjectIfAbsent(ctx, obj); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, obj.CanonicalID)
+	}
+	latest, err := s.CaptureByURL(ctx, "owner-a", "computer-a", page, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.capturesSharingKeysBatched(ctx, []captureSiblingKey{{idx: 0, owner: "owner-a", computer: "computer-a", column: "canonical_key", key: captureURLKey(page)}}, defaultRelatedTuning().MaxSiblings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("latest_is_incoming=%t sibling_count=%d original_present=%t", latest.CaptureID == ids[1], len(got[0]), slices.Contains(got[0], ids[0]))
+	if !latest.Found || latest.CaptureID != ids[1] || !slices.Equal(got[0], []string{ids[1], ids[0]}) {
+		t.Fatal("unexpected latest capture or scoped sibling order")
+	}
+}

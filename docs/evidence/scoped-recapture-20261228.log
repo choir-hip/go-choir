@@ -1,0 +1,5 @@
+2026/12/28 13:11:06 corpusd retrieval op=capture_by_url shape=url_key ms=0.35 rows=1 err=
+    scoped_recapture_test.go:39: latest_is_incoming=true sibling_count=2 original_present=true
+--- PASS: TestScopedRecapture (2.36s)
+PASS
+ok  	github.com/yusefmosiah/go-choir/internal/platform	3.627s

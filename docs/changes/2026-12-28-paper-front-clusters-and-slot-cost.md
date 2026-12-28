@@ -33,3 +33,12 @@ read-only 07:00–13:00 UTC query on December 28 found 240 open, 41 feed,
 logs. These counts include replays and omit rotated evidence. No inferred
 unique incidents, completed effects or publication rates. Revert the
 report and fixture to undo. No runtime change.
+
+### Previous captures after a page is fetched again (yellow)
+
+A disposable PostgreSQL overlay compared the existing newest-only and
+batched sibling lookups. Only the latter found the prior capture while
+excluding all three controls. See the Linux triplicate problem record for
+the replay. This replaces an assumption about retrieval with a measured
+case. No live ranking, provider request, grant or publication changed.
+Revert the evidence to undo.
