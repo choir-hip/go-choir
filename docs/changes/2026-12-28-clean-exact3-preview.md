@@ -64,3 +64,13 @@ passed through story reload and Back. Intercepting the front with an empty
 stories array reproduced the old heading timeout. The updated check passed
 appearance and explicitly skipped the reader in that case. A simulated 503
 failed verification. Revert the check to undo. No client or routing change.
+
+### Complete reading stacks (orange)
+
+Generate literal classes from the shared reading stacks. This replaces
+first-token selection and the implicit serif fallback for unknown stacks.
+Apply selection to the root, masthead and card subtitles too. The expanded
+check failed on the previous default and passed for all choices in local
+Chromium and WebKit. Static build still reports 143 warnings. Computed CSS
+does not establish which fonts are installed. Public proof pending.
+Undo by reverting this change and restoring the prior preview.

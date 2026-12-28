@@ -43,3 +43,12 @@ after a passing Simplex measurement. The check assumed a populated front.
 Check the rendered empty message too, identify the card by its name and
 distinguish a skipped reader journey from a successful one. A failed feed
 must still be reported as a failure by live verification.
+
+### Palette reading stacks
+
+The release carries only two generic names across five distinct reading
+stacks. The card subtitle and masthead bypass selection. Treat these as
+one compilation problem. Compile a literal style per distinct stack and
+select it at each reading surface, including both card labels. Verify
+computed stacks against the source data. A computed stack alone cannot
+show which font a device actually has installed.

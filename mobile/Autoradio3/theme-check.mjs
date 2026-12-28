@@ -1,5 +1,5 @@
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
-// empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
+// lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
 import fs from 'node:fs'
 import path from 'node:path'
 const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
@@ -52,12 +52,20 @@ try {
      const expected=typeof c==='string'?c:c[mode]
      await page.waitForFunction(hex=>{const e=document.createElement('div');e.style.color=hex;return getComputedStyle(document.querySelector('[data-testid=theme-root]')).backgroundColor===e.style.color},expected)
    }
-   const family=doc.type.read.split(',')[0]
+   const stack=async locator=>locator.evaluate((el,expected)=>{
+     const css=document.createElement('span').style
+     css.fontFamily=expected
+     return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
+   },doc.type.read)
    const heading=id('radio-onair-title').or(id('radio-no-overlap')).or(id('radio-empty'))
    await heading.waitFor({timeout:20000})
    if(await id('radio-empty').count()) throw Error('Public front failed')
-   if(name!=='default') check(await id('theme-'+name).getByText(doc.name,{exact:true}).evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' card reading family')
-   check(await heading.evaluate((el,f)=>getComputedStyle(el).fontFamily.startsWith(f),family),name+' selected reading family')
+   if(name!=='default') {
+     const card=id('theme-'+name)
+     check(await stack(card.getByText(doc.name,{exact:true})),name+' card reading family')
+     check(await stack(card.getByText(/^(Always )?(light|dark)$/)),name+' scheme reading family')
+   }
+   check(await stack(heading) && await stack(id('radio-title')) && await stack(id('theme-root')),name+' selected reading family')
    check(await id('theme-'+name).getAttribute('aria-pressed')==='true',name+' selected in both modes')
  }
  await id('mode-system').click()

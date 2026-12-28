@@ -618,9 +618,14 @@ try {
       await page.getByTestId('reader-title').waitFor({timeout:5000})
       check(await page.getByTestId('reader-title').isVisible(), 'direct reader reload resolves in the clean shell')
     }
-    for (const [choice, family] of [['signal','system-ui'],['newsprint','ui-serif']]) {
+    for (const choice of ['signal','newsprint','rothko']) {
+      const family = JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+choice+'.json',import.meta.url))).type.read
       for (const id of ['bar-mark', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
-      check(await page.getByTestId('reader-title').evaluate((el,expected)=>getComputedStyle(el).fontFamily.startsWith(expected),family),choice+' changes the open article reading family')
+      check(await page.getByTestId('reader-title').evaluate((el,expected)=>{
+        const css=document.createElement('span').style
+        css.fontFamily=expected
+        return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
+      },family),choice+' changes the open article reading family')
     }
     const source = page.getByTestId('reader-reference-0');
     const laterText = await page.getByTestId('reader-reference-1').innerText();

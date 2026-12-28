@@ -1293,7 +1293,9 @@ experiment.
 
 ### Conditional reading families on static Web (2026-12-28)
 
-The clean reader uses conditional classes selecting ReadingSans or
-ReadingSerif. Each style holds a literal font-family. The pinned host
+The clean reader writes class=theme.read or class=card.read in its source.
+theme-data.mjs compiles these to conditional classes before Exact runs,
+one literal font-family per distinct trimmed palette stack, including
+fallbacks. The card selector uses its own stack independently of the page. The pinned host
 refused a computed family directly on text. Chromium verified the computed
 family after switching an open article between Signal and Newsprint.
