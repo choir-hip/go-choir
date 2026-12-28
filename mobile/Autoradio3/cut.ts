@@ -3,6 +3,7 @@ import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locat
 
 import { renderBriefing } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
+type Brief = (text: string, signal: AbortSignal) => ReturnType<typeof renderBriefing>;
 type Cut = { key: string; url: string; seconds: number; reason: string };
 
 export function playableClip(record: string) {
@@ -14,7 +15,7 @@ export function playableClip(record: string) {
 }
 
 // The selected row owns the only cut. The queue itself holds no media bytes.
-export function createCutSource(locate: Locate) {
+export function createCutSource(locate: Locate, brief: Brief = renderBriefing) {
   let active: AbortController | undefined;
   let url = '';
   function dispose() {
@@ -29,12 +30,12 @@ export function createCutSource(locate: Locate) {
     if (!record && words.trim()) {
       const owner = active = new AbortController();
       try {
-        const bytes = await renderBriefing(words, owner.signal);
+        const bytes = await brief(words, owner.signal);
         if (owner !== active) return refused('Selection changed.');
         url = URL.createObjectURL(new Blob([bytes], {type:'audio/wav'}));
         return { key, url, seconds:(bytes.length-44)/48000, reason:'' };
       } catch {
-        return refused('Could not read this summary.');
+        return refused(owner !== active ? 'Selection changed.' : 'Could not read this summary.');
       }
     }
     const clip = playableClip(record);
@@ -48,7 +49,7 @@ export function createCutSource(locate: Locate) {
       url = URL.createObjectURL(new Blob([new Uint8Array(cut.bytes)], { type: cut.mime }));
       return { key, url, seconds: cut.seconds, reason: '' };
     } catch {
-      return refused('Could not load this excerpt.');
+      return refused(owner !== active ? 'Selection changed.' : 'Could not load this excerpt.');
     }
   }
   return { read, dispose };

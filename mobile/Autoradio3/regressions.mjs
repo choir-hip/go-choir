@@ -277,6 +277,146 @@ try {
     await context.close();
   }
 
+  // Pause while the selected cut is still being verified: success keeps the
+  // verified cut for resume; refusal surfaces and Retry starts fresh work.
+  {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await fixturePage(context);
+    const bare = '/pub/texture/pending-cut';
+    const story = { title: 'Pending cut', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    const clip = { fingerprint, clip_id: 'pending-cut', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let held;
+    const heldFirst = new Promise(resolve => { held = resolve; });
+    let mediaRequests = 0;
+    await page.route('https://media.example/**', async route => {
+      mediaRequests++;
+      if (mediaRequests === 1) {
+        held();
+        await gate;
+      }
+      return route.fulfill({ status: 206, body: bytes, headers: {
+        'Access-Control-Allow-Origin': '*', 'Content-Type': 'audio/mpeg',
+        'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length,
+      } });
+    });
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
+    await page.goto(base + '/');
+    await page.locator('[data-testid="radio-play"]').click();
+    await heldFirst;
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Paused', null, { timeout: 5000 });
+    check(await page.locator('audio').count() === 0 && mediaRequests === 1, 'pausing a pending cut installs no player before verification');
+    release();
+    await page.waitForFunction(() => {
+      const a = document.querySelector('audio');
+      return a?.src.startsWith('blob:') && a.paused && a.currentTime === 0 &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Paused';
+    }, null, { timeout: 8000 });
+    const verified = await page.locator('audio').getAttribute('src');
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.waitForFunction(src => {
+      const a = document.querySelector('audio');
+      return a?.src === src && !a.paused && a.currentTime > 0.15 &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air';
+    }, verified, { timeout: 8000 });
+    check(mediaRequests === 1, 'resuming a paused pending cut reuses its verified audio');
+    await context.close();
+  }
+  {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await fixturePage(context);
+    const bare = '/pub/texture/paused-refusal';
+    const story = { title: 'Paused refusal', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    const clip = { fingerprint, clip_id: 'paused-refusal', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let held;
+    const heldFirst = new Promise(resolve => { held = resolve; });
+    let mediaRequests = 0;
+    await page.route('https://media.example/**', async route => {
+      mediaRequests++;
+      if (mediaRequests === 1) {
+        held();
+        await gate;
+        return route.fulfill({ status: 200, body: bytes, headers: { 'Access-Control-Allow-Origin': '*' } });
+      }
+      return route.fulfill({ status: 206, body: bytes, headers: {
+        'Access-Control-Allow-Origin': '*', 'Content-Type': 'audio/mpeg',
+        'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length,
+      } });
+    });
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
+    await page.goto(base + '/');
+    await page.locator('[data-testid="radio-play"]').click();
+    await heldFirst;
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Paused', null, { timeout: 5000 });
+    release();
+    await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 5000 });
+    check(await page.locator('[data-testid="radio-status"]').innerText() === 'Failed' &&
+      await page.locator('[data-testid="radio-error"]').isVisible() &&
+      await page.locator('audio').count() === 0 && mediaRequests === 1,
+      'a refused cut while paused reports Failed instead of sticking Paused');
+    await page.getByTestId('radio-retry-track').click();
+    await page.waitForFunction(() => {
+      const a = document.querySelector('audio');
+      return a?.src.startsWith('blob:') && !a.paused && a.currentTime > 0.15 &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air';
+    }, null, { timeout: 8000 });
+    check(mediaRequests === 2, 'Retry after a paused cut failure requests fresh verified audio');
+    await context.close();
+  }
+  if (staticRoot) {
+    const mesmRoot = path.resolve(process.env.MESM_ROOT);
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await fixturePage(context);
+    const story = { title: 'Paused narration', dek: 'A local library is staying open later this evening.', latest_revision: 1, route: { bare: '/pub/texture/paused-narration', permalink: '/pub/texture/paused-narration/v1' } };
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let held;
+    const heldFirst = new Promise(resolve => { held = resolve; });
+    let attempts = 0;
+    await page.route(base + '/mesm-tts/v3/models/v3.pdn', async route => {
+      attempts++;
+      if (attempts === 1) {
+        held();
+        await gate;
+        return route.abort();
+      }
+      return route.fulfill({ path: path.resolve(mesmRoot, 'v3/models/v3.pdn'), contentType: 'application/octet-stream' });
+    });
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ status: 503, body: 'Unavailable' }));
+    await page.goto(base + '/');
+    await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 5000 });
+    await page.locator('[data-testid="radio-play"]').click();
+    await heldFirst;
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
+    await page.locator('[data-testid="radio-play"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Paused', null, { timeout: 5000 });
+    check(await page.locator('audio').count() === 0, 'pausing pending narration installs no player');
+    release();
+    await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 10000 });
+    check(await page.locator('[data-testid="radio-status"]').innerText() === 'Failed' &&
+      await page.locator('[data-testid="radio-error"]').isVisible() &&
+      await page.getByTestId('radio-read-summary').count() === 0 && attempts === 1,
+      'a refused narration while paused reports Failed without offering itself again');
+    await page.getByTestId('radio-retry-track').click();
+    await page.waitForFunction(() => {
+      const a = document.querySelector('audio');
+      return a?.src.startsWith('blob:') && !a.paused && a.currentTime > 0.15 &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air';
+    }, null, { timeout: 15000 });
+    check(attempts === 2, 'Retry after a paused narration failure loads the voice and plays');
+    await context.close();
+  }
+
   // More than a sample page, including a repeated front row.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });

@@ -259,6 +259,7 @@ component App:
   derive audioKey = `${current.id}|${playSeq}`
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
+  derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
   derive clipLength = cutReady ? cut.seconds : max(0, current.end - current.start)
   derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
@@ -309,7 +310,10 @@ component App:
           duration = 0
           sounded = false
           playSeq = playSeq + 1
-        elif status == "Failed":
+        elif status == "Failed" || cutFailed:
+          elapsed = 0
+          duration = 0
+          sounded = false
           playSeq = playSeq + 1
         elif playSeq == 0:
           playSeq = 1
@@ -404,10 +408,10 @@ component App:
       advance(true)
 
   action refuseCut:
-    if playing && !pending(cut) && !cutReady:
+    if cutFailed && status != "Failed":
       onError("Audio is unavailable for this story.")
 
-  task cutFailure when playing && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == "")):
+  task cutFailure when cutFailed && status != "Failed":
     after(1, refuseCut)
 
   action retryReader:

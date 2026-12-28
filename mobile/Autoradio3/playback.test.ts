@@ -1,0 +1,25 @@
+import { test, expect } from 'bun:test';
+import { readFileSync } from 'node:fs';
+
+// The clean Exact 3 client's playback lifecycle lives in app.contract; this
+// pins the failure/retry boundary proved offline by regressions.mjs.
+const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8');
+const between = (start: string, end: string) => {
+  const from = contract.indexOf(start);
+  const to = contract.indexOf(end, from + start.length);
+  if (from < 0 || to < 0) throw new Error(`missing contract section: ${start}`);
+  return contract.slice(from, to);
+};
+
+test('a pending cut or narration failure surfaces while paused and retries on Play', () => {
+  const cut = between('  derive cutReady =', '  derive playLabel =');
+  expect(cut).toContain('derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))');
+  const failure = between('  action refuseCut:', '  action retryReader:');
+  expect(failure).toContain('if cutFailed && status != "Failed":');
+  expect(failure).toContain('task cutFailure when cutFailed && status != "Failed":');
+  expect(failure).not.toContain('when playing');
+  expect(failure).not.toContain('if playing &&');
+  const toggle = between('  action togglePlay:', '  action advance(');
+  expect(toggle).toContain('elif status == "Failed" || cutFailed:');
+  expect(toggle).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          playSeq = playSeq + 1');
+});
