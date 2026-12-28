@@ -1,0 +1,49 @@
+# Run at repository root with Node B read access. Outputs only aggregates.
+python3 - <<'PY'
+import subprocess,runpy
+d=runpy.run_path('scripts/status-storage')
+sql="""BEGIN READ ONLY;
+SET LOCAL statement_timeout = '8s';
+WITH recent AS MATERIALIZED (
+ SELECT created_at,head_sequence,chunks,row_number() over(order by created_at desc,head_sequence desc) AS rn
+ FROM computer_snapshot_roots WHERE computer_id='@id' ORDER BY created_at DESC,head_sequence DESC LIMIT 8
+), members AS MATERIALIZED (
+ SELECT DISTINCT rn,json_array_elements_text(chunks::json) AS digest FROM recent
+), ranges AS (
+ SELECT rn, digest,lag(rn) over(partition by digest order by rn) newer,lead(rn) over(partition by digest order by rn) older FROM members
+)
+SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),head_sequence,json_array_length(chunks::json),m.*,(SELECT count(DISTINCT digest) FROM members),(SELECT count(*) FROM computer_snapshot_roots WHERE computer_id='@id')
+FROM recent r JOIN (SELECT rn,count(*) distinct_chunks,count(*) filter(where older=rn+1) shared_previous,count(*) filter(where older is not null) shared_any_older,count(*) filter(where newer is null and older is null) only_in_window FROM ranges group by rn)m using(rn) ORDER BY rn;
+ROLLBACK;""".replace('@id',d['PAPER_COMPUTER'])
+p=subprocess.run(['ssh','-o','BatchMode=yes',d['NODE'],'sudo -n -u postgres psql -X -qAt -v ON_ERROR_STOP=1 -d control'],input=sql,text=True,capture_output=True,timeout=20)
+print(p.stdout if p.returncode==0 else p.stderr[:140])
+PY
+python3 - <<'PY'
+import subprocess,runpy
+d=runpy.run_path('scripts/status-storage')
+remote="""import subprocess,os,json,collections,stat
+computer='@id'
+sql="SELECT head_sequence,chunks FROM computer_snapshot_roots WHERE computer_id='%s' ORDER BY head_sequence DESC LIMIT 8"%computer
+def roots():
+ return subprocess.check_output(['sudo','-n','-u','postgres','psql','-XAtq','-v','ON_ERROR_STOP=1','-d','control','-c',"BEGIN READ ONLY; SET LOCAL statement_timeout='8s';"+sql+';ROLLBACK;'],text=True)
+raw=roots()
+rs=[(int(seq),set(json.loads(chunks))) for seq,chunks in (line.split('|',1) for line in raw.splitlines())]
+counts=collections.Counter(x for _,items in rs for x in items)
+folder='/var/lib/go-choir/platform-artifacts/sha256/file-cas-chunks/'+computer
+sizes={}
+def fail(e): raise RuntimeError('incomplete walk')
+for path,dirs,files in os.walk(folder,onerror=fail,followlinks=False):
+ for name in files:
+  if name not in counts:continue
+  st=os.stat(os.path.join(path,name),follow_symlinks=False)
+  if name in sizes or not stat.S_ISREG(st.st_mode):raise RuntimeError('unexpected file')
+  sizes[name]=(st.st_size,st.st_blocks*512)
+assert roots()==raw
+print('roots',len(rs),'distinct',len(counts),'matched',len(sizes),'logical',sum(v[0] for v in sizes.values()),'allocated',sum(v[1] for v in sizes.values()))
+for seq,items in rs:
+ unique={x for x in items if counts[x]==1}
+ print(seq,len(items),len(items-sizes.keys()),sum(sizes[x][0] for x in items if x in sizes),len(unique),sum(sizes[x][0] for x in unique if x in sizes))
+""".replace('@id',d['PAPER_COMPUTER'])
+p=subprocess.run(['ssh','-o','BatchMode=yes',d['NODE'],'sudo -n timeout 45 nice -n 19 python3 -'],input=remote,text=True,capture_output=True,timeout=55)
+print(p.stdout if not p.returncode else 'incomplete metadata read '+str(p.returncode))
+PY

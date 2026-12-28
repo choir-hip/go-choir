@@ -73,3 +73,30 @@ They explain substantial churn without fully reconciling free space.
 The 19,294 first-window files with no later touch are not proved garbage.
 Keep the root checks and 24-hour grace. Compare a later sweep after
 December 29 13:23 UTC. No production data was removed.
+
+### How much of Paper's snapshot data is shared?
+
+At 16:00 UTC on December 28 the five registered roots referred to
+112,896 distinct chunks. All were present by name in the Paper chunk
+directory. Their logical sizes totalled 70.57 GiB, of which 69.42 GiB
+(98.4%) appeared in just one of these roots. The measured allocation was
+70.78 GiB before accounting for possible shared extents. This is a subset
+of the current directory, so the earlier daily 62.8 GiB sample cannot be
+used as its current size. See the [counts](../evidence/paper-root-overlap-20261228.log)
+and [read-only probe](../evidence/paper-root-overlap-20261228.sh.txt).
+
+The newest root shared 1,350 chunks with the previous root and no
+additional chunks with older roots. Its 21,303 unique chunks totalled
+14,975,461,315 bytes. This agrees exactly with 20,421 new uploads plus
+882 files born during the interrupted capture and reused on retry, both
+by count and by logical bytes. The held set therefore measures more than
+reuse between registered snapshots. These totals do not prove which
+individual files crossed the boundary.
+
+The three oldest roots alone name 41.63 GiB unique to those individual
+roots. They protect the restore window. Do not shorten the chain or count
+these bytes as reclaimable. Measure changed page ranges in an isolated
+copy before attributing churn to the database layout or chunk boundaries.
+This metadata walk verifies neither contents nor restorability, and does
+not measure references from other namespaces or explain all filesystem
+growth. No production data changed.
