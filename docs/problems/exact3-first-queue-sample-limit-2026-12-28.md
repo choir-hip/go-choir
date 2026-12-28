@@ -80,3 +80,12 @@ refreshes, even when new stories arrive. Explicit refresh and a fresh visit
 must see the latest feed. Require the same connected button, focus, correct
 excerpt and headline labels, unchanged media request counts for narration,
 and a newly supplied story available to Radio and on the next Paper visit.
+
+### Initial front scroll setup
+
+The first packaged run on 1a4883227b timed out at regressions.mjs:155
+waiting for scrollTop 900 after the first Paper entry, before reader Back.
+Six isolated repetitions found focus on paper-radio and retained 900 over
+six frames. An unchanged full rerun and the release run both passed.
+A late focus handoff or layout change could move the page. Neither cause
+is established. Capture focus and dimensions at failure if it recurs.

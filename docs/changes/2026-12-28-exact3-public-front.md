@@ -125,5 +125,13 @@ The disposable domain-admission-20261228 probe and domain-before/after
 logs in docs/evidence/exact3-clean-journey-2026-12-27 show the iOS check
 passing only with extensionless imports, an internal helper and all audio
 refused in the diagnostic copy. Android still refuses seek, scroll and two
-gradients. The real audio imports still block native admission. The probe
+background-image uses. The real audio imports still block native admission. The probe
 never packages the diagnostic copy. Revert and republish to undo.
+
+Public Autoradio3 commit 1a4883227b passed scripts/publish-exact3-web,
+26 Bun tests, 144 packaged Chromium checks and Paper health on both sides
+of the swap. Public Chromium and WebKit verified themes, Paper and reader
+summary playback, including focus and Heard. Simplex click to two frames
+took 30–63 ms in ten desktop samples. See live-portable-20261228.log and
+paper-play-portable-20261228.log in the same directory. Undo with
+scripts/deploy-exact-web --site exact3 --rollback.
