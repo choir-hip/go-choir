@@ -177,13 +177,20 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   return rows;
 }
 
-type ArticleReference = { excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
+type ArticleReference = { route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
-export function presentSources(refs: ArticleReference[] | null): ReaderSource[] {
+const publicationRoute = /^\/pub\/texture\/[\p{L}\p{N}_-]+$/u;
+
+export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();
   for (const ref of refs ?? []) {
-    if (ref.kind !== 'cited' || ref.target_kind !== 'external' || !ref.url) continue;
+    if (ref.kind !== 'cited' || !ref.url) continue;
+    if (ref.target_kind === 'story') {
+      if (!ref.route || ref.route === readerPage || !publicationRoute.test(ref.route)) continue;
+      const canonical = 'https://choir.news' + ref.route;
+      if (ref.url !== canonical && ref.url !== encodeURI(canonical)) continue;
+    } else if (ref.target_kind !== 'external') continue;
     let target: URL;
     try { target = new URL(ref.url); } catch { continue; }
     if (target.protocol !== 'https:' || target.username || target.password) continue;
@@ -206,7 +213,7 @@ export function presentSources(refs: ArticleReference[] | null): ReaderSource[] 
 // Match the public producer's versionPermalink for a single canonical slug.
 export function revisionLink(bare: string, permalink: string, revision: number): string {
   if (!Number.isSafeInteger(revision) || revision < 1 ||
-      !/^\/pub\/texture\/[\p{L}\p{N}_-]+$/u.test(bare) ||
+      !publicationRoute.test(bare) ||
       permalink !== bare + '/v' + revision) return '';
   return 'https://choir.news' + permalink;
 }

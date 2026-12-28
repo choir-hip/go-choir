@@ -833,6 +833,7 @@ try {
       },
       references: [
         { kind: 'cited', target_kind: 'external', title: 'later.example', excerpt: 'A second report. Details follow.', url: 'https://later.example/report', citation_numbers: [4] },
+        { kind: 'cited', target_kind: 'story', title: 'Earlier coverage', excerpt: 'An earlier dispatch.', route:'/pub/texture/earlier', url:'https://choir.news/pub/texture/earlier', citation_numbers:[5] },
         { kind: 'cited', target_kind: 'story', title: 'Internal', citation_numbers: [1] },
         { kind: 'cited', target_kind: 'external', title: 'Source report', excerpt: 'The measured gain was 175 ms. '+ 'W'.repeat(64), citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
         { kind: 'cited', target_kind: 'external', title: 'Unsafe', url: 'javascript:alert(1)' },
@@ -915,8 +916,19 @@ try {
       await source.getAttribute('target') === '_blank' && (await source.innerText()).toLowerCase().includes('news.example') &&
       (await source.innerText()).includes('Source report') && (await source.innerText()).includes('2, 3') &&
       (await page.getByTestId('reader-reference-1').innerText()).includes('4 ·') &&
-      await page.getByTestId('reader-reference-2').count() === 0,
+      await page.getByTestId('reader-reference-3').count() === 0,
       'reader exposes a cited HTTPS link with the destination host and rejects unsafe links');
+    const own = page.getByTestId('reader-reference-2');
+    const ownUrl = 'https://choir.news/pub/texture/earlier';
+    const ownText = await own.innerText();
+    check(await own.getAttribute('href') === ownUrl && ['5 ·','Earlier coverage','An earlier dispatch.'].every(t => ownText.includes(t)),
+      'cited Autopaper story follows external sources in citation order');
+    await context.route(ownUrl, r => r.fulfill({contentType:'text/html',body:'<title>Earlier coverage</title>'}));
+    const [publication] = await Promise.all([page.waitForEvent('popup',{timeout:5000}), own.click()]);
+    await publication.waitForLoadState('domcontentloaded');
+    check(publication.url() === ownUrl && await publication.evaluate(() => window.opener === null && document.referrer === '') &&
+      await page.getByTestId('reader-title').isVisible(), 'cited Autopaper story opens separately without opener or referrer');
+    await publication.close();
     await context.route('https://news.example/report', r => r.fulfill({contentType:'text/html',body:'<title>Source report</title>'}));
     const opened = context.waitForEvent('page', {timeout:5000});
     await source.click();

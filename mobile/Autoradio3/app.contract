@@ -160,6 +160,7 @@ type ArticleReference = {
   citation_numbers: number[]?,
   kind: string?,
   target_kind: string?,
+  route: string?,
   url: string?,
   title: string?,
 }
@@ -344,7 +345,7 @@ component App:
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
   resource previousUrl = previousRevision(readerPage, resolved.route.permalink, resolved.version.revision, resolved.nav) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
   resource revisionUrl = revisionLink(readerPage, resolved.route.permalink, resolved.version.revision) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
-  resource sources = presentSources(resolved.references) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
+  resource sources = presentSources(resolved.references, readerPage) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   resource blocks = presentBlocks(resolved.artifact.render_model) when readerPage != "" as shape DisplayBlock[] else empty()
   derive matchingHeadline = match listings.concat(tracks).filter(row => row.route == readerPage && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline

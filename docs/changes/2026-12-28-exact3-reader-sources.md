@@ -94,3 +94,12 @@ The original reader stayed visible. The new tab had no opener or referrer
 and a separate GET returned HTTP 200. The nonconsecutive case remains
 fixture-only. Simplex took 28–123 ms from click to two frames across ten
 samples. No physical phone timing was measured.
+
+### Cited Autopaper stories
+
+The Exact 3 reader now includes cited stories alongside external sources when
+the canonical public address and bare story route agree. It skips the open
+story and opens other publications in isolated tabs with their original
+citation marks. The external-only filter failed the mixed Unicode fixture.
+All 25 Bun tests passed after the change. Browser and live proof pending.
+Revert the reader change and republish the prior preview to undo.

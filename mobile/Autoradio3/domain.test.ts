@@ -121,3 +121,18 @@ test('previous publication comes from the server, skipping missing revisions', (
   expect(previous({prev:2,revision:3})).toBe('');
   expect(previousRevision(bare,bare+'/v3',4,{prev:2,revision:4})).toBe('');
 });
+
+test('cited publications require matching canonical routes and retain shared numbering', () => {
+  const route = '/pub/texture/東京';
+  const story = {kind:'cited', target_kind:'story', route, url:'https://choir.news'+route, title:'Report', citation_numbers:[3]};
+  const here = '/pub/texture/current';
+  const rows = presentSources([
+    {kind:'cited', target_kind:'external', url:'https://example.org/report', citation_numbers:[2]},
+    story, {...story,url:encodeURI(story.url),citation_numbers:[1]},
+    {...story, route:here,url:'https://choir.news'+here},
+    ...['/pub/texture/../x','/pub/texture/a/v1','/pub/texture/a?b','/pub/texture/a#b'].map(route => ({...story,route,url:'https://choir.news'+route})),
+    ...['https://other.example'+route,story.url+'/v2',story.url+'?a','https://choir.news/pub/texture/b'].map(url => ({...story,url})),
+    {...story,route:null,citation_numbers:[9]}, {...story,kind:'related',citation_numbers:[8]},
+  ],here);
+  expect(rows.map(r => [r.numbers,r.url])).toEqual([['1, 3', encodeURI(story.url)],['2','https://example.org/report']]);
+});

@@ -122,3 +122,12 @@ The reader currently returns radio focus to the on-air action regardless
 of its origin. Exercise keyboard entry, an intervening automatic advance,
 return to a shifted upcoming row, and a paused Heard visit with unchanged
 position. A reader reached directly has no queue origin.
+
+### Cited Autopaper publications
+
+The public producer supplies a story route, absolute URL, title, dek and marks
+in publication_citation_sources.go. The reader drops every story target at
+its external-only filter. Expect a missing citation even with a matching
+canonical pair. Require mixed ordering, Unicode, duplicate marks and an
+isolated tab. Reject missing, mismatched, self, noncanonical and unrelated
+targets. Podcast navigation and live availability remain separate questions.
