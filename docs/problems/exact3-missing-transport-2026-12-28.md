@@ -19,3 +19,10 @@ past earlier rows and cuts off the current story. A listener who wants
 the current story to finish cannot schedule the next one. Require a move
 from the tail, unchanged current item and history, no duplicate after
 refill, and Next consuming the moved item first.
+
+Section-only stories have no path into radio. A reader must not have to
+interrupt listening or lose the page to queue one. Check an existing
+upcoming route moves once and an absent one inserts once. Check the
+current item, paused element and section cursor survive selection, then
+verify Next narrates the selected item. Keep earlier history out of the
+action until replay has its own explicit treatment.

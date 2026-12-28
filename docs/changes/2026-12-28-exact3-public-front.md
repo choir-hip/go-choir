@@ -34,3 +34,13 @@ position assertion before swapping. The new local build passed 90
 Chromium checks including a mounted section row and deep section return,
 plus 19 Bun tests. Mixed browser and application history remains open.
 Undo by reverting and republishing the prior preview.
+
+A listener can now choose the next item from a Paper listing while a
+radio selection exists. Keep the current item and any existing episode
+choice. Insert a labelled summary or headline for an unseen route. The
+prior listing could only open the reader. Earlier items stay outside
+this action. Ordering lasts for the current page session.
+The old build timed out waiting for the control. The rebuilt Chromium
+fixture verified a move, a single insertion, retained pause and section
+address, and the new summary advancing before the earlier choice.
+No account, native or live audio proof. Revert and republish to undo.

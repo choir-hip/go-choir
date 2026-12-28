@@ -402,3 +402,11 @@ preference alone must never trigger playback or an episode request.
 On each upcoming row after the first, offer Play next beside Play now.
 Move only that story to the head of Playing Next. Preserve the current
 audio, other rows in order, and Heard. Refresh appends behind this choice.
+
+### From Paper to Playing Next
+
+Let the listener choose what follows without leaving a section. Offer
+Play next on an upcoming story, keeping its verified clip choice when
+present. For stories outside the radio feed, identify the new item as a
+summary or headline. Show the current and next positions in place.
+Do not change playing or paused intent. Preserve queue order otherwise.

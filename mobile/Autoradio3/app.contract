@@ -232,6 +232,16 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 fn summaryOf(item: Track) -> Track:
   Track(id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
+fn paperQueueLabel(story: Track, selected: Track, following: Track[]) -> string:
+  if selected.route == story.route:
+    "Selected"
+  elif trackAt(following, 0).route == story.route:
+    "Up next"
+  elif following.filter(row => row.route == story.route).length > 0:
+    "Play next"
+  else:
+    story.dek == "" ? "Play headline next" : "Play summary next"
+
 fn savedTop(places: ReaderPlace[], page: string) -> number:
   match places.filter(place => place.page == page).at(0) {
     case some(place) => place.top,
@@ -417,6 +427,13 @@ component App:
 
   action nextTrack:
     advance(true)
+
+  action queueFromPaper(story: Track):
+    if seeded && hasTrack && story.route != "" && !listingBusy && !listingError && tracks.slice(0, index + 1).filter(old => old.route == story.route).length == 0:
+      if upcoming.filter(old => old.route == story.route).length > 0:
+        tracks = tracks.slice(0, index + 1).concat(upcoming.filter(old => old.route == story.route)).concat(upcoming.filter(old => old.route != story.route))
+      elif tracks.filter(old => old.id == story.id).length == 0:
+        tracks = tracks.slice(0, index + 1).concat([story]).concat(upcoming)
 
   action playNext(id: string):
     if upcoming.slice(1).filter(row => row.id == id).length == 1:
@@ -771,6 +788,8 @@ component App:
                           text story.title class=theme.read font-size=(n == 0 ? 29 : 21) font-weight=700 color=theme.fg text-align="left" line-height=1.18
                           if story.dek != "":
                             text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
+                      if seeded && hasTrack && tracks.slice(0, index).filter(old => old.route == story.route).length == 0:
+                        button paperQueueLabel(story, current, upcoming) aria-label=`${paperQueueLabel(story, current, upcoming)} · ${story.title}` press=queueFromPaper(story) testId=`paper-queue-${n}` disabled=(current.route == story.route || trackAt(upcoming, 0).route == story.route) min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent
 
                   if !listingBusy && !listingError && nextPage != "" && nextPage != paperCursor:
                     button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
