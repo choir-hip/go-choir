@@ -77,3 +77,9 @@ That lost the pose clock on a route change and the sheet covered tray motion.
 Keep one mark mounted across feed readiness and routes. Check SVG identity
 during active playback and measure the sheet's lower edge. The on-air field
 also needs the same contour at each measured size, not a stretched screenshot.
+
+The public Simplex opens Appearance directly. It lacks the nine launcher
+destinations, search and the strip of quick destinations visible in Exact 2.
+Check launcher first, Settings then Appearance, working search and dismissal
+without changing the audio. Until the remaining Textures exist, identify
+links to the full client and keep them separate from the current tab.

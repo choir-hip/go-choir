@@ -96,6 +96,13 @@ try {
  check(timings.sort((a,b)=>a-b)[2]<200,'Simplex median below 200ms')
  await id('bar-mark').click()
  check(await id('appearance-menu').evaluate(el=>el.matches(':modal')),'Simplex owns modal focus')
+ check(await id('launcher-grid').locator('button svg, a svg').count()===9,'Simplex opens the nine destination grid')
+ await page.waitForFunction(()=>document.querySelectorAll('[data-testid=launcher-grid] [data-testid=launcher-grid-field] path').length>=9)
+ check(await id('launcher-grid-field').locator('path').count()===9,'grid has its own measured contour')
+ await id('launcher-search').fill('zzzz-unmatched-28')
+ await id('launcher-nohits').waitFor()
+ await id('launcher-search').fill('')
+ await id('menu-settings').click()
  const paper=()=>id('theme-root').evaluate(el=>getComputedStyle(el).backgroundColor)
  const names=['default','rothko','rothko-daylight','lantern','chrome-pastel','gzhel','signal','liquid-metal','depth','newsprint']
  for(const name of names){
@@ -140,6 +147,7 @@ try {
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile width')
  check(await page.locator('img[src*="/assets/brush/"]').count()===0,'Newsprint omits painted layers')
  await id('bar-mark').click()
+ await id('menu-settings').click()
  await id('theme-rothko').click()
  await id('menu-close').click()
  await brushes()

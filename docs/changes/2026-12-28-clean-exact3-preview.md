@@ -138,3 +138,23 @@ using scripts/deploy-exact-web --site exact3 --rollback.
 Packaged checks in field-dock-20261228.log cover 144 Chromium assertions,
 both browser theme runs, 29 clean tests and 118 Exact 2 theme and field tests.
 Public and phone verification pending.
+
+### Launcher before Settings
+
+Simplex now opens the three-column Exact 2 destination grid, its search
+field and three quick destinations. The search and grid use their own
+measured Rothko fields. Search covers the current public listing by title.
+Selecting a second search result replaces the open reader. Settings opens
+the existing appearance and narration controls, with Back to the launcher.
+Radio and Paper stay in this client. The six other destinations open
+their full-client addresses in separate isolated tabs pending the Exact
+Texture implementations. No credentials or account state are transferred
+by the launcher. Private search, the second icon page, editable pins,
+dragging, physical devices and app parity remain open.
+
+The old Appearance-only build failed the nine-icon assertion. Undo by
+reverting and republishing or scripts/deploy-exact-web --site exact3 --rollback.
+
+Packaged launcher-20261228.log records 146 Chromium assertions including
+keyboard search, 29 Bun tests and Chromium and WebKit theme checks.
+Live proof pending.

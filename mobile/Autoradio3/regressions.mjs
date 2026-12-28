@@ -145,6 +145,17 @@ try {
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     const prior=await page.locator('audio').evaluate(a=>[a.src,a.currentTime])
     await page.getByTestId('bar-mark').click()
+    await page.getByTestId('launcher-search').fill('Report 12')
+    await page.getByTestId('launcher-hit').press('Enter')
+    await page.getByTestId('reader-title').waitFor()
+    check(await page.getByTestId('reader-title').innerText()==='Report 12' && await page.locator('audio').evaluate((a,src)=>a.paused && a.src===src,prior[0]),'Simplex search opens a headline by keyboard without changing the paused player')
+    await page.getByTestId('bar-mark').click()
+    await page.getByTestId('launcher-search').fill('Report 13')
+    await page.getByTestId('launcher-hit').press('Enter')
+    await page.waitForFunction(()=>document.querySelector('[data-testid=reader-title]')?.textContent==='Report 13',null,{timeout:3000})
+    check(await page.getByTestId('reader-title').count()===1,'a second launcher search replaces the open reader')
+    await page.getByTestId('reader-back').click()
+    await page.getByTestId('bar-mark').click()
     await page.getByTestId('menu-paper').click({timeout:2500})
     const frontPath=prefix+'/paper'
     await page.getByTestId('paper-title').waitFor()
@@ -281,12 +292,14 @@ try {
     let hadleyRequests=0
     page.on('request',r=>{if(new URL(r.url()).pathname==='/mesm-tts/voices/hadley.pdn') hadleyRequests++})
     await page.getByTestId('bar-mark').click()
+    await page.getByTestId('menu-settings').click()
     await page.getByTestId('voice-menu').click()
     await page.getByTestId('voice-hadley').press('Enter')
     await page.getByTestId('menu-close').click()
     check(!hadleyRequests && await beforeChoice.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,beforeChoiceTime),'choosing Hadley preserves paused narration without loading weights')
     await page.reload()
     await page.getByTestId('bar-mark').click()
+    await page.getByTestId('menu-settings').click()
     await page.getByTestId('voice-menu').click()
     check(await page.getByTestId('voice-hadley').getAttribute('aria-pressed')==='true' && !hadleyRequests && !await page.locator('audio').count(),'saved narrator survives reload without autoplay')
     await page.getByTestId('menu-close').click()
@@ -405,7 +418,7 @@ try {
         const before = await player.getAttribute('src');
         const countBefore = ranges
         const t0 = await player.evaluate(a => {window.playingElement = a; return a.currentTime})
-        for(const id of ['bar-mark','theme-newsprint','mode-dark','menu-close']) await page.getByTestId(id).click()
+        for(const id of ['bar-mark','menu-settings','theme-newsprint','mode-dark','menu-close']) await page.getByTestId(id).click()
         await page.waitForFunction(t => window.playingElement.currentTime > t + 0.2, t0, {timeout: 3000})
         check(ranges === countBefore && await player.evaluate((a,url)=>a===window.playingElement && !a.paused && a.src===url, before),'theme changes preserve advancing audio, node, URL and range count')
 
@@ -932,7 +945,7 @@ try {
     check(await bodySize()===larger,'reading size survives reload')
     for (const choice of ['signal','newsprint','rothko']) {
       const family = JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+choice+'.json',import.meta.url))).type.read
-      for (const id of ['bar-mark', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
+      for (const id of ['bar-mark', 'menu-settings', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
       check(await page.getByTestId('reader-title').evaluate((el,expected)=>{
         const css=document.createElement('span').style
         css.fontFamily=expected
