@@ -51,3 +51,7 @@ Also invalidate delayed remote resume on system pause and engine loss.
 ### Dispatch and session ownership
 
 Review of 1b294022a2 found two variants of the same missing observation. Both Play and enqueue dispatch without an observed reply, and a remote resume can be refused after the deck reports playing. Route loss must reach the starting player as well as invalidate the resume ticket. Keep start commands separate from observations, apply system pause without clearing listener history, and report refusal only to the still-current item. Regression cases cover Play with no reply and a refused resume after pause. Physical session timing remains open.
+
+### Who requested the session
+
+The latest review traced the remaining failures to mixing system events and listener requests. The coordinator admits explicit resume after a no-recommendation interruption but the remote engine sent an unrecognized reason. Completion of a delayed start also replayed a system pause as a listener tap. Test both boundaries. Route all three startup completions through the same pause policy, distinguish explicit retry from automatic retry, and use the coordinator's explicit resume reason. Keep automatic held-item advances passive.

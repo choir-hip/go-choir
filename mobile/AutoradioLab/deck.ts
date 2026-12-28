@@ -36,7 +36,7 @@ export const deckRunning = (why: DeckWhy): boolean => why === 'playing' || why =
 export type DeckEnd = 'finished' | 'skipped' | 'replaced' | 'stopped' | 'failed';
 
 export type DeckRemote = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seek';
-export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry' | `clip-located offset_s=${string}`;
+export type DeckSystem = 'interruption-began' | 'interruption-ended' | 'route-lost' | 'session-held' | 'resume-session-refused' | 'session-back' | 'engine-lost' | 'dropped' | 'held-dry' | `clip-located offset_s=${string}`;
 
 export type DeckEvent = {
   seq: number;
@@ -93,6 +93,7 @@ export type DeckPort = {
   /** This deck's `failed` reasons for speech are words for the listener, shown on the page (the browser deck). */
   saysWhy?: boolean;
   /** Play this item now, cutting what is playing (its end is "replaced"). */
+  /** Native dispatch returns no observation. Web returns the new state. */
   play(item: DeckItem): Promise<DeckState | undefined>;
   /**
    * Hold this item after the playing one. `at` is its place among the held items (0 is next); the held items from `at` on are dropped first,

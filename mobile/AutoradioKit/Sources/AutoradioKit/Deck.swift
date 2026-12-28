@@ -664,7 +664,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         if attempts > 0 {
             changed()
             retryTask?.cancel(); retryTask = nil
-            if startingGeneration == nil { _ = await begin(c) }
+            if startingGeneration == nil { _ = await begin(c, explicitResume: true) }
             return
         }
         if c.kind == "audio" {
@@ -729,7 +729,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
                 if let target = latest?.seek, target != attemptStart { self.engine?.seekRemote(to: max(0, target)) }
                 if latest?.keep == true { self.engine?.clearRemoteEnd() }
                 self.pendingAudio = nil
-                if self.why == .pausedListener || self.why == .pausedSystem { self.engine?.pauseRemote() }
+                self.reapplyRemotePause()
             }
             return
         }
@@ -786,13 +786,18 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         return await begin(item)
     }
 
+    private func reapplyRemotePause() {
+        if why == .pausedSystem { engine?.cancelPendingRemoteResume() }
+        else if why == .pausedListener { engine?.pauseRemote() }
+    }
+
     private var startPaused: Bool { why == .pausedListener || why == .pausedSystem }
 
-    private func begin(_ item: DeckItem) async -> Bool {
+    private func begin(_ item: DeckItem, explicitResume: Bool = false) async -> Bool {
         let my = generation
         startingGeneration = my
         defer { if startingGeneration == my { startingGeneration = nil } }
-        if let notReady = await sessionReady?(item.kind) {
+        if let notReady = await sessionReady?(explicitResume ? "resume" : item.kind) {
             guard my == generation, current?.id == item.id else { return false }
             hold(item, why: notReady)
             return false
@@ -857,7 +862,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
                 guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }
                 if ok {
                     if !startPaused { soundBegan(block: 0, seconds: baseStart + clipStart) }
-                    if why == .pausedListener || why == .pausedSystem { engine.pauseRemote() }
+                    reapplyRemotePause()
                 } else {
                     if let active = activeClip, active.itemId == item.id {
                         locator.discard(active.clip)
@@ -887,7 +892,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
         guard my == generation, current?.id == item.id else { if ok, current == nil { stopEngine() }; return ok }       // wiped while it started: no sound for the next account
         if ok, item.kind == "audio" {
             if audioKept { engine.clearRemoteEnd() }
-            if why == .pausedListener || why == .pausedSystem { engine.pauseRemote() }
+            reapplyRemotePause()
             if !startPaused { soundBegan(block: 0, seconds: audioStartSeconds) }        // the player took the audio and started it: the journal's `sounding` line (speech: `senseSound`, from what the engine renders)
         }
         if !ok {

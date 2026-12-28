@@ -6,6 +6,7 @@ import Foundation
     let app: ChoirApp
     var continuity: PlaybackContinuity?
     public let remote = RemoteAudioPlayer()
+    nonisolated static let resumeReason = "resume"
     private var resumeID = 0
 
     public init(app: ChoirApp) { self.app = app }
@@ -76,7 +77,7 @@ import Foundation
         let ticket = resumeID, rt = app.runtime, r = remote
         Task { @MainActor [weak self] in
             guard self?.resumeID == ticket else { return }
-            let ready = await rt.ensureSessionReady(reason: "resume remote audio")
+            let ready = await rt.ensureSessionReady(reason: Self.resumeReason)
             guard self?.resumeID == ticket else { return }
             guard ready else { onRefusal(); return }
             r.resume()

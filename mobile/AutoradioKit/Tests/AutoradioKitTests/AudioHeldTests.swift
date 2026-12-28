@@ -130,6 +130,18 @@ final class AudioHeldTests: XCTestCase {
         XCTAssertTrue(a.running)
     }
 
+    func testRemoteResumeAfterInterruptionWithoutRecommendation() async throws {
+        let (c, _, a, _) = rig { _ in }
+        try await c.claim(.playing, preferBuiltInMic: false, reason: "start")
+        a.programmePlay()
+        c.heard("interrupted", "")
+        await c.interruptionEnded(shouldResume: false)
+        let passive = await c.ensureReady(reason: "audio")
+        XCTAssertFalse(passive)
+        let ready = await c.ensureReady(reason: ChoirPlaybackEngine.resumeReason)
+        XCTAssertTrue(ready)
+    }
+
     func testAStopIsNotUndoneByABlockThatFindsTheEngineDown() async throws {
         let (c, o, a, _) = rig { _ in }
         try await c.claim(.playing, preferBuiltInMic: false, reason: "start")

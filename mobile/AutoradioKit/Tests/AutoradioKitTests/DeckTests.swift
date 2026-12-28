@@ -38,6 +38,7 @@ final class FakeEngine: PlaybackEngine {
         log.append("remote:\(url.lastPathComponent):\(start ?? -1):\(end ?? -1)"); return !failRemoteLastPath.contains(url.lastPathComponent)
     }
     func pauseRemote() { log.append("pauseRemote") }
+    func cancelPendingRemoteResume() { log.append("systemPause") }
     var refuseResume = false
     func resumeRemote() { log.append("resumeRemote") }
     func requestRemoteResume(onRefusal: @escaping @MainActor () -> Void) {
@@ -875,6 +876,23 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(l.first?.block, 3); XCTAssertEqual(l.first?.seconds, 11)
         XCTAssertEqual(l.last?.end, "skipped")
     }
+    func testSystemPauseWhileStartingDoesNotBecomeAListenerTap() async {
+        let (d, e) = makeDeck()
+        var release: CheckedContinuation<Void, Never>?
+        e.holdRemote = { await withCheckedContinuation { release = $0 } }
+        var a = DeckItem(id: "au", kind: "audio")
+        a.url = "https://x/a.mp3"
+        let playing = Task { @MainActor in await d.play(a) }
+        await settle()
+        e.log = []
+        d.systemPaused()
+        release?.resume()
+        _ = await playing.value
+        XCTAssertTrue(e.log.contains("systemPause"))
+        XCTAssertFalse(e.log.contains("pauseRemote"))
+        XCTAssertEqual(d.why, .pausedSystem)
+    }
+
     func testSessionRefusalLeavesRemotePausedAndRetryable() async {
         let (d, e) = makeDeck()
         var a = DeckItem(id: "au", kind: "audio")
@@ -897,7 +915,7 @@ final class DeckTests: XCTestCase {
             _ = await d.play(a)
             e.log = []
             if route { d.systemPaused(routeLost: true) } else { d.engineLost() }
-            XCTAssertTrue(e.log.contains("pauseRemote"))
+            XCTAssertTrue(e.log.contains("systemPause"))
         }
     }
 
@@ -956,7 +974,7 @@ final class DeckTests: XCTestCase {
         _ = await d.play(speech("held"))
         XCTAssertEqual(d.why, .pausedListener)
         XCTAssertTrue(e.speaks.isEmpty)
-        d.sessionReady = { _ in nil }
+        d.sessionReady = { reason in XCTAssertEqual(reason, "resume"); return nil }
         await d.resumed()
         XCTAssertEqual(e.speaks, ["speak:held"])
     }

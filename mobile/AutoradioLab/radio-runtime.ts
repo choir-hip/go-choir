@@ -507,6 +507,7 @@ export class RadioRuntime {
         const cmd = l.command;
         if (cmd === 'held-dry') this.note('ran_dry', l.item || this.store.onAir()?.id || '', 'held_dry');
         else if (cmd === 'engine-lost') this.note('error', l.item || this.store.onAir()?.id || '', 'engine_lost');
+        else if (cmd === 'resume-session-refused') this.note('hold', l.item || this.store.onAir()?.id || '', 'resume_session_refused');
         else if (cmd === 'session-held') this.note('hold', l.item || this.store.onAir()?.id || '', 'session_held');
         else if (cmd === 'session-back') this.note('recover', l.item || this.store.onAir()?.id || '', 'session_back');
         else if (cmd === 'interruption-began') this.note('pause', l.item || this.store.onAir()?.id || '', 'interruption');
@@ -558,7 +559,7 @@ export class RadioRuntime {
     if (!this.inPump) void this.pump();
   }
   private inPump = false;
-  /** True after a fire-and-forget `deck.play` whose native return is `EMPTY_STATE`, until the next real `deck.state()` read. */
+  /** True after a fire-and-forget `deck.play` whose native return is `undefined`, until the next real `deck.state()` read. */
   private deckDirty = false;
   /** The listener's own Pause and Play (`toggle`): counted, so a start whose words were being fetched when it was pressed can tell it was paused meanwhile and does not play over it. */
   private pauseEpoch = 0; private listenerPaused = false;

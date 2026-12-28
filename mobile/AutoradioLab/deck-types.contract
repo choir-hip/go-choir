@@ -34,7 +34,7 @@ shape DeckItem
 // One line of the journal. `type`: "started" (the item began; `rendered` is false until sound reaches the output, so a
 // "started" line is written again as "sounding" with rendered true), "sounding", "ended" (`end` says how), "remote" (the lock
 // screen or headset pressed `command`: play, pause, toggle, next, previous, seek) or "system" (`command` is interruption-began,
-// interruption-ended, route-lost, session-held, session-back, engine-lost). `end` is "finished" (ran out), "skipped" (the
+// interruption-ended, route-lost, session-held, resume-session-refused, session-back, engine-lost). `end` is "finished" (ran out), "skipped" (the
 // listener or the lock screen moved on), "replaced" (shared code played another item), "stopped" (shared code stopped the
 // deck, a sign-out) or "failed" (it could not play; `reason` is a plain line, no content of the listener's). `block` and
 // `seconds` are where the item was when the line was written, `final` the last block it has. `rendered` is true only when

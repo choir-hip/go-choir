@@ -30,7 +30,7 @@ them with shared code not running; the lock screen's next, previous, pause and p
 `listenerPaused`, `resumed`); each is journalled first, with where the item was, and shared code makes the sheet agree when it next runs. What the deck
 cannot do alone: an entry whose sound is not in the entry (a paper story, a page, a book, a take or a file, which shared code has to fetch), the
 entry before this one (the sheet's heard list), and anything that needs the desk. When the held list runs dry in the background the deck writes a
-`system` line `held-dry`, so the gap is on the record.
+`system` line `held-dry`, so the gap is on the record. A refused remote resume emits the system line `resume-session-refused` and leaves the current item paused for another Play.
 
 ## Names (shapes in `mobile/AutoradioLab/deck-types.contract`; types in `deck.ts`)
 
