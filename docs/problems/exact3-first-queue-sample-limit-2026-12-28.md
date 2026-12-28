@@ -59,3 +59,13 @@ story, preserving all other upcoming rows, retaining the open route and
 keyboard focus, and recording only the item that actually sounded. Check
 that Play next alone still leaves playback untouched. Device focus remains
 unverified.
+
+### Paper row work grows with queue depth
+
+The pinned Web checker at 19180880bb reports lower-row-lookup. Every visible
+row searches the history prefix and scans upcoming tracks again for labels.
+The shared cause is deciding queue membership in the render loop. Require a
+single queue traversal per join, constant-time row access, correct labels
+when the queued version differs from the listing, and unchanged focus,
+scroll and playback through queue edits. Check the diagnostic disappears.
+This does not predict a device frame time.

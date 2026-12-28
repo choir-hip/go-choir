@@ -75,6 +75,13 @@ type ClipFeed = {
   clips: Clip[],
 }
 
+type PaperChoice = {
+  route: string,
+  play: string,
+  next: string,
+  disabled: bool,
+}
+
 type Track = {
   id: string,
   title: string,
@@ -241,21 +248,11 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 fn summaryOf(item: Track) -> Track:
   Track(id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
-fn paperQueueLabel(story: Track, selected: Track, following: Track[]) -> string:
-  if selected.route == story.route:
-    "Selected"
-  elif trackAt(following, 0).route == story.route:
-    "Up next"
-  elif following.filter(row => row.route == story.route).length > 0:
-    "Play next"
-  else:
-    story.dek == "" ? "Play headline next" : "Play summary next"
-
-fn paperPlayLabel(story: Track, following: Track[]) -> string:
-  if following.filter(row => row.route == story.route && row.record != "").length > 0:
-    "Play excerpt now"
-  else:
-    story.dek == "" ? "Play headline now" : "Play summary now"
+fn choiceAt(rows: PaperChoice[], at: number) -> PaperChoice:
+  match rows.at(at) {
+    case some(choice) => choice,
+    case none => PaperChoice(route="", play="", next="", disabled=true)
+  }
 
 fn savedTop(places: ReaderPlace[], page: string) -> number:
   match places.filter(place => place.page == page).at(0) {
@@ -327,6 +324,8 @@ component App:
   resource categories = paperSections(front) as shape PaperSection[] else empty()
   resource category = sectionFeed(sectionId, paperCursor) when !firstFront as shape FrontFeed else empty()
   resource listings = paperStories(firstFront ? front : category) as shape Track[] else empty()
+  resource choices = paperChoices(listings, tracks, index) when seeded && (paperOpen || readerPage != "") as shape PaperChoice[] else empty()
+  derive readerChoice = choiceAt(choices.filter(row => row.route == readerPage), 0)
   derive nextPage = (firstFront ? front.next_cursor : category.next_cursor) ?? ""
   derive listingBusy = pending(listings) || (firstFront ? pending(front) : pending(category))
   derive listingError = failed(listings) || (firstFront ? failed(front) : failed(category))
@@ -867,11 +866,11 @@ component App:
                           text story.title class=theme.read font-size=(n == 0 ? 29 : 21) font-weight=700 color=theme.fg text-align="left" line-height=1.18
                           if story.dek != "":
                             text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
-                      if seeded && hasTrack && tracks.slice(0, index).filter(old => old.route == story.route).length == 0:
+                      if seeded && hasTrack && choiceAt(choices, n).route == story.route && choiceAt(choices, n).next != "":
                         row gap=12 align-items="center":
-                          if story.route != current.route:
-                            button paperPlayLabel(story, upcoming) aria-label=`${paperPlayLabel(story, upcoming)} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, true) testId=`paper-play-${n}` min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
-                          button paperQueueLabel(story, current, upcoming) aria-label=`${paperQueueLabel(story, current, upcoming)} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, false) testId=`paper-queue-${n}` disabled=(current.route == story.route || trackAt(upcoming, 0).route == story.route) min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent
+                          if choiceAt(choices, n).play != "":
+                            button choiceAt(choices, n).play aria-label=`${choiceAt(choices, n).play} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, true) testId=`paper-play-${n}` min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
+                          button choiceAt(choices, n).next aria-label=`${choiceAt(choices, n).next} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, false) testId=`paper-queue-${n}` disabled=choiceAt(choices, n).disabled min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent
 
                   if !listingBusy && !listingError && nextPage != "" && nextPage != paperCursor:
                     button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
@@ -921,12 +920,12 @@ component App:
                         button "A−" press=smallerText testId="reader-smaller" aria-label="Smaller text" disabled=(readingPercent <= 80) appearance="none" color=theme.accent min-width=44 min-height=44 font-size=16
                         button `${readingPercent}%` press=resetText testId="reader-reset" aria-label=`Text size ${readingPercent}%. Reset to 100%` appearance="none" color=theme.fg min-width=54 min-height=44 font-size=15
                         button "A+" press=largerText testId="reader-larger" aria-label="Larger text" disabled=(readingPercent >= 200) appearance="none" color=theme.accent min-width=44 min-height=44 font-size=20
-                      if seeded && hasTrack && !listingBusy && !listingError && tracks.slice(0, index).filter(old => old.route == readerPage).length == 0:
+                      if seeded && hasTrack && !listingBusy && !listingError && readerChoice.next != "":
                         for story in listings.filter(row => row.route == readerPage) key=story.route:
                           row gap=12 align-items="center":
-                            if story.route != current.route:
-                              button paperPlayLabel(story, upcoming) aria-label=`${paperPlayLabel(story, upcoming)} · ${story.title}` press=queueFromPaper(story, "reader-back", true) testId="reader-play" min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
-                            button paperQueueLabel(story, current, upcoming) aria-label=`${paperQueueLabel(story, current, upcoming)} · ${story.title}` press=queueFromPaper(story, "reader-back", false) testId="reader-queue" disabled=(current.route == story.route || trackAt(upcoming, 0).route == story.route) min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent
+                            if readerChoice.play != "":
+                              button readerChoice.play aria-label=`${readerChoice.play} · ${story.title}` press=queueFromPaper(story, "reader-back", true) testId="reader-play" min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
+                            button readerChoice.next aria-label=`${readerChoice.next} · ${story.title}` press=queueFromPaper(story, "reader-back", false) testId="reader-queue" disabled=readerChoice.disabled min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent
                       if newerThanClip:
                         text `Newer article than this clip: clip source v${readerClipVersion} → resolved v${resolved.version.revision}.` font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
                       box width="100%" height=1 background-color=theme.rule margin-top=2 margin-bottom=2 aria-hidden=true

@@ -224,3 +224,22 @@ export function previousRevision(bare: string, permalink: string, revision: numb
       !revisionLink(bare, permalink, revision)) return '';
   return revisionLink(bare, bare + '/v' + nav.prev, nav.prev);
 }
+
+// Keep the article rows mounted while queue membership changes. Return one
+// small control description per listing, including hidden history positions.
+type PaperItem = Pick<Track, 'route' | 'dek' | 'record'>;
+export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: number) {
+  const positions = new Map(tracks.map((track, i) => [track.route, i] as const));
+  return listings.map(story => {
+    const route = story.route;
+    const at = positions.get(route);
+    const item = at === undefined ? story : tracks[at];
+    const kind = item.record ? 'excerpt' : item.dek ? 'summary' : 'headline';
+    if (at !== undefined && at <= index) {
+      return {route, play:'', next:at === index ? 'Selected' : '', disabled:true};
+    }
+    const first = at === index + 1;
+    return {route, play:'Play '+kind+' now', disabled:first,
+      next:first ? 'Up next' : at === undefined ? 'Play '+kind+' next' : 'Play next'};
+  });
+}

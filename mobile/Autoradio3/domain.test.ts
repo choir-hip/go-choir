@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { previousRevision, revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
+import { paperChoices, previousRevision, revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -135,4 +135,25 @@ test('cited publications require matching canonical routes and retain shared num
     {...story,route:null,citation_numbers:[9]}, {...story,kind:'related',citation_numbers:[8]},
   ],here);
   expect(rows.map(r => [r.numbers,r.url])).toEqual([['1, 3', encodeURI(story.url)],['2','https://example.org/report']]);
+});
+
+test('Paper joins queue roles once, using the actual queued rendition', () => {
+  const rows = Array.from({length:100}, (_,i) => ({
+    route:'/pub/texture/'+i, dek:i===5 || i===6 ? '' : 'dek', record:'',
+  }));
+  let reads=0;
+  const queue=rows.slice(0,6).map((row,i)=>({
+    get route(){ reads++; return row.route },
+    record:i===2?'verified':'', dek:i===3?'':row.dek,
+  }));
+  const choices=paperChoices(rows,queue,1);
+  expect(reads).toBe(queue.length);
+  expect(choices).toHaveLength(rows.length);
+  expect(choices.slice(0,8).map(c=>[c.play,c.next])).toEqual([
+    ['',''],['','Selected'],['Play excerpt now','Up next'],
+    ['Play headline now','Play next'],['Play summary now','Play next'],
+    ['Play headline now','Play next'],['Play headline now','Play headline next'],
+    ['Play summary now','Play summary next'],
+  ]);
+  expect(choices.map(c=>c.route)).toEqual(rows.map(r=>r.route));
 });

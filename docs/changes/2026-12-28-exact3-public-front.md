@@ -88,3 +88,13 @@ Node, FRONTEND pointing to the installed frontend and the full public
 commit as its first argument. Excerpt and headline selection, phone
 hardware and audible quality remain unverified for this path. Roll back
 with `scripts/deploy-exact-web --site exact3 --rollback`.
+
+### Index queue choices for Paper and the reader
+
+The Paper view looked up history and upcoming items separately for every
+story. Compute control labels in one route join and keep story buttons
+mounted independently. Prefer the queued rendition when the listing has
+changed. The action still checks the active queue at press time.
+The 26 Bun tests passed, including counted route reads, history, current,
+next, later, absent, headline and excerpt roles. Browser proof pending.
+Revert and republish the prior preview to undo.
