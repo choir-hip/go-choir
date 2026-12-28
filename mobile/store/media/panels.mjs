@@ -101,9 +101,8 @@ export const PANELS = [
   },
   {
     name: 'pip-reading', theme: 'gzhel', label: 'Reading', headline: ['Read full screen,', '<em>listen anywhere.</em>'], hsize: 140,
-    sub: 'Distraction-free full-screen reading with inline podcast clips and Picture-in-Picture.', captures: ['reader-blocks.png', 'pip.png'],
-    body: (c) => gzhelFlower(760, 640, -90, 12) + phone(c, { img: 'reader-blocks.png', x: 90 }) +
-      `<div class="pip" style="left:${u(760)}; top:${u(1980)}; width:${u(470)}; height:${u(300)};"><img src="${esc(capUrl(c.capDir, 'pip.png'))}" style="left:0; top:0; width:100%; height:100%; object-fit:cover;"><span class="tag">Picture in Picture</span></div>`,
+    sub: 'Tap the story to hide the controls. Tap again to bring them back.', captures: ['reader-blocks.png'],
+    body: (c) => gzhelFlower(760, 640, -90, 12) + phone(c, { img: 'reader-blocks.png' }),
   },
   {
     name: 'imports', theme: 'triad', label: 'Imported', headline: ['Import anything,', '<em>hear it read.</em>'], hsize: 150,

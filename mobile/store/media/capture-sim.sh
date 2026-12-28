@@ -1,6 +1,6 @@
 #!/bin/sh
 # LEAD-ONLY. Drive the installed app on a slim simulator and capture everything the panels and the films need into --cap-dir:
-#   <cap>/radio-stage.png story-sources.png shows.png chat-voice.png reader-blocks.png pip.png imports.png launcher.png   (stills, 1320 x 2868)
+#   <cap>/radio-stage.png story-sources.png shows.png chat-voice.png reader-blocks.png imports.png launcher.png   (stills, 1320 x 2868)
 #   <cap>/theme-rothko-triad.png theme-rothko-daylight.png theme-gzhel.png                                              (the radio page in each look)
 #   <cap>/clips/<live|reader|shows|chat|imports|launcher>/f00001.jpg ...                                                (30 fps frames of silent scripted scenes)
 #   <cap>/audio/live.wav                                                                                                (the app's own voice, real time, for the videos)
@@ -73,7 +73,6 @@ S_READER_BODY="reader-content"        # reader.contract: a tap on the content to
 S_READER_SCROLL="reader-scroll"
 S_BAR_FIELD="bar-field"               # members-bar.contract: barFocus expands the compact bar upward with tools strip
 S_BAR_SEND="bar-send"
-S_PIP="radio-pip-toggle"              # radio.contract: Show/Close Picture in Picture
 S_SHOWS="podcasts"                    # launcher.contract: place-podcasts is Shows (same slot, glyph and id)
 S_IMPORTED="imported"                 # launcher.contract: place-imported is Imported documents
 S_IMPORT_URL_INPUT="reader-url-input" # imported-docs.contract
@@ -125,7 +124,6 @@ if want stills; then
   set_look rothko dark
   open_front; step "tap $S_LISTEN"; wait_ 5000; place radio 1500; real 21000; view s-radio-stage 500; drive s-radio
   keep s-radio-stage radio-stage
-  step "clock data"; wait_ 6500; place radio 2000; step "tap radio-pip-toggle"; wait_ 2500; view s-pip 500; drive s-pip; keep s-pip pip   # on a simulator the OS window may not show: crop the stage by hand then
   set_look rothko-daylight light
   open_front; real 2500
   for i in 1 2 3; do step "tap $S_READER_SCROLL drag 0 -480"; real 1500; done; view s-story-sources 500; drive s-sources

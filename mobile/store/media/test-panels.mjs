@@ -65,7 +65,8 @@ try {
       for (const c of m.panel.captures) assert.ok(html[m.name].includes(`${path.join(capDir, c)}`.replace(/ /g, '%20')) || html[m.name].includes(encodeURI(path.join(capDir, c))), `${m.name} -> ${c}`);
     }
     const all = new Set(PANELS.flatMap((p) => p.captures));
-    for (const c of ['radio-stage.png', 'story-sources.png', 'theme-rothko-triad.png', 'theme-rothko-daylight.png', 'theme-gzhel.png', 'shows.png', 'chat-voice.png', 'reader-blocks.png', 'pip.png', 'imports.png', 'launcher.png']) assert.ok(all.has(c), c);
+    assert.ok(!all.has('pip.png'), 'reader capture must stand alone');
+    for (const c of ['radio-stage.png', 'story-sources.png', 'theme-rothko-triad.png', 'theme-rothko-daylight.png', 'theme-gzhel.png', 'shows.png', 'chat-voice.png', 'reader-blocks.png', 'imports.png', 'launcher.png']) assert.ok(all.has(c), c);
   });
 
   test('capture names match what capture-sim.sh writes', () => {
