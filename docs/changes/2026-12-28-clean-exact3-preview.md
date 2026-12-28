@@ -252,3 +252,10 @@ check failed on 1b4b45e5b2. Chromium and WebKit passed both orientations
 and both veil checks on the packaged build. See ground-extent-20261228.log
 in the clean journey evidence. 34 Bun tests passed. Public proof pending.
 Undo with scripts/deploy-exact-web --site exact3 --rollback and revert.
+
+The full coat comparison caught a further Daylight defect before release.
+Chromium painted the seventh veil coat at 1 instead of 0.0512541.
+The Web generator now selects the closest shared opacity at boundaries
+halfway between the original values. The packaged Chromium check failed
+on 23ece5a4c and passed after the change for all four page colors and
+22 veil opacities per palette. The same preview rollback applies.

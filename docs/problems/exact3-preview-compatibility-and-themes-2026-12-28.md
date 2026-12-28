@@ -128,3 +128,9 @@ stopped at two straight edges. The page also used fixed black overlays.
 These failures share a boundary with the short-coat and tint defects.
 Keep both paint calculation and mask sources in AutoradioLab, and test
 the rendered extent independently of the mask dimensions on both axes.
+
+The first packaged comparison at 23ece5a4c showed Daylight veil coat 6
+as 1 in Chromium and 0.0512541 in WebKit. The shared value is
+0.05125406117969322. Equality across engines makes a rounding difference
+select the opaque fallback. Compare all rendered coats with the shared
+function and bound selection by the midpoints between its outputs.

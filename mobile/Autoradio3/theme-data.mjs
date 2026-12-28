@@ -53,6 +53,14 @@ for(const palette of [cards[0][0],cards[1][0]]){
    bindings.push('derive '+key+(palette.id==='rothko'?'Night':'Day')+'Paint = '+literal([paint.seed,paint.body,paint.undercoat,paint.halo].join('|')))
  }
 }
+// Shared veilOpacity uses Math.exp and powers. Engine rounding can differ
+// at the last bit. Select the nearest original literal, preserving its precision.
+function opacity(values){
+ if(values.length===1) return literal(values[0])
+ const mid=Math.floor(values.length/2)
+ const boundary=(values[mid-1]+values[mid])/2
+ return '(coat.alpha < '+literal(boundary)+' ? '+opacity(values.slice(0,mid))+' : '+opacity(values.slice(mid))+')'
+}
 function finite(name,values,fallback){
  // Keep the generated Exact expression below the compiler's depth limit.
  if(values.size>12){
@@ -64,7 +72,7 @@ function finite(name,values,fallback){
  return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
 }
 const output=source.replace('// READING_STYLES',styles)
- .replace('fill=coat.ink opacity=coat.alpha','fill='+finite('coat.ink',inks,'body')+' opacity='+finite('coat.alpha',alpha,'1'))
+ .replace('fill=coat.ink opacity=coat.alpha','fill='+finite('coat.ink',inks,'body')+' opacity='+opacity([...alpha].sort((a,b)=>a-b)))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=card.read','class='+reading('card.read'))
  .replace('// THEME_DATA',bindings.join('\n  '))

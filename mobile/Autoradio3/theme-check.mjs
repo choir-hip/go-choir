@@ -1,6 +1,7 @@
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
 // lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
 const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
@@ -47,6 +48,19 @@ try {
  check(await matches('home'),'all 46 vertices agree with the Exact 2 resting pose')
  await id('bar-mark').click()
  await page.waitForTimeout(500)
+ async function checkFieldPaint(name){
+ const expected=JSON.parse(execFileSync('bun',['-e',`import {brushPaint} from "./mobile/AutoradioLab/rothko-brush.ts";import {groundTones} from "./mobile/AutoradioLab/rothko-field.ts";import theme from "./mobile/AutoradioLab/themes/${name}.json";const c=theme.colors;console.log(JSON.stringify({colors:brushPaint(c.paper+"|"+c.paper2+"|ground",c).coats.map(x=>x.tint),opacity:groundTones(c).veil}))`],{cwd:path.resolve(import.meta.dirname,"../..")}))
+ await page.waitForFunction(expected=>{
+   const colors=[...document.querySelectorAll('[data-testid=page-field] > *')].map(el=>getComputedStyle(el).backgroundColor)
+   const css=expected.colors.map(hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')')
+   return JSON.stringify(colors)===JSON.stringify(css)&&['veil-bar','veil-launcher-layer'].every(tag=>{
+     const paths=document.querySelectorAll('[data-testid='+tag+'] path')
+     return paths.length===expected.opacity.length&&expected.opacity.every((v,i)=>Math.abs(v-Number(getComputedStyle(paths[i]).opacity))<0.000001)
+   })
+ },expected,{timeout:5000})
+ console.log('ok',name,'page colors and all 22 veil opacities match Exact 2')
+ }
+ await checkFieldPaint('rothko')
  for(const tag of ['veil-bar','veil-launcher-layer']){
    await page.waitForFunction(tag=>document.querySelectorAll('[data-testid="'+tag+'"] path').length===11,tag)
    check(await id(tag).getByTestId('field-strokes').count()===1,tag+' uses the eleven-coat veil and clipped wash')
@@ -197,6 +211,7 @@ try {
    const body=document.querySelectorAll('[data-testid^="dock-field-"]')[i]?.querySelector('path:last-child')
    return body && getComputedStyle(body).fill===ink
  }))
+ await checkFieldPaint('rothko-daylight')
  check(await id('launcher-dock').getByTestId('field-strokes').count()===3,'Daylight repaints all three dock fields and washes')
  await id('menu-settings').click()
  const paper=()=>id('theme-root').evaluate(el=>getComputedStyle(el).backgroundColor)
