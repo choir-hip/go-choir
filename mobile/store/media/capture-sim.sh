@@ -103,7 +103,7 @@ view() { wait_ "${2:-800}"; step tree; shot "$1"; }
 drive() { run_drive "$1" "$SEED_MODE" "" --touch platform --scale 3 || refuse "drive $1 failed"; [ -z "$DRIVES_FAILED" ] || refuse "failed drives $DRIVES_FAILED"; }
 real() { step "clock +$1 real"; step "clock data"; }
 keep() { [ -s "$SHOTS/$1.png" ] && cp "$SHOTS/$1.png" "$CAP/$2.png" && echo "captured $2" || refuse "MISSING: $2 (the drive did not produce $1)"; }
-open_front() { step "clock data"; wait_ 6000; real 2000; step "tap radio-next"; wait_ 1500; step "tap $S_OPEN_STORY"; wait_ 3500; }
+open_front() { step "clock data"; wait_ 6000; real 2000; place radio 2000; step "tap radio-next"; wait_ 1500; step "tap $S_OPEN_STORY"; wait_ 3500; }
 set_look() { SEED_THEME="\"$1\""; SEED_MODE="$2"; }
 
 # rec <clip>: record the simulator's screen for the length of the drive, then cut it into 30 fps frames under <cap>/clips/<clip>/
@@ -125,7 +125,7 @@ if want stills; then
   set_look rothko dark
   open_front; step "tap $S_LISTEN"; wait_ 5000; place radio 1500; real 21000; view s-radio-stage 500; drive s-radio
   keep s-radio-stage radio-stage
-  step "tap radio-pip-toggle"; wait_ 2500; view s-pip 500; drive s-pip; keep s-pip pip   # on a simulator the OS window may not show: crop the stage by hand then
+  step "clock data"; wait_ 6500; place radio 2000; step "tap radio-pip-toggle"; wait_ 2500; view s-pip 500; drive s-pip; keep s-pip pip   # on a simulator the OS window may not show: crop the stage by hand then
   set_look rothko-daylight light
   open_front; real 2500
   for i in 1 2 3; do step "tap $S_READER_SCROLL drag 0 -480"; real 1500; done; view s-story-sources 500; drive s-sources
@@ -150,8 +150,7 @@ if want themes; then
   for tm in rothko:dark:theme-rothko-triad rothko-daylight:light:theme-rothko-daylight gzhel:light:theme-gzhel; do
     id=${tm%%:*}; rest=${tm#*:}; mode=${rest%%:*}; out=${rest#*:}
     set_look "$id" "$mode"
-    step "clock data"; wait_ 6000; step "tap $S_OPEN_STORY"; wait_ 3500; step "tap $S_LISTEN"; wait_ 5000
-    place radio 1500; step "clock +21000 real"; step "clock data"; view "t-$out" 500; drive "$out"
+    step "clock data"; wait_ 6000; place radio 1500; step "tap radio-next"; step "clock +21000 real"; step "clock data"; view "t-$out" 500; drive "$out"
     keep "t-$out" "$out"
   done
 fi

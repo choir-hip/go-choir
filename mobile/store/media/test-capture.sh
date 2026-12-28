@@ -20,11 +20,17 @@ cat > mobile/scripts/proof-common.sh <<'END'
 SCRATCH="$TMPDIR/work"; mkdir -p "$SCRATCH"
 DRIVES_FAILED=""; APP=fake; DD=fake
 SIM() { echo "$TMPDIR/container"; }
-step() { :; }
+step() {
+  case "$1" in
+    "tap radio-"*) [ "${GOOD:-}" = yes ] || return 0; [ "${placed:-}" = radio ] || { echo "radio control before navigation"; exit 1; } ;;
+  esac
+}
 wait_() { :; }
-place() { :; }
+place() { placed="$1"; }
 run_drive() {
   if [ "${GOOD:-}" = yes ]; then
+    [ "${placed:-}" = radio ] || { echo "theme assumes an initial radio page"; exit 1; }
+    placed=""
     reset_state
     for dir in "$TMPDIR/container/Library/Caches/exact/fake/agent/default/data" "$TMPDIR/container/Library/Application Support/exact/fake/data"; do
       [ ! -e "$dir/open-pages-shared.json" ] && [ -e "$dir/unrelated" ] || exit 1
