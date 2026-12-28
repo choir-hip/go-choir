@@ -59,3 +59,39 @@ b301930b54f0fde4a903e69ce0077681e524a9c5f05a0ef2b2a63d279ca75cdb  related11.json
 d542e56e2c14f325d9feeeb1eddb0b3d82dbf6518c996b87ef547e2df54eb35c  related6.json
 d19dceff0e65099243674b5f16bd082c563ed4b6c12db947c5f94bc7f04d8cc5  related94.json
 ```
+
+## Pinned reference check, 11:08 UTC
+
+Resolved each page0 permalink using the public resolve API. All seven
+permalinks and revisions matched. The two Havana announcement routes also
+match the revisions in both related responses (7 and 2).
+
+| Positions | Exact external URLs in common | Nonempty transclusion hashes in common | Source entity target IDs in common |
+|---|---:|---:|---:|
+|11,94|0|0|0|
+|14,20|1|4|1|
+|20,32|0|0|0|
+|6,77|0|0|0|
+
+The only shared URL for 14 and 20 is a BBC rolling page under /news/live/.
+The live-path exclusion in internal/platform/publication_related.go
+(isLivePageURL and the g.live checks) is consistent with the reported zero.
+Keep it. A rolling page can cover many developments. Four matching passage
+hashes warrant checking which claim each passage supports. For the German
+export figure even passage equality misses the likely repeat. Include both
+cases alongside the stable-URL Linux examples when evaluating retrieval.
+Do not infer equivalence or automatically merge from any of these signals.
+
+Replay on locally retained resolve responses:
+
+```sh
+python3 - <<'PY'
+import pathlib,json
+d=pathlib.Path.home()/'.local/share/choir/observations/paper28-1055'
+def get(i):
+ j=json.loads((d/f'resolve{i}.json').read_bytes())
+ return ({r['url'] for r in j['references'] if r.get('url')},{r['content_hash'] for r in j['transclusions'] if r.get('content_hash')},{r['target_id'] for r in j['source_entities'] if r.get('target_id')})
+for a,b in [(11,94),(14,20),(20,32),(6,77)]:
+ print(a,b,[(len(x),len(y),len(x&y)) for x,y in zip(get(a),get(b))])
+PY
+```
