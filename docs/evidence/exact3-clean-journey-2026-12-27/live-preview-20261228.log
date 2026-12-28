@@ -1,0 +1,33 @@
+2026-12-28 UTC. Selected output of scripts/publish-exact3-web
+ 19 pass
+ok: theme changes preserve advancing audio, node, URL and range count
+offline fixtures: PASS (live stale-response test excluded)
+click to two frames ms [ 49, 31, 32, 32, 33 ]
+  GET /exact3/ -> 200 text/html
+  GET /exact3/p/choir-desk:root -> 200 text/html
+  GET /exact3/exact-app-modules/afa83a93dffb/index.mjs -> 200 text/javascript (Content-Encoding: zstd)
+  GET / -> 200 text/html
+click to two frames ms [ 80, 30, 31, 31, 31 ]
+Verified /exact3/ ea6a12a4af5bfd4335855d46cb6a6972c5f1681e
+Live follow-up with extended theme-check.mjs
+a325f2570d412eaedb5d0b6aca4a85c0fd66329323619b5cdf407ff52799c69a  mobile/Autoradio3/theme-check.mjs
+click to two frames ms [ 86, 29, 33, 30, 31 ]
+ok Simplex median below 200ms
+ok default selected in both modes
+ok rothko selected in both modes
+ok rothko-daylight selected in both modes
+ok lantern selected in both modes
+ok chrome-pastel selected in both modes
+ok gzhel selected in both modes
+ok signal selected in both modes
+ok liquid-metal selected in both modes
+ok depth selected in both modes
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok public story address
+ok same public story after reload
+ok back to public radio
+ok scoped assets, focus and page errors

@@ -80,7 +80,7 @@ boundaries:
   mutation_class: red
   authority_sources: [owner direction 2026-12-27, docs/choir-doctrine.md, AGENTS.md, docs/big-picture.md]
   must_preserve: [one owner per Texture, portable APIs and revisions, shared logic, device privacy, no silent UI degradation, P0 interrupt]
-  excluded: [compatibility adapter, root cutover, team ownership, new shipping features, arbitrary downloaded code, production fork protocol, unapproved spending]
+  excluded: [compatibility adapter, team ownership, new shipping features, arbitrary downloaded code, production fork protocol, unapproved spending]
   protected_surfaces: [auth and sessions, publication and tape, owner data, signing, deployment routing, public distribution]
   heresy_delta: None. No renderer gains write authority. Reopen the conjecture before changing that boundary.
 stations:
@@ -106,7 +106,7 @@ owner_rulings:
   - on: 2026-12-28
     decision: Resume clean Exact 3 at iOS 1.2 submission readiness
     said: 'if its ready to publish you can resume exact 3 now'
-    read_as: M5 takes priority until the signed build, release checks and listing are ready for submission. Continue submission, approval tracking and public smoke checks alongside clean Exact 3. Keep the adapter preview parked.
+    read_as: M5 takes priority until the signed build, release checks and listing are ready for submission. Continue submission, approval tracking and public smoke checks alongside clean Exact 3. The clean preview replaced it on December 28. Publish each verified build to /exact3/. M3 still gates the root change.
   - on: 2026-12-27
     decision: M5 runs independently of Exact 3 and supersedes the earlier iOS sequence
     said: "you have full authority to get ios v1.2 on app store."

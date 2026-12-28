@@ -24,3 +24,14 @@ asset paths and install manifests. Require loaded brushes, post-render
 focus and uninterrupted audio on palette changes. The calibration samples
 came from the first run, the figures above from the release rehearsal.
 Typography still uses system and serif families. Material parity is open.
+
+Live proof on December 28. The isolated site serves ea6a12a4af. Chromium
+at 390 × 844 measured 844 ms on one old launcher open and 80, 30, 31, 31,
+31 ms on the new appearance menu. Both intervals cover the click through
+the visible control and two animation frames. The menus have different
+contents, so these samples cannot isolate a cause. The extended check
+verifies no brushes on Newsprint and all three after returning to Rothko
+and reloading. A real public reader route survived reload and Back.
+See [the captured output](../evidence/exact3-clean-journey-2026-12-27/live-preview-20261228.log).
+Paper stayed ready on 583eee8e7299 after the static swap. No service restart.
+The full desktop link still goes to Exact 2. No iPhone or Safari proof.
