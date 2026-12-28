@@ -15,3 +15,11 @@ Replaced: Play and Next alone in the clean shared client.
 Undo: Revert the transport commit. Public routes are unchanged.
 
 The follow-up offline Chromium run passed 49 checks (transport-active-20261228.log), including seek, speed and Previous during active playback on the same element, and fresh verified audio via Play after a paused refusal. Live and device behavior remain unproved.
+
+The offline Next-during-verification fixture holds the first episode request
+until a second verified cut plays. After cancellation or an ignored Range
+response, the second element stays connected and advances with the second
+title and On air status. All 50 checks passed in Chromium on the retained
+transport build (next-pending-20261228.log). This does not distinguish
+browser cancellation from delivery of the stale response. Revert the fixture
+commit to remove that check. No change to production playback.

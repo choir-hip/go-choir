@@ -290,6 +290,49 @@ try {
     await context.close();
   }
 
+  // A delayed refusal for a skipped selection must never stop or replace B.
+  {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await fixturePage(context);
+    const bare = '/pub/texture/pending-cut';
+    const story = { title: 'Pending cut', dek: '', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    const clip = { fingerprint, clip_id: 'pending-cut', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
+    const next = { ...story, title: 'Next verified story', route: { bare: bare + '-b', permalink: bare + '-b/v1' } };
+    const other = { ...clip, clip_id: 'next-cut', story: { ...clip.story, title: next.title, route: next.route.bare }, audio_url: 'https://media.example/b.mp3' };
+    let release, done;
+    const gate = new Promise(resolve => { release = resolve; });
+    const settled = new Promise(resolve => { done = resolve; });
+    await page.route(clip.audio_url, async r => {
+      await gate;
+      try { await r.fulfill({ status: 200, body: '', headers: { 'Access-Control-Allow-Origin': '*' } }); }
+      catch (err) { if (!r.request().failure()) throw err; }
+      finally { done(); }
+    });
+    await page.route(other.audio_url, r => r.fulfill({ status: 206, body: bytes, headers: {
+      'Access-Control-Allow-Origin': '*', 'Content-Type': 'audio/mpeg',
+      'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + bytes.length,
+    } }));
+    await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story, next] } }));
+    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip, other] } }));
+    await page.goto(base + '/');
+    const requested = page.waitForRequest(clip.audio_url, { timeout: 5000 });
+    await page.getByTestId('radio-play').click();
+    await requested;
+    try {
+      await page.getByTestId('radio-next').click();
+      await page.waitForFunction(() => document.querySelector('audio')?.currentTime > 0.1, null, {timeout:10000});
+    } finally { release(); }
+    await settled;
+    const active = await page.locator('audio').elementHandle();
+    const position = await active.evaluate(a => a.currentTime);
+    await page.waitForFunction(({a,position}) => a.isConnected && !a.paused && a.currentTime > position + 0.5,
+      {a:active,position}, {timeout:4000});
+    check(await page.getByTestId('radio-onair-title').innerText() === next.title &&
+      (await page.getByTestId('radio-status').innerText()).trim() === 'On air',
+      'Next during verification keeps B playing after A cancels or refuses Range');
+    await context.close();
+  }
+
   // Pause while the selected cut is still being verified: success keeps the
   // verified cut for resume; refusal surfaces and Retry starts fresh work.
   {

@@ -1,0 +1,54 @@
+Offline Chromium, transport build 920aa8c4c4, fixture based on 2228d23d5
+ce585df8181530df1e304d96fd31f47375f9631d2f84b08b54ca1dbbbbf4b842  mobile/Autoradio3/app.contract
+7a3483e468a44053c33413b30ab80ee82b58e410e7223bd84ac9239b4f2be134  mobile/Autoradio3/regressions.mjs
+ok: seven upcoming summaries despite failed podcast catalogue
+ok: real local Mesm summary advances
+ok: automatic advance plays the next summary
+ok: summary reader opens B before A returns
+ok: browser cancelled pending A before B opened
+ok: superseding A leaves reader B and its playing summary intact
+ok: pending catalogue cannot lock in a summary
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: Previous and bounded seeks stay paused inside the verified cut
+ok: rate change preserves pause without refetching
+ok: Pause and resume reuse one verified cut
+ok: playing seek and rate preserve the element, source and advancing sound
+ok: Previous restarts in place while playing
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps the selected speed
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: ignored Range refused without episode playback
+ok: summary choice never retries the refused episode
+ok: summary replaces clip metadata on the same story
+ok: summary preserves the next story
+ok: one Heard row after fallback and automatic advance without another episode request
+ok: ignored Range refused without episode playback
+ok: empty dek offers a headline
+ok: missing narration offers only retry without another episode request
+ok: Next during verification keeps B playing after A cancels or refuses Range
+ok: pausing a pending cut installs no player before verification
+ok: resuming a paused pending cut reuses its verified audio
+ok: a refused cut while paused reports Failed instead of sticking Paused
+ok: Play after a paused cut failure requests fresh verified audio
+ok: pausing pending narration installs no player
+ok: a refused narration while paused reports Failed without offering itself again
+ok: Retry after a paused narration failure loads the voice and plays
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+offline fixtures: PASS (live stale-response test excluded)
