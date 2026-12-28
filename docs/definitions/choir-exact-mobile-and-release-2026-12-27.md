@@ -90,8 +90,8 @@ stations:
   - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
   - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
   - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
-  - {id: M5, name: iOS 1.2, scope: Pinned Exact 2 with rotating Mesm voices through TestFlight and App Store acceptance and live smoke, class: red, review: two seats, depends_on: [], carrier: docs/ship/release-workflow.md, status: working}
-  - {id: M6, name: Android Play, scope: Play test track through public listing and live smoke, class: red, review: two seats, depends_on: [M4], carrier: none, status: pending}
+  - {id: M5, name: iOS 1.2, scope: Pinned Exact 2 with rotating Mesm voices through TestFlight and App Store acceptance and live smoke, class: red, review: one seat, depends_on: [], carrier: docs/ship/release-workflow.md, status: working}
+  - {id: M6, name: Android Play, scope: Play test track through public listing and live smoke, class: red, review: one seat, depends_on: [M4], carrier: none, status: pending}
 decisions_for_the_owner:
   - id: D1
     question: What if a capability requires owning a substantial engine fork?
@@ -99,6 +99,10 @@ decisions_for_the_owner:
     options: [retain Exact 2, separately authorize fork]
     default: Preserve the existing service and report the blocker. No automatic switch of scope.
 owner_rulings:
+  - on: 2026-12-28
+    decision: One independent reviewer for M5
+    said: 'dont worry about the 2 reviewer mandate. 1 reviewer is fine for most stuff'
+    read_as: One non-author seat suffices for this release. Keep the checks for signing, physical playback, privacy and App Store readback.
   - on: 2026-12-28
     decision: Resume clean Exact 3 at iOS 1.2 submission readiness
     said: 'if its ready to publish you can resume exact 3 now'
