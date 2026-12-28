@@ -151,6 +151,7 @@ try {
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
+    await page.waitForFunction(offset=>Math.abs(document.querySelector('[data-testid="paper-page"]').scrollTop-offset)<2,paperOffset,{timeout:2000})
     check(Math.abs(await paper.evaluate(el=>el.scrollTop)-paperOffset)<2,'front preserves the originating row and scroll position')
     check(new URL(page.url()).pathname===frontPath && await page.locator('audio').evaluate((a,[src,t])=>a.paused && a.src===src && Math.abs(a.currentTime-t)<0.05,prior),'Back restores the front and preserves the paused player')
     // A new visit starts at zero even if the previous one ended far down the page.
@@ -677,7 +678,7 @@ try {
       artifact: {
         manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# Fixture story',
         body_doc: { schema: 'choir.texture_doc.v1' },
-        render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }],
+        render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }, {id:'body',kind:'paragraph',text:'A longer sentence wraps naturally in the narrow reader.',start:16,end:71,span_id:'body',text_hash:'fixture'}],
       },
       references: [
         { kind: 'cited', target_kind: 'external', title: 'later.example', excerpt: 'A second report. Details follow.', url: 'https://later.example/report', citation_numbers: [4] },
@@ -706,6 +707,15 @@ try {
       await page.getByTestId('reader-title').waitFor({timeout:5000})
       check(await page.getByTestId('reader-title').isVisible(), 'direct reader reload resolves in the clean shell')
     }
+    const bodySize=()=>page.getByTestId('reader-block-body').evaluate(el=>parseFloat(getComputedStyle(el).fontSize))
+    const initialSize=await bodySize()
+    const articleAddress=page.url()
+    await page.getByTestId('reader-larger').click({timeout:2000})
+    const larger=await bodySize()
+    check(larger>initialSize && page.url()===articleAddress,'larger reader text keeps the article address')
+    await page.reload()
+    await page.getByTestId('reader-block-body').waitFor({timeout:5000})
+    check(await bodySize()===larger,'reading size survives reload')
     for (const choice of ['signal','newsprint','rothko']) {
       const family = JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+choice+'.json',import.meta.url))).type.read
       for (const id of ['bar-mark', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
@@ -715,6 +725,15 @@ try {
         return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
       },family),choice+' changes the open article reading family')
     }
+    check(await bodySize()===larger && await page.getByTestId('reader-page').evaluate(el=>el.scrollWidth<=el.clientWidth),'reading size survives family changes without horizontal overflow')
+    await page.getByTestId('reader-smaller').click()
+    await page.getByTestId('reader-smaller').click()
+    check(await bodySize()<initialSize,'reader can use smaller type')
+    await page.getByTestId('reader-reset').click()
+    check(await bodySize()===initialSize,'reset restores the default reading size')
+    for(let i=0;i<10;i++) await page.getByTestId('reader-larger').click()
+    check(await bodySize()===initialSize*2 && await page.getByTestId('reader-larger').isDisabled() && await page.getByTestId('reader-page').evaluate(el=>el.scrollWidth<=el.clientWidth),'maximum reader size doubles the body without overflow')
+    await page.getByTestId('reader-reset').click()
     const source = page.getByTestId('reader-reference-0');
     const laterText = await page.getByTestId('reader-reference-1').innerText();
     check((await source.innerText()).includes('The measured gain was 175 ms.') && laterText.split('A second report.').length === 2 && laterText.includes('Details follow.'), 'source context preserves excerpts and uses a host-only headline once');

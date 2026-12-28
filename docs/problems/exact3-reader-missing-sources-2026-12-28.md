@@ -63,3 +63,8 @@ Only navigating from Simplex to the front should target the Radio control.
 Test Done at a deep offset and two browser Back actions. Mixing an in-app
 Back followed by browser Back can revisit the same front, since Exact
 maintains a separate application stack. That combination remains open.
+
+Reading size. The clean Web reader fixes paragraphs at 19px and excerpts at
+16px. Palettes change the font but provide no size control. Verify a real
+paragraph, reload, a family change, readable narrow layout, smaller size
+and reset. Do not infer VoiceOver or native Dynamic Type from browser CSS.

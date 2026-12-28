@@ -249,6 +249,8 @@ keyframes readerIn:
 // READING_STYLES
 
 component App:
+  state readingPercent = 100 persist
+  derive readingScale = min(200, max(80, readingPercent)) / 100
   state chosenPalette = "default" persist
   state appearanceMode = "system" persist
   derive darkMode = appearanceMode == "dark" || (appearanceMode == "system" && viewport.prefersColorScheme == "dark")
@@ -507,6 +509,15 @@ component App:
       refresh front
     else:
       refresh category
+
+  action smallerText:
+    readingPercent = max(80, readingPercent - 10)
+
+  action largerText:
+    readingPercent = min(200, readingPercent + 10)
+
+  action resetText:
+    readingPercent = 100
 
   action openPaper:
     enteringPaper = true
@@ -803,38 +814,43 @@ component App:
                         text "AUTOPAPER" font-family="system-ui" font-size=11 font-weight=700 letter-spacing=1.3 color=theme.accent testId="reader-kicker"
                         if versionLine != "":
                           text `· ${versionLine}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-version"
-                      text articleTitle class=theme.read font-size=(wide ? 36 : 29) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
+                      text articleTitle class=theme.read font-size=((wide ? 36 : 29) * readingScale) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
                       row gap=10 align-items="center" flex-wrap="wrap":
                         text (resolved.publication.kind == "" ? "story" : resolved.publication.kind) font-family="system-ui" font-size=12 font-weight=600 letter-spacing=1 color=theme.accent2 testId="reader-kind"
                         text `· ${resolved.publication.slug}` font-family="ui-monospace" font-size=11 color=theme.muted line-clamp=1 testId="reader-slug"
+                      row gap=8 align-items="center" flex-wrap="wrap":
+                        text "Text size" font-family="system-ui" font-size=14 color=theme.muted
+                        button "A−" press=smallerText testId="reader-smaller" aria-label="Smaller text" disabled=(readingPercent <= 80) appearance="none" color=theme.accent min-width=44 min-height=44 font-size=16
+                        button `${readingPercent}%` press=resetText testId="reader-reset" aria-label=`Text size ${readingPercent}%. Reset to 100%` appearance="none" color=theme.fg min-width=54 min-height=44 font-size=15
+                        button "A+" press=largerText testId="reader-larger" aria-label="Larger text" disabled=(readingPercent >= 200) appearance="none" color=theme.accent min-width=44 min-height=44 font-size=20
                       if newerThanClip:
                         text `Newer article than this clip: clip source v${readerClipVersion} → resolved v${resolved.version.revision}.` font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
                       box width="100%" height=1 background-color=theme.rule margin-top=2 margin-bottom=2 aria-hidden=true
                       if blocks.length == 0:
-                        text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=theme.read font-size=18 line-height=1.62 color=theme.fg testId="reader-content"
+                        text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=theme.read font-size=(18 * readingScale) line-height=1.62 color=theme.fg testId="reader-content"
                       for block in blocks key=`${block.spanId}|${block.id}`:
                         if block.kind == "heading":
-                          text block.text role="heading" aria-level=2 class=theme.read font-size=(block.level == 1 ? 26 : 22) font-weight=700 line-height=1.2 color=theme.fg margin-top=8 testId=`reader-block-${block.id}`
+                          text block.text role="heading" aria-level=2 class=theme.read font-size=((block.level == 1 ? 26 : 22) * readingScale) font-weight=700 line-height=1.2 color=theme.fg margin-top=8 testId=`reader-block-${block.id}`
                         elif block.kind == "quote":
                           row width="100%" gap=12:
                             box width=3 background-color=theme.accent2 flex-shrink=0 aria-hidden=true
-                            text block.text class=theme.read font-size=19 font-style="italic" line-height=1.58 color=theme.muted flex=1 testId=`reader-block-${block.id}`
+                            text block.text class=theme.read font-size=(19 * readingScale) font-style="italic" line-height=1.58 color=theme.muted flex=1 testId=`reader-block-${block.id}`
                         elif block.kind == "list_item":
                           row width="100%" gap=10 align-items="flex-start":
-                            text "•" font-family="system-ui" font-size=17 color=theme.accent aria-hidden=true
-                            text block.text class=theme.read font-size=19 line-height=1.6 color=theme.fg flex=1 testId=`reader-block-${block.id}`
+                            text "•" font-family="system-ui" font-size=(17 * readingScale) color=theme.accent aria-hidden=true
+                            text block.text class=theme.read font-size=(19 * readingScale) line-height=1.6 color=theme.fg flex=1 testId=`reader-block-${block.id}`
                         else:
-                          text block.text class=theme.read font-size=19 line-height=1.6 color=theme.fg testId=`reader-block-${block.id}`
+                          text block.text class=theme.read font-size=(19 * readingScale) line-height=1.6 color=theme.fg testId=`reader-block-${block.id}`
                       column width="100%" gap=4 margin-top=12 padding-top=12 border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
                         if sources.length > 0 && !pending(sources) && !failed(sources):
-                          text "Sources" class=theme.read font-size=21 font-weight=700 color=theme.fg testId="reader-sources"
+                          text "Sources" class=theme.read font-size=(21 * readingScale) font-weight=700 color=theme.fg testId="reader-sources"
                           for source, n in sources key=source.url:
                             link href=source.url target="_blank" rel="noopener noreferrer" testId=`reader-reference-${n}` aria-label=`${source.numbers} ${source.title}, ${source.host}. ${source.excerpt} Opens in a new tab`:
                               column gap=4 padding="10px 0" min-height=44:
                                 text `${source.numbers != "" ? source.numbers + " · " : ""}${source.host} ↗` font-family="system-ui" font-size=12 color=theme.accent
-                                text source.title class=theme.read font-size=18 color=theme.fg
+                                text source.title class=theme.read font-size=(18 * readingScale) color=theme.fg
                                 if source.excerpt != "":
-                                  text source.excerpt class=theme.read font-size=16 color=theme.muted
+                                  text source.excerpt class=theme.read font-size=(16 * readingScale) color=theme.muted
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
       // Persistent player bar while reading: playback never depends on the reader view.

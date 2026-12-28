@@ -385,3 +385,11 @@ reloadable address. Request the selected section from the publication API.
 A section can contain stories absent from the front. Keep the front and
 programme independent of this response. Back from reading restores the
 section, and switching back to Front page clears the filter.
+
+### Reader type controls
+
+Keep the open article and player mounted when the reader changes type.
+Offer smaller, default and larger text beside the article metadata. Keep
+the choice across reload and appearance changes. Scale the title, body,
+fallback text, quotations, list items and source excerpts together. Leave
+transport and navigation controls at touch size.
