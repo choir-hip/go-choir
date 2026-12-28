@@ -9,3 +9,5 @@ A second simulator run removed open-pages-shared.json in the agent directory and
 Explicit launcher navigation with Exact activation reached radio-next in the same simulator and captured an on-air item with eleven upcoming entries. Drives that use radio controls must navigate there first, including separate PiP and theme drives. Real platform drags remain necessary for the reader.
 
 A second assumption also failed. Radio had a story and normal transport controls but no radio-pip-toggle. The app shows that control only with supported content and host capability. A reading panel should show the actual reader and must not require an unrelated conditional system window.
+
+Review of the rendered 6.9-inch set showed the old fixed enlargement rectangles cutting through source titles and duplicating chat text on the new layouts. The launcher headline also implied a computer comes with every account, and the import headline promised every file type. Use the intact screenshots and describe the actions actually shown.

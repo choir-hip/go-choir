@@ -48,16 +48,6 @@ function phone(ctx, { img, x = 122, y = 1010, sw = 1008, rot = 0, island = true,
     <div class="rim"><div class="bezel"><div class="screen"><img src="${esc(capUrl(ctx.capDir, img))}" style="object-position:${pos}">${island ? '<div class="island"></div>' : ''}<div class="sheen"></div></div></div></div></div>`;
 }
 
-// An enlarged crop of a capture, lifted off the phone it came from and centred over where it sits on that phone, moved by dx, dy.
-// src rect in capture pixels (1320 x 2868); k: units per capture pixel. Tune the rects here when the app's layout moves.
-function frag(ctx, { img, sx, sy, sw, sh, k = 0.93, ph = { x: 122, y: 1010, sw: 1008 }, dx = 0, dy = 0, rot = 0, z = 3, radius = 34, capW = 1320, capH = 2868 }) {
-  const s = ph.sw / capW, ox = ph.x + 4 + ph.sw * 0.03, oy = ph.y + 4 + ph.sw * 0.03;
-  const cx = ox + (sx + sw / 2) * s, cy = oy + (sy + sh / 2) * s;
-  const x = cx - (sw * k) / 2 + dx, y = cy - (sh * k) / 2 + dy;
-  return `<div class="frag" style="left:${u(x)}; top:${u(y)}; width:${u(sw * k)}; height:${u(sh * k)}; z-index:${z}; border-radius:${u(radius)}; ${rot ? `transform: rotate(${rot}deg);` : ''}">
-    <img src="${esc(capUrl(ctx.capDir, img))}" style="left:${u(-sx * k)}; top:${u(-sy * k)}; width:${u(capW * k)}; height:${u(capH * k)};"></div>`;
-}
-
 // One phone, one screen, cut into slanted bands: each band is the same screen in another look (the captures share a layout).
 function sliced(ctx, imgs, { x = 122, y = 1010, sw = 1008, slant = 0.17 } = {}) {
   const n = imgs.length;
@@ -76,12 +66,12 @@ export const PANELS = [
   {
     name: 'play', theme: 'triad', label: 'On air', headline: ['The news,', '<em>read to you.</em>'], hsize: 204,
     sub: 'Press play on the public front page. No account needed.', captures: ['radio-stage.png'],
-    body: (c) => watermark('triad', -760, 1180) + phone(c, { img: 'radio-stage.png' }) + frag(c, { img: 'radio-stage.png', sx: 48, sy: 610, sw: 1224, sh: 960, dy: 0 }),
+    body: (c) => watermark('triad', -760, 1180) + phone(c, { img: 'radio-stage.png' }),
   },
   {
     name: 'paper-sources', theme: 'daylight', label: 'Sources', headline: ['Every story', '<em>shows its sources.</em>'], hsize: 150,
-    sub: 'Written by AI from cited reporting. Expand Sources and check any of them.', captures: ['story-sources.png'],
-    body: (c) => phone(c, { img: 'story-sources.png' }) + frag(c, { img: 'story-sources.png', sx: 36, sy: 760, sw: 1248, sh: 920, dy: 20 }),
+    sub: 'Follow the source links to check each AI-written story.', captures: ['story-sources.png'],
+    body: (c) => phone(c, { img: 'story-sources.png' }),
   },
   {
     name: 'themes', theme: 'triad', label: 'Looks', headline: ['Three looks,', '<em>one radio.</em>'], hsize: 176,
@@ -92,12 +82,12 @@ export const PANELS = [
   {
     name: 'shows', theme: 'triad', label: 'Shows', headline: ['Podcasts and YouTube,', '<em>in one place.</em>'], hsize: 132,
     sub: 'Follow shows, play playlists, and save podcast clips to the radio deck.', captures: ['shows.png'],
-    body: (c) => phone(c, { img: 'shows.png' }) + frag(c, { img: 'shows.png', sx: 30, sy: 400, sw: 1260, sh: 440, dy: 60 }),
+    body: (c) => phone(c, { img: 'shows.png' }),
   },
   {
     name: 'chat-voice', theme: 'daylight', label: 'Chat and Voice', headline: ['Ask.', '<em>Or just talk.</em>'], hsize: 220,
     sub: 'Expand upward in place for dictation, live voice, and full-screen chat.', captures: ['chat-voice.png'],
-    body: (c) => phone(c, { img: 'chat-voice.png' }) + frag(c, { img: 'chat-voice.png', sx: 48, sy: 890, sw: 1224, sh: 900, dy: 10 }),
+    body: (c) => phone(c, { img: 'chat-voice.png' }),
   },
   {
     name: 'pip-reading', theme: 'gzhel', label: 'Reading', headline: ['Read full screen,', '<em>listen anywhere.</em>'], hsize: 140,
@@ -105,13 +95,13 @@ export const PANELS = [
     body: (c) => gzhelFlower(760, 640, -90, 12) + phone(c, { img: 'reader-blocks.png' }),
   },
   {
-    name: 'imports', theme: 'triad', label: 'Imported', headline: ['Import anything,', '<em>hear it read.</em>'], hsize: 150,
-    sub: 'Files, web addresses and pasted text, kept on your computer.', captures: ['imports.png'],
-    body: (c) => phone(c, { img: 'imports.png' }) + frag(c, { img: 'imports.png', sx: 36, sy: 840, sw: 1248, sh: 560, dy: 40 }),
+    name: 'imports', theme: 'triad', label: 'Imported', headline: ['Import a page,', '<em>hear it read.</em>'], hsize: 150,
+    sub: 'Listen to PDFs, EPUBs, web pages and pasted text.', captures: ['imports.png'],
+    body: (c) => phone(c, { img: 'imports.png' }),
   },
   {
-    name: 'simplex-computer', theme: 'daylight', label: 'Your computer', headline: ['A computer', '<em>of your own.</em>'], hsize: 196,
-    sub: 'The living Simplex opens your Choir computer: mail, files, notes and documents.', captures: ['launcher.png'],
+    name: 'simplex-computer', theme: 'daylight', label: 'Your tools', headline: ['Your tools,', '<em>one tap away.</em>'], hsize: 196,
+    sub: 'Tap the mark to open your notebook, files or saved pages.', captures: ['launcher.png'],
     body: (c) => watermark('daylight', 560, 980) + phone(c, { img: 'launcher.png' }),
   },
 ];

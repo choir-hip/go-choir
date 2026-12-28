@@ -49,6 +49,10 @@ try {
     for (const hex of ['#5a1818', '#380e0e', '#57b8ad', '#e8c97a']) assert.ok(css.toLowerCase().includes(hex), hex);
   });
 
+  test('store panels keep text intact and avoid universal entitlement or file claims', () => {
+    for (const page of Object.values(html)) assert.doesNotMatch(page, /class="frag"|Import anything|of your own\./);
+  });
+
   test('the Simplex mark is in every panel', () => {
     for (const [name, h] of Object.entries(html)) {
       assert.match(h, /<svg class="simplex" viewBox="0 0 512 512"/, name);
