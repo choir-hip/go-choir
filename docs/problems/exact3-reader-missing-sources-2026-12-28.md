@@ -113,3 +113,12 @@ zero and a request for v1 returned 404. PublicationNav explicitly skips
 failed publishes. Check v4 pointing back to v2, zero, missing navigation,
 mismatched current revision, forward numbers, and invalid routes. The
 reader lacks an in-app history stack and this link alone will not supply it.
+
+## Read independently of the programme
+
+At 2255530110 the upcoming and Heard titles were plain text. The acceptance
+scene requires opening B while A plays and keeping B open when C starts.
+The reader currently returns radio focus to the on-air action regardless
+of its origin. Exercise keyboard entry, an intervening automatic advance,
+return to a shifted upcoming row, and a paused Heard visit with unchanged
+position. A reader reached directly has no queue origin.

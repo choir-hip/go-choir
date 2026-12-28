@@ -286,6 +286,7 @@ component App:
   state fromPaper = false
   state enteringPaper = false
   state paperOrigin = ""
+  state radioOrigin = ""
   state returnFocus = false
   state readerFocus = false
   state readerRestorePending = false
@@ -601,6 +602,10 @@ component App:
     else:
       nav = reset(nav, path("home"))
 
+  action readRadioRow(story: Track):
+    radioOrigin = story.id
+    openReader(story.route, story.clipVersion)
+
   action readFront(page: string):
     paperOrigin = page
     openReader(page, 0)
@@ -626,8 +631,13 @@ component App:
   action focusHomeNow:
     if fromPaper:
       focus("simplex-button")
+    elif radioOrigin != "" && upcoming.filter(row => row.id == radioOrigin).length > 0:
+      focus(`next-read-${radioOrigin}`)
+    elif radioOrigin != "" && radioOrigin != current.id && heard.filter(row => row.id == radioOrigin).length > 0:
+      focus(`heard-read-${radioOrigin}`)
     else:
       focus("read-story")
+    radioOrigin = ""
     fromPaper = false
     returnFocus = false
 
@@ -772,7 +782,8 @@ component App:
                         column width=28 height=28 align-items="center" justify-content="center" background-color=theme.paper border-radius=14 flex-shrink=0:
                           text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
                         column flex=1 min-width=0 gap=3:
-                          text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
+                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 align-items="flex-start" min-width=0:
+                            text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
                           text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
                         column flex-shrink=0:
                           button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" min-height=44:
@@ -794,7 +805,8 @@ component App:
                       row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule border-radius=10 testId=`radio-heard-${n}`:
                         text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
                         column flex=1 min-width=0:
-                          text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
+                          button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 align-items="flex-start" min-width=0:
+                            text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
                           text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
                         text "played" font-family="system-ui" font-size=11 color=theme.accent
 

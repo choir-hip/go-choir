@@ -471,3 +471,9 @@ Reproduce the codec checks from mobile/AutoradioLab with
 the old behavior only. Root desktop layout, package-contributed deep links,
 authentication callbacks, media and embed responses still require live
 acceptance before removing either Web client.
+
+Read a story directly from its title in Playing Next or Heard. Keep Play
+now a separate action. If the audio advances, leave the open article and
+its scroll position alone. On Back, return focus to the same story by
+identity even when its row moved. If the story is now on air, use the
+on-air Read story button. Never substitute a different row at the old index.

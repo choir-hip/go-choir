@@ -76,3 +76,18 @@ Repeat from the repository root with FRONTEND pointing at the installed
 frontend directory. Copy [the probe](../evidence/exact3-clean-journey-2026-12-27/remove-live.mjs.txt)
 to a temporary .mjs file and run with Node, then repeat with THEME_BROWSER=webkit.
 It requires three upcoming rows. Playback during removal remains fixture proof.
+
+### Read an upcoming or heard story
+
+Titles in Playing Next and Heard now open the selected article. Previously
+they were plain labels and a listener had to find the story elsewhere or
+start it. The reader receives the chosen clip version and keeps its own
+route as playback advances. Back looks for the same track ID in the
+current queue or Heard and otherwise focuses the on-air reading action.
+
+The prior build timed out on the missing upcoming title control. All 21
+Bun tests and 118 [offline Chromium checks](../evidence/exact3-clean-journey-2026-12-27/read-queue-20261228.log)
+passed. A later story stayed open across automatic advance and Back found
+its shifted row. Browser Back from Heard preserved the paused player and
+position. Physical devices and live automatic advance remain unverified.
+Revert this change and republish the previous preview to undo it.
