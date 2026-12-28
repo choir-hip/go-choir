@@ -714,6 +714,8 @@ func (p *snapshotProducer) recordOutcome(now time.Time, outcome snapshotOutcome,
 // /api/runtime/observability, snapshot_producer): whether a snapshot is due,
 // how long a restore's tail would replay, and what has stopped a due snapshot.
 type snapshotProducerStatus struct {
+	// Independent of the previous outcome. Includes recording capture cost.
+	InFlight       bool   `json:"in_flight"`
 	NewestSequence uint64 `json:"newest_sequence"`
 	NewestAt       string `json:"newest_at,omitempty"`
 	HeadSequence   uint64 `json:"head_sequence"`
@@ -766,6 +768,7 @@ func (p *snapshotProducer) status(_ time.Time) snapshotProducerStatus {
 	defer p.mu.Unlock()
 	ev := p.eval
 	st := snapshotProducerStatus{
+		InFlight:       p.inFlight.Load(),
 		NewestSequence: ev.NewestSeq, HeadSequence: ev.Head, TailEvents: ev.Tail,
 		ReplayRate: ev.Rate, ReplayRateSource: "assumed", EstimatedReplaySeconds: ev.Est.Seconds(),
 		ReplayBoundSeconds: snapshotReplayBound.Seconds(),

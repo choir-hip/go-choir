@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -210,6 +211,8 @@ func TestProducerPassesTheBudgetAndReportsItsAbort(t *testing.T) {
 	}
 }
 
+// A stale backoff must not hide an active capture. The wire field must
+// also be present and false after the capture completes.
 func TestProducerRunsOneSnapshotAtATime(t *testing.T) {
 	h := newProducerHarness(t)
 	h.block, h.entered = make(chan struct{}), make(chan struct{})
@@ -220,6 +223,17 @@ func TestProducerRunsOneSnapshotAtATime(t *testing.T) {
 		done <- outcome
 	}()
 	<-h.entered
+	checkFlight := func(want bool) {
+		t.Helper()
+		data, err := json.Marshal(p.status(time.Now()))
+		var status struct {
+			InFlight *bool `json:"in_flight"`
+		}
+		if err != nil || json.Unmarshal(data, &status) != nil || status.InFlight == nil || *status.InFlight != want {
+			t.Errorf("producer status must report in_flight=%t, got %s", want, data)
+		}
+	}
+	checkFlight(true)
 	if outcome, _ := h.run(&p, time.Now()); outcome != snapshotSkipped {
 		t.Fatalf("a second tick during a snapshot: %s, want skipped", outcome)
 	}
@@ -227,6 +241,7 @@ func TestProducerRunsOneSnapshotAtATime(t *testing.T) {
 	if outcome := <-done; outcome != snapshotTaken {
 		t.Fatalf("first tick: %s", outcome)
 	}
+	checkFlight(false)
 	if h.takes != 1 {
 		t.Fatalf("%d snapshots, want 1", h.takes)
 	}

@@ -32,3 +32,10 @@ The stream already retries identical sealed PUTs. A single refused lookup
 drops the whole stream. Test one delayed repeat of this same inventory
 request on a refused connection only. Keep the original cancellation and
 disk guards, fail on any other error and never infer a held chunk.
+
+At 13:47 UTC the producer reported an evaluation at 13:43:41 and last
+outcome backoff at 13:33:41, with the next attempt eligible at 13:42:33.
+That describes the previous decision, not whether a capture is running.
+The producer already tracks the interval covering Take through the cost
+record to protect planned restarts. Expose that same boolean in the
+existing status. It cannot prove progress, completion or restore safety.
