@@ -19,3 +19,12 @@ can still describe the same event. A refused range remains a visible error.
 Replaced: Clip-only queue supply and direct dependence on account settings
 for browser voice metadata.
 Undo: Revert the summary change, including the catalogue extraction.
+
+The initial queue now waits for both feed requests to settle. Previously
+a fast front could permanently reserve matching routes for summaries.
+The delayed catalogue test failed before this change. The fresh build
+(114 warnings) passed 30 offline browser checks and 11 Bun tests.
+Chromium cancelled the superseded reader request and kept playing the
+next story. See the [browser log](../evidence/exact3-clean-journey-2026-12-27/delayed-browser-20261228.log).
+A failed catalogue still permits summaries. A later successful refresh
+keeps already queued rows stable. Revert this commit to undo the wait.

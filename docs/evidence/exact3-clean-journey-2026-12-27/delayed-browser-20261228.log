@@ -1,0 +1,37 @@
+Mon Dec 28 08:45:36 UTC 2026
+STATIC_WEB=<fresh build> MESM_ROOT=<pinned assets> node mobile/Autoradio3/regressions.mjs
+Before 1cc565756d: Error: regression failed: pending catalogue cannot lock in a summary
+After (source hashes below)
+ok: seven upcoming summaries despite failed podcast catalogue
+ok: real local Mesm summary advances
+ok: automatic advance plays the next summary
+ok: summary reader opens B before A returns
+ok: browser cancelled pending A before B opened
+ok: superseding A leaves reader B and its playing summary intact
+ok: pending catalogue cannot lock in a summary
+ok: loading the front requests no episode bytes
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: Pause and resume reuse one verified cut
+ok: shifted episode matched and only the 30-second cut plays
+ok: each start owns a newly verified URL
+ok: replay keeps one Heard row
+ok: terminal advance discovers new supply
+ok: Later fetched its own verified audio
+ok: Play selects the newly available row
+ok: selecting the new row preserves Heard
+ok: mismatched story is refused
+ok: ignored Range refused without episode playback
+ok: ten distinct tracks leave nine upcoming
+ok: last match remains in front order
+ok: refresh appends only unseen stories
+ok: refresh preserves upcoming order
+ok: each low-queue advance refreshes once, including unchanged results
+ok: version: clip v3 and front v4 stay separate on home
+ok: version: reader shows resolved article v4 and clip source v3
+ok: version: newer-than-clip note is explicit
+ok: version: newer note names both versions
+ok: version: resolved route identity matches
+offline fixtures: PASS (live stale-response test excluded)
+7b65e2407a26f3fb4e0cd131d9c704d9b003852ab857ee661d3bbae0d020397a  ../../../mobile/Autoradio3/app.contract
+af3ae670af22c8832be27459890894dfefb7b89d2c3f8fa170180c4d902c6a2a  ../../../mobile/Autoradio3/regressions.mjs

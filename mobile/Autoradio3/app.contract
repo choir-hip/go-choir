@@ -266,13 +266,13 @@ component App:
   derive versionLine = resolved.version.revision > 0 ? `ARTICLE v${resolved.version.revision} · ${resolved.artifact.body_doc.schema}${readerClipVersion > 0 ? ` · CLIP v${readerClipVersion}` : ""}` : ""
 
   action seedNow:
-    if !seeded && prepared.length > 0:
+    if !seeded && sourceReady && prepared.length > 0:
       tracks = prepared
       index = 0
       status = "Ready"
       seeded = true
 
-  task seedQueue when !seeded && prepared.length > 0:
+  task seedQueue when !seeded && sourceReady && prepared.length > 0:
     after(1, seedNow)
 
   derive additions = prepared.filter(candidate => tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)

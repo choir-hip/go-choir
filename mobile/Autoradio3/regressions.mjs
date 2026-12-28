@@ -58,9 +58,55 @@ try {
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
     check(await page.locator('audio').evaluate(a=>a.duration>1 && a.src.startsWith('blob:')), 'real local Mesm summary advances');
+    let releaseFirst;
+    const gate = new Promise(resolve => { releaseFirst = resolve; });
+    const isFirst = event => new URL(event.url()).searchParams.get('route') === stories[0].route.bare;
+    let cancelled = false;
+    page.on('requestfailed', request => {
+      if (isFirst(request) && request.failure()?.errorText === 'net::ERR_ABORTED') cancelled = true;
+    });
+    const received = page.waitForRequest(isFirst, {timeout:5000});
+    await page.route('**/api/platform/publications/resolve*', async request => {
+      const route = new URL(request.request().url()).searchParams.get('route');
+      const story = stories.find(row => row.route.bare === route);
+      if (!story) return request.abort();
+      const first = story === stories[0];
+      if (first) await gate;
+      const resolvedFixture = {
+        route: { path: route, state: 'active', bare: route, permalink: `${route}/v4` },
+        publication: { id: route, title: story.title, slug: 'fixture-version', state: 'published', kind: 'story' },
+        version: { id: route + '/v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
+        artifact: {
+          manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# ' + story.title,
+          body_doc: { schema: 'choir.texture_doc.v1' },
+          render_model: [{ id: 'block-1', kind: 'heading', text: '# ' + story.title, start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }],
+        },
+        citations: [],
+      };
+      await request.fulfill({json:resolvedFixture});
+    });
+    const openStory = () => page.getByTestId('radio-onair-cta').click();
+    await openStory();
+    await page.getByTestId('reader-loading').waitFor({timeout:5000});
+    await received;
+    await page.getByTestId('reader-back').click();
     await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1});
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
+    const second = await page.locator('audio').getAttribute('src');
+    await openStory();
+    await page.getByTestId('reader-title').waitFor({timeout:5000});
+    check(await page.getByTestId('reader-title').innerText() === 'Report 1', 'summary reader opens B before A returns');
+    const delivered = cancelled ? null : page.waitForResponse(isFirst, {timeout:5000});
+    releaseFirst();
+    if (cancelled) check(cancelled, 'browser cancelled pending A before B opened');
+    else check((await delivered).ok(), 'browser received delayed A after opening B');
+    const position = await page.locator('audio').evaluate(a => a.currentTime);
+    await page.waitForFunction(({second,position}) => {
+      const audio = document.querySelector('audio');
+      return audio?.src === second && !audio.paused && audio.currentTime > position + 0.25;
+    }, {second,position}, {timeout:5000});
+    check(await page.getByTestId('reader-title').innerText() === 'Report 1', 'superseding A leaves reader B and its playing summary intact');
     await context.close();
   }
 
@@ -89,9 +135,19 @@ try {
     const frontRows = [story];
     const clipRows = [clip];
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: frontRows } }));
-    await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: clipRows } }));
+    let releaseClips;
+    const clipGate = new Promise(resolve => { releaseClips = resolve; });
+    const frontDone = page.waitForResponse('**/api/platform/publications/front**', {timeout:5000});
+    await page.route('**/api/platform/podcast-clips**', async r => {
+      await clipGate;
+      await r.fulfill({json:{generated_at:'', clips:clipRows}});
+    });
     await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
     await page.goto(base + '/');
+    await (await frontDone).finished();
+    await page.waitForTimeout(350);
+    check(await page.getByTestId('radio-onair-title').count() === 0, 'pending catalogue cannot lock in a summary');
+    releaseClips();
     await page.waitForSelector('[data-testid="radio-onair-title"]');
     check(ranges === 0, 'loading the front requests no episode bytes');
     let previousURL = '';

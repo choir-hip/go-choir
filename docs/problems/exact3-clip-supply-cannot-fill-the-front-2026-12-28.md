@@ -12,3 +12,13 @@ reader. Prove eight distinct stories without clips, keep matching excerpts,
 reject duplicates, preserve playback when feeds refresh, and verify speech
 without fetching additional episodes. Full article narration, signed-in
 personalization and mobile parity remain separate tests.
+
+The offline summary test omitted delayed reader responses. Hold the first
+resolve across Back and automatic advance, open the second story, then
+release the first response. Reject any replacement of the second title or
+interruption of the second audio element. Live response timing remains unproved.
+
+Review raised a second timing question. With the front ready and the
+catalogue still pending, a placeholder could seed summaries permanently.
+Delay the catalogue, require no premature selection and require the
+matching excerpt after it settles. Preserve summary playback on a 503.
