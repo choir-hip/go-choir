@@ -75,3 +75,16 @@ with Radio and leave Play next independent of playback. Previously a
 listener had to return to Radio and advance. The previous build timed out
 on paper-play-9. Packaged and live checks pending. Revert and republish
 the previous preview to undo.
+
+Published 19180880bb (client identical to 0def002a3d) with
+`scripts/publish-exact3-web`. All 25 Bun tests and 133 offline Chromium
+checks passed. The static build reported 195 warnings. Public Chromium
+and WebKit started two different summaries directly from Paper and the
+reader at 375px, kept focus and the page address, and counted only the
+first as Heard. These runs used the actual public feeds and models. See
+live-pp-20261228.log and paper-play-20261228.* in
+docs/evidence/exact3-clean-journey-2026-12-27. Run the saved script with
+Node, FRONTEND pointing to the installed frontend and the full public
+commit as its first argument. Excerpt and headline selection, phone
+hardware and audible quality remain unverified for this path. Roll back
+with `scripts/deploy-exact-web --site exact3 --rollback`.
