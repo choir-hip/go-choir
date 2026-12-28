@@ -70,3 +70,5 @@ ok: source context preserves excerpts and uses a host-only headline once
 ok: reader exposes a cited HTTPS link with the destination host and rejects unsafe links
 ok: source opens in an isolated tab and leaves the article in place
 offline fixtures: PASS (live stale-response test excluded)
+aefdda14d3da470bb6b69b9af47b3e8f8a902989da221c2ca5a0515b824238a7  mobile/Autoradio3/domain.test.ts
+warning: run `exact check web` to read 124 compiler warnings
