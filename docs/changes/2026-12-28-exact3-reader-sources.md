@@ -20,3 +20,14 @@ No live navigation, device, HTTP-only citation, inline anchoring, related
 story or background playback proof. No route change.
 Replaced: The permalink-only footer.
 Undo: Revert this change.
+
+Follow-up review found the array order can differ from reading order.
+Sources now show the API citation numbers, preserving gaps and grouping
+numbers for duplicate destinations (including www, fragment and trailing
+slash variants). Unnumbered entries follow in response order. Links explicitly
+request noopener and noreferrer. The new numbering test failed first. All
+15 Bun tests and 52 offline browser checks then passed, including a blank
+referrer and no opener. Local replay of the seven pinned public responses
+from front-new-pairs-20261228.md matched all 15 expected HTTPS links in order.
+See citation-order-20261228.log. Internal stories, related links, excerpts and
+non-HTTPS sources remain outside this change. Revert both commits to undo.

@@ -73,9 +73,19 @@ test('reader keeps distinct safe external citations in published order', () => {
   expect(presentSources([ref, {...ref,url:'https://news.example/a'}, {...ref,url:'javascript:alert(1)'},
     {...ref,url:'https://name:pass@news.example/a'}, {...ref,target_kind:'story'}, {...ref,kind:'related',url:'https://other.example/'},
     {...ref,url:'https://next.example/b',title:''}])).toEqual([
-      {url:'https://news.example/a',host:'news.example',title:'Original'},
-      {url:'https://next.example/b',host:'next.example',title:'next.example'},
+      {url:'https://news.example/a',host:'news.example',title:'Original',numbers:''},
+      {url:'https://next.example/b',host:'next.example',title:'next.example',numbers:''},
     ]);
   expect(presentSources([])).toEqual([]);
   expect(presentSources(null)).toEqual([]);
+});
+
+test('citation order preserves gaps and joins repeated pages without inventing numbers', () => {
+  const ref = {kind:'cited', target_kind:'external', title:'Report', url:'https://news.example/story', citation_numbers:[7,4]};
+  const rows = presentSources([
+    {...ref,url:'https://other.example/',citation_numbers:null}, ref,
+    {...ref,target_kind:'story',citation_numbers:[1]}, {...ref,url:'https://second.example/',citation_numbers:[2]},
+    {...ref,url:'https://www.news.example/story/#part',citation_numbers:[4,5]},
+  ]);
+  expect(rows.map(r => [r.host,r.numbers])).toEqual([['second.example','2'],['news.example','4, 5, 7'],['other.example','']]);
 });

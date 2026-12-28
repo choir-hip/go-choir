@@ -158,19 +158,28 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   return rows;
 }
 
-type ArticleReference = { kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
-type ReaderSource = { url: string; host: string; title: string };
+type ArticleReference = { citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
+type ReaderSource = { numbers: string; url: string; host: string; title: string };
 
 export function presentSources(refs: ArticleReference[] | null): ReaderSource[] {
-  const seen = new Set<string>();
-  const links: ReaderSource[] = [];
+  const pages = new Map<string, { url: string; host: string; title: string; marks: Set<number> }>();
   for (const ref of refs ?? []) {
     if (ref.kind !== 'cited' || ref.target_kind !== 'external' || !ref.url) continue;
     let target: URL;
     try { target = new URL(ref.url); } catch { continue; }
-    if (target.protocol !== 'https:' || target.username || target.password || seen.has(target.href)) continue;
-    seen.add(target.href);
-    links.push({ url: target.href, host: target.host, title: ref.title?.trim() || target.host });
+    if (target.protocol !== 'https:' || target.username || target.password) continue;
+    const key = target.host.replace(/^www[.]/, '') + target.pathname.replace(/[/]+$/, '') + target.search;
+    const page = pages.get(key) ?? {
+      url: target.href, host: target.host, title: ref.title?.trim() || target.host, marks: new Set<number>(),
+    };
+    for (const n of ref.citation_numbers ?? []) {
+      if (Number.isSafeInteger(n) && n > 0) page.marks.add(n);
+    }
+    pages.set(key, page);
   }
-  return links;
+  // Stable sort keeps unnumbered sources in response order.
+  return [...pages.values()]
+    .map(({marks, ...page}) => ({...page, ordered: [...marks].sort((a,b) => a-b)}))
+    .sort((a,b) => (a.ordered[0] ?? Infinity) - (b.ordered[0] ?? Infinity))
+    .map(({ordered, ...page}) => ({...page, numbers: ordered.join(', ')}));
 }

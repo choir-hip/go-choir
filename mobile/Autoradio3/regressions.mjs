@@ -583,7 +583,9 @@ try {
         render_model: [{ id: 'block-1', kind: 'heading', text: '# Fixture story', start: 0, end: 15, span_id: 'obj:choir.retrieval_span:fixture', text_hash: 'sha256:fixture' }],
       },
       references: [
-        { kind: 'cited', target_kind: 'external', title: 'Source report', url: 'https://news.example/report', host: 'wrong.example' },
+        { kind: 'cited', target_kind: 'external', title: 'Later source', url: 'https://later.example/report', citation_numbers: [4] },
+        { kind: 'cited', target_kind: 'story', title: 'Internal', citation_numbers: [1] },
+        { kind: 'cited', target_kind: 'external', title: 'Source report', citation_numbers: [2,3], url: 'https://news.example/report', host: 'wrong.example' },
         { kind: 'cited', target_kind: 'external', title: 'Unsafe', url: 'javascript:alert(1)' },
       ],
       citations: [],
@@ -605,14 +607,16 @@ try {
     await source.waitFor({timeout:3000});
     check(await source.getAttribute('href') === 'https://news.example/report' &&
       await source.getAttribute('target') === '_blank' && (await source.innerText()).toLowerCase().includes('news.example') &&
-      (await source.innerText()).includes('Source report') && await page.getByTestId('reader-reference-1').count() === 0,
+      (await source.innerText()).includes('Source report') && (await source.innerText()).includes('2, 3') &&
+      (await page.getByTestId('reader-reference-1').innerText()).includes('4 ·') &&
+      await page.getByTestId('reader-reference-2').count() === 0,
       'reader exposes a cited HTTPS link with the destination host and rejects unsafe links');
     await context.route('https://news.example/report', r => r.fulfill({contentType:'text/html',body:'<title>Source report</title>'}));
     const opened = context.waitForEvent('page', {timeout:5000});
     await source.click();
     const tab = await opened;
     await tab.waitForLoadState('domcontentloaded');
-    check(tab.url() === 'https://news.example/report' && await tab.evaluate(() => window.opener === null) &&
+    check(tab.url() === 'https://news.example/report' && await tab.evaluate(() => window.opener === null && document.referrer === '') &&
       await page.getByTestId('reader-title').isVisible(), 'source opens in an isolated tab and leaves the article in place');
     await context.close();
   }

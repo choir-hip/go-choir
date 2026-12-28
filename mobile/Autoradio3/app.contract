@@ -147,6 +147,7 @@ type Citation = {
 }
 
 type ArticleReference = {
+  citation_numbers: number[]?,
   kind: string?,
   target_kind: string?,
   url: string?,
@@ -154,6 +155,7 @@ type ArticleReference = {
 }
 
 type ReaderSource = {
+  numbers: string,
   url: string,
   host: string,
   title: string,
@@ -687,9 +689,9 @@ component App:
                         if sources.length > 0 && !pending(sources) && !failed(sources):
                           text "Sources" font-family="ui-serif" font-size=21 font-weight=700 color="#F4ECE2" testId="reader-sources"
                           for source, n in sources key=source.url:
-                            link href=source.url target="_blank" testId=`reader-reference-${n}` aria-label=`${source.title}, ${source.host}, opens in a new tab`:
+                            link href=source.url target="_blank" rel="noopener noreferrer" testId=`reader-reference-${n}` aria-label=`${source.title}, ${source.host}, opens in a new tab`:
                               column gap=4 padding="10px 0" min-height=44:
-                                text `${n + 1} · ${source.host} ↗` font-family="system-ui" font-size=12 color="#27B2AA"
+                                text `${source.numbers != "" ? source.numbers + " · " : ""}${source.host} ↗` font-family="system-ui" font-size=12 color="#27B2AA"
                                 text source.title font-family="ui-serif" font-size=18 color="#F4ECE2"
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color="#D6BEA6" testId="reader-source"
 
