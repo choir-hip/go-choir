@@ -1,0 +1,8 @@
+chromium PASS public preview, injected citation pair, live destination, isolated tab, reader retained
+webkit PASS public preview, injected citation pair, live destination, isolated tab, reader retained
+chromium public front, Maeve saved, no autoplay or voice request PASS
+chromium empty clip fixture, public Maeve weights and running audio PASS
+chromium same moving Maeve audio, Miles loads on Next PASS
+webkit public front, Maeve saved, no autoplay or voice request PASS
+webkit empty clip fixture, public Maeve weights and running audio PASS
+webkit same moving Maeve audio, Miles loads on Next PASS

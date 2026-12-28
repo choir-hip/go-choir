@@ -103,3 +103,14 @@ story and opens other publications in isolated tabs with their original
 citation marks. The external-only filter failed the mixed Unicode fixture.
 All 25 Bun tests passed after the change. Browser and live proof pending.
 Revert the reader change and republish the prior preview to undo.
+
+Published and verified 5684c7aa32 with scripts/publish-exact3-web. The 129
+offline Chromium checks passed. Public Chromium and WebKit passed the theme
+and navigation checks. No matching citation appeared in a sample of 25 live
+resolves. The public probe substituted references in a real resolve, then
+followed the link to the second public story in both engines. This leaves
+naturally occurring citation coverage open. See live-cite-20261228.log and
+cite-probe-20261228.* in docs/evidence/exact3-clean-journey-2026-12-27.
+Run the saved script with Node, FRONTEND pointing to the installed frontend
+and the full deployed SHA as its first argument. Roll back the preview with
+`scripts/deploy-exact-web --site exact3 --rollback`.
