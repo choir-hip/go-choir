@@ -91,7 +91,7 @@ try {
       if (first) await gate;
       const resolvedFixture = {
         route: { path: route, state: 'active', bare: route, permalink: `${route}/v4` },
-        publication: { id: route, title: story.title, slug: 'fixture-version', state: 'published', kind: 'story' },
+        publication: { id: route, title: story === stories[14] ? '' : story.title, slug: 'fixture-version', state: 'published', kind: 'story' },
         version: { id: route + '/v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
         artifact: {
           manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# ' + story.title,
@@ -152,7 +152,7 @@ try {
     check(await paper.evaluate(el=>el.scrollTop)===paperOffset,'closing Simplex restores its trigger without moving the front')
     await page.getByTestId('paper-read-14').click()
     await page.getByTestId('reader-title').waitFor()
-    check(await page.getByTestId('reader-title').innerText()==='Report 14','front opens a story other than the selection')
+    check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})

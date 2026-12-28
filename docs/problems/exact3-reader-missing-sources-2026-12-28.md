@@ -89,3 +89,11 @@ its query comes from the top route. Keep one list per mounted paper entry.
 Require the same deep section row behind the reader, focus and position
 after Back, and no movement in the intervening frames. A longer timeout
 cannot decide ownership.
+
+### Missing article title
+
+The reader falls back to current.title even when Paper opened another route.
+This can put the on-air story's headline above unrelated text. Exercise an
+empty resolved title on row 14 while another story is selected. Prefer a
+matching listing, then a matching queue title, then a neutral heading.
+Frequency in public data is unknown.

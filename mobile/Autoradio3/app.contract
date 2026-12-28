@@ -327,7 +327,8 @@ component App:
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
   resource sources = presentSources(resolved.references) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   resource blocks = presentBlocks(resolved.artifact.render_model) when readerPage != "" as shape DisplayBlock[] else empty()
-  derive articleTitle = resolved.publication.title != "" ? resolved.publication.title : current.title
+  derive matchingHeadline = match listings.concat(tracks).filter(row => row.route == readerPage && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
+  derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
   derive versionLine = resolved.version.revision > 0 ? `ARTICLE v${resolved.version.revision} · ${resolved.artifact.body_doc.schema}${readerClipVersion > 0 ? ` · CLIP v${readerClipVersion}` : ""}` : ""
 
   action seedNow:

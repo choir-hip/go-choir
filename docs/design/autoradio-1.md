@@ -410,3 +410,7 @@ Play next on an upcoming story, keeping its verified clip choice when
 present. For stories outside the radio feed, identify the new item as a
 summary or headline. Show the current and next positions in place.
 Do not change playing or paused intent. Preserve queue order otherwise.
+
+A missing article title may use a front or queue headline only for the
+same route. Otherwise show “Untitled story”. A change on air must never
+supply another story’s headline to the open reader.

@@ -43,3 +43,12 @@ from the public API may change response bytes even for a pinned article.
 export SAMPLE="$HOME/.local/share/choir/observations/paper28-1055"
 node --input-type=module < docs/evidence/exact3-clean-journey-2026-12-27/pinned-sources.mjs.txt
 ```
+
+### Headline identity
+
+For an empty or whitespace-only publication title the reader takes a
+same-route headline from the listing or queue, then “Untitled story”.
+Previously the on-air title could identify unrelated text. The empty-title
+row 14 case failed against the previous build and passed in the full offline
+Chromium suite. All 19 Bun tests passed. Public incidence is unknown.
+Revert this client change to undo.
