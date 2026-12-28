@@ -200,11 +200,17 @@ try {
   }
 
   // A host ignoring Range must not become the player's source.
-  {
+  // Also deny voice assets for a headline-only story. The failed narration
+  // must leave Retry available without recursively offering itself.
+  for (const denyVoice of [false, true]) {
     const context = await browser.newContext();
     const page = await fixturePage(context);
     const bare = '/pub/texture/refusal';
     const story = { title: 'Refusal', dek: 'A local library is staying open later this evening.', latest_revision: 1, route: { bare, permalink: bare + '/v1' } };
+    if (denyVoice) {
+      story.dek = '';
+      await page.route(base + '/mesm-tts/**', r => r.abort());
+    }
     const clip = { fingerprint, clip_id: 'refusal', story: { route: bare, version: 1, title: story.title }, show: 'Show', episode_title: 'Episode', audio_url: 'https://media.example/audio.mp3', duration_seconds: 120, start: 10, end: 40, quote: 'Quote' };
     const following = {...story, title:'Following', route:{bare:bare+'-next', permalink:bare+'-next/v1'}};
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story, following] } }));
@@ -216,6 +222,21 @@ try {
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 5000 });
     check(await page.locator('audio').count() === 0, 'ignored Range refused without episode playback');
+    if (denyVoice) {
+      check(await page.getByTestId('radio-read-summary').innerText() === 'Play headline',
+        'empty dek offers a headline');
+      await page.getByTestId('radio-read-summary').click();
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid="radio-onair-show"]')?.textContent === 'Headline' &&
+        document.querySelector('[data-testid="radio-status"]')?.textContent === 'Failed',
+        null, {timeout:10000});
+      check(await page.getByTestId('radio-read-summary').count() === 0 &&
+        await page.getByTestId('radio-retry-track').isVisible() &&
+        await page.locator('audio').count() === 0 && refusedRequests === 1,
+        'missing narration offers only retry without another episode request');
+      await context.close();
+      continue;
+    }
     await page.getByTestId('radio-read-summary').click({timeout:2000});
     await page.waitForFunction(() => {
       const a = document.querySelector('audio');

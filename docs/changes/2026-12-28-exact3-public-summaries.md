@@ -38,3 +38,8 @@ passed with 11 unit tests and 34 Chromium checks, including a host ignoring
 Range, one episode request, new labels and automatic advance with one
 Heard entry. The build reported 115 warnings. No live host or device
 proof. Revert the summary choice commit to undo it.
+
+A [second run](../evidence/exact3-clean-journey-2026-12-27/headline-refusal-20261228.log)
+passed 37 Chromium checks. With no dek and voice assets blocked, choosing
+the headline after an excerpt refusal showed Retry, cleared the narration
+offer and made no further episode request.
