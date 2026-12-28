@@ -106,3 +106,12 @@ Earlier disposable stores with configured questions lack this binding and
 will refuse reopen. Keep them intact and use fresh paths for a new replay.
 No live migration or activation. Revert this correction to restore the
 previous scope calculation.
+
+### Repeated trajectory creation
+
+GuestTx now checks the complete serialized trajectory when its ID exists.
+It previously compared only identity, kind, status and subject refs.
+Omitted creation and update times reuse the stored values. Sixteen staged
+and committed conflict assertions failed before the correction and passed
+after it, together with the full newsroom suite. This does not establish
+isolation against a concurrent writer. Revert this correction to undo it.

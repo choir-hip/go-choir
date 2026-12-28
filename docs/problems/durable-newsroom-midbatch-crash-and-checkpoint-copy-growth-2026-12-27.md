@@ -79,3 +79,12 @@ The original scope covered neither. A changed question under an existing
 key can change future casts despite a matching checkpoint. Require a
 scope refusal for that case, preserve order independence and accept
 edits to unused answers. This covers offline test stores only.
+
+## Staged trajectory identity
+
+CreateTrajectoryIfAbsent compared a subset of the record, so two different
+lifecycle or settlement histories could be acknowledged as identical.
+Exercise changed settlement rules, versions, sequences, terminal refs and
+timestamps both before and after commit. Omitted generated timestamps on
+a retry should reuse the original values. Refusals must leave the original
+record readable.

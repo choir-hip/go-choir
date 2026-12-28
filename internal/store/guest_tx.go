@@ -221,13 +221,6 @@ func (tx *GuestTx) CreateTrajectoryIfAbsent(ctx context.Context, rec types.Traje
 	if rec.Status == "" {
 		rec.Status = types.TrajectoryLive
 	}
-	now := time.Now().UTC()
-	if rec.CreatedAt.IsZero() {
-		rec.CreatedAt = now
-	}
-	if rec.UpdatedAt.IsZero() {
-		rec.UpdatedAt = now
-	}
 	suffix := objectgraph.StableSuffixFromKey(rec.TrajectoryID)
 	canonicalID, err := objectgraph.BuildCanonicalID(ogKindTrajectory, rec.OwnerID, suffix)
 	if err != nil {
@@ -241,17 +234,35 @@ func (tx *GuestTx) CreateTrajectoryIfAbsent(ctx context.Context, rec types.Traje
 		if strings.TrimSpace(existingRec.OwnerID) != rec.OwnerID || strings.TrimSpace(existingRec.ComputerID) != rec.ComputerID {
 			return types.TrajectoryRecord{}, fmt.Errorf("%w: trajectory %s scope mismatch", ErrConcurrentStateChange, rec.TrajectoryID)
 		}
-		if existingRec.TrajectoryID != rec.TrajectoryID || existingRec.Kind != rec.Kind || existingRec.Status != rec.Status {
-			return types.TrajectoryRecord{}, fmt.Errorf("%w: trajectory %s content conflicts with existing trajectory", ErrConcurrentStateChange, rec.TrajectoryID)
+		// Retry omitted timestamps against the original generated values. Every
+		// explicit field must match the complete persisted representation.
+		if rec.CreatedAt.IsZero() {
+			rec.CreatedAt = existingRec.CreatedAt
 		}
-		before, _ := json.Marshal(existingRec.SubjectRefs)
-		after, _ := json.Marshal(rec.SubjectRefs)
+		if rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = existingRec.UpdatedAt
+		}
+		before, err := json.Marshal(existingRec)
+		if err != nil {
+			return types.TrajectoryRecord{}, err
+		}
+		after, err := json.Marshal(rec)
+		if err != nil {
+			return types.TrajectoryRecord{}, err
+		}
 		if !bytes.Equal(before, after) {
-			return types.TrajectoryRecord{}, fmt.Errorf("%w: trajectory %s subject refs conflict with existing trajectory", ErrConcurrentStateChange, rec.TrajectoryID)
+			return types.TrajectoryRecord{}, fmt.Errorf("%w: trajectory %s content conflicts with existing trajectory", ErrConcurrentStateChange, rec.TrajectoryID)
 		}
 		return existingRec, nil
 	} else if !errors.Is(err, objectgraph.ErrNotFound) {
 		return types.TrajectoryRecord{}, err
+	}
+	now := time.Now().UTC()
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = now
+	}
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = now
 	}
 	bodyJSON, err := json.Marshal(rec)
 	if err != nil {
