@@ -25,7 +25,7 @@ Sources:
                    newest row that carries it; zero is a flag
   wedge lines      guest console.log* under vm-state/<paper vm> (sudo grep -a):
                    "computer event appender: wedge began|continues|cleared"
-  snapshot         control DB table computer_snapshot_roots
+  snapshot         control DB tables computer_snapshot_roots and computer_event_heads
 """
 import calendar
 import json
@@ -129,7 +129,10 @@ def parse_snapshot(text, now):
         parts = ln.split("|")
         if len(parts) >= 4 and parts[3].strip().isdigit():
             created = int(parts[3])
-            return {"root": parts[0][:12], "head_sequence": int(parts[1]) if parts[1].isdigit() else None,
+            root_seq = int(parts[1]) if parts[1].isdigit() else None
+            head = int(parts[4]) if len(parts) >= 5 and parts[4].isdigit() else None
+            return {"root": parts[0][:12], "head_sequence": root_seq,
+                    "tail_events": head - root_seq if head is not None and root_seq is not None else None,
                     "chunk_count": int(parts[2]) if parts[2].isdigit() else None,
                     "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(created)),
                     "age_h": (now - created) / 3600.0}
@@ -214,6 +217,8 @@ def render(r):
     if s:
         o.append("paper snapshot root %s at %s (head_sequence %s, %s chunks), age %.1f h"
                  % (s["root"], s["created_at"], s["head_sequence"], s["chunk_count"], s["age_h"]))
+        tail = s.get("tail_events")
+        o.append("paper tape head minus snapshot: " + ("unknown" if tail is None else "%d events" % tail))
     else:
         o.append("paper snapshot root: none in the control DB")
     o.append("FLAGS: " + ("; ".join(r["flags"]) if r["flags"] else "none"))
@@ -234,7 +239,7 @@ echo "##WEDGE"
 sudo -n sh -c 'grep -a -h -o "computer event appender: wedge [a-z]*" /var/lib/go-choir/vm-state/@VM@/console.log*; echo "rc=$?"' 2>/dev/null |
   awk '/^rc=/ { print; next } { c[$0]++ } END { for (k in c) print c[k], k }'
 echo "##SNAPSHOT"
-sudo -n -u postgres psql -d control -At -c "select left(root,12), head_sequence, coalesce(json_array_length(chunks::json),0), extract(epoch from created_at)::bigint from computer_snapshot_roots where computer_id = '@COMPUTER@' order by created_at desc limit 1" 2>/dev/null
+sudo -n -u postgres psql -d control -At -c "select left(root,12), head_sequence, coalesce(json_array_length(chunks::json),0), extract(epoch from created_at)::bigint , (select h.sequence from computer_event_heads h where h.computer_id = r.computer_id) from computer_snapshot_roots r where r.computer_id = '@COMPUTER@' order by created_at desc limit 1" 2>/dev/null
 echo "##END"
 """.replace("@CHUNKS@", CHUNKS_KEY.replace(".", "[.]")).replace("@RECEIPTS@", RECEIPTS_KEY.replace(".", "[.]")).replace("@VM@", PAPER_VM).replace("@IMG@", IMG_KEY.replace(".", "[.]")).replace("@COMPUTER@", PAPER_COMPUTER)
 

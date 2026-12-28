@@ -202,6 +202,16 @@ check "S3 drain 1 h = 0.25 GiB/h" '[ "$(jq_ "round(d[\"drain_gib_per_h\"][\"1h\"
 check "S3 drain 6 h = 0.25 GiB/h" '[ "$(jq_ "round(d[\"drain_gib_per_h\"][\"6h\"],2)")" = 0.25 ]'
 check "S4 footprint chunks 150 GiB, data image 52 GiB" '[ "$(jq_ "round(d[\"paper\"][\"chunks_gib\"])")" = 150 ] && [ "$(jq_ "round(d[\"paper\"][\"data_img_gib\"])")" = 52 ]'
 check "S5 snapshot head sequence and age 3 h" '[ "$(jq_ "d[\"snapshot\"][\"head_sequence\"]")" = 10978774 ] && [ "$(jq_ "round(d[\"snapshot\"][\"age_h\"],1)")" = 3.0 ]'
+# S5b: legacy reports have unknown tail, ahead roots retain their sign.
+python3 - "$storage" <<'PYTAIL'
+import runpy,sys
+parse=runpy.run_path(sys.argv[1])["parse_snapshot"]
+row="root|100|5|1"
+assert parse(row,20)["tail_events"] is None
+for head,want in [("120",20),("90",-10),("100",0),("",None),("bad",None)]:
+    assert parse(row+"|"+head,20)["tail_events"]==want
+PYTAIL
+check "S5b signed snapshot distance or unknown" "test $? -eq 0"
 check "S6 healthy: no flags, exit 0" '[ "$(jq_ "len(d[\"flags\"])")" = 0 ] && [ "$(cat "$root/rc")" = 0 ]'
 runstore
 check "S1 human report names free space and the snapshot" 'grep -q "77926 MiB" "$root/out" && grep -q "snapshot" "$root/out"'
