@@ -52,9 +52,10 @@ final class VoiceController: @unchecked Sendable {
         guard option.canPreview(withMesmCast: MesmResources.availableVoices()) else {
             throw LabError.unavailable("This voice is missing from the installed app.")
         }
-        let producer = rt.audio.voiceToken()
+        let request = rt.audio.voiceToken()
         let t0 = DispatchTime.now()
         await rt.start(virtual: false)                            // does nothing when the radio is already running
+        guard let producer = rt.audio.bindAfterStartup(request) else { throw CancellationError() }
         var cfg = rt.configuration
         cfg.set(.voice, option.setting)
         let voice = try rt.registry.make(.voice, as: Voice.self, cfg)

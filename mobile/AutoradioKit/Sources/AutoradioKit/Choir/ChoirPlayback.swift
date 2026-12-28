@@ -6,10 +6,12 @@ import Foundation
     let app: ChoirApp
     var continuity: PlaybackContinuity?
     public let remote = RemoteAudioPlayer()
+    private var resumeID = 0
 
     public init(app: ChoirApp) { self.app = app }
 
     public func speak(documentID: String, entryID: String, title: String, kind: String, paragraphs: [String], source: String, artwork: String, voice: String) async -> Bool {
+        resumeID &+= 1
         remote.stop()
         app.runtime.player.setArtwork(artwork, forDocument: documentID)      // before the document is set, so the first lock-screen publish already has the picture (or the app icon)
         return await app.speakSegment(documentID: documentID, entryID: entryID, title: title, kind: kind, paragraphs: paragraphs, source: source, voice: voice)
@@ -58,18 +60,20 @@ import Foundation
     public func endSpokenAfterCurrentBlock() { app.runtime.player.endAfterCurrentBlock() }
 
     public func playRemote(url: URL, title: String, show: String, start: Double?, end: Double?, artwork: String, initiallyPaused: Bool) async -> Bool {
+        resumeID &+= 1
         stopSpoken()                                    // the programme's voice stops (the listener's pause is not touched)
         return await remote.play(url: url, title: title, show: show, start: start, end: end, rate: BarTracker.shared.speed, generation: 0, artworkURL: artwork, initiallyPaused: initiallyPaused)
     }
 
     public func remoteDuration(url: URL, deadline: TimeInterval) async -> Double? { await remote.duration(of: url, deadline: deadline) }
-    public func pauseRemote() { continuity?.readerTapped(); remote.pause() }
+    public func pauseRemote() { resumeID &+= 1; continuity?.readerTapped(); remote.pause() }
     public func resumeRemote() {
         continuity?.readerTapped()
-        let rt = app.runtime, r = remote
-        Task { @MainActor in await rt.ensureSessionReady(reason: "resume remote audio"); r.resume() }     // the session first: it may be dead after the background
+        resumeID &+= 1
+        let ticket = resumeID, rt = app.runtime, r = remote
+        Task { @MainActor [weak self] in await rt.ensureSessionReady(reason: "resume remote audio"); if self?.resumeID == ticket { r.resume() } }     // the session first: it may be dead after the background
     }
-    public func stopRemote() { remote.stop() }
+    public func stopRemote() { resumeID &+= 1; remote.stop() }
     public func seekRemote(by seconds: Double) { remote.seek(by: seconds) }
     public func seekRemote(to seconds: Double) { remote.seek(to: seconds) }
     public func clearRemoteEnd() { remote.clearEnd() }

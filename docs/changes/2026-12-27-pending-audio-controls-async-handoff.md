@@ -18,3 +18,13 @@ the engine still owns that generation. HTTP worker detachment and interruption
 are serialized. The Web regression failed before the change. Both Web deck
 suites passed afterward (59 tests). Native tests queued, device proof pending.
 Revert this follow-up to undo it.
+
+Session readiness follow-up. Keep Pause through session refusal and retry an
+unloaded item on resume. A superseded remote resume cannot restart the player.
+Only before preview synthesis, bind to the node established by startup while
+preserving explicit-stop and account checks. Web retries a refused metadata
+seek on canplay. The queue preserves the entire reply when enqueue starts an
+item. Both Web regressions failed first, then 159 affected Bun tests passed.
+On the parent candidate, 113 distinct Swift and 82 JVM tests passed. Native
+tests for these additional cases are queued. No device claim. Revert this
+follow-up to undo it.

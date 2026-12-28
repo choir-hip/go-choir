@@ -34,3 +34,10 @@ Previous needs the fingerprint before continuation and the measured offset
 afterward. Suspend a fake episode start to test pending Previous and relative
 seek, including a stop before the attempt returns. A pooled HTTP worker must
 also detach from its attempt before that attempt can interrupt another job.
+
+Further boundary cases. The first metadata event may reject a seek. An
+enqueue can also start playback and change the returned journal. A session
+refusal must preserve listener Pause, and resuming an unloaded item must
+retry admission. A preview's own cold engine start may replace its output
+node without changing the listener or account. Separate explicit stops from
+node invalidation while binding that first stream.

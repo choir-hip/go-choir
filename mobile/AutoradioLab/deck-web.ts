@@ -1039,18 +1039,19 @@ class WebDeckImpl implements WebDeck {
     });
     on('error', () => advanceOrFinish());
     on('timeupdate', () => { const c = this.current; if (c) this.checkAudioEnd(c); });
-    on('loadedmetadata', () => {
+    const applyPendingPosition = (): void => {
       const c = this.current;
       if (!c) return;
       if (el) applyAudioSpeed(el, this.curSpeed);
       if (!cur.awaitingEpisodeMetadata) return;
       try {
         if (el && (cur.pendingSeek !== undefined || Number(el.currentTime) === 0)) el.currentTime = cur.pendingSeek ?? startSeconds;
-      } catch { /* the browser may still refuse a seek */ } finally {
-        cur.awaitingEpisodeMetadata = false;
-        cur.pendingSeek = undefined;
-      }
-    });
+      } catch { return; }
+      cur.awaitingEpisodeMetadata = false;
+      cur.pendingSeek = undefined;
+    };
+    on('loadedmetadata', applyPendingPosition);
+    on('canplay', applyPendingPosition);
     cur.cleanup = () => { for (const f of cleanups) { try { f(); } catch { /* gone */ } } };
     cur.elapsed = startSeconds;
     cur.since = deckRunning(this.why) ? this.now() : null;

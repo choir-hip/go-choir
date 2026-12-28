@@ -170,6 +170,15 @@ final class MesmVoiceNativeTests: XCTestCase {
         }
     }
 
+    func testPreviewCanBindAfterStartupButNeverAfterExplicitStop() {
+        let audio = virtualAudio()
+        let request = audio.voiceToken()
+        audio.interrupted()
+        XCTAssertNotNil(audio.bindAfterStartup(request))
+        audio.stopVoice()
+        XCTAssertNil(audio.bindAfterStartup(request))
+    }
+
     func testLateProducerCannotEnterAfterResetOrInterruption() async {
         let p = player(VoiceLog(), voice: StageSetting(id: "rec-voice"), doc: ProgrammeDocument(id: "prior", title: "", blocks: []))
         let before = p.audio.voiceToken()

@@ -337,6 +337,7 @@ public final class LiveAudio: @unchecked Sendable {
     // generation to continue the same programme from its frozen offset.
     private let programmeStops = Locked<Int>(0)
     private var voiceStops = 0 // engineGate
+    private var explicitVoiceStops = 0
     private var streams: [UUID: Task<Void, Never>] = [:]
 
     private func invalidateVoiceStreams() {
@@ -356,6 +357,7 @@ public final class LiveAudio: @unchecked Sendable {
     public func stop() {
         engineGate.lock(); defer { engineGate.unlock() }
         programmeStops.write { $0 &+= 1 }
+        explicitVoiceStops &+= 1
         invalidateVoiceStreams()
         wantPlaying = false
         if virtual { running = false; micActive = false; virtualPaused = true; releaseWaiters(); return }
@@ -630,6 +632,7 @@ public final class LiveAudio: @unchecked Sendable {
     // MARK: Playing
 
     public struct VoiceToken: Sendable {
+        fileprivate let explicitStop: Int
         fileprivate let stop: Int
         fileprivate let account: Int
         fileprivate let epoch: Int
@@ -638,7 +641,16 @@ public final class LiveAudio: @unchecked Sendable {
 
     public func voiceToken(account: Int = AccountWipe.generation, epoch: Int = TurnGate.shared.epoch) -> VoiceToken {
         engineGate.lock(); defer { engineGate.unlock() }
-        return VoiceToken(stop: voiceStops, account: account, epoch: epoch)
+        return VoiceToken(explicitStop: explicitVoiceStops, stop: voiceStops, account: account, epoch: epoch)
+    }
+
+    // Only a not-yet-started preview may bind to the node created by start().
+    // Never renew an explicit stop, account generation or sign-out epoch.
+    public func bindAfterStartup(_ request: VoiceToken) -> VoiceToken? {
+        engineGate.lock(); defer { engineGate.unlock() }
+        guard !Task.isCancelled, explicitVoiceStops == request.explicitStop,
+              request.account == AccountWipe.generation, TurnGate.shared.admits(request.epoch) else { return nil }
+        return voiceToken(account: request.account, epoch: request.epoch)
     }
 
     func commitVoiceFrame(_ token: VoiceToken, schedule: () -> Void) -> Bool {
@@ -730,6 +742,7 @@ public final class LiveAudio: @unchecked Sendable {
     /// Stop the voice node at once and release whoever waits on it (the listener spoke over the radio).
     public func stopVoice() {
         engineGate.lock(); defer { engineGate.unlock() }
+        explicitVoiceStops &+= 1
         invalidateVoiceStreams()
         if !virtual && running { voiceNode.stop() }
         releaseVoiceWaiters()

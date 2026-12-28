@@ -920,6 +920,17 @@ final class DeckTests: XCTestCase {
     }
 
     // 8
+    func testPauseDuringSessionRefusalRequiresExplicitResume() async {
+        let (d, e) = makeDeck()
+        d.sessionReady = { _ in d.listenerPaused(); return "busy" }
+        _ = await d.play(speech("held"))
+        XCTAssertEqual(d.why, .pausedListener)
+        XCTAssertTrue(e.speaks.isEmpty)
+        d.sessionReady = { _ in nil }
+        await d.resumed()
+        XCTAssertEqual(e.speaks, ["speak:held"])
+    }
+
     func test08_TheSessionCannotBeTakenSoTheItemStaysOnAirWithNoOutcome() async {
         let (d, e) = makeDeck()
         var tries = 0

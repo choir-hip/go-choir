@@ -117,3 +117,10 @@ describe('D7 an entry the desk rewrote while the deck held it is handed over aga
     expect(heldPlan(['a', 'b'], [a, it('b')], undefined, new Map())).toEqual({ keep: 2, enqueue: [] });         // an item the deck holds that was not handed over by this process: kept
   });
 });
+
+test('enqueue returns the whole state when the deck starts its first item', async () => {
+  const port = fakeDeck({});
+  const started = state({ item: 'a', why: 'playing', seq: 5, held: [] });
+  port.enqueue = async () => started;
+  expect(await syncHeld(port, [item({ id: 'a', kind: 'speech', paragraphs: 'words' })])).toEqual(started);
+});

@@ -358,7 +358,15 @@ describe('C6 Keep listening continues the episode at the measured end', () => {
     expect((await r.deck.state()).seconds).toBe(40);
     await r.deck.act('seekBy', 5);
     ep.currentTime = 0;
+    let actual = 0, refuse = true;
+    Object.defineProperty(ep, 'currentTime', { get: () => actual, set: (n: number) => {
+      if (refuse) throw new Error('not seekable yet');
+      actual = n;
+    } });
     ep.emit('loadedmetadata');
+    expect((await r.deck.state()).seconds).toBe(45);
+    refuse = false;
+    ep.emit('canplay');
     expect(ep.currentTime).toBe(45);
     await r.deck.act('seekTo', 0);
     expect(ep.currentTime).toBe(0);

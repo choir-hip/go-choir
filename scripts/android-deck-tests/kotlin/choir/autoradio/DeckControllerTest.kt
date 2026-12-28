@@ -307,6 +307,16 @@ class DeckControllerTest {
         assertEquals("releaseSession", r.engine.calls.last())
     }
 
+    @Test fun pauseAfterSessionRefusalStillLoadsItemOnResume() = runBlocking {
+        val r = rig(foreground = { false })
+        r.engine.prepareOk = false
+        assertFalse(r.deck.play(speech("held")))
+        r.deck.act("pause")
+        r.engine.prepareOk = true
+        r.deck.act("resume")
+        assertTrue(r.engine.calls.contains("speak:held"))
+    }
+
     @Test fun aBackgroundRefusalWaitsForTheForegroundAndThenRetriesOnce() = runBlocking {
         var fg = false
         val r = rig(foreground = { fg })

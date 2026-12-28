@@ -296,7 +296,7 @@ class DeckController(
             val item = current
             if (item == null) { why = DeckWhy.EMPTY; changed(); null }
             else {
-                held = why == DeckWhy.HELD_SESSION || why == DeckWhy.HELD_ENGINE; heldAt = generation
+                held = attempts > 0 || why == DeckWhy.HELD_SESSION || why == DeckWhy.HELD_ENGINE; heldAt = generation
                 why = DeckWhy.PLAYING; systemCause = ""; systemMayResume = false
                 noteLocked("remote", command = "play"); changed(); item
             }
@@ -308,7 +308,8 @@ class DeckController(
         // The service can have let the player go without an item: prepare again, and start if the
         // player is empty (the engine's `play` is the only thing that installs media items).
         val ready = try { engine.prepareSession() } catch (_: Exception) { false }
-        if (ready) engine.resume() else begin(item, generation)
+        if (heldAt != generation || current?.id != item.id || why != DeckWhy.PLAYING) return
+        if (ready) engine.resume() else begin(item, heldAt)
     }
 
     suspend fun systemPaused(routeLost: Boolean = false, transient: Boolean = false) {
@@ -327,7 +328,9 @@ class DeckController(
             if (why == DeckWhy.PAUSED_SYSTEM && (!systemMayResume || systemCause != "interruption")) return@withLock null
             noteLocked("system", command = "interruption-ended")
             if (why == DeckWhy.PAUSED_SYSTEM) {
-                why = DeckWhy.PLAYING; systemCause = ""; systemMayResume = false; changed(); resumeEngine = true
+                why = DeckWhy.PLAYING; systemCause = ""; systemMayResume = false; changed()
+                if (attempts > 0) return@withLock current?.let { it to generation }
+                resumeEngine = true
                 return@withLock null
             }
             current?.let { it to generation }
@@ -575,6 +578,7 @@ class DeckController(
         }
         val live = mutex.withLock {
             if (mine != generation || current?.id != item.id) return@withLock false
+            if (why == DeckWhy.PAUSED_LISTENER || why == DeckWhy.PAUSED_SYSTEM) { attempts += 1; return@withLock false }
             if (why == DeckWhy.HELD_SESSION) noteLocked("system", command = "session-back")
             attempts = 0; why = DeckWhy.PLAYING; changed()
             true
@@ -687,6 +691,7 @@ class DeckController(
     }
 
     private fun holdLocked(item: DeckItem) {
+        if (why == DeckWhy.PAUSED_LISTENER || why == DeckWhy.PAUSED_SYSTEM) { attempts += 1; return }
         if (why != DeckWhy.HELD_SESSION) noteLocked("system", command = "session-held")
         why = DeckWhy.HELD_SESSION; attempts += 1; changed()
         logLocked("session-held")

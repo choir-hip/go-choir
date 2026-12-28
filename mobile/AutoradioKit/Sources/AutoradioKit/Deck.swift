@@ -656,6 +656,11 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
     public func resumed() async {
         guard let c = current else { await playOn(); return }
         why = .playing; note(remote: "play")
+        if attempts > 0 {
+            retryTask?.cancel(); retryTask = nil
+            if startingGeneration == nil { _ = await begin(c) }
+            return
+        }
         if c.kind == "audio" { engine?.resumeRemote() } else { engine?.resumeSpoken() }
         changed()
     }
@@ -778,7 +783,9 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
             return false
         }
         guard my == generation, current?.id == item.id, let engine else { return false }
-        if why == .heldSession { note(system: "session-back") }
+        if startPaused && item.kind == "speech" { attempts += 1; return false }
+        if attempts > 0 { note(system: "session-back") }
+        attempts = 0
         if why == .heldSession || why == .playing { why = .playing }      // preserve a pause set during the async start
         var ok = false
         if item.kind == "audio", !item.clipRecord.isEmpty {
@@ -899,6 +906,7 @@ public struct DeckSnapshot: Codable, Equatable, Sendable {
 
     /// The session cannot be taken: the item stays on air, held, no outcome; tried again at 1, 2, 4, 8, 15 s.
     private func hold(_ item: DeckItem, why reason: String) {
+        if startPaused { attempts += 1; changed(); return }
         if why != .heldSession { note(system: "session-held") }
         why = .heldSession
         attempts += 1

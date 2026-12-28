@@ -1082,10 +1082,10 @@ export class RadioRuntime {
       try {
         const current = () => epoch === this.epoch && heldVoiceSignature === this.voiceSignature;
         const snapshot = this.deckState;
-        const held = await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
+        const updated = await syncHeld(this.deck, wanted, this.heldSent, freshDeck ? this.deckState?.held : undefined, current);
         if (epoch !== this.epoch) return;
         if (current()) {
-          if (held && snapshot && snapshot === this.deckState) this.deckState = { ...snapshot, held };
+          if (updated && snapshot === this.deckState) this.deckState = updated;
           this.voiceChanged = false;
           return;
         }
