@@ -52,3 +52,17 @@ Previously the on-air title could identify unrelated text. The empty-title
 row 14 case failed against the previous build and passed in the full offline
 Chromium suite. All 19 Bun tests passed. Public incidence is unknown.
 Revert this client change to undo.
+
+### Open the published revision
+
+The article footer now provides a browser link to the displayed version
+instead of only printing a path. A single public Texture slug, a positive
+integer revision and the corresponding exact permalink must agree. Open in
+a separate tab with opener and referrer isolation. The link can also be
+copied using browser controls. No clipboard permission or native share API.
+Other slug forms stay plain text.
+
+All 20 Bun tests and 105 offline Chromium checks passed. A public front
+permalink returned HTML with HTTP 200 at the same address. The public
+browser check compares the link with the displayed path and requested
+story. Revert this client change to remove the link.

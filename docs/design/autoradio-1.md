@@ -419,3 +419,7 @@ Offer the same Play next action in the open article when a matching Paper
 row is available. Keep the reader open, preserve the queue and radio intent
 as for Paper, and return focus to Back after success. Label summaries
 and headlines explicitly. This does not read the full article.
+
+Expose a normal link to the exact public article revision. Readers can
+copy it with the browser or open a separate tab without leaving radio.
+Require the same route and revision, and keep unverified addresses inert.

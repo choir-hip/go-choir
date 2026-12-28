@@ -197,3 +197,11 @@ export function presentSources(refs: ArticleReference[] | null): ReaderSource[] 
     .sort((a,b) => (a.ordered[0] ?? Infinity) - (b.ordered[0] ?? Infinity))
     .map(({ordered, ...page}) => ({...page, numbers: ordered.join(', ')}));
 }
+
+// Match the public producer's versionPermalink for a single canonical slug.
+export function revisionLink(bare: string, permalink: string, revision: number): string {
+  if (!Number.isSafeInteger(revision) || revision < 1 ||
+      !/^\/pub\/texture\/[a-zA-Z0-9_-]+$/.test(bare) ||
+      permalink !== bare + '/v' + revision) return '';
+  return 'https://choir.news' + permalink;
+}

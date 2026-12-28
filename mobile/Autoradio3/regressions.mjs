@@ -754,6 +754,7 @@ try {
     check(v.includes('ARTICLE v4') && v.includes('CLIP v3'), 'version: reader shows resolved article v4 and clip source v3');
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
+    check(await page.getByTestId('reader-revision-link').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v4' && a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener')), 'article link pins the resolved revision in a separate isolated tab')
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     if (prefix) {
       check(new URL(page.url()).pathname === prefix+'/read', 'reader stays under the preview base');

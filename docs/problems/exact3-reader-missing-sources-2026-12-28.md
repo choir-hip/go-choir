@@ -97,3 +97,11 @@ This can put the on-air story's headline above unrelated text. Exercise an
 empty resolved title on row 14 while another story is selected. Prefer a
 matching listing, then a matching queue title, then a neutral heading.
 Frequency in public data is unknown.
+
+### Sharing a revision
+
+The footer prints a path but offers no link. The browser address tracks
+the latest story, which can change after sharing. Require the server's
+versionPermalink shape and exact revision agreement. Refuse other origins,
+path traversal, query strings and mismatched versions. Native sharing
+remains a separate requirement.

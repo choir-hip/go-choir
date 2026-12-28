@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prepareClips, presentBlocks, presentSources } from './app.ts';
+import { revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -98,4 +98,14 @@ test('published source context keeps real titles and uses a host-only excerpt on
   expect(first.excerpt).toBe('The measured gain was 175 ms.');
   expect(second.title).toBe('Measurements');
   expect(second.excerpt).toBe('A test on 640 CPUs. The measured gain was 175 ms.');
+});
+
+test('public revision links require an exact route and positive revision', () => {
+  const bare = '/pub/texture/story-1';
+  expect(revisionLink(bare, bare+'/v4', 4)).toBe('https://choir.news'+bare+'/v4');
+  for (const route of ['//elsewhere', '/pub/texture/..', '/pub/texture/a?b', '/pub/texture/%2e%2e', '/pub/texture/a/b']) {
+    expect(revisionLink(route, route+'/v4', 4)).toBe('');
+  }
+  for (const rev of [0,-1,1.5,Infinity]) expect(revisionLink(bare,bare+'/v'+rev,rev)).toBe('');
+  for (const path of [bare+'/v3',bare+'/v04',bare+'/v4#x','/pub/texture/other/v4']) expect(revisionLink(bare,path,4)).toBe('');
 });

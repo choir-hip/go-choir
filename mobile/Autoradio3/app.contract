@@ -325,6 +325,7 @@ component App:
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
   derive playLabel = playing ? "Pause the radio" : "Play the radio"
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
+  resource revisionUrl = revisionLink(readerPage, resolved.route.permalink, resolved.version.revision) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
   resource sources = presentSources(resolved.references) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   resource blocks = presentBlocks(resolved.artifact.render_model) when readerPage != "" as shape DisplayBlock[] else empty()
   derive matchingHeadline = match listings.concat(tracks).filter(row => row.route == readerPage && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
@@ -873,6 +874,9 @@ component App:
                                 text source.title class=theme.read font-size=(18 * readingScale) color=theme.fg
                                 if source.excerpt != "":
                                   text source.excerpt class=theme.read font-size=(16 * readingScale) color=theme.muted
+                        if revisionUrl != "":
+                          link href=revisionUrl target="_blank" rel="noopener noreferrer" testId="reader-revision-link" aria-label=`Open article version ${resolved.version.revision} in a new tab` color=theme.accent min-height=44:
+                            text `Open version ${resolved.version.revision} ↗` font-family="system-ui" font-size=16
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
       // Persistent player bar while reading: playback never depends on the reader view.
