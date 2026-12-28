@@ -310,8 +310,8 @@ owner_rulings:
 now:
   status: working
   slice: 'K26'
-  source_ref: origin/main eee3287611
-  deploy_identity: staging and Paper 4b343dc37fdf
+  source_ref: origin/main 1bd034a614
+  deploy_identity: staging 2faa2cfcbd79, Paper 382dca68378d, health OK on December 28
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
     id: K26-C42
@@ -332,9 +332,9 @@ now:
   belief:
     believed_state: Two separate disposable fixtures showed shared Exact can carry an editable article mock across Web/iPhone/Moto (with fixture boundary checks) and preserve an inbox draft, input focus/caret and real-tone playback across incoming layout changes v1→v2→v3 and an interrupted pending layout request on all three targets. Port Carrier remains a disposable spike, never Autoradio 1 or a Texture model; fixture mocks are not product design.
     main_uncertainty: Remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and actual product design from canonical Texture and the revised Autoradio spec are separate, unproved by these fixtures.
-    next_observation: M2 inbox retained draft and focus. Moto playback sampled only. Retrospective observation excluded from readiness judgments (iPhone programmatic controls and retained test bundle ID for permission; Moto real touches, Stop tone clipped by fixture row, uiautomator idle failed during continuous playback; real tone via WebAudio/AVAudioPlayer/MediaPlayer). M2 fixture work stops; no production edits.
+    next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio/inbox mocks are not product design.
-  next_action: Verify Mesm rotation on a signed iPhone and complete the Exact 2 v1.2 release with fresh Rothko screenshots, video and release notes. Resume clean Exact 3 at submission readiness and track Apple approval and public availability in parallel.
+  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Track Apple review and public availability independently.
 receipts: []
 ---
 
@@ -401,7 +401,7 @@ launch.
 ## Active
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
-Prepare iOS 1.2 for submission under [the release workflow](../ship/release-workflow.md). When 1.2 is ready to submit, resume clean Exact 3 under K26. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
+Apple has [iOS 1.2 build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) for review with automatic release after approval. Clean Exact 3 is active now. Build the replacement in `mobile/Autoradio3` and verify the [release inventory](../design/autoradio-1.md#release-inventory) against Exact 2. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 
