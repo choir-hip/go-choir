@@ -115,3 +115,14 @@ The playing-bar-20261228 log records 144 packaged Chromium checks including
 the persistent Paper button during playback (44px content plus borders).
 Both logs are in docs/evidence/exact3-clean-journey-2026-12-27. Revert and republish
 the previous preview to undo.
+
+### Apple excerpt handoff check
+
+Run apple-cut-20261228.sh.txt under docs/evidence/exact3-clean-journey-2026-12-27
+from the lane root under the Mac build lock with EXACT3 pointing to the
+pinned checkout. It uses a temporary home, the existing Web noise fixture,
+the real Swift decoder and the pinned Apple player URL method. Selected
+output in apple-cut-20261228.log records one read, a 7.3 second shift
+and 30.093 seconds of media. The raw file address and discarded app
+address were refused. This replaces an assumption about path support.
+No real network, audible playback or device proof. Revert the check to undo.

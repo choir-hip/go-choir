@@ -1,0 +1,8 @@
+Source 2f27d20ee97dd33523850d196ff5be60356197f5
+30700ec5fde2dc4e27f1eac57a84d56a1653fc873a20401b3c0f1956c85f1759  mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipLocator.swift
+769933b2eb301ae68f79ef0359bbfd5b7747d7e5f70ef2f23b6171894ed93d53  mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipFingerprint.swift
+18219674932b6c59af1910a9a6bb7da077180f1b158d3a694d628e6e20a1bc83  mobile/Autoradio3/shifted-fixture.ts
+Exact f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8
+resolved true same path false raw refused true
+reads 1 shift 7.300000000000001 duration 30.093061224489794 bytes 481489
+PASS missing fingerprint, range, relocated cut, app URL, raw URL refusal, PCM decode and discard

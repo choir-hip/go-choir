@@ -93,3 +93,20 @@ cut, no remaining access after discard, and refusal for missing evidence.
 Measure the bridge before committing to a provider. A Mac probe cannot
 prove native module linkage, cancellation during app retirement or audible
 playback on a phone.
+
+The [Mac check](../evidence/exact3-clean-journey-2026-12-27/apple-cut-20261228.sh.txt)
+ran the existing Swift locator with the Web fixture and the pinned
+AudioPlayer.url method and ExactAppFiles. The first path comparison failed
+because the files layer canonicalizes the system directory. Resolving both
+paths proved they name the same file. The resolver refused the file URL and
+accepted the temporary app address until discard. The cut decoded to about
+30 seconds after one range read. This establishes a common output address
+for an Apple provider. The Android MediaSource.kt reader also opens app
+files through AppFiles.forApp, where tmp means cacheDir/tmp. Android
+resolution and playback still need execution.
+
+Keep selection ownership per request. ClipLocator's Swift initializer
+deletes its directory and its filenames remove punctuation from clip IDs.
+Never give it a shared parent or a path controlled by a remote story.
+A stale completion must only retire its own directory. A new selection
+must invalidate the old selection even if the new record fails validation.

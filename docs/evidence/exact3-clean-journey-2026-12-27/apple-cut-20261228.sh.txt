@@ -1,0 +1,73 @@
+#!/bin/bash
+# From the lane root, under the Mac build lock. No network or playback.
+set -euo pipefail
+: "${EXACT3:?point to pinned checkout}"
+pin=$(cat mobile/exact3-web.pin)
+test "$(git -C "$EXACT3" rev-parse HEAD)" = "$pin"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+src=mobile/AutoradioKit/Sources/AutoradioKit/Choir
+echo "Exact $pin"
+bun mobile/Autoradio3/shifted-fixture.ts >"$work/fixture.json"
+# Run the exact URL method without importing UIKit or changing the host checkout.
+git -C "$EXACT3" show "$pin:apple/image-pipeline/ExactAppFiles.swift" >"$work/Files.swift"
+{
+  echo 'import Foundation'
+  echo 'enum Resolver {'
+  git -C "$EXACT3" show "$pin:apple/video/AudioPlayer.swift" |
+    sed -n '/^  static func url(_ source:/,/^  }$/p'
+  echo '}'
+} >"$work/Resolver.swift"
+cat >"$work/Probe.swift" <<'SWIFT'
+import AVFoundation
+
+actor Served: ClipRangeFetching {
+    let bytes: Data
+    var calls = 0
+    init(_ bytes: Data) { self.bytes = bytes }
+    func fetch(url: URL, range: ClosedRange<Int>, deadline: TimeInterval) async throws -> Data {
+        calls += 1
+        guard range.lowerBound == 0 else { throw ClipFetchError.status(416) }
+        return bytes.prefix(min(bytes.count, range.upperBound + 1))
+    }
+}
+
+@main enum Probe {
+    static func main() async throws {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+        let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath()
+        guard home.path == root.path else { print("temporary home unavailable"); exit(2) }
+        let input = try Data(contentsOf: root.appendingPathComponent("fixture.json"))
+        let fixture = try JSONSerialization.jsonObject(with: input) as! [String: Any]
+        let served = Served(Data(base64Encoded: fixture["mp3"] as! String)!)
+        let name = UUID().uuidString
+        let locator = ClipLocator(fetcher: served, directory: root.appendingPathComponent("tmp/" + name))
+        locator.log = { _ in }
+        var row: [String: Any] = ["clip_id":"fixture", "audio_url":"https://example.invalid/a.mp3",
+                                  "start":15, "end":45]
+        guard case .refused = await locator.locate(PodcastClip.parse(row)!) else { fatalError("missing evidence accepted") }
+        let before = await served.calls
+        precondition(before == 0)
+        row["fingerprint"] = fixture["fingerprint"]
+        let clip = PodcastClip.parse(row)!
+        let result = await locator.locate(clip)
+        guard case let .located(cut) = result else { print(result); exit(1) }
+        let address = "app:/tmp/" + name + "/" + cut.file.lastPathComponent
+        print("resolved", Resolver.url(address) != nil, "same path", Resolver.url(address)?.path == cut.file.path, "raw refused", Resolver.url(cut.file.absoluteString) == nil)
+        if Resolver.url(address) == nil { _ = try ExactAppFiles(home: NSHomeDirectory(), mac: nil).open(address) }
+        guard let url = Resolver.url(address), url.resolvingSymlinksInPath().path == cut.file.resolvingSymlinksInPath().path,
+              Resolver.url(cut.file.absoluteString) == nil else { print("URL handoff failed"); exit(1) }
+        let duration = try await AVURLAsset(url: url).load(.duration).seconds
+        let calls = await served.calls
+        print("reads", calls, "shift", cut.offsetSeconds, "duration", duration, "bytes", cut.bytes)
+        precondition(calls == 1 && abs(cut.offsetSeconds - 7.3) < 0.3 && abs(duration - 30) < 0.3)
+        let decoded = try AVClipDecoder().pcm16k(file: url)
+        precondition(abs(Double(decoded.count) / 16000 - 30) < 0.3)
+        locator.discard(clip)
+        precondition(Resolver.url(address) == nil)
+        print("PASS missing fingerprint, range, relocated cut, app URL, raw URL refusal, PCM decode and discard")
+    }
+}
+SWIFT
+xcrun --sdk macosx swiftc -O "$src"/{ClipFingerprint,ClipLocator}.swift "$work"/{Files,Resolver,Probe}.swift -o "$work/probe"
+CFFIXED_USER_HOME="$work" "$work/probe" "$work"
