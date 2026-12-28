@@ -29,3 +29,24 @@ Main CI 52250392725 and Exact Web 52250392786 passed. Staging deployed
 f2b4c22773fb and scripts/check-live-paper-health passed. Apple approval
 and public availability require separate observations. A git revert cannot
 withdraw an Apple submission or replace a published binary.
+
+## Public release on December 28
+
+App Store Connect returned READY_FOR_SALE for 1.2, VALID for build
+520275 and matching checksums for all 40 screenshots and the preview.
+The unauthenticated Apple lookup for app 6838500877 returned version
+1.2 and currentVersionReleaseDate 2026-12-28T18:31:29Z for each of the
+[US](https://apps.apple.com/us/app/autoradio-1/id6838500877),
+[UK](https://apps.apple.com/gb/app/autoradio-1/id6838500877) and
+[Canadian](https://apps.apple.com/ca/app/autoradio-1/id6838500877)
+storefronts. Repeat with the public lookup while 1.2 is current.
+
+```sh
+for country in us gb ca; do
+  curl -fsS "https://itunes.apple.com/lookup?id=6838500877&country=$country" |
+    jq -e '.results[0] | select(.trackId == 6838500877 and .version == "1.2") | .currentVersionReleaseDate'
+done
+```
+
+This proves listing availability. A production install, upgrade and
+playback on a physical iPhone remain unverified.
