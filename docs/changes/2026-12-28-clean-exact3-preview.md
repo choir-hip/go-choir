@@ -395,3 +395,20 @@ See compare-layers-20261228.log and paired-veil-20261228.log in the clean
 journey evidence. Run the matching mjs.txt probes as .mjs with FRONTEND
 set, W and H in pixels, DAY=1 for Daylight and THEME_BROWSER=webkit for
 WebKit. Omit STATIC_WEB to compare deployed builds.
+
+### Public comparison of the same build with and without the Web hint
+
+At 184d64aa08 the public theme check passed 107 checks in each browser.
+The public queue retained default compositing. Its nine measured paths
+matched Exact 2 and Paper and reader playback preserved focus and address.
+The Chromium tray and bar over grey matched Exact 2 at 390 and 1280 in
+both palettes. At 320 the count fell from 28838 to 40 pixels in Rothko
+and from 25066 to 54 in Daylight. WebKit counts stayed unchanged.
+These are isolated fields. Other content and physical displays are outside
+the comparison. Paper health passed before and after the swap.
+
+See compare-live-20261228.log in the clean journey evidence. Run its
+adjacent probe as .mjs with the full deployed SHA as argument, FRONTEND
+pointing to the installed frontend, STATIC_WEB unset, THEME_BROWSER set
+to chromium or webkit and W and H set to 320 and 568, 390 and 844 or
+1280 and 800. Set DAY=1 for Daylight and unset it for Rothko.

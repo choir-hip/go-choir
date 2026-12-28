@@ -189,3 +189,12 @@ Hiding the three strokes leaves 39351 differing pixels. Separating the
 veil composites in a browser probe removed the difference at this size.
 Check other widths before changing the renderer. Avoid allocating extra
 layers for tall queues or repeating cards.
+
+On deployed 184d64aa08 the same-build comparison with the hint disabled
+and enabled isolated the Chromium grouping effect. Across both palettes
+the remaining 320px differences were 40 and 54 pixels, with at most four
+levels per channel. Both wider comparisons matched exactly. WebKit 26.4
+counts stayed unchanged at all three widths. The largest difference there
+was four levels at 1280 in Daylight. This leaves a small rendering residual
+despite identical inputs. Keep device memory, real keyboard geometry and
+WebKit compositing open. Avoid retuning the shared color functions.
