@@ -1,0 +1,77 @@
+package agentcore
+
+import (
+	"context"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"testing"
+)
+
+// Test availability of the evidence, not a new write policy. Check both
+// URLs independently, a different path, an unrelated scope and recency.
+func TestRecaptureJoin(t *testing.T) {
+	rt, judge, owner, computer := clusterRuntime(t, map[string]eventAnswer{}, map[string]string{})
+	ctx := context.Background()
+	urls := []string{"https://www.phoronix.com/news/Linux-7.5-Workqueue", "https://techspeeltuin.nl/technieuws/4294/linux-7-5-krijgt-snellere-cpu-initialisatie-voor-grote-systemen"}
+	first := "Microsoft patch speeds Linux 7.5 boot on large many-core systems"
+	second := "Linux 7.5 trims CPU startup time on large systems"
+	judge.eventJudge.answers[second] = eventAnswer{target: first}
+	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
+		capItem("linux1", first, urls[0], "A workqueue change saves 175 milliseconds on a 640-vCPU Hyper-V guest."),
+		capItem("linux2", second, urls[1], "A change to worker pool scanning reduces boot time by 175 ms."),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	docs := storyDocs(t, rt, owner, computer)
+	if len(docs) != 1 {
+		t.Fatalf("seed opened %d stories", len(docs))
+	}
+	original := docs[0].DocID
+	for i := 0; i < 243; i++ {
+		openRoutedStory(t, rt, owner, computer, fmt.Sprintf("churn-%d", i), fmt.Sprintf("Unrelated report %d", i), []string{types.OwnerPrivateLabel("capture")})
+	}
+	recent := rt.eventStoryCandidates(ctx, owner, computer)
+	if len(recent) != 60 {
+		t.Fatalf("recent=%d", len(recent))
+	}
+	for _, r := range recent {
+		if r.DocID == original {
+			t.Fatal("control still recent")
+		}
+	}
+	lookup := func(scope, raw string) bool {
+		rows, err := rt.store.RecentEventMemberships(withKindReader(ctx, "choir.world_event"), owner, scope, eventIndexLoadMemberships)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range rows {
+			if m.URL != raw {
+				continue
+			}
+			disp, found, err := rt.store.CaptureDispositionOf(objectgraph.WithCustodianReader(ctx, "choir.capture_disposition"), owner, scope, m.CaptureID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !found || (disp.Kind != types.DispositionOpen && disp.Kind != types.DispositionFeed) || !deskmanifest.IsDocumentInbox(disp.Inbox) {
+				continue
+			}
+			doc := docOfStoryRef(disp.Inbox)
+			ok, err := rt.storyMatchable(ctx, owner, scope, doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok && doc == original {
+				return true
+			}
+		}
+		return false
+	}
+	a, b := lookup(computer, urls[0]), lookup(computer, urls[1])
+	other, scope := lookup(computer, urls[0]+"-headsets"), lookup(computer+"-other", urls[0])
+	fmt.Printf("join newer=243 recent=0 url1=%v url2=%v other_path=%v other_computer=%v\n", a, b, other, scope)
+	if other || scope {
+		t.Fatal("unexpected cross-match")
+	}
+}

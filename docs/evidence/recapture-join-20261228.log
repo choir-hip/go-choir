@@ -1,0 +1,2 @@
+join newer=243 recent=0 url1=true url2=true other_path=false other_computer=false
+--- PASS: TestRecaptureJoin (1.51s)

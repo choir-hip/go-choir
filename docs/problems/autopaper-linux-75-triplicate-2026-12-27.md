@@ -282,3 +282,29 @@ printf '{"Replace":{"%s/internal/platform/stable_source_test.go":"%s/docs/eviden
 go test -overlay="$overlay" -count=1 -p 1 -v ./internal/platform -run '^TestStableSourceCoverage$'
 rm "$overlay"
 ```
+
+## Retrieval through prior dispositions
+
+The disposable guest fixture opened a two-origin Linux story through
+resolveEvents with a scripted judge, then added 243 unrelated openings.
+Both original URLs independently located a prior membership, an open/feed
+disposition and the same still-eligible original story. A different path
+and a different computer did not. The recent list contained 60 other
+documents. See [output](../evidence/recapture-join-20261228.log).
+
+This is a lookup experiment only. The newer openings do not add membership
+churn. The fixture never asks a live judge, feeds an old story or suppresses
+a publication. It scans recent memberships anew per probe for isolation.
+A production solution should reuse the scoped index, exclude rolling pages,
+recheck the original opening, treat multiple targets as ambiguous and never
+infer identity from a URL alone. Membership load is bounded at boot and
+this test does not prove retention across that boundary. The fixture also
+logged one observe-mode undeclared writer diagnostic for capture_disposition.
+It does not prove enforcement-mode readiness.
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/agentcore/recapture_join_test.go":"%s/docs/evidence/recapture-join-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -count=1 -p 1 -v ./internal/agentcore -run '^TestRecaptureJoin$'
+rm "$overlay"
+```
