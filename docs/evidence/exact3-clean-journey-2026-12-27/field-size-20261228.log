@@ -1,0 +1,25 @@
+61c48603bce228f020cca750903206baba3c14721e844ec7d1311c356484e638  mobile/Autoradio3/app.contract
+ac9e13ce40f1f553026c12338027d3698c2cab2403b24e57a277a81d5830739c  mobile/Autoradio3/package-web.mjs
+c36a3427251da5e6a8f816e2c786d2ed48bd128274a059758c1470ccbf663d02  mobile/Autoradio3/theme-check.mjs
+44ed9869ca public
+chromium 147.0.7727.15 onair-field { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+chromium 147.0.7727.15 radio-queue-card { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+chromium 147.0.7727.15 veil-bar { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+webkit 26.4 onair-field { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+webkit 26.4 radio-queue-card { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+webkit 26.4 veil-bar { initial: [ 0, 0 ], resized: [ 48, 48 ] }
+chromium 147.0.7727.15 55 frames min scroll 876 max error 320
+webkit 26.4 55 frames min scroll 900 max error 320
+Packaged
+chromium 147.0.7727.15 onair-field { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+chromium 147.0.7727.15 radio-queue-card { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+chromium 147.0.7727.15 veil-bar { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+webkit 26.4 onair-field { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+webkit 26.4 radio-queue-card { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+webkit 26.4 veil-bar { initial: [ 0, 0 ], resized: [ 0, 0 ] }
+chromium 147.0.7727.15 55 frames min scroll 797 max error 0
+webkit 26.4 55 frames min scroll 900 max error 0
+chromium
+ok contour, wash and playback overlay follow both axes before remeasurement
+webkit
+ok contour, wash and playback overlay follow both axes before remeasurement

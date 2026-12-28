@@ -1403,3 +1403,9 @@ Motion the Web package overrides these with an opacity transition
 and supplies @starting-style on insertion. A reversal can then begin at the computed alpha without
 starting another keyframe animation. Inspect transitionstart in this
 case and animationstart or the renderer's exit copy in the others.
+
+The pinned static emitter refused dynamic calc lengths on the field
+SVG. Keep measured numeric dimensions as fallback. The preview package
+sizes field-contour and its sibling field-strokes from the containing
+box plus --field-extra, twice the shared bleed, as FieldGround does.
+Only the viewBox and contour generation use the four-point buckets.

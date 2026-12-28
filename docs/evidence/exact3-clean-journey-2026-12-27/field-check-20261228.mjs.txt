@@ -1,0 +1,32 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const e of ['chromium','webkit']){
+ const b=await pw[e].launch()
+ try{
+ const p=await b.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'})
+ if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.join(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+ await p.goto('https://choir.news/exact3/')
+ const mark=p.getByTestId('bar-mark')
+ await mark.waitFor()
+ await p.waitForFunction(()=>document.querySelector('[data-testid=onair-field] [data-testid=field-strokes]'))
+ for(const tag of ['onair-field','radio-queue-card','veil-bar']){
+ const field=p.getByTestId(tag)
+ await field.locator('path').first().waitFor({state:'attached'})
+ console.log(e,b.version(),tag,await field.evaluate(el=>{
+  const box=el.parentElement, old=box.style.cssText
+  const read=()=>{
+   const svg=el.querySelector('svg'),wash=el.querySelector('[data-testid=field-strokes]')
+   const w=el.getBoundingClientRect().width-2*parseFloat(getComputedStyle(svg).left)
+   return [svg,wash].map(a=>a?+(a.getBoundingClientRect().width-w).toFixed(2):null)
+  }
+  const initial=read()
+  box.style.setProperty('width',box.getBoundingClientRect().width-48+'px','important')
+  const resized=read()
+  box.style.cssText=old
+  return {initial,resized}
+ }))
+ }
+ }finally{await b.close()}
+}

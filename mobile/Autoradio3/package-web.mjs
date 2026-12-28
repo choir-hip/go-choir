@@ -35,6 +35,13 @@ export function scopedHTML(input) {
   const detect=slowHost.toString()
   if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
+  // Match FieldGround while the observer is still measuring the new box.
+  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+[data-testid="field-contour"],[data-testid="field-contour"]~[data-testid="field-strokes"]{
+ width:calc(100% + var(--field-extra))!important;
+ height:calc(100% + var(--field-extra))!important;
+}
+</style>`)
   // Seed only a newly mounted sheet. A reversal keeps the presented alpha.
   const tray='[data-testid="appearance-menu"]'
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>

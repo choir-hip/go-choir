@@ -542,3 +542,20 @@ values. On reversal the browser can shorten a fade, leaving the
 transparent sheet inert until the normal 120 ms retirement. The
 tray-interrupt probe records the three opacity samples. Run either
 probe as .mjs with FRONTEND and the optional STATIC_WEB directory.
+
+### Keep Rothko paint attached during reflow
+
+While the shared contour is recalculated, size its drawing, wash and
+playing overlay against the live box with Exact 2's bleed on both sides.
+The old measured width could stick out by 320 px during a 640 to 320
+resize. The Web package now uses FieldGround's relative sizing rule
+while other hosts retain their existing numeric dimensions.
+
+In Chromium and WebKit the 48 px synchronous error fell to zero.
+Across six viewport changes with the queue scrolled, the maximum
+observed size error fell from 320 px to zero in each browser. This
+checks geometry, leaving perceived texture and device rendering open.
+See field-size-20261228.log and run the field-check and field-scroll
+companions as .mjs with FRONTEND set and STATIC_WEB pointing to a
+package or unset for public. Revert and use
+`scripts/deploy-exact-web --site exact3 --rollback` to undo.

@@ -274,3 +274,14 @@ One owner should interpolate from the presented frame in each mode.
 Review of cf91978bc found the first fade depended on Web starting
 style. Keep both native keyframes in the staged contract and check
 that only the packaged browser overrides them, using the shared timing.
+
+### Field extent during reflow
+
+The shared path calculation, the picture clip and the box that carries
+both must agree during layout. On 44ed9869ca a synchronous 48 px
+shrink left both the SVG and wash 48 px too wide on Radio, the queue
+and the bar in Chromium and WebKit. The old resize check waited for
+the observer to catch up. Exact 2 FieldGround sizes these outer layers
+against the current containing box with twice the shared bleed added.
+Check both axes before observer delivery and the final contour after it.
+This measures layout and does not establish how many frames were visible.

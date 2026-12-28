@@ -66,3 +66,10 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
   }
  } finally {fs.rmSync(tmp,{recursive:true,force:true})}
 })
+
+test('Web keeps field paint attached to its live box before measurement',()=>{
+ const html=scopedHTML(minimal)
+ expect(html).toContain('[data-testid="field-contour"]')
+ expect(html).toContain('[data-testid="field-contour"]~[data-testid="field-strokes"]')
+ for(const axis of ['width','height'])expect(html).toContain(axis+':calc(100% + var(--field-extra))!important')
+})

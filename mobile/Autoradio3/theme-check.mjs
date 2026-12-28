@@ -147,6 +147,25 @@ try {
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
  await page.emulateMedia({reducedMotion:'no-preference'})
+ // Force layout in one turn before ResizeObserver can return a new contour.
+ await page.waitForFunction(()=>document.querySelector('[data-testid=onair-field] [data-testid=field-strokes]'))
+ check(await id('onair-field').evaluate(field=>{
+   const card=field.parentElement, style=card.style.cssText
+   const original=field.getBoundingClientRect()
+   const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
+   const bloom=card.querySelector('[data-testid=onair-bloom] svg')
+   const bleed=-parseFloat(getComputedStyle(svg).left)
+   try {
+     card.style.setProperty('width',original.width-48+'px','important')
+     card.style.setProperty('height',original.height+32+'px','important')
+     const box=field.getBoundingClientRect()
+     return original.width-box.width>40 && box.height-original.height>24 &&
+       [svg,wash,bloom].every(layer=>{
+         const rect=layer.getBoundingClientRect()
+         return Math.abs(rect.width-box.width-2*bleed)<1 && Math.abs(rect.height-box.height-2*bleed)<1
+       })
+   } finally {card.style.cssText=style}
+ }),'contour, wash and playback overlay follow both axes before remeasurement')
  const originalSize=page.viewportSize()
  for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:812})

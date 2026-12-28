@@ -1066,8 +1066,8 @@ component App:
                       PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
                       // Exact 2 Radio lights the same contour without a second brush wash.
                       for bounds in layers.slice(0,1) key=bounds.id:
-                        box testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
-                          svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+                        box --field-extra=`${0 - bounds.offset * 2}px` testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
+                          svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
                             for coat in layers key=coat.id:
                               path d=coat.d fill=(coat.role == "body" ? theme.elevated : (coat.role == "halo" || !coat.warm ? theme.accent : theme.accent2)) opacity=coat.alpha
                     else:
@@ -1583,11 +1583,11 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
 
 component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), body: string):
   view:
-    box position="absolute" inset=0 z-index=-1 resize=measure testId=tag pointer-events="none" aria-hidden=true:
+    box position="absolute" inset=0 z-index=-1 resize=measure --field-extra=`${0 - (layers.at(0)?.offset ?? 0) * 2}px` testId=tag pointer-events="none" aria-hidden=true:
       if layers.length == 0:
         box position="absolute" inset=0 background-color=body
       for bounds in layers.slice(0,1) key=bounds.id:
-        svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+        svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
             path d=coat.d fill=coat.ink opacity=coat.alpha
         if bounds.pigment != "":
