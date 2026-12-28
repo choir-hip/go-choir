@@ -1,1 +1,1 @@
-news,radio,audio news,podcasts,youtube,headlines,briefing,listen,voice,sources,reader,current events
+news,radio,audio news,podcasts,youtube,voices,headlines,briefing,listen,reader,current events

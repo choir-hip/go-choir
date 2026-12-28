@@ -1,15 +1,19 @@
-Autoradio 1.1 has new looks, a new place for your podcasts and videos, and a faster start.
+Autoradio 1.2 brings natural on-device voices, a better signed-out radio, PDF and EPUB reading, and fixes for playback and account controls.
 
-New looks. Rothko Triad, Rothko Daylight and Gzhel join the themes, and the launcher is now a living Simplex mark that opens your Choir computer.
+Natural voices, included. Heart, Miles, Maeve and Hadley are built in and take turns reading from one segment to the next, on the phone and offline. Pin a voice in Settings if you prefer one, or download optional larger voices from onboarding or Settings, Voice and models. Downloads show their size and happen only after you agree.
 
-Shows. Podcasts and YouTube share one home. Follow podcasts, paste a YouTube link, or connect YouTube (optional) for your playlists and subscriptions. Podcast clips find their place in an episode even when the publisher inserts different ads.
+Voice and models in one place. The new page says whether voice is ready, lists missing files and their sizes, checks the microphone, shows storage and can remove unused models. All models are listed with Download, Use, Test and Remove.
 
-Picture-in-Picture and the visual stage. The radio shows artwork for what is on air, and Picture-in-Picture keeps it on screen while you use other apps.
+Signed-out listening. The sign-in reminder can be dismissed. The radio avoids repeating stories you have heard, aims to keep at least seven stories ahead when enough are available, adds matching podcast clips after related stories, and adapts on the phone to what you skip or finish.
 
-Chat and Voice, full screen. Type, dictate, or turn on live voice and talk with the radio.
+Reading. Stories unfold in place over the paper with a breadcrumb back to the same spot. Story pictures are shown whole with related-story thumbnails, and PDFs and EPUBs from Files or Imported open in the shared reader with pages, chapters, contents and pictures.
 
-A better reader. Headings scroll with you, reading goes full screen, Sources expand under the story, and tables, charts and timelines are drawn natively.
+Playback. Pause, Previous and seek now work while a clip loads and when you choose Keep listening to continue into the full episode. If your audio session cannot resume, the player shows that it is paused. Playback speed runs from 0.5x to 3x with pitch kept, including the new voices.
 
-Import anything. Bring in files, web addresses or pasted text, then read them or hear them read aloud.
+Chat and voice. The prompt bar grows upward in place, and full-screen Chat and Voice keeps manual, dictation and live voice modes.
 
-Faster. Launch and resume are quicker, more is kept on the phone, and fresh stories rank first.
+Takes. Report or block another listener's take while it is on air. Blocked publishers are listed in Settings, Account and devices, with Unblock.
+
+Looks. Painted Rothko fields now appear across the bar, menu and cards, and the menu's icons turn in pages like a home screen. The status bar follows the chosen theme.
+
+Fixes. Account switches and sign-out now clear queued audio and old voice work; saved voice choices from earlier versions become natural rotation. YouTube starts on first tap, and Picture-in-Picture appears only when there is a picture, saying why if it cannot.

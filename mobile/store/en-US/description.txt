@@ -1,24 +1,24 @@
 Autoradio 1 is a radio that reads a news paper aloud.
 
-The paper is called Autopaper. Its stories are written by AI agents from cited web sources, and every story is labelled "Written by AI". Each story shows its sources as links, so you can open the original and check it. Stories can contain mistakes.
+Autopaper's stories are written by AI agents from cited web sources; every story is labelled "Written by AI" and shows sources as links you can check. Stories can contain mistakes.
 
-Press Play and listen. You do not need an account. The radio reads the front page with the voice built into your iPhone until you add a better one, keeps playing with the screen locked, and shows the lock screen controls. While a story plays, the visual stage shows its artwork behind the Simplex mark, which moves as the radio listens and speaks. Picture-in-Picture keeps the stage on screen while you use other apps.
+Press Play and listen. You do not need an account. The radio speaks with Mesm voices included on the phone: Heart, Miles, Maeve and Hadley take turns, offline; pin one or download optional larger voices in Settings. It keeps playing with the screen locked and shows lock screen controls. The visual stage shows artwork uncropped behind the Simplex mark, which moves as the radio listens and speaks. Picture-in-Picture keeps it on screen while you use other apps. The sign-in reminder can be dismissed; signed-out listening avoids repeats, queues stories and matching podcast clips, and adapts to what you skip or finish.
 
 With an account you get more:
 
-A personal edition. Choose the topics you care about, by tapping or by speaking. Tap more of this or less of this on any story and the radio adjusts.
+A personal edition. Choose topics by tapping or speaking, and how much of each you want. Tap more or less on stories to adjust.
 
-Chat and Voice, full screen. Ask about the story you are hearing, dictate a question, or turn on live voice and talk. Tell the radio to skip, pause or play something next. Your speech is turned into text on your phone. The text of a request is sent to your account's computer on our server and to outside AI models that write the answer. During the beta every account is on the free tier, and some of those companies may keep what is sent and use it to train their models. You agree to this when you create your account, and the screen says so above the button.
+Chat and Voice, full screen. Ask about the story you are hearing, dictate a question, or turn on live voice and talk. Tell the radio to skip, pause or play something next. Speech becomes text on your phone. The text of a request is sent to your account's computer on our server and to outside AI models that write the answer. During the beta every account is on the free tier, and some companies may keep what is sent and use it to train their models. You agree to this when you create your account, and the screen says so above the button.
 
-Shows. Podcasts and YouTube in one place. Search for podcasts, subscribe and listen; episodes stream from the publisher. Paste a YouTube link, or connect your YouTube account, which is optional, to see your playlists and subscriptions. Save a short clip from a podcast and play it in the radio; a clip finds its place in the episode even when the publisher inserts different ads.
+Shows. Podcasts and YouTube in one place. Search podcasts, subscribe and listen; episodes stream from publishers. Paste a YouTube link, or optionally connect YouTube for playlists and subscriptions. Save a podcast clip and play it in the radio; it finds its place even when the publisher inserts different ads.
 
-A reader. Read a story or a document in full screen, with headings that stay in view as you scroll, an expandable list of Sources, and native tables, charts and timelines. Hear it read aloud.
+A reader. Stories unfold in place with a breadcrumb back. Read a story or document in full screen, with headings staying in view, an expandable Sources list, related story thumbnails and native tables, charts and timelines. Hear it read aloud.
 
-Imported documents. Bring in files, web addresses or pasted text, then read them, search them and hear them read aloud.
+Imported documents and Files. Bring in files, web addresses or pasted text, then read, search or hear them. PDFs open as pages; EPUBs open with chapters, contents and pictures.
 
-Mail, Files, Notebook and Takes. Read and write mail and keep files on your computer. Keep notes that your computer remembers. Record a take of up to 60 seconds; it is shared with other listeners only if you press Publish, and you can delete it.
+Mail, Files, Notebook and Takes. Read and write mail and keep files on your computer. Keep notes your computer remembers. Record a take up to 60 seconds; it is shared only on Publish, and you can delete it. Report or block another listener's take; blocked publishers are listed in Settings, Account and devices.
 
-Looks. Rothko Triad, Rothko Daylight and Gzhel are built in, with more to choose from in Settings.
+Looks. Rothko Triad, Rothko Daylight and Gzhel are built in, with painted Rothko fields across the bar, menu and cards and more in Settings. Playback runs 0.5x to 3x with pitch kept.
 
 Your Choir computer. Each account has its own computer on our server, opened from the Simplex launcher. It holds what you make and what you ask the radio to remember.
 
@@ -30,7 +30,7 @@ Stories are written by AI, not by reporters. The sources are cited and linked. P
 
 Voice and takes use the microphone only when you turn them on. The iPhone shows its microphone indicator while it is on.
 
-When you set up voice, the app recommends the speech and language models that fit your phone, shows their total size, and downloads them from Hugging Face only after you agree. In Settings, Voice and models, you can try, switch or remove models.
+Voice and models shows readiness, checks the microphone, manages storage and unused models, and lets you try, switch or remove models. Optional larger voices and model files download from Hugging Face only after you agree, with sizes shown; included Mesm voices need no download.
 
 The news can include war, crime and other serious subjects.
 
