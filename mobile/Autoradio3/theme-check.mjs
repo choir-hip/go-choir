@@ -47,6 +47,7 @@ try {
  check(await matches('home'),'all 46 vertices agree with the Exact 2 resting pose')
  await id('bar-mark').click()
  await page.waitForTimeout(500)
+ check(await id('bar-mark').evaluate(b=>b.getBoundingClientRect().top>=document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().bottom),'tray leaves the moving mark visible')
  check(await matches('menu'),'all 46 vertices agree with the Exact 2 tray pose')
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
@@ -55,6 +56,11 @@ try {
  for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:812})
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   await page.waitForFunction(()=>{
+     const field=document.querySelector('[data-testid=onair-field]')
+     if(!field || field.querySelectorAll('path').length!==9) return false
+     return Math.abs(field.getBoundingClientRect().width-field.parentElement.getBoundingClientRect().width)<1
+   })
    check(await id('radio-title').evaluate(title=>{
      const row=title.parentElement.parentElement
      const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()

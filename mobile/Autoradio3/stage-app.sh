@@ -8,7 +8,7 @@ mkdir "$stage"
 cp -R "$here"/{app.json,app.contract,assets,themes} "$stage/"
 node "$here/theme-data.mjs" "$stage/app.contract"
 for source in "$here"/{app,cut,briefing}.ts \
-              "$here"/../AutoradioLab/{reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
+              "$here"/../AutoradioLab/{rothko-field,rothko-brush,rothko-dab,slow-host,theme-color,reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
   # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the
   # rewrite to relative module specifiers, including type re-exports.
   sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z-]+)\\.ts(['\"])#\\1./\\3\\4#g" \

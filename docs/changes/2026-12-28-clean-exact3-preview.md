@@ -116,3 +116,25 @@ checks passed. See simplex-projection-20261228.log in the clean journey
 evidence. Moving-frame equivalence, launcher layout, fields and native
 rendering remain open. Undo with scripts/deploy-exact-web --site exact3
 --rollback and revert the change.
+
+### One persistent mark and the on-air field
+
+One dock now stays mounted from an empty queue through playback, Paper
+and the reader. The menu sits above the moving mark. Dismissal records its
+own clock for the 380 ms closing motion. Only idle, playing, opening and
+closing are wired in this public player. The signed-out reminder sits above
+the dock and the Radio scroller ends above both. The player uses the Exact 2
+masthead ornament, type sizes, transport before text and measured on-air
+contour instead of the window title strip. The appearance label moved into
+the sheet. Full launcher, queue fields and voice/chat states remain open.
+
+The two clients share the same color parser and Rothko geometry. The parser
+moved out of themes.ts so painting does not import the signed-in client.
+PaintedField uses the first nine coats with the two palettes' current
+projection colors and three untinted brush layers. It lacks Exact 2's
+tinted clipping and playing bloom. Revert to undo, or swap exact3-previous
+using scripts/deploy-exact-web --site exact3 --rollback.
+
+Packaged checks in field-dock-20261228.log cover 144 Chromium assertions,
+both browser theme runs, 29 clean tests and 118 Exact 2 theme and field tests.
+Public and phone verification pending.

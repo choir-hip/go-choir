@@ -16,7 +16,7 @@
 //  B10 the seam over the App Dock (C17) reaches the thin margin of the sheet's veil, or ends in a straight cut, or its edges are straight lines.
 //  B11 a small field lays thirteen coats closer together than the brush is ragged, in the app or on the landing page.
 import { contrastRatio, gamutMapOklch, hexToRgb01, linearRgbToOklab, oklabToOklch, relativeLuminance, rgb01ToHex, srgbToLinearRgb, type Rgb01 } from './rothko-field.ts';
-import { rgb } from './themes.ts';
+import { rgb } from './theme-color.ts';
 
 /** A field whose short side is less than this shows too few strokes to read as brushwork, and stays flat. */
 export const BRUSH_LEAST = 40;

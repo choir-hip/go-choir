@@ -243,3 +243,15 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
       next:first ? 'Up next' : at === undefined ? 'Play '+kind+' next' : 'Play next'};
   });
 }
+
+import { rothkoGround } from '../AutoradioLab/rothko-field.ts';
+
+// Match the nine coats under the three brush layers in Exact 2.
+export function fieldLayers(seed: string, width: number, height: number) {
+  const g = rothkoGround(seed, width, height);
+  return g.coats.slice(0, 9).map((coat, id) => ({
+    id, d: coat.d, warm: (g.seed & 1) === 1,
+    view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
+    offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
+  }));
+}

@@ -1339,3 +1339,8 @@ by web.static-required. Pass the selected palette ink directly and use
 finite facing shades. The per-frame clock lives in the mark component.
 The first component in the staged contract must remain App for root nav
 and persistence.
+
+The measured on-air field keeps its resource at App scope. The pinned
+compiler refused a child-owned read under conditional navigation. The child
+passes resize dimensions to the root and draws the resulting paths with
+finite paint choices. One dock holds the Simplex component across routes.

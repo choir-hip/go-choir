@@ -71,3 +71,9 @@ projected blades, a launcher grid and layered contours. These failures
 share an acceptance gap. Test the drawing and transitions themselves,
 including motion reduction, then compare the same surfaces visually.
 The launcher and field work remains separate from proving the mark.
+
+The first port mounted separate marks for the floating and docked controls.
+That lost the pose clock on a route change and the sheet covered tray motion.
+Keep one mark mounted across feed readiness and routes. Check SVG identity
+during active playback and measure the sheet's lower edge. The on-air field
+also needs the same contour at each measured size, not a stretched screenshot.

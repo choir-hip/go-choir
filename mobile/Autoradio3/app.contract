@@ -293,8 +293,8 @@ fn tback(x: number) -> number:
   tback1(tclamp(x) - 1)
 fn twrap(a: number) -> number:
   a - 6.2831853 * floor((a + 3.1415927) / 6.2831853)
-// The quintic ease (zero slope && curvature at both ends), the damped settle (0 to 1, a little over, then 1 with zero slope; a
-// cubic envelope on a cosine, so no exp) && the damped release (1 to 0 with the same swing). A clamped x is staged through a
+// The quintic ease (zero slope and curvature at both ends), the damped settle (0 to 1, a little over, then 1 with zero slope; a
+// cubic envelope on a cosine, so no exp) and the damped release (1 to 0 with the same swing). A clamped x is staged through a
 // one-element list: a parameter written five times is its expression written five times.
 fn tquint(x: number) -> number:
   sum([tclamp(x)].map(c => c * c * c * (10 - 15 * c + 6 * c * c)))
@@ -303,14 +303,14 @@ fn tSettle(x: number) -> number:
 fn tSpring(x: number) -> number:
   sum([tclamp(x)].map(c => (1 - c) * (1 - c) * (1 - c) * cos(7.853982 * c)))
 // The edge-turn ease: holds flat at 0 while the mark first hinges up off an edge (u in [0, 0.08]), sweeps smoothly through +120 deg
-// while lifted in 3D, && finishes at 1 with zero slope && curvature before the mark flattens onto the plane (u in [0.92, 1]).
+// while lifted in 3D, and finishes at 1 with zero slope and curvature before the mark flattens onto the plane (u in [0.92, 1]).
 fn tEdgeTurn(u: number) -> number:
   tquint(tclamp((u - 0.08) / 0.84))
 // The three physical outer edge axes of the brand TetraMark (rad): top-right (54.6 deg), left (-67.4 deg), bottom (177.9 deg).
 fn tEdge(i: number) -> number:
   i == 0 ? 0.953 : (i == 1 ? -1.176 : 3.105)
 
-// 24 numbers from the nine whole-mark ones && three blades (phase, spread, length, scale, beta).
+// 24 numbers from the nine whole-mark ones and three blades (phase, spread, length, scale, beta).
 fn tpose(roll: number, tumble: number, az: number, el: number, beta: number, sc: number, al: number, dx: number, dy: number, b0: number[], b1: number[], b2: number[]) -> number[]:
   [roll, tumble, az, el, beta, sc, al, dx, dy].concat(b0).concat(b1).concat(b2)
 fn tbl(ph: number, sp: number, ln: number, sc: number, bt: number) -> number[]:
@@ -318,7 +318,7 @@ fn tbl(ph: number, sp: number, ln: number, sc: number, bt: number) -> number[]:
 fn tRest() -> number[]:
   tpose(0, 0, 0, 0, 0, 1, 1, 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
 
-// ---- the one-shot motions: a press && the tray, each blade a beat behind the one before ----
+// ---- the one-shot motions: a press and the tray, each blade a beat behind the one before ----
 fn tDown(ee: number) -> number:
   ee < 0.1 ? tquint(ee / 0.1) : tSpring((ee - 0.1) / 0.42)
 fn tPrBlade(ee: number, i: number) -> number[]:
@@ -336,14 +336,14 @@ fn tTray(ee: number, open: bool) -> number[]:
   tarr([tTrayS(ee, 0)].map(s0 => tarr([2.0943951 * (open ? s0 : 1 - s0)].map(r => tpose(r, 0, 0, 0, 0, 1, 1, 0.12 * sin(r), 0.12 * (1 - cos(r)), tTrayB(ee, open, s0, 0), tTrayB(ee, open, s0, 1), tTrayB(ee, open, s0, 2))), 0)), 0)
 fn tTumbling(ee: number) -> number[]:
   tpose(0, 6.2831853 * ee / 4, 6.2831853 * ee / 11, 0.5, 1, 0.86, 1, 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
-// Error (the large mark): a shake && the blades jolted apart && back, ramped in so it begins at the drawing && ends on it.
+// Error (the large mark): a shake and the blades jolted apart and back, ramped in so it begins at the drawing and ends on it.
 fn tErrBlade(ue: number, rr: number, i: number) -> number[]:
   tbl(rr * 0.25 * (1 - ue) * sin(6.2831853 * (4 * ue + i / 3)), rr * 0.17 * (1 - ue) * sin(6.2831853 * (3 * ue + i / 3)), 1, 1, 0)
 fn tError(ee: number) -> number[]:
   tarr([[min(1, ee / 0.9), tsmooth(ee / 0.12)]].map(z => tpose(0, 0, 0, 0, 0, 1, 1, 0.078 * tat(z, 1) * (1 - tat(z, 0)) * (1 - tat(z, 0)) * sin(50.265482 * ee), 0, tErrBlade(tat(z, 0), tat(z, 1), 0), tErrBlade(tat(z, 0), tat(z, 1), 1), tErrBlade(tat(z, 0), tat(z, 1), 2))), 0)
 
 // ---- the phrases ----
-// The period && the gain of each continuous motion (the gain is the size of its departures; listening grows with the mic level).
+// The period and the gain of each continuous motion (the gain is the size of its departures; listening grows with the mic level).
 fn tPer(m: string) -> number:
   m == "working" ? 3.6 : (m == "playing" ? 4.6 : (m == "listening" ? 3.0 : 6.8))
 fn tGain(m: string, lv: number) -> number:
@@ -363,7 +363,7 @@ fn tCo() -> number[][]:
   [0.52, 0.24, 1.618, 0, 0, 0.06, 0.08, 0.06, 0.2, 1.618, 0.4, 0.02, 0.015, 0.1, 2.399, 0.12, 0.035, 0.03, 0.03, 0.12, 0.04, 0.05, 0.012],
   [0.42, 0.2, 1, 0.15, 0, 0, 0, 0, 0.22, 1, 0, 0.03, 0.01, 0.25, 2.0943951, 0.35, 0.09, 0.08, 0.11, 0.08, 0.06, 0.03, 0]]
 // The head of a phrase's list (6 numbers: the phrase number, u, the style, the scale of the 3D motion, the gain, the roll kind: 0 idle sway,
-// 1 edge-hinge 120 degree turn, 2 full turn) && then its style's row, so everything reads one list.
+// 1 edge-hinge 120 degree turn, 2 full turn) and then its style's row, so everything reads one list.
 fn tPhHead(h: number[]) -> number[]:
   tarr([h].map(g => g.concat(tarr(tCo(), tat(g, 2)))), 0)
 fn tPh(m: string, ee: number, sty: number, ks: number, lv: number) -> number[]:
@@ -402,11 +402,11 @@ fn tStill(m: string, a: number) -> number[]:
 
 // ---- the drawing ----
 // Staged through lists, never through nested calls (see `turn` in mark.contract: a call's arguments are written out again wherever
-// the function uses them, && a derive holding one number is written out at every read). mq is the turn: the nine numbers of
-// `m`, then the scale, dx && dy.
+// the function uses them, and a derive holding one number is written out at every read). mq is the turn: the nine numbers of
+// `m`, then the scale, dx and dy.
 type TetraPoly = { id: number, pts: string, fill: string, op: number }
 
-// One blade's points: blended between the poles (w), stretched along its own axis (ln), rolled (ct, st), scaled && moved
+// One blade's points: blended between the poles (w), stretched along its own axis (ln), rolled (ct, st), scaled and moved
 // outward. bp = [w, ln, cx, cy, ux, uy, cos ph, sin ph, s, rho].
 fn tbladePts(axs: number[], ays: number[], bxs: number[], bys: number[], bzs: number[], bp: number[]) -> number[][]:
   axs.map((ax, i) => [tl(ax, tat(bxs, i), tat(bp, 0)), tl(tat(ays, i), tat(bys, i), tat(bp, 0)), tat(bp, 8) * tat(bp, 0) * tat(bzs, i)]).map(q => [tat(q, 0), tat(q, 1), tat(q, 2), ((tat(q, 0) - tat(bp, 2)) * (0 - tat(bp, 5)) + (tat(q, 1) - tat(bp, 3)) * tat(bp, 4)) * (tat(bp, 1) - 1)]).map(q => [tat(bp, 8) * ((tat(q, 0) + tat(q, 3) * (0 - tat(bp, 5))) * tat(bp, 6) - (tat(q, 1) + tat(q, 3) * tat(bp, 4)) * tat(bp, 7)) + tat(bp, 9) * tat(bp, 4), tat(bp, 8) * ((tat(q, 0) + tat(q, 3) * (0 - tat(bp, 5))) * tat(bp, 7) + (tat(q, 1) + tat(q, 3) * tat(bp, 4)) * tat(bp, 6)) + tat(bp, 9) * tat(bp, 5), tat(q, 2)])
@@ -415,10 +415,12 @@ fn tprojs(ps: number[][], mq: number[]) -> string:
 // Facing: each normal turned by m, seen against a light at the upper left: [x, y, z, lit], 1 bright, 0 dark.
 fn tfacing(ns: number[][], mq: number[]) -> number[][]:
   ns.map(n => [tat(mq, 0) * tat(n, 0) + tat(mq, 1) * tat(n, 1) + tat(mq, 2) * tat(n, 2), tat(mq, 3) * tat(n, 0) + tat(mq, 4) * tat(n, 1) + tat(mq, 5) * tat(n, 2), tat(mq, 6) * tat(n, 0) + tat(mq, 7) * tat(n, 1) + tat(mq, 8) * tat(n, 2)]).map(v => [tat(v, 0), tat(v, 1), tat(v, 2), 0.5 + 0.5 * (tat(v, 2) >= 0 ? 1 : -1) * (tat(v, 0) * -0.42 + tat(v, 1) * -0.52 + tat(v, 2) * 0.74)])
-// The three blades back to front (ord), && nothing else: no filled solid is drawn behind them. A blade is shaded by how far it is
-// turned toward pole B && away from the light (1 - w x 0.36 x (1 - lit)); `step` >= 0 lights the first `step` blades instead (desk steps).
+// The three blades back to front (ord), and nothing else: no filled solid is drawn behind them. A blade is shaded by how far it is
+// turned toward pole B and away from the light (1 - w x 0.36 x (1 - lit)); `step` >= 0 lights the first `step` blades instead (desk steps).
 fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number[], cys: number[], nT: number[][], AX: number[][], AY: number[][], BX: number[][], BY: number[][], BZ: number[][], RU: number[][], fill: string, step: number) -> TetraPoly[]:
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
+
+type FieldLayer = { id: number, d: string, warm: bool, view: string, offset: number, width: number, height: number }
 
 component App:
   state readingPercent = 100 persist
@@ -441,6 +443,13 @@ component App:
   state narrator = "heart" persist
   state cutVoice = "heart"
   state trayOpen = false
+  state trayClosedAt = -1000
+  state w = 0
+  state h = 0
+  action measure(width: number, height: number):
+    w = width
+    h = height
+  resource layers = fieldLayers("radio-onair-stage", w, h) when (theme.id == "rothko" || theme.id == "rothko-daylight") && w > 0 && h > 0 as shape FieldLayer[] else empty()
   state voicesOpen = false
   resource voices = narrators() as shape Narrator[] else empty()
   derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
@@ -539,6 +548,7 @@ component App:
     close("simplex")
 
   action menuClosed:
+    trayClosedAt = performanceNow()
     trayOpen = false
     voicesOpen = false
     if enteringPaper && paperOpen:
@@ -858,8 +868,6 @@ component App:
   view:
     box testId="theme-root" width="100%" height="100%" position="relative" overflow="hidden" background-color=theme.paper color=theme.fg class=theme.read:
       if theme.id == "rothko" || theme.id == "rothko-daylight":
-        if theme.id == "rothko":
-          box position="absolute" inset=0 background-image="radial-gradient(circle at 20% 12%, #DFAC5440, transparent 42%), radial-gradient(ellipse at 82% 78%, #6B131ACC, transparent 58%), linear-gradient(160deg, #3A070B 0%, #560D13 48%, #2B0508 100%)" aria-hidden=true
         image "assets/brush/block.png" alt="" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="fill" opacity=0.08 pointer-events="none" aria-hidden=true
         image "assets/brush/light.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.05 pointer-events="none" aria-hidden=true
         image "assets/brush/dark.png" alt="" position="absolute" left="-8%" top="-6%" width="116%" height="112%" object-fit="fill" opacity=0.09 pointer-events="none" aria-hidden=true
@@ -873,51 +881,54 @@ component App:
       main navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
           if e.name == "home":
-            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" inset=0 width="100%" height="100%" inert=(readerOpen || paperOpen) testId="radio-page":
-              column width="100%" align-items="center" padding-top=24 padding-bottom=140 padding-left=16 padding-right=16 box-sizing="border-box":
+            scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=(noticeOpen ? "calc(164px + env(safe-area-inset-bottom))" : "calc(78px + env(safe-area-inset-bottom))") width="100%" inert=(readerOpen || paperOpen) testId="radio-page":
+              column width="100%" align-items="center" padding-top=6 padding-bottom=32 padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
-                  // Masthead and window chrome
-                  row width="100%" align-items="center" justify-content="space-between" padding-left=8 padding-right=8 box-sizing="border-box":
-                    column gap=3 flex=1 min-width=0:
-                      text "AUTORADIO" class=theme.read font-size=22 font-weight=700 letter-spacing=3 color=theme.fg testId="radio-title"
-                      text `${theme.name} · ${theme.scheme}` font-family="system-ui" font-size=12 color=theme.accent2 testId="theme-name"
-                    row align-items="center" gap=8:
-                      box width=8 height=8 border-radius=4 background-color=(playing ? theme.accent : theme.muted) animation=(playing && !reduced ? "pulse 1.6s ease-in-out infinite alternate" : "none") aria-hidden=true
-                      text status font-family="system-ui" font-size=13 font-weight=600 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
-
-                  if noticeOpen:
-                    row testId="signedout-banner" width="100%" align-items="center" gap=12 padding="12px 16px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius:
-                      text "This is the public paper. Sign in to hear your own programme." font-family="system-ui" font-size=14 color=theme.fg line-height=1.35 flex=1 min-width=0
-                      button press=dismissNotice testId="signedout-dismiss" aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
-                        text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
+                  column gap=8 width="100%":
+                    column gap=8 width="100%":
+                      text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
+                      text status font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
+                    row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
+                      svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
+                        // central four-petal Gzhel diamond rosette
+                        path d="M48 1.5 C50 4.2 50 5.8 48 7.4 C46 5.8 46 4.2 48 1.5 Z" fill=theme.accent
+                        path d="M48 14.5 C50 11.8 50 10.2 48 8.6 C46 10.2 46 11.8 48 14.5 Z" fill=theme.accent
+                        path d="M41.5 8 C44.2 6 45.8 6 47.4 8 C45.8 10 44.2 10 41.5 8 Z" fill=theme.accent
+                        path d="M54.5 8 C51.8 6 50.2 6 48.6 8 C50.2 10 51.8 10 54.5 8 Z" fill=theme.accent
+                        circle cx=48 cy=8 r=1.15 fill=theme.accent2
+                        // symmetric brushstroke leaves (shaded cobalt slip)
+                        path d="M38.5 6.6 C34.5 2.4 29 2.4 25.8 5.6 C29.8 6.6 34.4 7.1 38.5 6.6 Z" fill=theme.accent fill-opacity=0.68
+                        path d="M38.5 9.4 C34.5 13.6 29 13.6 25.8 10.4 C29.8 9.4 34.4 8.9 38.5 9.4 Z" fill=theme.accent fill-opacity=0.68
+                        path d="M57.5 6.6 C61.5 2.4 67 2.4 70.2 5.6 C66.2 6.6 61.6 7.1 57.5 6.6 Z" fill=theme.accent fill-opacity=0.68
+                        path d="M57.5 9.4 C61.5 13.6 67 13.6 70.2 10.4 C66.2 9.4 61.6 8.9 57.5 9.4 Z" fill=theme.accent fill-opacity=0.68
+                        // delicate sweeping porcelain tendrils and terminal dots
+                        path d="M23.5 8 C18.5 4.4 13 4.4 8 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
+                        path d="M19.5 8.2 C16.6 10.8 13.4 11.2 10.6 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+                        path d="M72.5 8 C77.5 4.4 83 4.4 88 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
+                        path d="M76.5 8.2 C79.4 10.8 82.6 11.2 85.4 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+                        circle cx=4 cy=8 r=1.2 fill=theme.accent2
+                        circle cx=92 cy=8 r=1.2 fill=theme.accent2
 
                   if failed(front):
                     column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
                       text "The public paper could not be loaded." class=theme.read font-size=18 color=theme.fg
                       button "Try again" press=retrySources testId="radio-retry"
 
-                  // The on-air window (painted paper field, WIMP-like window chrome)
-                  column width="100%" position="relative" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow overflow="hidden":
-                    row height=38 width="100%" align-items="center" justify-content="space-between" padding-left=14 padding-right=14 box-sizing="border-box" background-color=theme.paper border-bottom-width=1 border-bottom-style="solid" border-bottom-color=theme.rule:
-                      row gap=7 align-items="center":
-                        box width=12 height=12 border-radius=6 background-color=theme.danger aria-hidden=true
-                        box width=12 height=12 border-radius=6 background-color=theme.accent2 aria-hidden=true
-                        box width=12 height=12 border-radius=6 background-color=theme.accent aria-hidden=true
-                      text "NOW PLAYING" font-family="system-ui" font-size=11 font-weight=700 letter-spacing=1.4 color=theme.muted
-                      text clock(clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-top-elapsed"
+                  column width="100%" position="relative" z-index=0:
+                    if theme.id == "rothko" || theme.id == "rothko-daylight":
+                      PaintedField(layers=layers, measure=measure, daylight=theme.id == "rothko-daylight", body=theme.paper2)
+                    else:
+                      box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
 
                     if hasTrack:
-                      column width="100%" padding=(wide ? 34 : 22) gap=14 box-sizing="border-box":
+                      column width="100%" padding=(wide ? 34 : 16) gap=14 min-height=396 box-sizing="border-box":
                         row width="100%" align-items="center" gap=8:
                           text (current.show == "" ? "PODCAST CLIP" : current.show.toUpperCase()) font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.3 color=theme.accent testId="radio-onair-kind"
                           text "·" color=theme.muted aria-hidden=true
                           text (current.episodeTitle == "" ? "Public clip" : current.episodeTitle) font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 testId="radio-onair-show"
                           box flex=1
                           text (current.record == "" ? `FRONT v${current.articleRevision}` : `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}`) font-family="ui-monospace" font-size=11 color=theme.accent2 testId="radio-clip-version"
-                        text current.title class=theme.read font-size=(wide ? 38 : 29) font-weight=700 line-height=1.13 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
-                        if current.quote != "":
-                          text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
-
+                        text current.title class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.13 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
                         // Progress line and transport
                         column width="100%" gap=6:
                           box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
@@ -949,6 +960,9 @@ component App:
                               text "+15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
                           button press=cycleSpeed testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
                             text `${speed}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+
+                        if current.quote != "":
+                          text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
 
                         if status == "Starting":
                           text "Starting playback…" font-family="system-ui" font-size=13 color=theme.muted role="status" testId="radio-starting"
@@ -1130,12 +1144,18 @@ component App:
                             text `Previous version ${resolved.nav?.prev ?? 0} ↗` font-family="system-ui" font-size=16
                         text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
-      // Persistent player bar while reading: playback never depends on the reader view.
-      if (readerOpen || paperOpen) && hasTrack:
-        row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
-          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=44 height=44 border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
-            row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
-              SimplexMark(active=playing, tray=trayOpen, calm=reduced, ink=theme.accent)
+      if noticeOpen && !readerOpen && !paperOpen:
+        row testId="signedout-banner" position="absolute" bottom="calc(84px + env(safe-area-inset-bottom))" left=12 right=12 z-index=2 align-items="center" gap=8 padding="8px 14px" box-sizing="border-box" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius:
+          text "This is the public paper. Sign in to hear your own programme." font-family="system-ui" font-size=14 color=theme.fg line-height=1.35 flex=1 min-width=0
+          button press=dismissNotice testId="signedout-dismiss" aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
+            text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
+
+      // The mark owns one clock for the entire app, including an empty queue.
+      row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
+        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" padding=0 width=44 height=44 background-color="transparent" flex-shrink=0:
+          row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
+            SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
+        if hasTrack:
           column flex=1 min-width=0 gap=4:
             row align-items="center" gap=8:
               text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
@@ -1147,19 +1167,14 @@ component App:
           button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" min-height=44:
             text (playing ? "Pause" : "Play") font-family="system-ui" font-size=14 font-weight=700 color=theme.accent aria-hidden=true
 
-      if (!readerOpen && !paperOpen) || !hasTrack:
-        button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" position="absolute" bottom="max(16px, env(safe-area-inset-bottom))" left=16 width=52 height=52 border-radius=26 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule box-shadow=theme.shadow appearance="none" padding=0 z-index=4:
-          row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
-            SimplexMark(active=playing, tray=trayOpen, calm=reduced, ink=theme.accent)
-
       dialog id="simplex" testId="appearance-menu" aria-label="Simplex" close=menuClosed width="100%" height="100%" max-width="100%" max-height="100%" margin=0 padding=0 border-width=0 background-color="transparent":
         box position="relative" width="100%" height="100%":
           button press=closeMenu aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.4)" appearance="none"
-          column position="absolute" left=12 bottom="max(12px, env(safe-area-inset-bottom))" width="calc(100% - 24px)" max-width=380 max-height="85%" background-color=theme.paper border-radius=theme.radius box-shadow=theme.shadow overflow="hidden":
+          column testId="menu-sheet" position="absolute" left=12 bottom="calc(80px + env(safe-area-inset-bottom))" width="calc(100% - 24px)" max-width=380 max-height="calc(100% - 96px - env(safe-area-inset-bottom))" background-color=theme.paper border-radius=theme.radius box-shadow=theme.shadow overflow="hidden":
             row width="100%" align-items="center" justify-content="space-between" padding="8px 16px" box-sizing="border-box":
               link href="https://choir.news/exact/" testId="full-desktop":
                 text "Full desktop" font-size=14 color=theme.accent
-              text "Appearance" class=theme.read font-size=22 font-weight=700 color=theme.fg
+              text `${theme.name} · ${theme.scheme}` class=theme.read font-size=15 font-weight=700 color=theme.fg testId="theme-name"
               button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
             if !readerOpen && !paperOpen:
               button "Autopaper · Front page" press=openPaper testId="menu-paper" min-height=44 color=theme.accent appearance="none"
@@ -1189,14 +1204,14 @@ component App:
 
 // Reader retry needs to refresh the declared resource; the route uses it from here.
 
-component SimplexMark(active: bool, tray: bool, calm: bool, ink: string):
+component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, ink: string):
   state tick = 0
   state since = 0
   state styleIndex = 0
   state motion = "idle"
   state previous = "idle"
   state origin = tRest()
-  derive desired = tray ? "trayOpen" : (motion == "trayOpen" || (motion == "trayClose" && tick - since < 380) ? "trayClose" : (active ? "playing" : "idle"))
+  derive desired = tray ? "trayOpen" : (tick - closedAt < 380 ? "trayClose" : (active ? "playing" : "idle"))
   action frameStep:
     tick = performanceNow()
   action enterMotion:
@@ -1287,3 +1302,16 @@ component SimplexMark(active: bool, tray: bool, calm: bool, ink: string):
     svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
       for blade in polys key=blade.id:
         polygon points=blade.pts fill=ink fill-opacity=(blade.op < 0.015625 ? 0.0 : blade.op < 0.046875 ? 0.03125 : blade.op < 0.078125 ? 0.0625 : blade.op < 0.109375 ? 0.09375 : blade.op < 0.140625 ? 0.125 : blade.op < 0.171875 ? 0.15625 : blade.op < 0.203125 ? 0.1875 : blade.op < 0.234375 ? 0.21875 : blade.op < 0.265625 ? 0.25 : blade.op < 0.296875 ? 0.28125 : blade.op < 0.328125 ? 0.3125 : blade.op < 0.359375 ? 0.34375 : blade.op < 0.390625 ? 0.375 : blade.op < 0.421875 ? 0.40625 : blade.op < 0.453125 ? 0.4375 : blade.op < 0.484375 ? 0.46875 : blade.op < 0.515625 ? 0.5 : blade.op < 0.546875 ? 0.53125 : blade.op < 0.578125 ? 0.5625 : blade.op < 0.609375 ? 0.59375 : blade.op < 0.640625 ? 0.625 : blade.op < 0.671875 ? 0.65625 : blade.op < 0.703125 ? 0.6875 : blade.op < 0.734375 ? 0.71875 : blade.op < 0.765625 ? 0.75 : blade.op < 0.796875 ? 0.78125 : blade.op < 0.828125 ? 0.8125 : blade.op < 0.859375 ? 0.84375 : blade.op < 0.890625 ? 0.875 : blade.op < 0.921875 ? 0.90625 : blade.op < 0.953125 ? 0.9375 : blade.op < 0.984375 ? 0.96875 : 1)
+
+component PaintedField(layers: FieldLayer[], measure: action(number, number), daylight: bool, body: string):
+  view:
+    box position="absolute" inset=0 z-index=-1 resize=measure testId="onair-field" pointer-events="none" aria-hidden=true:
+      if layers.length == 0:
+        box position="absolute" inset=0 background-color=body
+      for bounds in layers.slice(0,1) key=bounds.id:
+        svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+          for coat in layers key=coat.id:
+            path d=coat.d fill=(coat.id < 3 ? (daylight ? (coat.warm ? "#db877a" : "#69b0ae") : (coat.warm ? "#725816" : "#005854")) : (coat.id == 3 ? (daylight ? "#f4e3c0" : "#480a0f") : body)) opacity=(coat.id == 0 ? 0.08 : coat.id == 1 ? 0.1 : coat.id == 2 ? 0.13 : coat.id == 3 || coat.id == 4 ? 0.16 : coat.id == 5 ? 0.26 : coat.id == 6 ? 0.38 : coat.id == 7 ? 0.55 : 1)
+        image "assets/brush/block.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.08
+        image "assets/brush/light.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.05
+        image "assets/brush/dark.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.09

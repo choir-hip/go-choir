@@ -16,7 +16,7 @@
 import { brushClip, brushTiles, type BrushTile } from './rothko-brush.ts';
 import { windowDabs, type Dab } from './rothko-dab.ts';
 import { fieldTier } from './slow-host.ts';
-import { rgb } from './themes.ts';
+import { rgb } from './theme-color.ts';
 
 export type Oklch = { l: number; c: number; h: number };
 export type Rgb01 = { r: number; g: number; b: number };
