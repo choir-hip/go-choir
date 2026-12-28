@@ -233,7 +233,7 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
   return listings.map(story => {
     const route = story.route;
     const at = positions.get(route);
-    const item = at === undefined ? story : tracks[at];
+    const item = at === undefined ? story : tracks.at(at)!;
     const kind = item.record ? 'excerpt' : item.dek ? 'summary' : 'headline';
     if (at !== undefined && at <= index) {
       return {route, play:'', next:at === index ? 'Selected' : '', disabled:true};

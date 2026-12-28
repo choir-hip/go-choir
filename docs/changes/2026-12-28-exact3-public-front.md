@@ -116,3 +116,14 @@ was checked separately. The lower-row-lookup finding disappeared. Both
 engines kept scroll and focus. The two-frame samples overlap and establish
 no user-visible speedup. Run the saved Node probe with FRONTEND pointing
 to installed dependencies and packaged Web directories as arguments.
+
+### Native queue lookup
+
+Read the matched track with Array.at instead of a computed property.
+Every index comes from traversing that same array. All 26 Bun tests passed.
+The disposable domain-admission-20261228 probe and domain-before/after
+logs in docs/evidence/exact3-clean-journey-2026-12-27 show the iOS check
+passing only with extensionless imports, an internal helper and all audio
+refused in the diagnostic copy. Android still refuses seek, scroll and two
+gradients. The real audio imports still block native admission. The probe
+never packages the diagnostic copy. Revert and republish to undo.
