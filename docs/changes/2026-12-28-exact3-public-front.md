@@ -44,3 +44,11 @@ The old build timed out waiting for the control. The rebuilt Chromium
 fixture verified a move, a single insertion, retained pause and section
 address, and the new summary advancing before the earlier choice.
 No account, native or live audio proof. Revert and republish to undo.
+
+### Keyboard focus after queueing
+
+Choosing Play next disables the action as it becomes Up next. Focus now moves
+to the same story’s reading button on promotion or insertion. The old build
+failed the Enter regression. The new build passed 102 offline Chromium checks
+including active narration continuing on the same audio element, and 19 Bun
+tests. Device accessibility remains unverified. Revert this focus change to undo.

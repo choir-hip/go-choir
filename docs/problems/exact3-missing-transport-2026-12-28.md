@@ -26,3 +26,8 @@ upcoming route moves once and an absent one inserts once. Check the
 current item, paused element and section cursor survive selection, then
 verify Next narrates the selected item. Keep earlier history out of the
 action until replay has its own explicit treatment.
+
+A successful Play next disables the focused Paper control. Exercise
+Enter while narration advances. Require focus on the story's read
+action and the same advancing audio node. Check the section insertion
+path independently. Keyboard activation is separate from pointer focus.

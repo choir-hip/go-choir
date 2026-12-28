@@ -432,8 +432,10 @@ component App:
     if seeded && hasTrack && story.route != "" && !listingBusy && !listingError && tracks.slice(0, index + 1).filter(old => old.route == story.route).length == 0:
       if upcoming.filter(old => old.route == story.route).length > 0:
         tracks = tracks.slice(0, index + 1).concat(upcoming.filter(old => old.route == story.route)).concat(upcoming.filter(old => old.route != story.route))
+        focus(`front-${story.route}`)
       elif tracks.filter(old => old.id == story.id).length == 0:
         tracks = tracks.slice(0, index + 1).concat([story]).concat(upcoming)
+        focus(`front-${story.route}`)
 
   action playNext(id: string):
     if upcoming.slice(1).filter(row => row.id == id).length == 1:
