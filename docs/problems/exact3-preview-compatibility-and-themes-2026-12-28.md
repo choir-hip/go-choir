@@ -294,3 +294,18 @@ children. Measuring each picture against the live box showed up to
 Keep the tile origins from brushTiles and preserve the measured excess
 of each picture over the drawing until new tiles arrive. Check settled
 positions and dimensions as well as coverage on expansion.
+
+### Separate Radio paint from field size
+
+At 390 × 844 the live queue field measured 350 × 16900 in the preview
+and 350 × 308 in Exact 2. The former paints the full list at once.
+The shared renderer stretches the brush artwork over those different
+extents. Check both card identities on equal boxes before attributing
+a difference to pigment math. Resize coverage alone cannot settle this.
+
+All eight paired public screenshots matched at equal sizes. The recurring
+geometry failures share a cause. A field depends on the content extent
+as well as the paint functions. Follow radio.contract's seven-row default
+and All/Fewer action. Check the full count, hidden tail, keyboard expansion,
+collapse, removal at the visible boundary and promotion from the tail.
+Keep the entire playback queue. Expanded lists can still be tall.

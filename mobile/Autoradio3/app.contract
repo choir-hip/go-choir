@@ -434,6 +434,8 @@ component App:
   derive darkMode = appearanceMode == "dark" || (appearanceMode == "system" && viewport.prefersColorScheme == "dark")
   // THEME_DATA
   state tracks: Track[] = []
+  state radioAll = false
+  state boundaryFocus = ""
   state browseFocus = false
   state removedRoutes: string[] = []
   state heard: Track[] = []
@@ -574,6 +576,7 @@ component App:
   derive reduced = viewport.prefersReducedMotion || slowDevice
   derive current = trackAt(tracks, index)
   derive upcoming = tracks.slice(index + 1)
+  derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
   derive audioKey = `${current.id}|${playSeq}`
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
@@ -788,11 +791,24 @@ component App:
         tracks = reordered
         focus(focusTarget)
 
+  action toggleAll():
+    radioAll = !radioAll
+
+  task focusRevealedRow when boundaryFocus != "":
+    after(1, focusRevealed)
+
+  action focusRevealed():
+    if !paperOpen && !readerOpen && shownRows.filter(row => row.id == boundaryFocus).length == 1:
+      focus(`play-now-${boundaryFocus}`)
+    boundaryFocus = ""
+
   action removeUpcoming(at: number, story: Track):
     if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
       removedRoutes = removedRoutes.concat([story.route])
       if upcoming.length == 1:
         browseFocus = true
+      elif at + 1 == shownRows.length && shownRows.length < upcoming.length:
+        boundaryFocus = trackAt(upcoming, at + 1).id
       elif at + 1 < upcoming.length:
         focus(`play-now-${trackAt(upcoming, at + 1).id}`)
       else:
@@ -1145,7 +1161,10 @@ component App:
                           text "Playing Next" class=theme.read font-size=17 color=theme.fg testId="radio-next-heading"
                       elif hasTrack:
                         button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
-                      for item, n in upcoming key=item.id:
+                      if upcoming.length > 7:
+                        row width="100%" justify-content="flex-end":
+                          button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
+                      for item, n in shownRows key=item.id:
                         row width="100%" align-items="center" gap=12 padding="14px 16px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
                           column width=28 height=28 align-items="center" justify-content="center" background-color=(colorField ? "transparent" : theme.paper) border-radius=14 flex-shrink=0:
                             text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2

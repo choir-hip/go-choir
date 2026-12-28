@@ -1,0 +1,79 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const shots=[]
+for(const version of ['exact','exact3']){
+ const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+ await p.goto('https://choir.news/'+version+'/',{waitUntil:'domcontentloaded'})
+ await p.getByTestId('bar-mark').click()
+ if(process.env.DAY){
+  p.setDefaultTimeout(5000)
+  if(version==='exact'){
+   await p.getByTestId('place-settings').click()
+   await p.getByTestId('settings-theme-rothko-daylight').click()
+   await p.getByTestId('bar-mark').click()
+   await p.getByTestId('place-radio').click()
+   await p.waitForTimeout(700)
+   await p.getByTestId('bar-mark').click()
+  }else{
+   await p.getByTestId('menu-settings').click()
+   await p.getByTestId('theme-rothko-daylight').click()
+   await p.getByTestId('launcher-back').click()
+  }
+ }
+ await p.waitForTimeout(1500)
+ if(version==='exact') await p.getByTestId('place-radio').click()
+ else await p.keyboard.press('Escape')
+ const queue=!!process.env.QUEUE
+ const tag=queue?'radio-queue-card':version==='exact'?'radio-onair-stage':'onair-field'
+ const group=p.getByTestId(tag).locator('[data-testid=field-strokes]').locator('..')
+ await group.evaluate(el=>el.setAttribute('data-compare','yes'))
+ const height=queue?308:388
+ await p.addStyleTag({content:`body *{visibility:hidden!important}
+ [data-compare]{width:350px!important;height:${height}px!important}`})
+ await p.waitForTimeout(1200)
+ console.log(version,tag,await group.evaluate((el,h)=>{
+   const svg=el.querySelector('svg'), strokes=el.querySelector('[data-testid=field-strokes]')
+   if(el.clientWidth!==350||el.clientHeight!==h||svg.querySelectorAll('path').length!==9||strokes.children.length!==3)throw Error('missing paint')
+   for(let n=el.parentElement;n;n=n.parentElement)n.style.cssText+=';transform:none!important;translate:none!important;contain:none!important;filter:none!important;will-change:auto!important;overflow:visible!important;clip-path:none!important;perspective:none!important'
+   el.style.cssText+=';position:fixed!important;inset:80px auto auto 20px!important;z-index:1!important'
+   return [svg.getAttribute('viewBox'),Array.from(svg.querySelectorAll('path'),n=>getComputedStyle(n).fill).join('|'),strokes.clientWidth]
+ },height))
+ await p.addStyleTag({content:'html,body{background:#808080!important}[data-compare],[data-compare] *{visibility:visible!important}'})
+ await p.waitForTimeout(450)
+ const boxes=await group.evaluate(e=>[e,e.querySelector("svg"),e.querySelector("[data-testid=field-strokes]")].map(n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height]}))
+ console.log(boxes)
+ if(JSON.stringify(boxes[0])!==JSON.stringify([20,80,350,height])||JSON.stringify(boxes[1])!==JSON.stringify(boxes[2]))throw Error('misaligned field')
+ shots.push((await p.screenshot()).toString('base64'))
+}
+const p=await browser.newPage()
+const result=await p.evaluate(async shots=>{
+ const arrays=[]
+ for(const data of shots){
+  const img=new Image()
+  img.src='data:image/png;base64,'+data
+  await img.decode()
+  const c=document.createElement('canvas')
+  c.width=img.width;c.height=img.height
+  const ctx=c.getContext('2d')
+  ctx.drawImage(img,0,0)
+  arrays.push(ctx.getImageData(0,0,c.width,c.height).data)
+ }
+ for(const a of arrays)if(a[4*(180*390+180)]===128 && a[4*(180*390+180)+1]===128)throw Error("empty field")
+ const [a,b]=arrays
+ let count=0,max=0,total=0
+ for(let i=0;i<a.length;i+=4){
+  let delta=0
+  for(let k=0;k<3;k++)delta=Math.max(delta,Math.abs(a[i+k]-b[i+k]))
+  count+=delta>0?1:0
+  total+=delta
+  max=Math.max(max,delta)
+ }
+ return {pixels:a.length/4,different:count,max,mean:4*total/a.length,samples:arrays.map(a=>[a.slice(0,3).join(','),a.slice(a.length/2,a.length/2+3).join(',')])}
+},shots)
+console.log(result)
+if(result.max>5)process.exitCode=1
+}finally{await browser.close()}

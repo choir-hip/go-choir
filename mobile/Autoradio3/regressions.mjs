@@ -72,6 +72,12 @@ try {
     await page.goto(base + prefix + '/');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
+    check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
+    await page.getByTestId('radio-next-remove-6').press('Enter')
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-next-play-6',null,{timeout:2500})
+    check((await page.getByTestId('radio-next-6').textContent()).includes('Report 8'),'removing seventh row focuses newly visible successor')
+    await page.reload()
+    await page.getByTestId('radio-next-6').waitFor({timeout:5000})
     const queueField=page.getByTestId('radio-queue-card')
     await queueField.locator('path').first().waitFor({state:'attached',timeout:3000})
     check(await queueField.evaluate(el=>{
@@ -396,6 +402,9 @@ try {
     check(new URL(page.url()).searchParams.get('section')==='tech_ai' && new URL(page.url()).searchParams.get('cursor')==='p2+/=','reader returns to the selected section page after reload')
     // Start a deep item without skipping the queue between it and the selected story.
     const queuedTitles=()=>page.locator('[data-testid^="radio-next-read-"]').allTextContents()
+    // Expose the retained Radio list for inspection without navigating away from Paper.
+    await page.getByTestId('radio-next-all').dispatchEvent('click')
+    await page.getByTestId('radio-next-16').waitFor({state:'attached',timeout:2500})
     const beforeImmediate=await queuedTitles()
     await page.getByTestId('paper-play-9').press('Enter',{timeout:2500})
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Report 8' && document.querySelector('audio')?.currentTime>0.1,null,{timeout:15000})
@@ -854,7 +863,14 @@ try {
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '2026-12-27T20:09:00Z', clips } }));
     await page.route('https://media.example/**', r => r.abort());
     await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-testid="radio-next-8"]', { timeout: 15000 });
+    await page.getByTestId('radio-next-6').waitFor({timeout:15000})
+    const all=page.getByTestId('radio-next-all')
+    check(await page.getByTestId('radio-next-7').count()===0 && (await all.innerText()).includes('9'),'seven rows initially, all nine queued')
+    await all.press('Enter')
+    await page.getByTestId('radio-next-8').waitFor({timeout:2500})
+    await all.press('Enter')
+    check(await page.getByTestId('radio-next-7').count()===0 && await all.evaluate(el=>el===document.activeElement),'Fewer restores seven rows and keeps keyboard focus')
+    await all.click()
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
     check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
     await page.getByTestId('radio-next-promote-8').click({timeout:2500})

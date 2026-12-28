@@ -571,3 +571,20 @@ found zero uncovered pixels on the queue and bar across six viewport
 changes in packaged Chromium and WebKit. See field-tiles-20261228.log.
 This measures picture bounds. Live and physical device proof remain
 open. Use the same revert and preview rollback.
+
+### Give the Radio queue Exact 2's initial seven rows (orange)
+
+One wash stretched across 16,900 px on the live preview. With the same
+dimensions the two public clients painted identical isolated Radio and
+queue fields in eight Chromium and WebKit comparisons. To repeat, copy
+card-pair-20261228.mjs.txt to a temporary .mjs and run Node with FRONTEND
+pointing to the installed frontend, THEME_BROWSER set to chromium or
+webkit, DAY and QUEUE each empty or 1. See card-pair-20261228.log.
+
+Follow radio.contract's seven-row default and All/Fewer control. Counts,
+playback and refill use the full queue. Removing row seven focuses its
+newly mounted successor. The previous package failed the initial count
+test. The candidate passed 37 Bun tests and 162 Chromium fixture checks
+(queue-seven-20261228.log). Expanded lists can still be tall. Exact 3's
+row layout and separate Heard section remain different. Live verification
+of the control is pending. Revert and roll back the exact3 site to undo.
