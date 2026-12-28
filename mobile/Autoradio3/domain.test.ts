@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prepareClips, presentBlocks } from './app.ts';
+import { prepareClips, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -64,4 +64,18 @@ test('fall through to a distinct cut when a previous route used the first ID', (
   const stories = ['/a', '/b', '/b'].flatMap(r => front(1, r).stories);
   const cuts = [['/a','x'], ['/b','x'], ['/b','y'], ['/b','z']].flatMap(([r,id]) => clips(1,r,id).clips);
   expect(prepareClips({stories}, {clips: cuts, generated_at: ''}).map(t => t.id)).toEqual(['x','y']);
+});
+
+// An external reference must not spoof its host, inject a scheme, repeat
+// a destination or carry credentials. Missing evidence is a valid article.
+test('reader keeps distinct safe external citations in published order', () => {
+  const ref = {target_kind:'external', kind:'cited', title:' Original ', url:'https://NEWS.example/a', host:'wrong.example'};
+  expect(presentSources([ref, {...ref,url:'https://news.example/a'}, {...ref,url:'javascript:alert(1)'},
+    {...ref,url:'https://name:pass@news.example/a'}, {...ref,target_kind:'story'}, {...ref,kind:'related',url:'https://other.example/'},
+    {...ref,url:'https://next.example/b',title:''}])).toEqual([
+      {url:'https://news.example/a',host:'news.example',title:'Original'},
+      {url:'https://next.example/b',host:'next.example',title:'next.example'},
+    ]);
+  expect(presentSources([])).toEqual([]);
+  expect(presentSources(null)).toEqual([]);
 });

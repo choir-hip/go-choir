@@ -157,3 +157,20 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   }
   return rows;
 }
+
+type ArticleReference = { kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
+type ReaderSource = { url: string; host: string; title: string };
+
+export function presentSources(refs: ArticleReference[] | null): ReaderSource[] {
+  const seen = new Set<string>();
+  const links: ReaderSource[] = [];
+  for (const ref of refs ?? []) {
+    if (ref.kind !== 'cited' || ref.target_kind !== 'external' || !ref.url) continue;
+    let target: URL;
+    try { target = new URL(ref.url); } catch { continue; }
+    if (target.protocol !== 'https:' || target.username || target.password || seen.has(target.href)) continue;
+    seen.add(target.href);
+    links.push({ url: target.href, host: target.host, title: ref.title?.trim() || target.host });
+  }
+  return links;
+}
