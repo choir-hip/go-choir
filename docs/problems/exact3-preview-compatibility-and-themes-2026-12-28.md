@@ -83,3 +83,16 @@ destinations, search and the strip of quick destinations visible in Exact 2.
 Check launcher first, Settings then Appearance, working search and dismissal
 without changing the audio. Until the remaining Textures exist, identify
 links to the full client and keep them separate from the current tab.
+
+Review of cbdd07fda0 found a common field rendering defect on Radio,
+launcher search and launcher grid. All three stretched untinted page masks
+over a rectangle. The card needs the shared four-point measurement buckets,
+seeded placement, body clip and contrast-checked pigment, light and dark
+templates. Check fractional dimensions, both palettes and reduced transparency.
+Page ground and live playback bloom remain separate visual checks.
+
+The Web compiler demands finite literal alternatives for clip-path and fill.
+An SVG definition referenced from an HTML box also fails static resolution.
+Keep the contour owned by Ground. Test the CSS custom property boundary
+before considering an isolated Web stylesheet. Never approximate a contour
+with the bounding rectangle.

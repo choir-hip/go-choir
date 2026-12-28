@@ -244,14 +244,24 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
   });
 }
 
-import { rothkoGround } from '../AutoradioLab/rothko-field.ts';
+import { groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
+import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
-// Match the nine coats under the three brush layers in Exact 2.
-export function fieldLayers(seed: string, width: number, height: number) {
-  const g = rothkoGround(seed, width, height);
+export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '') {
+  const g = groundPaint(`${seed}|${Math.ceil(width / 4) * 4}x${Math.ceil(height / 4) * 4}`);
+  const [fg, muted, accent, accent2] = inks.split(';');
+  const palette = {paper, paper2: body, fg, muted, accent, accent2};
+  const tones = groundTones(palette);
+  const under = g.warm ? tones.glowWarm : tones.glow;
+  const paint = brushPaint(`${body}|${under}|${inks}`, palette);
   return g.coats.slice(0, 9).map((coat, id) => ({
-    id, d: coat.d, warm: (g.seed & 1) === 1,
+    id, d: coat.d, under, warm: g.warm,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
+    clip: id === 0 ? g.clip : 'none',
+    pigment: !reduced && g.hasTiles && tones.brushed ? paint.pigment : '',
+    light: paint.light, dark: paint.dark,
+    px: g.bleed + g.px, py: g.bleed + g.py, pw: g.pw, ph: g.ph,
+    wx: g.bleed + g.wx, wy: g.bleed + g.wy, ww: g.ww, wh: g.wh,
   }));
 }

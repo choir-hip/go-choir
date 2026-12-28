@@ -5,7 +5,7 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 function verifyScope(text) {
-  if (/["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./])|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
+  if (/url\(\s*\/assets\/|["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./])|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
     throw Error('Unscoped static asset or unsupported manifest')
   return text
 }
@@ -23,6 +23,10 @@ export function scopedHTML(input) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
   }
+  // Template masks are CSS URLs. Exact exports --wash on each card but
+  // static Web only admits literal clip-path values in Contract styles.
+  html=html.replaceAll('url(/assets/','url(/exact3/assets/')
+  html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="field-strokes"]{clip-path:var(--wash)}[data-testid="field-strokes"]>svg{--exact-mask-size:100% 100%!important}</style>')
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

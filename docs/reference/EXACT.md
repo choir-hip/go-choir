@@ -1344,3 +1344,10 @@ The measured on-air field keeps its resource at App scope. The pinned
 compiler refused a child-owned read under conditional navigation. The child
 passes resize dimensions to the root and draws the resulting paths with
 finite paint choices. One dock holds the Simplex component across routes.
+
+The clean Web card uses Exact web_image_templates with currentColor and
+a measured --wash property. Pinned static Web refuses dynamic clip-path
+and resolves var(--wash) to the same unbounded expression. The preview
+stylesheet consumes that property and stretches each mask to its tile.
+Scope generated CSS url(/assets/...) as well as image URLs. Recheck both
+computed clipping and mask requests when updating the pin.

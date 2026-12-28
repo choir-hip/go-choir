@@ -23,3 +23,7 @@ test('generated media and image helpers stay on the preview and unknown asset fo
  expect(()=>scopedHTML(minimal+"'/assets/missing.png'")).toThrow()
  expect(()=>scopedHTML(minimal+'<link rel="manifest" href="/app.webmanifest">')).toThrow()
 })
+test('template mask URLs stay inside the preview',()=>{
+ expect(scopedHTML(minimal+'url(/assets/brush/light.123.png)')).toContain('url(/exact3/assets/brush/light.123.png)')
+ expect(()=>scopedHTML(minimal+'url( /assets/brush/light.png)')).toThrow()
+})

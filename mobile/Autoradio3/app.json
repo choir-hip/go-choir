@@ -1,5 +1,6 @@
 {
   "name": "Autoradio",
+  "web_image_templates": {"pigment": "assets/brush/pigment.png", "light": "assets/brush/light.png", "dark": "assets/brush/dark.png"},
   "modules": ["app-sources"],
   "short_name": "Autoradio",
   "lang": "en",

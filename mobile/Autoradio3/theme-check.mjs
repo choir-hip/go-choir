@@ -59,7 +59,12 @@ try {
    await page.waitForFunction(()=>{
      const field=document.querySelector('[data-testid=onair-field]')
      if(!field || field.querySelectorAll('path').length!==9) return false
-     return Math.abs(field.getBoundingClientRect().width-field.parentElement.getBoundingClientRect().width)<1
+     const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
+     const bleed=-parseFloat(getComputedStyle(svg).left)
+     return wash && getComputedStyle(wash).clipPath.startsWith('polygon(') &&
+       [...wash.children].length===3 && [...wash.children].every((el,i)=>el.getAttribute('mask')?.includes('/assets/brush/'+['pigment','light','dark'][i]+'.') && getComputedStyle(el).color!=='rgb(0, 0, 0)') &&
+       svg.viewBox.baseVal.width===Math.ceil(field.clientWidth/4)*4+2*bleed &&
+       svg.viewBox.baseVal.height===Math.ceil(field.clientHeight/4)*4+2*bleed
    })
    check(await id('radio-title').evaluate(title=>{
      const row=title.parentElement.parentElement

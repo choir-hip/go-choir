@@ -147,9 +147,9 @@ measured Rothko fields. Search covers the current public listing by title.
 Selecting a second search result replaces the open reader. Settings opens
 the existing appearance and narration controls, with Back to the launcher.
 Radio and Paper stay in this client. The six other destinations open
-their full-client addresses in separate isolated tabs pending the Exact
-Texture implementations. No credentials or account state are transferred
-by the launcher. Private search, the second icon page, editable pins,
+their full-client addresses in new tabs pending the Exact
+Texture implementations. Opener and referrer are suppressed
+by the launcher. Same-origin sessions remain available. Private search, the second icon page, editable pins,
 dragging, physical devices and app parity remain open.
 
 The old Appearance-only build failed the nine-icon assertion. Undo by
@@ -158,3 +158,13 @@ reverting and republishing or scripts/deploy-exact-web --site exact3 --rollback.
 Packaged launcher-20261228.log records 146 Chromium assertions including
 keyboard search, 29 Bun tests and Chromium and WebKit theme checks.
 Live proof pending.
+
+Radio and both launcher cards now use shared four-point ground measurement,
+seeded pigment, light and dark tiles, contrast checks and the solid coat
+clip. This replaces the three untinted rectangular page masks on cards.
+The preview stylesheet consumes the Exact custom property for the polygon.
+Reduced transparency and tier one omit card strokes. The page ground still
+uses the old masks. Playing bloom, device rendering and live proof remain open.
+Both field tests and the mask URL test failed before the fix. All 31 Bun
+tests and both packaged browser theme runs passed. Undo by reverting and
+republishing or scripts/deploy-exact-web --site exact3 --rollback.

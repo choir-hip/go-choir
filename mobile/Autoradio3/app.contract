@@ -196,6 +196,7 @@ type Viewport = {
   width: number,
   height: number,
   prefersReducedMotion: bool,
+  prefersReducedTransparency: bool,
   prefersColorScheme: string,
 }
 
@@ -420,7 +421,7 @@ fn tfacing(ns: number[][], mq: number[]) -> number[][]:
 fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number[], cys: number[], nT: number[][], AX: number[][], AY: number[][], BX: number[][], BY: number[][], BZ: number[][], RU: number[][], fill: string, step: number) -> TetraPoly[]:
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
 
-type FieldLayer = { id: number, d: string, warm: bool, view: string, offset: number, width: number, height: number }
+type FieldLayer = { id: number, d: string, warm: bool, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 component App:
   state readingPercent = 100 persist
@@ -453,19 +454,19 @@ component App:
   action measure(width: number, height: number):
     w = width
     h = height
-  resource layers = fieldLayers("radio-onair-stage", w, h) when (theme.id == "rothko" || theme.id == "rothko-daylight") && w > 0 && h > 0 as shape FieldLayer[] else empty()
+  resource layers = fieldLayers("radio-onair-stage", w, h, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && w > 0 && h > 0 as shape FieldLayer[] else empty()
   state searchW = 0
   state searchH = 0
   action searchSize(width: number, height: number):
     searchW = width
     searchH = height
-  resource searchLayers = fieldLayers("launcher-search", searchW, searchH) when (theme.id == "rothko" || theme.id == "rothko-daylight") && searchW > 0 && searchH > 0 as shape FieldLayer[] else empty()
+  resource searchLayers = fieldLayers("launcher-search", searchW, searchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && searchW > 0 && searchH > 0 as shape FieldLayer[] else empty()
   state gridW = 0
   state gridH = 0
   action gridSize(width: number, height: number):
     gridW = width
     gridH = height
-  resource gridLayers = fieldLayers("launcher-key-card", gridW, gridH) when (theme.id == "rothko" || theme.id == "rothko-daylight") && gridW > 0 && gridH > 0 as shape FieldLayer[] else empty()
+  resource gridLayers = fieldLayers("launcher-key-card", gridW, gridH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && gridW > 0 && gridH > 0 as shape FieldLayer[] else empty()
   state voicesOpen = false
   resource voices = narrators() as shape Narrator[] else empty()
   derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
@@ -1235,7 +1236,7 @@ component App:
               if settingsOpen:
                 button "Back" press=showLauncher appearance="none" min-height=44 color=theme.accent testId="launcher-back"
               else:
-                link href="https://choir.news/exact/" testId="full-desktop" target="_blank" rel="noopener noreferrer":
+                link href="https://choir.news/exact/" testId="full-desktop" aria-label="Full desktop, opens in a new tab" target="_blank" rel="noopener noreferrer":
                   text "Full desktop" font-size=13 color=theme.accent
               text `${theme.name} · ${theme.scheme}` class=theme.read font-size=13 color=theme.muted testId="theme-name"
               button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
@@ -1281,7 +1282,7 @@ component App:
                     row width="100%" gap=8:
                       button "Autoradio" press=launchRadio appearance="none" min-height=54 flex=1 background-color=theme.paper2 color=theme.fg
                       button "Autopaper" press=launchPaper appearance="none" min-height=54 flex=1 background-color=theme.paper2 color=theme.fg
-                      link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" flex=1:
+                      link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens the full client in a new tab" text-decoration="none" flex=1:
                         row min-height=54 justify-content="center" align-items="center" background-color=theme.paper2:
                           text "Textures" color=theme.fg font-size=13
                   elif listingBusy:
@@ -1429,9 +1430,11 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
         svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
             path d=coat.d fill=(coat.id < 3 ? (daylight ? (coat.warm ? "#db877a" : "#69b0ae") : (coat.warm ? "#725816" : "#005854")) : (coat.id == 3 ? (daylight ? "#f4e3c0" : "#480a0f") : body)) opacity=(coat.id == 0 ? 0.08 : coat.id == 1 ? 0.1 : coat.id == 2 ? 0.13 : coat.id == 3 || coat.id == 4 ? 0.16 : coat.id == 5 ? 0.26 : coat.id == 6 ? 0.38 : coat.id == 7 ? 0.55 : 1)
-        image "assets/brush/block.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.08
-        image "assets/brush/light.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.05
-        image "assets/brush/dark.png" alt="" position="absolute" inset=0 width="100%" height="100%" object-fit="fill" opacity=0.09
+        if bounds.pigment != "":
+          box testId="field-strokes" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
+            image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
+            image "light" alt="" object-fit="fill" color=bounds.light -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
+            image "dark" alt="" object-fit="fill" color=bounds.dark -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
 
 component LauncherIcon(slug: string, name: string, tint: string, ink: string):
   view:
