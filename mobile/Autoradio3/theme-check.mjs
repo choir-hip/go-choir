@@ -25,6 +25,7 @@ try {
  })
  await page.goto(base)
  await id('bar-mark').waitFor()
+ await page.waitForFunction(()=>[...document.images].filter(i=>i.src.includes('/exact3/assets/brush/') && i.naturalWidth>0).length>=3)
  const timings=[]
  for(let n=0;n<5;n++){
    await id('bar-mark').evaluate(el=>el.addEventListener('click',()=>window.markAt=performance.now(),{once:true,capture:true}))
@@ -59,6 +60,5 @@ try {
  await id('bar-mark').waitFor()
  check(await paper()===dark && (await id('theme-name').innerText()).includes('Newsprint'),'OS scheme and persisted choice')
  check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile width')
- await page.waitForFunction(()=>[...document.images].filter(i=>i.src.includes('/exact3/assets/brush/') && i.naturalWidth>0).length>=3)
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))
 } finally {await browser.close()}

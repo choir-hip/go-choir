@@ -1010,7 +1010,9 @@ reviewed build. It tests the packaged client before swapping only /exact3/,
 checks Paper and verifies the public build ID and appearance controls.
 Rollback with `scripts/deploy-exact-web --site exact3 --rollback`.
 The pinned compiler emits root-relative URLs. Autoradio3/package-web.mjs
-scopes static paths and history, leaving APIs unchanged. theme-data.mjs
+scopes static paths, generated media helpers and history, leaving APIs unchanged.
+The pinned build emits no install manifest. Reject manifest output until
+its identity, launch URL, icons and scope have preview-specific tests. theme-data.mjs
 generates literal palette choices for static style checking. The desktop
 adapter and the following historical instructions belong to 583eee8e72.
 
