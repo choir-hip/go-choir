@@ -223,6 +223,7 @@ try {
     check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 5')),'Next plays the section summary before the previously promoted story')
     const sectionAudio=await page.locator('audio').elementHandle()
     const atOpen=await sectionAudio.evaluate(a=>a.currentTime)
+    check(await page.getByTestId('radio-next-read-1').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-next-read-1 aligns its headline with the metadata')
     await page.getByTestId('radio-next-read-1').press('Enter',{timeout:2500})
     await page.getByTestId('reader-title').waitFor({timeout:3000})
     check(await page.getByTestId('reader-title').innerText()==='Report 4' && await sectionAudio.evaluate((a,t)=>a===document.querySelector('audio') && !a.paused && a.currentTime>=t,atOpen),'queued headline opens its own article without restarting current playback')
@@ -237,6 +238,7 @@ try {
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     const pausedNode=await page.locator('audio').elementHandle()
     const savedTime=await pausedNode.evaluate(a=>a.currentTime)
+    check(await page.getByTestId('radio-heard-read-0').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-heard-read-0 aligns its headline with the metadata')
     await page.getByTestId('radio-heard-read-0').press('Enter',{timeout:2500})
     await page.getByTestId('reader-title').waitFor({timeout:3000})
     check(await page.getByTestId('reader-title').innerText()==='Section exclusive','Heard opens the earlier story even outside the front listing')
@@ -418,7 +420,9 @@ try {
         await transport('previous');
         await at(0);
         check(await player.evaluate(a => a.paused && !a.ended), 'Previous and bounded seeks stay paused inside the verified cut');
+        check(await page.getByTestId('radio-speed').getAttribute('aria-label')==='Playback speed: normal. Change speed','normal speed has a natural accessible name')
         await transport('speed');
+        check((await page.getByTestId('radio-speed').getAttribute('aria-label')).includes('1.25 times'),'fractional speed names the multiplier')
         await page.waitForFunction(() => document.querySelector('audio')?.playbackRate === 1.25, null, {timeout:3000});
         check(await player.evaluate(a => a.paused) && ranges === 1, 'rate change preserves pause without refetching');
         await page.locator('[data-testid="radio-play"]').click();

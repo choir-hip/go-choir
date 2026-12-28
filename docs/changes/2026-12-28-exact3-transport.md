@@ -104,3 +104,11 @@ at its scrolled offset through automatic advance. Back followed that story
 to the on-air reading control. A separate advance moved a Heard story down
 one row and Back followed its identity. All 127 offline checks passed.
 This extends test coverage only. Revert the harness change to undo.
+
+### Radio alignment and speed announcement
+
+Include the masthead padding in its width. Align Playing Next and Heard
+headlines with their metadata, remove ineffective flex alignment from the
+Simplex button and announce 1× as normal speed. The previous build failed
+the 320px masthead check. New browser checks pending. Revert and republish
+the previous preview to undo.

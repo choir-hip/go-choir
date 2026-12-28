@@ -709,7 +709,7 @@ component App:
               column width="100%" align-items="center" padding-top=24 padding-bottom=140 padding-left=16 padding-right=16 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   // Masthead and window chrome
-                  row width="100%" align-items="center" justify-content="space-between" padding-left=8 padding-right=8:
+                  row width="100%" align-items="center" justify-content="space-between" padding-left=8 padding-right=8 box-sizing="border-box":
                     column gap=3 flex=1 min-width=0:
                       text "AUTORADIO" class=theme.read font-size=22 font-weight=700 letter-spacing=3 color=theme.fg testId="radio-title"
                       text `${theme.name} · ${theme.scheme}` font-family="system-ui" font-size=12 color=theme.accent2 testId="theme-name"
@@ -779,7 +779,7 @@ component App:
                               text "−15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
                             button press=jumpTo(elapsed + 15) testId="radio-forward" aria-label="Forward 15 seconds" min-height=44 min-width=44 appearance="none":
                               text "+15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
-                          button press=cycleSpeed testId="radio-speed" aria-label=`Playback speed: ${speed} times. Change speed` min-height=44 min-width=44 appearance="none":
+                          button press=cycleSpeed testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
                             text `${speed}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
 
                         if status == "Starting":
@@ -812,7 +812,7 @@ component App:
                         column width=28 height=28 align-items="center" justify-content="center" background-color=theme.paper border-radius=14 flex-shrink=0:
                           text `${n + 1}` font-family="ui-monospace" font-size=12 color=theme.accent2
                         column flex=1 min-width=0 gap=3:
-                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 align-items="flex-start" min-width=0:
+                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
                             text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg line-clamp=2
                           text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 color=theme.muted line-clamp=1
                         column flex-shrink=0:
@@ -835,7 +835,7 @@ component App:
                       row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule border-radius=10 testId=`radio-heard-${n}`:
                         text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
                         column flex=1 min-width=0:
-                          button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 align-items="flex-start" min-width=0:
+                          button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
                             text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
                           text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
                         text "played" font-family="system-ui" font-size=11 color=theme.accent
@@ -965,7 +965,7 @@ component App:
       // Persistent player bar while reading: playback never depends on the reader view.
       if (readerOpen || paperOpen) && hasTrack:
         row position="absolute" left=0 right=0 bottom=0 min-height=78 align-items="center" gap=12 padding="10px 16px" padding-bottom="max(10px, env(safe-area-inset-bottom))" box-sizing="border-box" background-color=theme.paper border-top-width=1 border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
-          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 align-items="center" justify-content="center" border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
+          button press=openMenu testId="bar-mark" id="simplex-button" aria-label="Open Simplex menu" appearance="none" width=44 height=44 border-radius=8 background-color=theme.paper border-width=1 border-style="solid" border-color=theme.rule flex-shrink=0:
             text "△" font-family="system-ui" font-size=26 color=(playing ? theme.accent : theme.muted) animation=(playing && !reduced ? "pulse 1.6s ease-in-out infinite alternate" : "none") aria-hidden=true
           column flex=1 min-width=0 gap=4:
             row align-items="center" gap=8:

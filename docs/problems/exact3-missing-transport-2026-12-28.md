@@ -39,3 +39,12 @@ the matching row stays mounted. Test Enter on the opened story, no
 navigation or autoplay, correct queue head, disabled duplicate and Back
 to the same section offset. Never offer another route on a failed resolve.
 Direct articles outside the listing still need a separate source.
+
+### Radio geometry and labels
+
+On 020a9a4f98 the masthead overran its parent by 16px at 320, 390 and
+1280px in the packaged browser probe. The padding sits outside its declared
+width. The queue buttons compute centered text despite flex alignment on a
+block button. The speed label announces “1 times”. Check the actual bounds,
+left alignment in both lists, a centered Simplex glyph and the normal and
+fractional speed labels. This is Web evidence only.

@@ -27,6 +27,21 @@ try {
  })
  await page.goto(base)
  await id('bar-mark').waitFor()
+ const originalSize=page.viewportSize()
+ for(const width of [320,390,1280]){
+   await page.setViewportSize({width,height:812})
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   check(await id('radio-title').evaluate(title=>{
+     const row=title.parentElement.parentElement
+     const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()
+     return r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1
+   }), 'masthead fits radio column at '+width)
+   check(await id('bar-mark').evaluate(button=>{
+     const r=button.getBoundingClientRect(), mark=button.firstElementChild.getBoundingClientRect()
+     return Math.abs(r.left+r.width/2-mark.left-mark.width/2)<1 && Math.abs(r.top+r.height/2-mark.top-mark.height/2)<1
+   }), 'Simplex mark stays centered at '+width)
+ }
+ await page.setViewportSize(originalSize)
  const brushes=()=>page.waitForFunction(prefix=>[...document.images].filter(i=>new URL(i.src).pathname.startsWith(prefix+'assets/brush/') && i.naturalWidth>0).length>=3,prefix)
  await brushes()
  const timings=[]
