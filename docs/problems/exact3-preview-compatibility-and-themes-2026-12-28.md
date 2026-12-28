@@ -244,3 +244,13 @@ survives pause, so resume can light the card while still Starting.
 Hold play() pending on resume and require a dark card. The preview
 also lacked the Web slow-host boot function. Test the actual low-memory
 signal instead of stubbing the decision, including the playing layer.
+
+### The mark animates but its tray appears immediately
+
+The paired browser animationstart trace shows Exact 2 rising in 260 ms
+and leaving in 200 ms, or fading in 160/120 ms with Reduce Motion.
+Exact 3 emitted no tray animation in either browser. Checking only the
+moving mark missed its parent scene. Use the actual transitions.contract
+keyframes and timing expressions. Check entry, dismissal, interruption,
+focus and the persistent bar. The pinned Web host documents skipping
+exit copies under Reduce Motion. Check what it actually emits.

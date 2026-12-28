@@ -1,0 +1,38 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+for(const e of ['chromium','webkit']){
+ const b=await pw[e].launch()
+ try{
+ for(const v of ['exact','exact3']){
+ const p=await b.newPage({viewport:{width:390,height:844},reducedMotion:'no-preference'})
+ if(v==='exact3'&&process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.join(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+ await p.goto('https://choir.news/'+v+'/')
+ const mark=p.getByTestId('bar-mark')
+ await mark.waitFor()
+ await p.waitForTimeout(900)
+ await p.evaluate(()=>{window.events=[]
+ const animate=Element.prototype.animate
+ Element.prototype.animate=function(...args){
+   const a=animate.apply(this,args)
+   if(this.closest('[data-exact-leaving]'))window.events.push(['exit copy',this.inert,a.effect.getTiming().easing,a.effect.getTiming().duration,a.effect.getKeyframes().map(k=>[k.opacity,k.translate,k.easing])])
+   return a
+ }
+ document.addEventListener('animationstart',event=>{
+   const el=event.target, a=el.getAnimations().find(a=>a.animationName===event.animationName)
+   if(el.offsetWidth>300&&el.offsetHeight>400)window.events.push([event.animationName,a?.effect.getTiming().duration,a?.effect.getKeyframes().map(k=>[k.opacity,k.translate,k.easing])])
+ },true)})
+ for(const motion of ['no-preference','reduce']){
+ await p.emulateMedia({reducedMotion:motion})
+ await p.waitForTimeout(300)
+ for(const stage of ['open','close']){
+  await mark.click()
+  await p.waitForTimeout(450)
+  console.log(e,b.version(),v,motion,stage,JSON.stringify(await p.evaluate(()=>window.events.splice(0))))
+ }
+ }
+ await p.close()
+ }
+ }finally{await b.close()}
+}

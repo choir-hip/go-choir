@@ -38,3 +38,22 @@ test('slow-host decision runs before the first application script',()=>{
  new Function('window','document',scripts[0].slice(8,-9))(w,document)
  expect(w.choirWeb.slow()).toBe(true)
 })
+
+test('the tray receives Exact 2 rise and fade keyframes and timings at staging',()=>{
+ const fs=require('node:fs'), path=require('node:path')
+ const tmp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'tray-motion-'))
+ try {
+  const file=path.join(tmp,'app.contract')
+  fs.copyFileSync(path.join(import.meta.dir,'app.contract'),file)
+  require('node:child_process').execFileSync('bun',[path.join(import.meta.dir,'theme-data.mjs'),file])
+  const staged=fs.readFileSync(file,'utf8')
+  const source=fs.readFileSync(path.join(import.meta.dir,'../AutoradioLab/transitions.contract'),'utf8')
+  const tray=staged.split('\n').find((line:string)=>line.includes('testId="appearance-menu"'))
+  for(const name of ['tRiseIn','tRiseOut','tFadeIn','tFadeOut']){
+   const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
+   expect(staged).toContain('keyframes '+name+':\n'+frame)
+   const timing=source.split('"'+name+' ')[1].split('"')[0]
+   expect(tray).toContain('"'+name+' '+timing+'"')
+  }
+ } finally {fs.rmSync(tmp,{recursive:true,force:true})}
+})

@@ -269,6 +269,8 @@ keyframes readerIn:
   from opacity=0 translate="0 14px"
   to opacity=1 translate="0 0"
 
+// TRAY_KEYFRAMES
+
 // READING_STYLES
 
 // Simplex. Projection and choreography from AutoradioLab/tetramark.contract.
@@ -460,6 +462,9 @@ component App:
   derive queryText = launcherQuery.trim().toLowerCase()
   derive launcherHits = listings.filter(item => queryText != "" && item.title.toLowerCase().includes(queryText))
   state trayOpen = false
+  state trayFading = false
+  state trayVisit = 0
+  derive trayVisible = trayOpen || trayFading
   state trayClosedAt = -1000
   state w = 0
   state h = 0
@@ -646,6 +651,10 @@ component App:
     if trayOpen:
       closeMenu()
     else:
+      if trayFading:
+        resetLauncher()
+      trayFading = false
+      trayVisit = trayVisit + 1
       trayOpen = true
 
   action focusTray:
@@ -654,15 +663,28 @@ component App:
   task focusLauncher when trayOpen:
     after(1, focusTray)
 
-  action closeMenu:
+  action resetLauncher:
     iconPage = 0
     settingsOpen = false
     launcherQuery = ""
+    voicesOpen = false
+
+  action finishFade:
+    if trayFading && !trayOpen:
+      trayFading = false
+      resetLauncher()
+
+  task retireTray when trayFading:
+    after(trayFadeMs, finishFade)
+
+  action closeMenu:
+    if reduced && trayOpen:
+      trayFading = true
+    else:
+      resetLauncher()
     trayClosedAt = performanceNow()
     trayOpen = false
-    voicesOpen = false
     focus("simplex-button")
-
 
   action chooseTheme(value: string):
     chosenPalette = value
@@ -1278,7 +1300,7 @@ component App:
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
       column position="absolute" left=0 right=0 bottom=0 max-height="100%" padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=12 z-index=2 pointer-events="none":
-        if noticeOpen && !readerOpen && !paperOpen && !trayOpen:
+        if noticeOpen && !readerOpen && !paperOpen && !trayVisible:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
             if colorField:
               PaintedField(tag="notice-field", layers=noticeLayers, measure=noticeSize, body=theme.paper2)
@@ -1288,8 +1310,8 @@ component App:
             button press=dismissNotice testId="signedout-dismiss" flex-shrink=0 aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
               text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
-        if trayOpen:
-          column testId="appearance-menu" width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+        if trayVisible:
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayEnter -exact-exit-animation=trayLeave width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
               if (theme.id == "rothko" || theme.id == "rothko-daylight"):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
@@ -1316,39 +1338,40 @@ component App:
                         circle cx=10 cy=10 r=6
                         path d="M14 14L21 21"
                       input type="search" value=launcherQuery input=searchLauncher placeholder="Search this paper" aria-label="Search listed headlines" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 class=theme.read
-                    if queryText == "" && trayOpen:
+                    if queryText == "" && trayVisible:
                       column width="100%" testId="launcher-grid" padding="8px 20px 4px" box-sizing="border-box" position="relative" z-index=0 gap=6:
                         if theme.id == "rothko" || theme.id == "rothko-daylight":
                           PaintedField(tag="launcher-grid-field", layers=gridLayers, measure=gridSize, body=theme.paper2)
                         else:
                           box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 pointer-events="none"
-                        scroll id="icon-pages" testId="launcher-icon-pages" resize=iconSized scroll=iconScrolled width="100%" overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
-                          row width="100%" align-items="flex-start":
-                            column testId="launcher-first" width="100%" flex-shrink=0 scroll-snap-align="start":
-                              row width="100%" align-items="center":
-                                button appearance="none" press=launchRadio aria-label="Autoradio" testId="menu-radio" id="launcher-radio" flex=1 min-width=0:
-                                  LauncherIcon(slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
-                                link href="https://choir.news/exact/p/notebook" target="_blank" rel="noopener noreferrer" aria-label="My notebook, opens full client in a new tab" text-decoration="none" testId="menu-notebook" flex=1 min-width=0:
-                                  LauncherIcon(slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
-                                button appearance="none" press=launchPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
-                                  LauncherIcon(slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
-                              row width="100%" align-items="center":
-                                link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens full client in a new tab" text-decoration="none" testId="menu-textures" flex=1 min-width=0:
-                                  LauncherIcon(slug="textures", name="Textures", tint=theme.accent, ink=theme.fg)
-                                link href="https://choir.news/exact/p/file" target="_blank" rel="noopener noreferrer" aria-label="Files, opens full client in a new tab" text-decoration="none" testId="menu-files" flex=1 min-width=0:
-                                  LauncherIcon(slug="files", name="Files", tint=theme.accent, ink=theme.fg)
-                                link href="https://choir.news/exact/p/mailbox" target="_blank" rel="noopener noreferrer" aria-label="Mail, opens full client in a new tab" text-decoration="none" testId="menu-mail" flex=1 min-width=0:
-                                  LauncherIcon(slug="mail", name="Mail", tint=theme.accent, ink=theme.fg)
-                              row width="100%" align-items="center":
-                                link href="https://choir.news/exact/p/imported" target="_blank" rel="noopener noreferrer" aria-label="Imported documents, opens full client in a new tab" text-decoration="none" testId="menu-imported" flex=1 min-width=0:
-                                  LauncherIcon(slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
-                                link href="https://choir.news/exact/p/shows" target="_blank" rel="noopener noreferrer" aria-label="Shows, opens full client in a new tab" text-decoration="none" testId="menu-podcasts" flex=1 min-width=0:
-                                  LauncherIcon(slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
-                                button appearance="none" press=showSettings aria-label="Settings" testId="menu-settings" flex=1 min-width=0:
-                                  LauncherIcon(slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)
-                            row width="100%" flex-shrink=0 scroll-snap-align="start":
-                              link href="https://choir.news/exact/p/choir-desk" target="_blank" rel="noopener noreferrer" aria-label="Choir Desk, opens full client in a new tab" text-decoration="none" testId="menu-choir-desk" id="launcher-desk" width="33.33%":
-                                LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
+                        for visit in [trayVisit] key=visit:
+                          scroll id="icon-pages" testId="launcher-icon-pages" resize=iconSized scroll=iconScrolled width="100%" overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
+                            row width="100%" align-items="flex-start":
+                              column testId="launcher-first" width="100%" flex-shrink=0 scroll-snap-align="start":
+                                row width="100%" align-items="center":
+                                  button appearance="none" press=launchRadio aria-label="Autoradio" testId="menu-radio" id="launcher-radio" flex=1 min-width=0:
+                                    LauncherIcon(slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
+                                  link href="https://choir.news/exact/p/notebook" target="_blank" rel="noopener noreferrer" aria-label="My notebook, opens full client in a new tab" text-decoration="none" testId="menu-notebook" flex=1 min-width=0:
+                                    LauncherIcon(slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
+                                  button appearance="none" press=launchPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
+                                    LauncherIcon(slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
+                                row width="100%" align-items="center":
+                                  link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens full client in a new tab" text-decoration="none" testId="menu-textures" flex=1 min-width=0:
+                                    LauncherIcon(slug="textures", name="Textures", tint=theme.accent, ink=theme.fg)
+                                  link href="https://choir.news/exact/p/file" target="_blank" rel="noopener noreferrer" aria-label="Files, opens full client in a new tab" text-decoration="none" testId="menu-files" flex=1 min-width=0:
+                                    LauncherIcon(slug="files", name="Files", tint=theme.accent, ink=theme.fg)
+                                  link href="https://choir.news/exact/p/mailbox" target="_blank" rel="noopener noreferrer" aria-label="Mail, opens full client in a new tab" text-decoration="none" testId="menu-mail" flex=1 min-width=0:
+                                    LauncherIcon(slug="mail", name="Mail", tint=theme.accent, ink=theme.fg)
+                                row width="100%" align-items="center":
+                                  link href="https://choir.news/exact/p/imported" target="_blank" rel="noopener noreferrer" aria-label="Imported documents, opens full client in a new tab" text-decoration="none" testId="menu-imported" flex=1 min-width=0:
+                                    LauncherIcon(slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
+                                  link href="https://choir.news/exact/p/shows" target="_blank" rel="noopener noreferrer" aria-label="Shows, opens full client in a new tab" text-decoration="none" testId="menu-podcasts" flex=1 min-width=0:
+                                    LauncherIcon(slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
+                                  button appearance="none" press=showSettings aria-label="Settings" testId="menu-settings" flex=1 min-width=0:
+                                    LauncherIcon(slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)
+                              row width="100%" flex-shrink=0 scroll-snap-align="start":
+                                link href="https://choir.news/exact/p/choir-desk" target="_blank" rel="noopener noreferrer" aria-label="Choir Desk, opens full client in a new tab" text-decoration="none" testId="menu-choir-desk" id="launcher-desk" width="33.33%":
+                                  LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
                         row width="100%" justify-content="center":
                           for n in [0, 1] key=n:
                             button press=turnIcons(n) aria-label=`Show page ${n + 1} of 2` aria-current=(iconPage == n ? "page" : "false") testId=`launcher-page-${n + 1}` appearance="none" width=44 height=44:
@@ -1424,7 +1447,7 @@ component App:
         column position="relative" width="100%" flex-shrink=0 pointer-events="auto" gap=4 padding="8px 14px" box-sizing="border-box" background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) border-top-width=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
           if (theme.id == "rothko" || theme.id == "rothko-daylight"):
             PaintedField(tag="veil-bar", layers=barFieldLayers, measure=barFieldSize, body=theme.paper)
-          if !trayOpen:
+          if !trayVisible:
             row height=13 align-items="center" gap=6 padding="0px 4px":
               box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
               text `On: ${readerOpen ? articleTitle : (paperOpen ? "Autopaper" : "Autoradio")} · ${stack(nav).length} in the deck` testId="page-indicator" font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0

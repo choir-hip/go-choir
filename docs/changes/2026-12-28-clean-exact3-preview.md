@@ -485,3 +485,22 @@ cleared the stack by 54–68 points across both phone sizes. The 34-point
 inset and 4 GB memory signal were simulated. Public and physical device
 proof remain open. Revert the Radio changes and use
 `scripts/deploy-exact-web --site exact3 --rollback` to undo.
+
+### Move the Simplex sheet with its mark
+
+The preview previously switched the tray instantly. Stage Exact 2's
+rise and fade definitions from transitions.contract. Normal motion
+rises 16 points in 260 ms and exits 8 points in 200 ms. Reduce Motion
+fades for 160 and 120 ms. A rapid reopen during the inert fade used to
+retain page two despite the first indicator. Each opening now owns
+the icon scroller. The player and mark stay mounted.
+
+The packaged client passed 36 Bun tests, 158 Chromium fixture checks
+and 101 theme checks per browser. In the journey evidence see
+tray-motion-20261228.log. Run its companion as .mjs with FRONTEND set
+to the frontend directory and STATIC_WEB to the absolute package
+directory or unset for live. Both engines matched the reference timing
+and endpoints. The normal exit uses ease-in on the Web Animation effect
+and linear keyframes. These traces measure declared effects, leaving
+frame delivery, live and phone proof open. Revert and use
+`scripts/deploy-exact-web --site exact3 --rollback` to undo.

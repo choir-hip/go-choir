@@ -1,0 +1,45 @@
+3ff2f7b090d8b8fee863708d97a477a97d17ac403acdd52522c085ee43ba0170  mobile/Autoradio3/app.contract
+c965f7fde92eea77d1792af56a35782f6dd5b19b39afc2457596f3baa7c1baa3  mobile/Autoradio3/theme-data.mjs
+a5b0a3367ad8b7c15386ef07a0300d87e77294192025babe4ba3d885e2d798e1  mobile/Autoradio3/theme-check.mjs
+f48da0412c9ea338f9766f96c005fe9e6005452156c725b0718fec75f24f162a  mobile/Autoradio3/package-web.test.ts
+6da882183362e1506f6604bcfc90a190d12802237029976033f1034600df2c08  mobile/AutoradioLab/transitions.contract
+Before, CSS animationstart events only
+chromium 147.0.7727.15 exact3 no-preference open []
+chromium 147.0.7727.15 exact3 no-preference close []
+chromium 147.0.7727.15 exact3 reduce open []
+chromium 147.0.7727.15 exact3 reduce close []
+webkit 26.4 exact3 no-preference open []
+webkit 26.4 exact3 no-preference close []
+webkit 26.4 exact3 reduce open []
+webkit 26.4 exact3 reduce close []
+After, including Web Animation effects
+chromium 147.0.7727.15 exact no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+chromium 147.0.7727.15 exact no-preference close [["tRiseOut",200,[["1","none","ease-in"],["0","0px 8px","ease-in"]]]]
+chromium 147.0.7727.15 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+chromium 147.0.7727.15 exact3 no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+chromium 147.0.7727.15 exact3 no-preference close [["exit copy",true,"ease-in",200,[["0","0px 8px","linear"]]]]
+chromium 147.0.7727.15 exact3 reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+chromium 147.0.7727.15 exact3 reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+webkit 26.4 exact no-preference close [["tRiseOut",200,[["1","none","ease-in"],["0","0px 8px","ease-in"]]]]
+webkit 26.4 exact reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+webkit 26.4 exact3 no-preference open [["tRiseIn",260,[["0","0px 16px","cubic-bezier(0.16, 1, 0.3, 1)"],["1","none","cubic-bezier(0.16, 1, 0.3, 1)"]]]]
+webkit 26.4 exact3 no-preference close [["exit copy",true,"ease-in",200,[["0","0px 8px","linear"]]]]
+webkit 26.4 exact3 reduce open [["tFadeIn",160,[["0",null,"ease-out"],["1",null,"ease-out"]]]]
+webkit 26.4 exact3 reduce close [["tFadeOut",120,[["1",null,"ease-in"],["0",null,"ease-in"]]]]
+ 36 pass
+ 0 fail
+ 199 expect() calls
+Ran 36 tests across 6 files. [768.00ms]
+chromium 101
+ok reduced-motion dismissal fades an inert tray and restores the mark
+ok reopening during a fade resets the physical page and cancels retirement
+click to two frames ms [ 60, 61, 45, 58, 58 ]
+webkit 101
+ok reduced-motion dismissal fades an inert tray and restores the mark
+ok reopening during a fade resets the physical page and cancels retirement
+click to two frames ms [ 39, 46, 37, 35, 36 ]
+reg 158
+offline fixtures: PASS (live stale-response test excluded)

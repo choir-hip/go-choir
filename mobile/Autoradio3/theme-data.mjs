@@ -72,7 +72,27 @@ function finite(name,values,fallback){
  }
  return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
 }
+// Translate only the four one-step tray keyframes and the literal choices
+// in the full client's tRiseInOf and tRiseOutOf. Refuse a changed shape.
+const transitions=fs.readFileSync(new URL('../AutoradioLab/transitions.contract',import.meta.url),'utf8')
+const frames=['tRiseIn','tRiseOut','tFadeIn','tFadeOut'].map(name=>{
+ const lines=transitions.split('keyframes '+name+'\n')[1]?.split('\n')
+ if(!lines || !/^  (from|to) opacity=0( translate="[^"]+")?$/.test(lines[0]) || lines[1]?.startsWith(' ')) throw Error('Check tray frame '+name)
+ return 'keyframes '+name+':\n'+lines[0]
+}).join('\n\n')
+function trayTiming(direction){
+ const line=transitions.split('\n').find(l=>l.startsWith('fn tRise'+direction+'Of('))
+ const arms=line?.match(/ = still \? ("[^"]+") : ("[^"]+")$/)
+ if(!arms)throw Error('Check tray timing '+direction)
+ return '(reduced ? '+arms[1]+' : '+arms[2]+')'
+}
+const fadeOut=trayTiming('Out').match(/"(tFadeOut (\d+)ms [^"]+)"/)
+if(!fadeOut)throw Error('Check reduced tray exit')
 const output=source.replace('// READING_STYLES',styles)
+ .replace('// TRAY_KEYFRAMES',frames)
+ .replace('animation=trayEnter','animation=(trayFading ? '+literal(fadeOut[1])+' : '+trayTiming('In')+')')
+ .replace('after(trayFadeMs,','after('+fadeOut[2]+',')
+ .replace('-exact-exit-animation=trayLeave','-exact-exit-animation='+trayTiming('Out'))
  .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))
  .replace('fill=coat.ink','fill='+finite('coat.ink',inks,'body'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))

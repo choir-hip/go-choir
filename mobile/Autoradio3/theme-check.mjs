@@ -93,6 +93,31 @@ try {
  }
  check(await id('bar-mark').evaluate(b=>b.getBoundingClientRect().top>=document.querySelector('[data-testid=menu-sheet]').getBoundingClientRect().bottom),'tray leaves the moving mark visible')
  check(await matches('menu'),'all 46 vertices agree with the Exact 2 tray pose')
+ await page.evaluate(()=>{
+   window.trayExit=new Promise(resolve=>document.addEventListener('animationstart',function observe(e){
+     if(e.animationName!=='tFadeOut')return
+     document.removeEventListener('animationstart',observe,true)
+     resolve([e.target.inert,e.target.getAttribute('aria-hidden'),getComputedStyle(e.target).animationDuration])
+   },true))
+ })
+ await page.keyboard.press('Escape')
+ await id('appearance-menu').waitFor({state:'hidden'})
+ check(await page.evaluate(async()=>{
+   const out=await Promise.race([window.trayExit,new Promise(resolve=>setTimeout(()=>resolve(null),500))])
+   return out && out[0] && out[1]==='true' && out[2]==='0.12s' && document.activeElement?.dataset.testid==='bar-mark'
+ }),'reduced-motion dismissal fades an inert tray and restores the mark')
+ await id('bar-mark').click()
+ await id('launcher-page-2').press('Enter')
+ await id('launcher-page-shown-2').waitFor()
+ await id('bar-mark').evaluate(async mark=>{
+   mark.click()
+   await new Promise(requestAnimationFrame)
+   if(!document.querySelector('[data-testid=appearance-menu]')?.inert)throw Error('tray did not enter fade')
+   mark.click()
+ })
+ await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
+ await page.waitForTimeout(220)
+ check(await id('launcher-icon-pages').evaluate(el=>el.scrollLeft===0) && await id('launcher-page-shown-1').count()===1,'reopening during a fade resets the physical page and cancels retirement')
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
  await page.emulateMedia({reducedMotion:'no-preference'})

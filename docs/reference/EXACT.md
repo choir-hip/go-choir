@@ -1384,3 +1384,11 @@ before field selection. The compiler requires finite scroll-padding-bottom
 values. Use the two Exact 2 BarClear alternatives for both scroll padding
 and content clearance. Clip oversized brush images to their bleed box as
 well as the painted polygon. A clip path alone still adds scroll extent.
+
+Exact 3 Web runs a normal -exact-exit-animation on an inert copy
+through Element.animate. A CSS animationstart listener alone misses it.
+Reduce Motion suppresses that copy. For the Simplex opacity-only exit
+the contract retains the inert sheet for the shared fade duration and
+returns focus immediately. A new visit cancels retirement and keys the
+icon scroller afresh. The staging step reads the four tray frames and
+the two timing choices from AutoradioLab/transitions.contract.
