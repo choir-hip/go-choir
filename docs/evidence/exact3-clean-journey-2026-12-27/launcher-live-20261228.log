@@ -1,0 +1,26 @@
+Public Chromium after preview swap
+LIVE PAPER HEALTH: OK
+ok all 46 vertices agree with the Exact 2 resting pose
+ok all 46 vertices agree with the Exact 2 tray pose
+click to two frames ms [ 31, 30, 29, 32, 31 ]
+ok scoped assets, focus and page errors
+Verified /exact3/ 8d0be3702cdb54b53e5ed3421339485c97c16c37
+Public WebKit
+ok all 46 vertices agree with the Exact 2 resting pose
+ok all 46 vertices agree with the Exact 2 tray pose
+click to two frames ms [ 238, 54, 73, 72, 53 ]
+ok scoped assets, focus and page errors
+chromium paper PASS public summary playing, focus, address, Heard
+chromium reader PASS public summary playing, focus, address, Heard
+webkit paper PASS public summary playing, focus, address, Heard
+webkit reader PASS public summary playing, focus, address, Heard
+chromium public-motion
+poses 34 worst coordinate error 5.684341886080802e-14
+webkit public-motion
+poses 34 worst coordinate error 5.684341886080802e-14
+chromium public-tray-motion
+poses 28 worst coordinate error 1.1368683772161603e-13
+webkit public-tray-motion
+poses 28 worst coordinate error 5.684341886080802e-14
+chromium { touchToClick: 2, clickToFrames: 68, navigationToTouch: 595 }
+webkit { touchToClick: 0, clickToFrames: 58, navigationToTouch: 238 }

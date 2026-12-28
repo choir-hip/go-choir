@@ -207,3 +207,14 @@ from docs/evidence/exact3-clean-journey-2026-12-27 to temporary .mjs files
 and run each with node. The motion comparison uses synchronized animation
 frame timestamps and performance.now in both clients. It samples idle blade
 coordinates only. It cannot establish device frame rate or shading parity.
+
+The public preview at 8d0be3702c passed Chromium and WebKit checks on
+December 28. See launcher-live-20261228.log. Both browsers matched all
+46 vertices in both reduced poses and the 34 idle and 28 opening and
+closing samples. The transition probe taps the Exact 2 mark to close
+and uses Escape on the preview because its modal still covers the bar.
+The largest coordinate difference was below 0.001 in the 512-unit viewBox.
+Median click through two frames took 31 and 72 ms respectively, with one
+238 ms WebKit sample. These are automated measurements. A one-second
+phone delay remains unexplained. The preview does not install Exact 2's
+slow-host detection script. The tier-one check supplies the signal itself.
