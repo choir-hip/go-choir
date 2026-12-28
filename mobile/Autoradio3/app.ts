@@ -253,13 +253,14 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
   const palette = {paper, paper2: body, fg, muted, accent, accent2};
   const tones = groundTones(palette);
   const under = g.warm ? tones.glowWarm : tones.glow;
-  const paint = brushPaint(`${body}|${under}|${inks}`, palette);
-  return g.coats.slice(0, 9).map((coat, id) => ({
-    id, d: coat.d, under, warm: g.warm,
+  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${body}|${under}|${inks}`, palette) : { pigment: '', light: '', dark: '' };
+  return g.coats.map((coat, id) => ({
+    id, d: coat.d, under, alpha: coat.opacity,
+    ink: coat.role === 'body' ? body : coat.role === 'halo' ? tones.halo : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: g.fullWidth, height: g.fullHeight,
     clip: id === 0 ? g.clip : 'none',
-    pigment: !reduced && g.hasTiles && tones.brushed ? paint.pigment : '',
+    pigment: paint.pigment,
     light: paint.light, dark: paint.dark,
     px: g.bleed + g.px, py: g.bleed + g.py, pw: g.pw, ph: g.ph,
     wx: g.bleed + g.wx, wy: g.bleed + g.wy, ww: g.ww, wh: g.wh,

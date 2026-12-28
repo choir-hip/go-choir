@@ -28,3 +28,12 @@ test('card wash uses the shared clip, seeded tiles and contrast gate', () => {
     expect(fieldLayers('launcher-key-card',358,420,colors.paper2,ink,true)[0].pigment).toBe('')
   }
 })
+
+test('short and full fields paint every shared coat with an opaque body', () => {
+  for (const h of [32,52,60,420]) {
+    const g = groundPaint('x|360x'+h)
+    const layers = fieldLayers('x',360,h,night.colors.paper2,night.colors.fg,false,night.colors.paper)
+    expect(layers.map(c=>c.alpha)).toEqual(g.coats.map(c=>c.opacity))
+    expect(layers.findLast(c=>c.alpha===1)?.ink).toBe(night.colors.paper2)
+  }
+})

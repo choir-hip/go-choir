@@ -207,5 +207,12 @@ try {
      check(new URL(page.url()).pathname===prefix,'reloaded front returns to radio')
    }
  }
+ if(root){
+   await page.addInitScript(()=>{window.choirWeb={slow:()=>true}})
+   await page.goto(base)
+   await page.waitForFunction(()=>document.querySelectorAll('[data-testid=onair-field] path').length===4)
+   const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el).opacity,getComputedStyle(el).fill]))
+   check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.00001) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
+ }
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))
 } finally {await browser.close()}

@@ -4,11 +4,11 @@ const ids = ['rothko','rothko-daylight','newsprint','depth','gzhel','lantern','s
 const cards = ids.map(id=>{
  const t=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+id+'.json',import.meta.url)))
  const palette=scheme=>{
-   const colors=Object.fromEntries(['paper','paper2','fg','muted','accent','accent2','danger','rule'].map(k=>{
+   const colors=Object.fromEntries(['paper','paper2','fg','muted','accent','accent2','danger','rule','onAccent','success'].map(k=>{
      const c=t.colors[k]
      return [k,typeof c==='string'?c:c[scheme]]
    }))
-   const inks=[colors.fg,colors.muted,colors.accent,colors.accent2,t.colors.onAccent,t.colors.success,colors.danger].join(";")
+   const inks=[colors.fg,colors.muted,colors.accent,colors.accent2,colors.onAccent,colors.success,colors.danger].join(";")
    const data={inks,id,name:t.name,scheme,...colors,read:t.type.read.trim(),radius:parseInt(t.radii.card,10),shadow:t.elevation['2'].shadow||'none',material:t.elevation['2'].material||'solid',fixed:t.schemes.length===1}
    for(const [key,value] of Object.entries(data)) if(value==null)throw Error(id+' lacks '+key)
    return {...data,glow:'radial-gradient(ellipse at 15% 0%, '+colors.accent+'22, transparent 70%)'}

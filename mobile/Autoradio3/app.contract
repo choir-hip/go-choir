@@ -421,7 +421,7 @@ fn tfacing(ns: number[][], mq: number[]) -> number[][]:
 fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number[], cys: number[], nT: number[][], AX: number[][], AY: number[][], BX: number[][], BY: number[][], BZ: number[][], RU: number[][], fill: string, step: number) -> TetraPoly[]:
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
 
-type FieldLayer = { id: number, d: string, warm: bool, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
+type FieldLayer = { id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 component App:
   state readingPercent = 100 persist
@@ -977,7 +977,7 @@ component App:
 
                   column width="100%" position="relative" z-index=0:
                     if theme.id == "rothko" || theme.id == "rothko-daylight":
-                      PaintedField(tag="onair-field", layers=layers, measure=measure, daylight=theme.id == "rothko-daylight", body=theme.paper2)
+                      PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
                     else:
                       box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
 
@@ -1245,7 +1245,7 @@ component App:
                 column width="100%" padding="12px 16px 16px" gap=26 box-sizing="border-box":
                   row width="100%" padding="8px 14px" box-sizing="border-box" align-items="center" gap=8 position="relative" z-index=0:
                     if theme.id == "rothko" || theme.id == "rothko-daylight":
-                      PaintedField(tag="launcher-search-field", layers=searchLayers, measure=searchSize, daylight=theme.id == "rothko-daylight", body=theme.paper2)
+                      PaintedField(tag="launcher-search-field", layers=searchLayers, measure=searchSize, body=theme.paper2)
                     else:
                       box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 pointer-events="none"
                     svg viewBox="0 0 24 24" width=16 height=16 fill="none" stroke=theme.muted stroke-width=1.7:
@@ -1255,7 +1255,7 @@ component App:
                   if queryText == "":
                     column width="100%" testId="launcher-grid" padding="18px 8px" box-sizing="border-box" position="relative" z-index=0 gap=6:
                       if theme.id == "rothko" || theme.id == "rothko-daylight":
-                        PaintedField(tag="launcher-grid-field", layers=gridLayers, measure=gridSize, daylight=theme.id == "rothko-daylight", body=theme.paper2)
+                        PaintedField(tag="launcher-grid-field", layers=gridLayers, measure=gridSize, body=theme.paper2)
                       else:
                         box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 pointer-events="none"
                       row width="100%" align-items="center":
@@ -1421,7 +1421,7 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
       for blade in polys key=blade.id:
         polygon points=blade.pts fill=ink fill-opacity=(blade.op < 0.015625 ? 0.0 : blade.op < 0.046875 ? 0.03125 : blade.op < 0.078125 ? 0.0625 : blade.op < 0.109375 ? 0.09375 : blade.op < 0.140625 ? 0.125 : blade.op < 0.171875 ? 0.15625 : blade.op < 0.203125 ? 0.1875 : blade.op < 0.234375 ? 0.21875 : blade.op < 0.265625 ? 0.25 : blade.op < 0.296875 ? 0.28125 : blade.op < 0.328125 ? 0.3125 : blade.op < 0.359375 ? 0.34375 : blade.op < 0.390625 ? 0.375 : blade.op < 0.421875 ? 0.40625 : blade.op < 0.453125 ? 0.4375 : blade.op < 0.484375 ? 0.46875 : blade.op < 0.515625 ? 0.5 : blade.op < 0.546875 ? 0.53125 : blade.op < 0.578125 ? 0.5625 : blade.op < 0.609375 ? 0.59375 : blade.op < 0.640625 ? 0.625 : blade.op < 0.671875 ? 0.65625 : blade.op < 0.703125 ? 0.6875 : blade.op < 0.734375 ? 0.71875 : blade.op < 0.765625 ? 0.75 : blade.op < 0.796875 ? 0.78125 : blade.op < 0.828125 ? 0.8125 : blade.op < 0.859375 ? 0.84375 : blade.op < 0.890625 ? 0.875 : blade.op < 0.921875 ? 0.90625 : blade.op < 0.953125 ? 0.9375 : blade.op < 0.984375 ? 0.96875 : 1)
 
-component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), daylight: bool, body: string):
+component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), body: string):
   view:
     box position="absolute" inset=0 z-index=-1 resize=measure testId=tag pointer-events="none" aria-hidden=true:
       if layers.length == 0:
@@ -1429,7 +1429,7 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
       for bounds in layers.slice(0,1) key=bounds.id:
         svg position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
-            path d=coat.d fill=(coat.id < 3 ? (daylight ? (coat.warm ? "#db877a" : "#69b0ae") : (coat.warm ? "#725816" : "#005854")) : (coat.id == 3 ? (daylight ? "#f4e3c0" : "#480a0f") : body)) opacity=(coat.id == 0 ? 0.08 : coat.id == 1 ? 0.1 : coat.id == 2 ? 0.13 : coat.id == 3 || coat.id == 4 ? 0.16 : coat.id == 5 ? 0.26 : coat.id == 6 ? 0.38 : coat.id == 7 ? 0.55 : 1)
+            path d=coat.d fill=(coat.ink == "#db877a" ? "#db877a" : coat.ink == "#69b0ae" ? "#69b0ae" : coat.ink == "#725816" ? "#725816" : coat.ink == "#005854" ? "#005854" : coat.ink == "#f4e3c0" ? "#f4e3c0" : coat.ink == "#480a0f" ? "#480a0f" : body) opacity=(coat.alpha == 1 ? 1 : coat.alpha == 0.08 ? 0.08 : coat.alpha == 0.1 ? 0.1 : coat.alpha == 0.13 ? 0.13 : coat.alpha == 0.16 ? 0.16 : coat.alpha == 0.26 ? 0.26 : coat.alpha == 0.38 ? 0.38 : coat.alpha == 0.55 ? 0.55 : coat.alpha == 0.2692 ? 0.2692 : coat.alpha == 0.8265736 ? 0.8265736 : 0.172)
         if bounds.pigment != "":
           box testId="field-strokes" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph

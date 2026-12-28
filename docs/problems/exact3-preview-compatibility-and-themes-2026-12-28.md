@@ -96,3 +96,7 @@ An SVG definition referenced from an HTML box also fails static resolution.
 Keep the contour owned by Ground. Test the CSS custom property boundary
 before considering an isolated Web stylesheet. Never approximate a contour
 with the bounding rectangle.
+
+Review found that indexing the nine standard opacities also mispaints
+the four-coat short and tier-one variants. A 52-point tile ends in a
+solid body at index three. Bind each Ground coat's own role and opacity.

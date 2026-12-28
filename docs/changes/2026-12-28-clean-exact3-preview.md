@@ -168,3 +168,11 @@ uses the old masks. Playing bloom, device rendering and live proof remain open.
 Both field tests and the mask URL test failed before the fix. All 31 Bun
 tests and both packaged browser theme runs passed. Undo by reverting and
 republishing or scripts/deploy-exact-web --site exact3 --rollback.
+
+Short fields and tier one now use their actual four Ground coats. The
+static compiler requires literal SVG alternatives, so the renderer maps
+the shared ink and opacity values to the supported palette literals.
+Recheck these arms when changing the shared palette or coat tables.
+The 32-point fixture failed beforehand. Packaged Chromium and WebKit
+now verify four computed opacities, opaque body color and absent wash
+on a simulated slow host. Public and device proof pending.
