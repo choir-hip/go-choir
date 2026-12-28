@@ -253,3 +253,32 @@ printf '{"Replace":{"%s/internal/agentcore/linux_replay_test.go":"%s/docs/eviden
 go test -overlay="$overlay" -p 1 -count=1 -v ./internal/agentcore -run '^TestLinuxReplay$'
 rm "$overlay"
 ```
+
+## Stable external page coverage
+
+Resolved all 27 distinct pinned versions from the ten labelled example groups
+in paper-repeat-sample-2026-12-27.json on Dec 28 and checked revision and
+permalink. Compared exact external URLs after the platform's isLivePageURL
+exclusion, using all unordered within-group pairs.
+
+- Repeat: 10 of 14. Six Carson City pairs, three headset pairs and the EU
+  fine matched. The Japan pair and all three Yaoundé pairs at toll 21 missed.
+- Update: 0 of 3. Needs review: 0 of 14. Distinct: 0 of 3.
+
+The [test output](../evidence/stable-source-20261228.log) counts selected
+pairs, not independent events. One four-story incident supplies six hits.
+Three of five repeat groups had any match. These are published references,
+which may include sources absent at opening. They justify testing a scoped
+URL candidate lookup alongside text retrieval, never auto-merging or
+claiming live recall. This experiment did not change any decision.
+
+Replay from the root with each public resolve JSON saved under the lowercase
+hex SHA-256 of its exact version permalink in CAPTURE_DIR.
+
+```sh
+export CAPTURE_DIR="$HOME/.local/share/choir/observations/recapture28"
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/platform/stable_source_test.go":"%s/docs/evidence/stable-source-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -count=1 -p 1 -v ./internal/platform -run '^TestStableSourceCoverage$'
+rm "$overlay"
+```

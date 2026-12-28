@@ -1,0 +1,14 @@
+=== RUN   TestStableSourceCoverage
+group=1 class=repeat hits=6 pairs=6
+group=2 class=repeat hits=3 pairs=3
+group=3 class=repeat hits=0 pairs=1
+group=4 class=repeat hits=1 pairs=1
+group=5 class=update hits=0 pairs=3
+group=6 class=repeat hits=0 pairs=3
+group=7 class=review hits=0 pairs=1
+group=8 class=review hits=0 pairs=3
+group=9 class=review hits=0 pairs=10
+group=10 class=distinct hits=0 pairs=3
+--- PASS: TestStableSourceCoverage (0.02s)
+PASS
+ok  	github.com/yusefmosiah/go-choir/internal/platform	0.577s

@@ -1,0 +1,66 @@
+package platform
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// Only compare verified public revisions. Never dereference cited URLs.
+func TestStableSourceCoverage(t *testing.T) {
+	read := func(path string, dst any) {
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = json.Unmarshal(b, dst); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var sample struct {
+		Examples []struct {
+			Action   string `json:"suggested_action"`
+			Versions []string
+		}
+	}
+	read("../../docs/evidence/paper-repeat-sample-2026-12-27.json", &sample)
+	for i, g := range sample.Examples {
+		var sets []map[string]bool
+		for _, v := range g.Versions {
+			var row struct {
+				Route      struct{ Permalink string }
+				Version    struct{ Revision int }
+				References []PublicationReference
+			}
+			read(filepath.Join(os.Getenv("CAPTURE_DIR"), fmt.Sprintf("%x", sha256.Sum256([]byte(v)))), &row)
+			if row.Route.Permalink != v || filepath.Base(v) != fmt.Sprintf("v%d", row.Version.Revision) {
+				t.Fatal(v)
+			}
+			keys := map[string]bool{}
+			for _, r := range row.References {
+				u, e := url.Parse(r.URL)
+				if e == nil && r.TargetKind == "external" && u.Host != "" && !isLivePageURL(r.URL) {
+					keys[r.URL] = true
+				}
+			}
+			sets = append(sets, keys)
+		}
+		hits, pairs := 0, 0
+		for j, a := range sets {
+			for _, b := range sets[:j] {
+				pairs++
+				for key := range a {
+					if b[key] {
+						hits++
+						break
+					}
+				}
+			}
+		}
+		fmt.Printf("group=%d class=%s hits=%d pairs=%d\n", i+1, g.Action, hits, pairs)
+	}
+}
