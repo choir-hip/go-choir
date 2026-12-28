@@ -69,3 +69,8 @@ one story. If a fresh row appears after completion, Play selects that row.
 The terminal fixture failed before the change and passed afterward.
 The replay fixture simulates media events and ignores transport errors.
 The live journey now looks for the actual reader refusal state.
+
+The subsequent 18-check offline run pressed Play after the terminal
+refresh, observed Later on air, and confirmed one Heard entry. The initial
+15-check and intermediate 16-check logs remain separately hashed alongside
+the Play run. These synthetic events establish selection, not audible output.
