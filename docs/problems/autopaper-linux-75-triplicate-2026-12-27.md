@@ -189,3 +189,29 @@ demotion, production change, provider call or live request was made.
 python3 -I scripts/test_paper_front_clusters.py
 python3 -I scripts/paper-front-clusters.py ~/.local/share/choir/observations/paper2333 docs/evidence/paper-front-clusters-labels-2026-12-28.json
 ```
+
+## December 28 request capacity check
+
+The offline request builder kept all 60 stories, in order, for each prefix
+of 1 through 40 captures, with no split. This includes 33, 26 and 6, the
+earlier observed batch sizes. The prediction of a partial offer was false.
+The fixture uses [the fresh front](../evidence/front-new-pairs-20261228.md)
+in update order, first 40 rows as inputs, next 60 as already eligible
+stories. Public titles and deks stand in for the original text, with synthetic
+times, no story lede and no event or vector neighbours. It does not exercise
+upstream retrieval, the judge, or the real incident. No provider was called.
+
+The store stops after 60 live stories before opening eligibility is checked.
+Any item missing from that set cannot enter the story choices via request
+packing. Investigate stable source identity across new capture IDs and the
+pre-filter candidate set before changing the request budget.
+
+Replay on the retained local observation from the repository root:
+
+```sh
+export FRONT_PAGE="$HOME/.local/share/choir/observations/paper28-1055/page0"
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/agentcore/front_prefix_test.go":"%s/docs/evidence/front-prefix-20261228.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -p 1 -count=1 -v ./internal/agentcore -run '^TestFrontPrefix$'
+rm "$overlay"
+```
