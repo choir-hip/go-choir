@@ -85,3 +85,12 @@ Previously only the current version had a link. All 21 Bun tests and 107
 offline Chromium checks passed, including a jump from version 4 to 2.
 Live history navigation remains unverified. Revert the history change and
 republish the preceding preview to undo it.
+
+At 15:12 UTC the [isolated preview](../evidence/exact3-clean-journey-2026-12-27/live-ph-20261228.log)
+served 3004579070. The Paper health checks passed before and after publication.
+On one [public article](../evidence/exact3-clean-journey-2026-12-27/live-history-20261228.log)
+Chromium and WebKit followed version 13 to the server's previous version 12.
+The original reader stayed visible. The new tab had no opener or referrer
+and a separate GET returned HTTP 200. The nonconsecutive case remains
+fixture-only. Simplex took 28–123 ms from click to two frames across ten
+samples. No physical phone timing was measured.
