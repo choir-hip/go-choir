@@ -11,3 +11,24 @@ Belief: preserve the independent age alarm but include the signed head
 difference so a reader can distinguish age from distance. A missing head
 is unknown. Never turn an ahead root into a zero tail. Disk drain still
 requires observation. This sample cannot establish restore success.
+
+## A due capture was interrupted by a host connection refusal
+
+Correction to the age analysis above. The event ceiling and weekly interval
+are independent of the earlier replay-time trigger. At 13:23:41 UTC the
+guest reported 214450 events, assumed 113 events/s, estimated replay 1898 s,
+bound 240 s, due, no floor limit. Control health alone cannot tell that.
+
+At 13:21:52–53 systemd stopped and started corpusd. The guest began a passive
+checkpoint at 13:21:54 that took 38.972 s. At 13:22:33 the producer logged
+a refused TCP connection asking which chunks were held after reading
+22118977 of 23161066 pages (18m12s). The retry was due no earlier than
+13:42:33. This timing fits a service replacement. It does not prove the
+precise time of the dial. At 13:22:55 and 13:23:31 state.db allocation
+remained 95149563904 bytes and WAL allocation moved from 4455088128 to
+4493500416 bytes. A nominal journal size limit applies on WAL restart.
+
+The stream already retries identical sealed PUTs. A single refused lookup
+drops the whole stream. Test one delayed repeat of this same inventory
+request on a refused connection only. Keep the original cancellation and
+disk guards, fail on any other error and never infer a held chunk.
