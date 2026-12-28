@@ -146,12 +146,26 @@ type Citation = {
   to_id: string,
 }
 
+type ArticleReference = {
+  kind: string?,
+  target_kind: string?,
+  url: string?,
+  title: string?,
+}
+
+type ReaderSource = {
+  url: string,
+  host: string,
+  title: string,
+}
+
 type Resolved = {
   route: ResolvedRoute,
   publication: ResolvedPublication,
   version: ResolvedVersion,
   artifact: ResolvedArtifact,
   citations: Citation[],
+  references: ArticleReference[]?,
 }
 
 type Viewport = {
@@ -266,6 +280,7 @@ component App:
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
   derive playLabel = playing ? "Pause the radio" : "Play the radio"
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
+  resource sources = presentSources(resolved.references) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   resource blocks = presentBlocks(resolved.artifact.render_model) when readerPage != "" as shape DisplayBlock[] else empty()
   derive articleTitle = resolved.publication.title != "" ? resolved.publication.title : current.title
   derive versionLine = resolved.version.revision > 0 ? `ARTICLE v${resolved.version.revision} · ${resolved.artifact.body_doc.schema}${readerClipVersion > 0 ? ` · CLIP v${readerClipVersion}` : ""}` : ""
@@ -669,7 +684,14 @@ component App:
                         else:
                           text block.text font-family="ui-serif" font-size=19 line-height=1.6 color="#F4ECE2" testId=`reader-block-${block.id}`
                       column width="100%" gap=4 margin-top=12 padding-top=12 border-top="1px solid rgba(223,172,84,0.2)":
-                        text `SOURCE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color="#D6BEA6" testId="reader-source"
+                        if sources.length > 0 && !pending(sources) && !failed(sources):
+                          text "Sources" font-family="ui-serif" font-size=21 font-weight=700 color="#F4ECE2" testId="reader-sources"
+                          for source, n in sources key=source.url:
+                            link href=source.url target="_blank" testId=`reader-reference-${n}` aria-label=`${source.title}, ${source.host}, opens in a new tab`:
+                              column gap=4 padding="10px 0" min-height=44:
+                                text `${n + 1} · ${source.host} ↗` font-family="system-ui" font-size=12 color="#27B2AA"
+                                text source.title font-family="ui-serif" font-size=18 color="#F4ECE2"
+                        text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color="#D6BEA6" testId="reader-source"
 
       // Persistent player bar while reading: playback never depends on the reader view.
       if readerOpen && hasTrack:
