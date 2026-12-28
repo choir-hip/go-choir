@@ -259,3 +259,21 @@ The Web generator now selects the closest shared opacity at boundaries
 halfway between the original values. The packaged Chromium check failed
 on 23ece5a4c and passed after the change for all four page colors and
 22 veil opacities per palette. The same preview rollback applies.
+
+At fd348cdacc the release package passed 34 Bun tests, 147 Chromium
+fixture checks and 84 theme checks each in Chromium and WebKit.
+One earlier Paper excerpt start timed out on 23ece5a4c. A traced run
+showed the selected excerpt advancing, then the unchanged suite passed.
+The timeout cause is unresolved.
+
+The paired Chromium comparison against live Exact 2 at 390 × 844 matched
+all four page layer colors and widths, plus 11 path fills and opacities on
+each of the bar and tray, in both Rothko palettes. Isolating the page
+background gave zero differing pixels in WebKit and in Chromium Daylight.
+In Chromium night 175 of 329160 pixels differed by one channel level at
+most. This measures only the page wash. It does not compare whole screens.
+See ground-pair-20261228.log in the clean journey evidence. Copy
+compare-ground-20261228.mjs.txt and page-pixels-20261228.mjs.txt to .mjs,
+set FRONTEND to the installed frontend and STATIC_WEB to the packaged
+preview, and run with node. Repeat with DAY=1 for Daylight and use
+THEME_BROWSER=webkit on the pixel probe. Unset STATIC_WEB for live pairs.

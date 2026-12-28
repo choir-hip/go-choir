@@ -1,0 +1,36 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const {chromium}=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await chromium.launch()
+try{
+for(const version of ['exact','exact3']){
+ const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+ if(version==='exact3' && process.env.STATIC_WEB) await p.route('**/*',r=>{
+   const q=new URL(r.request().url()).pathname
+   if(q.startsWith('/api/'))return r.fulfill({json:{stories:[],clips:[]}})
+   if(!q.startsWith('/exact3/'))return r.abort()
+   return r.fulfill({path:path.resolve(process.env.STATIC_WEB,q.slice(8)||'index.html')})
+ })
+ await p.goto('https://choir.news/'+version+'/',{waitUntil:'domcontentloaded'})
+ await p.getByTestId('bar-mark').click()
+ if(process.env.DAY){
+  p.setDefaultTimeout(5000)
+  if(version==='exact'){
+   await p.getByTestId('place-settings').click()
+   await p.getByTestId('settings-theme-rothko-daylight').click()
+   await p.getByTestId('bar-mark').click()
+  }else{
+   await p.getByTestId('menu-settings').click()
+   await p.getByTestId('theme-rothko-daylight').click()
+   await p.getByTestId('launcher-back').click()
+  }
+ }
+ await p.waitForTimeout(1500)
+ console.log(version,await p.evaluate(()=>['page-field','veil-bar','veil-launcher-layer'].map(tag=>{
+ const el=document.querySelector('[data-testid='+tag+']')
+ if(!el)return 'absent'
+ return tag==='page-field'?[...el.children].map(e=>[getComputedStyle(e).backgroundColor,getComputedStyle(e).color,e.getBoundingClientRect().width]):[...el.querySelectorAll('path')].map(e=>[getComputedStyle(e).fill,getComputedStyle(e).opacity])
+ })).then(JSON.stringify))
+}
+}finally{await browser.close()}
