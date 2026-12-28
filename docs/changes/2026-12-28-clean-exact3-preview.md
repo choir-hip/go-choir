@@ -45,3 +45,12 @@ offline journey checks passed. The full shared Exact 2 rerun passed 3,866
 tests with two skipped after a cold compiler timeout in the first run.
 The platform still chooses fallback fonts. Roll back by reverting the type
 change and publishing the previous preview.
+
+Live reading type proof. [Selected output](../evidence/exact3-clean-journey-2026-12-27/live-type-20261228.log)
+starts with the pre-fix Chrome Pastel failure, followed by the offline
+rehearsal, the public Chromium run and a separate public WebKit run on
+2f806ba4ee. The latter two measured median click-to-two-frame times of
+32 and 29 ms. Both persisted Newsprint, restored three Rothko layers and
+opened, reloaded and closed a public story. The brand masthead stays serif.
+Reading family applies to article text, story titles and palette names.
+This does not test an installed iPhone or the full desktop launcher.

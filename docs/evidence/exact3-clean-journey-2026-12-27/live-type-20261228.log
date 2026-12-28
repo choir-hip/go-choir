@@ -1,0 +1,127 @@
+2026-12-28. Selected release output for 2f806ba4ee. Chromium.
+507d25aebb1b248b111933a58c83dbeda6bfaf8bc5dd9bc70c033b83192ab9a8  -
+Error: chrome-pastel card reading family
+ 19 pass
+ok: signal changes the open article reading family
+ok: newsprint changes the open article reading family
+offline fixtures: PASS (live stale-response test excluded)
+click to two frames ms [ 45, 31, 32, 31, 33 ]
+ok Simplex median below 200ms
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok scoped assets, focus and page errors
+  GET /exact3/ -> 200 text/html
+  GET /exact3/p/choir-desk:root -> 200 text/html
+  GET /exact3/exact-app-modules/afa83a93dffb/index.mjs -> 200 text/javascript (Content-Encoding: zstd)
+  GET / -> 200 text/html
+click to two frames ms [ 46, 31, 31, 32, 33 ]
+ok Simplex median below 200ms
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok public story address
+ok same public story after reload
+ok back to public radio
+ok scoped assets, focus and page errors
+Verified /exact3/ 2f806ba4ee247af8da4f44ac31f0c904d8e6ad6f
+WebKit live rerun with the Playwright browser binding changed from chromium to webkit
+click to two frames ms [ 39, 27, 31, 29, 27 ]
+ok Simplex median below 200ms
+ok default selected reading family
+ok default selected in both modes
+ok rothko card reading family
+ok rothko selected reading family
+ok rothko selected in both modes
+ok rothko-daylight card reading family
+ok rothko-daylight selected reading family
+ok rothko-daylight selected in both modes
+ok lantern card reading family
+ok lantern selected reading family
+ok lantern selected in both modes
+ok chrome-pastel card reading family
+ok chrome-pastel selected reading family
+ok chrome-pastel selected in both modes
+ok gzhel card reading family
+ok gzhel selected reading family
+ok gzhel selected in both modes
+ok signal card reading family
+ok signal selected reading family
+ok signal selected in both modes
+ok liquid-metal card reading family
+ok liquid-metal selected reading family
+ok liquid-metal selected in both modes
+ok depth card reading family
+ok depth selected reading family
+ok depth selected in both modes
+ok newsprint card reading family
+ok newsprint selected reading family
+ok newsprint selected in both modes
+ok OS scheme and persisted choice
+ok mobile width
+ok Newsprint omits painted layers
+ok Rothko brushes return after Newsprint and reload
+ok public story address
+ok same public story after reload
+ok back to public radio
+ok scoped assets, focus and page errors
