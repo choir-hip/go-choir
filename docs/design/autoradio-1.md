@@ -423,3 +423,8 @@ and headlines explicitly. This does not read the full article.
 Expose a normal link to the exact public article revision. Readers can
 copy it with the browser or open a separate tab without leaving radio.
 Require the same route and revision, and keep unverified addresses inert.
+
+The article footer should link to the previous published version when
+the publication service supplies one. Show its number. Never infer that
+every earlier version number exists. Keep the current article and player
+in place when opening a published version in a separate tab.

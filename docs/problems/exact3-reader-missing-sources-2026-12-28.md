@@ -105,3 +105,11 @@ the latest story, which can change after sharing. Require the server's
 versionPermalink shape and exact revision agreement. Refuse other origins,
 path traversal, query strings and mismatched versions. Native sharing
 remains a separate requirement.
+
+### Prior published revision
+
+A public front item on December 28 resolved to revision 2 with nav.prev
+zero and a request for v1 returned 404. PublicationNav explicitly skips
+failed publishes. Check v4 pointing back to v2, zero, missing navigation,
+mismatched current revision, forward numbers, and invalid routes. The
+reader lacks an in-app history stack and this link alone will not supply it.

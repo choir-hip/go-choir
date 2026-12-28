@@ -77,3 +77,11 @@ Chromium and WebKit matched the link to the public story path and
 revision. [Selected release output](../evidence/exact3-clean-journey-2026-12-27/live-vl-20261228.log).
 This does not verify every slug or device. Roll back the preview with
 `scripts/deploy-exact-web --site exact3 --rollback`.
+
+The reader now links to the previous published version when the server
+identifies one for this revision. A missing revision can return 404, so the
+reader follows the published sequence and never guesses by subtracting one.
+Previously only the current version had a link. All 21 Bun tests and 107
+offline Chromium checks passed, including a jump from version 4 to 2.
+Live history navigation remains unverified. Revert the history change and
+republish the preceding preview to undo it.

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
+import { previousRevision, revisionLink, prepareClips, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -110,4 +110,14 @@ test('public revision links require an exact route and positive revision', () =>
   }
   for (const rev of [0,-1,1.5,Infinity]) expect(revisionLink(bare,bare+'/v'+rev,rev)).toBe('');
   for (const path of [bare+'/v3',bare+'/v04',bare+'/v4#x','/pub/texture/other/v4']) expect(revisionLink(bare,path,4)).toBe('');
+});
+
+test('previous publication comes from the server, skipping missing revisions', () => {
+  const bare = '/pub/texture/sports';
+  const previous = (nav: {prev:number,revision:number}|null) => previousRevision(bare,bare+'/v4',4,nav);
+  expect(previous({prev:2,revision:4})).toBe('https://choir.news'+bare+'/v2');
+  for (const prev of [-1,0,2.5,4,5]) expect(previous({prev,revision:4})).toBe('');
+  expect(previous(null)).toBe('');
+  expect(previous({prev:2,revision:3})).toBe('');
+  expect(previousRevision(bare,bare+'/v3',4,{prev:2,revision:4})).toBe('');
 });

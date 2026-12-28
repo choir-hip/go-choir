@@ -205,3 +205,10 @@ export function revisionLink(bare: string, permalink: string, revision: number):
       permalink !== bare + '/v' + revision) return '';
   return 'https://choir.news' + permalink;
 }
+
+export function previousRevision(bare: string, permalink: string, revision: number,
+  nav?: {revision: number, prev: number} | null): string {
+  if (!nav || nav.revision !== revision || nav.prev >= revision ||
+      !revisionLink(bare, permalink, revision)) return '';
+  return revisionLink(bare, bare + '/v' + nav.prev, nav.prev);
+}

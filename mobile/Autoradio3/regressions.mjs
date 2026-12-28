@@ -730,6 +730,7 @@ try {
     const resolvedFixture = {
       route: { path: route, state: 'active', bare: route, permalink: `${route}/v4` },
       publication: { id: 'pub-fixture', title: 'Fixture story '+ 'W'.repeat(64), slug: 'fixture-version', state: 'published', kind: 'story' },
+      nav: {revision:4,prev:2,next:0,latest:4},
       version: { id: 'pub-fixture-v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
       artifact: {
         manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# Fixture story',
@@ -757,6 +758,8 @@ try {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
     check(await page.getByTestId('reader-revision-link').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v4' && a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener')), 'article link pins the resolved revision in a separate isolated tab')
+    check(await page.getByTestId('reader-previous-version').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v2' && a.textContent.includes('2') && a.target==='_blank' && a.relList.contains('noreferrer')), 'previous link skips the missing revision and preserves the reader')
+
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     if (prefix) {
       check(new URL(page.url()).pathname === prefix+'/read', 'reader stays under the preview base');
