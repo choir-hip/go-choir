@@ -360,6 +360,13 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 fn summaryOf(item: Track) -> Track:
   Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
+// A matching archive excerpt may come from a different revision.
+fn editionHit(hit: SearchHit, rows: Track[]) -> SearchHit:
+  match rows.filter(row => `pub:${row.route}` == hit.address).at(0) {
+    case some(row) => SearchHit(address=(row.articleRevision > 0 ? `pub:${row.route}/v${row.articleRevision}` : ""), title=row.title, kind=hit.kind, detail=`In this edition · v${row.articleRevision}`),
+    case none => hit
+  }
+
 fn choiceAt(rows: PaperChoice[], at: number) -> PaperChoice:
   match rows.at(at) {
     case some(choice) => choice,
@@ -848,7 +855,8 @@ component App:
   resource nearby = pageMatches(activeQuery, pageTitles, visitedPages, displayedFront, (firstFront ? displayedFront : category)) as shape LauncherResult else empty()
   resource archiveRows = archiveMatches(activeQuery) as shape LauncherResult else empty()
   derive localRows = !pending(nearby) && nearby.query == activeQuery ? nearby.hits : []
-  derive launcherHits = localRows.concat(!pending(archiveRows) && archiveRows.query == activeQuery ? archiveRows.hits.filter(h => localRows.filter(l => l.address == h.address || l.address.startsWith(h.address + "/v")).length == 0) : [])
+  derive archiveOnly = !pending(archiveRows) && archiveRows.query == activeQuery ? archiveRows.hits.filter(h => localRows.filter(l => l.address == h.address || l.address.startsWith(h.address + "/v")).length == 0) : []
+  derive launcherHits = localRows.concat(paperOpen ? archiveOnly.map(h => editionHit(h, listings)).filter(h => h.address != "") : archiveOnly)
   action rememberPage:
     let address = `pub:${readerPage}`
     visitedPages = [LauncherPage(address=address, title=articleTitle)].concat(visitedPages.filter(p => p.address != address)).slice(0, 12)

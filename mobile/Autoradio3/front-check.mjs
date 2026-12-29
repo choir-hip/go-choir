@@ -19,6 +19,9 @@ export async function frontCheck(browser,base,intercept){
       fronts.push(r.request().method())
       return r.fulfill({json:{stories:current.stories.map(s=>({...s,dek:''}))}})
     })
+    await page.route('**/api/platform/retrieval/search?*',r=>r.fulfill({json:{results:[
+      {title:b.title,route_path:b.route.bare,publication_version_id:b.revision_id,snippet:'Archive only text'}
+    ]}}))
     await page.route('**/api/platform/publications/resolve**',r=>{
       const route=new URL(r.request().url()).searchParams.get('route')
       reads.push(route)
@@ -61,6 +64,16 @@ export async function frontCheck(browser,base,intercept){
       await page.goBack()
       await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-1')
     }
+    await id('bar-mark').click()
+    await id('launcher-search').fill('Archive only text')
+    const archive=id('launcher-hit')
+    await archive.waitFor()
+    assert.ok((await archive.innerText()).includes(a.title))
+    assert.ok((await archive.innerText()).includes('In this edition · v1'))
+    await archive.click()
+    await opened(a)
+    await page.goBack()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-1')
     await id('paper-read-1').click()
     await opened(a)
     await page.goBack()
@@ -97,7 +110,7 @@ export async function frontCheck(browser,base,intercept){
     await id('reader-title').waitFor()
     await id('reader-page').getByText(b.body,{exact:true}).waitFor()
     assert.equal(await id('reader-share').count(),0)
-    assert.deepEqual(reads,[...[lead,a,a,a,a,b,a,a,a].map(s=>s.route.permalink),b.route.bare])
+    assert.deepEqual(reads,[...[lead,a,a,a,a,a,b,a,a,a].map(s=>s.route.permalink),b.route.bare])
     await show({...A,stories:A.stories.map(s=>s===a?{...a,route:b.route}:s)})
     assert.ok(await id('paper-read-1').isDisabled())
     console.log('ok Paper preserves the displayed correction target and refuses substitution or withdrawal')

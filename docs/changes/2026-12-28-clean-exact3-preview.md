@@ -2525,3 +2525,9 @@ validated permalink in local hits, suppress duplicate bare archive
 results and restore focus by the row's bare identity. Check the
 unchanged lead as well as the corrected story, recent and local search,
 and invalid Share metadata for a bare route.
+
+An archive-only phrase can also find a story on the open page. Search
+returns a version ID but no numeric pin. For a matching route use the
+displayed title and version label instead of attributing a later snippet
+to that revision. Other archive entries still open by their own route.
+Check the phrase case with a newer title and snippet in the archive.
