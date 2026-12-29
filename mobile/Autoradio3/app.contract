@@ -260,7 +260,7 @@ type Viewport = {
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
-type DesktopLayout = { owner: string, computer: string, visits: LibraryVisit[], order: string[], minimized: string[], desk: bool, serial: number }
+type DesktopLayout = { owner: string, computer: string, visits: LibraryVisit[], order: string[], minimized: string[], maximized: string[], desk: bool, serial: number }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type FolderOrder = { ticket: string, rows: LibraryItem[] }
 type LibraryItem = { canCopy: bool, bytes: number, modified: number, format: string, terms: string, attached: bool, key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
@@ -1442,6 +1442,12 @@ component App:
   derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   state minimized: string[] = []
+  state maximized: string[] = []
+  action toggleZoom(address: string):
+    if maximized.indexOf(address) >= 0:
+      maximized = maximized.filter(a => a != address)
+    else:
+      maximized = maximized.concat([address])
   derive stackOrder = visibleAddresses.filter(a => recency.indexOf(a) < 0).concat(recency)
   derive exposed = stackOrder.filter(a => !desktop || minimized.indexOf(a) < 0)
   derive frontWindow = exposed.at(-1) ?? ""
@@ -1466,13 +1472,14 @@ component App:
       deskOpen = remembered?.desk ?? false
       order = remembered?.order ?? []
       minimized = remembered?.minimized ?? []
+      maximized = (remembered?.maximized ?? []).filter(a => visibleAddresses.indexOf(a) >= 0 || a == "Choir Desk" || (remembered?.visits ?? []).filter(v => v.address == a).length > 0)
     remembered = none
   task restoreLayout when layoutStarted && !layoutReady && !pending(remembered):
     after(1, finishLayout)
   mutation layoutStored as shape bool
-  derive layoutKey = stackOrder.join("|") + ":" + minimized.join("|") + ":" + privateWindows.map(v => `${v.address}/${v.generation}/${v.computer}`).join("|")
+  derive layoutKey = stackOrder.join("|") + ":" + minimized.join("|") + ":" + maximized.join("|") + ":" + privateWindows.map(v => `${v.address}/${v.generation}/${v.computer}`).join("|")
   action storeLayout:
-    send layoutStored = rememberDesktop(currentOwner, confirmedComputer, privateWindows, stackOrder, minimized, deskOpen)
+    send layoutStored = rememberDesktop(currentOwner, confirmedComputer, privateWindows, stackOrder, minimized, deskOpen, maximized)
   task trackLayout when layoutReady && settledMember && !checkingScope && (desktop || currentOwner == "") key=`${currentOwner}|${confirmedComputer}|${layoutKey}`:
     after(1, storeLayout)
   action minimizeWindow(address: string):
@@ -1568,6 +1575,7 @@ component App:
     else:
       closeWindow(address)
   action closeWindow(address: string):
+    maximized = maximized.filter(a => a != address)
     restoreWindow(address)
     removeDraft(address)
     if desktop && (address == "reader" || address == "paper" || address == "shows"):
@@ -2698,7 +2706,7 @@ component App:
                         link fragment.text href=fragment.href target="_blank" rel="noopener noreferrer" color=theme.accent
       main display=(policyOpen ? "none" : "block") inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
-          DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             if launchVisible:
               column position="absolute" inset=0 z-index=1 overflow="hidden" pointer-events="none" role="status" aria-hidden=(!radioLoading) aria-label="Loading Autoradio" testId="radio-loading":
                 box position="absolute" inset=0 opacity=(radioLoading ? 1 : 0) transition=(reduced ? "none" : "opacity 280ms ease"):
@@ -2912,7 +2920,7 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
@@ -3263,7 +3271,7 @@ component App:
                                     button `${item.label} · v${item.number}` press=visitVersion(item.route) aria-label=`${item.label} published version ${item.number}` testId=`reader-step-${item.number}` appearance="none" flex=1 min-width=74 min-height=44 color=theme.accent font-size=14
 
         if deskOpen:
-          DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" max-width=720 margin="0px auto" height="100%" padding="5px 12px" box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
@@ -3295,7 +3303,7 @@ component App:
                     for item, n in readings.rows.filter(r => r.section == deskSection && r.kind != "claim" && r.kind != "reading") key=`${deskTick}-${item.section}-${n}`:
                       TexturePanel(block=item, highlight=pointAt, focusIds=(cueTarget == item.block ? cueFocus : []), seed=`desk-${item.section}-${n}`, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
         for visit in privateWindows key=`${visit.address}|${currentOwner}`:
-          DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=visit.slot, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : checkingScope || visit.computer != confirmedComputer || visit.owner != currentOwner ? "Texture" : visit.label == "" ? "New document" : visit.label), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=visit.slot, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : checkingScope || visit.computer != confirmedComputer || visit.owner != currentOwner ? "Texture" : visit.label == "" ? "New document" : visit.label), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="6px 16px" box-sizing="border-box" gap=4:
               if !desktop && visit.area == "Takes":
                 row width="100%" align-items="center":
@@ -4052,11 +4060,9 @@ component LauncherIcon(compact: bool, slug: string, name: string, tint: string, 
           circle cx=15 cy=16 r=2.2
       text name font-family="system-ui" font-size=13 color=ink text-align="center"
 
-component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(string), slot: number, claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
+component DeskWindow(maximized: string[], toggleZoom: action(string), stackOrder: string[], exposed: string[], minimize: action(string), slot: number, claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
   slot
-  state zoomed = false
-  action zoom:
-    zoomed = !zoomed
+  derive zoomed = maximized.indexOf(address) >= 0
   derive present = shown && (!desktop || exposed.indexOf(address) >= 0)
   derive dragging = desktop && active && !zoomed && drag.address == address
   derive dx = dragging ? drag.x : 0
@@ -4078,7 +4084,7 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
     if !active:
       raiseWindow(address)
     if zoomed:
-      zoomed = false
+      toggleZoom(address)
   action grow(x: number, y: number):
     preview(WindowRect(address=address, x=0, y=0, w=dw + x, h=dh + y))
   action east(x: number, y: number):
@@ -4096,7 +4102,7 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
           row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
             text (address == "reader" && active ? "Story" : title) line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
           button "−" focus=claim testId=`minimize-${address}` aria-label=`Minimize ${title}` press=minimize(address) appearance="none" color=ink width=42 height=42 font-size=20
-          button (zoomed ? "❐" : "□") focus=claim testId=`zoom-${address}` aria-label=(zoomed ? "Restore window" : "Maximize window") press=zoom appearance="none" color=ink width=42 height=42 font-size=19
+          button (zoomed ? "❐" : "□") focus=claim testId=`zoom-${address}` aria-label=(zoomed ? "Restore window" : "Maximize window") press=toggleZoom(address) appearance="none" color=ink width=42 height=42 font-size=19
           button "×" focus=claim testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
       box position="relative" width="100%" flex=1 min-height=0 inert=(!active):
         children

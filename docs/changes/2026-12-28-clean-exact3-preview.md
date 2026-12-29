@@ -2283,3 +2283,13 @@ when signed-out Mail was open. The serializer discarded all layout data for
 a sign-in screen. Keep public layout while omitting that screen and continue
 to refuse visits from a previous owner. Check by reloading with both open.
 Revert the signed-out layout change to undo it.
+
+### Maximized desktop windows
+
+On a 1440 by 900 desktop, reloading the Science section shrank maximized
+Paper from 1416 to 694 pixels wide. The window kept its zoom locally while
+the desktop saved its other layout state. Keep maximized addresses with
+the tab layout and preserve the original frame for Restore. Filter addresses
+through the saved window order. Test reload and Restore as well as dragging
+out of zoom. Device proof pending. Orange client change and yellow checks.
+Revert this change to restore the prior behavior.

@@ -42,3 +42,12 @@ test('signed-out Mail does not erase public layout or reopen itself',()=>{
  expect(saved.minimized).toEqual(['home'])
  expect(saved.visits).toEqual([])
 })
+test('only visible desktop addresses can retain zoom, including a lone maximized Radio',()=>{
+ const radio=packDesktop('','',[],['home'],[],false,['home','home','Mail','document-7','Choir Desk'])
+ expect(unpackDesktop(radio,'').maximized).toEqual(['home'])
+ expect(unpackDesktop(radio,'another').maximized).toEqual([])
+ const old=JSON.parse(raw)
+ delete old.maximized
+ expect(unpackDesktop(JSON.stringify(old),'a').maximized).toEqual([])
+ expect(unpackDesktop(JSON.stringify({...old,maximized:['home','document-3','shows','document-4']}),'a').maximized).toEqual(['home','document-3'])
+})

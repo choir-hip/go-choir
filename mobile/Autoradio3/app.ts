@@ -659,7 +659,7 @@ export async function reopenDesktop(owner:string):Promise<Desktop>{
     return saved
   }catch{return emptyDesktop()}
 }
-export function rememberDesktop(owner:string,computer:string,visits:Visit[],order:string[],minimized:string[],desk:boolean):boolean{
-  storeDesktop(packDesktop(owner,computer,visits,order,minimized,desk))
+export function rememberDesktop(owner:string,computer:string,visits:Visit[],order:string[],minimized:string[],desk:boolean,maximized:string[]):boolean{
+  storeDesktop(packDesktop(owner,computer,visits,order,minimized,desk,maximized))
   return true
 }
