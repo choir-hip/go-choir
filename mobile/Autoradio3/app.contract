@@ -649,9 +649,9 @@ component App:
   action startAsk:
     if !asking:
       accountRequest("check")
+      if draft == "" && question == "" && resumedThread == "":
+        pickSource()
     asking = true
-    if draft == "" && question == "" && resumedThread == "":
-      pickSource()
   action hideAsk:
     asking = false
   action expandAsk:
@@ -2223,7 +2223,7 @@ component App:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
               if e.name == "reader":
-                scroll navigationKey=`${e.id}` id="reader-scroll" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
+                scroll navigationKey=`${e.id}` id="reader-scroll" user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
                   column width="100%" align-items="center" padding-top=(wide ? 32 : 14) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                       if !desktop:

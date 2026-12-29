@@ -1479,3 +1479,7 @@ the sentence the listener was asking about. Exercise selection inside the
 frontmost resolved public article, the exact revision link, removal, Unicode
 limits, and no dispatch until Send. Never capture another window's text.
 Revert the context path to return to address and title only.
+
+The intercepted send contained the selected passage. On the next question,
+refocusing after Remove reattached the entire article. Limit automatic source
+capture to entering Ask. Keep the explicit New question action separate.
