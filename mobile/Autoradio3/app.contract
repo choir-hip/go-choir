@@ -3740,7 +3740,7 @@ component App:
                             text "Textures" font-family="system-ui" color=theme.fg font-size=13
                         if privateWindows.filter(v => v.address == "Textures").length > 0:
                           button "×" appearance="none" press=dockDismiss("Textures") testId="dock-dismiss-Textures" aria-label="Close Textures" min-height=44 min-width=44 color=theme.muted font-size=21
-  
+
                       for name in pinnedApps key=name:
                         row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                           PaintedField(tag=`dock-field-${name}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
