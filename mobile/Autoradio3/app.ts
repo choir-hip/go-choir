@@ -438,6 +438,15 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
     if((area==='Files'||area==='Imported documents')&&key.startsWith('pdf:')){
       const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,'file:'+key.slice(4))
       slot=presentPdf(file.name,pdfBytes(file))
+    }else if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&mediaMime(view.title)&&browserOrigin()){
+      try{
+        const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+        slot=presentMedia(file.name,file.bytes,mediaMime(file.name))
+        view.body=''
+      }catch(error){
+        await workspace(fetch,browserOrigin())(owner,computer,'scope','')
+        view.body=error instanceof RangeError?'This recording exceeds the 32 MB browser limit.':'Could not open this recording. Try downloading the original.'
+      }
     }else if(area==='Files'&&key.startsWith('file:')&&/\.(png|jpe?g|gif|webp)$/i.test(key)&&browserOrigin()){
       try{
         const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
@@ -458,8 +467,8 @@ export async function commitDocument(owner:string,computer:string,doc:string,bas
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
-import {chooseFile,offerDownload,presentPdf,presentImage,presentPlates} from './upload-host.ts'
-import {upload,downloadOriginal,pdfBytes,pictureMime} from './upload.ts'
+import {chooseFile,offerDownload,presentPdf,presentImage,presentMedia,presentPlates} from './upload-host.ts'
+import {upload,downloadOriginal,pdfBytes,pictureMime,mediaMime} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())

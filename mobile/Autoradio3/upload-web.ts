@@ -36,8 +36,19 @@ export function presentImage(name:string,bytes:Uint8Array<ArrayBuffer>,mime:stri
   image.alt=name
   return present(image,bytes,mime)
 }
-function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<ArrayBuffer>,mime:string){
-  const slot=(mime==='application/pdf'?'pdf-slot-':'picture-slot-')+(++nextSlot)
+// Media stays in a browser-owned player. The contract controls which
+// visible, foreground slot may play, even during Radio and tray changes.
+export function presentMedia(name:string,bytes:Uint8Array<ArrayBuffer>,mime:string){
+  const player=document.createElement(mime.startsWith('video/')?'video':'audio')
+  if(player instanceof HTMLVideoElement)player.playsInline=true
+  player.controls=true
+  player.preload='metadata'
+  player.setAttribute('aria-label',name)
+  return present(player,bytes,mime)
+}
+function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes:Uint8Array<ArrayBuffer>,mime:string){
+  const player=frame instanceof HTMLMediaElement?frame:null
+  const slot=(player?'media-slot-':mime==='application/pdf'?'pdf-slot-':'picture-slot-')+(++nextSlot)
   const selector='[data-testid="'+slot+'"]'
   const attach=(retry:boolean)=>{
     const host=document.querySelector<HTMLElement>(selector)
@@ -45,11 +56,22 @@ function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<Array
       if(retry)requestAnimationFrame(()=>attach(false))
       return
     }
-    frame.referrerPolicy='no-referrer'
+    if('referrerPolicy' in frame)frame.referrerPolicy='no-referrer'
     frame.style.cssText='display:block;border:0;width:100%;height:100%;object-fit:contain'
     const url=URL.createObjectURL(new Blob([bytes],{type:mime}))
     frame.src=url
+    const guard=()=>{
+      if(player && (document.hidden || host.closest('[inert]')))player.pause()
+    }
     const release=()=>{
+      if(player){
+        document.removeEventListener('visibilitychange',guard)
+        player.onplay=null
+        player.onerror=null
+        player.pause()
+        player.removeAttribute('src')
+        player.load()
+      }
       observer.disconnect()
       window.removeEventListener('pagehide',release)
       frame.remove()
@@ -57,6 +79,7 @@ function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<Array
     }
     const observer=new MutationObserver(()=>{
       if(!host.isConnected||!host.matches(selector))release()
+      else guard()
     })
     try{
       const root=host.shadowRoot??host.attachShadow({mode:'open'})
@@ -64,8 +87,12 @@ function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<Array
         if(host.isConnected)root.replaceChildren(document.createTextNode('Preview unavailable. Download the original.'))
         release()
       }
+      if(player){
+        player.onplay=guard
+        document.addEventListener('visibilitychange',guard)
+      }
       root.replaceChildren(frame)
-      observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-testid']})
+      observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:player?['data-testid','inert']:['data-testid']})
       window.addEventListener('pagehide',release,{once:true})
     }catch{release()}
   }

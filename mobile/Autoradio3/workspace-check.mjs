@@ -32,7 +32,7 @@ export async function workspaceCheck(page,base){
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
-  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'},{name:'Rates.csv',type:'file'}],
+  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'},{name:'Rates.csv',type:'file'},{name:'Song.wav',type:'file'}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
@@ -222,6 +222,13 @@ export async function workspaceCheck(page,base){
      pdfReads++
      return r.fulfill({body:pdf,headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
    }
+   if(p==='/api/files/Notes/Song.wav'){
+     const wav=Buffer.alloc(80044,128)
+     wav.write('RIFF');wav.writeUInt32LE(80036,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16)
+     wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);wav.writeUInt32LE(8000,28)
+     wav.writeUInt16LE(1,32);wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(80000,40)
+     return r.fulfill({body:wav,headers:{'content-disposition':'attachment; filename="Song.wav"'}})
+   }
    if(p==='/api/files/Notes/Rates.csv')return r.fulfill({body:'City,Year,Rate,Change,Total\n"Port, Maine",2026,2,4,6'})
    if(p==='/api/files/Notes/Picture.png')return r.fulfill({body:png,headers:{'content-disposition':'attachment; filename="Picture.png"'}})
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
@@ -407,6 +414,16 @@ export async function workspaceCheck(page,base){
   assert.ok(await id('typed-grid').evaluate(el=>el.scrollWidth>el.clientWidth))
   await id('back-Files').click()
   assert.equal(await page.evaluate(async url=>fetch(url).then(()=>true,()=>false),pictureURL),false)
+  await id('item-Files-3').filter({hasText:'Song.wav'}).click()
+  const player=page.locator('audio[aria-label="Song.wav"]')
+  await player.waitFor()
+  assert.ok(await player.evaluate(el=>el.controls && el.paused && !el.autoplay))
+  const mediaUrl=await player.evaluate(async el=>{await el.play();return el.src})
+  assert.match(mediaUrl,/^blob:https:\/\/choir.news\//)
+  await player.evaluate(el=>window.probePlayer=el)
+  await id('back-Files').click()
+  await player.waitFor({state:'detached'})
+  assert.ok(await page.evaluate(async url=>window.probePlayer.paused && await fetch(url).then(()=>false,()=>true),mediaUrl))
   const picked=page.waitForEvent('filechooser')
   await id('upload-Files').click()
   await (await picked).setFiles({name:'One.md',mimeType:'text/markdown',buffer:Buffer.from('Uploaded note')})
