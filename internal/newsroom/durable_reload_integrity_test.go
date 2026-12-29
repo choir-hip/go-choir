@@ -234,6 +234,7 @@ func TestDurableReloadRefusesSubstitutedAndCorruptedChains(t *testing.T) {
 	}
 	first, second := ctrl.publicationOrder[0], ctrl.publicationOrder[1]
 	pub := ctrl.publications[first]
+	desk := snapshotDesk(ctrl.desks[pub.BeatID])
 	_ = ctrl.Close()
 	alterLinks := func(change func(*durableEngineDelta)) func(*testing.T, string) {
 		return func(t *testing.T, guestDir string) {
@@ -252,10 +253,50 @@ func TestDurableReloadRefusesSubstitutedAndCorruptedChains(t *testing.T) {
 		}
 	}
 
+	alterTarget := func(change func(*durableIncidentSnapshot)) func(*testing.T, string) {
+		return func(t *testing.T, guestDir string) {
+			tamperCommitmentRecordInDB(t, guestDir, snapshotRecordID(pub.BeatID, persistVer), func(rec *types.CommitmentRecord) {
+				var d durableDeskDelta
+				if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &d); err != nil {
+					t.Fatal(err)
+				}
+				for _, inc := range desk.Incidents {
+					if inc.ID != pub.IncidentID {
+						continue
+					}
+					change(&inc)
+					d.IncidentsUpsert = append(d.IncidentsUpsert, inc)
+					raw, err := json.Marshal(d)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rec.Learning.DeskTrajectory.State = raw
+					return
+				}
+				t.Fatal("missing fixture incident")
+			})
+		}
+	}
+	alterPub := func(change func(*durablePublicationMeta)) func(*testing.T, string) {
+		return alterLinks(func(d *durableEngineDelta) {
+			m := pubMeta(pub)
+			change(&m)
+			if d.PublicationsUpsert == nil {
+				d.PublicationsUpsert = map[string]durablePublicationMeta{}
+			}
+			d.PublicationsUpsert[first] = m
+		})
+	}
+
 	cases := []struct {
 		name   string
 		mutate func(t *testing.T, guestDir string)
 	}{
+		{"wrong_revision_target", alterTarget(func(i *durableIncidentSnapshot) { i.PublicationID = second })},
+		{"missing_revision_target", alterTarget(func(i *durableIncidentSnapshot) { i.PublicationID = "" })},
+		{"wrong_opening_list", alterTarget(func(i *durableIncidentSnapshot) { i.PublicationIDs = []string{second} })},
+		{"wrong_publication_beat", alterPub(func(m *durablePublicationMeta) { m.BeatID = "other" })},
+		{"future_sibling", alterPub(func(m *durablePublicationMeta) { m.SiblingOf = second })},
 		{"missing_publication", alterLinks(func(d *durableEngineDelta) { d.StoryByIncidentUpsert = map[string]string{pub.IncidentID: "missing"} })},
 		{"swapped_document", alterLinks(func(d *durableEngineDelta) { d.StoriesByDocUpsert = map[string]string{pub.DocID: second} })},
 		{"dropped_incident_index", alterLinks(func(d *durableEngineDelta) { d.StoryByIncidentDelete = []string{pub.IncidentID} })},

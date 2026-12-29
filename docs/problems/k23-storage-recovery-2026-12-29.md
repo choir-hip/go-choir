@@ -54,12 +54,11 @@ cast, report, obligation and recovery identities together, including the
 interrupted guest commit before editorial commit. Do not adopt a v1 journal
 under a v2 scope. These are disposable offline stores only.
 
-Open separately: a pending or insufficient result can absorb new evidence
-without another investigation or a revised canonical cast. Reopen walks the
-full checkpoint chain for every desk and materializes projection history.
-Bounded recovery and pending-research semantics remain unproved. The
-privacy, arrival timing, snapshot identity and fresh-projection fixes are
-being handled on separate branches and are absent from this pin.
+By c70f8173eb, the integrated offline candidate includes privacy and clock
+checks (2993da825d), distinct follow-up investigations for fresh requests
+after pending or insufficient answers (ae86ab8c78), and checkpoint identity
+and clean bootstrap checks (c70f8173eb). Cold reopen still walks every desk
+chain and materializes projection history. Bounded recovery remains open.
 
 ### December 29 — sealed report integration
 
