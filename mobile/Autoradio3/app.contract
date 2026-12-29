@@ -2833,13 +2833,13 @@ component App:
                         elif !radioLoading:
                           text "There are no front-page stories right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-no-overlap"
 
-                  column width="100%" gap=0 position="relative" z-index=0 box-sizing="border-box" padding=(colorField ? "0px 8px 4px" : "0px"):
+                  column width="100%" gap=0 position="relative" z-index=0 box-sizing="border-box" padding="0px":
                     if colorField:
                       PaintedField(tag="radio-queue-card", layers=queueLayers, measure=queueSize, body=theme.paper2)
-                    row width="100%" height=44 align-items="center" gap=8 role="group" aria-label="Radio queue" testId="radio-axis":
+                    row width="100%" height=44 align-items="center" gap=4 role="group" aria-label="Radio queue" testId="radio-axis":
                       button press=selectQueue aria-label=(upcoming.length > 0 ? `Go to Up next · ${upcoming.length}` : "Go to Up next") testId="radio-axis-prev" aria-pressed=(!showingHeard) flex=1 min-width=0 height=44 appearance="none" text-align="right":
                         text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.muted : theme.fg) testId="radio-up-next"
-                      svg viewBox="0 0 72 20" width=72 height=20 fill="none" pointer-events="none" aria-hidden=true:
+                      svg viewBox="0 0 72 20" width=(viewport.width < 370 ? 38 : 64) height=20 fill="none" pointer-events="none" aria-hidden=true:
                         path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82 transform-box="fill-box" transform-origin="center" scale=(1 + 0.08 * reveal) transition=(reduced || axisTravel > 0 ? "none" : theme.diamondReturn)
                         path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
                         path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
@@ -2856,40 +2856,40 @@ component App:
                           if heard.length > 0:
                             text "·" color=theme.muted
                           text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
+                      if upcoming.length > 7 && !showingHeard:
+                        button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-width=54 padding=0 min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
                     scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
                       row width="100%" align-items="flex-start" flex-shrink=0:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                           column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
                             if upcoming.length == 0 && hasTrack:
                               button "Browse Paper" focus=claimWindowControl press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
-                            if upcoming.length > 7:
-                              row width="100%" justify-content="flex-end":
-                                button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
-                            list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=54 reorderdrop=radioDrop width="100%" height=(shownRows.length * 54) overflow-x="hidden":
-                              for item, n in shownRows key=item.id:
-                                row width="100%" align-items="center" height=54 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
-                                  text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
-                                  button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
-                                    column width="100%" gap=2 align-items="flex-start":
-                                      if item.record != "":
-                                        text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
-                                      text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
-                                  row flex-shrink=0 align-items="center":
-                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
-                                      text "›" font-size=22 color=theme.muted aria-hidden=true
-                                    button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
-                                      row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
-                                        svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
-                                          path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
-                                    box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 display="flex" align-items="center" justify-content="center":
-                                      image "symbol:reorder" alt="" width=20 height=20 color=theme.muted
+                            column width="100%" padding="12px 0" box-sizing="border-box":
+                              list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=54 reorderdrop=radioDrop width="100%" height=(shownRows.length * 54):
+                                for item, n in shownRows key=item.id:
+                                  row width="100%" align-items="center" height=54 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                                    text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
+                                    button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
+                                      column width="100%" gap=2 align-items="flex-start":
+                                        if item.record != "":
+                                          text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
+                                        text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
+                                    row flex-shrink=0 align-items="center":
+                                      button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
+                                        text "›" font-size=22 color=theme.muted aria-hidden=true
+                                      button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
+                                        row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                          svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
+                                            path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
+                                      box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 display="flex" align-items="center" justify-content="center":
+                                        image "symbol:reorder" alt="" width=20 height=20 color=theme.muted
 
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                           column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
                             if heard.length == 0:
                               text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
                             if heard.length > 0:
-                              column width="100%" box-sizing="border-box" padding=(colorField ? "4px 6px" : "4px 14px") gap=0:
+                              column width="100%" box-sizing="border-box" padding=(colorField ? "12px 0" : "4px 14px") gap=0:
                                 for item, n in heard key=item.id:
                                   row width="100%" align-items="center" gap=8 min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
                                     button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("youtube:") ? "YouTube" : item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:

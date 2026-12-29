@@ -2178,3 +2178,6 @@ left straight sides even after the rows overlapped. Keep the feathers
 inside the column and let adjacent rows share their paint. Reduce
 queue pitch to 54px with 44px controls and test rendered alpha at
 the sides and across the join. Scope horizontal overscroll to Radio.
+The swipe viewport clipped the first and last washes. Give those edges
+room to fade, widen the rows inside the frame and keep All/Fewer on
+the Up next and Heard line. Verify compact and expanded geometry.
