@@ -1618,3 +1618,11 @@ scroll movement. Give the editor its own vertical scroll. The canonical
 projection omits inline marks and destinations, so preserve source on
 the revision only where it projects to exactly the verified content.
 Exercise a delayed first response, more typing and a reload with links.
+
+A paused writer can outlive a cookie change. The proxy only uses the computer
+header to bind API keys. Browser autosaves therefore need the guest to check
+the expected account and runtime before either write. Use a separate scoped
+creation route because the legacy create decoder ignores unknown fields.
+Revision decoding is strict already. Old guests must decline both autosave
+requests. Older clients retain the existing owner endpoints. This is a
+precondition on existing authority. Roll back the client before the guest.

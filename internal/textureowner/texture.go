@@ -59,7 +59,9 @@ func requireInternalRuntimeCaller(r *http.Request) error {
 
 // textureCreateDocRequest is the JSON payload for POST /api/texture/documents.
 type textureCreateDocRequest struct {
-	Title string `json:"title"`
+	ExpectedOwner    string `json:"expected_owner,omitempty"`
+	ExpectedComputer string `json:"expected_computer,omitempty"`
+	Title            string `json:"title"`
 }
 
 // textureCreateDocResponse is the JSON response for POST /api/texture/documents.
@@ -212,6 +214,8 @@ const (
 // POST /api/texture/documents/{id}/revisions. The public route always creates
 // user-authored revisions.
 type textureCreateRevisionRequest struct {
+	ExpectedOwner            string          `json:"expected_owner,omitempty"`
+	ExpectedComputer         string          `json:"expected_computer,omitempty"`
 	ExpectEmpty              bool            `json:"expect_empty,omitempty"`
 	Content                  string          `json:"content"`
 	BodyDoc                  json.RawMessage `json:"body_doc,omitempty"`
@@ -379,6 +383,12 @@ func writeSSEData(w http.ResponseWriter, payload any) {
 
 // ----- Handler methods -----
 
+// A browser can change accounts or target computers during a typing pause.
+// These expectations only narrow authority. The guest supplies both facts.
+func (h *Handler) matchesWriter(owner, expectedOwner, expectedComputer string) bool {
+	return expectedOwner != "" && expectedOwner == owner && expectedComputer != "" && h.Core != nil && expectedComputer == h.Core.TextureComputerID()
+}
+
 // HandleTextureCreateDocument handles POST /api/texture/documents.
 // It creates a new document with a durable document identity (VAL-ETEXT-001).
 func (h *Handler) HandleTextureCreateDocument(w http.ResponseWriter, r *http.Request) {
@@ -397,6 +407,11 @@ func (h *Handler) HandleTextureCreateDocument(w http.ResponseWriter, r *http.Req
 	var req textureCreateDocRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
+		return
+	}
+
+	if (r.URL.Path == "/api/texture/documents-scoped" || req.ExpectedOwner != "" || req.ExpectedComputer != "") && !h.matchesWriter(ownerID, req.ExpectedOwner, req.ExpectedComputer) {
+		writeAPIJSON(w, http.StatusConflict, apiError{Error: "account or computer changed"})
 		return
 	}
 
@@ -639,7 +654,7 @@ func (h *Handler) HandleTextureOpenFile(w http.ResponseWriter, r *http.Request) 
 	// These fields can only restrict the authenticated request. Refuse
 	// before alias lookup or file access, including on an unbound runtime.
 	if r.URL.Path == "/api/texture/files/open-scoped" || req.ExpectedOwner != "" || req.ExpectedComputer != "" {
-		if req.ExpectedOwner == "" || req.ExpectedOwner != ownerID || req.ExpectedComputer == "" || h.Core == nil || req.ExpectedComputer != h.Core.TextureComputerID() {
+		if !h.matchesWriter(ownerID, req.ExpectedOwner, req.ExpectedComputer) {
 			writeAPIJSON(w, http.StatusConflict, apiError{Error: "account or computer changed"})
 			return
 		}
@@ -1177,6 +1192,11 @@ func (h *Handler) handleTextureCreateRevision(w http.ResponseWriter, r *http.Req
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
+		return
+	}
+
+	if (req.ExpectedOwner != "" || req.ExpectedComputer != "") && !h.matchesWriter(ownerID, req.ExpectedOwner, req.ExpectedComputer) {
+		writeAPIJSON(w, http.StatusConflict, apiError{Error: "account or computer changed"})
 		return
 	}
 

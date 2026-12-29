@@ -49,7 +49,7 @@ export function writeDocument(request:typeof fetch,origin:string){
     try{
       await check()
       if(!doc){
-        const reply=await call('documents',JSON.stringify({title:title.trim()}))
+        const reply=await call('documents-scoped',JSON.stringify({title:title.trim(),expected_owner:owner,expected_computer:computer}))
         if(reply.status!==201)return result(refusal(reply.status))
         const made=await reply.json()
         if(!made?.doc_id||made.owner_id!==owner)return result('unknown')
@@ -65,7 +65,7 @@ export function writeDocument(request:typeof fetch,origin:string){
       const row=await document(doc)
       if((row.current_revision_id??'')!==base)return result('conflict')
       const parent=base?await revision(base):{content:''}
-      const payload:Record<string,unknown>={idempotency_key:crypto.randomUUID()}
+      const payload:Record<string,unknown>={idempotency_key:crypto.randomUUID(),expected_owner:owner,expected_computer:computer}
       let content=words.replace(/\r\n?/g,'\n').replace(/\n+$/,'')
       if(parent.owner_literal!==true){
         if(parent.body_doc&&parent.body_doc.schema!=='choir.texture_doc.v1')return result('unsupported')

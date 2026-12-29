@@ -13,7 +13,7 @@ function setup(mode=''){
    if(init?.method==='POST'){
      posts.push(JSON.parse(String(init.body)))
      if(Number(mode))return Response.json({},{status:Number(mode)})
-     if(path==='/api/texture/documents'){
+     if(path==='/api/texture/documents-scoped'){
        if(mode==='lost-create')throw Error()
        head=''
        return Response.json({doc_id:'d',owner_id:'a',title:'Title'},{status:201})
@@ -37,7 +37,7 @@ test('explicit save carries the frozen base and lifecycle and reads the result b
    const {run,posts}=setup(mode)
    expect((await run('a','c','d','old','Title','After')).state).toBe('saved')
    expect(posts).toHaveLength(1)
-   expect(posts[0]).toMatchObject({parent_revision_id:'old',expected_lifecycle_version:6,content:'After'})
+   expect(posts[0]).toMatchObject({expected_owner:'a',expected_computer:'c',parent_revision_id:'old',expected_lifecycle_version:6,content:'After'})
    expect(posts[0].idempotency_key).toBeTruthy()
  }
 })
@@ -59,7 +59,7 @@ test('create is one explicit request, uncertain delivery never repeats',async()=
  for(const mode of ['','lost-create']){
    const {run,posts}=setup(mode)
    expect((await run('a','c','','','Title','')).state).toBe(mode?'unknown':'created')
-   expect(posts).toEqual([{title:'Title'}])
+   expect(posts).toEqual([{title:'Title',expected_owner:'a',expected_computer:'c'}])
  }
 })
 test('an empty document uses the server first-writer precondition',async()=>{
@@ -116,7 +116,7 @@ test('one Save names the document from its body and verifies the first revision 
      if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
      if(init?.method==='POST'){
        posts.push(init.body)
-       if(path==='/api/texture/documents'){
+       if(path==='/api/texture/documents-scoped'){
          if(mode==='changed')owner='b'
          if(mode==='lost')throw Error()
          return Response.json({doc_id:'made',owner_id:'a'},{status:201})
@@ -130,7 +130,7 @@ test('one Save names the document from its body and verifies the first revision 
      return Response.json({doc_id:'made',revision_id:head,content:'# Fresh document\n\nWords'})
    },'https://choir.news')
    const result=await run('a','c','','','','# Fresh document\n\nWords')
-   expect(posts.map(x=>JSON.parse(x))).toEqual([{title:'Fresh document'},...(['changed','lost'].includes(mode)?[]:[expect.objectContaining({expect_empty:true,content:'# Fresh document\n\nWords'})])])
+   expect(posts.map(x=>JSON.parse(x))).toEqual([{title:'Fresh document',expected_owner:'a',expected_computer:'c'},...(['changed','lost'].includes(mode)?[]:[expect.objectContaining({expected_owner:"a",expected_computer:"c",expect_empty:true,content:'# Fresh document\n\nWords'})])])
    expect(result.state).toBe(mode==='ok'?'saved':mode==='refused'?'invalid':mode==='conflict'?'conflict':'unknown')
    if(!['changed','lost'].includes(mode))expect(result.id).toBe('made')
  }

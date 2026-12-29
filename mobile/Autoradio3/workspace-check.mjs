@@ -85,7 +85,12 @@ export async function workspaceCheck(page,base){
      wakes++
      return r.fulfill({status:202,json:{ok:true}})
    }
-   if(p==='/api/texture/documents'&&r.request().method()==='POST'){
+   if(p.startsWith('/api/texture/documents')&&r.request().method()==='POST'){
+     const {expected_owner,expected_computer}=r.request().postDataJSON()
+     assert.equal(expected_owner,owner)
+     assert.equal(expected_computer,computer)
+   }
+   if(p==='/api/texture/documents-scoped'&&r.request().method()==='POST'){
      const made={doc_id:'new',title:r.request().postDataJSON().title,owner_id:owner}
      responses['/api/texture/documents/new']=made
      return r.fulfill({status:201,json:made})

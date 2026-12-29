@@ -60,3 +60,43 @@ func TestTextureEditorSaveBodyContract(t *testing.T) {
 		t.Fatalf("revision authorship = %q/%q, want user/user-1 from the authenticated owner", rev.AuthorKind, rev.AuthorLabel)
 	}
 }
+
+// Session and computer may change between the last read and each POST.
+func TestAutosaveScopeAndReadback(t *testing.T) {
+	_, h := testAPISetup(t)
+	post := func(path, account, computer string) *httptest.ResponseRecorder {
+		body := map[string]any{"expected_owner": account, "expected_computer": computer}
+		if path == "/api/texture/documents-scoped" {
+			body["title"] = "Hello"
+		} else {
+			body["expect_empty"] = true
+			body["content"] = "Hello"
+			body["metadata"] = map[string]string{"editor_markdown": "**Hello**"}
+		}
+		data, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		h.HandleTextureRouter(w, authenticatedRequest(http.MethodPost, path, string(data), "user-1"))
+		return w
+	}
+	path := "/api/texture/documents-scoped"
+	for _, step := range []string{"create", "revision"} {
+		for _, binding := range [][2]string{{"wrong", "autoputer-test"}, {"user-1", "away"}, {"user-1", ""}, {"", "autoputer-test"}} {
+			if w := post(path, binding[0], binding[1]); w.Code != 409 {
+				t.Fatalf("%s %v got %d", step, binding, w.Code)
+			}
+		}
+		w := post(path, "user-1", "autoputer-test")
+		if w.Code != 201 {
+			t.Fatalf("%s got %d %s", step, w.Code, w.Body.String())
+		}
+		if step == "create" {
+			var created textureCreateDocResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.DocID == "" {
+				t.Fatal("missing id")
+			}
+			path = "/api/texture/documents/" + created.DocID + "/revisions"
+		} else if !bytes.Contains(w.Body.Bytes(), []byte("**Hello**")) {
+			t.Fatal("markdown lost")
+		}
+	}
+}
