@@ -337,3 +337,11 @@ hand data to another account through the upgrade, because nothing reads the old 
 The phone's report/block UI, the computer-side copy of the audio, the posting
 of outcomes from the listener's computer, ordering the list by record, and the
 operator report queue.
+
+### Exact 3 browser account binding
+
+The clean client uses the same Takes handlers for explicit moderation
+and deletion under `/api/platform/takes/scoped/`. The proxy requires
+a browser session matching `X-Choir-Expected-Owner` before forwarding.
+The header never identifies the caller. Older proxies do not dispatch
+these paths. There is no retry through the unscoped routes.

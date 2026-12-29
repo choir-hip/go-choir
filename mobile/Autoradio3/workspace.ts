@@ -1,3 +1,4 @@
+import {takesOf,mineOf,blocksOf} from '../AutoradioLab/takes-model.ts'
 import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
@@ -132,6 +133,40 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(!Array.isArray(data?.documents))return refusal()
         for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
+      }
+    }else if(area==='Takes'){
+      const base='/api/platform/takes'
+      if(key==='blocks'||key.startsWith('blocked:')){
+        const data=await json(base+'/blocks')
+        if(!Array.isArray(data?.blocks))return refusal()
+        const list=blocksOf(data)
+        if(key==='blocks')result.rows=list.map(b=>({key:'blocked:'+b.blockID,title:b.handle,detail:'Blocked'}))
+        else{
+          const row=list.find(b=>'blocked:'+b.blockID===key)
+          if(!row)return refusal()
+          result.body=row.handle
+        }
+      }else if(key==='mine'||key.startsWith('own:')){
+        const data=await json(base+'?mine=1')
+        if(!Array.isArray(data?.takes))return refusal()
+        const list=mineOf(data)
+        if(key==='mine')result.rows=list.map(t=>({key:'own:'+t.takeID,title:t.transcript||'My take',detail:t.outcomes?t.outcomes.heard+' heard · '+t.outcomes.skipped+' skipped':''}))
+        else{
+          const row=list.find(t=>'own:'+t.takeID===key)
+          if(!row)return refusal()
+          result.body=row.transcript||'My take'
+        }
+      }else{
+        const data=await json(base+'?limit=50')
+        if(!Array.isArray(data?.takes))return refusal()
+        const list=takesOf(data)
+        if(!key)result.rows=[{key:'mine',title:'My takes',detail:''},{key:'blocks',title:'Blocked publishers',detail:''},...list.map(t=>({key:'listen:'+t.takeID,title:t.transcript||'Listen',detail:t.publisher}))]
+        else{
+          const row=list.find(t=>'listen:'+t.takeID===key)
+          if(!row)return refusal()
+          result.title=row.publisher
+          result.body=row.transcript||'Listen'
+        }
       }
     }else if(area==='Activity'){
       if(key.startsWith('event:')){

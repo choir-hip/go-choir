@@ -9,7 +9,8 @@ export async function workspaceCheck(page,base){
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
- const routes=['**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ let reports=0
+ const routes=['**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
@@ -28,6 +29,13 @@ export async function workspaceCheck(page,base){
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/api/platform/takes')return r.fulfill({json:{takes:reports?[]:[{take_id:'abc',publisher:'North',transcript:'Our story'}]}})
+   if(p==='/api/platform/takes/scoped/abc/report'){
+     assert.equal(r.request().headers()['x-choir-expected-owner'],owner)
+     assert.deepEqual(r.request().postDataJSON(),{reason:'spam'})
+     reports++
+     return r.fulfill({json:{take_id:'abc',reported:true}})
+   }
    if(p==='/api/platform/publications/resolve'){
      const route=new URL(r.request().url()).searchParams.get('route')
      assert.equal(route,'/pub/texture/東京-1/v2')
@@ -118,6 +126,20 @@ export async function workspaceCheck(page,base){
  try{
   await page.goto(base)
   const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
+  await id('bar-mark').click()
+  await id('launcher-page-2').click()
+  await id('menu-takes').click()
+  await id('item-Takes-2').click()
+  await id('body-Takes').filter({hasText:'Our story'}).waitFor()
+  await id('report-take').click()
+  await id('report-spam').click()
+  assert.equal(reports,0)
+  await id('confirm-take').click()
+  await id('take-result').filter({hasText:'Reported'}).waitFor()
+  await id('back-Takes').click()
+  await id('item-Takes-0').waitFor()
+  assert.equal(await id('item-Takes-2').count(),0)
+  assert.equal(reports,1)
   await id('bar-mark').click()
   await id('launcher-page-2').click()
   await id('menu-computers').click()

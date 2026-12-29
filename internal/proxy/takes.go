@@ -67,6 +67,13 @@ func (h *Handler) takesCaller(w http.ResponseWriter, r *http.Request) (*AuthResu
 	if !h.authorizeAPIKeyScope(w, r, authResult) {
 		return nil, "", false
 	}
+	if isScopedTake(r.URL.Path) {
+		// The expected owner is only a precondition. The cookie remains authoritative.
+		if authResult.AuthMethod == "api_key" || r.Header.Get("X-Choir-Expected-Owner") != authResult.UserID {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: "account changed"})
+			return nil, "", false
+		}
+	}
 	if authResult.AuthMethod != "api_key" {
 		return authResult, "", true
 	}
@@ -93,10 +100,17 @@ func (h *Handler) takeDrill(w http.ResponseWriter, computerID string) (bool, err
 	return drill, nil
 }
 
+func isScopedTake(path string) bool {
+	return path == takesPathPrefix+"scoped" || strings.HasPrefix(path, takesPathPrefix+"scoped/")
+}
+
 // HandlePlatformTakes dispatches the takes routes.
 func (h *Handler) HandlePlatformTakes(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	path := r.URL.Path
+	if isScopedTake(path) {
+		path = takesPublicPath + strings.TrimPrefix(path, takesPathPrefix+"scoped")
+	}
 	switch {
 	case path == takesPublicPath && r.Method == http.MethodPost:
 		h.takePublish(w, r)

@@ -436,3 +436,8 @@ import {readDesk} from './desk.ts'
 export async function publicDesk(generation:number):Promise<{rows:{section:string,title:string,detail:string}[],stale:boolean,measured:string,generation:number}>{
   return {...await readDesk(),generation}
 }
+
+import {moderate} from './listener.ts'
+export async function listenerChoice(owner:string,key:string,op:string):Promise<{state:string}>{
+  return {state:await moderate(fetch,browserOrigin(),owner,key,op)}
+}

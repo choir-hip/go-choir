@@ -1333,3 +1333,13 @@ The launcher still left Exact 3 for the previous Web client. Orange, revert
 this change to restore the link. Check public Texture evaluation, owner-tier
 refusal, stale readings, disclosure of chart and graph detail, and closing
 back to the same client. Keep operator readings separate. No private calls.
+
+### Takes and listener controls
+
+Clean Web lacked a Takes surface. Red change. A request for one listener
+must never moderate for a different signed-in listener. Test a missing
+owner and cookie switch before corpusd, malformed or yanked rows, an
+explicit report and no replay on a lost response. Reuse the shared take
+model and require the cookie owner on a distinct path. No new grant or
+change to corpusd authority. Revert client and proxy to roll back.
+Evidence limited to intercepted and local tests until deployed.

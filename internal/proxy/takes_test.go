@@ -646,3 +646,20 @@ func TestTakesRouteTableFixtureIsTheRegisteredRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestTakeScopedReportRequiresMatchingBrowserOwner(t *testing.T) {
+	cookie, send, calls := takesHarness(t, nil)
+	for _, tc := range []struct {
+		owner string
+		want  int
+	}{{"", 409}, {"other", 409}, {"user-1", 200}} {
+		req := httptest.NewRequest(http.MethodPost, "https://choir.news/api/platform/takes/scoped/take-0123456789abcdef/report", strings.NewReader(`{"reason":"spam"}`))
+		req.Header.Set("X-Choir-Expected-Owner", tc.owner)
+		if w := send(req, cookie("user-1")); w.Code != tc.want {
+			t.Fatalf("scoped report status %d want %d", w.Code, tc.want)
+		}
+	}
+	if len(calls()) != 1 {
+		t.Fatal("refused report reached corpusd")
+	}
+}

@@ -214,3 +214,13 @@ test('expanded Chat shows history up to the current prompt and refuses unknown b
  target.slug='other'
  await expect(run('a','c','Chat','prior:v:one')).rejects.toThrow()
 })
+
+test('Takes hide yanked rows and refuse invalid or stale selections',async()=>{
+ const routes={'/api/platform/takes?limit=50':{takes:[{take_id:'a',publisher:'North',transcript:'Hello'},{take_id:'b',publisher:'South',state:'yanked'},{take_id:'../bad',publisher:'North'}]}}
+ const {run}=fixture(routes)
+ const read=(key:string)=>run('a','c','Takes',key)
+ expect((await read('')).rows.map(r=>r.key)).toEqual(['mine','blocks','listen:a'])
+ expect((await read('listen:a')).body).toBe('Hello')
+ await expect(read('listen:b')).rejects.toThrow()
+ await expect(fixture(routes,true).run('a','c','Takes','')).rejects.toThrow()
+})
