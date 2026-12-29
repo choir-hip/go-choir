@@ -1936,3 +1936,10 @@ and private source actions. Keep the public visibility filter ahead of
 attribution. Verify private HTTPS targets, reject credentials and unsafe
 schemes, preserve distinct source numbers and avoid hidden claim refs.
 No new requests on render. Undo by reverting.
+
+All background windows used the same stacking level, so DOM order could
+cover the window just used. Exercise three frames, minimize/restore,
+maximize without losing the prior rectangle, and one-axis edge drags.
+Keep the window mounted while minimized. Reuse the current dock and
+drag geometry. Start Radio and Paper side by side on large desks.
+Revert to undo.

@@ -168,7 +168,10 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,
    if(typeof n.text==='string'){
      const marks=Array.isArray(n.marks)?n.marks.map(m=>m?.type):[]
      const italic=marks.some(m=>m==='emphasis'||m==='em'||m==='italic')
-     inline(row,marks.includes('code')?'code':marks.includes('strong')?(italic?'boldItalic':'strong'):italic?'emph':'text',n.text)
+     const bold=marks.includes('strong')
+     const kind=marks.includes('code') ? 'code'+(bold?'Bold':'')+(italic?'Italic':'')
+       : bold?(italic?'boldItalic':'strong'):italic?'emph':'text'
+     inline(row,kind,n.text)
    }
    if(Array.isArray(n.content))n.content.forEach((child,i)=>{
      if(!child||typeof child!=='object')return

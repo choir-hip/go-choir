@@ -101,10 +101,10 @@ test('mixed reading preserves reference markers, grid cells and chart annotation
 
 test('mixed marks and public evidence stay attached to the visible block',()=>{
  const ref={source_entity_id:'one'}, secret={source_entity_id:'secret'}
- const nodes=[{type:'paragraph',content:['strong','emphasis','code'].map(type=>({type:'text',text:type,marks:[{type}]}))},
+ const nodes=[{type:'paragraph',content:['strong','emphasis','code','code strong','code emphasis','strong emphasis code'].map(text=>({type:'text',text,marks:text.split(' ').map(type=>({type}))}))},
  {type:'claims',id:'c',rows:[{claim:'True',verdict:'supported',refs:[ref]},{claim:'Hidden',verdict:'unsupported',refs:[secret]}]},chart]
  const rows=documentPanels('choir.texture_doc.v4',nodes,true)
- expect(rows[0].runs.map(r=>r.kind)).toEqual(['strong','emph','code'])
+ expect(rows[0].runs.map(r=>r.kind)).toEqual(['strong','emph','code','codeBold','codeItalic','codeBoldItalic'])
  expect(rows[1].runs.map(r=>r.source)).toEqual(['one'])
  expect(rows[2].runs.map(r=>r.source)).toEqual(['src_paper'])
  expect(JSON.stringify(rows)).not.toContain('secret')

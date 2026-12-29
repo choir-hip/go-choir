@@ -161,6 +161,7 @@ export function scopedHTML(input) {
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid="library-title"]{display:block!important;white-space:nowrap;text-overflow:ellipsis}
+[data-testid^="frame-"]{z-index:var(--frame-depth)!important}
 [data-testid="typed-prose"]>*,[data-testid="file-prose"] *,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 /* Full ground, including the projection outside the content box. A
    zero-width fill paints beneath native inputs as well as Exact rows. */
