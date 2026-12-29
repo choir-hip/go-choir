@@ -300,7 +300,7 @@ type LauncherPage = { address: string, title: string }
 type SearchHit = { address: string, title: string, kind: string, detail: string }
 type LauncherResult = { query: string, hits: SearchHit[], note: string }
 type PageInfo = {
-  canShare: boolean,
+  canShare: bool,
   visibilityState: string,
   platform: string,
 }
