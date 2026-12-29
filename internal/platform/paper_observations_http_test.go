@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -169,6 +171,54 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 		t.Fatalf("live-now snapshot after merge = %+v, want exact observed with 0 stories", liveNow.Edition)
 	}
 
+	// 5d. Caller-supplied ?at=<exact now> when NOT in the verified ledger MUST
+	// NOT infer an exact historical slot from a caller-supplied clock: fail closed 409!
+	callerNow := tSlot.Add(5 * time.Second)
+	atNowReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at="+callerNow.Format(time.RFC3339Nano), nil)
+	hostauth.MarkInternal(atNowReq)
+	wAtNow := httptest.NewRecorder()
+	srv.ServeHTTP(wAtNow, atNowReq)
+	if wAtNow.Code != http.StatusConflict {
+		t.Fatalf("caller-supplied unrecorded ?at=now status=%d want 409 body=%s", wAtNow.Code, wAtNow.Body.String())
+	}
+
+	// 5e. Fractional subsecond ledger record lookup preserves precision and does
+	// not collide with whole-second slot or unrecorded fractional slot.
+	fracSlot := tSlot.Add(500 * time.Millisecond)
+	svc.paperObsClock = func() time.Time { return fracSlot }
+	fracRec, err := svc.ObservePaperEditionCutoff(context.Background(), fracSlot, tPub, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordPaperObservation(fracRec); err != nil {
+		t.Fatal(err)
+	}
+	svc.paperObsClock = func() time.Time { return tSlot.Add(5 * time.Second) }
+
+	fracHitReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at="+fracSlot.Format(time.RFC3339Nano), nil)
+	hostauth.MarkInternal(fracHitReq)
+	wFracHit := httptest.NewRecorder()
+	srv.ServeHTTP(wFracHit, fracHitReq)
+	if wFracHit.Code != http.StatusOK {
+		t.Fatalf("fractional ledger hit status=%d body=%s", wFracHit.Code, wFracHit.Body.String())
+	}
+	var fracGot PaperObservationRecord
+	if err := json.Unmarshal(wFracHit.Body.Bytes(), &fracGot); err != nil {
+		t.Fatal(err)
+	}
+	if fracGot.SlotClock != fracSlot.Format(time.RFC3339Nano) || fracGot.ContentSHA256 != fracRec.ContentSHA256 {
+		t.Fatalf("fractional lookup returned wrong record: got slot=%q sha=%q want slot=%q sha=%q",
+			fracGot.SlotClock, fracGot.ContentSHA256, fracSlot.Format(time.RFC3339Nano), fracRec.ContentSHA256)
+	}
+
+	fracMissReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at="+tSlot.Add(250*time.Millisecond).Format(time.RFC3339Nano), nil)
+	hostauth.MarkInternal(fracMissReq)
+	wFracMiss := httptest.NewRecorder()
+	srv.ServeHTTP(wFracMiss, fracMissReq)
+	if wFracMiss.Code != http.StatusConflict {
+		t.Fatalf("unrecorded fractional slot status=%d want 409 body=%s", wFracMiss.Code, wFracMiss.Body.String())
+	}
+
 	// 6. Historical snapshot (hours later) returns verified ledger record when
 	// recorded, and explicit 409 unavailable when unrecorded (never reconstructs
 	// unversioned history).
@@ -201,5 +251,115 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	}
 	if unrec.Edition == nil || unrec.Edition.Status != PaperEditionUnavailable {
 		t.Fatalf("historical unrecorded snapshot must return explicit edition.status=unavailable, got %+v", unrec.Edition)
+	}
+}
+
+// Independent review findings on 98acbe2d62:
+//  1. Live GET /snapshot without ?at must succeed (200 OK) on a real advancing
+//     wall clock (and monotonically advancing clock) instead of double-reading
+//     time.Now and returning 503.
+//  2. A recorded unavailable ledger slot must be returned verbatim with its
+//     exact ledger content_sha256 and unavailable_reason (503), not replaced
+//     by a synthetic 409 historical_unversioned_history_unavailable record.
+//  3. Ledger read errors must propagate as 500 instead of silently falling
+//     through to 409.
+func TestPaperObservationLiveSnapshotAdvancingClockAndRecordedUnavailable(t *testing.T) {
+	svc, store, artifacts := newPaperObsFixture(t)
+	h := NewHandler(svc)
+	srv := server.NewServer("corpusd-test", "0")
+	RegisterPaperObservationRoutes(srv, h)
+
+	// Publish one live story so live-now snapshot returns non-empty observed edition.
+	pub := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-real-clock", 1, "Live clock story", "", structuredBody(t, "doc-real-clock", "Live clock story", "Body."))
+	pubAt := time.Now().UTC().Add(-5 * time.Minute)
+	setVersionPublishedAt(t, store, "paper-owner", pub.PublicationVersionID, pubAt)
+	setPublicationTimes(t, store, "paper-owner", "doc-real-clock", pubAt, pubAt)
+
+	// 1a. Real wall clock (paperObsClock == nil): GET /snapshot without ?at MUST return 200 OK!
+	svc.paperObsClock = nil
+	realReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath, nil)
+	hostauth.MarkInternal(realReq)
+	wReal := httptest.NewRecorder()
+	srv.ServeHTTP(wReal, realReq)
+	if wReal.Code != http.StatusOK {
+		t.Fatalf("live GET /snapshot on real wall clock status=%d want 200 body=%s", wReal.Code, wReal.Body.String())
+	}
+	var realSnap PaperObservationRecord
+	if err := json.Unmarshal(wReal.Body.Bytes(), &realSnap); err != nil {
+		t.Fatal(err)
+	}
+	if realSnap.Edition == nil || realSnap.Edition.Status != PaperEditionObserved || len(realSnap.Edition.Stories) != 1 {
+		t.Fatalf("live real-clock snapshot = %+v, want observed with 1 story", realSnap.Edition)
+	}
+
+	// 1b. Explicitly monotonically advancing clock (+2ms per call): MUST still return 200 OK
+	// with honest sample_clock == slot_clock and exact_as_of_slot == false (non-zero bracket)!
+	tickBase := time.Now().UTC().Truncate(time.Second)
+	var ticks int
+	svc.paperObsClock = func() time.Time {
+		ticks++
+		return tickBase.Add(time.Duration(ticks) * 2 * time.Millisecond)
+	}
+	tickReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath, nil)
+	hostauth.MarkInternal(tickReq)
+	wTick := httptest.NewRecorder()
+	srv.ServeHTTP(wTick, tickReq)
+	if wTick.Code != http.StatusOK {
+		t.Fatalf("live GET /snapshot on advancing clock status=%d want 200 body=%s", wTick.Code, wTick.Body.String())
+	}
+	var tickSnap PaperObservationRecord
+	if err := json.Unmarshal(wTick.Body.Bytes(), &tickSnap); err != nil {
+		t.Fatal(err)
+	}
+	if tickSnap.Edition == nil || tickSnap.Edition.Status != PaperEditionObserved || tickSnap.Edition.ExactAsOfSlot || tickSnap.SlotClock != tickSnap.SampleClock {
+		t.Fatalf("advancing-clock snapshot = %+v, want observed, exact_as_of_slot=false, slot_clock==sample_clock", tickSnap)
+	}
+
+	// 2. Recorded unavailable slot in ledger: GET /snapshot?at=<slot> MUST return
+	// the exact ledger record (same content_sha256 & unavailable_reason), NOT 409!
+	unavailSlot := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	svc.paperObsClock = func() time.Time { return unavailSlot.Add(2 * time.Minute) }
+	sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+	if err := sched.RunSlot(context.Background(), unavailSlot); err != nil {
+		t.Fatalf("RunSlot unavailable: %v", err)
+	}
+	qUnavail, err := svc.ReadPaperObservations(unavailSlot, unavailSlot.Add(time.Hour), PaperObservationKindEditionCutoff, 0)
+	if err != nil || len(qUnavail.Records) != 1 {
+		t.Fatalf("read recorded unavailable err=%v len=%d", err, len(qUnavail.Records))
+	}
+	recordedUnavail := qUnavail.Records[0]
+	if recordedUnavail.Edition == nil || recordedUnavail.Edition.Status != PaperEditionUnavailable || recordedUnavail.Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
+		t.Fatalf("expected recorded slot_drift_exceeds_live_window, got %+v", recordedUnavail.Edition)
+	}
+
+	svc.paperObsClock = func() time.Time { return unavailSlot.Add(3 * time.Hour) }
+	unavailReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at="+unavailSlot.Format(time.RFC3339), nil)
+	hostauth.MarkInternal(unavailReq)
+	wUnavail := httptest.NewRecorder()
+	srv.ServeHTTP(wUnavail, unavailReq)
+	if wUnavail.Code != http.StatusServiceUnavailable {
+		t.Fatalf("recorded unavailable slot status=%d want 503 body=%s", wUnavail.Code, wUnavail.Body.String())
+	}
+	var gotUnavail PaperObservationRecord
+	if err := json.Unmarshal(wUnavail.Body.Bytes(), &gotUnavail); err != nil {
+		t.Fatal(err)
+	}
+	if gotUnavail.ContentSHA256 != recordedUnavail.ContentSHA256 || gotUnavail.Edition == nil || gotUnavail.Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
+		t.Fatalf("recorded unavailable slot overwritten: got sha=%q reason=%q want sha=%q reason=slot_drift_exceeds_live_window",
+			gotUnavail.ContentSHA256, gotUnavail.Edition.UnavailableReason, recordedUnavail.ContentSHA256)
+	}
+
+	// 3. Ledger read error (day path is an unreadable directory) MUST propagate 500, NOT 409!
+	errSlot := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	badLedgerPath := filepath.Join(artifacts, PaperObservationsDirName, "2026-12-28.jsonl")
+	if err := os.MkdirAll(badLedgerPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	errReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at="+errSlot.Format(time.RFC3339), nil)
+	hostauth.MarkInternal(errReq)
+	wErr := httptest.NewRecorder()
+	srv.ServeHTTP(wErr, errReq)
+	if wErr.Code != http.StatusInternalServerError {
+		t.Fatalf("ledger read error status=%d want 500 body=%s", wErr.Code, wErr.Body.String())
 	}
 }

@@ -155,6 +155,76 @@ converge because five defects shared a structural root:
    both selector parity and guest obligations wire/auth parity directly in
    tests (without touching guest security surfaces).
 
+## Failure assessment (2026-12-29, post-`98acbe2d62`)
+
+Review of `98acbe2d62` identified four concrete snapshot-timing and
+fractional-precision defects:
+
+1. **Pre-delay edition timestamping in `RunSlot`:** `RunSlot` captured a single
+   `sampleClock := p.svc.paperObsNow()` at entry and reused it for the edition
+   cutoff AFTER guest HTTP (`readPaperBacklog`), backlog ledger fsync, previous
+   ledger read, DB pool wait, and the first `REPEATABLE READ` statement. A
+   blocked guest call or DB pool stall could cross the 60s drift threshold or
+   allow mutable `choir.publication` changes while blocked, yet the edition
+   still carried the pre-delay `sampleClock` (evading `slot_drift_exceeds_live_window`
+   and even claiming `exact_as_of_slot = true` on post-delay state).
+   - **Fix:** Separate backlog sample acquisition clock (measured around the
+     guest read) from edition snapshot acquisition clock. Inside the edition
+     path, open the `REPEATABLE READ READ ONLY` transaction and execute the
+     first table query (`SELECT 1 FROM og_objects LIMIT 1`) to pin PostgreSQL's
+     MVCC snapshot BEFORE reading `snapAfter`, bracketing `[snapBefore, snapAfter]`
+     and using `editionSampleClock = snapAfter` consistently for drift gating,
+     publication/version filtering, `(windowStart, editionSampleClock]` event
+     bounds, score overlay, `record.SampleClock`, `edition.SampleClock`,
+     `slot_drift_ms`, and the scheduler's `lastSampleClock`.
+2. **Caller-supplied clock inference:** Passing `sampleClock` from callers or
+   allowing `GET /snapshot?at=<T>` to fall through to live Store B on a ledger
+   miss when `T == requestClock` inferred an exact historical slot from a
+   caller-supplied timestamp rather than actual snapshot acquisition.
+   - **Fix:** Remove caller-supplied `sampleClock` parameters; make
+     `GET /snapshot?at=<T>` strictly ledger-only on `?at=` (400 future, 200
+     verified ledger hit, 409 unavailable on ledger miss), reserve live MVCC
+     snapshot capture for omitted `?at` (`ObservePaperEditionNow`), and in
+     `ObservePaperEditionCutoff` require the actual acquisition bracket
+     `[snapBefore, snapAfter]` to satisfy `snapBefore == slotClock && snapAfter == slotClock`
+     (otherwise fail closed `unavailable`).
+3. **Fractional-second truncation on `WindowStart`, `SlotClock`, and ledger lookup:**
+   Formatting `WindowStart`, `SlotClock`, `paperObservationID`, and `/snapshot`
+   lookup keys with `time.RFC3339` dropped subsecond precision from prior
+   `editionSampleClock` handoffs (causing duplicate or dropped events across
+   subsecond boundaries) and could mis-match fractional `?at=` queries.
+   - **Fix:** Format `WindowStart`, `SlotClock`, `paperObservationID`, and
+     query bounds with `time.RFC3339Nano` (identical to `RFC3339` on whole
+     seconds, lossless on fractional seconds), compare parsed `time.Time` on
+     ledger lookup, and sort ledger records and availability events by parsed
+     `time.Time` rather than ASCII `RFC3339Nano` order (where `'.' < 'Z'`).
+4. **Live omitted-`?at` double-read, recorded-unavailable/error masking,
+   interval merged/tombstoned & `updated_at` skew, and `FrontUpdatedAt` fallback:**
+   - **Live omitted-`?at`:** `98acbe2d62` read `time.Now()` twice and required
+     equality, causing `503` on real advancing clocks. Fix: `ObservePaperEditionNow`
+     acquires the MVCC snapshot once and returns `200 OK` on real advancing clocks.
+   - **Recorded unavailable & ledger errors:** `/snapshot?at=` previously ignored
+     recorded `unavailable` ledger entries (overwriting them with a fresh `409`
+     digest/reason) and swallowed `ReadPaperObservations` errors. Fix: propagate
+     ledger read errors (`500`) and return recorded `unavailable` entries verbatim
+     (`503`) preserving exact `content_sha256` and `unavailable_reason`.
+   - **Interval eligibility & `updated_at` skew:** `collectPaperAvailabilityEventsTx`
+     previously used an `updated_at ±1s` SQL prefilter (missing rows whose
+     `updated_at` skewed >1s from `metadata.published_at`) and silently skipped
+     merged/tombstoned parents (which could erase real interval publications and
+     falsely report `quiet_interval: true`). Fix: scan owner-scoped
+     `choir.publication_version` via `idx_og_objects_kind_owner` without an
+     `updated_at` prefilter (failing closed if `eventsScanCap` is exceeded),
+     preserve immutable public Autopaper interval events when `state == "merged"`
+     (with `publication_state: "merged"`), and fail closed as `unavailable` when
+     parent eligibility cannot be established (`tombstone = TRUE` or non-`published`
+     / non-`merged` state).
+   - **`FrontUpdatedAt` fallback & future-exclusion parity:** Match
+     `publication_front.go:672-677` exactly (`meta.FrontUpdatedAt` ->
+     `latest.meta.PublishedAt` -> `pub.UpdatedAt`, never `vObj.CreatedAt`) when
+     `!futureVersionExcluded`; document that `futureVersionExcluded == true`
+     intentionally diverges from live `ListFrontStories` to uphold no-future-leakage.
+
 ## Belief and rollback
 
 Belief: adding a host-owned, read-only fixed-clock Paper observation producer
