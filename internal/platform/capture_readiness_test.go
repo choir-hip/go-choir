@@ -792,14 +792,19 @@ func (b *blockingCaptureEmbedder) Embed(ctx context.Context, inputs []string) ([
 	if !b.once {
 		b.once = true
 		b.entered <- struct{}{}
-		<-b.release
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return b.inner.Embed(ctx, inputs)
 }
 
 func TestCaptureReadinessInFlightVectorBatchDoesNotResurrectPurgedCapture(t *testing.T) {
 	f := newVecFixture(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	t0 := time.Date(2026, 12, 29, 15, 30, 0, 0, time.UTC)
 	setTestClock(f.store, t0)
 
@@ -833,8 +838,13 @@ func TestCaptureReadinessInFlightVectorBatchDoesNotResurrectPurgedCapture(t *tes
 
 	// Release the in-flight embedder batch so writeCaptureVectorsWithSource executes.
 	close(release)
-	if err := <-passDone; err != nil {
-		t.Fatalf("RunVectorPass: %v", err)
+	select {
+	case err := <-passDone:
+		if err != nil {
+			t.Fatalf("RunVectorPass: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 
 	// Purged capture MUST NOT be resurrected in vec_captures OR capture_readiness.

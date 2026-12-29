@@ -117,3 +117,7 @@ exactly two microseconds after that instant. The row at the excluded endpoint
 must stay out even when the result carries an incomplete coverage warning.
 Check the page and watermark against PostgreSQL before changing the shared
 snapshot calculation. Cross-process clocks remain outside this proof.
+
+CI 52625655006 flagged the unbounded embedder release in the purge
+fixture. A failed purge could strand the worker. Bound both the worker
+and its completion wait using one cancellable test deadline.
