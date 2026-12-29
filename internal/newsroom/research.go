@@ -171,7 +171,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 
 // priorReporting selects exact revisions visible at the decision. A shared
 // investigation can link verticals. Shared entities alone only supply
-// context inside a beat. Neither establishes independent corroboration.
+// context within the same top-level vertical. Neither establishes independent corroboration.
 func (e *Engine) priorReporting(inc *incidentState, participants map[string]bool, at time.Time) []RevisionRecord {
 	var prior []RevisionRecord
 	for _, id := range e.publicationOrder {
@@ -267,12 +267,19 @@ func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, 
 }
 
 func (run *ResearchRun) reply(req ResearchRequest, cast types.CommitmentRecord, fixture ResearchFixture, at time.Time) {
+	use := "investigation"
+	if cast.Precommit.ForecastKind == "research_reuse" {
+		use = "reuse"
+	}
 	run.Attributions = append(run.Attributions, ResearchAttribution{
-		DeskID: req.DeskEntityID, DeskEntityID: req.DeskEntityID,
+		ResultUse: use,
+		DeskID:    req.DeskEntityID, DeskEntityID: req.DeskEntityID,
 		IncidentID: req.IncidentID, CaptureID: req.CaptureID,
 		RequestID: req.ID, ResultID: run.ResultID,
 	})
-	run.Reports = append(run.Reports, newResearchReportRecord(req, cast, run, fixture, at))
+	reply := newResearchReportRecord(req, cast, run, fixture, at)
+	reply.SubjectRefs["result_use"] = use
+	run.Reports = append(run.Reports, reply)
 }
 
 func (e *Engine) noteOpenQuestion(req ResearchRequest, run *ResearchRun, status string) {

@@ -55,13 +55,14 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 	view := *snap
 	view.Sources = make(map[string]worldmachine.Source)
 	first := map[string]string{}
+	reportBySource := map[string]string{}
 	for _, c := range e.captures {
-		d := c.delivery
-		key := shaHex(mustJSON([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}))
+		key := reportIdentity(c.delivery)
 		src, ok := snap.Sources[c.sourceID]
 		if !ok {
 			continue
 		}
+		reportBySource[src.ID] = key
 		if old, ok := first[key]; ok {
 			prior := snap.Sources[old]
 			if prior.ArrivedAt.Before(src.ArrivedAt) || (prior.ArrivedAt.Equal(src.ArrivedAt) && old < src.ID) {
@@ -87,10 +88,10 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 		// rather than incidental mentions of a co-occurring entity.
 		supporting := map[string]bool{}
 		for _, id := range prior.SourceIDs {
-			supporting[id] = true
+			supporting[reportBySource[id]] = true
 		}
 		for _, id := range p.SourceIDs {
-			supporting[id] = true
+			supporting[reportBySource[id]] = true
 		}
 		s := TopicSplit{Parent: p.ParentDeskID, Child: p.ProposedEntityID, At: at, Evidence: p.Evidence}
 		for _, r := range e.research {
@@ -108,7 +109,7 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 					continue
 				}
 				c := e.captures[req.CaptureID]
-				if c != nil && supporting[c.sourceID] {
+				if c != nil && supporting[reportBySource[c.sourceID]] {
 					joined = req.At
 					break
 				}
