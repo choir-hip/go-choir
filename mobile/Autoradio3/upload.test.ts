@@ -59,7 +59,7 @@ test('a missing import folder is created only at its root, scope drift before mo
 
 import {downloadOriginal} from './upload.ts'
 test('only complete original file downloads reach the host for the same account',async()=>{
- for(const mode of ['ok','directory','scope','partial','escape','foreign']){
+ for(const mode of ['ok','directory','scope','partial','escape','foreign','declared','streamed']){
   let checks=0,reads=0
   const request=async(url:string,init:RequestInit)=>{
     expect(init.redirect).toBe('error')
@@ -68,6 +68,7 @@ test('only complete original file downloads reach the host for the same account'
     reads++
     expect(url).toBe('https://choir.news/api/files/Imported%20documents/T%23.pdf')
     expect(new Headers(init.headers).get('X-Choir-Computer')).toBe('c')
+    if(mode==='declared'||mode==='streamed')return new Response(mode==='declared'?'small':new Uint8Array(32_000_001),{headers:{'content-disposition':'attachment; filename="T#.pdf"',...(mode==='declared'?{'content-length':'32000001'}:{})}})
     return mode==='directory'?Response.json([]):new Response('PDF',{status:mode==='partial'?206:200,headers:{'content-disposition':'attachment; filename="other.pdf"'}})
   }
   const run=()=>downloadOriginal(request,mode==='foreign'?'https://example.invalid':'https://choir.news','a','c','Imported documents',mode==='escape'?'file:/Other.pdf':'file:/Imported documents/T#.pdf')

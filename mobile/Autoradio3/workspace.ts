@@ -40,14 +40,15 @@ export async function originalBytes(response:Response,limit:number){
   const reader=response.body?.getReader()
   if(!reader)return refusal()
   try{
-    if(response.status!==200||Number(response.headers.get('content-length'))>limit)return refusal()
+    if(response.status!==200)return refusal()
+    if(Number(response.headers.get('content-length'))>limit)throw new RangeError('File too large')
     const chunks:Uint8Array[]=[]
     let size=0
     for(;;){
       const {value,done}=await reader.read()
       if(done)break
       size+=value.byteLength
-      if(size>limit)return refusal()
+      if(size>limit)throw new RangeError('File too large')
       chunks.push(value)
     }
     const bytes=new Uint8Array(size)

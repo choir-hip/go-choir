@@ -2964,7 +2964,9 @@ component LibraryPane(launch: action(string), desktop: bool, playTake: action(st
         else:
           if web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:"):
             button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-            if originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+            if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
+              text "This file is too large to download in this browser." color=muted
+            elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
               text "Could not download this file. Check your connection and refresh." color=muted
           if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
             button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"

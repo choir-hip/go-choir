@@ -463,5 +463,5 @@ export async function saveOriginal(owner:string,computer:string,area:string,key:
     const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
     offerDownload(file.name,file.bytes)
     return {state:'offered'}
-  }catch{return {state:'failed'}}
+  }catch(error){return {state:error instanceof RangeError?'large':'failed'}}
 }

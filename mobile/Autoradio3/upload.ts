@@ -1,6 +1,6 @@
 // The final move is no-replace, even when another client races the list.
 import {workspace,originalBytes} from './workspace.ts'
-import {validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
+import {MEMORY_MAX,validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
 import {FOLDER,kindOfName,uniqueName} from '../AutoradioLab/imported-model.ts'
 export function upload(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,area:string,folder:string,file:File|null)=>{
@@ -59,7 +59,7 @@ export async function downloadOriginal(request:typeof fetch,origin:string,owner:
     await reply.body?.cancel()
     throw Error('Not an attachment')
   }
-  const bytes=await originalBytes(reply,maxBytes(kindOf(name,false)))
+  const bytes=await originalBytes(reply,Math.min(MEMORY_MAX,maxBytes(kindOf(name,false))))
   await verify()
   return {name,bytes}
 }

@@ -1459,3 +1459,7 @@ leaves the source out of reach. Test explicit browser download, no directory
 JSON saved as a file, foreign origin, changed session during transfer,
 partial results, and paths outside Imports. The host offers bytes only as an
 attachment. Download completion on the user's filesystem is unknown.
+
+Review caught native media limits being applied to a Web memory download.
+Reject declared and streamed excess at the shared Web memory limit, including
+for PDF and video. Test both sizes before handing bytes to the browser.
