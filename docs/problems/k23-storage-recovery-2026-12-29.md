@@ -116,3 +116,9 @@ unconditional assessments separately from the two held for combined review
 (2fc6ce834216 and fe5838f42bd5). A changed guest floor still requires cold
 boot verification. The startup-refused archive worker and the audit history
 hold remain functional blockers independent of this metadata.
+
+Release review 2 (Gemini Helium) cleared the two remaining assessments
+only for the combined candidate through 047f4c4164. That commit keeps
+lookup responses scoped to one computer. The earlier b787b36eac1d
+preserves permanent refusals on the two additional fallback paths.
+Neither original change is approved in isolation.
