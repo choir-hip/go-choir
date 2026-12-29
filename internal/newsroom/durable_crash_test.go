@@ -635,9 +635,14 @@ func TestDurableScopedIdentityIsolation(t *testing.T) {
 		t.Fatalf("A snapshot events = %d, want %d", len(reopenedASnap.Events), eventsA)
 	}
 	_ = reopenedA.Close()
-	// Reusing A's editorial projection path for another scope is refused.
-	if _, err := OpenDurable(ctx, scB, DurableOptions{GuestStorePath: filepath.Join(dir, "other", "guest"), ProjectionPath: optsA.ProjectionPath, Fresh: true}); !errors.Is(err, editorial.ErrScopeMismatch) {
-		t.Fatalf("cross-scope projection reuse err = %v, want ErrScopeMismatch", err)
+	// Reusing A's editorial projection path for a fresh bootstrap is refused
+	// before SQLite opens it, and reopening B against A's projection refuses
+	// with ErrScopeMismatch.
+	if _, err := OpenDurable(ctx, scB, DurableOptions{GuestStorePath: filepath.Join(dir, "other", "guest"), ProjectionPath: optsA.ProjectionPath, Fresh: true}); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("fresh bootstrap on existing projection err = %v, want os.ErrExist", err)
+	}
+	if _, err := OpenDurable(ctx, scB, DurableOptions{GuestStorePath: optsA.GuestStorePath, ProjectionPath: optsA.ProjectionPath}); !errors.Is(err, editorial.ErrScopeMismatch) {
+		t.Fatalf("cross-scope projection reuse on reopen err = %v, want ErrScopeMismatch", err)
 	}
 	// Same guest+projection path with changed scenario core is refused.
 	scChanged := scA

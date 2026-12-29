@@ -100,220 +100,305 @@ type stateSchemaProbe struct {
 // incremental delta record that follows it, returning the materialized state
 // and the canonical projection event journal persisted with those deltas.
 func loadEngineCheckpointChain(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID string) (*durableEngineSnapshot, []editorial.Event, error) {
+	saved, journal, _, _, err := loadEngineCheckpointChainVerified(ctx, guest, ownerID, computerID, latestRecID, 0)
+	return saved, journal, err
+}
+
+func loadEngineCheckpointChainVerified(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID string, expectedLatestVer uint64) (*durableEngineSnapshot, []editorial.Event, uint64, int, error) {
 	if guest == nil || strings.TrimSpace(latestRecID) == "" {
-		return nil, nil, fmt.Errorf("durable newsroom: missing engine checkpoint record id")
+		return nil, nil, 0, 0, fmt.Errorf("durable newsroom: missing engine checkpoint record id")
 	}
 	type loaded struct {
-		rec   *types.CommitmentRecord
-		raw   []byte
-		probe stateSchemaProbe
+		recID string
+		delta durableEngineDelta
 	}
 	var deltasRev []loaded
 	curID := latestRecID
+	expectedVer := expectedLatestVer
+	var latestVer uint64
+	var baseVer uint64
 	var full *durableEngineSnapshot
+	recordsRead := 0
 	seen := map[string]bool{}
 	for {
 		if seen[curID] {
-			return nil, nil, fmt.Errorf("durable newsroom: checkpoint chain cycle at %s", curID)
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: checkpoint chain cycle at %s", curID)
 		}
 		seen[curID] = true
 		rec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, curID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("durable newsroom: load engine record %s: %w", curID, err)
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: load engine record %s: %w", curID, err)
 		}
-		if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-			return nil, nil, fmt.Errorf("durable newsroom: engine record %s is missing or malformed", curID)
+		recordsRead++
+		dt, err := verifyEngineCheckpointRecord(rec, computerID, curID, expectedVer)
+		if err != nil {
+			return nil, nil, 0, recordsRead, err
 		}
-		raw := rec.Learning.DeskTrajectory.State
-		var probe stateSchemaProbe
-		if err := json.Unmarshal(raw, &probe); err != nil {
-			return nil, nil, fmt.Errorf("durable newsroom: decode engine record %s schema: %w", curID, err)
+		if latestVer == 0 {
+			latestVer = dt.StateVersion
 		}
-		switch probe.Schema {
+		raw := dt.State
+		schema, err := probeStateSchema(raw)
+		if err != nil {
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: decode engine record %s schema: %w", curID, err)
+		}
+		switch schema {
 		case durableEngineDeltaSchema, legacyEngineDeltaSchema:
 			var d durableEngineDelta
-			if err := json.Unmarshal(raw, &d); err != nil {
-				return nil, nil, fmt.Errorf("durable newsroom: decode engine delta %s: %w", curID, err)
+			if err := decodeStrictJSON(raw, &d); err != nil {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: decode engine delta %s: %w", curID, err)
 			}
-			deltasRev = append(deltasRev, loaded{rec: rec, raw: raw, probe: probe})
+			if d.Schema != schema {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine delta %s schema %q mismatch %q", curID, d.Schema, schema)
+			}
+			if d.Schema == legacyEngineDeltaSchema && len(d.ResearchAppend) > 0 {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: legacy engine delta %s cannot carry research_append", curID)
+			}
+			if d.Version != dt.StateVersion {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine delta %s payload version %d does not match envelope version %d", curID, d.Version, dt.StateVersion)
+			}
+			if d.Version <= 1 || d.BaseVersion != d.Version-1 {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine delta %s has non-contiguous version %d/base %d", curID, d.Version, d.BaseVersion)
+			}
+			deltasRev = append(deltasRev, loaded{recID: curID, delta: d})
+			expectedVer = d.BaseVersion
 			curID = engineRecordID(d.BaseVersion)
-		default:
+		case DurableStateSchema:
 			var s durableEngineSnapshot
-			if err := json.Unmarshal(raw, &s); err != nil {
-				return nil, nil, fmt.Errorf("durable newsroom: decode engine checkpoint %s: %w", curID, err)
+			if err := decodeStrictJSON(raw, &s); err != nil {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: decode engine checkpoint %s: %w", curID, err)
 			}
 			if s.Schema != DurableStateSchema || s.Version != 1 {
-				return nil, nil, fmt.Errorf("durable newsroom: engine checkpoint %s schema %q version %d is not %q version 1", curID, s.Schema, s.Version, DurableStateSchema)
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine checkpoint %s schema %q version %d is not %q version 1", curID, s.Schema, s.Version, DurableStateSchema)
 			}
+			if s.PersistVersion != dt.StateVersion {
+				return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine checkpoint %s persist_version %d does not match envelope version %d", curID, s.PersistVersion, dt.StateVersion)
+			}
+			baseVer = dt.StateVersion
 			full = &s
+		default:
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: engine checkpoint %s has unsupported schema %q", curID, schema)
 		}
 		if full != nil {
 			break
 		}
 		if len(deltasRev) > 1_000_000 {
-			return nil, nil, fmt.Errorf("durable newsroom: checkpoint chain too long")
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: checkpoint chain too long")
 		}
 	}
 	var journal []editorial.Event
 	for i := len(deltasRev) - 1; i >= 0; i-- {
-		var d durableEngineDelta
-		if err := json.Unmarshal(deltasRev[i].raw, &d); err != nil {
-			return nil, nil, fmt.Errorf("durable newsroom: decode engine delta: %w", err)
-		}
+		d := deltasRev[i].delta
 		if err := applyEngineDelta(full, &d); err != nil {
-			return nil, nil, fmt.Errorf("durable newsroom: apply engine delta %s: %w", deltasRev[i].rec.RecordID, err)
+			return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: apply engine delta %s: %w", deltasRev[i].recID, err)
 		}
 		journal = append(journal, d.ProjectionEvents...)
 	}
-	return full, journal, nil
+	if full.PersistVersion != latestVer {
+		return nil, nil, 0, recordsRead, fmt.Errorf("durable newsroom: restored engine persist_version %d does not match head version %d", full.PersistVersion, latestVer)
+	}
+	return full, journal, baseVer, recordsRead, nil
 }
 
 func loadDeskSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID, deskID string) (*durableDeskSnapshot, error) {
+	snap, _, err := loadDeskSnapshotChainVerified(ctx, guest, ownerID, computerID, latestRecID, deskSnapshotExpectation{deskID: deskID})
+	return snap, err
+}
+
+func loadDeskSnapshotChainVerified(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID string, exp deskSnapshotExpectation) (*durableDeskSnapshot, int, error) {
+	if guest == nil || strings.TrimSpace(latestRecID) == "" {
+		return nil, 0, fmt.Errorf("desk trajectory snapshot %s missing record id", exp.deskID)
+	}
 	rec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, latestRecID)
 	if err != nil {
-		return nil, fmt.Errorf("load desk trajectory snapshot %s: %w", latestRecID, err)
+		return nil, 0, fmt.Errorf("load desk trajectory snapshot %s: %w", latestRecID, err)
 	}
-	if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-		return nil, fmt.Errorf("desk trajectory snapshot %s missing", latestRecID)
+	recordsRead := 1
+	dt, err := verifyDeskSnapshotRecord(rec, computerID, latestRecID, exp.expectedVersion, exp)
+	if err != nil {
+		return nil, recordsRead, err
 	}
-	var probe stateSchemaProbe
-	if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &probe); err != nil {
-		return nil, fmt.Errorf("decode %s trajectory snapshot schema: %w", deskID, err)
+	latestVer := dt.StateVersion
+	latestSchema, err := probeStateSchema(dt.State)
+	if err != nil {
+		return nil, recordsRead, fmt.Errorf("decode %s trajectory snapshot schema: %w", exp.deskID, err)
 	}
-	if probe.Schema != "" && !(probe.Schema == durableDeskDeltaSchema || probe.Schema == legacyDeskDeltaSchema) {
-		return nil, fmt.Errorf("unknown desk trajectory schema %q", probe.Schema)
-	}
-	if probe.Schema == "" {
-		var s durableDeskSnapshot
-		if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &s); err != nil {
-			return nil, fmt.Errorf("decode desk trajectory %s: %w", deskID, err)
+	anchorVer := exp.baseVersion
+	if anchorVer == 0 {
+		if latestSchema == "" {
+			anchorVer = latestVer
+		} else {
+			anchorVer = 1
 		}
-		return &s, nil
 	}
-	version := rec.Learning.DeskTrajectory.StateVersion
-	if version == 0 {
-		return nil, fmt.Errorf("desk trajectory delta %s has no state version", latestRecID)
+	if anchorVer > latestVer {
+		return nil, recordsRead, fmt.Errorf("desk trajectory %s baseline anchor %d exceeds latest version %d", exp.deskID, anchorVer, latestVer)
 	}
+
 	var deltasRev []*durableDeskDelta
 	var base *durableDeskSnapshot
-	for v := version; v > 0; v-- {
-		if v == version {
-			// latest record was already loaded above
-		} else {
-			rid := snapshotRecordID(deskID, v)
+	for v := latestVer; v >= anchorVer; v-- {
+		rid := latestRecID
+		if v != latestVer {
+			rid = snapshotRecordID(exp.deskID, v)
 			rec, err = guest.GetCommitmentRecord(ctx, ownerID, computerID, rid)
 			if err != nil {
-				return nil, fmt.Errorf("load desk trajectory snapshot %s: %w", rid, err)
+				return nil, recordsRead, fmt.Errorf("load desk trajectory snapshot %s: %w", rid, err)
 			}
-			if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-				return nil, fmt.Errorf("desk trajectory snapshot %s missing", rid)
+			recordsRead++
+			dt, err = verifyDeskSnapshotRecord(rec, computerID, rid, v, exp)
+			if err != nil {
+				return nil, recordsRead, err
 			}
 		}
-		raw := rec.Learning.DeskTrajectory.State
-		var p stateSchemaProbe
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, fmt.Errorf("decode %s trajectory snapshot schema: %w", deskID, err)
+		raw := dt.State
+		schema, err := probeStateSchema(raw)
+		if err != nil {
+			return nil, recordsRead, fmt.Errorf("decode %s trajectory snapshot %s schema: %w", exp.deskID, rid, err)
 		}
-		if p.Schema == durableDeskDeltaSchema || p.Schema == legacyDeskDeltaSchema {
+		if v > anchorVer {
+			if schema != durableDeskDeltaSchema && schema != legacyDeskDeltaSchema {
+				if schema == "" {
+					return nil, recordsRead, fmt.Errorf("desk trajectory %s record %s (v%d) missing delta schema before baseline v%d", exp.deskID, rid, v, anchorVer)
+				}
+				return nil, recordsRead, fmt.Errorf("unknown desk trajectory schema %q", schema)
+			}
 			var d durableDeskDelta
-			if err := json.Unmarshal(raw, &d); err != nil {
-				return nil, fmt.Errorf("decode desk delta %s: %w", deskID, err)
+			if err := decodeStrictJSON(raw, &d); err != nil {
+				return nil, recordsRead, fmt.Errorf("decode desk delta %s (%s): %w", exp.deskID, rid, err)
+			}
+			if err := verifyDeskDeltaPayload(&d, schema, exp); err != nil {
+				return nil, recordsRead, fmt.Errorf("verify desk delta %s (%s): %w", exp.deskID, rid, err)
 			}
 			deltasRev = append(deltasRev, &d)
 			continue
 		}
-		if p.Schema != "" {
-			return nil, fmt.Errorf("unknown desk baseline schema %q", p.Schema)
+		if schema != "" {
+			return nil, recordsRead, fmt.Errorf("desk trajectory %s baseline %s (v%d) has unexpected schema %q", exp.deskID, rid, v, schema)
 		}
 		var s durableDeskSnapshot
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, fmt.Errorf("decode desk baseline %s: %w", deskID, err)
+		if err := decodeStrictJSON(raw, &s); err != nil {
+			return nil, recordsRead, fmt.Errorf("decode desk baseline %s (%s): %w", exp.deskID, rid, err)
+		}
+		if err := verifyDeskSnapshotPayload(&s, exp); err != nil {
+			return nil, recordsRead, fmt.Errorf("verify desk baseline %s (%s): %w", exp.deskID, rid, err)
 		}
 		base = &s
 		break
 	}
 	if base == nil {
-		return nil, fmt.Errorf("desk trajectory %s has no baseline snapshot", deskID)
+		return nil, recordsRead, fmt.Errorf("desk trajectory %s has no baseline snapshot at v%d", exp.deskID, anchorVer)
 	}
 	for i := len(deltasRev) - 1; i >= 0; i-- {
 		if err := applyDeskDelta(base, deltasRev[i]); err != nil {
-			return nil, fmt.Errorf("apply desk %s delta: %w", deskID, err)
+			return nil, recordsRead, fmt.Errorf("apply desk %s delta: %w", exp.deskID, err)
 		}
 	}
-	return base, nil
+	if err := verifyDeskSnapshotPayload(base, exp); err != nil {
+		return nil, recordsRead, fmt.Errorf("verify materialized desk %s: %w", exp.deskID, err)
+	}
+	return base, recordsRead, nil
 }
 
 func loadFrontSnapshotChain(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID string) (*durableFrontSnapshot, error) {
-	rec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, latestRecID)
-	if err != nil {
-		return nil, fmt.Errorf("load front trajectory snapshot %s: %w", latestRecID, err)
-	}
-	if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-		return nil, fmt.Errorf("front trajectory snapshot %s missing", latestRecID)
+	snap, _, err := loadFrontSnapshotChainVerified(ctx, guest, ownerID, computerID, latestRecID, frontSnapshotExpectation{})
+	return snap, err
+}
+
+func loadFrontSnapshotChainVerified(ctx context.Context, guest *choirstore.Store, ownerID, computerID, latestRecID string, exp frontSnapshotExpectation) (*durableFrontSnapshot, int, error) {
+	if guest == nil || strings.TrimSpace(latestRecID) == "" {
+		return nil, 0, fmt.Errorf("front trajectory snapshot missing record id")
 	}
 	deskID := worldmachine.NewsroomFrontEntityID
-	var probe stateSchemaProbe
-	if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &probe); err != nil {
-		return nil, fmt.Errorf("decode front snapshot schema: %w", err)
+	rec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, latestRecID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("load front trajectory snapshot %s: %w", latestRecID, err)
 	}
-	if probe.Schema != "" && !(probe.Schema == durableFrontDeltaSchema) {
-		return nil, fmt.Errorf("unknown front trajectory schema %q", probe.Schema)
+	recordsRead := 1
+	dt, err := verifyFrontSnapshotRecord(rec, computerID, latestRecID, exp.expectedVersion)
+	if err != nil {
+		return nil, recordsRead, err
 	}
-	if probe.Schema == "" {
-		var s durableFrontSnapshot
-		if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &s); err != nil {
-			return nil, fmt.Errorf("decode front trajectory snapshot: %w", err)
+	latestVer := dt.StateVersion
+	latestSchema, err := probeStateSchema(dt.State)
+	if err != nil {
+		return nil, recordsRead, fmt.Errorf("decode front snapshot schema: %w", err)
+	}
+	anchorVer := exp.baseVersion
+	if anchorVer == 0 {
+		if latestSchema == "" {
+			anchorVer = latestVer
+		} else {
+			anchorVer = 1
 		}
-		return &s, nil
 	}
-	version := rec.Learning.DeskTrajectory.StateVersion
-	if version == 0 {
-		return nil, fmt.Errorf("front trajectory delta %s has no state version", latestRecID)
+	if anchorVer > latestVer {
+		return nil, recordsRead, fmt.Errorf("front trajectory baseline anchor %d exceeds latest version %d", anchorVer, latestVer)
 	}
+
 	var deltasRev []*durableFrontDelta
 	var base *durableFrontSnapshot
-	for v := version; v > 0; v-- {
-		if v == version {
-		} else {
-			rid := snapshotRecordID(deskID, v)
+	for v := latestVer; v >= anchorVer; v-- {
+		rid := latestRecID
+		if v != latestVer {
+			rid = snapshotRecordID(deskID, v)
 			rec, err = guest.GetCommitmentRecord(ctx, ownerID, computerID, rid)
 			if err != nil {
-				return nil, fmt.Errorf("load front trajectory snapshot %s: %w", rid, err)
+				return nil, recordsRead, fmt.Errorf("load front trajectory snapshot %s: %w", rid, err)
 			}
-			if rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil || len(rec.Learning.DeskTrajectory.State) == 0 {
-				return nil, fmt.Errorf("front trajectory snapshot %s missing", rid)
+			recordsRead++
+			dt, err = verifyFrontSnapshotRecord(rec, computerID, rid, v)
+			if err != nil {
+				return nil, recordsRead, err
 			}
 		}
-		raw := rec.Learning.DeskTrajectory.State
-		var p stateSchemaProbe
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, fmt.Errorf("decode front snapshot schema: %w", err)
+		raw := dt.State
+		schema, err := probeStateSchema(raw)
+		if err != nil {
+			return nil, recordsRead, fmt.Errorf("decode front snapshot %s schema: %w", rid, err)
 		}
-		if p.Schema == durableFrontDeltaSchema {
+		if v > anchorVer {
+			if schema != durableFrontDeltaSchema {
+				if schema == "" {
+					return nil, recordsRead, fmt.Errorf("front trajectory record %s (v%d) missing delta schema before baseline v%d", rid, v, anchorVer)
+				}
+				return nil, recordsRead, fmt.Errorf("unknown front trajectory schema %q", schema)
+			}
 			var d durableFrontDelta
-			if err := json.Unmarshal(raw, &d); err != nil {
-				return nil, fmt.Errorf("decode front delta: %w", err)
+			if err := decodeStrictJSON(raw, &d); err != nil {
+				return nil, recordsRead, fmt.Errorf("decode front delta %s: %w", rid, err)
+			}
+			if d.Schema != durableFrontDeltaSchema || d.DeskID != deskID {
+				return nil, recordsRead, fmt.Errorf("front delta %s invalid schema %q or desk_id %q", rid, d.Schema, d.DeskID)
 			}
 			deltasRev = append(deltasRev, &d)
 			continue
 		}
-		if p.Schema != "" {
-			return nil, fmt.Errorf("unknown front baseline schema %q", p.Schema)
+		if schema != "" {
+			return nil, recordsRead, fmt.Errorf("front trajectory baseline %s (v%d) has unexpected schema %q", rid, v, schema)
 		}
 		var s durableFrontSnapshot
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return nil, fmt.Errorf("decode front baseline: %w", err)
+		if err := decodeStrictJSON(raw, &s); err != nil {
+			return nil, recordsRead, fmt.Errorf("decode front baseline %s: %w", rid, err)
+		}
+		if err := verifyFrontSnapshotPayload(&s); err != nil {
+			return nil, recordsRead, fmt.Errorf("verify front baseline %s: %w", rid, err)
 		}
 		base = &s
 		break
 	}
 	if base == nil {
-		return nil, fmt.Errorf("front trajectory has no baseline snapshot")
+		return nil, recordsRead, fmt.Errorf("front trajectory has no baseline snapshot at v%d", anchorVer)
 	}
 	for i := len(deltasRev) - 1; i >= 0; i-- {
-		applyFrontDelta(base, deltasRev[i])
+		if err := applyFrontDeltaChecked(base, deltasRev[i]); err != nil {
+			return nil, recordsRead, fmt.Errorf("apply front delta: %w", err)
+		}
 	}
-	return base, nil
+	if err := verifyFrontSnapshotPayload(base); err != nil {
+		return nil, recordsRead, fmt.Errorf("verify materialized front: %w", err)
+	}
+	return base, recordsRead, nil
 }
 
 func reconcileEditorialJournal(ctx context.Context, proj *editorial.Projection, epoch string, journal []editorial.Event, savedCursor editorial.Cursor) (editorial.Cursor, []editorial.Event, error) {

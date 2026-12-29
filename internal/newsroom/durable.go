@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/editorial"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
@@ -285,6 +286,16 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	if strings.TrimSpace(opts.ProjectionPath) == "" {
 		opts.ProjectionPath = filepath.Join(filepath.Dir(opts.GuestStorePath), "editorial.db")
 	}
+	projPath, err := normalizeDurableProjectionPath(opts.ProjectionPath)
+	if err != nil {
+		return nil, err
+	}
+	opts.ProjectionPath = projPath
+	if opts.Fresh {
+		if err := checkFreshProjectionAbsent(opts.ProjectionPath); err != nil {
+			return nil, err
+		}
+	}
 	guest, err := openGuestStore(opts.GuestStorePath, opts.Fresh)
 	if err != nil {
 		return nil, err
@@ -294,6 +305,40 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 		return nil, err
 	}
 	realWM := guest.WorldMachine(sc.OwnerID, sc.ComputerID)
+	frontTID := deskTrajectoryID(sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID)
+	traj, err := guest.GetTrajectory(ctx, sc.OwnerID, frontTID)
+	if errors.Is(err, choirstore.ErrNotFound) {
+		if err := verifyGuestFreshForScope(ctx, guest, sc); err != nil {
+			return cleanup(err)
+		}
+		if err := reserveFreshProjectionPath(opts.ProjectionPath); err != nil {
+			return cleanup(err)
+		}
+		proj, err := editorial.Open(opts.ProjectionPath)
+		if err != nil {
+			_ = os.Remove(opts.ProjectionPath)
+			return cleanup(fmt.Errorf("open editorial projection: %w", err))
+		}
+		closeFreshProj := func(err error) (*Engine, error) {
+			_ = proj.Close()
+			return cleanup(err)
+		}
+		cur, err := verifyFreshProjectionEmpty(ctx, proj)
+		if err != nil {
+			return closeFreshProj(err)
+		}
+		e := newDurableEngineScaffold(sc, opts, realWM, proj, cur, guest)
+		if err := proj.BindScope(ctx, e.scenarioCoreDigest()); err != nil {
+			return closeFreshProj(err)
+		}
+		return e.bootstrapDurableFresh(ctx)
+	}
+	if err != nil {
+		return cleanup(fmt.Errorf("load front trajectory: %w", err))
+	}
+	if opts.Fresh {
+		return cleanup(fmt.Errorf("durable newsroom: fresh bootstrap refused because front trajectory %s already exists", frontTID))
+	}
 	proj, err := editorial.Open(opts.ProjectionPath)
 	if err != nil {
 		return cleanup(fmt.Errorf("open editorial projection: %w", err))
@@ -310,24 +355,23 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	if err := proj.BindScope(ctx, e.scenarioCoreDigest()); err != nil {
 		return closeProj(err)
 	}
-	frontTID := deskTrajectoryID(sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID)
-	traj, err := guest.GetTrajectory(ctx, sc.OwnerID, frontTID)
-	if errors.Is(err, choirstore.ErrNotFound) {
-		return e.bootstrapDurableFresh(ctx)
-	}
+	engineRecID, frontSnapRecID, frontStateVer, err := verifyDurableTrajectoryRecord(
+		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", "", 0, -1,
+	)
 	if err != nil {
-		return closeProj(fmt.Errorf("load front trajectory: %w", err))
+		return closeProj(fmt.Errorf("verify front trajectory %s: %w", frontTID, err))
 	}
-	engineRecID := strings.TrimSpace(traj.SubjectRefs["latest_engine_record"])
-	if engineRecID == "" {
-		return closeProj(fmt.Errorf("front trajectory %s has no latest_engine_record", frontTID))
-	}
-	saved, journal, err := loadEngineCheckpointChain(ctx, guest, sc.OwnerID, sc.ComputerID, engineRecID)
+	saved, journal, engineBaseVer, _, err := loadEngineCheckpointChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, engineRecID, frontStateVer)
 	if err != nil {
 		return closeProj(err)
 	}
 	if saved.ScenarioCoreDigest != e.scenarioCoreDigest() {
 		return closeProj(fmt.Errorf("durable newsroom checkpoint scope mismatch: %w", editorial.ErrScopeMismatch))
+	}
+	if _, _, _, err := verifyDurableTrajectoryRecord(
+		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", engineRecID, saved.PersistVersion, saved.ProcessedBatches,
+	); err != nil {
+		return closeProj(fmt.Errorf("verify front trajectory %s against engine checkpoint: %w", frontTID, err))
 	}
 	cur, journal, err = reconcileEditorialJournal(ctx, proj, sc.Epoch, journal, saved.ProjectionCursor)
 	if err != nil {
@@ -339,11 +383,10 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	e.projCursor = cur
 	e.projEvents = append([]editorial.Event(nil), journal...)
 	// Restore distinct front trajectory state.
-	frontSnapRecID := strings.TrimSpace(traj.SubjectRefs["latest_snapshot_record"])
-	if frontSnapRecID == "" {
-		return closeProj(fmt.Errorf("front trajectory %s has no latest_snapshot_record", frontTID))
-	}
-	frontSnap, err := loadFrontSnapshotChain(ctx, guest, sc.OwnerID, sc.ComputerID, frontSnapRecID)
+	frontSnap, _, err := loadFrontSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, frontSnapRecID, frontSnapshotExpectation{
+		expectedVersion: saved.PersistVersion,
+		baseVersion:     engineBaseVer,
+	})
 	if err != nil {
 		return closeProj(err)
 	}
@@ -352,38 +395,36 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	e.incidents = map[string]*incidentState{}
 	prevDesks := map[string]*durableDeskSnapshot{}
 	for _, deskID := range e.deskOrder {
+		expectedDesk := e.desks[deskID]
+		if expectedDesk == nil {
+			return closeProj(fmt.Errorf("missing scaffold beat desk %s", deskID))
+		}
 		tid := deskTrajectoryID(sc.OwnerID, sc.ComputerID, deskID)
 		deskTraj, err := guest.GetTrajectory(ctx, sc.OwnerID, tid)
 		if err != nil {
 			return closeProj(fmt.Errorf("load desk trajectory %s: %w", deskID, err))
 		}
-		snapID := strings.TrimSpace(deskTraj.SubjectRefs["latest_snapshot_record"])
-		if snapID == "" {
-			return closeProj(fmt.Errorf("desk trajectory %s has no latest_snapshot_record", deskID))
+		_, snapID, _, err := verifyDurableTrajectoryRecord(
+			deskTraj, sc.OwnerID, sc.ComputerID, deskID, deskmanifest.Beat, expectedDesk.slug, engineRecID, saved.PersistVersion, saved.ProcessedBatches,
+		)
+		if err != nil {
+			return closeProj(fmt.Errorf("verify desk trajectory %s: %w", deskID, err))
 		}
-		ds, err := loadDeskSnapshotChain(ctx, guest, sc.OwnerID, sc.ComputerID, snapID, deskID)
+		ds, _, err := loadDeskSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, snapID, deskSnapshotExpectation{
+			deskID:          deskID,
+			role:            deskmanifest.Beat,
+			beatSlug:        expectedDesk.slug,
+			expectedVersion: saved.PersistVersion,
+			baseVersion:     engineBaseVer,
+		})
 		if err != nil {
 			return closeProj(err)
 		}
 		e.desks[deskID] = restoreDesk(ds)
 		prevDesks[deskID] = ds
 	}
-	for _, id := range saved.IncidentOrder {
-		if inc := e.incidentByID(id); inc != nil {
-			e.incidentOrder = append(e.incidentOrder, id)
-			e.incidents[id] = inc
-		}
-	}
-	if len(e.incidentOrder) == 0 {
-		for _, deskID := range e.deskOrder {
-			d := e.desks[deskID]
-			for _, incID := range d.incidentOrder {
-				if inc := d.incidents[incID]; inc != nil {
-					e.incidents[incID] = inc
-					e.incidentOrder = append(e.incidentOrder, incID)
-				}
-			}
-		}
+	if err := verifyRestoredLineage(e, saved); err != nil {
+		return closeProj(err)
 	}
 	prevEngine, err := cloneEngineSnapshot(saved)
 	if err != nil {
