@@ -1,3 +1,4 @@
+import {desktopCheck,revisionCheck} from './desktop-check.mjs'
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
 // lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
 import fs from 'node:fs'
@@ -40,6 +41,8 @@ try {
  // A hidden accessibility node can leave a fully painted exit clone.
  // Compare the same Paper pixels, excluding the moving player at the foot.
  if(browser.browserType().name()==='chromium'){
+   if(root) await desktopCheck(page,base)
+   if(root) await revisionCheck(page,base)
    await page.setViewportSize({width:1440,height:900})
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})
@@ -267,7 +270,7 @@ try {
      const radio=document.querySelector('[data-testid=radio-page]')
      return paint && paint.querySelectorAll('path').length===9 &&
        getComputedStyle(banner).backgroundColor==='rgba(0, 0, 0, 0)' &&
-       Math.abs(radio.getBoundingClientRect().bottom-innerHeight)<1 &&
+       (innerWidth>=840 ? radio.getBoundingClientRect().bottom<=innerHeight-120 : Math.abs(radio.getBoundingClientRect().bottom-innerHeight)<1) &&
        parseFloat(getComputedStyle(radio.firstElementChild).paddingBottom)>=innerHeight-banner.getBoundingClientRect().top
    })
    const dims=await id('notice-field').evaluate(el=>{
