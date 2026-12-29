@@ -473,3 +473,18 @@ Replace piecemeal acceptance claims with **one single acceptance boundary**:
      `--commitment-out`, `--packet-out`, and all staged temp files) if ANY
      commit step fails, leaving zero orphans and permitting clean retry.
 
+
+### Output ownership and downstream time
+
+The acceptance review at 7b5db0f206 found two independent gaps. A preflight
+path check cannot reserve a filename. Test aliased paths and competing
+creators, and publish all three files with exclusive filesystem operations.
+Separately, downstream activity must respect the prior decision cutoff even
+when the caller names an edition. Exercise both forms of the same early row.
+
+The next review found that summaries can coincide across distinct decisions
+or ledger IDs. Bind both typed inputs in full. Pricing prefix matching also
+admitted unpinned holdout models. Require exact entries and exclude latest
+aliases. Check downstream times against claimed editions, including records
+referencing earlier decisions. Remove unused offline anchor options until a
+real verifier exists. These checks cannot establish production custody.
