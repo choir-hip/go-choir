@@ -426,3 +426,8 @@ export async function attachMail(attempt:number,owner:string,computer:string,fil
   const result=await stageMail(fetch,browserOrigin())(owner,computer,files.length,files.reduce((sum,f)=>sum+f.size,0),await chooseFile())
   return {attempt,owner,computer,...result}
 }
+
+import {computerAction} from './computer.ts'
+export async function controlComputer(owner:string,id:string,op:string):Promise<{state:string}>{
+  return computerAction(fetch,browserOrigin(),owner,id,op)
+}

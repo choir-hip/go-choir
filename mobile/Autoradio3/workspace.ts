@@ -1,3 +1,4 @@
+import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
@@ -76,6 +77,13 @@ export function workspace(request:typeof fetch,browserOrigin:string){
     await verify()
     const result:Page={reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
+    if(area==='Computers'){
+      const current=await computerPage(request,browserOrigin,owner,computer)
+      result.body='Your computer is '+current.state+'.\n'+current.detail
+      if(current.wake)result.rows.push({key:'wake',title:'Wake current computer',detail:''})
+      if(current.available)result.rows.push({key:'update',title:'Restart to update',detail:''})
+      return result
+    }
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
       const doc=data?.document??data

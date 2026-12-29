@@ -4,11 +4,12 @@ import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
+ let wakes=0
  let saves=0,approvals=0
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
- const routes=['**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const routes=['**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
@@ -37,8 +38,15 @@ export async function workspaceCheck(page,base){
    }
    if(p==='/auth/session'&&owner==='offline')return r.abort()
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
-   if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true}]}})
+   if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true,desktop_id:'primary',state:'stopped'}],capabilities:{wake_current_computer:true}}})
    assert.equal(r.request().headers()['x-choir-computer'],computer)
+   if(p==='/api/computers/c/lifecycle/status')return r.fulfill({json:{computer_id:computer,state:wakes?'active':'stopped'}})
+   if(p==='/api/computers/c/update')return r.fulfill({json:{computer_id:computer,update_available:null}})
+   if(p==='/api/compute/recovery'){
+     assert.equal(r.request().postDataJSON().action,'wake_current_computer')
+     wakes++
+     return r.fulfill({status:202,json:{ok:true}})
+   }
    if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
      writes++
      const payload=r.request().postDataJSON()
@@ -110,6 +118,16 @@ export async function workspaceCheck(page,base){
  try{
   await page.goto(base)
   const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
+  await id('bar-mark').click()
+  await id('launcher-page-2').click()
+  await id('menu-computers').click()
+  await id('computer-wake').waitFor()
+  assert.equal(wakes,0)
+  await id('computer-wake').click()
+  await id('computer-result').filter({hasText:'requested'}).waitFor()
+  await id('computer-refresh').click()
+  await id('body-Computers').filter({hasText:'active'}).waitFor()
+  assert.equal(wakes,1)
   await id('bar-mark').click()
   await id('launcher-page-2').click()
   await id('menu-activity').click()

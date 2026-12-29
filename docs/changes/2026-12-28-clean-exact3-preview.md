@@ -1304,3 +1304,15 @@ no new message dispatch. Live account proof remains open.
 
 The Activity route test also covers a story called v2. Validate bare
 addresses first so a slug that resembles a revision stays navigable.
+
+### Computers in Exact 3 (red, revert client to undo)
+
+The clean launcher lacks the computer status, wake and planned update
+workflow. Conjecture: the existing owner-authorized routes are sufficient
+when the client shows the current state, checks the owner and selected
+computer again on each explicit action and reads back status after it.
+Protect the session, current computer and planned restart. No changes to
+authority, vmctl, automatic recovery or the update decision. No automatic
+POST, retries or claim of completion from an accepted request. Check
+scope drift, malformed identity, absent update, busy, unavailable and lost
+responses with fixtures. No real computer changes in this proof.

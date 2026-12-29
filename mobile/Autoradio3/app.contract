@@ -789,6 +789,12 @@ component App:
   task cancelOnLayoutChange when drag.address != "" && (!desktop || drag.address != frontWindow):
     after(1, cancelDrag)
   state privateWindows: LibraryVisit[] = []
+  mutation computerReceipt as shape UploadResult
+  state computerTicket = ""
+  action changeComputer(op: string, ticket: string):
+    if !pending(computerReceipt) && !checkingScope && confirmedComputer != "" && currentOwner != "" && ticket != computerTicket:
+      computerTicket = ticket
+      send computerReceipt = controlComputer(currentOwner, confirmedComputer, op)
   state scopeGeneration = 0
   derive scopeTicket = `${currentOwner}|${scopeGeneration}`
   resource scope = openWorkspace(currentOwner, "", "scope", "", scopeTicket) when privateWindows.length > 0 && currentOwner != "" && !pending(account) && page.visibilityState != "hidden" as shape LibraryPage else empty()
@@ -2185,7 +2191,7 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(control=changeComputer, controlling=pending(computerReceipt), requestKey=computerTicket, resultState=(failed(computerReceipt) ? "unknown" : (computerReceipt?.state ?? "")), readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
@@ -2319,6 +2325,8 @@ component App:
                                   LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
                                 button press=launchPrivate("Activity") appearance="none" aria-label="Activity" testId="menu-activity" width="33.33%":
                                   LauncherIcon(slug="activity", name="Activity", tint=theme.accent, ink=theme.fg)
+                                button press=launchPrivate("Computers") appearance="none" aria-label="Computers" testId="menu-computers" width="33.33%":
+                                  LauncherIcon(slug="computers", name="Computers", tint=theme.accent, ink=theme.fg)
                         row width="100%" justify-content="center":
                           for n in [0, 1] key=n:
                             button press=turnIcons(n) aria-label=`Show page ${n + 1} of 2` aria-current=(iconPage == n ? "page" : "false") testId=`launcher-page-${n + 1}` appearance="none" width=44 height=44:
@@ -2601,6 +2609,8 @@ component LauncherIcon(slug: string, name: string, tint: string, ink: string):
         if slug == "podcasts":
           rect x=9 y=3 width=6 height=11 rx=3
           path d="M6 11a6 6 0 0 0 12 0M12 17.5v3.5M9 21h6"
+        if slug == "computers":
+          path d="M3 4H21V16H3Z M12 16V20 M7 20H17"
         if slug == "activity":
           path d="M2 12h5l3-8 4 16 3-8h5"
         if slug == "choir-desk":
@@ -2653,7 +2663,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2692,7 +2702,10 @@ component LibraryPane(readStory: action(string, string), compose: action(string,
               button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
             if listing.ticket == ticket && !listing.error && listing.title != area:
               text listing.title font-size=18 color=ink flex=1 line-clamp=2
-            button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
+            if area == "Computers":
+              button "Refresh" press=loadAgain testId="computer-refresh" disabled=controlling color=accent appearance="none" min-height=44
+            else:
+              button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
         if checking || (owner != "" && owner != visit.owner):
           text "Checking account…" color=muted
         elif owner == "":
@@ -2762,8 +2775,12 @@ component LibraryPane(readStory: action(string, string), compose: action(string,
                 text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
               elif matches.length == 0:
                 text (search == "" ? "No items here." : "No matches.") color=muted
+              if area == "Computers" && requestKey == ticket:
+                text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
               for row, n in matches key=row.key:
-                if area == "Activity" && row.key.startsWith("note:"):
+                if area == "Computers":
+                  button row.title testId=`computer-${row.key}` press=control(row.key, ticket) disabled=(controlling || requestKey == ticket) min-height=44 appearance="none" color=accent
+                elif area == "Activity" && row.key.startsWith("note:"):
                   text row.title font-size=18 color=ink overflow-wrap="anywhere"
                   text row.detail font-size=13 color=muted
                 elif area == "Activity" && row.key.startsWith("story:"):
