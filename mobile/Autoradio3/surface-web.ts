@@ -4,7 +4,9 @@
 import {groundPaint,groundTones,fieldPaint} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
-const selector='button:not([tabindex="-1"]):not([data-testid^="raise-"]),input,textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"],[data-testid="reader-field-expanded"],button[data-testid^="theme-"]>div:first-child'
+// Exact 2 groups actions on a shared Ground. Only independent surfaces
+// without a Contract PaintedField need their own host drawing.
+const selector='input:not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"],[data-testid="reader-field-expanded"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -29,18 +31,16 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       known.set(el,'')
       return
     }
-    const extra=el.tagName==='BUTTON'?2:0
-    const w=Math.ceil((width+2*extra)/4)*4,h=Math.ceil((height+2*extra)/4)*4
-    const seed=tag.replace(/-\d+$/, '')+(el.getAttribute('aria-pressed')==='true'?'-selected':'')
+    const w=Math.ceil(width/4)*4,h=Math.ceil(height/4)*4
+    const seed=tag.replace(/-\d+$/, '')
     const key=seed+'|'+w+'x'+h
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const selected=el.getAttribute('aria-pressed')==='true'&&/^(mode-|voice-)/.test(tag)
     const field=tag==='reader-field-expanded'?fieldPaint(seed,seed,theme):null
     const card=el.matches('input,textarea,[data-testid=radio-cannot]')
     const g=groundPaint((field?.seed??seed)+'|'+w+'x'+h)
-    const body=field?.body??(selected?accent:card?paper2:paper)
+    const body=field?.body??(card?paper2:paper)
     const under=field?.undercoat??(card?(g.warm?tones.glowWarm:tones.glow):(g.warm?tones.deepWarm:tones.deep))
-    const halo=field?.halo??(selected?accent:tones.halo||body)
+    const halo=field?.halo??(tones.halo||body)
     const box='0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
@@ -65,7 +65,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    rule.style.setProperty('--control-outset',(g.bleed+extra)+'px')
+    rule.style.setProperty('--control-outset',g.bleed+'px')
     rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
     el.setAttribute('data-rothko',el.dataset.rothkoId!)
     known.set(el,key)
@@ -92,8 +92,6 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
   const observer=new MutationObserver(records=>{
     let removed=false
     for(const record of records){
-      const el=record.target
-      if(record.type==='attributes'&&el instanceof HTMLElement&&known.has(el))paint(el,el.offsetWidth,el.offsetHeight)
       for(const node of record.addedNodes)if(node instanceof HTMLElement)discover(node)
       if(record.removedNodes.length)removed=true
     }
@@ -106,7 +104,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
         rules.delete(el)
       }}
   })
-  observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-pressed']})
+  observer.observe(document.documentElement,{childList:true,subtree:true})
   discover(document.documentElement)
   dispose=()=>{
     observer.disconnect()

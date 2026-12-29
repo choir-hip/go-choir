@@ -1058,3 +1058,21 @@ Chromium on the local release build showed a repeatable rim beyond Play,
 and identical desktop Paper pixels after dismissal. Center the reorder grip,
 leave space for neighboring fields and use the Exact 2 playback symbols.
 The public preview still needs the corresponding deployed checks.
+
+### Restore the Exact 2 composition (orange, revert to undo)
+
+Owner review rejected separate patches of color on every control.
+The reference uses one painted stage, a second queue card and a shared
+bar. Keep each group over its field and leave the icons and labels
+transparent. Check rendered brush rims at the stage, no paint patches on
+Play, Next or queue actions, title navigation, row playback and dragging.
+Keep explicit read access on the queue chevron. Compare at 430 by 932.
+
+The owner reported that Story summary and FRONT v1 were still competing
+with the headline. Radio should carry story titles and real show credits,
+with no generated category or build-style version labels in the stage,
+Up next or Heard. Check the version mismatch through the resolved address
+and a plain warning when the story changed. Exercise backward seek using
+the existing 15-second control. Orange, revert the presentation change to
+undo it. Live appearance remains unproved.
+The player bar drops its internal navigation depth and the footer keeps a permalink and previous version without revision numbers.

@@ -566,14 +566,20 @@ try {
    await id('radio-next-6').waitFor()
    await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===492)
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-   const play=await id('radio-play').boundingBox()
-   const outside={x:Math.ceil(play.x)+6,y:Math.floor(play.y)-5,width:Math.floor(play.width)-12,height:5}
-   const rim=()=>page.screenshot({clip:outside})
+   for(const tag of ['radio-play','radio-next','radio-speed','radio-next-play-0','radio-next-remove-0','bar-play']){
+     check(await id(tag).evaluate(el=>{
+       const css=getComputedStyle(el)
+       return css.backgroundImage==='none'&&css.borderImageSource==='none'&&css.backgroundColor==='rgba(0, 0, 0, 0)'&&!el.hasAttribute('data-rothko')
+     }),tag+' shares the containing field without a separate color block')
+   }
+   const stage=id('onair-field')
+   const rect=await stage.boundingBox()
+   const rim=()=>page.screenshot({clip:{x:Math.ceil(rect.x)+14,y:Math.floor(rect.y)-6,width:Math.floor(rect.width)-28,height:6}})
    const painted=await rim()
-   const strip=await page.addStyleTag({content:'[data-testid=radio-play][data-rothko]{border-image:none!important}'})
+   const strip=await page.addStyleTag({content:'[data-testid=onair-field]{visibility:hidden!important}'})
    const bare=await rim()
    await strip.evaluate(el=>el.remove())
-   check(!painted.equals(bare)&&painted.equals(await rim()),'Play paints a repeatable brush rim outside its hit box')
+   check(!painted.equals(bare)&&painted.equals(await rim()),'the shared stage paints a repeatable brush rim beyond its content')
    check(!errors.length,'populated queue settles without resize errors '+errors.join(', '))
    await page.unroute('**/api/**',populated)
    await page.addInitScript(()=>{Object.defineProperty(navigator,'deviceMemory',{value:4})})

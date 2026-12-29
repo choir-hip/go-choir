@@ -176,7 +176,11 @@ owner_rulings:
 - on: 2026-12-29
   decision: Use DeepSeek for every K26 review
   said: 'dont use claude but do review everything with deepseek. claude being unavailable is no reason to keep work off of main'
-  read_as: Keep the required number of independent non-author seats. Use separate DeepSeek reviews for both seats where two are required.
+  read_as: Use DeepSeek for K26 reviews.
+- on: 2026-12-29
+  decision: One independent DeepSeek reviewer per K26 change
+  said: 'stop doubling up the deepseek reviewers. one review is fine. the point is to stay focused on the big picture: cutover to exact3 keeping the aesthetic constant'
+  read_as: One non-author DeepSeek review suffices for K26, including red changes.
 - on: 2026-12-28
   decision: Resume clean Exact 3 at iOS 1.2 submission readiness
   said: 'if its ready to publish you can resume exact 3 now'
@@ -406,7 +410,7 @@ launch.
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
 Apple released [iOS 1.2 build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) on December 28. Clean Exact 3 is active now. Build the replacement in `mobile/Autoradio3` and verify the [release inventory](../design/autoradio-1.md#release-inventory) against Exact 2. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
-**K26 remains open after every preview release.** Track the [desktop window and app acceptance checks](choir-exact-mobile-and-release-2026-12-27.md#replacement-work-still-open) alongside the full inventory. Preview `f8a653298f` restored desktop Paper with zero changed pixels after the queue finished loading. Desktop windows, Shows, account access and Ask shipped in this preview with intercepted private checks. The next checks cover computer isolation, document history and Mail threads. Complete them alongside Textures, Mail, Files, Notebook, Imports and Settings. The owner directed K26 to use DeepSeek for all reviews on December 29. A launcher link to Exact 2 leaves that workflow open. Resume the next missing workflow after each verified release. The iOS 1.2 release closed M5 alone.
+**K26 remains open after every preview release.** Track the [desktop window and app acceptance checks](choir-exact-mobile-and-release-2026-12-27.md#replacement-work-still-open) alongside the full inventory. Preview `f8a653298f` restored desktop Paper with zero changed pixels after the queue finished loading. Desktop windows, Shows, account access and Ask shipped in this preview with intercepted private checks. The next checks cover computer isolation, document history and Mail threads. Complete them alongside Textures, Mail, Files, Notebook, Imports and Settings. The owner directed K26 to use one DeepSeek reviewer per change on December 29. A launcher link to Exact 2 leaves that workflow open. Resume the next missing workflow after each verified release. The iOS 1.2 release closed M5 alone.
 
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
