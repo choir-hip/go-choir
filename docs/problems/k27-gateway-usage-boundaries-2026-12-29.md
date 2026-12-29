@@ -1,0 +1,23 @@
+# A contiguous gateway journal can omit whole calls
+
+At 84479a0d60 gateway.attemptJournal.write advances sequence before append
+and logs write or sync failures. Dropping a complete trailing call or an
+entire process leaves an internally consistent prefix. At 39704e2c38
+newsroomfreeze.UsageRecord has integer totals and AccountUsage rejects
+attempt zero. Direct conversion would lose unknowns and local refusals.
+
+Test the hypothesis that independent inclusive writer bounds, confirmed
+write health and a closed computer/time scope suffice to detect structural
+loss in synthetic input. Require failures for absent bounds, missing writers,
+lost tails, gaps, repeats, torn or ambiguous JSON, invalid lifecycles, mixed
+scope, conflicting guest evidence and impossible usage. Never emit partial
+results, raw identifiers, arbitrary labels or inferred zeros.
+
+Remaining error includes dishonest or incomplete bounds, missing guest
+evidence, source truth, editorial attribution and all production coverage.
+A window cutting a call must fail. No live exporter is authorized here.
+
+At a6edccdaab the producer also records relay outcomes, circuit and quota
+refusals and protected desk identifiers. The original verifier's fixed
+vocabulary and raw desk fixture disagree with that contract. Check the
+producer's route and usage source together, including failed Jev responses.
