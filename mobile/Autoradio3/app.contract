@@ -541,6 +541,8 @@ fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number
   ord.map(i => TetraPoly(id=i, pts=tprojs(tbladePts(tarr(AX, i), tarr(AY, i), tarr(BX, i), tarr(BY, i), tarr(BZ, i), [tat(ws, i), tat(pose, 11 + 5 * i), tat(cxs, i), tat(cys, i), tat(tarr(RU, i), 0), tat(tarr(RU, i), 1), cos(tat(pose, 9 + 5 * i)), sin(tat(pose, 9 + 5 * i)), tat(pose, 12 + 5 * i), tat(pose, 10 + 5 * i)]), mq), fill=fill, op=tat(pose, 6) * (step >= 0 ? (i < step ? 1 : 0.3) : 1 - tat(ws, i) * 0.36 * (1 - tat(tarr(nT, i), 3)))))
 
 type PageCoat = { id: number, tint: string }
+type DabLayer = { id: number, d: string, fill: string, opacity: number }
+type TitleDab = { kind: string, coats: DabLayer[], rest: DabLayer[] }
 type FieldLayer = { role: string, warm: bool, animated: bool, id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 type WindowRect = { address: string, x: number, y: number, w: number, h: number }
@@ -626,11 +628,12 @@ component App:
     addressInput = ""
 
   state settingsOpen = false
+  resource lights = titleDabs(theme.paper, theme.muted) when desktop as shape TitleDab[] else empty()
   state accountOpen = false
   state addressInput = ""
   mutation account as shape AccountResult
   derive accountBusy = pending(channelReply) || composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
-  resource roster = signedMembers(currentOwner, scopeGeneration) when trayOpen && settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
+  resource roster = signedMembers(currentOwner, scopeGeneration) when settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
   state deletionOwner = ""
   action cancelRemoval:
     deletionOwner = ""
@@ -676,8 +679,6 @@ component App:
     after(1, presentLink)
   action presentLink:
     finishLinkRoute()
-    if !trayOpen:
-      toggleMenu()
     showSettings()
     accountOpen = true
   action toggleAccount:
@@ -744,7 +745,8 @@ component App:
       browseComputer = confirmedComputer
       threadTrail = threadTrail.concat([key])
   action openSignIn:
-    toggleMenu()
+    exitThreads()
+    asking = false
     showSettings()
     accountOpen = true
   action resumeChat(thread: string, computer: string):
@@ -779,10 +781,9 @@ component App:
       draft = question
       question = ""
   action startAsk:
-    if trayOpen && settingsOpen:
-      stopSample()
-      trayClosedAt = performanceNow()
-      trayOpen = false
+    if !desktop && settingsOpen:
+      settingsHome()
+      settingsOpen = false
     exitThreads()
     if !asking:
       accountRequest("check")
@@ -835,7 +836,7 @@ component App:
   state launcherQuery = ""
   derive queryText = launcherQuery.trim().toLowerCase()
   state visitedPages: LauncherPage[] = []
-  derive activeQuery = trayOpen && !settingsOpen ? queryText : ""
+  derive activeQuery = trayOpen ? queryText : ""
   derive openApps = privateWindows.map(v => LauncherPage(address=v.address, title=(!checkingScope && v.computer == confirmedComputer && v.owner == currentOwner && currentOwner != "" && v.label != "" ? v.label : v.area)))
   derive pageTitles = openApps.concat(readerOpen && identityOk ? [LauncherPage(address=`pub:${readerPage}`, title=articleTitle)] : [])
   resource nearby = pageMatches(activeQuery, pageTitles, visitedPages, displayedFront, (firstFront ? displayedFront : category)) as shape LauncherResult else empty()
@@ -1014,7 +1015,7 @@ component App:
   action sampleFailed(message: string):
     sampleError = true
     stopSample()
-  derive sampleKey = sampling && trayOpen && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
+  derive sampleKey = sampling && frontWindow == "Settings" && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
   resource sample = voicePreview(narratorId, sampleKey) as shape VerifiedCut else empty()
   action stopSample:
     sampling = false
@@ -1460,7 +1461,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && !paperClosed)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && !paperClosed)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : []).concat(settingsOpen ? ["Settings"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   state minimized: string[] = []
   state maximized: string[] = []
@@ -1493,7 +1494,7 @@ component App:
     after(1, startLayout)
   action finishLayout:
     layoutReady = true
-    if desktop && layoutRoute && !failed(remembered) && !pending(account) && layoutGeneration == scopeGeneration && settledMember && (remembered?.owner ?? "") == currentOwner && (remembered?.order ?? []).length > 0 && privateWindows.length == 0 && !deskOpen && !trayOpen && !asking && documentSerial == 0:
+    if desktop && layoutRoute && !failed(remembered) && !pending(account) && layoutGeneration == scopeGeneration && settledMember && (remembered?.owner ?? "") == currentOwner && (remembered?.order ?? []).length > 0 && privateWindows.length == 0 && !deskOpen && !settingsOpen && !trayOpen && !asking && documentSerial == 0:
       privateWindows = remembered?.visits ?? []
       documentSerial = remembered?.serial ?? 0
       deskOpen = remembered?.desk ?? false
@@ -1529,7 +1530,7 @@ component App:
     elif desktop:
       focus(`move-${frontWindow}`)
     else:
-      focus(frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? phoneReaderFocus : `kept-${frontWindow}`)))
+      focus(frontWindow == "Settings" ? "menu-done" : frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? phoneReaderFocus : `kept-${frontWindow}`)))
     focusRequested = false
   task focusAfterMount when focusRequested && !trayOpen:
     after(1, focusWindow)
@@ -1557,7 +1558,7 @@ component App:
   state openedEntry = -1
   action clearEntry:
     nav = replace(nav, path("home"))
-  task leaveEntry when appEntry != "" && openedEntry == top(nav).id && (appEntry == "settings" ? !trayOpen : visibleAddresses.filter(a => a == entryArea).length == 0):
+  task leaveEntry when appEntry != "" && openedEntry == top(nav).id && (appEntry == "settings" ? !settingsOpen : visibleAddresses.filter(a => a == entryArea).length == 0):
     after(1, clearEntry)
   action routeWindow:
     if top(nav).name == "shows" && shelfEntry != top(nav).id:
@@ -1568,8 +1569,6 @@ component App:
     if appEntry != "":
       openedEntry = top(nav).id
       if appEntry == "settings":
-        if !trayOpen:
-          toggleMenu()
         showSettings()
         if entryTarget == "account":
           accountOpen = true
@@ -1616,6 +1615,9 @@ component App:
     focusRequested = true
     if privateWindows.filter(v => v.address == address).length > 0:
       privateWindows = privateWindows.filter(v => v.address != address)
+    elif address == "Settings":
+      settingsHome()
+      settingsOpen = false
     elif address == "Choir Desk":
       deskOpen = false
     elif address == "home":
@@ -2006,19 +2008,20 @@ component App:
     launcherQuery = value
 
   action showSettings:
-    sampleError = false
-    settingsHome()
+    if !settingsOpen:
+      sampleError = false
+      settingsHome()
+    launcherQuery = ""
+    trayOpen = false
+    trayFading = false
     settingsOpen = true
-    focus("menu-done")
+    raiseWindow("Settings")
 
   action showLauncher:
-    stopSample()
-    settingsOpen = false
-    accountOpen = false
-    deletionOwner = ""
-    addressInput = ""
-    voicesOpen = false
-    focus("menu-done")
+    closeWindow("Settings")
+    trayOpen = true
+    trayVisit = trayVisit + 1
+    searchChosen = false
 
   action launchRadio:
     radioHidden = false
@@ -2070,7 +2073,9 @@ component App:
   action toggleMenu:
     exitThreads()
     asking = false
-    if trayOpen:
+    if !desktop && frontWindow == "Settings" && !trayOpen:
+      closeWindow("Settings")
+    elif trayOpen:
       closeMenu()
     else:
       if trayFading:
@@ -2091,13 +2096,7 @@ component App:
     after(1, focusTray)
 
   action resetLauncher:
-    appearanceOpen = false
-    settingsOpen = false
-    accountOpen = false
-    deletionOwner = ""
-    addressInput = ""
     launcherQuery = ""
-    voicesOpen = false
 
   action finishFade:
     if trayFading && !trayOpen:
@@ -2119,18 +2118,15 @@ component App:
     every(frame, fallbackFade)
 
   action closeMenu:
-    stopSample()
     // Animate the live field and retire it from shared state. A renderer
     // copy can outlive its animation and duplicate the SVG mask IDs.
-    if trayOpen && !settingsOpen:
+    if trayOpen:
       trayFirstFrame = -1
       trayZeroFrame = false
       trayFading = true
     trayClosedAt = performanceNow()
     trayOpen = false
     focus("simplex-button")
-  task clearSettings when settingsOpen && !trayOpen:
-    after(1, resetLauncher)
 
   action chooseTheme(value: string):
     chosenPalette = value
@@ -2746,7 +2742,7 @@ component App:
                         link fragment.text href=fragment.href target="_blank" rel="noopener noreferrer" color=theme.accent
       main display=(policyOpen ? "none" : "block") inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
-          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             if launchVisible:
               column position="absolute" inset=0 z-index=1 overflow="hidden" pointer-events="none" role="status" aria-hidden=(!radioLoading) aria-label="Loading Autoradio" testId="radio-loading":
                 box position="absolute" inset=0 opacity=(radioLoading ? 1 : 0) transition=(reduced ? "none" : "opacity 280ms ease"):
@@ -2756,7 +2752,7 @@ component App:
                 column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
                   SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW, launchH) * 0.82))
             scroll display=(radioLoading ? "none" : "block") navigationKey=`${homeId}` id="radio-scroll" overflow-x="hidden" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
-              column width="100%" overflow-x="clip" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
+              column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? 48 : 6) padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
                     column gap=8 width="100%":
@@ -2960,10 +2956,10 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "paper" || (e.id == paperEntryId && !paperClosed)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
-                  column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
+                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 164px" : "6px 18px 164px") box-sizing="border-box":
                     column width="100%" max-width=720 gap=0:
                       if !desktop || feed != "":
                         row align-items="center" width="100%" gap=12:
@@ -3154,7 +3150,7 @@ component App:
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
-                  column width="100%" align-items="center" padding="6px 18px 144px" overflow-x="clip" box-sizing="border-box":
+                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 144px" : "6px 18px 144px") overflow-x="clip" box-sizing="border-box":
                     column width="100%" max-width=1140 gap=8 testId="paper-edition":
                       row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
                         text "AUTOPAPER" display=(desktop ? "none" : "block") class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
@@ -3225,7 +3221,7 @@ component App:
 
               if e.name == "reader":
                 scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
-                  column width="100%" align-items="center" padding-top=(wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
+                  column width="100%" align-items="center" padding-top=(desktop ? 54 : wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                       if !desktop:
                         button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44 align-self="flex-end":
@@ -3328,7 +3324,7 @@ component App:
                                     button `${item.label} · v${item.number}` press=visitVersion(item.route) aria-label=`${item.label} published version ${item.number}` testId=`reader-step-${item.number}` appearance="none" flex=1 min-width=74 min-height=44 color=theme.accent font-size=14
 
         if deskOpen:
-          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" max-width=720 margin="0px auto" height="100%" padding="5px 12px" box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
@@ -3360,7 +3356,7 @@ component App:
                     for item, n in readings.rows.filter(r => r.section == deskSection && r.kind != "claim" && r.kind != "reading") key=`${deskTick}-${item.section}-${n}`:
                       TexturePanel(block=item, highlight=pointAt, focusIds=(cueTarget == item.block ? cueFocus : []), seed=`desk-${item.section}-${n}`, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
         for visit in privateWindows key=`${visit.address}|${currentOwner}`:
-          DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=visit.slot, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : checkingScope || visit.computer != confirmedComputer || visit.owner != currentOwner ? "Texture" : visit.label == "" ? "New document" : visit.label), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=visit.slot, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : checkingScope || visit.computer != confirmedComputer || visit.owner != currentOwner ? "Texture" : visit.label == "" ? "New document" : visit.label), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="6px 16px" box-sizing="border-box" gap=4:
               if !desktop && visit.area == "Takes":
                 row width="100%" align-items="center":
@@ -3425,129 +3421,132 @@ component App:
                         button "Discard" press=discardRecording testId="discard-recording" disabled=pending(commandResult) appearance="none" min-height=44 color=theme.accent
               LibraryPane(fileActive=(frontWindow == visit.address && !trayOpen && !asking), radioPlaying=playing, pauseRadio=togglePlay, coats=deskCoats, measure=deskSize, second=theme.accent2, signIn=openSignIn, claim=claimWindowControl, dismiss=dismissWindow, readClass=theme.read, launch=launchPrivate, desktop=desktop, playTake=playTake, takePlaying=takePlaying, takeFailed=takeFailed, control=changeComputer, controlling=pending(computerReceipt), requestKey=computerTicket, resultState=(failed(computerReceipt) ? "unknown" : (computerReceipt?.state ?? "")), readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), newDoc=newDocument, write=writeDraft, forget=removeDraft, closeVisit=closeWindow, clearance=(desktop ? 12 : viewport.keyboardHeight + max(76, barFieldH) + 12), pages=drafts, sending=(savingAddress == visit.address), editing=(visit.area == "Takes" && recordingKey != "" ? "Takes" : (visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : ""), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
+        if settingsOpen:
+          DeskWindow(lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Settings", title="Settings", desktop=desktop, active=(frontWindow == "Settings"), shown=(desktop || frontWindow == "Settings"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            scroll testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
+              column width="100%" max-width=680 margin="0 auto" padding=(desktop ? "48px 8px 20px" : "max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))") box-sizing="border-box":
+                if !desktop || appearanceOpen || accountOpen || voicesOpen:
+                  row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
+                    if appearanceOpen || accountOpen || voicesOpen:
+                      button "‹ Settings" testId="settings-back" press=settingsHome color=theme.accent appearance="none" min-height=44
+                    else:
+                      button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44
+                    text (appearanceOpen ? "Appearance" : accountOpen ? "Account" : voicesOpen ? "Voice" : "Settings") role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
+                    if !desktop:
+                      button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
+                if accountOpen:
+                  column width="100%" flex-shrink=0:
+                    column testId="account-field" width="100%" gap=12 padding=18 box-sizing="border-box":
+                      if pending(account):
+                        text "Checking with Choir…" role="status" color=theme.fg
+                      elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
+                        text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
+                        button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent
+                      elif (account?.state ?? "") == "email-link":
+                        text (account?.message ?? "") color=theme.fg
+                        button "Sign in" testId="email-link" appearance="none" press=accountRequest("email-link") color=theme.accent min-height=44
+                        button "Cancel" testId="cancel-link" appearance="none" press=accountRequest("cancel-code") color=theme.fg min-height=44
+                      elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
+                        text (account?.message ?? "") color=theme.fg
+                        if (account?.state ?? "") == "recovery":
+                          button "Verify link" testId="verify-recovery" appearance="none" press=accountRequest("verify-recovery") color=theme.accent min-height=44
+                        else:
+                          button "Create recovery passkey" testId="replace-key" appearance="none" press=accountRequest("replace-key") color=theme.accent min-height=44
+                        button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                      elif (account?.state ?? "") == "code":
+                        text (account?.message ?? "") role="status" color=theme.fg
+                        input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
+                        text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg
+                        row gap=24:
+                          link "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
+                          link "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
+                        button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
+                        button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                      elif (account?.state ?? "") == "deleting":
+                        text (account?.message ?? "") color=theme.fg role="status"
+                        button "Cancel deletion and sign in" appearance="none" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
+                        button "Leave deletion scheduled" appearance="none" press=accountRequest("check") min-height=44 color=theme.fg
+                      elif (account?.state ?? "") == "signed":
+                        text (account?.message ?? "") role="status" color=theme.fg
+                        if accountBusy:
+                          text "Finish your current draft or request before changing accounts." color=theme.muted
+                        if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
+                          column width="100%" gap=0:
+                            for member, n in roster.rows key=member.id:
+                              if member.active:
+                                text member.email testId="current-member" color=theme.fg
+                              else:
+                                button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
+                        button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
+                        if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
+                          for member in roster.rows.filter(m => m.active && m.id == currentOwner) key=member.id:
+                            if deletionOwner == currentOwner:
+                              column width="100%" gap=12:
+                                text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere"
+                                text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                                text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                                text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                                button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44
+                                button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                            else:
+                              button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
+                      else:
+                        text (account?.message ?? "") role="status" color=theme.fg
+                        input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
+                        button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
+                        button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
+                        button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
+                elif voicesOpen:
+                  column width="100%" flex-shrink=0:
+                    column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
+                      if sampleKey != "" && pending(sample):
+                        text "Preparing sample…" role="status" color=theme.muted
+                      elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
+                        text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted
+                      if page.platform == "web":
+                        text "Choose a voice to hear a sample. This pauses playback." color=theme.muted
+                      for voice in voices key=voice.id:
+                        button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
+                          text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
+                elif appearanceOpen:
+                  text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
+                  row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
+                    for mode in ["system", "light", "dark"] key=mode:
+                      button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
+                        text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
+                  column width="100%" flex-shrink=0:
+                    column width="100%" gap=0 padding="0 24px 28px" box-sizing="border-box":
+
+                      button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
+                        text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
+                      for card in palettes key=card.id:
+                        button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2:
+                          row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box":
+                            column flex=1 min-width=0 gap=4 align-items="flex-start":
+                              text card.name color=card.fg font-size=17 font-weight=600
+                              text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted
+                            box width=14 height=14 background-color=card.accent border-radius=7
+                            box width=14 height=14 background-color=card.accent2 border-radius=7
+                            text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
+                else:
+                  column width="100%" flex-shrink=0:
+                    column width="100%" gap=(viewport.height < 510 ? 14 : 30) padding=16 box-sizing="border-box":
+                      column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
+                        if colorField:
+                          PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
+                        if page.platform == "web":
+                          button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
+                        button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
+                          row width="100%" align-items="center":
+                            text "Appearance" flex=1 text-align="left" color=theme.fg
+                            text theme.name color=theme.muted font-size=14
+                        button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%":
+                          row width="100%" align-items="center":
+                            text "Voice" flex=1 text-align="left" color=theme.fg
+                            text voiceLabel color=theme.muted font-size=14
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
-      if settingsOpen && trayOpen:
-        column testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(viewport.keyboardHeight > 0 ? "0px" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") z-index=4 background-color=theme.paper align-items="center" padding="max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))" box-sizing="border-box":
-          column width="100%" max-width=680 height="100%" min-height=0:
-            row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
-              if appearanceOpen || accountOpen || voicesOpen:
-                button "‹ Settings" testId="settings-back" press=settingsHome color=theme.accent appearance="none" min-height=44
-              else:
-                button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44
-              text (appearanceOpen ? "Appearance" : accountOpen ? "Account" : voicesOpen ? "Voice" : "Settings") role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
-              button "Done" font-weight=600 press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
-            if accountOpen:
-              scroll width="100%" flex=1 min-height=0:
-                column testId="account-field" width="100%" gap=12 padding=18 box-sizing="border-box":
-                  if pending(account):
-                    text "Checking with Choir…" role="status" color=theme.fg
-                  elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
-                    text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
-                    button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent
-                  elif (account?.state ?? "") == "email-link":
-                    text (account?.message ?? "") color=theme.fg
-                    button "Sign in" testId="email-link" appearance="none" press=accountRequest("email-link") color=theme.accent min-height=44
-                    button "Cancel" testId="cancel-link" appearance="none" press=accountRequest("cancel-code") color=theme.fg min-height=44
-                  elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
-                    text (account?.message ?? "") color=theme.fg
-                    if (account?.state ?? "") == "recovery":
-                      button "Verify link" testId="verify-recovery" appearance="none" press=accountRequest("verify-recovery") color=theme.accent min-height=44
-                    else:
-                      button "Create recovery passkey" testId="replace-key" appearance="none" press=accountRequest("replace-key") color=theme.accent min-height=44
-                    button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
-                  elif (account?.state ?? "") == "code":
-                    text (account?.message ?? "") role="status" color=theme.fg
-                    input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
-                    text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg
-                    row gap=24:
-                      link "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
-                      link "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
-                    button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
-                    button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
-                  elif (account?.state ?? "") == "deleting":
-                    text (account?.message ?? "") color=theme.fg role="status"
-                    button "Cancel deletion and sign in" appearance="none" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
-                    button "Leave deletion scheduled" appearance="none" press=accountRequest("check") min-height=44 color=theme.fg
-                  elif (account?.state ?? "") == "signed":
-                    text (account?.message ?? "") role="status" color=theme.fg
-                    if accountBusy:
-                      text "Finish your current draft or request before changing accounts." color=theme.muted
-                    if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
-                      column width="100%" gap=0:
-                        for member, n in roster.rows key=member.id:
-                          if member.active:
-                            text member.email testId="current-member" color=theme.fg
-                          else:
-                            button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
-                    button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
-                    if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
-                      for member in roster.rows.filter(m => m.active && m.id == currentOwner) key=member.id:
-                        if deletionOwner == currentOwner:
-                          column width="100%" gap=12:
-                            text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere"
-                            text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=theme.read font-size=17 line-height=1.45 color=theme.fg
-                            text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
-                            text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
-                            button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44
-                            button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
-                        else:
-                          button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
-                  else:
-                    text (account?.message ?? "") role="status" color=theme.fg
-                    input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
-                    button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
-                    button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
-                    button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
-            elif voicesOpen:
-              scroll width="100%" flex=1 min-height=0:
-                column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
-                  if sampleKey != "" && pending(sample):
-                    text "Preparing sample…" role="status" color=theme.muted
-                  elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
-                    text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted
-                  if page.platform == "web":
-                    text "Choose a voice to hear a sample. This pauses playback." color=theme.muted
-                  for voice in voices key=voice.id:
-                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
-                      text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
-            elif appearanceOpen:
-              text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
-              row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
-                for mode in ["system", "light", "dark"] key=mode:
-                  button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
-                    text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
-              scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=0 padding="0 24px 28px" box-sizing="border-box":
-
-                  button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
-                    text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
-                  for card in palettes key=card.id:
-                    button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2:
-                      row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box":
-                        column flex=1 min-width=0 gap=4 align-items="flex-start":
-                          text card.name color=card.fg font-size=17 font-weight=600
-                          text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted
-                        box width=14 height=14 background-color=card.accent border-radius=7
-                        box width=14 height=14 background-color=card.accent2 border-radius=7
-                        text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
-            else:
-              scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=(viewport.height < 510 ? 14 : 30) padding=16 box-sizing="border-box":
-                  column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
-                    if colorField:
-                      PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
-                    if page.platform == "web":
-                      button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
-                    button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
-                      row width="100%" align-items="center":
-                        text "Appearance" flex=1 text-align="left" color=theme.fg
-                        text theme.name color=theme.muted font-size=14
-                    button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%":
-                      row width="100%" align-items="center":
-                        text "Voice" flex=1 text-align="left" color=theme.fg
-                        text voiceLabel color=theme.muted font-size=14
-      column display=(policyOpen || typingMail || (settingsOpen && trayOpen && viewport.keyboardHeight > 0) ? "none" : "flex") inert=(policyOpen || typingMail || (settingsOpen && trayOpen && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
+      column display=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? "none" : "flex") inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if !radioLoading && noticeOpen && frontWindow == "home" && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
@@ -3645,7 +3644,7 @@ component App:
                   text `“${attachedText}”` testId="ask-passage" line-clamp=2 color=theme.fg
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
-        if trayVisible && !settingsOpen:
+        if trayVisible:
           column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=min(max(0, viewport.height - viewport.keyboardHeight - 98), max(522, viewport.height * 0.62)) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" overflow-x="clip" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
@@ -3796,7 +3795,7 @@ component App:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(hero=false, size=36, active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
-            if page.platform == "web" && (!trayOpen || settingsOpen):
+            if page.platform == "web" && !trayOpen:
               textarea value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder=`Ask ${deskName}…` aria-label=`Ask ${deskName}` flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - viewport.keyboardHeight) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && !browsing && currentOwner != "" && !pending(account):
                 button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
@@ -4117,8 +4116,15 @@ component LauncherIcon(compact: bool, slug: string, name: string, tint: string, 
           circle cx=15 cy=16 r=2.2
       text name font-family="system-ui" font-size=13 color=ink text-align="center"
 
-component DeskWindow(maximized: string[], toggleZoom: action(string), stackOrder: string[], exposed: string[], minimize: action(string), slot: number, claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), activate: action(string), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
+component DeskWindow(lights: TitleDab[], maximized: string[], toggleZoom: action(string), stackOrder: string[], exposed: string[], minimize: action(string), slot: number, claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), activate: action(string), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
   slot
+  action control(kind: string):
+    if kind == "close":
+      dismiss(address)
+    elif kind == "minimize":
+      minimize(address)
+    else:
+      toggleZoom(address)
   derive zoomed = maximized.indexOf(address) >= 0
   derive present = shown && (!desktop || exposed.indexOf(address) >= 0)
   derive dragging = desktop && active && !zoomed && drag.address == address
@@ -4157,19 +4163,22 @@ component DeskWindow(maximized: string[], toggleZoom: action(string), stackOrder
   view:
     column testId=`frame-${address}` position="absolute" left=(desktop ? leftEdge : 0) top=(desktop ? topEdge : 0) width=(desktop ? `${frameW}px` : "100%") height=(desktop ? `${frameH}px` : "100%") --frame-depth=`${stackOrder.indexOf(address) + 1}` z-index=(active ? 2 : 1) inert=(!present) opacity=(present ? 1 : 0) background-color=(desktop ? paper : "transparent") border-width=(desktop ? 1 : 0) border-style="solid" border-color=(active ? accent : rule) border-radius=(desktop ? 12 : 0) box-sizing="border-box" overflow="hidden":
       if desktop:
-        row inert=(!active) height=42 flex-shrink=0 width="100%" align-items="center" opacity=(active ? 1 : 0.65):
-          row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
-            text (address == "reader" && active ? "Story" : title) line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
-          button "−" focus=claim testId=`minimize-${address}` aria-label=`Minimize ${title}` press=minimize(address) appearance="none" color=ink width=42 height=42 font-size=20
-          button (zoomed ? "❐" : "□") focus=claim testId=`zoom-${address}` aria-label=(zoomed ? "Restore window" : "Maximize window") press=toggleZoom(address) appearance="none" color=ink width=42 height=42 font-size=19
-          button "×" focus=claim testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
-      box position="relative" width="100%" flex=1 min-height=0 inert=(!active):
+        row testId="window-title" inert=(!active) position="absolute" left=0 right=0 top=0 height=42 z-index=2 align-items="center" padding-left=6 --window-paper=paper:
+          for dab in lights key=dab.kind:
+            button focus=claim testId=(dab.kind == "maximize" ? `zoom-${address}` : `${dab.kind}-${address}`) aria-label=(dab.kind == "close" ? `Close ${title}` : dab.kind == "minimize" ? `Minimize ${title}` : zoomed ? "Restore window" : "Maximize window") press=control(dab.kind) appearance="none" width=28 height=42 padding=0 flex-shrink=0:
+              row width=28 height=42 align-items="center" justify-content="center" pointer-events="none":
+                svg width=20 height=20 viewBox="0 0 20 20" pointer-events="none":
+                  for coat in (active ? dab.coats : dab.rest) key=coat.id:
+                    path d=coat.d fill=coat.fill opacity=coat.opacity
+          row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 min-width=0 padding="0 12px" align-items="center":
+            text title line-clamp=1 font-family="system-ui" font-weight=600 color=ink pointer-events="none"
+      box position="relative" width="100%" flex=1 min-height=0 inert=(!active) z-index=0 padding-top=(desktop && address != "home" && address != "reader" && address != "shows" && address != "paper" && address != "Settings" ? 42 : 0) box-sizing="border-box":
         children
       if desktop && !active:
-        button press=activate(address) testId=`raise-${address}` aria-label=`Bring ${title} forward` appearance="none" position="absolute" inset=0 background-color="transparent"
+        button press=activate(address) testId=`raise-${address}` aria-label=`Bring ${title} forward` appearance="none" position="absolute" inset=0 background-color="transparent" z-index=3
       // Keep the pan target mounted after the first move raises this frame.
       if desktop && (!active || (dragging && dw == 0 && dh == 0)):
-        button aria-label=`Move ${title}` tabindex=-1 appearance="none" testId=`lift-${address}` press=activate(address) pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" position="absolute" left=12 top=0 right=130 height=42
+        button aria-label=`Move ${title}` tabindex=-1 appearance="none" testId=`lift-${address}` press=activate(address) pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" position="absolute" left=90 top=0 right=0 height=42 z-index=4
       if desktop && active && !zoomed:
         box testId=`east-${address}` pan=east panrelease=commit pancancel=cancel touch-action="none" cursor="ew-resize" position="absolute" right=0 top=42 bottom=32 width=8
         box testId=`south-${address}` pan=south panrelease=commit pancancel=cancel touch-action="none" cursor="ns-resize" position="absolute" left=0 bottom=0 right=32 height=8

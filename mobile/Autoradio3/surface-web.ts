@@ -62,6 +62,7 @@ function scrollBehind(shield:HTMLElement){
     if(event.ctrlKey||event.metaKey||event.defaultPrevented)return
     if(move(event.clientX,event.clientY,event.deltaX,event.deltaY,event.deltaMode))event.preventDefault()
   },{passive:false})
+  if(!shield.dataset.testid?.startsWith('raise-'))return
   let finger:Touch|undefined
   shield.addEventListener('touchstart',event=>{
     finger=event.touches.length===1?event.touches[0]:undefined
@@ -185,7 +186,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     }
   }
   const discover=(node:Element)=>{
-    const shields='button[data-testid^="raise-"]'
+    const shields='button[data-testid^="raise-"],button[data-testid^="lift-"],[data-testid="window-title"]'
     if(node instanceof HTMLElement&&node.matches(shields))scrollBehind(node)
     node.querySelectorAll<HTMLElement>(shields).forEach(scrollBehind)
     if(node instanceof HTMLElement&&node.matches(selector))watch(node)
