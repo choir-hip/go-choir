@@ -1591,3 +1591,18 @@ pixels, leaving only its usual 10 pixel field inset. The signed-in phone
 path and a physical iPhone remain unproved. The original image fixture
 decoded 120 by 80 pixels and verified URL revocation on Back, and the
 PDF slot shrank with the available window height.
+
+### Write directly in a Texture
+
+The owner found three related obstacles to writing. A title form created an
+empty object, a separate Edit action replaced the reader, and a short input
+trapped text under fixed headings. These come from splitting a document
+between three screens. Use one full-height Exact Markdown editor for current
+Textures and Notebook documents. Keep historical snapshots read-only.
+New starts locally. Autosave derives a title from the text, creates the identity
+and commits its first revision against an empty head. Keep the draft when
+either step fails and prevent duplicate creation after an uncertain reply.
+Red. Existing owner, computer, parent and citation checks remain authoritative.
+No new grants. Only changed documents schedule writes, one snapshot at a time. Back and close flush edits before leaving. Test with intercepted
+Chromium and unit fixtures for partial failure, typing, sizing, history,
+conflicts, switching and readback. Live writes unproved. Roll back by revert.

@@ -9,6 +9,10 @@ function sourceIds(node:any):string[]{
 export function writeDocument(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,doc:string,base:string,title:string,words:string)=>{
     const result=(state:string,revision='',id=doc)=>({state,revision,id})
+    if(!doc && !title.trim()){
+      const first=words.trim().split(/[\r\n]/,1)[0].replace(/^#{1,6}\s+/,'').trim()
+      title=Array.from(first).slice(0,90).join('')
+    }
     if(!owner||!computer||origin!=='https://choir.news'||(!doc&&!title.trim()))return result('invalid')
     function refusal(status:number){
       if(status===400||status===422)return 'invalid'
@@ -51,7 +55,12 @@ export function writeDocument(request:typeof fetch,origin:string){
         if(!made?.doc_id||made.owner_id!==owner)return result('unknown')
         const row=await document(made.doc_id)
         await check()
-        return row.title===title.trim()?result('created','',made.doc_id):result('unknown')
+        if(row.title!==title.trim())return result('unknown')
+        if(!words.trim())return result('created','',made.doc_id)
+        // From here on, every refusal carries the confirmed identity. A
+        // corrected draft can only retry against that same empty head.
+        doc=made.doc_id
+        base=''
       }
       const row=await document(doc)
       if((row.current_revision_id??'')!==base)return result('conflict')

@@ -105,3 +105,33 @@ test('changing or removing the displayed reference refuses before dispatch',asyn
   expect(posts).toHaveLength(0)
  }
 })
+
+test('one Save names the document from its body and verifies the first revision without recreating',async()=>{
+ for(const mode of ['ok','lost','refused','changed','conflict']){
+   const posts:any[]=[]
+   let head='',owner='a'
+   const run=writeDocument(async(url,init)=>{
+     const path=new URL(String(url)).pathname
+     if(path==='/auth/session')return Response.json({authenticated:true,user:{id:owner}})
+     if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+     if(init?.method==='POST'){
+       posts.push(init.body)
+       if(path==='/api/texture/documents'){
+         if(mode==='changed')owner='b'
+         if(mode==='lost')throw Error()
+         return Response.json({doc_id:'made',owner_id:'a'},{status:201})
+       }
+       if(path!=='/api/texture/documents/made/revisions')throw Error(path)
+       if(mode==='refused'||mode==='conflict')return Response.json({},{status:mode==='refused'?400:409})
+       head='first'
+       return Response.json({doc_id:'made',revision_id:head},{status:201})
+     }
+     if(path.endsWith('/made'))return Response.json({doc_id:'made',title:'Fresh document',current_revision_id:head})
+     return Response.json({doc_id:'made',revision_id:head,content:'# Fresh document\n\nWords'})
+   },'https://choir.news')
+   const result=await run('a','c','','','','# Fresh document\n\nWords')
+   expect(posts.map(x=>JSON.parse(x))).toEqual([{title:'Fresh document'},...(['changed','lost'].includes(mode)?[]:[expect.objectContaining({expect_empty:true,content:'# Fresh document\n\nWords'})])])
+   expect(result.state).toBe(mode==='ok'?'saved':mode==='refused'?'invalid':mode==='conflict'?'conflict':'unknown')
+   if(!['changed','lost'].includes(mode))expect(result.id).toBe('made')
+ }
+})
