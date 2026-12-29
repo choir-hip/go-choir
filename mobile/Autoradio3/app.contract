@@ -770,7 +770,7 @@ component App:
   derive editLocked = confirmedWrite || conflict || failed(written) || pending(written) || (written?.state ?? "") == "unknown"
   derive reviewTicket = `${scopeTicket}|${editComputer}|${editDoc}|${editBase}`
   resource latestEdit = openWorkspace(editOwner, editComputer, "Textures", "doc:" + editDoc, reviewTicket) when editorBound && conflict && editDoc != "" as shape LibraryPage else empty()
-  derive reviewReady = editorBound && conflict && !pending(latestEdit) && !failed(latestEdit) && !latestEdit.error && latestEdit.ticket == reviewTicket && latestEdit.doc == editDoc && latestEdit.base != ""
+  derive reviewReady = editorBound && conflict && !pending(latestEdit) && !failed(latestEdit) && !latestEdit.error && latestEdit.ticket == reviewTicket && latestEdit.doc == editDoc && latestEdit.base != "" && latestEdit.base != editBase
   action acceptParent:
     if reviewReady:
       editBase = latestEdit.base
@@ -1935,6 +1935,8 @@ component App:
                       text latestEdit.body testId="conflict-body" color=theme.fg white-space="pre-wrap" overflow-wrap="anywhere"
                       button "Keep my draft and use this version as its parent" press=acceptParent testId="use-parent" color=theme.accent min-height=44 appearance="none"
                     elif conflict && !pending(latestEdit):
+                      if latestEdit.ticket == reviewTicket && latestEdit.base == editBase && !latestEdit.error:
+                        text "There is no newer revision. Check the document status before continuing." color=theme.muted
                       button "Check latest version again" press=checkBrowser min-height=44 color=theme.accent
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted

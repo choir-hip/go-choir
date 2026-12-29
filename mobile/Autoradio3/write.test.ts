@@ -26,8 +26,8 @@ function setup(mode=''){
    if(path==='/api/texture/documents/d')return Response.json({doc_id:'d',current_revision_id:head,trajectory_id:'t',title:'Title'})
    if(path==='/api/texture/lifecycle/t')return Response.json({trajectory:{lifecycle_version:6}})
    if(path==='/api/texture/revisions/old'&&mode==='literal')return Response.json({doc_id:'d',revision_id:head,content:'[1]',owner_literal:true})
-   if(path==='/api/texture/revisions/old'&&['cited','typed'].includes(mode))return Response.json({doc_id:'d',revision_id:head,content:'Grounded[1]',source_entities:entities,body_doc:{schema:mode==='typed'?'choir.texture_doc.v4':'choir.texture_doc.v1',doc:{type:'doc',attrs:{id:'d'},content:[{type:'paragraph',attrs:{id:'p'},content:[{type:'text',text:'Grounded'},{type:'source_ref',attrs:{id:'ref',source_entity_id:'src',display_mode:'numbered_ref'}}]}]}}})
-   if(path==='/api/texture/revisions/'+head)return Response.json({doc_id:'d',revision_id:head,content:head==='old'?'Before':mode==='wrong'?'Other':'After',parent_revision_id:head==='new'?'old':''})
+   if(path==='/api/texture/revisions/old'&&['cited','typed','missing'].includes(mode))return Response.json({doc_id:'d',revision_id:head,content:'Grounded[1]',source_entities:mode==='missing'?[]:entities,metadata:{unused_source_entity_ids:['extra']},body_doc:{schema:mode==='typed'?'choir.texture_doc.v4':'choir.texture_doc.v1',doc:{type:'doc',attrs:{id:'d'},content:[{type:'paragraph',attrs:{id:'p'},content:[{type:'text',text:'Grounded'},{type:'source_ref',attrs:{id:'ref',source_entity_id:'src',display_mode:'numbered_ref'}}]}]}}})
+   if(path==='/api/texture/revisions/'+head)return Response.json({doc_id:'d',revision_id:head,content:head==='old'?'Before':mode==='wrong'?'Other':mode==='literal'?'Source: [1]\nNext':mode==='cited'?'Grounded[1]\n\nAfter':'After',parent_revision_id:head==='new'?'old':''})
    throw Error(path)
  },'https://choir.news')
  return {run,posts}
@@ -78,15 +78,15 @@ test('an empty document uses the server first-writer precondition',async()=>{
  expect(posted[0].expect_empty).toBe(true)
  expect(posted[0].parent_revision_id).toBeUndefined()
 })
-const entities=[{source_entity_id:'src',target:{kind:'web_url',uri:'https://example.com/story'}}]
+const entities=['src','extra'].map(source_entity_id=>({source_entity_id,target:{kind:'web_url',uri:'https://example.com/'+source_entity_id},selectors:[{kind:'text_quote',data:{exact:'Grounded'}}],display:{mode:'numbered_ref',title:'Story'},evidence:{state:'confirms',open_surface:'source'},provenance:{created_by:'runtime',source_system:'test'}}))
 test('cited text keeps entities and refs, literal text uses plain edit, unknown schemas stay intact',async()=>{
- for(const mode of ['cited','literal','typed']){
+ for(const mode of ['cited','literal','typed','missing']){
   const {run,posts}=setup(mode)
-  const words=mode==='literal'?'Source: [1]':'Grounded[1]\n\nAfter'
+  const words=mode==='literal'?'Source: [1]\r\nNext\n':'Grounded[1]\n\nAfter'
   const result=await run('a','c','d','old','Title',words)
-  if(mode==='typed'){expect(result.state).toBe('unsupported'); expect(posts).toHaveLength(0)}
-  if(mode==='literal'){expect(posts[0].content).toBe(words);expect(posts[0].body_doc).toBeUndefined()}
-  if(mode==='cited'){expect(posts[0].source_entities).toEqual(entities);expect(JSON.stringify(posts[0].body_doc)).toContain('source_ref');expect(posts[0].content).toBe(words)}
+  if(mode==='typed'||mode==='missing'){expect(result.state).toBe('unsupported'); expect(posts).toHaveLength(0)}
+  if(mode==='literal'){expect(result.state).toBe('saved');expect(posts[0].content).toBe('Source: [1]\nNext');expect(posts[0].body_doc).toBeUndefined()}
+  if(mode==='cited'){expect(result.state).toBe('saved');expect(posts[0].metadata).toEqual({unused_source_entity_ids:['extra']});expect(posts[0].source_entities).toEqual(entities);expect(JSON.stringify(posts[0].body_doc)).toContain('source_ref');expect(posts[0].content).toBe(words)}
  }
 })
 test('definitive create and edit refusals explain recovery',async()=>{

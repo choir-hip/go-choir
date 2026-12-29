@@ -2,6 +2,10 @@
 // and the selected computer are checked separately from document identity.
 import {workspace,segment} from './workspace.ts'
 import {canon,merge,projectBody} from '../AutoradioLab/texture-body.ts'
+function sourceIds(node:any):string[]{
+  if(node?.type==='source_ref')return [node.attrs?.source_entity_id]
+  return Array.isArray(node?.content)?node.content.flatMap(sourceIds):[]
+}
 export function writeDocument(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,doc:string,base:string,title:string,words:string)=>{
     const result=(state:string,revision='',id=doc)=>({state,revision,id})
@@ -53,21 +57,26 @@ export function writeDocument(request:typeof fetch,origin:string){
       if((row.current_revision_id??'')!==base)return result('conflict')
       const parent=base?await revision(base):{content:''}
       const payload:Record<string,unknown>={idempotency_key:crypto.randomUUID()}
-      let content=words
+      let content=words.replace(/\r\n?/g,'\n').replace(/\n+$/,'')
       if(parent.owner_literal!==true){
         if(parent.body_doc&&parent.body_doc.schema!=='choir.texture_doc.v1')return result('unsupported')
         // The block matcher sees text nodes. Numbered markers are projected
         // by source_ref nodes, never stored as additional literal text.
-        const cited=parent.source_entities?.length>0
+        const refs=sourceIds(parent.body_doc?.doc)
+        const entities=parent.source_entities??[]
+        if(!Array.isArray(entities)||refs.some(id=>!id||!entities.some(e=>e?.source_entity_id===id)))return result('unsupported')
+        const cited=entities.length>0
         const markers=/\[\d+\]/g
         if(cited&&JSON.stringify(parent.content.match(markers))!==JSON.stringify(words.match(markers)))return result('unsupported')
         const plain=(text:string)=>cited?text.replace(markers,''):text
         const merged=merge(parent.body_doc??null,plain(parent.content),plain(words))
         if(merged.opaqueEdits)return result('unsupported')
         content=projectBody(merged.body)
-        if(cited&&content!==canon(words))return result('unsupported')
+        if(cited&&(content!==canon(words)||JSON.stringify(refs)!==JSON.stringify(sourceIds(merged.body.doc))))return result('unsupported')
         payload.body_doc=merged.body
-        if(parent.source_entities?.length)payload.source_entities=parent.source_entities
+        if(cited)payload.source_entities=entities
+        const unused=parent.metadata?.unused_source_entity_ids
+        if(Array.isArray(unused)&&unused.length)payload.metadata={unused_source_entity_ids:unused}
       }
       payload.content=content
       if(base)payload.parent_revision_id=base
