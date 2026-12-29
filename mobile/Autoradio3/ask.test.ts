@@ -66,3 +66,21 @@ test('settled failures, missing replies and explicit rejections are different ou
  }
  expect((await fixture(99,'other').run(turn,false)).state).toBe('uncertain-owner')
 })
+test('continuation validates its thread and sends only bounded prior context',async()=>{
+ for(const mismatch of [true,false]){
+  const posts:any[]=[]
+  const run=askClient(async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'person'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'desk'}]})
+   if(path==='/api/chat/turns'){posts.push(JSON.parse(String(init?.body)));return new Response('',{status:400})}
+   return Response.json({...thread,thread_id:mismatch?'wrong':'thread',rows:[...Array(9).fill(prompt),{...reply,text:'💬'.repeat(280)},{...reply,status:'failed'}]})
+  })
+  await run({...turn,id:'next',continuing:true},true)
+  expect(posts.length).toBe(mismatch?0:1)
+  if(!mismatch){
+    expect(posts[0].history).toHaveLength(8)
+    expect(posts[0].history.at(-1)).toEqual({role:'radio',text:'💬'.repeat(250)})
+  }
+ }
+})

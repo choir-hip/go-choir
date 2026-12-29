@@ -356,8 +356,34 @@ export async function submitAsk(owner:string,computer:string,thread:string,id:st
   return ask({owner,computer,thread,id,words,address,title},send)
 }
 
-import {workspace} from './workspace.ts'
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+import {workspace,openCopy} from './workspace.ts'
+export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
+  return openCopy(fetch,browserOrigin())(owner,computer,area,key)
+}
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
   try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
-  catch{return {ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+}
+
+import {writeDocument} from './write.ts'
+export async function commitDocument(owner:string,computer:string,doc:string,base:string,title:string,words:string):Promise<{state:string,revision:string,id:string}>{
+  return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
+}
+
+import {chooseFile} from './upload-host.ts'
+import {upload} from './upload.ts'
+export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
+  const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
+  return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
+}
+
+import {mailWrite,stageMail,type MailFile} from './mail-write.ts'
+export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string,files:MailFile[]):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
+  const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply,files)
+  return {attempt,owner,computer,...result}
+}
+
+export async function attachMail(attempt:number,owner:string,computer:string,files:MailFile[]){
+  const result=await stageMail(fetch,browserOrigin())(owner,computer,files.length,files.reduce((sum,f)=>sum+f.size,0),await chooseFile())
+  return {attempt,owner,computer,...result}
 }

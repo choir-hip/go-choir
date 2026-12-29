@@ -74,6 +74,7 @@ type ReviseBody struct {
 // base link, and an edit or a take needs the head. ExpectedHeadRevisionID is
 // the legacy strict form: a head that moved is a 409 for every case.
 type ReviseRequest struct {
+	expectEmpty            bool
 	OwnerID                string
 	DocID                  string
 	BaseRevisionID         string
@@ -203,6 +204,11 @@ func (h *Handler) reviseDocument(ctx context.Context, req ReviseRequest) (Revise
 		h.ensurePlatformPolls(ctx, ownerID)
 	}
 	if kase == ReviseEdit {
+		// The legacy omitted parent means "use this head". A first save
+		// must never adopt a revision another editor just committed.
+		if req.expectEmpty && (doc.CurrentRevisionID != "" || req.BaseRevisionID != "") {
+			return ReviseReceipt{}, refuseOwnerRevision(http.StatusConflict, "document already has a revision")
+		}
 		receipt, err := h.commitOwnerBodyEdit(ctx, doc, ownerID, ownerBodyEdit{
 			Body: *req.Body, ParentRevisionID: strings.TrimSpace(req.BaseRevisionID), IdempotencyKey: strings.TrimSpace(req.ClientRequestID),
 		})

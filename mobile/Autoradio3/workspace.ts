@@ -1,11 +1,32 @@
+import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
-import {blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
+import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
+import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
+
+type Preview={kind:string,text:string,level:number,href:string}
+function markdown(source:string):Preview[]{
+  const output:Preview[]=[]
+  for(const block of mdBlocks(source)){
+    const {kind,level}=block
+    const parts=kind==='code'?[]:inlineParts(block.text,'p')
+    const text=kind==='code'?block.text:kind==='table'?block.rows.map(row=>row.join('  |  ')).join('\n'):
+      (block.marker?block.marker+' ':'')+parts.map(p=>p.text).join('')
+    output.push({kind,level,text,href:''})
+    for(const part of parts)if(part.kind==='link'){
+      try{
+        const url=new URL(part.href)
+        if(url.protocol==='https:'&&!url.username&&!url.password)output.push({kind:'link',level:0,text:part.text+' · '+url.host,href:url.href})
+      }catch{/* Preserve the label as text. */}
+    }
+  }
+  return output
+}
 type Item={key:string,title:string,detail:string}
-type Page={computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
-function segment(id:string){
+export function segment(id:string){
   if(!id||id==='.'||id==='..'||/[\\/\0]/.test(id))refusal()
   return encodeURIComponent(id)
 }
@@ -51,12 +72,18 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
-    const result:Page={computer,title:area,body:'',rows:[],more:''}
+    const result:Page={reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
       const doc=data?.document??data
-      if(doc?.doc_id!==id||doc.archived_at||!doc.current_revision_id)return refusal()
+      if(doc?.doc_id!==id||doc.archived_at||doc.owner_id&&doc.owner_id!==owner||doc.computer_id&&doc.computer_id!==computer)return refusal()
+      if(!snapshot){
+        result.doc=id
+        result.base=doc.current_revision_id??''
+        result.title=doc.title||area
+        if(!result.base)return
+      }
       const revision=snapshot||doc.current_revision_id
       const current=await json('/api/texture/revisions/'+segment(revision))
       const rev=current?.revision??current
@@ -68,13 +95,21 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         segment(parent)
         result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
       }
-      result.body=rev.content||'Empty document'
+      result.body=rev.content
+      result.preview=markdown(rev.content)
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
-    if((area==='Textures'||area==='My notebook')&&key.startsWith('revision:')){
+    const copy=(area==='Files'||area==='Imported documents')&&key.startsWith('copy:')
+    if(copy||((area==='Textures'||area==='My notebook')&&key.startsWith('revision:'))){
+      if(copy)key='revision:'+key.slice(5)
       const pair=JSON.parse(key.slice(9))
       if(!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'||!value))return refusal()
       await texture(pair[0],pair[1])
+      if(copy){
+        if(!result.body.trim())return refusal()
+        result.title=result.title.replace(' · Historical copy',' · Texture copy')
+        result.rows=[]
+      }
     }else if(area==='My notebook'){
       const edition=await json('/api/texture/edition')
       if(edition?.found===true)await texture(edition.doc_id)
@@ -88,14 +123,67 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
       }
+    }else if(area==='Chat'){
+      if(key.startsWith('thread:')){
+        const id=key.slice(7)
+        const thread=await json('/api/chat/threads/'+segment(id))
+        if(thread?.thread_id!==id||thread.target?.kind!=='desk'||!thread.target.slug||!Array.isArray(thread.rows)||!thread.rows.length)return refusal()
+        const desk=thread.target.slug
+        const lines:string[]=thread.truncated?['Some older turns are unavailable.']:[]
+        for(const row of thread.rows){
+          if(row?.thread_id!==id||row.target?.kind!=='desk'||row.target.slug!==desk||!['user','desk'].includes(row.role)||typeof row.text!=='string')return refusal()
+          const label=row.role==='user'?'You':desk
+          const state=['failed','interrupted'].includes(row.status)?(' · '+row.status):''
+          lines.push(label+state+'\n'+row.text)
+          if(Array.isArray(row.attachments))for(const att of row.attachments)if(att?.title)lines.push('Attachment · '+att.title)
+        }
+        result.title=desk
+        result.body=lines.join('\n\n')
+        if(desk==='autoradio')result.thread=id
+      }else{
+        const data=await json('/api/chat/threads?limit=20'+(key.startsWith('cursor:')?'&after='+encodeURIComponent(key.slice(7)):''))
+        if(!Array.isArray(data?.threads))return refusal()
+        for(const t of data.threads){
+          if(typeof t?.thread_id!=='string'||!t.thread_id||t.target?.kind!=='desk'||!t.target.slug)return refusal()
+          result.rows.push({key:'thread:'+t.thread_id,title:t.title||'Untitled conversation',detail:t.target.slug+' · '+(t.updated_at||'')})
+        }
+        if(data.next)result.more='cursor:'+data.next
+      }
     }else if(area==='Mail'){
-      if(key.startsWith('message:')){
+      if(key==='drafts'){
+        const list=await json('/api/email/drafts')
+        if(!Array.isArray(list?.drafts))return refusal()
+        result.title='Pending drafts'
+        for(const item of list.drafts){
+          const draft=parseDraft(item)
+          if(!draft.id||draft.status!=='draft_pending_owner_approval')return refusal()
+          result.rows.push({key:'draft:'+draft.id,title:draft.subject,detail:draft.to.join(', ')})
+        }
+      }else if(key.startsWith('draft:')){
+        const id=key.slice(6)
+        const data=await json('/api/email/drafts/'+segment(id))
+        const draft=parseDraft(data)
+        if(draft.id!==id||!draft.from||!draft.to.length)return refusal()
+        result.title=draft.subject
+        const pending=draft.status==='draft_pending_owner_approval'
+        const status=pending?'Saved · not sent':draft.status==='sent'?'Sent · delivery not confirmed':'Status · '+draft.status
+        const lines=[status,'From '+draft.from,'To '+draft.to.join(', ')]
+        if(data.cc_addresses?.length)lines.push('Cc '+data.cc_addresses.join(', '))
+        if(data.bcc_addresses?.length)lines.push('Bcc '+data.bcc_addresses.join(', '))
+        if(data.attachments?.length)lines.push('Attachments · '+data.attachments.map((a:any)=>a.filename).join(', '))
+        if(data.html_body)lines.push('Includes HTML. Review the complete message before approval.')
+        result.body=lines.join('\n')+'\n\n'+draft.text
+        if(pending&&typeof data.version_hash==='string')result.approval=data.version_hash
+      }else if(key.startsWith('message:')){
         const id=key.slice(8)
         const detail=parseDetail(await json('/api/email/messages/'+segment(id)))
         if(detail.summary.id!==id)return refusal()
         result.title=detail.summary.subject||'No subject'
+        result.reply=detail.summary.trust==='quarantined'?'':detail.summary.direction==='outbound'?addressOnly(detail.to[0]??''):detail.replyTo||detail.summary.fromAddress
+        result.subject=replySubject(detail.summary.subject)
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
+        if(detail.attachments.length)result.body+='\n\nAttachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.'
       }else{
         const thread=key.startsWith('thread:')?JSON.parse(key.slice(7)):null
         const page=thread?thread.cursor:key.startsWith('cursor:')?key.slice(7):''
@@ -126,8 +214,12 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       if(file){
         result.title=nameOf(path)
         const kind=kindOf(result.title,false)
-        if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
+        if(extractable(path)){
+          result.body='Open a Texture copy to read extracted text. An existing copy can differ from the file.'
+          result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
+        }else if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
         else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
+        if(kind==='markdown')result.preview=markdown(result.body)
       }else{
         const entries=await json(endpoint)
         if(!Array.isArray(entries))return refusal()
@@ -142,5 +234,34 @@ export function workspace(request:typeof fetch,browserOrigin:string){
     }else return refusal()
     await verify()
     return result
+  }
+}
+
+// Reading an existing copy is GET-only. Resolving a file can create a
+// document, so only an explicit action may enter this path.
+function extractable(path:string){
+  return /\.(pdf|epub|docx|pptx|html?|xhtml|rtf|odt)$/i.test(path)
+}
+export function openCopy(request:typeof fetch,browserOrigin:string){
+  return async(owner:string,computer:string,area:string,key:string)=>{
+    const error={id:''}
+    const path=key.slice(5)
+    if(!computer||!key.startsWith('file:')||!extractable(path)||normalize(path)!==path||!path.startsWith('/')||path.includes('\\')||
+       !path.slice(1).split('/').every(validName)||area!=='Files'&&(area!=='Imported documents'||!path.startsWith('/Imported documents/')))return error
+    const check=()=>workspace(request,browserOrigin)(owner,computer,'scope','')
+    try{
+      await check()
+      const reply=await request(origin+'/api/texture/files/open-scoped',{method:'POST',credentials:'include',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Choir-Computer':computer},signal:AbortSignal.timeout(60000),
+        body:JSON.stringify({expected_owner:owner,expected_computer:computer,source_path:path.slice(1),title:nameOf(path),initial_content:''})})
+      if(reply.status!==200&&reply.status!==201)return error
+      const data=await reply.json()
+      const pair=[data.doc_id,data.current_revision_id]
+      if(pair.some(id=>typeof id!=='string'||!id))return error
+      pair.forEach(segment)
+      const id='copy:'+JSON.stringify(pair)
+      await workspace(request,browserOrigin)(owner,computer,area,id)
+      return {id}
+    }catch{return error}
   }
 }

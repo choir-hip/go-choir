@@ -107,3 +107,76 @@ test('flat owner document responses hide archived rows on list and direct reads'
  await expect(run('a','c','Textures','doc:a')).rejects.toThrow()
  expect(reads).not.toContain('/api/texture/revisions/ar')
 })
+test('Markdown preview keeps literal source, code and tables and emits only safe HTTPS references',async()=>{
+ const source='# Title\n\n- Milk\n\n> Quoted\n\n```\n# literal\n```\n\nA|B\n---|---\n1|2\n\n[Site](https://example.org/story) [Unsafe](javascript:foo) [Login](https://user@example.org)'
+ const {run}=fixture({'/api/files/a.md?disposition=inline':new Response(source)})
+ const page=await run('a','c','Files','file:/a.md')
+ expect(page.body).toBe(source)
+ expect(page.preview.map(b=>b.kind)).toEqual(['h','li','quote','code','table','p','link'])
+ expect(page.preview[3].text).toBe('# literal')
+ expect(page.preview[4].text).toContain('1')
+ expect(page.preview.at(-1)?.href).toBe('https://example.org/story')
+})
+test('chat follows the returned after cursor and refuses a mismatched thread',async()=>{
+ const target={kind:'desk',slug:'autoradio'}
+ const row={thread_id:'one',target,role:'user',text:'A question',turn_id:'u'}
+ const routes={'/api/chat/threads?limit=20':{threads:[],next:'opaque token'},'/api/chat/threads?limit=20&after=opaque%20token':{threads:[{thread_id:'one',target,title:'Earlier'}]},'/api/chat/threads/one':{thread_id:'one',target,rows:[row],truncated:true}}
+ const {run}=fixture(routes)
+ const first=await run('a','c','Chat','')
+ const second=await run('a','c','Chat',first.more)
+ const selected=await run('a','c','Chat',second.rows[0].key)
+ expect(selected.body).toContain('A question')
+ expect(selected.body).toContain('older')
+ expect(selected.thread).toBe('one')
+ row.thread_id='two'
+ await expect(run('a','c','Chat',second.rows[0].key)).rejects.toThrow()
+})
+
+import {openCopy} from './workspace.ts'
+test('extract a Texture only on request, validate path, scope, and revision on every read',async()=>{
+ for(const mode of ['ok','changed','mismatch','missing','empty','unsafe','lost','owner']){
+  let posts=0
+  const request=async(url:any,init:any)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:mode==='changed'&&posts?'b':'c',current:true}]})
+   if(path==='/api/texture/files/open-scoped'){
+    expect(init.method).toBe('POST')
+    expect(init.headers['X-Choir-Computer']).toBe('c')
+    posts++
+    if(mode==='lost')throw Error()
+    expect(JSON.parse(init.body)).toEqual({expected_owner:'a',expected_computer:'c',source_path:'Imported documents/Book.pdf',title:'Book.pdf',initial_content:''})
+    return Response.json({doc_id:'d',current_revision_id:mode==='missing'?'':'r'},{status:201})
+   }
+   if(path==='/api/texture/documents/d')return Response.json({doc_id:'d',title:'Book',current_revision_id:'later'})
+   if(path==='/api/texture/revisions/r')return Response.json({doc_id:mode==='mismatch'?'other':'d',revision_id:'r',content:mode==='empty'?'':'Extracted'})
+   throw Error(path)
+  }
+  const key='file:/Imported documents/'+(mode==='unsafe'?'../':'')+'Book.pdf'
+  const load=workspace(request as any,'https://choir.news')
+  if(mode!=='unsafe')await load('a','c','Imported documents',key)
+  expect(posts).toBe(0)
+  const copy=await openCopy(request as any,'https://choir.news')(mode==='owner'?'other':'a','c','Imported documents',key)
+  expect(posts).toBe(['unsafe','owner'].includes(mode)?0:1)
+  if(['missing','changed','unsafe','empty','mismatch','owner','lost'].includes(mode)){expect(copy.id).toBe('');continue}
+  const read=load('a','c','Imported documents',copy.id)
+  expect((await read).body).toBe('Extracted')
+  expect(posts).toBe(1)
+ }
+})
+test('quarantined, outbound without recipients and missing sender cannot seed Reply',async()=>{
+ for(const message of [{trust_status:'quarantined',from_address:'sender@example.invalid'},{direction:'outbound',from_address:'me@example.invalid'},{}]){
+  const load=workspace(async(url)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+   return Response.json({message:{id:'m',...message},text_body:'Body'})
+  },'https://choir.news')
+  expect((await load('a','c','Mail','message:m')).reply).toBe('')
+ }
+})
+
+test('inbound attachments show safe names without fetching the outbound route',async()=>{
+ const {run}=fixture({'/api/email/messages/m':{message:{id:'m'},text_body:'Read',attachments:[{id:'x',filename:'report.pdf',size_bytes:12}]}})
+ expect((await run('a','c','Mail','message:m')).body).toContain('report.pdf')
+})

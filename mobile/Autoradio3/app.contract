@@ -216,7 +216,15 @@ type Viewport = {
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
-type LibraryPage = { ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type LibraryBlock = { kind: string, level: number, text: string, href: string }
+type CopyResult = { id: string }
+type UploadResult = { state: string }
+type WriteResult = { state: string, revision: string, id: string }
+type ApprovalVisit = { owner: string, id: string, version: string, status: string }
+type MailFile = { id:string, filename:string, size:number, hash:string }
+type MailStage = { attempt:number, owner:string, computer:string, state:string, id:string, filename:string, size:number, hash:string }
+type MailReceipt = { attempt: number, owner: string, computer: string, state: string, id: string, version: string }
+type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -561,11 +569,28 @@ component App:
   derive ownsDraft = currentOwner != "" && draftOwner == currentOwner
   derive ownsReply = ownsDraft && question != "" && (response?.owner ?? "") == currentOwner
   derive uncertainAsk = ownsReply && ((response?.state ?? "") == "unknown" || (response?.state ?? "") == "uncertain-owner")
+  state resumedThread = ""
+  state resumedComputer = ""
+  derive mayResume = draft == "" && !pending(response) && !uncertainAsk && !pending(account)
+  action showThreads:
+    hideAsk()
+    launchPrivate("Chat")
+  action resumeChat(thread: string, computer: string):
+    if mayResume && currentOwner != "" && computer == confirmedComputer && thread != "":
+      resumedThread = thread
+      resumedComputer = computer
+      question = ""
+      draftOwner = currentOwner
+      clearSource()
+      asking = true
+      expandedAsk = false
   action pickSource:
     sourceAddress = readerOpen ? (identityOk ? revisionUrl : "") : (hasTrack ? current.route : "")
     sourceTitle = readerOpen ? (identityOk ? articleTitle : "") : (hasTrack ? current.title : "")
   action newAsk:
     if !pending(response):
+      resumedThread = ""
+      resumedComputer = ""
       question = ""
       pickSource()
   action restoreAsk:
@@ -576,7 +601,7 @@ component App:
     if !asking:
       accountRequest("check")
     asking = true
-    if draft == "" && question == "":
+    if draft == "" && question == "" && resumedThread == "":
       pickSource()
   action hideAsk:
     asking = false
@@ -595,13 +620,16 @@ component App:
       startAsk()
   action postAsk:
     if ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : "", ownsReply ? (response?.thread ?? "") : "", "", draft.trim(), sourceAddress, sourceTitle, true)
+      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, true)
       question = draft.trim()
       draft = ""
   action checkAsk:
     if ownsReply && !pending(response) && !pending(account):
       send response = submitAsk(currentOwner, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, false)
   action forgetAsk:
+    resumedThread = ""
+    resumedComputer = ""
+    response = none
     draft = ""
     question = ""
     draftOwner = ""
@@ -745,6 +773,239 @@ component App:
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
+  state composing = false
+  state mailOwner = ""
+  state mailComputer = ""
+  state mailReply = ""
+  state mailTo = ""
+  state mailSubject = ""
+  state mailText = ""
+  state mailDiscard = false
+  state approvals: ApprovalVisit[] = []
+  state requesting = false
+  state approvalOwner = ""
+  state approvalComputer = ""
+  state approvalAttempt = 0
+  state mailAttempt = 0
+  state savingTicket = -1
+  mutation approvalReply as shape MailReceipt
+  mutation receipt as shape MailReceipt
+  derive mailBound = mailOwner != "" && mailOwner == currentOwner && mailComputer == confirmedComputer && !checkingScope
+  derive receiptMatches = (receipt?.attempt ?? -1) == mailAttempt && (receipt?.owner ?? "") == mailOwner && (receipt?.computer ?? "") == mailComputer
+  derive mailOutcome = savingTicket != mailAttempt ? "" : (failed(receipt) || !receiptMatches ? "unknown" : (receipt?.state ?? ""))
+  state mailFiles: MailFile[] = []
+  mutation stagedMail as shape MailStage
+  state pickingMail = false
+  state fileProblem = ""
+  derive savingHere = pending(receipt) && savingTicket == mailAttempt
+  derive canAttach = composing && mailBound && !pending(stagedMail) && !pending(receipt) && !pickingMail && mailOutcome != "unknown" && mailOutcome != "saved"
+  action pickMailFile:
+    if canAttach && mailFiles.length < 10:
+      pickingMail = true
+      fileProblem = ""
+      mailDiscard = false
+      send stagedMail = attachMail(mailAttempt, mailOwner, mailComputer, mailFiles)
+  action finishMailFile:
+    pickingMail = false
+    if failed(stagedMail):
+      fileProblem = "Could not attach the file."
+    elif (stagedMail?.attempt ?? -1) == mailAttempt && (stagedMail?.owner ?? "") == mailOwner && (stagedMail?.computer ?? "") == mailComputer:
+      match stagedMail:
+        some(f):
+          if f.state == "staged" && f.id != "" && mailFiles.filter(a => a.id == f.id).length == 0:
+            mailFiles = mailFiles.concat([MailFile(id=f.id, filename=f.filename, size=f.size, hash=f.hash)])
+          elif f.state != "cancelled":
+            fileProblem = f.state == "name" ? "Use a short ASCII file name." : f.state == "size" ? "Choose a nonempty file up to 15 MiB, 25 MiB per draft." : "Could not attach the file."
+        none:
+          fileProblem = "Could not attach the file."
+  task finishPickedMail when pickingMail && !pending(stagedMail):
+    after(1, finishMailFile)
+  action removeMailFile(id:string):
+    if canAttach:
+      mailFiles = mailFiles.filter(f => f.id != id)
+      mailDiscard = false
+      fileProblem = ""
+  action clearMail:
+    mailFiles = []
+    if !pending(stagedMail):
+      stagedMail = none
+    pickingMail = false
+    fileProblem = ""
+    mailAttempt = mailAttempt + 1
+    composing = false
+    mailDiscard = false
+    mailOwner = ""
+    mailComputer = ""
+    mailTo = ""
+    mailSubject = ""
+    mailText = ""
+    mailReply = ""
+    if !pending(receipt):
+      receipt = none
+  task forgetMail when mailOwner != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != mailOwner)):
+    after(1, clearMail)
+  action composeMail(to: string, subject: string, reply: string):
+    if !composing && currentOwner != "" && confirmedComputer != "" && !checkingScope:
+      clearMail()
+      composing = true
+      mailOwner = currentOwner
+      mailComputer = confirmedComputer
+      mailTo = to
+      mailSubject = subject
+      mailReply = reply
+  action mailRecipient(value: string):
+    mailTo = value
+    mailDiscard = false
+  action mailTitle(value: string):
+    mailSubject = value
+    mailDiscard = false
+  action mailBody(value: string):
+    mailText = value
+    mailDiscard = false
+  action cancelMail:
+    if !pending(receipt):
+      if mailDiscard:
+        clearMail()
+      else:
+        mailDiscard = true
+  action saveMail:
+    if canAttach:
+      mailDiscard = false
+      let ticket = mailAttempt + 1
+      mailAttempt = ticket
+      savingTicket = ticket
+      send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply, mailFiles)
+  action revealDraft:
+    if mailBound && mailOutcome == "saved":
+      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
+      clearMail()
+  task savedMail when composing && mailBound && mailOutcome == "saved" && !pending(receipt) && privateWindows.filter(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer).length > 0:
+    after(1, revealDraft)
+  action forgetApprovals:
+    approvalAttempt = approvalAttempt + 1
+    approvalComputer = ""
+    approvals = []
+    requesting = false
+    approvalOwner = ""
+    if !pending(approvalReply):
+      approvalReply = none
+  task changedApprover when approvalOwner != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != approvalOwner)):
+    after(1, forgetApprovals)
+  action retireApproval:
+    approvals = approvals.map(v => v.status == "pending" ? ApprovalVisit(owner=v.owner, id=v.id, version=v.version, status="unknown") : v)
+    requesting = false
+    approvalAttempt = approvalAttempt + 1
+  task switchedApproval when requesting && confirmedComputer != "" && confirmedComputer != approvalComputer:
+    after(1, retireApproval)
+  action finishApproval:
+    let matches = confirmedComputer == approvalComputer && currentOwner == approvalOwner && (approvalReply?.attempt ?? -1) == approvalAttempt && (approvalReply?.owner ?? "") == approvalOwner && (approvalReply?.computer ?? "") == approvalComputer
+    let outcome = failed(approvalReply) || !matches ? "unknown" : (approvalReply?.state ?? "unknown")
+    approvals = approvals.map(v => v.status == "pending" ? ApprovalVisit(owner=v.owner, id=v.id, version=v.version, status=outcome) : v)
+    requesting = false
+  task approvalFinished when requesting && !pending(approvalReply):
+    after(1, finishApproval)
+  action requestApproval(id: string, version: string):
+    if !composing && !requesting && !pending(approvalReply) && currentOwner != "" && confirmedComputer != "" && !checkingScope && id != "" && version != "" && approvals.filter(v => v.owner == currentOwner && v.id == id && v.version == version && (v.status == "requested" || v.status == "unknown")).length == 0:
+      requesting = true
+      approvalOwner = currentOwner
+      approvals = approvals.filter(v => v.owner == currentOwner && v.id != id).concat([ApprovalVisit(owner=currentOwner, id=id, version=version, status="pending")])
+      let ticket = approvalAttempt + 1
+      approvalAttempt = ticket
+      approvalComputer = confirmedComputer
+      send approvalReply = mailAction(ticket, currentOwner, confirmedComputer, id, version, "", "", "", "", mailFiles.slice(0, 0))
+  mutation extracted as shape CopyResult
+  state copyKey = ""
+  state copyArea = ""
+  state copyOwner = ""
+  state copyComputer = ""
+  action extract(area: string, key: string):
+    if currentOwner != "" && confirmedComputer != "" && !checkingScope && !pending(extracted):
+      copyKey = key
+      copyArea = area
+      copyOwner = currentOwner
+      copyComputer = confirmedComputer
+      send extracted = extractFile(currentOwner, confirmedComputer, area, key)
+  mutation uploaded as shape UploadResult
+  state destination = ""
+  state uploadArea = ""
+  state uploadOwner = ""
+  state uploadComputer = ""
+  action uploadFile(area: string, key: string, ticket: string):
+    if currentOwner != "" && confirmedComputer != "" && !checkingScope && !pending(uploaded):
+      destination = ticket
+      uploadArea = area
+      uploadOwner = currentOwner
+      uploadComputer = confirmedComputer
+      send uploaded = addFile(currentOwner, confirmedComputer, area, key)
+  action reloadFolder:
+    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
+    uploaded = none
+  task uploadDone when !pending(uploaded) && (uploaded?.state ?? "") == "done":
+    after(1, reloadFolder)
+  state editArea = ""
+  state editOwner = ""
+  state editComputer = ""
+  state editDoc = ""
+  state editBase = ""
+  state editTitle = ""
+  state editText = ""
+  state confirmDiscard = false
+  mutation written as shape WriteResult
+  derive editorBound = editArea != "" && currentOwner == editOwner && confirmedComputer == editComputer && !checkingScope
+  derive confirmedWrite = (written?.state ?? "") == "saved" || (written?.state ?? "") == "created"
+  derive conflict = (written?.state ?? "") == "conflict"
+  derive editLocked = confirmedWrite || conflict || failed(written) || pending(written) || (written?.state ?? "") == "unknown"
+  derive reviewTicket = `${scopeTicket}|${editComputer}|${editDoc}|${editBase}`
+  resource latestEdit = openWorkspace(editOwner, editComputer, "Textures", "doc:" + editDoc, reviewTicket) when editorBound && conflict && editDoc != "" as shape LibraryPage else empty()
+  derive reviewReady = editorBound && conflict && !pending(latestEdit) && !failed(latestEdit) && !latestEdit.error && latestEdit.ticket == reviewTicket && latestEdit.doc == editDoc && latestEdit.base != "" && latestEdit.base != editBase
+  action acceptParent:
+    if reviewReady:
+      editBase = latestEdit.base
+      confirmDiscard = false
+      written = none
+  task applyWritten when editorBound && confirmedWrite && !pending(written) && privateWindows.filter(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer).length > 0:
+    after(1, savedDocument)
+  action startEdit(area: string, doc: string, base: string, title: string, words: string):
+    if editArea == "" && currentOwner != "" && confirmedComputer != "":
+      editOwner = currentOwner
+      editComputer = confirmedComputer
+      editArea = area
+      editDoc = doc
+      editBase = base
+      editTitle = title
+      editText = words
+      confirmDiscard = false
+      written = none
+  action changeTitle(value: string):
+    editTitle = value
+    confirmDiscard = false
+  action changeText(value: string):
+    editText = value
+    confirmDiscard = false
+  action forgetEditor:
+    editArea = ""
+    editOwner = ""
+    editComputer = ""
+    editTitle = ""
+    editText = ""
+    editBase = ""
+    editDoc = ""
+    written = none
+  task forgetOldEditor when editArea != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != editOwner)):
+    after(1, forgetEditor)
+  action cancelEdit:
+    if confirmDiscard:
+      forgetEditor()
+    else:
+      confirmDiscard = true
+  action savedDocument:
+    if editorBound && ((written?.state ?? "") == "saved" || (written?.state ?? "") == "created"):
+      privateWindows = privateWindows.map(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
+      forgetEditor()
+  action saveDocument:
+    if editorBound && !editLocked && (editDoc != "" || editTitle.trim() != ""):
+      confirmDiscard = false
+      send written = commitDocument(editOwner, editComputer, editDoc, editBase, editTitle, editText)
   action saveVisit(next: LibraryVisit):
     privateWindows = privateWindows.map(v => v.area == next.area ? next : v)
   action clearVisits:
@@ -1835,7 +2096,51 @@ component App:
               row width="100%" align-items="center":
                 text visit.area class=theme.read font-size=24 color=theme.fg flex=1
                 button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
-              LibraryPane(visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
+                row width="100%" gap=16:
+                  button (mailDiscard ? "Discard draft" : "Cancel") press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
+                  button "Save draft" press=saveMail testId="save-mail" disabled=(pickingMail || pending(stagedMail) || pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
+                scroll width="100%" flex=1 min-height=0:
+                  column width="100%" gap=10 padding-bottom=170:
+                    input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=savingHere testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg
+                    input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=savingHere testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg
+                    if page.platform == "web":
+                      button (pickingMail ? "Attaching…" : "Attach file") press=pickMailFile testId="attach-mail" disabled=(!canAttach || mailFiles.length >= 10) min-height=44 color=theme.accent appearance="none"
+                      if fileProblem != "":
+                        text fileProblem color=theme.danger
+                      for attachment in mailFiles key=attachment.id:
+                        row width="100%" align-items="center" gap=10:
+                          text attachment.filename flex=1 line-clamp=1 color=theme.fg
+                          button "Remove" disabled=(!canAttach) press=removeMailFile(attachment.id) testId=`remove-mail-${attachment.id}` min-height=44 color=theme.accent appearance="none"
+                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=savingHere width="100%" height=180 color=theme.fg background-color=theme.paper2
+                    text (savingHere ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") color=theme.muted
+              elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
+                text "Switch back to resume your mail draft." color=theme.muted
+                button (mailDiscard ? "Discard draft" : "Forget this draft…") press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
+              if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
+                row width="100%" gap=16:
+                  button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
+                  button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(editLocked || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
+                scroll width="100%" flex=1 min-height=0:
+                  column width="100%" gap=10 padding-bottom=(desktop ? 16 : 156):
+                    if editDoc == "":
+                      input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=(pending(written) || confirmedWrite) min-height=44 color=theme.fg background-color=theme.paper2
+                    else:
+                      text editTitle color=theme.fg font-size=18 line-clamp=2
+                      textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=(pending(written) || confirmedWrite) width="100%" height=(desktop ? 240 : max(160, viewport.height - 390)) min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
+                    text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Review the latest text before saving your draft." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") == "auth" ? "Check your account and permission to edit." : (written?.state ?? "") == "gone" ? "This document is no longer available." : (written?.state ?? "") == "invalid" ? "The server rejected the title or content. Review your draft." : (written?.state ?? "") == "busy" ? "Too many requests. Try again later." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
+                    if reviewReady:
+                      text "Latest version" font-weight=700 color=theme.fg
+                      text latestEdit.body testId="conflict-body" color=theme.fg white-space="pre-wrap" overflow-wrap="anywhere"
+                      button "Keep my draft and use this version as its parent" press=acceptParent testId="use-parent" color=theme.accent min-height=44 appearance="none"
+                    elif conflict && !pending(latestEdit):
+                      if latestEdit.ticket == reviewTicket && latestEdit.base == editBase && !latestEdit.error:
+                        text "There is no newer revision. Check the document status before continuing." color=theme.muted
+                      button "Check latest version again" press=checkBrowser min-height=44 color=theme.accent
+              elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
+                text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
+                button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
+              LibraryPane(compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
@@ -1854,6 +2159,7 @@ component App:
           column width="100%" pointer-events="auto" padding="12px 18px" box-sizing="border-box" gap=8 background-color=theme.paper2 testId="ask-panel":
             row width="100%" align-items="center" gap=10:
               text "Ask Autoradio" class=theme.read font-size=20 flex=1 color=theme.fg
+              button "History" press=showThreads testId="ask-history" min-height=44 appearance="none" color=theme.accent
               button (expandedAsk ? "Collapse" : "Expand") press=expandAsk testId="ask-expand" min-height=44 appearance="none" color=theme.accent
               button "Close" press=hideAsk testId="ask-close" min-height=44 appearance="none" color=theme.accent
             if pending(account):
@@ -1863,6 +2169,10 @@ component App:
             elif currentOwner == "":
               text "Open Settings and sign in to ask Autoradio." color=theme.fg
             elif draftOwner == "" || ownsDraft:
+              if resumedThread != "" && question == "":
+                row width="100%" align-items="center" gap=8:
+                  text "Continuing this conversation" flex=1 color=theme.muted
+                  button "New question" press=newAsk min-height=44 appearance="none" color=theme.accent
               if sourceTitle != "":
                 row width="100%" gap=6 align-items="center":
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
@@ -2281,66 +2591,127 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+  state showingSource = false
+  action toggleSource:
+    showingSource = !showingSource
   derive history = visit.trail
   state search = ""
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
   derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
   derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
   resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when bound as shape LibraryPage else empty()
+  derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
   derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
   action filterRows(value: string):
     search = value
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
       save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
-      search = ""
+      showingSource = false
+    search = ""
   action previousItem:
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
+    showingSource = false
     search = ""
   action switchComputer:
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
+    showingSource = false
     search = ""
   action loadAgain:
     check()
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
   view:
-    column flex=1 width="100%" min-height=0 gap=10:
-      if bound:
-        row width="100%" align-items="center" gap=12:
-          if history.length > 0:
-            button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
-          if listing.ticket == ticket && !listing.error && listing.title != area:
-            text listing.title font-size=18 color=ink flex=1 line-clamp=2
-          button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
-      if checking || (owner != "" && owner != visit.owner):
-        text "Checking account…" color=muted
-      elif owner == "":
-        text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
-        button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
-      elif computer == "":
-        button "Check computer again" press=check min-height=44 color=accent
-      elif visit.computer == "":
-        text "Opening computer…" color=muted
-      elif computer != visit.computer:
-        button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
-      elif listing.ticket != ticket:
-        text "Loading…" color=muted
-      elif listing.error:
-        text "Could not open this item. Check your connection and computer, then refresh." color=ink
-      else:
-        if listing.rows.length > 0 && listing.body == "":
-          input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
-        scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-          column width="100%" gap=8 padding-bottom=180:
-            if listing.body != "":
-              text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
-            elif matches.length == 0:
-              text (search == "" ? "No items here." : "No matches.") color=muted
-            for row, n in matches key=row.key:
-              button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
-                column width="100%" gap=4 align-items="flex-start":
-                  text row.title color=ink font-size=18 line-clamp=2
-                  text row.detail color=muted font-size=13 line-clamp=1
-            if listing.more != "":
-              button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
+    if !bound || editing != area:
+      column flex=1 width="100%" min-height=0 gap=10:
+        if bound:
+          row width="100%" align-items="center" gap=12:
+            if history.length > 0:
+              button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
+            if listing.ticket == ticket && !listing.error && listing.title != area:
+              text listing.title font-size=18 color=ink flex=1 line-clamp=2
+            button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
+        if checking || (owner != "" && owner != visit.owner):
+          text "Checking account…" color=muted
+        elif owner == "":
+          text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
+          button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
+        elif computer == "":
+          button "Check computer again" press=check min-height=44 color=accent
+        elif visit.computer == "":
+          text "Opening computer…" color=muted
+        elif computer != visit.computer:
+          button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
+        elif listing.ticket != ticket:
+          text "Loading…" color=muted
+        elif listing.error:
+          text "Could not open this item. Check your connection and computer, then refresh." color=ink
+        else:
+          if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
+            button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"
+            if destination == ticket && !busyUpload && ((outcome != "" && outcome != "cancelled" && outcome != "done")):
+              text (outcome == "check" ? "Check the folder before retrying. A temporary .part file may remain." : outcome == "invalid" ? "Choose a supported file with a valid name." : outcome == "large" ? "This file exceeds the size limit." : "Could not upload. Check the folder and account.") color=muted
+          if area == "Mail":
+            row width="100%" gap=12:
+              button "Compose" testId="compose-mail" press=compose("", "", "") disabled=mailing color=accent min-height=44 appearance="none"
+              if keyNow != "drafts":
+                button "Drafts" testId="mail-drafts" press=openItem("drafts") color=accent min-height=44 appearance="none"
+              if keyNow.startsWith("message:") && listing.reply != "":
+                button "Reply" testId="reply-mail" press=compose(listing.reply, listing.subject, keyNow.slice(8)) disabled=mailing color=accent min-height=44 appearance="none"
+            if listing.approval != "":
+              if approvalState == "requested":
+                text "Approval email requested. Your message has not been sent." testId="approval-requested" color=muted
+              elif approvalState == "unknown":
+                text "Check your email. Could not confirm the approval request." testId="approval-unknown" color=muted
+              else:
+                button "Email me for approval" testId="approval-mail" press=approve(keyNow.slice(6), listing.approval) disabled=mailing color=accent min-height=44
+                if approvalState != "" && !mailing:
+                  text "Could not request approval. Refresh the draft." color=muted
+          if listing.thread != "":
+            button (available ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resume(listing.thread, computer) disabled=(!available) min-height=44 color=accent appearance="none"
+          if listing.doc != "" || (area == "Textures" && keyNow == ""):
+            if editing == "":
+              button (listing.doc == "" ? "New document" : "Edit") testId=`edit-${area}` press=edit(area, listing.doc, listing.base, (listing.doc == "" ? "" : listing.title), listing.body) min-height=44 color=accent appearance="none"
+            else:
+              text `Finish the draft in ${editing} before editing another document.` color=muted
+          if listing.rows.length > 0 && listing.body == "":
+            input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
+          if listing.preview.length > 0:
+            button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
+          scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
+            column width="100%" gap=8 padding-bottom=180:
+              if listing.preview.length > 0 && !showingSource:
+                column width="100%" max-width=720 gap=14 testId=`body-${area}`:
+                  for part, i in listing.preview key=i:
+                    if part.kind == "h":
+                      text part.text role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
+                    elif part.kind == "link":
+                      link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
+                        text part.text font-size=16 overflow-wrap="anywhere"
+                    elif part.kind == "rule":
+                      box width="100%" height=1 background-color=muted
+                    elif part.kind == "code" || part.kind == "table":
+                      text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
+                    elif part.kind == "quote":
+                      text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+                    else:
+                      text part.text color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
+              elif listing.body != "":
+                text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
+              elif matches.length == 0:
+                text (search == "" ? "No items here." : "No matches.") color=muted
+              for row, n in matches key=row.key:
+                if row.key == "extract":
+                  if keyNow == copyKey && !extracting && copyId != "":
+                    button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
+                  else:
+                    button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
+                    if keyNow == copyKey && !extracting:
+                      text "Could not confirm a copy. Check Textures before retrying." color=muted
+                else:
+                  button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
+                    column width="100%" gap=4 align-items="flex-start":
+                      text row.title color=ink font-size=18 line-clamp=2
+                      text row.detail color=muted font-size=13 line-clamp=1
+              if listing.more != "":
+                button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent

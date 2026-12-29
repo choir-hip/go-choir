@@ -1058,3 +1058,173 @@ Chromium on the local release build showed a repeatable rim beyond Play,
 and identical desktop Paper pixels after dismissal. Center the reorder grip,
 leave space for neighboring fields and use the Exact 2 playback symbols.
 The public preview still needs the corresponding deployed checks.
+
+### Reading Markdown in private windows
+
+A document opened as uninterrupted source text. Share the existing
+reader's Markdown parser across clients. Preview headings, paragraphs,
+lists, quoted material, code and table rows. Keep source one action away.
+Display HTTPS destinations with their hosts. Never fetch embedded images
+or interpret HTML. Reject credential-bearing and unsafe links. Test
+source fidelity, switching documents, code fences and link destinations.
+Orange, revert the shared extraction and preview to restore plain text.
+
+### Writing a private Texture
+
+Red. Reading a head gave no path to change it. Test whether explicit
+Create and Save in the same window can use the established owner routes
+and shared Markdown body merge. Protect owner, computer, document, parent,
+lifecycle version and opaque content. Recheck the selected computer and
+session before posting. Require readback by document and revision before
+claiming a save. Never replay a lost create automatically. No new authority,
+publication or server changes. Use intercepted fixtures only. Live acceptance
+and durable offline drafts remain open. Reverting the client stops future
+writes and does not remove revisions already committed.
+
+A real pointer click after narrowing the editor hit Ask over Save. Move
+the edit actions above the scrolling source and reserve player clearance
+after the draft. Keep the pointer click in the browser test.
+
+A first save has no parent. The existing handler resolves an omitted
+parent to the latest head, so an edit arriving between the browser check
+and the handler read could be overwritten. For the clean editor's first
+save, require an empty head in that same handler read. The store still
+compares the parent under its lock. Earlier clients retain their existing
+semantics. An older server rejects the unknown field safely. Red, protect
+the first revision with a two-writer test. No new grant. Revert client and
+server together to undo.
+
+Three editor failures share a cause. The result of a write belongs to a
+specific editor, not the visibility of its window when the response lands.
+Hold confirmed results until the same window and computer are available,
+and disable repeated submissions. Keep drafts on a different computer
+hidden and offer an explicit discard. On conflict show the current head
+beside the retained draft and require a deliberate choice of the new base.
+Advance the head during the fixture's 409 and require the next save to
+name the replacement parent.
+
+The editor review found that a source reference without its entity cannot
+pass strict validation, and imported literal text needs the owner's existing
+plain edit path. The response can name that distinction without granting
+write authority. Test missing source entities, unsupported schemas, literal
+brackets, definite refusals and uncertain delivery separately. The revision
+validator and parent checks remain authoritative. Revert the response hint
+and client together. No live signed-in proof yet.
+
+The first cited fixture duplicated a paragraph. Match blocks without generated
+numbers and submit their original entities only when the resulting projection
+matches the edited source. Refuse changed markers and unsupported schemas.
+The server identifies owner-literal parents from its stored record and
+still validates that condition on the write. Definite refusals explain how
+to retry. The 76 Exact 3 tests and the focused Go owner-literal test passed.
+### Reopening Chat from Ask
+
+Red. The quick composer had no way to find an older conversation.
+Use the private window scope for thread pagination, readback and return
+to the existing Autoradio target. Validate thread, computer, desk and
+owner before reusing a thread. Opening history must never send a turn or
+replace a pending question or typed draft. Show failures and truncation,
+keep other desks read only. No server or grant changes. Test with intercepted
+turns, including a mismatched thread. Revert to remove the history entry.
+
+A thread ID alone groups turns but the desk reads prior context from
+history. On explicit continuation, re-read and validate the selected
+thread before dispatch and carry up to eight recent lines of 1,000 UTF-8
+bytes each, the handler limits. Do not include failed desk answers.
+Reject a changed identity before sending. Test the actual body and cursor.
+
+
+A second review found that the test acknowledged a save with unrelated
+readback text. Assert the actual saved state for cited and owner text,
+including CRLF and final line breaks. Preserve intentionally unused source
+IDs, reject missing entities, and never offer the same parent as a conflict
+resolution. A lifecycle refusal without a newer head needs a fresh check.
+
+### Uploading to Files and Imports
+
+Red. The clean views can read but cannot add an original. Use the Web
+picker only on an explicit Upload action because the pinned Web host
+refuses a Contract file input. Keep the file out of Contract state.
+Verify browser, account and selected computer after selection. The
+Files PUT can replace an existing path. Write a new temporary UUID in
+the selected directory, then use the server's no-replace move to install
+a free name. On a move conflict or a lost response, preserve the staged
+file and tell the person to check the folder. No automatic repeat, delete,
+new server grants or storage change. Test intercepted writes only. Revert
+to disable future uploads without altering files already added.
+
+### Open an imported document as a Texture
+
+A PDF, EPUB or Office document currently ends in a viewer notice. The
+computer already resolves a source path to a Texture, potentially creating
+one. Only an explicit press may create that alias. A background load or
+Back must never do so. Verify scope on both sides and read the returned
+revision as a snapshot. Reject unsafe path, missing or mismatched identity,
+empty extraction and changed computer. An alias may predate a replacement
+file, so identify the result as a Texture copy. Intercepted proof only.
+Revert the client to remove the action. Existing aliases remain intact.
+
+### Mail drafts and owner approval
+
+The Inbox reader had no way to reply. Red change. Test whether the existing
+Mail API supports composing, saving, reopening and requesting an approval
+email privately. Keep the user and selected computer fixed across calls.
+Do not send a message, follow a review URL, persist a token or retry a
+lost write. Test wrong owner, invalid address, lost save, mismatched draft,
+changed version and a separate approval press. Use fixtures only. The
+approval email is distinct from delivery to the recipient. Reverting the
+client leaves existing drafts and the server approval boundary intact.
+
+### Bind imported copies at the write
+
+Red. The proxy's computer header selects an API key target, while cookie
+requests resolve the authenticated user's desktop. A browser preflight
+cannot exclude a cookie change before dispatch. Compare expected user and
+computer with authenticated identity and the running computer before
+reading the source or creating an alias. A distinct route makes an older
+guest refuse instead of ignoring new fields. Existing clients retain the
+old route and no authority changes. Reject empty and mismatched snapshots
+before offering to read. Test wrong and missing identities, replay, lost
+response and recovery. Handler and intercepted browser evidence only.
+Roll back the client and scoped endpoint together. No automatic fallback.
+
+Review found that quarantined senders could prefill a reply and that
+starting another draft could erase the unknown outcome of an approval
+email. Check both before release. Keep the request record separate from
+the editor, scoped to owner and immutable draft version for this tab.
+Do not infer recipient delivery from an approval email.
+
+### Mail completion across a scope change (red, rollback by revert)
+
+Clearing a composer cannot cancel a dispatched write. An older result
+could otherwise replace another account's local text. Bind each completion
+to its attempt, owner and computer. Protect drafts and approval requests,
+leave server authority, delivery and grants unchanged. Intercept delayed
+writes across switches and count requests. No real email or live acceptance.
+
+### Attach files to a Mail draft
+
+Red. Mail drafts had no file picker. Use the existing outbound staging
+route and bind only selected IDs on an explicit save. Test a cancelled
+selection, oversize and total byte limits, changed account, wrong returned
+metadata, removal, save and review. Compare the bound list with the
+selection before confirming the save. Removing a staged attachment from
+the composition leaves its bytes for the existing server cleanup. Never
+download an inbound attachment from the outbound route. Intercepted
+requests only. Revert the client to withdraw this behavior without
+changing saved drafts or delivery authority.
+
+An untagged rejected mutation must not lock another composer's Save.
+Never clear an in-flight mutation slot. New typing is independent of the
+old write. Guard saves while a previous call drains, and retire a pending
+approval to unconfirmed on a verified change of computer. Test an actual
+202 while switched, and check the next owner's Save state before and
+after a delayed response. Show inbound attachment metadata only.
+
+### Integrated prompt and private workflows (red, revert the merge to withdraw)
+
+Verify that history returns to the exposed prompt without losing text or
+adding article context to a resumed thread. Stage both Web host modules.
+The protected writes are the same scoped Texture, chat and mail operations
+described above. No grant, automatic send or cutover change. Run the
+combined browser fixtures before publication. Live private proof remains open.

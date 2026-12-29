@@ -39,6 +39,9 @@ func TestHandleOpenTextureFileOwnerLiteralAndStrictInProcess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetTextureRevisionOG: %v", err)
 		}
+		if !revisionResponseFromRecord(rev).OwnerLiteral {
+			t.Fatal("missing literal edit response hint")
+		}
 		if rev.Content != literal {
 			t.Fatalf("stored content = %q, want %q", rev.Content, literal)
 		}
@@ -132,4 +135,23 @@ func TestHandleOpenTextureFileOwnerLiteralAndStrictInProcess(t *testing.T) {
 			t.Fatalf("refused file open left %d orphan document(s): %+v", len(docs), docs)
 		}
 	})
+}
+
+func TestOpenCopyBindsOwnerAndComputerBeforeCreation(t *testing.T) {
+	_, handler := testAPISetup(t)
+	for _, tc := range []struct {
+		owner, computer string
+		status          int
+	}{
+		{"", "", 409}, {"other", "autoputer-test", 409}, {"user-file-owner", "other", 409},
+		{"user-file-owner", "autoputer-test", 201}, {"user-file-owner", "autoputer-test", 200},
+	} {
+		body, _ := json.Marshal(map[string]string{"source_path": "Imported documents/note.md", "title": "note.md", "initial_content": "text", "expected_owner": tc.owner, "expected_computer": tc.computer})
+		r := authenticatedRequest(http.MethodPost, "/api/texture/files/open-scoped", string(body), "user-file-owner")
+		w := httptest.NewRecorder()
+		handler.HandleTextureRouter(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("got %d want %d", w.Code, tc.status)
+		}
+	}
 }

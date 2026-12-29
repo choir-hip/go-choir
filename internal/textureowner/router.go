@@ -18,7 +18,7 @@ func (h *Handler) HandleTextureRouter(w http.ResponseWriter, r *http.Request) {
 	r = asOwnerRoute(r)
 	path := r.URL.Path
 	switch path {
-	case "/api/texture/files/open":
+	case "/api/texture/files/open", "/api/texture/files/open-scoped":
 		h.HandleTextureOpenFile(w, r)
 		return
 	case "/api/texture/markdown-lineage/import":

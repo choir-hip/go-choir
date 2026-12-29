@@ -3,19 +3,26 @@
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
- let owner='first',computer='c'
+ const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
+ let saves=0,approvals=0
+ const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
+ const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
+ let copies=0,writes=0,owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
-  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10}],
+  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'}],
+  '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
+  '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
   '/api/texture/edition':{found:true,doc_id:'n'},
   '/api/texture/documents':{documents:[{doc_id:'n',title:'Field notes'}]},
   '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
-  '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'Notebook body'}},
+  '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'# Notebook body\n\n[Read](https://example.invalid/story)'}},
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
+  '/api/email/aliases':{aliases:[{address:'me@example.invalid'}]},
   '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
-  '/api/email/messages/m':{message:{id:'m',subject:'A note'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
+  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
@@ -23,6 +30,68 @@ export async function workspaceCheck(page,base){
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
    if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true}]}})
    assert.equal(r.request().headers()['x-choir-computer'],computer)
+   if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
+     writes++
+     const payload=r.request().postDataJSON()
+     assert.equal(payload.parent_revision_id,writes===1?'r':'other')
+     assert.equal(payload.content,'Changed note')
+     if(writes===1){
+       responses['/api/texture/documents/n'].document.current_revision_id='other'
+       responses['/api/texture/revisions/other']={doc_id:'n',revision_id:'other',parent_revision_id:'r',content:'Another edit'}
+       return r.fulfill({status:409,json:{}})
+     }
+     responses['/api/texture/documents/n'].document.current_revision_id='next'
+     responses['/api/texture/revisions/next']={doc_id:'n',revision_id:'next',parent_revision_id:'other',content:payload.content}
+     return r.fulfill({status:201,json:responses['/api/texture/revisions/next']})
+   }
+   if(p.startsWith('/api/files/Notes/upload-')){
+     if(r.request().method()==='PUT'){
+       assert.equal(r.request().postDataBuffer().toString(),'Uploaded note')
+       return r.fulfill({json:{status:'updated'}})
+     }
+     assert.equal(r.request().method(),'PATCH')
+     assert.equal(r.request().postDataJSON().move_to,'/Notes/One 2.md')
+     responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
+     return r.fulfill({json:{status:'moved'}})
+   }
+   if(p==='/api/texture/files/open-scoped'){
+     assert.equal(r.request().postDataJSON().expected_owner,owner)
+     assert.equal(r.request().postDataJSON().expected_computer,computer)
+     if(++copies===1)return r.fulfill({json:{doc_id:'book',current_revision_id:'empty'}})
+     assert.equal(r.request().postDataJSON().source_path,'Imported documents/Zine.pdf')
+     return r.fulfill({status:201,json:{doc_id:'book',current_revision_id:'page'}})
+   }
+   if(p==='/api/email/attachments'){
+     assert.equal(r.request().postDataBuffer().toString(),'Note')
+     return r.fulfill({status:201,json:attached})
+   }
+   if(p==='/api/email/drafts'&&r.request().method()==='POST'){
+     saves++
+     if(saves===2){
+       saving.resolve()
+       await releaseSave.promise
+       return r.fulfill({status:201,json:{id:'draft1',version_hash:'first'}})
+     }
+     const body=r.request().postDataJSON()
+     assert.equal(body.reply_to_message_id,'m')
+     assert.equal(body.text_body,'A private reply')
+     assert.deepEqual(body.to_addresses,['sender@example.invalid'])
+     assert.deepEqual(body.attachment_ids,['file1'])
+     const record={...body,attachments:[{...attached,status:'draft_pending_owner_approval'}],id:'draft1',version_hash:'first',status:'draft_pending_owner_approval'}
+     responses['/api/email/drafts/draft1']=record
+     responses['/api/email/drafts']={drafts:[record]}
+     return r.fulfill({status:201,json:record})
+   }
+   if(p==='/api/email/drafts/lost/approval-email'){
+     approvals++
+     approving.resolve()
+     await releaseApproval.promise
+     return r.fulfill({status:202,json:{status:'sent'}})
+   }
+   if(p==='/api/email/drafts/draft1/approval-email'){
+     approvals++
+     return r.fulfill({status:202,json:{status:'sent'}})
+   }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -38,8 +107,17 @@ export async function workspaceCheck(page,base){
   await id('body-Files').filter({hasText:'Private text'}).waitFor()
   await id('back-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  const picked=page.waitForEvent('filechooser')
+  await id('upload-Files').click()
+  await (await picked).setFiles({name:'One.md',mimeType:'text/markdown',buffer:Buffer.from('Uploaded note')})
+  await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One 2.md'}).waitFor()
   await open('notebook')
   await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
+  await id('body-My notebook').getByRole('heading',{name:'Notebook body'}).waitFor()
+  assert.equal(await id('body-My notebook').locator('a').getAttribute('href'),'https://example.invalid/story')
+  await id('source-My notebook').click()
+  assert.match(await id('body-My notebook').innerText(),/\[Read\]/)
+  await id('source-My notebook').click()
   await open('textures')
   await id('item-Textures-0').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
@@ -47,24 +125,111 @@ export async function workspaceCheck(page,base){
   await id('body-Textures').filter({hasText:'Previous text'}).waitFor()
   await id('back-Textures').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
+  await id('edit-Textures').click()
+  await id('texture-source').fill('Changed note')
+  await page.setViewportSize({width:1024,height:768})
+  assert.equal(await id('texture-source').inputValue(),'Changed note')
+  await page.setViewportSize({width:390,height:844})
+  await id('save-texture').click()
+  await id('texture-state').filter({hasText:'changed'}).waitFor()
+  assert.equal(await id('texture-source').inputValue(),'Changed note')
+  assert.equal(await id('save-texture').isDisabled(),true)
+  await id('conflict-body').filter({hasText:'Another edit'}).waitFor()
+  await id('use-parent').click()
+  await id('save-texture').click()
+  await id('body-Textures').filter({hasText:'Changed note'}).waitFor()
+  assert.equal(writes,2)
   await open('imported')
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
+  await id('back-Imported documents').click()
+  await id('item-Imported documents-1').click()
+  await id('extract-copy').click()
+  await page.getByText('Could not confirm a copy.',{exact:false}).waitFor()
+  await id('extract-copy').click()
+  await id('read-copy').click()
+  await id('body-Imported documents').filter({hasText:'Extracted pages'}).waitFor()
+  await id('back-Imported documents').click()
+  await id('read-copy').waitFor()
+  assert.equal(copies,2)
   await open('mail')
   await id('item-Mail-0').filter({hasText:'2 messages'}).click()
   await id('item-Mail-0').filter({hasText:'First note'}).click()
   await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
   assert.equal(await page.evaluate(()=>!!window.bad),false)
+  await id('reply-mail').click()
+  await id('mail-body').fill('A private reply')
+  await open('files')
+  await open('mail')
+  assert.equal(await id('mail-body').inputValue(),'A private reply')
+  for(let i=0;i<2;i++){
+    const picker=page.waitForEvent('filechooser')
+    await id('attach-mail').click()
+    await (await picker).setFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('Note')})
+    await id('remove-mail-file1').waitFor()
+    if(!i)await id('remove-mail-file1').click()
+  }
+  await id('save-mail').click()
+  await id('body-Mail').filter({hasText:'A private reply'}).waitFor()
+  assert.equal(approvals,0)
+  await id('mail-drafts').click()
+  await id('item-Mail-0').click()
+  await id('approval-mail').click()
+  await id('approval-requested').waitFor()
+  assert.equal(saves,1)
+  assert.equal(approvals,1)
+  const lost={...responses['/api/email/drafts/draft1'],id:'lost',version_hash:'other',subject:'Lost request'}
+  responses['/api/email/drafts/lost']=lost
+  responses['/api/email/drafts'].drafts.push(lost)
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
+  await id('approval-mail').click()
+  await approving.promise
+  computer='away'
+  await open('files')
+  await id('private-changed-Files').waitFor()
+  await open('mail')
+  await id('private-changed-Mail').click()
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
+  await id('approval-unknown').waitFor()
+  const accepted=page.waitForResponse(r=>r.url().endsWith('/lost/approval-email'))
+  releaseApproval.resolve()
+  assert.equal((await accepted).status(),202)
+  await id('approval-unknown').waitFor()
+  assert.equal(await id('approval-mail').count(),0)
+  computer='c'
+  await open('mail')
+  await id('private-changed-Mail').click()
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
+  await id('approval-unknown').waitFor()
+  await id('compose-mail').click()
+  await id('cancel-mail').click()
+  await id('cancel-mail').click()
+  await id('approval-unknown').waitFor()
+  assert.equal(await id('approval-mail').count(),0)
+  assert.equal(approvals,2)
   owner='offline'
   await open('files')
   await id('private-retry-Files').waitFor()
   assert.equal(await id('body-Mail').count(),0)
   owner='first'
   await id('private-retry-Files').click()
-  await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One.md'}).waitFor()
+  await open('textures')
+  await id('edit-Textures').click()
+  await id('texture-source').fill('Local edit')
   computer='second'
   await open('files')
   await id('private-changed-Files').waitFor()
+  await open('textures')
+  assert.equal(await id('texture-source').count(),0)
+  await id('discard-elsewhere').click()
+  await id('discard-elsewhere').click()
+  await id('private-changed-Textures').click()
+  await id('item-Textures-0').waitFor()
+  await open('files')
   assert.equal(await id('body-Mail').count(),0)
   assert.equal(await id('item-Files-0').count(),0)
   await id('private-changed-Files').click()
@@ -73,15 +238,37 @@ export async function workspaceCheck(page,base){
   await id('item-Files-1').filter({hasText:'Large.md'}).click()
   await id('frame-Files').getByText('Could not open this item.',{exact:false}).waitFor()
   assert.equal(await id('body-Files').count(),0)
-  responses['/api/texture/revisions/r']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
+  responses['/api/texture/revisions/next']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
   await open('notebook')
   await id('private-changed-My notebook').click()
   await id('frame-My notebook').getByText('Could not open this item.',{exact:false}).waitFor()
   assert.equal(await id('body-My notebook').count(),0)
+  await open('mail')
+  await id('private-changed-Mail').click()
+  await id('compose-mail').click()
+  await id('mail-to').fill('to@example.invalid')
+  await id('mail-body').fill('Old account')
+  await id('save-mail').click()
+  await saving.promise
   owner='next'
   await open('files')
   await id('item-Files-0').filter({hasText:'Notes'}).waitFor()
   assert.equal(await id('body-Mail').count(),0)
+  await open('mail')
+  await id('compose-mail').click()
+  await id('mail-to').fill('next@example.invalid')
+  await id('mail-body').fill('New account')
+  assert.equal(await id('save-mail').isDisabled(),true)
+  const readback=page.waitForResponse(r=>r.url().endsWith('/drafts/draft1'))
+  releaseSave.resolve()
+  await readback
+  await open('files')
+  await open('mail')
+  assert.equal(await id('mail-body').inputValue(),'New account')
+  assert.equal(await id('save-mail').isEnabled(),true)
+  assert.equal(await page.getByText(/Save unconfirmed/).count(),0)
+  assert.equal(saves,2)
+  assert.equal(approvals,2)
   owner=''
   await open('files')
   await id('private-signin-Files').waitFor()

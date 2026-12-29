@@ -71,9 +71,11 @@ type textureCreateDocResponse struct {
 }
 
 type textureOpenFileRequest struct {
-	SourcePath     string `json:"source_path"`
-	Title          string `json:"title"`
-	InitialContent string `json:"initial_content"`
+	ExpectedOwner    string `json:"expected_owner,omitempty"`
+	ExpectedComputer string `json:"expected_computer,omitempty"`
+	SourcePath       string `json:"source_path"`
+	Title            string `json:"title"`
+	InitialContent   string `json:"initial_content"`
 }
 
 type textureOpenFileResponse struct {
@@ -210,6 +212,7 @@ const (
 // POST /api/texture/documents/{id}/revisions. The public route always creates
 // user-authored revisions.
 type textureCreateRevisionRequest struct {
+	ExpectEmpty              bool            `json:"expect_empty,omitempty"`
 	Content                  string          `json:"content"`
 	BodyDoc                  json.RawMessage `json:"body_doc,omitempty"`
 	SourceEntities           json.RawMessage `json:"source_entities,omitempty"`
@@ -223,6 +226,7 @@ type textureCreateRevisionRequest struct {
 
 // textureRevisionResponse is the JSON response for revision-related endpoints.
 type textureRevisionResponse struct {
+	OwnerLiteral        bool                                `json:"owner_literal,omitempty"`
 	RevisionID          string                              `json:"revision_id"`
 	DocID               string                              `json:"doc_id"`
 	OwnerID             string                              `json:"owner_id"`
@@ -631,6 +635,14 @@ func (h *Handler) HandleTextureOpenFile(w http.ResponseWriter, r *http.Request) 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return
+	}
+	// These fields can only restrict the authenticated request. Refuse
+	// before alias lookup or file access, including on an unbound runtime.
+	if r.URL.Path == "/api/texture/files/open-scoped" || req.ExpectedOwner != "" || req.ExpectedComputer != "" {
+		if req.ExpectedOwner == "" || req.ExpectedOwner != ownerID || req.ExpectedComputer == "" || h.Core == nil || req.ExpectedComputer != h.Core.TextureComputerID() {
+			writeAPIJSON(w, http.StatusConflict, apiError{Error: "account or computer changed"})
+			return
+		}
 	}
 	sourcePath := contentowner.NormalizeSourcePath(req.SourcePath)
 	if sourcePath == "" {
@@ -1171,7 +1183,7 @@ func (h *Handler) handleTextureCreateRevision(w http.ResponseWriter, r *http.Req
 	// The editor's body save is the edit case of the one revise call.
 	receipt, err := h.reviseDocument(ownerTextContext(r.Context(), r), ReviseRequest{
 		OwnerID: ownerID, DocID: docID, ClientRequestID: strings.TrimSpace(req.IdempotencyKey),
-		BaseRevisionID: req.ParentRevisionID,
+		BaseRevisionID: req.ParentRevisionID, expectEmpty: req.ExpectEmpty,
 		Body: &ReviseBody{
 			Content: req.Content, BodyDoc: req.BodyDoc, SourceEntities: req.SourceEntities,
 			Citations: req.Citations, Metadata: req.Metadata,
@@ -1312,6 +1324,7 @@ func (h *Handler) textureDocumentResponse(ctx context.Context, doc types.Documen
 
 func revisionResponseFromRecord(rev types.Revision) textureRevisionResponse {
 	return textureRevisionResponse{
+		OwnerLiteral:     store.IsOwnerLiteralRevision(rev),
 		RevisionID:       rev.RevisionID,
 		DocID:            rev.DocID,
 		OwnerID:          rev.OwnerID,
