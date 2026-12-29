@@ -107,3 +107,13 @@ test('flat owner document responses hide archived rows on list and direct reads'
  await expect(run('a','c','Textures','doc:a')).rejects.toThrow()
  expect(reads).not.toContain('/api/texture/revisions/ar')
 })
+test('Markdown preview keeps literal source, code and tables and emits only safe HTTPS references',async()=>{
+ const source='# Title\n\n- Milk\n\n> Quoted\n\n```\n# literal\n```\n\nA|B\n---|---\n1|2\n\n[Site](https://example.org/story) [Unsafe](javascript:foo) [Login](https://user@example.org)'
+ const {run}=fixture({'/api/files/a.md?disposition=inline':new Response(source)})
+ const page=await run('a','c','Files','file:/a.md')
+ expect(page.body).toBe(source)
+ expect(page.preview.map(b=>b.kind)).toEqual(['h','li','quote','code','table','p','link'])
+ expect(page.preview[3].text).toBe('# literal')
+ expect(page.preview[4].text).toContain('1')
+ expect(page.preview.at(-1)?.href).toBe('https://example.org/story')
+})

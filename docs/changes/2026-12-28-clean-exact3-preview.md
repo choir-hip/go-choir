@@ -985,3 +985,13 @@ The first combined run restored identical live Paper pixels and left zero
 launcher copies. Required lane run 52455778135 passed. The five new private
 views and parent navigation are separate fixture results. Check flat owner
 responses for both list filtering and direct refusal before reading a revision.
+
+### Reading Markdown in private windows
+
+A document opened as uninterrupted source text. Share the existing
+reader's Markdown parser across clients. Preview headings, paragraphs,
+lists, quoted material, code and table rows. Keep source one action away.
+Display HTTPS destinations with their hosts. Never fetch embedded images
+or interpret HTML. Reject credential-bearing and unsafe links. Test
+source fidelity, switching documents, code fences and link destinations.
+Orange, revert the shared extraction and preview to restore plain text.

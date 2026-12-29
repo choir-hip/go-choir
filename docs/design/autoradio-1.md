@@ -50,7 +50,7 @@ screen with a Texture label does not establish this.
 
 | Surface | First design to try | What a reviewer should be able to do |
 |---|---|---|
-| Texture writing | Open directly into a quiet writing surface. Keep title and save state visible. Reveal history, preview and publishing when needed. | Type offline, leave immediately, reopen the same draft and return to the caret. Show local durability separately from sync and publication. |
+| Texture writing | Open directly into a quiet writing surface. Keep title and save state visible. Keep Markdown source and the reading preview in the same window. Show the host beside references and leave images unloaded until chosen. Reveal history and publishing when needed. | Type offline, leave immediately, reopen the same draft and return to the caret. Show local durability separately from sync and publication. |
 | Chat | Open beside the article or selection with the subject visible. Expand into a thread without replacing the draft. | Change tracks while a reply arrives and still know which passage it answers. Retry a failed send once without duplicating it. |
 | Settings | Group by the task a person wants to do. Show current values in the list and give every nested page a visible Back action. | Open a deep setting, change it and return to the same row. A direct link with no history returns to its logical parent. |
 | Onboarding and models | Let a visitor listen first. Ask for setup at the action that needs it. Show the current model, what it does and whether it is usable before advanced options. | Skip setup, resume it later and recover from an unavailable model without losing choices or exposing credentials. |

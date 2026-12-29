@@ -205,7 +205,8 @@ type Viewport = {
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
-type LibraryPage = { ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type LibraryBlock = { kind: string, level: number, text: string, href: string }
+type LibraryPage = { preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -2330,6 +2331,9 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
           text "◢" color=accent font-size=14 pointer-events="none"
 
 component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+  state showingSource = false
+  action toggleSource:
+    showingSource = !showingSource
   derive history = visit.trail
   state search = ""
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
@@ -2342,12 +2346,15 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
       save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
-      search = ""
+      showingSource = false
+    search = ""
   action previousItem:
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
+    showingSource = false
     search = ""
   action switchComputer:
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
+    showingSource = false
     search = ""
   action loadAgain:
     check()
@@ -2379,9 +2386,27 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
       else:
         if listing.rows.length > 0 && listing.body == "":
           input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
+        if listing.preview.length > 0:
+          button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
         scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
           column width="100%" gap=8 padding-bottom=180:
-            if listing.body != "":
+            if listing.preview.length > 0 && !showingSource:
+              column width="100%" max-width=720 gap=14 testId=`body-${area}`:
+                for part, i in listing.preview key=i:
+                  if part.kind == "h":
+                    text part.text role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
+                  elif part.kind == "link":
+                    link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
+                      text part.text font-size=16 overflow-wrap="anywhere"
+                  elif part.kind == "rule":
+                    box width="100%" height=1 background-color=muted
+                  elif part.kind == "code" || part.kind == "table":
+                    text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
+                  elif part.kind == "quote":
+                    text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+                  else:
+                    text part.text color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
+            elif listing.body != "":
               text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
             elif matches.length == 0:
               text (search == "" ? "No items here." : "No matches.") color=muted

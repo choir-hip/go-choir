@@ -1,8 +1,28 @@
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
 import {blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
+import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
+
+type Preview={kind:string,text:string,level:number,href:string}
+function markdown(source:string):Preview[]{
+  const output:Preview[]=[]
+  for(const block of mdBlocks(source)){
+    const {kind,level}=block
+    const parts=kind==='code'?[]:inlineParts(block.text,'p')
+    const text=kind==='code'?block.text:kind==='table'?block.rows.map(row=>row.join('  |  ')).join('\n'):
+      (block.marker?block.marker+' ':'')+parts.map(p=>p.text).join('')
+    output.push({kind,level,text,href:''})
+    for(const part of parts)if(part.kind==='link'){
+      try{
+        const url=new URL(part.href)
+        if(url.protocol==='https:'&&!url.username&&!url.password)output.push({kind:'link',level:0,text:part.text+' · '+url.host,href:url.href})
+      }catch{/* Preserve the label as text. */}
+    }
+  }
+  return output
+}
 type Item={key:string,title:string,detail:string}
-type Page={computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 function segment(id:string){
@@ -51,7 +71,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
-    const result:Page={computer,title:area,body:'',rows:[],more:''}
+    const result:Page={preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
@@ -69,6 +89,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
       }
       result.body=rev.content||'Empty document'
+      result.preview=markdown(rev.content)
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
     if((area==='Textures'||area==='My notebook')&&key.startsWith('revision:')){
@@ -128,6 +149,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         const kind=kindOf(result.title,false)
         if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
         else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
+        if(kind==='markdown')result.preview=markdown(result.body)
       }else{
         const entries=await json(endpoint)
         if(!Array.isArray(entries))return refusal()
