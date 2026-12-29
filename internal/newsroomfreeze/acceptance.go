@@ -1,6 +1,7 @@
 package newsroomfreeze
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -38,9 +39,11 @@ func sealAcceptanceReport(rep AcceptanceReport) (AcceptanceReport, error) {
 	return rep, nil
 }
 
-// VerifyAcceptanceReport verifies the sealed digest and mandatory invariants
-// of a serialized AcceptanceReport against manifest.
-func VerifyAcceptanceReport(rep AcceptanceReport, manifest Manifest) error {
+// validateAcceptanceReportShape verifies structural shape, required fields,
+// and self-digest of an AcceptanceReport. It is private because a serialized
+// report must NEVER be trusted without recomputing from source inputs and an
+// independent external custody authority via VerifyAcceptanceReport.
+func validateAcceptanceReportShape(rep AcceptanceReport, manifest Manifest) error {
 	if rep.Schema != AcceptanceReportSchema {
 		return fmt.Errorf("acceptance report schema = %q, want %q", rep.Schema, AcceptanceReportSchema)
 	}
@@ -74,6 +77,35 @@ func VerifyAcceptanceReport(rep AcceptanceReport, manifest Manifest) error {
 	}
 	if sha256Hex(raw) != rep.AcceptanceSHA256 {
 		return fmt.Errorf("acceptance report digest mismatch")
+	}
+	return nil
+}
+
+// VerifyAcceptanceReport enforces the SINGLE trust boundary for serialized
+// AcceptanceReports: it reruns EvaluateAcceptance(in, authority) from verified
+// source inputs and the independent external custody authority, then requires
+// canonical byte-for-byte equality with the recomputed AcceptanceReport.
+func VerifyAcceptanceReport(rep AcceptanceReport, in AcceptanceInputs, authority CustodyAnchorVerifier) error {
+	recomputed, err := EvaluateAcceptance(in, authority)
+	if err != nil {
+		return fmt.Errorf("verify acceptance report via EvaluateAcceptance: %w", err)
+	}
+	if err := validateAcceptanceReportShape(rep, in.Manifest); err != nil {
+		return err
+	}
+	if rep.AcceptanceSHA256 != recomputed.AcceptanceSHA256 {
+		return fmt.Errorf("acceptance report digest %s does not match recomputed %s", rep.AcceptanceSHA256, recomputed.AcceptanceSHA256)
+	}
+	gotRaw, err := json.Marshal(rep)
+	if err != nil {
+		return fmt.Errorf("marshal acceptance report: %w", err)
+	}
+	wantRaw, err := json.Marshal(recomputed)
+	if err != nil {
+		return fmt.Errorf("marshal recomputed acceptance report: %w", err)
+	}
+	if !bytes.Equal(gotRaw, wantRaw) {
+		return fmt.Errorf("acceptance report does not match canonical recomputed report")
 	}
 	return nil
 }
@@ -237,7 +269,7 @@ func EvaluateAcceptance(in AcceptanceInputs, authority CustodyAnchorVerifier) (A
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
-	if err := VerifyAcceptanceReport(sealed, in.Manifest); err != nil {
+	if err := validateAcceptanceReportShape(sealed, in.Manifest); err != nil {
 		return AcceptanceReport{}, err
 	}
 	return sealed, nil

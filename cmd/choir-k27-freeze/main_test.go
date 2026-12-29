@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
 )
@@ -391,6 +392,68 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		t.Fatalf("blind-pack left orphan commitment behind on existing key refusal")
 	}
 
+	// 1b. Pre-existing --commitment-out MUST NOT be overwritten or removed (even if --packet-out would fail)!
+	preCommPath := filepath.Join(tmp, "preexisting-comm.json")
+	if err := os.WriteFile(preCommPath, []byte("preexisting-commitment-content"), 0o644); err != nil {
+		t.Fatalf("seed preexisting commitment: %v", err)
+	}
+	preCommKey := filepath.Join(tmp, "precomm-key.json")
+	preCommPkt := filepath.Join(tmp, "precomm-pkt.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", preCommPkt, "--key-out", preCommKey, "--commitment-out", preCommPath,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly overwrote pre-existing --commitment-out")
+	}
+	if raw, err := os.ReadFile(preCommPath); err != nil || string(raw) != "preexisting-commitment-content" {
+		t.Fatalf("pre-existing --commitment-out was modified or removed: err=%v content=%q", err, string(raw))
+	}
+	if _, err := os.Lstat(preCommKey); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack created --key-out despite pre-existing --commitment-out")
+	}
+	if _, err := os.Lstat(preCommPkt); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack created --packet-out despite pre-existing --commitment-out")
+	}
+
+	// 1c. Pre-existing --packet-out MUST NOT be overwritten or removed!
+	prePktPath := filepath.Join(tmp, "preexisting-pkt.json")
+	if err := os.WriteFile(prePktPath, []byte("preexisting-packet-content"), 0o644); err != nil {
+		t.Fatalf("seed preexisting packet: %v", err)
+	}
+	prePktKey := filepath.Join(tmp, "prepkt-key.json")
+	prePktComm := filepath.Join(tmp, "prepkt-comm.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", prePktPath, "--key-out", prePktKey, "--commitment-out", prePktComm,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly overwrote pre-existing --packet-out")
+	}
+	if raw, err := os.ReadFile(prePktPath); err != nil || string(raw) != "preexisting-packet-content" {
+		t.Fatalf("pre-existing --packet-out was modified or removed: err=%v content=%q", err, string(raw))
+	}
+	if _, err := os.Lstat(prePktKey); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack created --key-out despite pre-existing --packet-out")
+	}
+	if _, err := os.Lstat(prePktComm); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack created --commitment-out despite pre-existing --packet-out")
+	}
+
+	// 1d. Stale account-usage help text must NOT claim account-usage produces acceptance reports!
+	stdout.Reset()
+	stderr.Reset()
+	_ = run([]string{"account-usage", "--help"}, &stdout, &stderr)
+	if strings.Contains(stderr.String(), "required for acceptance report") {
+		t.Fatalf("account-usage --help still carries stale acceptance-report wording:\n%s", stderr.String())
+	}
+
 	// 2. Existing symlink (even dangling!) at --key-out MUST be REFUSED and target untouched!
 	danglingTarget := filepath.Join(tmp, "dangling-target.json")
 	symlinkKeyPath := filepath.Join(tmp, "symlink-key.json")
@@ -550,5 +613,217 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 	}
 	if numCut.EditionID != "1" || numCut.EditionIndex != 0 {
 		t.Fatalf("cut --edition 1 resolved to EditionID=%q EditionIndex=%d, want EditionID=\"1\" EditionIndex=0", numCut.EditionID, numCut.EditionIndex)
+	}
+}
+
+func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testing.T) {
+	tmp := t.TempDir()
+	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	end := start.Add(7 * 24 * time.Hour)
+
+	var arrivals []newsroomfreeze.ArrivalRecord
+	var editions []newsroomfreeze.EditionCutoff
+	var monitoring []newsroomfreeze.DayMonitoringStatus
+	var backlog []newsroomfreeze.BacklogSample
+	var usageRecs []newsroomfreeze.UsageRecord
+
+	for day := 0; day < 7; day++ {
+		dayStart := start.Add(time.Duration(day) * 24 * time.Hour)
+		dayStr := dayStart.Format("2006-01-02")
+		monitoring = append(monitoring, newsroomfreeze.DayMonitoringStatus{
+			Day: dayStr, Status: newsroomfreeze.MonitoringObserved,
+		})
+		arrived := dayStart.Add(2 * time.Hour)
+		avail := arrived.Add(5 * time.Minute)
+		arrivals = append(arrivals, newsroomfreeze.ArrivalRecord{
+			DeliveryID: fmt.Sprintf("del-d%d", day+1), CaptureID: fmt.Sprintf("cap-d%d", day+1),
+			SourceID: "rss:wire-alpha", PublisherKey: "alpha.example",
+			URL: fmt.Sprintf("https://alpha.example/story-%d", day+1),
+			Title: fmt.Sprintf("Day %d report", day+1), Body: fmt.Sprintf("Verified public report for day %d.", day+1),
+			Entities: []string{"entity:city:geneva"}, Labels: []string{"world_untrusted"},
+			EvidenceVerified: true, AttributionStatus: "resolved", RelayKind: "original",
+			SourceStatus: "registered", SearchProvenanceKnown: true,
+			ArrivedAt: arrived.Format(time.RFC3339), AvailableAt: avail.Format(time.RFC3339),
+		})
+		editions = append(editions, newsroomfreeze.EditionCutoff{
+			EditionID: fmt.Sprintf("ed-day-%d", day+1),
+			Clock:     dayStart.Add(12 * time.Hour).Format(time.RFC3339),
+		})
+		backlog = append(backlog, newsroomfreeze.BacklogSample{
+			At: dayStart.Add(3 * time.Hour).Format(time.RFC3339), QueueDepth: 1, QueueWaitMS: 120,
+		})
+		usageRecs = append(usageRecs, newsroomfreeze.UsageRecord{
+			RecordID: fmt.Sprintf("u-emb-d%d", day+1), ArmID: "candidate",
+			OccurredAt: dayStart.Add(3 * time.Hour).Format(time.RFC3339),
+			Stage: newsroomfreeze.StageEmbedding, Provider: "local",
+			RequestedModel: "embeddinggemma-2", ServedModel: "embeddinggemma-2",
+			Status: newsroomfreeze.StatusSucceeded, Attempt: 1, InputTokens: 500, LatencyMS: 40,
+		})
+	}
+	usageRecs = append(usageRecs,
+		newsroomfreeze.UsageRecord{
+			RecordID: "u-b1", ArmID: "candidate", OccurredAt: "2026-12-20T05:00:00Z",
+			Stage: newsroomfreeze.StageBeatDecision, Provider: "bedrock",
+			RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5",
+			Status: newsroomfreeze.StatusSucceeded, Attempt: 1, InputTokens: 1000, OutputTokens: 200, LatencyMS: 400,
+			DecisionID: "b1", EditionID: "ed-day-1",
+		},
+		newsroomfreeze.UsageRecord{
+			RecordID: "u-f1", ArmID: "candidate", OccurredAt: "2026-12-20T06:00:00Z",
+			Stage: newsroomfreeze.StageFrontDecision, Provider: "bedrock",
+			RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5",
+			Status: newsroomfreeze.StatusSucceeded, Attempt: 1, InputTokens: 1200, OutputTokens: 250, LatencyMS: 450,
+			DecisionID: "f1", EditionID: "ed-day-1",
+		},
+	)
+
+	intake := newsroomfreeze.IntakeStream{
+		Schema: newsroomfreeze.IntakeSchema,
+		Scope: newsroomfreeze.FreezeScope{
+			Environment: "staging-holdout-fixture", ComputerID: "computer-paper", OwnerScope: "public-autopaper",
+		},
+		WindowClass: newsroomfreeze.WindowHoldout7D,
+		WindowStart: start.Format(time.RFC3339), WindowEnd: end.Format(time.RFC3339),
+		BaselineSHA:   "7233599a9e3b4d17453fba419cb8b0675db59261",
+		PrivacyStatus: newsroomfreeze.PrivacySanitizedPublic,
+		JudgeVersions: map[string]string{"event_join": "~typesafe/jev-1.14"},
+		ModelVersions: map[string]string{
+			"baseline":  "opencode-go/iceman-contributor-free",
+			"candidate": "bedrock/us.anthropic.claude-haiku-5-5",
+		},
+		Beats:        []newsroomfreeze.BeatSpec{{Slug: "world", Label: "World"}},
+		CostSchedule: newsroomfreeze.DefaultAuthorizedCostSchedule(),
+		Rubric: newsroomfreeze.LabelRubric{
+			RubricVersion: "k27-holdout-rubric-v1", MinInformativeSample: 1, MinLabelersPerItem: 2,
+			AllowedSections: []string{"world"}, UncertaintyMethod: "bootstrap-1000-cluster-by-incident",
+		},
+		DayMonitoring: monitoring, Arrivals: arrivals, Editions: editions,
+	}
+
+	writeJSON := func(p string, v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", p, err)
+		}
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	intakePath := filepath.Join(tmp, "intake.json")
+	manifestPath := filepath.Join(tmp, "manifest.json")
+	canonPath := filepath.Join(tmp, "canon.json")
+	decisionsPath := filepath.Join(tmp, "decisions.json")
+	usagePath := filepath.Join(tmp, "usage.json")
+	armsPath := filepath.Join(tmp, "arms.json")
+	packetPath := filepath.Join(tmp, "packet.json")
+	keyPath := filepath.Join(tmp, "key.json")
+	commitmentPath := filepath.Join(tmp, "commitment.json")
+	labelsPath := filepath.Join(tmp, "labels.json")
+	receiptPath := filepath.Join(tmp, "receipt.json")
+	acceptOutPath := filepath.Join(tmp, "acceptance.json")
+
+	writeJSON(intakePath, intake)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"freeze", "--intake", intakePath, "--out", manifestPath, "--canonical-out", canonPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("freeze 7d holdout failed: %s", stderr.String())
+	}
+	rawM, _ := os.ReadFile(manifestPath)
+	m, err := newsroomfreeze.ParseManifestJSON(rawM)
+	if err != nil {
+		t.Fatalf("parse manifest: %v", err)
+	}
+
+	decisions := []newsroomfreeze.ModelDecision{
+		{
+			ID: "b1", Desk: "world", Edition: 0, Previous: "", Basis: []string{"cap-d1"},
+			Change: "Day 1 report.", Significance: "Public update.", Prediction: "Follow-up arrives.",
+			P: 0.6, Due: "2026-12-21T12:00:00Z", Response: "Nominate Geneva.",
+			Nominate: []string{"geneva"}, Settle: map[string]newsroomfreeze.Settlement{}, UsageIDs: []string{"u-b1"},
+		},
+		{
+			ID: "f1", Desk: "front", Edition: 0, Previous: "", Basis: []string{"cap-d1"},
+			Change: "World nominated Geneva.", Significance: "Top story.", Prediction: "Corroboration arrives.",
+			P: 0.6, Due: "2026-12-21T12:00:00Z", Response: "Lead Geneva.",
+			Nominations: []string{"b1"}, Order: []string{"geneva"}, Omitted: map[string]string{},
+			Settle: map[string]newsroomfreeze.Settlement{}, UsageIDs: []string{"u-f1"},
+		},
+	}
+	usage := newsroomfreeze.UsageLedger{
+		Schema: newsroomfreeze.UsageLedgerSchema, ManifestSHA256: m.ManifestSHA256, ArmID: "candidate",
+		SourceCoverage: newsroomfreeze.AllCompleteSourceCoverage(), DayMonitoring: monitoring,
+		BacklogSamples: backlog, Records: usageRecs,
+	}
+	arms := []newsroomfreeze.ArmEditionOutput{{
+		ArmID: "candidate", EditionID: "ed-day-1",
+		Items: []newsroomfreeze.ArmStoryItem{{
+			ItemKey: "k1", StoryID: "s1", PlacementRank: 1, IsLead: true, PrimarySection: "world",
+			Title: "Geneva talks", Body: "Verified report.", CitedCaptures: []string{"cap-d1"},
+		}},
+	}}
+	writeJSON(decisionsPath, decisions)
+	writeJSON(usagePath, usage)
+	writeJSON(armsPath, arms)
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", packetPath, "--key-out", keyPath, "--commitment-out", commitmentPath,
+	}, &stdout, &stderr); code != 0 {
+		t.Fatalf("blind-pack 7d failed: %s", stderr.String())
+	}
+	rawPkt, _ := os.ReadFile(packetPath)
+	pkt, _ := newsroomfreeze.ParseBlindPacketJSON(rawPkt)
+	labelsSub := newsroomfreeze.BlindLabelSubmission{
+		PacketSHA256: pkt.PacketSHA256, UnblindedAt: "2026-12-28T12:00:00Z", Rubric: m.Rubric,
+		Labels: []newsroomfreeze.BlindLabel{
+			{BlindItemID: pkt.Items[0].BlindItemID, LabelerID: "ann-1", IncidentID: "inc-geneva", SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(true), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
+			{BlindItemID: pkt.Items[0].BlindItemID, LabelerID: "ann-2", IncidentID: "inc-geneva", SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(true), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
+		},
+	}
+	writeJSON(labelsPath, labelsSub)
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{
+		"seal-labels", "--manifest", manifestPath, "--intake", canonPath,
+		"--packet", packetPath, "--commitment", commitmentPath, "--labels", labelsPath,
+		"--sealed-at", "2026-12-28T11:00:00Z", "--receipt-out", receiptPath,
+	}, &stdout, &stderr); code != 0 {
+		t.Fatalf("seal-labels 7d failed: %s", stderr.String())
+	}
+
+	// Valid certified 7-day holdout + audited decisions + blind inputs via offline CLI
+	// MUST pass all offline checks and STILL withhold eligibility specifically because
+	// no independent external custody anchor authority is available!
+	stdout.Reset()
+	stderr.Reset()
+	code := run([]string{
+		"evaluate-acceptance", "--manifest", manifestPath, "--intake", canonPath,
+		"--decisions", decisionsPath, "--usage", usagePath,
+		"--packet", packetPath, "--key", keyPath, "--commitment", commitmentPath,
+		"--receipt", receiptPath, "--labels", labelsPath, "--out", acceptOutPath,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("evaluate-acceptance unexpectedly exited 0 without external custody anchor authority")
+	}
+	rawAcc, err := os.ReadFile(acceptOutPath)
+	if err != nil {
+		t.Fatalf("read withheld acceptance report: %v", err)
+	}
+	acc, err := newsroomfreeze.ParseAcceptanceReportJSON(rawAcc)
+	if err != nil {
+		t.Fatalf("parse withheld acceptance report: %v", err)
+	}
+	if acc.Schema != newsroomfreeze.AcceptanceReportSchema ||
+		acc.AcceptanceEligible ||
+		acc.NonAcceptanceReason != "external_custody_anchor_authority_unavailable" ||
+		acc.DecisionAudit == nil || acc.LabelAudit == nil || acc.UsageReport == nil ||
+		acc.UsageReport.PerCorrectlyCoveredIncident == nil ||
+		acc.UsageReport.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 1 {
+		t.Fatalf("unexpected withheld 7-day acceptance report: %+v", acc)
 	}
 }
