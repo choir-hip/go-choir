@@ -1104,9 +1104,10 @@ component App:
     let code = failed(written) ? "unknown" : (written?.state ?? "unknown")
     let resultDoc = failed(written) ? "" : (written?.id ?? "")
     let ok = code == "saved"
+    let creating = drafts.filter(d => d.address == address && d.doc == "").length > 0
     if drafts.filter(d => d.address == address && d.owner == savingOwner && d.computer == savingComputer).length > 0:
       drafts = drafts.map(d => d.address != address ? d : Writing(address=d.address, owner=d.owner, computer=d.computer, doc=(resultDoc == "" ? d.doc : resultDoc), base=(ok ? (written?.revision ?? "") : d.base), words=d.words, synced=(ok ? snapshot : d.synced), problem=(ok ? "" : code), leave=(ok ? d.leave : "")))
-      if resultDoc != "" && (ok || code == "conflict" || drafts.filter(d => d.address == address && d.doc == "").length > 0):
+      if resultDoc != "" && (ok || code == "conflict" || creating):
         privateWindows = privateWindows.map(v => v.address == address ? LibraryVisit(slot=v.slot, label=((written?.title ?? "") == "" ? v.label : (written?.title ?? "")), address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + resultDoc] : v.trail)) : (v.address == "Textures" && address != "Textures" && v.trail.length == 0 ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v))
     savingAddress = ""
     written = none
