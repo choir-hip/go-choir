@@ -198,9 +198,7 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 	if err = s.ensureCaptureResolutionTable(ctx); err != nil {
 		return
 	}
-	if err = s.ensureCaptureReadinessTable(ctx); err != nil {
-		return
-	}
+	hasReadiness := s.captureReadinessTableExists(ctx)
 	args := []any{embedder.ModelHash, owner, computer}
 	cond := ""
 	if !since.IsZero() {
@@ -208,13 +206,18 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 		args = append(args, since.UTC())
 	}
 	args = append(args, readyScanMax+1)
+	readinessCols := `, NULL::timestamptz, NULL::timestamptz, ''`
+	readinessJoin := ``
+	if hasReadiness {
+		readinessCols = `, cr.ingested_at, cr.ready_at, COALESCE(cr.ready_reason, '')`
+		readinessJoin = `
+		LEFT JOIN ` + captureReadinessTable + ` cr ON cr.capture_id = v.capture_id`
+	}
 	q := `SELECT v.capture_id, v.title, v.host, v.language, v.fetched_at,
 			vc.capture_id IS NOT NULL AS has_vec, (vc.capture_id IS NOT NULL AND vc.embedding IS NULL) AS refused,
-			` + vecCaptureEligibleSQL + ` AS eligible,
-			cr.ingested_at, cr.ready_at, COALESCE(cr.ready_reason, '')
+			` + vecCaptureEligibleSQL + ` AS eligible` + readinessCols + `
 		FROM ` + captureIndexTable + ` v
-		LEFT JOIN ` + vecCaptureTable + ` vc ON vc.capture_id = v.capture_id AND vc.model = ?
-		LEFT JOIN ` + captureReadinessTable + ` cr ON cr.capture_id = v.capture_id
+		LEFT JOIN ` + vecCaptureTable + ` vc ON vc.capture_id = v.capture_id AND vc.model = ?` + readinessJoin + `
 		WHERE v.owner_id = ? AND v.computer_id = ?` + cond + `
 			AND EXISTS (SELECT 1 FROM og_objects o WHERE o.canonical_id = v.capture_id AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = '')
 			AND NOT EXISTS (SELECT 1 FROM ` + captureResolutionTable + ` r WHERE r.capture_id = v.capture_id)

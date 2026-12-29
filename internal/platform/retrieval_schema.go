@@ -294,8 +294,10 @@ type retrievalSchemaState struct {
 	captureResolutionReady atomic.Bool
 	// captureReadinessReady: capture_readiness exists (capture_readiness.go).
 	captureReadinessReady atomic.Bool
+	captureReadinessMu    sync.Mutex
 	// embeddingUsageReady: embedding_usage_records exists (embedding_usage.go).
 	embeddingUsageReady atomic.Bool
+	embeddingUsageMu    sync.Mutex
 	// edgesIndexBuilding: a build of idx_og_edges_to_kind_created is running.
 	edgesIndexBuilding atomic.Bool
 	// captureIndexComplete: every capture in og_objects is projected (the

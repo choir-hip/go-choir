@@ -754,12 +754,20 @@ func (s *Service) embedInputsBetween(ctx context.Context, shape string, inputs [
 }
 
 func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCallOpts, inputs []string, between func() error) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
-	emb := s.store.embedder()
-	if emb == nil {
-		return nil, nil, nil, fmt.Errorf("%w: no embedder configured", errEmbedderDown)
+	if len(inputs) == 0 {
+		return nil, nil, nil, nil
 	}
 	if baseOpts.Unit == "" {
 		baseOpts.Unit = EmbedderUnitBulk
+	}
+	emb := s.store.embedder()
+	if emb == nil {
+		unconfOpts := baseOpts
+		unconfOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
+		unconfOpts.Attempt = 1
+		unconfOpts.OwnerID, unconfOpts.ComputerID = homogeneousScope(baseOpts.ItemScopes, baseOpts.OwnerID, baseOpts.ComputerID)
+		_, uerr := s.store.embedWithUsage(ctx, nil, unconfOpts, inputs)
+		return nil, nil, nil, uerr
 	}
 	out = make([][]float32, len(inputs))
 	for start := 0; start < len(inputs); start += vectorBatch {
@@ -767,6 +775,9 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 		batchOpts := baseOpts
 		batchOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
 		batchOpts.Attempt = 1
+		if len(baseOpts.ItemScopes) == len(inputs) {
+			batchOpts.OwnerID, batchOpts.ComputerID = homogeneousScope(baseOpts.ItemScopes[start:end], "", "")
+		}
 		done := s.store.retrievalTimer(retrievalVectorEmbed)
 		vecs, err := s.store.embedWithUsage(ctx, emb, batchOpts, inputs[start:end])
 		done(baseOpts.Shape, end-start, err)
@@ -788,6 +799,10 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 		for i := start; i < end; i++ {
 			retryOpts := batchOpts
 			retryOpts.Attempt = 2
+			if len(baseOpts.ItemScopes) == len(inputs) {
+				retryOpts.OwnerID = baseOpts.ItemScopes[i].OwnerID
+				retryOpts.ComputerID = baseOpts.ItemScopes[i].ComputerID
+			}
 			one, err := s.store.embedWithUsage(ctx, emb, retryOpts, inputs[i:i+1])
 			if err == nil {
 				out[i] = one[0]
@@ -1513,19 +1528,50 @@ func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captur
 		}
 		return 0, skipped, len(norow), nil
 	}
-	inputs := make([]string, len(items))
-	scopeOwner, scopeComp := items[0].obj.OwnerID, items[0].obj.ComputerID
-	for i, it := range items {
-		inputs[i] = it.input
-		if it.obj.OwnerID != scopeOwner || it.obj.ComputerID != scopeComp {
-			scopeOwner, scopeComp = "", ""
-		}
+	// Partition pending captures by (owner_id, computer_id) before calling the
+	// embedder so multi-owner batches never produce unattributed embedding_usage
+	// rows that account purge cannot scrub. Single-owner batches stay one call.
+	type scopeKey struct {
+		owner, computer string
 	}
-	vecs, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
-		Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk, OwnerID: scopeOwner, ComputerID: scopeComp,
-	}, inputs, nil)
-	if err != nil {
-		return 0, skipped, 0, err
+	var scopeOrder []scopeKey
+	grouped := map[scopeKey][]int{}
+	for i, it := range items {
+		k := scopeKey{owner: strings.TrimSpace(it.obj.OwnerID), computer: strings.TrimSpace(it.obj.ComputerID)}
+		if _, ok := grouped[k]; !ok {
+			scopeOrder = append(scopeOrder, k)
+		}
+		grouped[k] = append(grouped[k], i)
+	}
+	vecs := make([][]float32, len(items))
+	refusals := map[int]string{}
+	failed := map[int]error{}
+	for _, k := range scopeOrder {
+		idxs := grouped[k]
+		gInputs := make([]string, len(idxs))
+		gScopes := make([]embedItemScope, len(idxs))
+		for j, idx := range idxs {
+			gInputs[j] = items[idx].input
+			gScopes[j] = embedItemScope{OwnerID: k.owner, ComputerID: k.computer}
+		}
+		gVecs, gRefusals, gFailed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
+			Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk,
+			OwnerID: k.owner, ComputerID: k.computer, ItemScopes: gScopes,
+		}, gInputs, nil)
+		if err != nil {
+			return 0, skipped, 0, err
+		}
+		for j, idx := range idxs {
+			if j < len(gVecs) {
+				vecs[idx] = gVecs[j]
+			}
+			if r, ok := gRefusals[j]; ok {
+				refusals[idx] = r
+			}
+			if fe, ok := gFailed[j]; ok {
+				failed[idx] = fe
+			}
+		}
 	}
 	out := norow
 	refused = len(norow)
@@ -1614,12 +1660,17 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 			})
 		}
 	}
+	// Record first vector readiness inside the same transaction via SAVEPOINT
+	// so normal writes commit vec_captures + capture_readiness atomically while
+	// any readiness table failure rolls back only the savepoint and never blocks
+	// vector storage.
 	if len(readyEvents) > 0 && s.retrievalState.captureReadinessReady.Load() {
-		if rerr := s.recordCaptureVectorReadyTx(ctx, tx, readyEvents); rerr != nil {
-			return rerr
-		}
+		s.recordCaptureVectorReadyTxSavepoint(ctx, tx, readyEvents)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return nil
 }
 
 // captureObjectsByIDAny reads capture objects by id whatever their scope (the
