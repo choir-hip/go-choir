@@ -1078,3 +1078,10 @@ history. On explicit continuation, re-read and validate the selected
 thread before dispatch and carry up to eight recent lines of 1,000 UTF-8
 bytes each, the handler limits. Do not include failed desk answers.
 Reject a changed identity before sending. Test the actual body and cursor.
+
+
+A second review found that the test acknowledged a save with unrelated
+readback text. Assert the actual saved state for cited and owner text,
+including CRLF and final line breaks. Preserve intentionally unused source
+IDs, reject missing entities, and never offer the same parent as a conflict
+resolution. A lifecycle refusal without a newer head needs a fresh check.
