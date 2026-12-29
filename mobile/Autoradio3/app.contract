@@ -4187,11 +4187,15 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   derive matches = orderedItems.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()) || row.terms.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
   state originalMessage = ""
-  derive canShowOriginal = web && area == "Mail" && keyNow.startsWith("message:") && bound && !pending(listing) && !failed(listing) && listing.ticket == ticket && listing.hasOriginal
+  derive canShowOriginal = web && area == "Mail" && keyNow.startsWith("message:") && bound && !listing.error && listing.ticket == ticket && listing.hasOriginal
   derive formattedMail = canShowOriginal && originalMessage == ticket
+  mutation formatted as shape MailOriginal
   action toggleOriginal:
-    originalMessage = formattedMail ? "" : ticket
-  resource formatted = originalMail(owner, computer, keyNow, ticket) when bound && web && area == "Mail" && originalMessage == ticket as shape MailOriginal else empty()
+    if formattedMail:
+      originalMessage = ""
+    elif canShowOriginal && !pending(formatted):
+      originalMessage = ticket
+      send formatted = originalMail(owner, computer, keyNow, ticket)
   state expandedQuotes: string[] = []
   action toggleQuote(index: number):
     let id = `${ticket}|${index}`
@@ -4468,12 +4472,12 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 if formattedMail:
                   if failed(formatted):
                     text "Original unavailable. Return to plain text." color=muted
-                  elif pending(formatted) || formatted.ticket != ticket:
+                  elif pending(formatted) || (formatted?.ticket ?? "") != ticket:
                     text "Loading original…" color=muted
                   else:
                     column width="100%" gap=6 testId="mail-original":
                       text "Remote images and links are disabled." color=muted font-size=13
-                      box testId=formatted.slot width="100%" height=520 flex-shrink=0
+                      box testId=(formatted?.slot ?? "") width="100%" height=520 flex-shrink=0
                 elif listing.panels.length > 0:
                   column width="100%" max-width=720 testId=`body-${area}`:
                     DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
