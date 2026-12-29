@@ -1738,3 +1738,8 @@ Chat follow-up (orange, revert). Neon reproduced clipped delivery recovery
 and answers starting below long questions. Test a short keyboard viewport,
 a long history and a long question. The first answer line and recovery
 action must be visible, without stealing focus or dropping the draft.
+
+Reading and writing (orange, revert). The shared file and revision viewer
+still offered a Markdown source mode. Remove that control and its state.
+Check the actual notebook, existing and new live editor, file links and
+immutable revision. Retain original-file download.

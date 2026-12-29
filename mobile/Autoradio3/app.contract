@@ -3159,9 +3159,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
     if bound && !pending(original) && listing.ticket == ticket:
       originalTicket = ticket
       send original = saveOriginal(owner, computer, area, keyNow)
-  state showingSource = false
-  action toggleSource:
-    showingSource = !showingSource
   derive history = visit.trail
   state search = ""
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
@@ -3181,19 +3178,16 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
       save(LibraryVisit(slot=visit.slot, label=(area == "Textures" && key.startsWith("doc:") ? (match listing.rows.filter(item => item.key == key).at(0) { case some(item) => item.title, case none => "" }) : visit.label), address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
-      showingSource = false
     search = ""
   action changeChapter(key: string):
     if bound && listing.ticket == ticket && keyNow.startsWith("chapter:"):
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
   action previousItem:
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
-    showingSource = false
     search = ""
   action switchComputer:
     resetEdit()
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]), false)
-    showingSource = false
     search = ""
   action loadAgain:
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
@@ -3374,23 +3368,20 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
           else:
             scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
               column width="100%" gap=8 padding-bottom=18 max-width=720 margin="0px auto":
-                if (web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")) || (listing.preview.length > 0 && listing.body != ""):
+                if web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:"):
                   row width="100%" align-items="center" gap=18 flex-wrap="wrap":
-                    if listing.preview.length > 0 && listing.body != "":
-                      button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
-                    if web && keyNow.startsWith("file:"):
-                      if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
-                        button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
-                      button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-                      if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
-                        text "This file is too large to download in this browser." color=muted
-                      elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
-                        text "Could not download this file. Check your connection and refresh." color=muted
+                    if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
+                      button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
+                    button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                    if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
+                      text "This file is too large to download in this browser." color=muted
+                    elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                      text "Could not download this file. Check your connection and refresh." color=muted
                 if area == "Mail" && !mailbox:
                   text listing.title class=readClass color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
                   if listing.envelope != "":
                     text listing.envelope testId="mail-envelope" color=muted font-size=14 line-height=1.4 white-space="pre-wrap" overflow-wrap="anywhere"
-                if listing.preview.length > 0 && !showingSource:
+                if listing.preview.length > 0:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:
                       if part.runs.length > 0:
