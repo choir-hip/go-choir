@@ -33,3 +33,13 @@ and timing to anonymous health readers. Regression requirement: a blocked
 writer with known losses must keep that evidence in its operator snapshot
 while GET /health omits the entire writer object. No budget, credential,
 drain or dispatch semantics should change.
+
+### Combined release review
+
+Helium reviewed 4c813631ee through bc46088390 as a single candidate.
+The review supports retaining epoch 129. The guest changes reject incomplete
+results and add a drain hook without changing credentials, isolation or
+egress. Host accounting includes reported failed usage under the existing
+cap. This assessment depends on a6edccdaab protecting diagnostic names
+and bc46088390 removing anonymous writer details. Do not ship the
+intermediate commits alone. Production drain evidence remains outstanding.
