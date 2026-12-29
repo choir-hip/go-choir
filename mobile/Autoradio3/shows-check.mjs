@@ -258,6 +258,17 @@ export async function showsCheck(page,base){
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>=7&&a.currentTime<10
   })
+  const track=await page.locator('audio').elementHandle()
+  for(const title of ['tray-now-playing','bar-title']){
+    if(title==='tray-now-playing')await id('bar-mark').click()
+    assert.ok((await id(title).boundingBox()).height>=44)
+    await id(title).click()
+    await page.waitForURL(url=>url.pathname===new URL(base).pathname)
+    await id('radio-page').waitFor()
+    assert.ok(await track.evaluate(a=>a===document.querySelector('audio')&&!a.paused&&a.currentTime>=7))
+    await launch('podcasts')
+    await id('episode-back').waitFor()
+  }
   await id('bar-mark').click()
   await id('launcher-search').fill('Autoradio')
   await id('launcher-hit').filter({hasText:'Autoradio'}).first().click()

@@ -2197,3 +2197,7 @@ keep explicit conversation history, and open Autoradio from either
 now-playing title without toggling playback. Verify menu geometry, removed
 destinations, plain chat, title activation and Reader diagrams from a
 direct link. Orange client change, yellow checks. Undo by reverting.
+The former 13px status line was too short as a button. Give the
+now-playing title 44px and keep the mark anchored. Verify uninterrupted
+audio via both titles and retain the scoped recording test separately
+from the retired app, using intercepted requests and synthetic audio.

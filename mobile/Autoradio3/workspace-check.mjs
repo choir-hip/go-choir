@@ -311,6 +311,44 @@ export async function workspaceCheck(page,base){
   await id('bar-mark').click()
   await id('menu-settings').click()
   for(const name of ['library','activity','takes','computers'])assert.equal(await id('menu-'+name).count(),0)
+  // Exercise the retained recording host without mounting a Takes app.
+  // This suite runs with Chromium's fake devices. Generate audio locally
+  // and intercept every request in this isolated page.
+  const recording=await page.context().newPage()
+  try{
+    const source=execFileSync('bun',['build',new URL('record-web.ts',import.meta.url).pathname,'--target=browser'])
+    await recording.route('**/*',r=>{
+      const path=new URL(r.request().url()).pathname
+      if(path==='/record-test')return r.fulfill({contentType:'text/html',body:'<audio></audio>'})
+      if(path==='/record-test.mjs')return r.fulfill({contentType:'text/javascript',body:source})
+      if(path==='/api/platform/takes/scoped')return handle(r)
+      return r.abort()
+    })
+    await recording.goto('https://choir.news/record-test')
+    const results=await recording.evaluate(async owner=>{
+      const {capture,recordOp}=await import('/record-test.mjs')
+      const context=new AudioContext()
+      const output=context.createMediaStreamDestination()
+      Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>output.stream.clone()}})
+      const tone=context.createOscillator()
+      tone.connect(output)
+      tone.start()
+      await context.resume()
+      const states=[]
+      for(const key of ['record-1','record-2']){
+        const result=capture(key)
+        await new Promise(resolve=>setTimeout(resolve,3900))
+        await recordOp(key,owner,'stop','')
+        states.push((await result).state)
+        if(key==='record-1')await capture('')
+        states.push((await recordOp(key,owner,'publish','Test recording')).state)
+      }
+      await context.close()
+      return states
+    },owner)
+    assert.deepEqual(results,['review','gone','review','published'])
+    assert.equal(publications,1)
+  } finally {await recording.close()}
   await page.goto(base+'pub/texture/'+encodeURIComponent('東京-1')+'/v2')
   await id('reader-title').filter({hasText:'Tokyo'}).waitFor()
   await id('texture-chart').filter({hasText:'Temperature'}).waitFor()
