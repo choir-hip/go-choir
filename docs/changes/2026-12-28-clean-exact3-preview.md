@@ -872,3 +872,16 @@ deletion lost its cancellation offer, and reload displayed signed-out copy
 before checking cookies. Request no extensions, submit only assertion
 fields, retain an offer in memory until the next account action and check
 the session on launch and return to the page. No change to server policy.
+
+### Ask in the clean player
+
+Red. The player lacks an in-place question and reply. Test whether a
+frozen question, source and turn identifier can reconcile through the
+existing Autoradio thread after a lost reply. Refuse a changed owner or
+computer, a response for another thread and a malformed reply. Keep new
+typing separate. Never repeat a POST when checking delivery.
+Protected surfaces are browser session, computer selection and chat turn
+submission. No new server authority, persistence, grants or route changes.
+Use intercepted browser traffic and scripted failures before staging.
+Rollback by reverting the client and restoring the prior preview. This
+does not retract an accepted question.

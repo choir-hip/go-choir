@@ -1,0 +1,69 @@
+type Turn={owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
+type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
+const origin='https://choir.news'
+const target={kind:'desk',slug:'autoradio'}
+const desk=(value:unknown)=>typeof value==='object'&&value!==null&&'kind' in value&&value.kind==='desk'&&'slug' in value&&value.slug==='autoradio'
+const validID=(s:string)=>/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(s)
+const bytes=(s:string)=>new TextEncoder().encode(s).length
+function readSettlement(data:unknown,t:Turn){
+  if(!data||typeof data!=='object'||!('thread_id' in data)||data.thread_id!==t.thread||!('target' in data)||!desk(data.target)||!('rows' in data)||!Array.isArray(data.rows))return null
+  const rows=data.rows.filter(row=>row?.thread_id===t.thread&&desk(row.target))
+  if(!rows.some(row=>row.role==='user'&&row.turn_id===t.id&&row.text===t.words))return null
+  const reply=rows.find(row=>row.role==='desk'&&row.turn_id===t.id+'.r'&&row.parent_turn_id===t.id)
+  if(reply?.status==='failed'||reply?.status==='interrupted')return {state:'failed',answer:''}
+  if(reply?.status==='completed'&&typeof reply.text==='string'&&reply.text.trim())return {state:'answered',answer:String(reply.text)}
+  return null
+}
+export function readAnswer(data:unknown,t:Turn){
+  return readSettlement(data,t)?.answer??''
+}
+export function askClient(request:typeof fetch){
+  return async (t:Turn,send:boolean):Promise<Outcome>=>{
+    t={...t,words:t.words.trim()}
+    let computer=t.computer
+    const result=(state:string,answer='')=>({state,answer,computer,thread:t.thread,id:t.id,owner:t.owner})
+    if(!t.owner||!t.words.trim()||bytes(t.words)>2000||bytes(t.title)>300||bytes(t.address)>512||!validID(t.thread)||!validID(t.id))return result('invalid')
+    async function read(path:string,workspace=false){
+      const headers:Record<string,string>={accept:'application/json'}
+      if(workspace)headers['X-Choir-Computer']=computer
+      const r=await request(origin+path,{headers,credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+      if(!r.ok)throw Error('Unavailable')
+      return r.json()
+    }
+    async function sameOwner(){
+      const body=await read('/auth/session')
+      return body?.authenticated===true&&body.user?.id===t.owner
+    }
+    let attempted=!send
+    try{
+      if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
+      const status=await read('/api/compute/status')
+      const list=Array.isArray(status?.computers)?status.computers.filter((c:{kind?:string,computer_id?:string})=>(c?.kind??'interactive')==='interactive'&&typeof c?.computer_id==='string'&&c.computer_id):[]
+      const selected=(list.find((c:{current?:boolean})=>c.current===true)??list[0])?.computer_id
+      if(!selected||(!computer&&!send)||computer&&selected!==computer)return result(attempted?'uncertain-owner':'changed')
+      computer=selected
+      if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
+      if(send){
+        attempted=true
+        try{
+          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,page:{address:t.address,title:t.title}})})
+          if([400,401,403,404,409,413,422,429].includes(response.status)){
+            await response.body?.cancel().catch(()=>{})
+            return result('refused')
+          }
+          // Drain the stream. A stream end alone is not proof of delivery.
+          const reader=response.body?.getReader()
+          if(reader)while(!(await reader.read()).done){}
+        }catch{/* Reconcile by identity, never repeat the POST. */}
+      }
+      if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
+      const settlement=readSettlement(await read('/api/chat/threads/'+t.thread,true),t)
+      if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
+      return settlement?result(settlement.state,settlement.answer):result('unknown')
+    }catch{return result(attempted?'unknown':'unsent')}
+  }
+}
+export async function ask(t:Turn,send:boolean):Promise<Outcome>{
+  if(typeof window==='undefined'||window.location.origin!==origin)throw Error('Browser session required')
+  return askClient(fetch)(send?{...t,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
+}
