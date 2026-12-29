@@ -435,6 +435,17 @@ export async function workspaceCheck(page,base){
   const pictureURL=await picture.evaluate(async el=>{await el.decode();return el.src})
   assert.deepEqual(await picture.evaluate(el=>[el.naturalWidth,el.naturalHeight]),[120,80])
   assert.match(pictureURL,/^blob:https:\/\/choir.news\//)
+  const fit=await picture.boundingBox()
+  await id('picture-plus').click()
+  await id('picture-plus').click()
+  assert.ok((await picture.boundingBox()).width>=fit.width*1.9)
+  assert.ok(await id('picture-pan').evaluate(el=>{
+    el.scrollTo(65,55)
+    return el.scrollLeft>0 && el.scrollTop>0
+  }))
+  await id('picture-fit').click()
+  assert.equal((await picture.boundingBox()).width,fit.width)
+  assert.equal(await picture.evaluate(el=>el.src),pictureURL)
   await id('back-Files').click()
   await picture.waitFor({state:'detached'})
   await id('item-Files-2').filter({hasText:'Rates.csv'}).click()

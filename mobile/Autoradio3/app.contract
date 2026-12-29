@@ -4125,6 +4125,12 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
           text "◢" color=ink opacity=0.42 font-size=12 pointer-events="none"
 
 component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action(), coats: FieldLayer[], measure: action(number, number), second: string, signIn: action(), claim: action(), dismiss: action(string), readClass: string, launch: action(string), desktop: bool, playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, newDoc: action(), write: action(Writing), forget: action(string), closeVisit: action(string), clearance: number, pages: Writing[], sending: bool, editing: string, visit: LibraryVisit, save: action(LibraryVisit, bool), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+  state pictureSlot = ""
+  state pictureScale = 100
+  derive pictureZoom = pictureSlot == listing.slot ? pictureScale : 100
+  action scalePicture(percent: number):
+    pictureSlot = listing.slot
+    pictureScale = min(400, max(100, percent))
   state fileTarget = ""
   state fileTicket = ""
   state fileTitle = ""
@@ -4434,7 +4440,15 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
             column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":
               if listing.slot.startsWith("media-slot-") && radioPlaying:
                 button "Pause Radio to play this file" press=pauseRadio appearance="none" color=accent min-height=44
-              box testId=listing.slot inert=(listing.slot.startsWith("media-slot-") && (!fileActive || radioPlaying)) width="100%" flex=1 min-height=0
+              if listing.slot.startsWith("picture-slot-"):
+                box testId="picture-pan" width="100%" flex=1 min-height=0 overflow="auto":
+                  box testId=listing.slot width=`${pictureZoom}%` height=`${pictureZoom}%` flex-shrink=0
+                row align-items="center" justify-content="center" gap=8 width="100%":
+                  button "−" aria-label="Zoom out" appearance="none" min-width=44 min-height=44 color=accent disabled=(pictureZoom == 100) press=scalePicture(pictureZoom - 50)
+                  button (pictureZoom == 100 ? "Fit" : `${pictureZoom}% · Fit`) aria-label="Fit image" testId="picture-fit" appearance="none" min-width=90 min-height=44 color=accent disabled=(pictureZoom == 100) press=scalePicture(100)
+                  button "+" aria-label="Zoom in" testId="picture-plus" appearance="none" min-width=44 min-height=44 color=accent disabled=(pictureZoom == 400) press=scalePicture(pictureZoom + 50)
+              else:
+                box testId=listing.slot inert=(listing.slot.startsWith("media-slot-") && (!fileActive || radioPlaying)) width="100%" flex=1 min-height=0
           else:
             scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
               column width="100%" gap=8 padding-bottom=18 max-width=720 margin="0px auto":
