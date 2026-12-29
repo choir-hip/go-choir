@@ -30,6 +30,14 @@ func TestFailedForkCommitLeavesNoOpenWorkAndNoLiveDocument(t *testing.T) {
 	if err != nil || doc.ArchivedAt == nil {
 		t.Fatalf("the failed fork's document = %+v err=%v, want it archived", doc, err)
 	}
+	wire, err := json.Marshal(handler.textureDocumentResponse(t.Context(), doc))
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(wire, &fields) != nil {
+		t.Fatal("could not encode owner document metadata")
+	}
+	if _, present := fields["archived_at"]; !present {
+		t.Fatal("owner document metadata disagrees with archive status")
+	}
 	snapshot, err := core.Store().GetLifecycleSnapshot(t.Context(), "reader-1", "autoputer-test", trajectoryID)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +85,14 @@ func TestAbandonForkLeavesACommittedForkAlone(t *testing.T) {
 	doc, err := core.Store().GetLifecycleDocument(t.Context(), "reader-1", "autoputer-test", receipt.DocID)
 	if err != nil || doc.ArchivedAt != nil {
 		t.Fatalf("a committed fork was archived: %+v err=%v", doc, err)
+	}
+	wire, err := json.Marshal(handler.textureDocumentResponse(t.Context(), doc))
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(wire, &fields) != nil {
+		t.Fatal("could not encode owner document metadata")
+	}
+	if _, present := fields["archived_at"]; present {
+		t.Fatal("owner document metadata disagrees with archive status")
 	}
 }
 

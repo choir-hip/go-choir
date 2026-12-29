@@ -922,3 +922,14 @@ and the latest live visit of each kind as its window. Return to the
 retained Paper URL on narrow screens. Release queue focus ownership
 when Paper loses the foreground. Cover both stack shapes in the empty
 queue fixture. Orange, revert the navigation change to undo.
+
+### Texture archive visibility
+
+The owner list and direct document response both omitted archived_at.
+The store returns archived records alongside live ones. A failed fork
+can therefore look like a live notebook document even when a client
+checks the archive field. Include the existing timestamp only for
+archived documents on the authenticated owner response. Test both
+fork outcomes. The desk story index is separate. This additive read
+change is orange and leaves storage, grants and canonical writes alone.
+Revert the response change to undo it. Live client behavior is unproved.

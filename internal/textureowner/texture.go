@@ -153,17 +153,18 @@ type textureDocumentResponse struct {
 	Title   string `json:"title"`
 	// ComputerID is the document's own scope; the proxy's Research more door
 	// recomputes the owner revision id from it (problem doc P4, 2026-10-21).
-	ComputerID           string `json:"computer_id,omitempty"`
-	TrajectoryID         string `json:"trajectory_id,omitempty"`
-	CurrentRevisionID    string `json:"current_revision_id,omitempty"`
-	CurrentVersionNumber int    `json:"current_version_number"`
-	CreatedAt            string `json:"created_at"`
-	UpdatedAt            string `json:"updated_at"`
-	RevisionCount        int    `json:"revision_count"`
-	LastEditor           string `json:"last_editor,omitempty"`
-	LastAuthorKind       string `json:"last_author_kind,omitempty"`
-	AgentRevisionPending bool   `json:"agent_revision_pending,omitempty"`
-	AgentRevisionRunID   string `json:"agent_revision_run_id,omitempty"`
+	ComputerID           string     `json:"computer_id,omitempty"`
+	TrajectoryID         string     `json:"trajectory_id,omitempty"`
+	CurrentRevisionID    string     `json:"current_revision_id,omitempty"`
+	CurrentVersionNumber int        `json:"current_version_number"`
+	CreatedAt            string     `json:"created_at"`
+	UpdatedAt            string     `json:"updated_at"`
+	ArchivedAt           *time.Time `json:"archived_at,omitempty"`
+	RevisionCount        int        `json:"revision_count"`
+	LastEditor           string     `json:"last_editor,omitempty"`
+	LastAuthorKind       string     `json:"last_author_kind,omitempty"`
+	AgentRevisionPending bool       `json:"agent_revision_pending,omitempty"`
+	AgentRevisionRunID   string     `json:"agent_revision_run_id,omitempty"`
 	// AgentRevisionInterrupted: the latest Texture turn was cut off by a
 	// restart and will not resume on its own.
 	AgentRevisionInterrupted bool `json:"agent_revision_interrupted,omitempty"`
@@ -1266,6 +1267,7 @@ func (h *Handler) textureDocumentResponse(ctx context.Context, doc types.Documen
 		CurrentRevisionID: doc.CurrentRevisionID,
 		CreatedAt:         doc.CreatedAt.Format("2006-01-02T15:04:05.000Z"),
 		UpdatedAt:         doc.UpdatedAt.Format("2006-01-02T15:04:05.000Z"),
+		ArchivedAt:        doc.ArchivedAt,
 	}
 	// List metadata needs count + head version only — resolve both through a
 	// metadata-only edge join instead of decoding every revision body.
