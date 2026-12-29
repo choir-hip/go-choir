@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -318,8 +319,42 @@ func TestCaptureReadinessNeverFabricatesHistoricReadiness(t *testing.T) { // R6
 	if he.IngestedAt != nil || he.IngestedStatus != ObservationStatusMissing || he.ReadyAt != nil || he.ReadyStatus != ObservationStatusMissing || he.AvailabilityStatus != CaptureAvailabilityMissingObservation {
 		t.Fatalf("historic embedded capture fabricated readiness: %+v", he)
 	}
-	if page.MissingObservationCount < 1 {
-		t.Fatalf("MissingObservationCount = %d, want >= 1", page.MissingObservationCount)
+	// R6: Historic live public unembedded capture with NO capture_readiness row
+	// MUST also report missing_observation (NOT waiting), distinguishing absence
+	// of observation from a tracked capture awaiting embedding.
+	huPre := byID[histUnembedded.CanonicalID]
+	if huPre.IngestedAt != nil || huPre.IngestedStatus != ObservationStatusMissing || huPre.ReadyAt != nil || huPre.ReadyStatus != ObservationStatusMissing || huPre.AvailabilityStatus != CaptureAvailabilityMissingObservation {
+		t.Fatalf("historic unembedded capture misclassified as waiting instead of missing_observation: %+v", huPre)
+	}
+	if page.MissingObservationCount != 2 || page.WaitingCount != 0 {
+		t.Fatalf("historic page counters = (missing=%d, waiting=%d), want (2, 0)", page.MissingObservationCount, page.WaitingCount)
+	}
+
+	// Contrast: a newly tracked capture (HAS capture_readiness row, ready_at=NULL)
+	// alongside histUnembedded (NO capture_readiness row) -> tracked=waiting (1),
+	// historic unembedded=missing_observation (1), disjoint sum == 2.
+	trackedWait := f.capture(t, readyOwner, readyComputer, "tracked-wait", "Tracked waiting", "tracked waiting body", t0, false)
+	contrastPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{histUnembedded.CanonicalID, trackedWait.CanonicalID},
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness contrast: %v", err)
+	}
+	if contrastPage.MissingObservationCount != 1 || contrastPage.WaitingCount != 1 || contrastPage.ObservedCount != 0 || contrastPage.ExcludedPrivateCount != 0 {
+		t.Fatalf("contrast page counters = (observed=%d waiting=%d missing=%d excluded=%d), want (0, 1, 1, 0)",
+			contrastPage.ObservedCount, contrastPage.WaitingCount, contrastPage.MissingObservationCount, contrastPage.ExcludedPrivateCount)
+	}
+	for _, r := range contrastPage.Records {
+		switch r.CaptureID {
+		case histUnembedded.CanonicalID:
+			if r.AvailabilityStatus != CaptureAvailabilityMissingObservation || r.ReadyStatus != ObservationStatusMissing {
+				t.Fatalf("historic unembedded in contrast = %+v, want missing_observation/missing", r)
+			}
+		case trackedWait.CanonicalID:
+			if r.AvailabilityStatus != CaptureAvailabilityWaiting || r.ReadyStatus != ObservationStatusWaiting || r.IngestedStatus != ObservationStatusObserved {
+				t.Fatalf("tracked waiting in contrast = %+v, want waiting/waiting/observed", r)
+			}
+		}
 	}
 
 	// Re-writing vec_captures for histEmbedded (which ALREADY had a vec_captures row) MUST NOT fabricate ready_at!
@@ -889,5 +924,180 @@ func TestCaptureReadinessCancelledSavepointAndFirstEligibilityVsLaterPrivatizati
 	if !dr.OwnerPrivate || dr.AvailabilityStatus != CaptureAvailabilityExcludedPrivate ||
 		dr.ReadyAt == nil || !dr.ReadyAt.Equal(t1) || dr.ReadyReason != CaptureReadyReasonVectorStored {
 		t.Fatalf("later privatization mutated first-eligibility record: %+v", dr)
+	}
+}
+
+func TestCaptureReadinessConcurrentPutObjectHistoricUncataloguedSerializesPrivacyAndTombstone(t *testing.T) { // R8
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 16, 0, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+	if err := f.store.ensureVectorTables(ctx); err != nil {
+		t.Fatalf("ensureVectorTables: %v", err)
+	}
+	if err := f.store.ensureCaptureReadinessTable(ctx); err != nil {
+		t.Fatalf("ensureCaptureReadinessTable: %v", err)
+	}
+
+	// 1. Deterministic lock-serialization proof: insert a historic uncatalogued
+	// capture (NO capture_readiness row) directly into og_objects. Hold an
+	// uncommitted FOR NO KEY UPDATE on og_objects stamping owner_private
+	// (identical to PutObject's non-key update). Under FOR KEY SHARE,
+	// writeCaptureVectorsWithSource does NOT block and commits vec_captures
+	// using stale non-private metadata. Under FOR SHARE, it MUST wait for
+	// txHold to commit and then skip both vec_captures and capture_readiness.
+	histID := "cap:hist-uncatalogued-priv-race"
+	pubMeta := `{"title":"Historic Pub","url":"https://example.com/hist-priv"}`
+	privMeta := `{"title":"Historic Pub","url":"https://example.com/hist-priv","labels":["owner_private:capture"]}`
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO og_objects
+		(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+		VALUES (?, ?, ?, ?, 'v1', 'h-hist', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+		histID, string(objectgraph.WebCaptureObjectKind), readyOwner, readyComputer, pubMeta, t0, t0); err != nil {
+		t.Fatalf("insert historic og_objects: %v", err)
+	}
+
+	txHold, err := f.store.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin txHold: %v", err)
+	}
+	defer func() { _ = txHold.Rollback() }()
+	if _, err := txHold.ExecContext(ctx, `UPDATE og_objects SET metadata = ?, updated_at = ? WHERE canonical_id = ?`,
+		privMeta, t0.Add(time.Minute), histID); err != nil {
+		t.Fatalf("txHold update metadata: %v", err)
+	}
+
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- f.store.writeCaptureVectorsWithSource(ctx, []captureVectorRow{{
+			ID: histID, Owner: readyOwner, Computer: readyComputer,
+			TextSHA: embedder.TextSHA("hist"), Day: t0, Vec: embedder.FakeVector("hist"),
+		}}, CaptureReadySourceWorkerBackfill)
+	}()
+
+	// Give writeCaptureVectorsWithSource time to hit the og_objects row lock:
+	// it MUST still be blocked waiting on txHold (FOR SHARE conflicts with FOR NO KEY UPDATE).
+	select {
+	case werr := <-writeDone:
+		t.Fatalf("writeCaptureVectorsWithSource bypassed uncommitted non-key UPDATE (FOR KEY SHARE instead of FOR SHARE): err=%v", werr)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	if err := txHold.Commit(); err != nil {
+		t.Fatalf("commit txHold: %v", err)
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatalf("writeCaptureVectorsWithSource after txHold commit: %v", err)
+	}
+
+	// After txHold committed owner_private, writeCaptureVectorsWithSource MUST
+	// have observed the updated metadata and skipped BOTH vec_captures and capture_readiness.
+	var vecCnt, readyCnt int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE capture_id = ?`, histID).Scan(&vecCnt); err != nil || vecCnt != 0 {
+		t.Fatalf("vec_captures written for concurrently privatized historic capture: count=%d err=%v", vecCnt, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM capture_readiness WHERE capture_id = ?`, histID).Scan(&readyCnt); err != nil || readyCnt != 0 {
+		t.Fatalf("capture_readiness written for concurrently privatized historic capture: count=%d err=%v", readyCnt, err)
+	}
+
+	// 2. Concurrent PutObject storm against batched writeCaptureVectorsWithSource
+	// on 6 historic uncatalogued captures (no readiness rows): 2 privatized,
+	// 2 tombstoned, 2 superseded. Sorted FOR SHARE must serialize cleanly with
+	// zero deadlocks and zero public privacy leaks.
+	type caseSpec struct {
+		id     string
+		action string
+	}
+	specs := []caseSpec{
+		{id: "cap:storm-01-priv", action: "priv"},
+		{id: "cap:storm-02-tomb", action: "tomb"},
+		{id: "cap:storm-03-sup", action: "sup"},
+		{id: "cap:storm-04-priv", action: "priv"},
+		{id: "cap:storm-05-tomb", action: "tomb"},
+		{id: "cap:storm-06-sup", action: "sup"},
+	}
+	var batchRows []captureVectorRow
+	for _, sp := range specs {
+		if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO og_objects
+			(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+			VALUES (?, ?, ?, ?, 'v1', 'h-storm', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+			sp.id, string(objectgraph.WebCaptureObjectKind), readyOwner, readyComputer, pubMeta, t0, t0); err != nil {
+			t.Fatalf("insert storm %s: %v", sp.id, err)
+		}
+		batchRows = append(batchRows, captureVectorRow{
+			ID: sp.id, Owner: readyOwner, Computer: readyComputer,
+			TextSHA: embedder.TextSHA(sp.id), Day: t0, Vec: embedder.FakeVector(sp.id),
+		})
+	}
+	// Pass rows in reverse order so writeCaptureVectorsWithSource must sort before locking.
+	for i, j := 0, len(batchRows)-1; i < j; i, j = i+1, j-1 {
+		batchRows[i], batchRows[j] = batchRows[j], batchRows[i]
+	}
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, len(specs)+1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := f.store.writeCaptureVectorsWithSource(ctx, batchRows, CaptureReadySourceWorkerBackfill); err != nil {
+			errCh <- err
+		}
+	}()
+	for _, sp := range specs {
+		sp := sp
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			obj := objectgraph.Object{
+				CanonicalID: sp.id,
+				ObjectKind:  objectgraph.WebCaptureObjectKind,
+				OwnerID:     readyOwner,
+				ComputerID:  readyComputer,
+				VersionID:   "v2",
+				ContentHash: "h-storm-2",
+				Metadata:    json.RawMessage(pubMeta),
+				CreatedAt:   t0,
+				UpdatedAt:   t0.Add(2 * time.Minute),
+			}
+			switch sp.action {
+			case "priv":
+				obj.Metadata = json.RawMessage(privMeta)
+			case "tomb":
+				obj.Tombstone = true
+			case "sup":
+				obj.SupersededBy = "cap:storm-replacement"
+			}
+			if err := f.og.PutObject(ctx, obj); err != nil {
+				errCh <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent historic PutObject/writeCaptureVectorsWithSource error: %v", err)
+	}
+
+	// Verify invariant for privatized historic captures: ZERO public leaks,
+	// and if capture_readiness exists (vector won before PutObject), PutObject
+	// MUST have serialized after and set owner_private = TRUE.
+	for _, sp := range specs {
+		if sp.action != "priv" {
+			continue
+		}
+		pubView, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+			OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{sp.id},
+		})
+		if err != nil {
+			t.Fatalf("public ListCaptureReadiness(%s): %v", sp.id, err)
+		}
+		if len(pubView.Records) != 0 {
+			t.Fatalf("concurrently privatized historic capture %s leaked into public view: %+v", sp.id, pubView.Records)
+		}
+		var crExists bool
+		var crPriv bool
+		err = f.store.corpus().QueryRowContext(ctx, `SELECT TRUE, owner_private FROM capture_readiness WHERE capture_id = ?`, sp.id).Scan(&crExists, &crPriv)
+		if err == nil && crExists && !crPriv {
+			t.Fatalf("historic capture %s has capture_readiness row with owner_private=FALSE after concurrent PutObject", sp.id)
+		}
 	}
 }

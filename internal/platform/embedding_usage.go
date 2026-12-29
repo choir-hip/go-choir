@@ -346,12 +346,14 @@ func (s *Store) FlushEmbeddingUsage(ctx context.Context) error {
 	}
 }
 
-func (s *Store) beginEmbedUsageInFlight(startedAt time.Time, owners []string, parent *embedUsageInFlight) *embedUsageInFlight {
+// beginEmbedUsageInFlight atomically samples the monotonic call timestamp and
+// registers the call in usageInFlight under usagePurgeMu BEFORE any input
+// measurement or embedder I/O. Serializing time sampling with snapshotUsageExport
+// and PurgeEmbeddingUsageOwner prevents any call from landing behind a
+// complete export watermark or escaping an active purge.
+func (s *Store) beginEmbedUsageInFlight(owners []string, parent *embedUsageInFlight) (*embedUsageInFlight, time.Time) {
 	if s == nil {
-		return nil
-	}
-	if startedAt.IsZero() {
-		startedAt = s.clockNow()
+		return nil, time.Now().UTC().Truncate(time.Microsecond)
 	}
 	ownerSet := map[string]struct{}{}
 	for _, o := range owners {
@@ -362,10 +364,14 @@ func (s *Store) beginEmbedUsageInFlight(startedAt time.Time, owners []string, pa
 	}
 	s.vec.usagePurgeMu.Lock()
 	defer s.vec.usagePurgeMu.Unlock()
+	now := s.clockNow().UTC().Truncate(time.Microsecond)
+	if !s.vec.usageWatermarkFloor.IsZero() && now.Before(s.vec.usageWatermarkFloor) {
+		now = s.vec.usageWatermarkFloor
+	}
 	s.vec.usageInFlightSeq++
 	inf := &embedUsageInFlight{
 		id:        s.vec.usageInFlightSeq,
-		startedAt: startedAt.UTC(),
+		startedAt: now,
 		owners:    ownerSet,
 		scrubbed:  map[string]struct{}{},
 	}
@@ -383,7 +389,40 @@ func (s *Store) beginEmbedUsageInFlight(startedAt time.Time, owners []string, pa
 		s.vec.usageInFlight = map[uint64]*embedUsageInFlight{}
 	}
 	s.vec.usageInFlight[inf.id] = inf
-	return inf
+	return inf, now
+}
+
+// snapshotUsageExport atomically computes the finite export upper bound,
+// advances usageWatermarkFloor so future calls cannot land behind effectiveUntil,
+// and counts in-flight calls started strictly before effectiveUntil under
+// usagePurgeMu.
+func (s *Store) snapshotUsageExport(reqUntil time.Time) (effectiveUntil time.Time, windowNotClosed bool, inFlight int64) {
+	if s == nil {
+		return time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond), false, 0
+	}
+	s.vec.usagePurgeMu.Lock()
+	defer s.vec.usagePurgeMu.Unlock()
+	snapNow := s.clockNow().UTC().Truncate(time.Microsecond)
+	if !s.vec.usageWatermarkFloor.IsZero() && snapNow.Before(s.vec.usageWatermarkFloor) {
+		snapNow = s.vec.usageWatermarkFloor
+	}
+	// PostgreSQL TIMESTAMPTZ has microsecond precision; adding 1us includes
+	// rows written at snapNow while fencing out any call registering after.
+	snapshotNow := snapNow.Add(time.Microsecond)
+	windowNotClosed = !reqUntil.IsZero() && reqUntil.UTC().After(snapshotNow)
+	effectiveUntil = snapshotNow
+	if !reqUntil.IsZero() && !windowNotClosed {
+		effectiveUntil = reqUntil.UTC()
+	}
+	if effectiveUntil.After(s.vec.usageWatermarkFloor) {
+		s.vec.usageWatermarkFloor = effectiveUntil
+	}
+	for _, inf := range s.vec.usageInFlight {
+		if inf.startedAt.Before(effectiveUntil) {
+			inFlight++
+		}
+	}
+	return effectiveUntil, windowNotClosed, inFlight
 }
 
 // inFlightEmbedCountBefore reports how many embedder calls (or fallback
@@ -499,7 +538,10 @@ func (s *Store) PurgeEmbeddingUsageOwner(ctx context.Context, userID string) (in
 	}
 	var total int64
 	var regScopes *string
-	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+embeddingUsageScopesTable).Scan(&regScopes); err == nil && regScopes != nil {
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, embeddingUsageScopesTable).Scan(&regScopes); err != nil {
+		return total, fmt.Errorf("check %s: %w", embeddingUsageScopesTable, err)
+	}
+	if regScopes != nil {
 		res, err := s.corpus().ExecContext(ctx, `DELETE FROM embedding_usage_scopes WHERE owner_id = ?`, userID)
 		if err != nil {
 			return total, fmt.Errorf("scopes: %w", err)
@@ -508,7 +550,10 @@ func (s *Store) PurgeEmbeddingUsageOwner(ctx context.Context, userID string) (in
 		total += n
 	}
 	var regRecs *string
-	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+embeddingUsageTable).Scan(&regRecs); err == nil && regRecs != nil {
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, embeddingUsageTable).Scan(&regRecs); err != nil {
+		return total, fmt.Errorf("check %s: %w", embeddingUsageTable, err)
+	}
+	if regRecs != nil {
 		res, err := s.corpus().ExecContext(ctx, `UPDATE embedding_usage_records SET owner_id = '', computer_id = '' WHERE owner_id = ?`, userID)
 		if err != nil {
 			return total, fmt.Errorf("records: %w", err)
@@ -689,7 +734,17 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 	if len(inputs) == 0 {
 		return nil, nil
 	}
-	now := s.clockNow()
+	// Atomically sample occurred_at and register in usageInFlight BEFORE
+	// measuring inputs or invoking the embedder so no concurrent export
+	// watermark or purge can slip between time sampling and registration.
+	callOwners := collectEmbedOwners(opts.OwnerID, opts.ItemScopes)
+	inFlight, now := s.beginEmbedUsageInFlight(callOwners, opts.parentInFlight)
+	enqueued := false
+	defer func() {
+		if !enqueued {
+			s.finishEmbedUsageInFlight(inFlight)
+		}
+	}()
 	monoStart := time.Now()
 	inBytes, inRunes := measureEmbedInputs(inputs)
 	attempt := opts.Attempt
@@ -705,14 +760,6 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 		shape = "unknown"
 	}
 	ownerID, compID, mixed, scopeSlices := aggregateEmbedScopes(inputs, opts.ItemScopes, opts.OwnerID, opts.ComputerID)
-	callOwners := collectEmbedOwners(ownerID, opts.ItemScopes)
-	inFlight := s.beginEmbedUsageInFlight(now, callOwners, opts.parentInFlight)
-	enqueued := false
-	defer func() {
-		if !enqueued {
-			s.finishEmbedUsageInFlight(inFlight)
-		}
-	}()
 
 	batchID := strings.TrimSpace(opts.BatchID)
 	if batchID == "" {
@@ -915,14 +962,15 @@ func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec Embed
 // EmbeddingUsageQuery filters durable embedding usage records for internal
 // inspection or K27 N0 usage export.
 type EmbeddingUsageQuery struct {
-	Since      time.Time
-	Until      time.Time
-	Shape      string
-	Status     string
-	OwnerID    string
-	ComputerID string
-	Limit      int
-	After      string // "<RFC3339Nano>|<record_id>"
+	Since          time.Time
+	Until          time.Time
+	Shape          string
+	Status         string
+	OwnerID        string
+	ComputerID     string
+	Limit          int
+	After          string // "<RFC3339Nano>|<record_id>"
+	snapshotPinned bool
 }
 
 // EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords
@@ -940,12 +988,6 @@ type EmbeddingUsagePage struct {
 	CoverageComplete    bool                   `json:"coverage_complete"`
 	CoverageReason      string                 `json:"coverage_reason,omitempty"`
 	NextCursor          string                 `json:"next_cursor,omitempty"`
-}
-
-func (s *Store) usageSnapshotWatermark() time.Time {
-	// PostgreSQL TIMESTAMPTZ has microsecond precision; adding 1us past
-	// clockNow() includes rows written at clockNow() while fencing out later writes.
-	return s.clockNow().UTC().Truncate(time.Microsecond).Add(time.Microsecond)
 }
 
 func usageCoverageState(writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
@@ -1005,17 +1047,22 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if err := s.FlushEmbeddingUsage(ctx); err != nil {
 		return page, fmt.Errorf("embedding usage: flush: %w", err)
 	}
-	snapshotNow := s.usageSnapshotWatermark()
-	windowNotClosed := !req.Until.IsZero() && req.Until.UTC().After(snapshotNow)
-	effectiveUntil := snapshotNow
-	if !req.Until.IsZero() && !windowNotClosed {
+	var (
+		effectiveUntil  time.Time
+		windowNotClosed bool
+		inFlight        int64
+	)
+	if req.snapshotPinned && !req.Until.IsZero() {
 		effectiveUntil = req.Until.UTC()
+		inFlight = s.inFlightEmbedCountBefore(effectiveUntil)
+	} else {
+		effectiveUntil, windowNotClosed, inFlight = s.snapshotUsageExport(req.Until)
 	}
 	snapCopy := effectiveUntil
 	page.SnapshotUntil = &snapCopy
 	page.WriteErrors = s.EmbeddingUsageWriteErrors()
 	page.DroppedRecords = s.EmbeddingUsageDropped()
-	page.InFlightRecords = s.inFlightEmbedCountBefore(effectiveUntil)
+	page.InFlightRecords = inFlight
 	page.CoverageComplete, page.CoverageReason = usageCoverageState(
 		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
 	)
@@ -1295,18 +1342,18 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 				pageReq.Limit = embeddingUsageMaxLimit
 			}
 		}
-		// Pin a finite snapshot watermark BEFORE fetching page 1 so unbounded
-		// NDJSON exports always terminate even while later writes arrive, and
-		// withhold completeness if req.Until is in the future or in-flight calls
-		// started before the watermark.
-		snapshotNow := h.service.store.usageSnapshotWatermark()
-		windowNotClosed := !req.Until.IsZero() && req.Until.UTC().After(snapshotNow)
-		snapshotUntil := snapshotNow
-		if !req.Until.IsZero() && !windowNotClosed {
-			snapshotUntil = req.Until.UTC()
+		// Flush queued items FIRST, then atomically pin a finite snapshot
+		// watermark + in-flight count under usagePurgeMu BEFORE fetching page 1
+		// so unbounded NDJSON exports always terminate and no post-snapshot
+		// call can land behind X-Snapshot-Until.
+		if err := h.service.store.FlushEmbeddingUsage(r.Context()); err != nil {
+			log.Printf("corpusd embedding usage ndjson flush: %v", err)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "embedding usage query failed"})
+			return
 		}
+		snapshotUntil, windowNotClosed, startInFlight := h.service.store.snapshotUsageExport(req.Until)
 		pageReq.Until = snapshotUntil
-		startInFlight := h.service.store.inFlightEmbedCountBefore(snapshotUntil)
+		pageReq.snapshotPinned = true
 
 		// Fetch page 1 BEFORE writing HTTP 200 so initial DB errors fail
 		// closed with HTTP 500 instead of an empty 200 stream.
