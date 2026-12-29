@@ -38,13 +38,13 @@ type CatchUpWorker struct {
 	logf       func(format string, args ...any)
 
 	wake chan struct{}
-	opMu sync.Mutex
 	mu   sync.Mutex
 
-	refusal error // protected by mu, cleared only by a successful drain
-	running bool
-	cancel  context.CancelFunc
-	done    chan struct{}
+	refusal  error // protected by mu, cleared only by a successful drain
+	running  bool
+	stopping bool
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 const (
@@ -85,7 +85,9 @@ func (w *CatchUpWorker) NotifyProjectionHistory(store.ProjectionHistoryRecord) {
 
 // Start launches the one worker goroutine and returns immediately. Calling
 // Start while already running is idempotent. A worker stopped by Close may be
-// started again (a restart resumes from the durable verified cursor).
+// started again (a restart resumes from the durable verified cursor); if Close
+// is currently draining a prior goroutine, Start waits for it to exit without
+// holding mu (respecting ctx.Done) before launching the replacement.
 func (w *CatchUpWorker) Start(ctx context.Context) error {
 	if w == nil {
 		return errors.New("history read: nil catch-up worker")
@@ -93,36 +95,50 @@ func (w *CatchUpWorker) Start(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
-	w.mu.Lock()
-	if w.running {
+	for {
+		w.mu.Lock()
+		if w.running {
+			if !w.stopping {
+				w.mu.Unlock()
+				return nil
+			}
+			done := w.done
+			w.mu.Unlock()
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			w.mu.Unlock()
+			return err
+		}
+		runCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		w.running = true
+		w.stopping = false
+		w.cancel = cancel
+		w.done = done
 		w.mu.Unlock()
+		go w.run(runCtx, done)
 		return nil
 	}
-	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	w.running = true
-	w.cancel = cancel
-	w.done = done
-	w.mu.Unlock()
-	go w.run(runCtx, done)
-	return nil
 }
 
-// Close cancels the worker and joins its goroutine. It is safe when never
-// started and idempotent.
+// Close cancels the worker and joins its goroutine without holding mu across
+// the wait. It is safe when never started and idempotent.
 func (w *CatchUpWorker) Close() error {
 	if w == nil {
 		return nil
 	}
-	w.opMu.Lock()
-	defer w.opMu.Unlock()
 	w.mu.Lock()
 	if !w.running || w.done == nil {
 		w.mu.Unlock()
 		return nil
 	}
+	w.stopping = true
 	cancel, done := w.cancel, w.done
 	w.mu.Unlock()
 	if cancel != nil {
@@ -137,6 +153,7 @@ func (w *CatchUpWorker) run(ctx context.Context, done chan struct{}) {
 		w.mu.Lock()
 		if w.done == done {
 			w.running = false
+			w.stopping = false
 			w.cancel = nil
 			w.done = nil
 		}

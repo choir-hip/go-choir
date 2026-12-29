@@ -191,6 +191,14 @@ func TestReaderReleaseWritesNoStoreFloor(t *testing.T) { // V8
 		"internal/store/header_body_split.go":   true,
 		"internal/store/event_index_trim.go":    true,
 		"internal/store/event_table.go":         true,
+		// K23 permanent shared-reader and restore-floor guards (never called for
+		// ProjectionBatchV3 or ordinary inline stores; only raise floor when
+		// EnableTextureContentSharing runs or a restored/opened store already
+		// carries a permanent feature marker / required floor).
+		"internal/store/content_manifests.go":    true,
+		"internal/store/compatibility_fence.go":  true,
+		"internal/store/restore_swap.go":         true,
+		"internal/agentcore/restore_snapshot.go": true,
 	}
 	for path, file := range internalSources(t) {
 		path = strings.TrimPrefix(path, "../../")

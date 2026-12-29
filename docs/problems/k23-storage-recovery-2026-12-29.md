@@ -127,3 +127,67 @@ The startup ordering correction passed the local race-enabled recovery
 tests in both agentcore and autoputer at 70fca8c97b. The audit binding
 candidate is under independent re-review. Neither result certifies a live
 restore or a sealed Paper replay.
+
+### CI run 52618988653 failures and S0 bounded-measurement bottleneck
+
+CI run `52618988653` on `f245bcb86a` failed six non-aggregate jobs (all other
+14 Go race shards, all 4 Nix evaluation shards, scale, Linux root proofs,
+heresy, commit-free floor and boot-prune gates passed):
+
+1. `lockscope` (`Landing Gates` and `Go Vet + Build`): `CatchUpWorker.Close`
+   held `w.opMu` across blocking `<-done`. Fix structurally by tracking a
+   `stopping` state under `w.mu`, releasing `w.mu` before `<-done`, and having
+   concurrent `Start(ctx)` wait on `<-done` without holding `w.mu` (respecting
+   `ctx.Done()`).
+2. `check-test-hang-guards.sh` (`Landing Gates` and `Vocabulary Gates`):
+   unbounded `<-b.release` receives in `rematerialize_history_lifecycle_test.go`
+   and `reader_lifecycle_test.go`. Bound both with `select` + `ctx.Done()` +
+   `time.After`.
+3. `deskprotocol-lock` (`Landing Gates`, `Desk Protocol Lock`,
+   `cmd/deskprotocol-lock` and `internal/deskprotocol/extract` in non-runtime
+   shard 6): `types.LearningRecord.DeskTrajectory` and
+   `types.DeskTrajectorySnapshot` were added without bumping
+   `deskprotocol.Version` from `28.0.0` to `28.1.0` and writing
+   `internal/deskprotocol/lock/28.1.0.json`.
+4. `check-guest-floor-paths` (`Landing Gates`): `internal/versionfence` missing
+   from `nix/guest-floor-paths.txt`, and `internal/contentmanifest`,
+   `internal/frontoverlay`, `internal/historyarchive`,
+   `internal/historycatalog`, `internal/historyread`, `internal/versionfence`
+   missing from `nix/guest-content-paths.txt`.
+5. `internal/platform: TestAppendReceiptRowWritersAreKnown` (non-runtime shard
+   0): read-only `internal/platform/history_archive.go` queries
+   `computer_event_append_receipts` and was absent from the reader allowlist.
+6. `internal/computerevent: TestReaderReleaseWritesNoStoreFloor` (non-runtime
+   shard 6): the four K23 permanent shared-reader / restore-floor `WriteFloor`
+   guards (`content_manifests.go`, `compatibility_fence.go`, `restore_swap.go`,
+   `restore_snapshot.go`) were absent from the audited allowlist.
+
+Separately, Paper disk relief (~86% used, goal ~20 GiB hot) remained blocked at
+S0 because:
+
+- `cmd/choir-store-measure` accepted only `--db` (requiring a full ~100 GiB
+  plaintext `state.db` copy that violates Node B's 60 GiB free-disk alarm
+  margin), while the on-demand sealed-chunk VFS lived only in `*_test.go` with
+  a 1-chunk cache that measured 968x random read amplification on synthetic
+  data.
+- Even after authorized retirements run, physical file shrinkage is gated by
+  four distinct mechanisms: (a) `PRAGMA incremental_vacuum` (`compact.go`) is a
+  no-op unless `auto_vacuum = 2 (INCREMENTAL)`; on `auto_vacuum = 0` deleted
+  rows become reusable freelist pages inside `state.db` without reducing file
+  bytes; (b) even with `auto_vacuum = 2`, `incremental_vacuum` truncates only
+  whole freelist pages, never intra-page `unused_bytes` inside partially filled
+  B-tree/index pages (and active WAL readers defer truncation until
+  checkpoint); (c) reclaiming intra-page unused bytes and index bloat requires
+  `PrepareCompactCopy` (`VACUUM INTO`), which requires `1.2x` live size free
+  beside `state.db` (unavailable when the Paper volume is >80% full); and
+  (d) widening retention for `choir.event`, `run_memory_entries`, and
+  `choir.texture_revision` is properly blocked by `retirementplan.auditedReaders`
+  until archive coverage is complete and S0 attributes real Paper bytes.
+
+Promoting the pinned sealed-chunk VFS into `internal/storeoffline` with a
+bounded zero-on-evict LRU plaintext chunk cache (default 16 chunks / 64 MiB,
+cap 64 chunks / 256 MiB), wiring `cmd/choir-store-measure --sealed-dir` and
+`--verify --shrink-summary` closes the offline tooling gap. Real Paper table
+composition, `auto_vacuum` mode, freelist vs intra-page unused split, and
+host-side immutable snapshot pinning remain unmeasured until an authorized
+offline run inspects a real sealed Paper snapshot.

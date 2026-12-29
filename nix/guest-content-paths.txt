@@ -110,6 +110,7 @@ internal/computerevent
 internal/computertiers
 internal/computerversion
 internal/content
+internal/contentmanifest
 internal/datavolume
 internal/dbcred
 internal/dbx
@@ -128,6 +129,7 @@ internal/entitytext
 internal/eventid
 internal/events
 internal/filecas
+internal/frontoverlay
 internal/frontrank
 internal/gatewaycapprobe
 internal/gatewayruntime
@@ -135,6 +137,9 @@ internal/gomemlimit
 internal/gomodule
 internal/guestident
 internal/guestmem
+internal/historyarchive
+internal/historycatalog
+internal/historyread
 internal/holdlock
 internal/hostauth
 internal/hostboot
@@ -230,6 +235,7 @@ internal/trust
 internal/types
 internal/updater
 internal/verifierprotocol
+internal/versionfence
 internal/vmctl
 internal/vmmanager
 internal/vmrecords

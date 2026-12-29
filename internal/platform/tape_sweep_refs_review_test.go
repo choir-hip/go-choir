@@ -231,6 +231,7 @@ func TestAppendReceiptRowWritersAreKnown(t *testing.T) {
 		"internal/platform/receipt_indexes.go":  "reader: the text of the queries that choose the table's indexes",
 		"internal/platform/receipt_walk.go":     "reader: the table's size and counters, by regclass; no row is changed",
 		"internal/platform/clean_rebase.go":     "reader",
+		"internal/platform/history_archive.go":  "reader: resolves opaque guest history locators by computer_id and event_digest",
 		"internal/platform/checkpoint_list.go":  "reader",
 		"internal/platform/event_replay.go":     "reader",
 		"internal/platform/checkpoints.go":      "reader",

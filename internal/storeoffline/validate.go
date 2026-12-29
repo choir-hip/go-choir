@@ -511,9 +511,9 @@ func checkRunMemoryRollup(got []storecomposition.RMCell, want map[string][2]int6
 
 // CheckExpectedReport verifies optional caller expectations (snapshot id,
 // computer id, head sequence, canonical event head, sealed input SHA-256)
-// against an already-decoded Report.
+// against an already-decoded Report (file-backed or sealed-chunk).
 func CheckExpectedReport(rep *Report, opts Options) error {
-	if err := ValidateReport(rep); err != nil {
+	if err := ValidateAnyReport(rep); err != nil {
 		return err
 	}
 	if want := strings.TrimSpace(opts.SnapshotID); want != "" && rep.Snapshot.ID != want {
@@ -524,9 +524,10 @@ func CheckExpectedReport(rep *Report, opts Options) error {
 
 // EvaluateClaimAttribution computes the disjoint logical payload attribution
 // defined in claim 20261227T1520Z-paper-offline-sealed-measurement-attribution
-// from one validated offline measurement report. It refuses invalid reports.
+// from one validated offline measurement report (file-backed or sealed-chunk).
+// It refuses invalid reports.
 func EvaluateClaimAttribution(rep *Report) (ClaimAttribution, error) {
-	if err := ValidateReport(rep); err != nil {
+	if err := ValidateAnyReport(rep); err != nil {
 		return ClaimAttribution{}, err
 	}
 	if rep.Logical.Objects.SharedBodies != 0 {

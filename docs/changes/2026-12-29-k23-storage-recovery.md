@@ -274,3 +274,50 @@ different batches. Both formats accepted duplicate record aliases before
 the fix. Local focused race tests passed after it. No deployed proof.
 Red checkpoint read boundary. No change to stored bytes, authority or
 exceptions. Revert this commit before activation to undo the correction.
+
+### CI run 52618988653 repairs and bounded offline sealed-chunk measurement
+
+Red/yellow iteration 1 on `f245bcb86a`. No live operations, key handling,
+retention activation or deployment.
+
+- **CI gates and race-shard repairs (no weakened gates):**
+  - `internal/historyread/catchup.go`: removed `opMu` and replaced it with a
+    `stopping` flag under `mu` so `Close()` releases `mu` before `<-done` and
+    concurrent `Start(ctx)` waits for draining without holding `mu` (respecting
+    `ctx.Done()`), clearing `lockscope` without growing its baseline.
+  - `internal/agentcore/rematerialize_history_lifecycle_test.go`,
+    `internal/historyread/reader_lifecycle_test.go`: bounded `<-b.release`
+    waits with `select` + `ctx.Done()` + `time.After(10s)` to satisfy
+    `scripts/check-test-hang-guards.sh`.
+  - `internal/deskprotocol/version.go`, `internal/deskprotocol/lock/28.1.0.json`:
+    bumped `deskprotocol.Version` `28.0.0 -> 28.1.0` (minor) for optional
+    `types.LearningRecord.DeskTrajectory` and `types.DeskTrajectorySnapshot`
+    without modifying historical locks.
+  - `nix/guest-floor-paths.txt`, `nix/guest-content-paths.txt`: added
+    `internal/versionfence` to the floor list and the six K23 guest-imported
+    packages (`contentmanifest`, `frontoverlay`, `historyarchive`,
+    `historycatalog`, `historyread`, `versionfence`) to the content list.
+  - `internal/platform/tape_sweep_refs_review_test.go`: allowlisted read-only
+    `internal/platform/history_archive.go` in `TestAppendReceiptRowWritersAreKnown`.
+  - `internal/computerevent/projection_batch_v3_test.go`: registered the four
+    K23 shared-reader/restore-floor `WriteFloor` guards in
+    `TestReaderReleaseWritesNoStoreFloor`.
+- **Bounded offline sealed-chunk measurement and shrink diagnostic (S0):**
+  - Promoted the pinned read-only directory source and encrypted-chunk SQLite
+    VFS out of `*_test.go` into `internal/storeoffline/pinned_source.go` and
+    `internal/storeoffline/sealed_chunks.go` (`RunSealedChunks`,
+    `SealedChunkSchema` v1, `DecodeAndValidateSealedChunkReport`,
+    `DecodeAndValidateAnyReport`).
+  - Replaced the test-only 1-chunk cache with a bounded LRU plaintext chunk
+    cache (`DefaultSealedCacheChunks = 16`, `MaxSealedCacheChunks = 64`) that
+    zeroes every evicted/discarded chunk buffer while `verify()` still bypasses
+    the cache on both pre- and post-scan authentication passes.
+  - Added `internal/storeoffline/shrink.go` (`SummarizeShrink`) and wired
+    `cmd/choir-store-measure --sealed-dir` (strict owner-only key file, bounded
+    cache, optional `--io-stats-out`, zero plaintext DB assembly on disk) plus
+    `--verify --shrink-summary` to separate physical bytes, reusable freelist
+    pages (`immediately_truncatable_bytes` = freelist only when
+    `auto_vacuum = 2`), intra-page unused bytes, `VACUUM INTO` free-space
+    requirements (`1.2x` live), and logical stored-column payload.
+  - Proof: synthetic fixtures and local race/gate runs only; no real Paper
+    snapshot has been measured yet. Undo: revert this commit.

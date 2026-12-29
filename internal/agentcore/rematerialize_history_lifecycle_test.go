@@ -423,14 +423,20 @@ type blockingFakeHistoryReader struct {
 	mu      sync.Mutex
 }
 
-func (b *blockingFakeHistoryReader) ReadRunEvents(context.Context, historycatalog.Authz, string, int64, int, uint64, string) (historyread.RunHistoryPage, error) {
+func (b *blockingFakeHistoryReader) ReadRunEvents(ctx context.Context, _ historycatalog.Authz, _ string, _ int64, _ int, _ uint64, _ string) (historyread.RunHistoryPage, error) {
 	b.mu.Lock()
 	b.calls++
 	first := b.calls == 1
 	b.mu.Unlock()
 	if first && b.entered != nil {
 		close(b.entered)
-		<-b.release
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return historyread.RunHistoryPage{}, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return historyread.RunHistoryPage{}, errors.New("timed out waiting for release")
+		}
 	}
 	return historyread.RunHistoryPage{
 		Events: []types.EventRecord{{EventID: b.label, RunID: "run-q"}},

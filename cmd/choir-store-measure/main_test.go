@@ -2,14 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/filecas"
+	"github.com/yusefmosiah/go-choir/internal/snapshot"
+	"github.com/yusefmosiah/go-choir/internal/storeoffline"
 )
 
 func tinySealed(t *testing.T) string {
@@ -143,5 +154,207 @@ func TestCLIVerifyReportAndAttribution(t *testing.T) {
 	stderr.Reset()
 	if code := run([]string{"--verify", tampered}, &stdout, &stderr); code != 1 {
 		t.Fatalf("expected tampered report exit 1, got %d", code)
+	}
+}
+
+func TestCLISealedDirMeasureVerifyAndShrinkSummary(t *testing.T) {
+	path := tinySealed(t)
+	// Add store_meta so the compatibility fence reads schema_version cleanly.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE store_meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO store_meta VALUES ('schema_version', '2')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	defer clear(key)
+	cipher, err := computerevent.NewPrivateArtifactCipher("c", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	const pagesPerChunk = 3
+	rec := snapshot.Record{
+		Version:           snapshot.VersionPageDigest,
+		ComputerID:        "c",
+		StoreHeadSequence: 7,
+		StoreHead:         "head",
+		PageSize:          4096,
+		PagesPerChunk:     pagesPerChunk,
+		PlaintextSize:     info.Size(),
+		PageCount:         info.Size() / 4096,
+		CreatedAt:         now.Format(time.RFC3339Nano),
+	}
+	pages := snapshot.NewPageDigest(rec.PageSize, rec.PageCount)
+	entry := filecas.FileEntry{Path: snapshot.StateFileName, Mode: 0o600, Size: rec.PlaintextSize}
+	sealedDir := t.TempDir()
+	in, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, rec.PageSize*rec.PagesPerChunk)
+	for {
+		n, rerr := io.ReadFull(in, buf)
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil && rerr != io.ErrUnexpectedEOF {
+			t.Fatal(rerr)
+		}
+		_, _ = pages.Write(buf[:n])
+		sealed, id, err := filecas.SealChunk(key, "c", buf[:n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sealedDir, id), sealed, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		entry.Chunks = append(entry.Chunks, id)
+	}
+	if err := in.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Delete the plaintext database before invoking --sealed-dir to prove no
+	// plaintext fallback exists.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	m, err := filecas.BuildManifest("c", []filecas.FileEntry{entry}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Manifest = *m
+	rec.PageDigest = pages.Sum()
+	rawRec, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const eventID = "ev-snap-cli-1"
+	env, _, err := cipher.Encrypt(context.Background(), "c", eventID, snapshot.RecordMediaType, "private", rawRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sealedDir, "record"), env, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sealedDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sealedDir, 0o700) })
+
+	pinSum := sha256.Sum256(env)
+	pinHex := hex.EncodeToString(pinSum[:])
+
+	keyDir := t.TempDir()
+	keyPath := filepath.Join(keyDir, "dek.hex")
+	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(key)+"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	// Group/world-readable key file must be refused without writing output.
+	badKeyPath := filepath.Join(keyDir, "bad-perms.key")
+	if err := os.WriteFile(badKeyPath, key, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := t.TempDir()
+	badOut := filepath.Join(outDir, "should-not-exist.json")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"--sealed-dir", sealedDir,
+		"--computer", "c",
+		"--record-event-id", eventID,
+		"--record-sha256", pinHex,
+		"--key-file", badKeyPath,
+		"--out", badOut,
+	}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("world-readable key file code = %d, want 1", code)
+	}
+	if _, err := os.Stat(badOut); !os.IsNotExist(err) {
+		t.Fatalf("failed sealed run wrote output: %v", err)
+	}
+
+	// Happy path: bounded sealed-dir measurement + io stats + verify + shrink summary.
+	reportOut := filepath.Join(outDir, "sealed-report.json")
+	ioOut := filepath.Join(outDir, "io-stats.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"--sealed-dir", sealedDir,
+		"--computer", "c",
+		"--record-event-id", eventID,
+		"--record-sha256", pinHex,
+		"--key-file", keyPath,
+		"--cache-chunks", "4",
+		"--io-stats-out", ioOut,
+		"--out", reportOut,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("sealed-dir measure failed: code=%d stderr=%s", code, stderr.String())
+	}
+	repRaw, err := os.ReadFile(reportOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(repRaw, []byte(`"file":`)) {
+		t.Fatal("sealed-dir report invented regular file stamp")
+	}
+	rep, err := storeoffline.DecodeAndValidateSealedChunkReport(repRaw)
+	if err != nil {
+		t.Fatalf("validate emitted sealed report: %v", err)
+	}
+	if rep.Schema != storeoffline.SealedChunkSchema || rep.Snapshot.ID != pinHex {
+		t.Fatalf("unexpected report header: schema=%q id=%q", rep.Schema, rep.Snapshot.ID)
+	}
+	var ioStats storeoffline.SealedIOStats
+	ioRaw, err := os.ReadFile(ioOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(ioRaw, &ioStats); err != nil {
+		t.Fatal(err)
+	}
+	if ioStats.CacheCapacityChunks != 4 || ioStats.PlaintextBytes != rec.PlaintextSize || ioStats.ChunkOpens == 0 {
+		t.Fatalf("unexpected io stats: %+v", ioStats)
+	}
+
+	// --verify validates the sealed-chunk report and prints claim attribution.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--verify", reportOut, "--snapshot-id", pinHex, "--expected-computer", "c", "--expected-head-sequence", "7", "--expected-head", "head"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("verify sealed report failed: code=%d stderr=%s", code, stderr.String())
+	}
+	var attr storeoffline.ClaimAttribution
+	if err := json.Unmarshal(stdout.Bytes(), &attr); err != nil {
+		t.Fatalf("decode attribution: %v", err)
+	}
+	if !attr.PhysicalReconciled || attr.SnapshotID != pinHex {
+		t.Fatalf("unexpected attribution: %+v", attr)
+	}
+
+	// --verify --shrink-summary emits the shrink diagnostic.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--verify", reportOut, "--shrink-summary"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("verify --shrink-summary failed: code=%d stderr=%s", code, stderr.String())
+	}
+	var shrink storeoffline.ShrinkSummary
+	if err := json.Unmarshal(stdout.Bytes(), &shrink); err != nil {
+		t.Fatalf("decode shrink summary: %v", err)
+	}
+	if shrink.ReportSchema != storeoffline.SealedChunkSchema || shrink.PhysicalFileBytes != rec.PlaintextSize || shrink.AutoVacuumMode != "none" || shrink.IncrementalVacuumCapable {
+		t.Fatalf("unexpected shrink summary: %+v", shrink)
 	}
 }

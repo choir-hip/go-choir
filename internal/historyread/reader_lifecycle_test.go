@@ -26,7 +26,13 @@ func (b *blockingHostLookup) Lookup(ctx context.Context, computerID, token strin
 	b.mu.Unlock()
 	if first && b.entered != nil {
 		close(b.entered)
-		<-b.release
+		select {
+		case <-b.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, errors.New("timed out waiting for release")
+		}
 	}
 	return b.inner.Lookup(ctx, computerID, token)
 }

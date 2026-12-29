@@ -67,5 +67,6 @@ internal/texturewrite
 internal/types
 internal/updater
 internal/verifierprotocol
+internal/versionfence
 internal/vocabmigrate
 internal/yaegikernel
