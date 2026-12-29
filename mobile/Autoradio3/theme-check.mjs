@@ -817,6 +817,8 @@ try {
    check(!painted.equals(bare)&&painted.equals(await rim()),'the shared stage paints a repeatable brush rim beyond its content')
    await page.setViewportSize({width:320,height:844})
    const axisX=()=>id('radio-axis').evaluate(el=>el.querySelector('svg').getBoundingClientRect().left)
+   // Wait for the narrow ornament before comparing the two tabs across a resize.
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis] svg')?.getBoundingClientRect().width===38)
    const before=await axisX()
    await id('radio-next-all').click()
    await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]').clientHeight===17*54+24)
