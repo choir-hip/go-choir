@@ -89,11 +89,14 @@ func (h *Handler) HandleInternalPaperObservations(w http.ResponseWriter, r *http
 }
 
 // HandleInternalPaperObservationSnapshot serves a reproducible, read-only
-// fixed-clock edition snapshot as of ?at=<RFC3339> (default now UTC), with
-// optional ?window_start=<RFC3339> (default at - 1h). Future timestamps are
-// refused (400). Historical timestamps beyond the live window return an exact
-// verified recorded ledger cutoff when present (200), or explicit 409
-// unavailable instead of reconstructing unversioned history.
+// fixed-clock edition snapshot. When ?at=<RFC3339> is provided, it ALWAYS
+// checks the verified durable ledger first (even within seconds of now, so
+// post-slot merges, unmerges, or tombstones never leak into a recorded slot);
+// future timestamps are refused (400), and any unrecorded timestamp strictly
+// before now fails closed with explicit 409 unavailable instead of
+// reconstructing unversioned mutable history. When ?at is omitted (or equals
+// now UTC with no ledger record), it takes one consistent live read-only
+// snapshot at now UTC.
 func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
@@ -105,7 +108,9 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 	}
 	now := h.service.paperObsNow()
 	at := now
-	if rawAt := strings.TrimSpace(r.URL.Query().Get("at")); rawAt != "" {
+	rawAt := strings.TrimSpace(r.URL.Query().Get("at"))
+	explicitAt := rawAt != ""
+	if explicitAt {
 		parsed, err := parsePaperTimestamp(rawAt)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid at timestamp"})
@@ -131,12 +136,10 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		return
 	}
 
-	// For historical clocks beyond the live capture window, return a verified
-	// durable ledger record if one exists at exact slot_clock == at; otherwise
-	// fail closed with explicit 409 unavailable instead of reconstructing
-	// unversioned choir.publication history.
-	if now.Sub(at) > paperObsLiveWindow {
-		if qres, err := h.service.ReadPaperObservations(at, at.Add(time.Second), PaperObservationKindEditionCutoff, 1); err == nil {
+	// Prefer a verified durable ledger cutoff for any explicitly requested slot
+	// regardless of age, so post-slot mutable state never leaks into recorded slots.
+	if explicitAt {
+		if qres, err := h.service.ReadPaperObservations(at, at.Add(time.Second), PaperObservationKindEditionCutoff, 0); err == nil {
 			wantClock := at.Format(time.RFC3339)
 			for _, rec := range qres.Records {
 				if rec.SlotClock == wantClock && rec.Edition != nil && rec.Edition.Status == PaperEditionObserved {
@@ -145,14 +148,6 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 				}
 			}
 		}
-		rec, err := h.service.ObservePaperEditionCutoff(r.Context(), at, windowStart, "", false)
-		if err != nil {
-			log.Printf("corpusd: paper observation historical unavailable: %v", err)
-			writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to observe paper snapshot"})
-			return
-		}
-		writeJSON(w, http.StatusConflict, rec)
-		return
 	}
 
 	rec, err := h.service.ObservePaperEditionCutoff(r.Context(), at, windowStart, "", false)
@@ -162,6 +157,10 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		return
 	}
 	if rec.Edition != nil && rec.Edition.Status != PaperEditionObserved {
+		if at.Before(now) {
+			writeJSON(w, http.StatusConflict, rec)
+			return
+		}
 		writeJSON(w, http.StatusServiceUnavailable, rec)
 		return
 	}
