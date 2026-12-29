@@ -515,3 +515,32 @@ uses the same precommitment, evidence, settlement and learning protocol.
 Track responsibility by its own forecast and the revision it predicted
 from. A source poll, a topic investigation, a Texture revision and an
 edition are different units of work.
+
+### Learning the topic graph from work
+
+Seed research with the Paper's categories. A source keeps its own poll
+schedule across every split. Capture proposes topic membership from the
+material it sees. Research acknowledges the requests it accepts and
+returns evidence to every interested desk. A shared question represents
+one investigation even when several sources and several beats ask it.
+Keep the original topic assignment on open work when routing changes.
+
+Use the existing world-machine beat graph. A proposed child needs both
+a coherent cluster of independent reporting and more distinct research
+work than the desk finishes. Count a shared investigation once. As a
+first replay hypothesis require demand above completions in each of two
+complete adjacent graph windows, with unresolved work in the proposed
+cluster. A busy feed, a transient burst, or an incomplete window alone
+cannot justify a split. This is a proposal criterion, never a call quota.
+Test whether the split reduces time to a useful answer without fragmenting
+coverage, increasing duplicate investigations or degrading forecast skill.
+Record that forecast before adopting a child. Retain the parent and its
+history so the hypothesis can be reversed.
+
+A sub-beat reports pinned selections to its parent. The parent writes a
+synthesis, choosing what to transclude and resolving overlapping coverage.
+Only the category reports to the global front. This editorial merge happens
+each edition and preserves the original revisions. Folding a quiet desk
+back into a parent is a separate lifecycle decision. For example, a Mumbai
+report can inform both India and health without creating another copy of
+the story or another poll of its source.

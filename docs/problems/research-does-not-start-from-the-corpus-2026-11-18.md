@@ -475,3 +475,15 @@ itself contains only a capture. Exercise a follow-up question on a
 correction. Require the cast to cite the previous revision, exclude
 future evidence, and retain relevant sibling context in the update.
 Test stale sibling updates independently from shared incident identity.
+
+### Category and sub-beat boundaries
+
+The replay investigator hashes questions into inboxes. Two questions
+about sports therefore have no common queue, while a nested beat can send
+straight to the front. Test separate work in the same category inbox,
+shared work across categories and a child addressed by its full graph
+path. Check that child selections appear under a parent before the front.
+The graph already detects clusters from external arrivals. Require
+evidence of research pressure before proposing a throughput split.
+Negative controls include one repeated question, a drained queue,
+incomplete observation and a busy unrelated topic.
