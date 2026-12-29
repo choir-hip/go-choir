@@ -342,10 +342,10 @@ import { fieldPaint, groundPaint, groundTones } from '../AutoradioLab/rothko-fie
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
 export function sourcePaint(target:string,quote:string,width:number,height:number,id:string,body:string,inks:string,reduced:boolean,paper:string){
-  const [fg,muted,accent,accent2,onAccent,success,danger]=inks.split(';')
+  const [fg,,accent,accent2]=inks.split(';')
   let identity=target
   try {identity=new URL(target).hostname} catch { /* An internal Texture address is its own identity. */ }
-  const paint=fieldPaint(identity,quote,{id,paper,paper2:body,fg,muted,accent,accent2,onAccent,success,danger,
+  const paint=fieldPaint(identity,quote,{id,paper,paper2:body,fg,accent,accent2,
     fieldMode:id.startsWith('rothko')?'color-field':''})
   return fieldLayers([paint.seed,paint.body,paint.undercoat,paint.halo].join('|'),width,height,body,inks,reduced,paper)
 }
