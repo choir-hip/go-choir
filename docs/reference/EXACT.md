@@ -1328,7 +1328,8 @@ tests consecutive browser Back separately from the app's reader Back.
 ### Exact 3 release source admission
 
 Run `bash mobile/Autoradio3/stage-app.sh "$work/app"` with a new destination
-under a temporary directory. The Web release invokes this same script.
+under a temporary directory for native checks. Stage a separate Web tree
+with `bash mobile/Autoradio3/stage-app.sh "$work/web" web`.
 Use the pinned compiler under the Mac build lock for `exact check web`,
 `exact check ios` and `exact check android` against that directory.
 The stage uses extensionless local imports and type re-exports. Keep
