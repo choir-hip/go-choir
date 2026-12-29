@@ -19,3 +19,7 @@ included one row at the excluded endpoint in a PostgreSQL fixture. The
 focused bounds, watermark and registration race tests passed locally.
 Red usage evidence boundary. No authority change or exception. Revert the
 bounds change alone to restore the prior behavior without touching data.
+
+The purge test now cancels its blocked embedder on early failure and
+bounds the completion wait. The fixture hang guard and focused purge
+race test passed locally. Yellow test change only, revert to undo.
