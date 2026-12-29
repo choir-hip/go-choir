@@ -2575,6 +2575,9 @@ admission. Native devices and native frame timing remain unverified.
 The phone captures showed every story moving when the queue arrived.
 Paper renders before clips resolve and only then inserts the action line.
 The lead also waited for a second measurement before receiving its field.
+Reserve the playback line and the bottom title space on Paper. Without
+the latter the bar still moved up 30 CSS pixels in the delayed clip test.
+Use the shared row ground until the measured lead ground is ready.
 The launch artwork covered only an inset rectangle over a flat accent.
 Require readable links while clips are delayed, no change in row positions
 when they resolve, paint on the first lead and full-window contours and

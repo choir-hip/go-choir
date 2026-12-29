@@ -61,7 +61,8 @@ export async function frontCheck(browser,base,intercept){
       function sample(){
         const rows=[...document.querySelectorAll('[data-testid^="paper-story-"]')]
         if(rows.length<4||!rows[0].offsetHeight)return requestAnimationFrame(sample)
-        window.firstPaper={tops:rows.map(e=>e.getBoundingClientRect().top),
+        window.firstPaper={bar:document.querySelector('[data-testid=bar-now]').getBoundingClientRect().top,
+          tops:rows.map(e=>e.getBoundingClientRect().top),
           painted:rows.every(e=>e.querySelector('[data-testid=field-contour]'))}
       }
       requestAnimationFrame(sample)
@@ -75,8 +76,10 @@ export async function frontCheck(browser,base,intercept){
     await id('paper-queue-0').waitFor()
     await id('paper-play-1').waitFor()
     const geometry=await page.evaluate(()=>({...window.firstPaper,
+      barReady:document.querySelector('[data-testid=bar-now]').getBoundingClientRect().top,
       ready:[...document.querySelectorAll('[data-testid^="paper-story-"]')].map(e=>e.getBoundingClientRect().top)}))
     assert.deepEqual(geometry.ready,geometry.tops,'audio readiness moved the Paper rows')
+    assert.equal(geometry.barReady,geometry.bar,'audio readiness moved the bottom bar')
     assert.ok(geometry.painted,'first Paper rows need painted contours')
     current=B
     await id('paper-read-0').click()
