@@ -891,7 +891,9 @@ component App:
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
     if address == "shows" && top(nav).name == "home":
-      nav = push(nav, path("shows"))
+      let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
+      if prior == "shows":
+        nav = back(nav)
     closeMenu()
     raiseWindow(address)
   action openMatch(address: string):
