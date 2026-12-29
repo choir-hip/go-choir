@@ -81,7 +81,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			for _, pq := range pqs {
 				req := e.newResearchRequest(key, fixture, pq, bs.at)
 				run.Requests = append(run.Requests, req)
-				run.Casts = append(run.Casts, newResearchCastRecord(req, len(run.Casts)+1))
+				run.Casts = append(run.Casts, newResearchCastRecord(req, run.TopicDeskID, len(run.Casts)+1))
 				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
 				run.Justification = joinJustifications(run.Justification, req.Justification)
 				e.noteOpenQuestion(req, run, run.Status)
@@ -99,7 +99,10 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 		if question == "" {
 			question = key
 		}
+		// First accepted request owns the work. Other verticals subscribe
+		// through their own casts without moving the investigation.
 		run = &ResearchRun{
+			TopicDeskID: pqs[0].deskID,
 			ID:          runID,
 			QuestionKey: key,
 			Question:    question,
@@ -110,7 +113,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			req := e.newResearchRequest(key, fixture, pq, bs.at)
 			run.Requests = append(run.Requests, req)
 			run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
-			run.Casts = append(run.Casts, newResearchCastRecord(req, len(run.Casts)+1))
+			run.Casts = append(run.Casts, newResearchCastRecord(req, run.TopicDeskID, len(run.Casts)+1))
 			run.Justification = joinJustifications(run.Justification, req.Justification)
 		}
 		e.research[key] = run
@@ -297,7 +300,7 @@ func (e *Engine) attachResearchRunToIncident(incidentID, deskEntityID, questionK
 	_ = questionKey
 }
 
-func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord {
+func newResearchCastRecord(req ResearchRequest, topic string, seq int) types.CommitmentRecord {
 	at := req.At.UTC().Format(time.RFC3339Nano)
 	p := 0.7
 	return types.CommitmentRecord{
@@ -327,7 +330,7 @@ func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord 
 		EmitterKind: types.CommitmentEmitterAgent,
 		Addressee:   fixtureResearchActor,
 		// The actor is shared. Separate topic inboxes carry independent work.
-		Inbox: fixtureResearchActor + ":" + shaHex([]byte(req.QuestionKey)), SenderInbox: req.DeskEntityID,
+		Inbox: fixtureResearchActor + ":" + topic, SenderInbox: req.DeskEntityID,
 		EvidenceRefs: append([]string{req.CaptureID}, req.PriorRevisionIDs...),
 		SubjectRefs: map[string]string{
 			"source_id": req.SourceID, "question_key": req.QuestionKey, "incident_id": req.IncidentID,
