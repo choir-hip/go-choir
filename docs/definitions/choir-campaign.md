@@ -452,7 +452,9 @@ each major story unfolds. Judge the [story and edition together](choir-persisten
 Article volume, citations and revision counts are diagnostics. A report
 can improve understanding without earning another article or front slot.
 
-**K27 duplicate prevention.** Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
+Start at routing. Splitting evidence across parallel documents can leave
+each account thin and make one event compete for multiple front slots.
+Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,
 BM25 and graph lookups actually supplied, which reached the desk and why
 each new document opened. Replay the same evidence after 243 intervening
