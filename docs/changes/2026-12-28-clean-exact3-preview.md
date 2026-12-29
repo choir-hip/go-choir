@@ -1612,3 +1612,9 @@ when it owns no timers. Local edit state cannot supply that read's key
 or use the row family's aggregate request status. Keep identity at the
 visit level, use ticket equality, and separate timer ownership from reads.
 The keyboard and draft belong to the mounted window across acknowledgments.
+
+The first long-page check measured 1659px of text in 700px and zero
+scroll movement. Give the editor its own vertical scroll. The canonical
+projection omits inline marks and destinations, so preserve source on
+the revision only where it projects to exactly the verified content.
+Exercise a delayed first response, more typing and a reload with links.

@@ -255,3 +255,11 @@ test('mail preserves folder, preview and unread state through thread selection',
   expect((await run('a','c','Mail',page.rows[0].key)).rows.length).toBe(2)
  }
 })
+
+test('the writing surface restores the Markdown for this exact revision only',async()=>{
+ const md='**Strong** [story](https://example.invalid/a)'
+ for(const [content,expected] of [['Strong story',md],['Changed','Changed']]){
+   const {run}=fixture({'/api/texture/documents/d':{doc_id:'d',current_revision_id:'r'},'/api/texture/revisions/r':{doc_id:'d',revision_id:'r',content,metadata:{editor_markdown:md}}})
+   expect((await run('a','c','Textures','doc:d')).body).toBe(expected)
+ }
+})

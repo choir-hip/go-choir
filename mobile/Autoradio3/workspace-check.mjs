@@ -36,6 +36,9 @@ export async function workspaceCheck(page,base){
   '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
   '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
  }
+ const freshText='Fresh document\n\n**With a body** and [link](https://example.invalid/hello)'
+ const firstSent=delay(),acknowledge=delay()
+ let newWrites=0
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
    if(p==='/api/catalog/packages')return r.fulfill({json:{packages:[{package:'Notes',track:'author',head_release_id:pkgID}]}})
@@ -88,12 +91,23 @@ export async function workspaceCheck(page,base){
      return r.fulfill({status:201,json:made})
    }
    if(p==='/api/texture/documents/new/revisions'){
-     const {content,expect_empty}=r.request().postDataJSON()
-     assert.equal(expect_empty,true)
-     assert.equal(content,'Fresh document\n\nWith a body')
+     const {content,metadata,expect_empty,parent_revision_id}=r.request().postDataJSON()
+     newWrites++
+     assert.equal(newWrites<=2,true)
+     if(newWrites===1){
+       assert.equal(expect_empty,true)
+       assert.equal(content,'Fresh document\n\nWith a body and link')
+       assert.equal(metadata.editor_markdown,freshText)
+       firstSent.resolve()
+       await acknowledge.promise
+     }else{
+       assert.equal(parent_revision_id,'fresh1')
+       assert.equal(metadata.editor_markdown,freshText+'!')
+     }
      assert.equal(responses['/api/texture/documents/new'].title,'Fresh document')
-     responses['/api/texture/documents/new'].current_revision_id='fresh'
-     const revision=responses['/api/texture/revisions/fresh']={doc_id:'new',revision_id:'fresh',content}
+     const revision_id='fresh'+newWrites
+     responses['/api/texture/documents/new'].current_revision_id=revision_id
+     const revision=responses['/api/texture/revisions/'+revision_id]={doc_id:'new',revision_id,content,metadata,parent_revision_id}
      return r.fulfill({status:201,json:revision})
    }
    if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
@@ -212,12 +226,23 @@ export async function workspaceCheck(page,base){
   await sheet.waitFor()
   assert.ok(await sheet.evaluate(el=>el.isContentEditable))
   assert.equal(await id('texture-title').count(),0)
-  await type(sheet,'Fresh document\n\nWith a body')
+  await page.waitForFunction(()=>document.activeElement?.id==='writing-document-3')
+  const original=await sheet.elementHandle()
+  await page.keyboard.insertText(freshText)
+  await Promise.race([firstSent.promise,page.waitForTimeout(3500)])
+  assert.equal(newWrites,1)
+  await page.keyboard.insertText('!')
+  acknowledge.resolve()
+  await page.waitForFunction(()=>document.activeElement?.value.endsWith('!') && document.activeElement.id==='writing-document-3')
+  assert.ok(await original.evaluate(el=>el.isConnected))
   assert.equal(await id('save-texture').count(),0)
   await created.getByTestId('texture-state').filter({hasText:'Saved'}).waitFor()
   await created.getByTestId('body-Textures').filter({hasText:'With a body'}).waitFor()
+  assert.equal(newWrites,2)
+  assert.ok(await original.evaluate(el=>el===document.activeElement))
   await created.getByText('Refresh',{exact:true}).click()
   await created.getByTestId('body-Textures').filter({hasText:'With a body'}).waitFor()
+  assert.equal(await sheet.evaluate(el=>el.value),freshText+'!')
   assert.equal(await page.locator('[data-testid^=frame-document-]').count(),2)
   await id('close-document-3').click()
   await page.setViewportSize({width:390,height:844})
@@ -312,11 +337,16 @@ export async function workspaceCheck(page,base){
   await id('upload-Files').click()
   await (await picked).setFiles({name:'One.md',mimeType:'text/markdown',buffer:Buffer.from('Uploaded note')})
   await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One 2.md'}).waitFor()
+  const note=responses['/api/texture/revisions/r'].revision
+  const short=note.content
+  note.content+=('\n\nA long paragraph with enough words to wrap on this screen.').repeat(31)
   await open('notebook')
   await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
   assert.equal(await id('source-My notebook').count(),0)
   const notebook=id('body-My notebook').getByTestId('texture-source')
-  assert.equal(await notebook.evaluate(el=>el.value),'# Notebook body\n\n[Read](https://example.invalid/story)')
+  assert.equal(await notebook.evaluate(el=>el.value),note.content)
+  assert.ok(await notebook.evaluate(el=>{el.scrollTop=450;return el.scrollTop>400&&el.scrollWidth===el.clientWidth}))
+  note.content=short
   assert.ok(await notebook.evaluate(el=>el.clientHeight>550 && !el.innerText.includes('# Notebook')))
   await open('textures')
   await id('item-Textures-0').click()
@@ -326,17 +356,17 @@ export async function workspaceCheck(page,base){
   await id('back-Textures').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
   await id('body-Textures').getByTestId('texture-source').waitFor()
-  await type(id('texture-source'),'Changed note')
+  await type(id('frame-Textures').getByTestId('texture-source'),'Changed note')
   await page.setViewportSize({width:1024,height:768})
-  assert.equal(await id('texture-source').evaluate(el=>el.value),'Changed note')
+  assert.equal(await id('frame-Textures').getByTestId('texture-source').evaluate(el=>el.value),'Changed note')
   await page.setViewportSize({width:390,height:844})
-  await id('texture-state').filter({hasText:'changed'}).waitFor()
-  assert.equal(await id('texture-source').evaluate(el=>el.value),'Changed note')
+  await id('frame-Textures').getByTestId('texture-state').filter({hasText:'changed'}).waitFor()
+  assert.equal(await id('frame-Textures').getByTestId('texture-source').evaluate(el=>el.value),'Changed note')
   assert.equal(writes,1)
   await id('conflict-body').filter({hasText:'Another edit'}).waitFor()
   await id('use-parent').click()
   await id('body-Textures').filter({hasText:'Changed note'}).waitFor()
-  await id('texture-state').filter({hasText:'Saved'}).waitFor()
+  await id('frame-Textures').getByTestId('texture-state').filter({hasText:'Saved'}).waitFor()
   assert.equal(writes,2)
   await open('imported')
   await id('item-Imported documents-0').click()
@@ -463,12 +493,12 @@ export async function workspaceCheck(page,base){
   await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One.md'}).waitFor()
   await open('textures')
   await id('body-Textures').getByTestId('texture-source').waitFor()
-  await type(id('texture-source'),'Local edit')
+  await type(id('frame-Textures').getByTestId('texture-source'),'Local edit')
   computer='second'
   await open('files')
   await id('private-changed-Files').waitFor()
   await open('textures')
-  assert.equal(await id('texture-source').count(),0)
+  assert.equal(await id('frame-Textures').getByTestId('texture-source').count(),0)
   await id('discard-elsewhere').click()
   await id('discard-elsewhere').click()
   await id('private-changed-Textures').click()

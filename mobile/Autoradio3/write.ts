@@ -1,6 +1,6 @@
 // Explicit owner actions only. The browser supplies its origin. Web cookies
 // and the selected computer are checked separately from document identity.
-import {workspace,segment} from './workspace.ts'
+import {workspace,segment,editorText} from './workspace.ts'
 import {canon,merge,projectBody} from '../AutoradioLab/texture-body.ts'
 function sourceIds(node:any):string[]{
   if(node?.type==='source_ref')return [node.attrs?.source_entity_id]
@@ -78,7 +78,7 @@ export function writeDocument(request:typeof fetch,origin:string){
         const markers=/\[\d+\]/g
         if(cited&&JSON.stringify(parent.content.match(markers))!==JSON.stringify(words.match(markers)))return result('unsupported')
         const plain=(text:string)=>cited?text.replace(markers,''):text
-        const merged=merge(parent.body_doc??null,plain(parent.content),plain(words))
+        const merged=merge(parent.body_doc??null,plain(editorText(parent)),plain(words))
         if(merged.opaqueEdits)return result('unsupported')
         content=projectBody(merged.body)
         if(cited&&(content!==canon(words)||JSON.stringify(refs)!==JSON.stringify(sourceIds(merged.body.doc))))return result('unsupported')
@@ -86,6 +86,11 @@ export function writeDocument(request:typeof fetch,origin:string){
         if(cited)payload.source_entities=entities
         const unused=parent.metadata?.unused_source_entity_ids
         if(Array.isArray(unused)&&unused.length)payload.metadata={unused_source_entity_ids:unused}
+      }
+      const source=words.replace(/\r\n?/g,'\n').replace(/\n+$/,'')
+      if(source!==content && parent.owner_literal!==true){
+        if(canon(source)!==content)return result('unsupported')
+        payload.metadata={...(payload.metadata??{}),editor_markdown:source}
       }
       payload.content=content
       if(base)payload.parent_revision_id=base
@@ -106,7 +111,7 @@ export function writeDocument(request:typeof fetch,origin:string){
       if(!head||head===base||ack&&(ack.doc_id!==doc||ack.revision_id!==head))return result('unknown')
       const saved=await revision(head)
       await check()
-      return (saved.parent_revision_id??'')===base&&saved.content===content?result('saved',head):result('unknown')
+      return (saved.parent_revision_id??'')===base&&saved.content===content&&(source===content||editorText(saved)===source)?result('saved',head):result('unknown')
     }catch{return result(attempted?'unknown':'unavailable')}
   }
 }

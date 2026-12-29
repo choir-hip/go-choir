@@ -3122,7 +3122,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                 if problem != "unknown" && problem != "conflict":
                   button "Retry" press=retryEdit color=accent min-height=44 appearance="none"
                 button (discarding ? "Discard draft" : "Discard…") press=discard testId="discard-writing" color=accent min-height=44 appearance="none"
-        textarea markup="markdown" id=`writing-${visit.address}` class=readClass value=(editingHere ? words : isNew ? "" : listing.body) input=changeText focus=claim aria-label="Document" placeholder="Start writing…" testId="texture-source" width="100%" flex=1 min-height=0 box-sizing="border-box" padding="8px 4px 24px" border-width=0 font-size=18 line-height=1.55 color=ink background-color="transparent"
+        textarea markup="markdown" overflow-y="auto" overflow-x="hidden" id=`writing-${visit.address}` class=readClass value=(editingHere ? words : isNew ? "" : listing.body) input=changeText focus=claim aria-label="Document" placeholder="Start writing…" testId="texture-source" width="100%" flex=1 min-height=0 box-sizing="border-box" padding="8px 4px 24px" border-width=0 font-size=18 line-height=1.55 color=ink background-color="transparent"
     elif editingHere && computer != "" && owner == visit.owner && computer != visit.computer && protectedDraft:
       text "This draft belongs to another computer. Switch back to resume." color=muted
       button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=discard disabled=sending color=accent min-height=44

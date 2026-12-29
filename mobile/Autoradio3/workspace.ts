@@ -1,3 +1,11 @@
+import {canon} from '../AutoradioLab/texture-body.ts'
+
+// The server projects text and citations, omitting inline Markdown marks
+// and link destinations. Never let stale metadata replace different prose.
+export function editorText(revision:{content:string,metadata?:{editor_markdown?:unknown}}){
+  const source=revision.metadata?.editor_markdown
+  return typeof source==='string' && source.length<=1048576 && canon(source)===revision.content ? source : revision.content
+}
 import {readableDocument,readDocument} from './document.ts'
 import {parseEpub,EpubError} from '../AutoradioLab/epub.ts'
 import {shelf} from './library.ts'
@@ -132,8 +140,8 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         segment(parent)
         result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
       }
-      result.body=rev.content
-      result.preview=markdown(rev.content)
+      result.body=editorText(rev)
+      result.preview=markdown(result.body)
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
     const copy=(area==='Files'||area==='Imported documents')&&key.startsWith('copy:')
