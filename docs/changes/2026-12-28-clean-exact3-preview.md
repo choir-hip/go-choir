@@ -1248,3 +1248,11 @@ undo it. Live appearance remains unproved.
 The player bar drops its internal navigation depth and the footer keeps a permalink and previous version without revision numbers.
 The regression checks that the deck count stays out of the visible bar.
 The footer check verifies the plain Previous version label and the actual v2 destination from v4 when v3 is missing.
+
+### Activity in the workspace (orange, revert to undo)
+
+There was no Activity destination. Reuse the shared event parser and
+owner-scoped changelog, without updating the seen cursor. Check missing
+and malformed feeds, owner change, repeated subjects, paging, an inert
+external route, document opening and Back. The voice runtime's own turns
+and live machine telemetry remain separate work. No live proof yet.

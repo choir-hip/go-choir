@@ -1,3 +1,4 @@
+import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
 import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
@@ -100,7 +101,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
     const copy=(area==='Files'||area==='Imported documents')&&key.startsWith('copy:')
-    if(copy||((area==='Textures'||area==='My notebook')&&key.startsWith('revision:'))){
+    if(copy||((area==='Textures'||area==='My notebook'||area==='Activity')&&key.startsWith('revision:'))){
       if(copy)key='revision:'+key.slice(5)
       const pair=JSON.parse(key.slice(9))
       if(!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'||!value))return refusal()
@@ -122,6 +123,30 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(!Array.isArray(data?.documents))return refusal()
         for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
+      }
+    }else if(area==='Activity'){
+      if(key.startsWith('event:')){
+        await texture(key.slice(key.indexOf(':',6)+1))
+      }else{
+        if(key&&!/^before:[1-9][0-9]*$/.test(key))return refusal()
+        const before=key?Number(key.slice(7)):0
+        if(!Number.isSafeInteger(before))return refusal()
+        const feed=await json('/api/changelog?minor=1&limit=50'+(before?'&before='+before:''))
+        if(!Array.isArray(feed?.events))return refusal()
+        const events=activityItems(feed)
+        if(events.length!==feed.events.length)return refusal()
+        result.rows=events.map((item,n)=>{
+          let key='note:'+n
+          if(item.target.startsWith('texture:')){
+            const id=item.target.slice(8)
+            if(id!=='.'&&id!=='..'&&!/[\\/\0]/.test(id))key='event:'+n+':'+id
+          }else if(/^pub:pub\/texture\/[A-Za-z0-9_-]+(?:\/v[1-9]\d*)?$/.test(item.target)){
+            key='story:'+n+':/'+item.target.slice(4)
+          }
+          return {key,title:item.detail||item.label,detail:[item.title,item.stamp&&item.stamp+' UTC'].filter(Boolean).join(' · ')}
+        })
+        const next=feed.next_before
+        if(Number.isSafeInteger(next)&&next>0&&(!before||next<before))result.more='before:'+next
       }
     }else if(area==='Chat'){
       if(key.startsWith('thread:')){

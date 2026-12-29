@@ -8,8 +8,9 @@ export async function workspaceCheck(page,base){
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
- const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const routes=['**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
+  '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'}],
@@ -101,6 +102,13 @@ export async function workspaceCheck(page,base){
  try{
   await page.goto(base)
   const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
+  await id('bar-mark').click()
+  await id('launcher-page-2').click()
+  await id('menu-activity').click()
+  await id('item-Activity-0').filter({hasText:'Saved my notebook'}).click()
+  await id('body-Activity').filter({hasText:'Notebook body'}).waitFor()
+  await id('back-Activity').click()
+  await id('item-Activity-0').waitFor()
   await open('files')
   await id('item-Files-0').click()
   await id('item-Files-0').filter({hasText:'One.md'}).click()
