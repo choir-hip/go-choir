@@ -2464,3 +2464,9 @@ restoring, zooming and closing, and scrolling behind fixed controls.
 Use the common window, overlay the title and reuse Exact 2 paint dabs
 in place of the three text buttons. Keep the phone page full size.
 Orange client, yellow browser checks. Proof pending. Revert to undo.
+
+The intercepted recovery check exposed a focus race when the link route
+cleared to Home. Keep the Account window in front during that replacement.
+No account operation or link handling changes. The first scrolling
+screenshot also showed text colliding with the title. Feather a blurred
+layer under the ink and put the Settings back control in the same row.

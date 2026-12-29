@@ -677,6 +677,8 @@ component App:
   task leaveLinkRoute when (top(nav).name == "recover" || top(nav).name == "emailLink") && !pending(account) && (account?.state ?? "") != "":
     after(1, presentLink)
   action presentLink:
+    // The clean Home URL replaces a one-use link underneath Account.
+    closingRoute = true
     finishLinkRoute()
     showSettings()
     accountOpen = true
