@@ -523,7 +523,7 @@ export async function showTranscript(feed:string,key:string,owner:string):Promis
   return {key,owner,...await readTranscript(feed,key)}
 }
 
-import {videoShelf,videoInput} from './video.ts'
+import {channelSession,videoShelf,videoInput} from './video.ts'
 import {embedUrl,watchUrl} from '../AutoradioLab/shows-youtube-model.ts'
 import {mountVideo} from './surface-host.ts'
 export async function listVideos(owner:string,tab:string,query:string,list:string,cursor:string,tick:number){
@@ -568,4 +568,9 @@ export async function storyPanels(schema:string,bare:string,permalink:string,rev
 
 export function projection(models:string[],values:{key:string,value:number}[]):{rows:{model:string,params:{key:string,name:string,text:string,unit:string,down:number,up:number,atMin:boolean,atMax:boolean,moved:boolean,assumption:boolean,sourced:boolean,entity:string}[],outs:{name:string,text:string,unit:string,ok:boolean,error:string}[]}[]}{
   return {rows:models.map(model=>({model,...evaluatePanel(model,values)}))}
+}
+
+const channelAction=channelSession()
+export function changeChannel(owner:string,op:string,text:string,tick:number){
+ return channelAction(browserOrigin(),owner,op,text,tick)
 }

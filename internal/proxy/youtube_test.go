@@ -174,3 +174,30 @@ func TestYouTubeRoutesNeedASessionAndForwardOnlyWhatTheyShould(t *testing.T) {
 		t.Fatalf("a refused request reached corpusd")
 	}
 }
+
+func TestYouTubeScopedWrites(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Authenticated-User") != "listener" || !strings.HasSuffix(r.URL.Path, "/youtube/disconnect") {
+			t.Error("wrong upstream target")
+		}
+		w.WriteHeader(200)
+	}))
+	defer server.Close()
+	h, priv := opinionTestHandler(t, server.URL, server.URL)
+	for _, c := range []struct {
+		op, owner string
+		want      int
+	}{
+		{"disconnect", "other", 409}, {"connect/start", "", 409}, {"connect/redeem", "other", 409}, {"connect/inspect", "other", 409}, {"disconnect", "listener", 200}, {"status", "listener", 404}, {"connect/callback", "listener", 404},
+	} {
+		r := httptest.NewRequest("POST", "https://choir.news/api/platform/youtube/scoped/"+c.op, strings.NewReader("{}"))
+		r.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(priv, "listener")})
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Choir-Expected-Owner", c.owner)
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s: got %d want %d", c.op, w.Code, c.want)
+		}
+	}
+}

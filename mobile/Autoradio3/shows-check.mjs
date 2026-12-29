@@ -59,16 +59,32 @@ export async function showsCheck(page,base){
   await id('bar-mark').click()
   await id('menu-podcasts').click()
   const yt='**/api/platform/youtube/**'
-  let searches=0
+  let searches=0,connected=false,redeems=0,removals=0
   await page.route(yt,r=>{
     const u=new URL(r.request().url())
-    if(u.pathname.endsWith('/status'))return r.fulfill({json:{configured:true,connected:true,channel_title:'Listener'}})
+    if(u.pathname.endsWith('/status'))return r.fulfill({json:{configured:true,connected,channel_title:'Listener'}})
+    if(u.pathname.endsWith('/scoped/connect/start'))return r.fulfill({json:{authorize_url:'https://accounts.google.com/authorize',session_binding:'binding'}})
+    if(u.pathname.endsWith('/scoped/connect/inspect'))return r.fulfill({json:{channel_id:'garden',channel_title:'Garden'}})
+    if(u.pathname.endsWith('/scoped/connect/redeem')){
+      assert.equal(r.request().postDataJSON().confirm_channel_id,'garden')
+      redeems++;connected=true
+      return r.fulfill({json:{connected:true,channel_id:'garden'}})
+    }
+    if(u.pathname.endsWith('/scoped/disconnect')){removals++;connected=false;return r.fulfill({json:{disconnected:true}})}
     if(u.pathname.endsWith('/playlists'))return r.fulfill({json:{items:[{playlist_id:'PLlist',title:'Favourites'}]}})
     if(u.pathname.endsWith('/search'))searches++
     return r.fulfill({json:{items:[{playlist_item_id:'p1',video_id:'abcdefghijk',title:'Garden talk',available:true}]}})
   })
   await page.route('https://www.youtube.com/**',r=>r.fulfill({contentType:'text/html',body:'Offline player'}))
   await id('shows-YouTube').click()
+  await id('video-connect').click()
+  await id('video-return').fill('https://choir.news/shows?youtube_connect=opaque')
+  await id('video-inspect').click()
+  await id('video-confirm').filter({hasText:'Garden'}).waitFor()
+  assert.equal(redeems,0)
+  await id('video-confirm').click()
+  await id('video-disconnect').waitFor()
+  assert.equal(redeems,1)
   await id('video-query').fill('garden')
   assert.equal(searches,0)
   await id('video-go').click()
@@ -80,6 +96,14 @@ export async function showsCheck(page,base){
   await id('shows-Playlists').click()
   await id('video-row-0').filter({hasText:'Favourites'}).click()
   await id('video-list-back').waitFor()
+  await id('shows-YouTube').click()
+  await id('video-disconnect').click()
+  await id('video-cancel').click()
+  assert.equal(removals,0)
+  await id('video-disconnect').click()
+  await id('video-remove').click()
+  await id('video-connect').waitFor()
+  assert.equal(removals,1)
   await id('shows-Podcasts').click()
   await page.unroute(yt)
   await page.unroute('https://www.youtube.com/**')

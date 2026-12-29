@@ -37,7 +37,8 @@ type FrontFeed = {
 }
 
 type VideoRow = { key: string, id: string, title: string, detail: string, video: string }
-type VideoShelf = { owner: string, rows: VideoRow[], note: string, next: string, channel: string, stale: bool, connected: bool, tick: number }
+type ChannelReply = { owner: string, tick: number, step: string, title: string, url: string }
+type VideoShelf = { configured: bool, owner: string, rows: VideoRow[], note: string, next: string, channel: string, stale: bool, connected: bool, tick: number }
 type VideoInput = { id: string, start: number, query: string }
 type LatestItem = { id: string, title: string, feed: string, show: string, at: number }
 type RecentEpisodes = { items: LatestItem[], failed: number }
@@ -607,7 +608,7 @@ component App:
   state accountOpen = false
   state addressInput = ""
   mutation account as shape AccountResult
-  derive accountBusy = composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
+  derive accountBusy = pending(channelReply) || composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
   resource roster = signedMembers(currentOwner, scopeGeneration) when trayOpen && settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
   state deletionOwner = ""
   action cancelRemoval:
@@ -1558,7 +1559,37 @@ component App:
   action closeVideo:
     videoId = ""
     videoStart = 0
+  mutation channelReply as shape ChannelReply
+  state channelStep = ""
+  state channelReturn = ""
+  state changingChannel = false
+  action holdReturn(value: string):
+    channelReturn = value
+  action dismissChannel:
+    channelStep = ""
+    channelReturn = ""
+    videoTick = videoTick + 1
+    if !pending(channelReply):
+      channelReply = none
+  action askDisconnect:
+    channelStep = "remove"
+  action submitChannel(op: string):
+    if !changingChannel && videoActive && showsTab == "YouTube" && currentOwner != "":
+      changingChannel = true
+      send channelReply = changeChannel(currentOwner, op, channelReturn, videoTick)
+      channelReturn = ""
+  task receiveChannel when changingChannel && !pending(channelReply):
+    after(1, finishChannel)
+  action finishChannel:
+    changingChannel = false
+    if failed(channelReply):
+      channelStep = "unknown"
+    elif (channelReply?.owner ?? "") == currentOwner && (channelReply?.tick ?? -1) == videoTick:
+      channelStep = (channelReply?.step ?? "")
+      if (channelReply?.step ?? "") == "done":
+        dismissChannel()
   action selectShelf(tab: string):
+    dismissChannel()
     closeVideo()
     shelfOwner = currentOwner
     showsTab = tab
@@ -1595,11 +1626,14 @@ component App:
       else:
         videoProblem = "Enter a YouTube video link or search words."
   action openVideoList(id: string):
+    videoTick = videoTick + 1
     videoList = id
     videoPages = []
   action nextVideos:
+    videoTick = videoTick + 1
     videoPages = videoPages.concat([videos.next])
   action previousVideos:
+    videoTick = videoTick + 1
     videoPages = videoPages.slice(0, videoPages.length - 1)
   action reloadVideos:
     videoTick = videoTick + 1
@@ -2655,7 +2689,7 @@ component App:
                             if watchLink != "":
                               link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
                         elif showsTab != "Podcasts":
-                          if showsTab == "YouTube":
+                          if showsTab == "YouTube" && channelStep == "" && !changingChannel:
                             row width="100%" gap=10 align-items="center":
                               input type="search" testId="video-query" value=videoText input=holdVideoText placeholder="Search or paste a YouTube link" aria-label="Search or paste a YouTube link" font-size=17 min-height=44 color=theme.fg min-width=0 flex=1
                               button "Go" testId="video-go" press=submitVideo disabled=(submitting || videoText.trim() == "") appearance="none" min-height=44 min-width=44 color=theme.accent
@@ -2666,7 +2700,9 @@ component App:
                           elif showsTab == "Latest":
                             if pending(recentEpisodes):
                               text "Checking followed shows…" color=theme.muted
-                            elif !failed(recentEpisodes):
+                            elif failed(recentEpisodes):
+                              button "Retry followed shows" press=retryRecent appearance="none" min-height=44 color=theme.accent
+                            else:
                               for episode, i in recentEpisodes.items key=episode.id:
                                 button testId=`latest-episode-${i}` press=openRecent(episode) appearance="none" min-height=48 width="100%":
                                   column width="100%" align-items="start" gap=4 padding="6px 0":
@@ -2675,6 +2711,8 @@ component App:
                               if recentEpisodes.failed > 0:
                                 button "Some shows couldn’t be read · Retry" press=retryRecent appearance="none" min-height=44 color=theme.accent
                           elif showsTab == "Subscriptions":
+                            if following.length > 0:
+                              text "Followed podcasts" font-size=16 font-weight=600 color=theme.fg
                             for show, i in following key=show.feed:
                               button show.title press=selectShow(show.feed, show.title) testId=`subscription-${i}` appearance="none" min-height=48 text-align="left" color=theme.fg
                           if pending(videos) || !videoActive:
@@ -2682,25 +2720,50 @@ component App:
                           elif failed(videos):
                             button "Couldn’t read your library · Retry" appearance="none" press=reloadVideos min-height=44 color=theme.accent
                           elif videos.owner == currentOwner && videos.tick == videoTick:
-                            if showsTab == "Latest" && videos.rows.length > 0:
+                            if (showsTab == "Latest" || showsTab == "Subscriptions") && videos.rows.length > 0:
                               text "YouTube" font-size=16 font-weight=600 color=theme.fg
-                            if videos.note != "":
-                              text videos.note color=theme.muted
-                            elif videos.rows.length == 0:
-                              text "No results." color=theme.muted
-                            if videos.stale:
-                              button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
-                            for entry, i in videos.rows key=i:
-                              button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` width="100%" min-height=48 disabled=(entry.id == "" && entry.video == ""):
-                                column align-items="start" width="100%" gap=5 padding="8px 0":
-                                  text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
-                                  if entry.detail != "":
-                                    text entry.detail font-size=14 color=theme.muted text-align="left"
-                            row width="100%" gap=16:
-                              if videoPages.length > 0:
-                                button "Previous" press=previousVideos min-height=44 appearance="none" color=theme.accent
-                              if videos.next != "":
-                                button "More" press=nextVideos min-height=44 appearance="none" color=theme.accent
+                            if showsTab == "YouTube" && videos.configured:
+                              if changingChannel:
+                                text "Checking YouTube…" color=theme.muted
+                              elif channelStep == "opened":
+                                link "Continue with Google ↗" href=(channelReply?.url ?? "") target="_blank" rel="noopener noreferrer" color=theme.accent
+                                text "After signing in, copy the address of the Shows page and paste it here." color=theme.muted
+                                input aria-label="YouTube return address" testId="video-return" value=channelReturn input=holdReturn placeholder="Return address" width="100%" min-height=44 color=theme.fg
+                                button "Check channel" testId="video-inspect" press=submitChannel("inspect") disabled=(channelReturn.trim() == "") appearance="none" min-height=44 color=theme.accent
+                              elif channelStep == "confirm":
+                                text "Choir can read your subscriptions and playlists. It cannot change your YouTube account." color=theme.muted
+                                button `Connect ${channelReply?.title ?? ""}` testId="video-confirm" press=submitChannel("redeem") appearance="none" min-height=44 color=theme.accent
+                              elif channelStep == "remove":
+                                text "Disconnect YouTube and delete Choir’s saved copies of your YouTube library?" color=theme.fg
+                                button "Disconnect and delete copies" testId="video-remove" press=submitChannel("disconnect") appearance="none" min-height=44 color=theme.accent
+                              elif channelStep == "unknown" || channelStep == "error":
+                                text (channelStep == "unknown" ? "Couldn’t confirm the change. Check the connection before trying again." : "Couldn’t complete this request. Check your account and start again.") color=theme.muted
+                              elif videos.connected:
+                                row width="100%" align-items="center" gap=8:
+                                  text videos.channel flex=1 line-clamp=1 color=theme.muted
+                                  button "Disconnect" testId="video-disconnect" press=askDisconnect appearance="none" min-height=44 color=theme.accent
+                              else:
+                                button "Connect YouTube" testId="video-connect" press=submitChannel("start") appearance="none" min-height=44 color=theme.accent
+                              if channelStep != "" && !changingChannel:
+                                button (channelStep == "unknown" || channelStep == "error" ? "Check connection" : "Cancel") testId="video-cancel" press=dismissChannel appearance="none" min-height=44 color=theme.accent
+                            if channelStep == "" && !changingChannel:
+                              if videos.note != "":
+                                text videos.note color=theme.muted
+                              elif videos.rows.length == 0:
+                                text "No results." color=theme.muted
+                              if videos.stale:
+                                button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
+                              for entry, i in videos.rows key=i:
+                                button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` width="100%" min-height=48 disabled=(entry.id == "" && entry.video == ""):
+                                  column align-items="start" width="100%" gap=5 padding="8px 0":
+                                    text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
+                                    if entry.detail != "":
+                                      text entry.detail font-size=14 color=theme.muted text-align="left"
+                              row width="100%" gap=16:
+                                if videoPages.length > 0:
+                                  button "Previous" press=previousVideos min-height=44 appearance="none" color=theme.accent
+                                if videos.next != "":
+                                  button "More" press=nextVideos min-height=44 appearance="none" color=theme.accent
                         else:
                           row width="100%" align-items="center" gap=10:
                             input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2 focus=claimWindowControl

@@ -61,8 +61,9 @@ func canHoldYouTubeGrant(a *AuthResult) bool {
 func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) {
 	youtubeNoStore(w)
 	route := strings.TrimPrefix(r.URL.Path, youtubePublicPrefix)
+	route, scoped := strings.CutPrefix(route, "scoped/")
 	method, ok := youtubeRoutes[route]
-	if !ok {
+	if !ok || (scoped && method != http.MethodPost) {
 		writeJSON(w, http.StatusNotFound, errorResponse{Error: "not found"})
 		return
 	}
@@ -81,6 +82,11 @@ func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) 
 	}
 	if !canHoldYouTubeGrant(authResult) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Error: "a signed-in session is required"})
+		return
+	}
+	// A cookie change must not retarget a confirmation made in another account.
+	if scoped && r.Header.Get("X-Choir-Expected-Owner") != authResult.UserID {
+		writeJSON(w, http.StatusConflict, errorResponse{Error: "account changed"})
 		return
 	}
 	var body []byte

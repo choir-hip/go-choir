@@ -1943,3 +1943,12 @@ maximize without losing the prior rectangle, and one-axis edge drags.
 Keep the window mounted while minimized. Reuse the current dock and
 drag geometry. Start Radio and Paper side by side on large desks.
 Revert to undo.
+
+Shows could read a connected library but could not attach or remove it.
+A cookie switch between reading the channel and confirming disconnect
+could affect another listener. Red. Require a matching owner on the new
+proxy POST path, keep the session binding in memory and ask for explicit
+confirmation of the inspected channel or removal. Protect grants and
+session identity. No change to existing clients or authority. Test
+mismatched owners, lost replies, cancel and tab switches with intercepted
+traffic. Live Google consent unproved. Revert the client before the proxy.

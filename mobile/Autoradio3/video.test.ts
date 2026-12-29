@@ -28,3 +28,28 @@ test('account-checked pages use Choir cursors and do not expose switched results
  checks=0;switched=true
  await expect(load()).rejects.toThrow()
 })
+
+import {channelSession} from './video.ts'
+test('consent requires an inspected channel, is single use even on loss and stays with its owner',async()=>{
+ const calls:string[]=[]
+ const get=async(url:string,init:RequestInit)=>{
+  const path=new URL(url).pathname.split('/').at(-1)!
+  calls.push(path)
+  expect(new Headers(init.headers).get('X-Choir-Expected-Owner')).toBe('listener')
+  if(path==='start')return Response.json({authorize_url:'https://accounts.google.com/authorize',session_binding:'bound'})
+  if(path==='inspect')return Response.json({channel_id:'id',channel_title:'Garden'})
+  expect(JSON.parse(String(init.body))).toEqual({session_binding:'bound',handle:'opaque',confirm_channel_id:'id'})
+  throw Error('lost')
+ }
+ const act=channelSession(get as typeof fetch)
+ const submit=(op:string,owner='listener')=>act('https://choir.news',owner,op,'opaque',3)
+ expect((await submit('start')).step).toBe('opened')
+ await submit('inspect','other')
+ await submit('redeem')
+ expect(calls).toEqual(['start'])
+ await submit('start')
+ expect((await submit('inspect')).title).toBe('Garden')
+ expect((await submit('redeem')).step).toBe('unknown')
+ await submit('redeem')
+ expect(calls).toEqual(['start','start','inspect','redeem'])
+})
