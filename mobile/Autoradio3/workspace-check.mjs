@@ -28,7 +28,7 @@ export async function workspaceCheck(page,base){
  let installs=0
  const pkgID="a".repeat(64)
  let reports=0,publications=0
- const routes=['**/api/catalog/**','**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const routes=['**/api/autoradio/learning**','**/api/catalog/**','**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/autoradio/learning':{scorecard:{settled:9,heard_through:7,open:2},rows:[{claim_id:'claim',title:'Harbour forecast',status:'settled',heard_through:true,p_heard:0.8}]},
