@@ -432,3 +432,20 @@ scoped membership and disposition reads. Both requests still fit 60 story
 handles. A different URL left the entire candidate map unchanged. The next
 question is how to discover those IDs safely across delivery batches. This
 test provides them and makes no live assignment or false-merge claim.
+
+### Prior candidates before ranking
+
+Test 20261229T2224Z-recapture-exclusion on both sides of the result bound
+and beyond twice the bound. Distinct earlier reports on a reused page must
+stay distinct. Fail on cross-scope results, lost prior IDs, order changes
+or a same-domain false match. This experiment only addresses candidate
+discovery in a disposable fixture with public documents. A production
+reader still needs authorized live-object checks and disposition lookup.
+
+The [exclusion fixture](../evidence/recapture-exclusion-20261229.go.txt)
+passed on 8852cb82b5 with disposable PostgreSQL 17. Use the same overlay
+recipe with recapture-exclusion-20261229.go.txt and TestScopedPriorExclusion.
+At 19, 20 and 41 arrivals the query returned both earlier IDs newest first
+and zero for each unknown page. No foreign IDs appeared. This proves the
+candidate set on that fixture. It does not classify stories, establish
+production cost, change intake or explain a live opening.
