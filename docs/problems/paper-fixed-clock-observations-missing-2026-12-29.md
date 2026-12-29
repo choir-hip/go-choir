@@ -247,3 +247,13 @@ validation and the interval in the same snapshot. An in-window tombstone
 cannot prove quiet. Test archive overflow separately from interval overflow,
 sub-microsecond boundaries, clock skew, corruption and tombstones. The
 projection must be rebuildable without changing publication rows.
+
+### Structural assessment after interval review
+
+Three clocks must remain independent. Index maintenance cannot gate the
+retrieval loop. A sample after the live window belongs to the backlog
+ledger only. An index that can disagree with the reader at selection time
+cannot justify a quiet interval. Exercise actual RunSlot, migration without
+the index, a populated asynchronous build and differential SQL/Go cases
+including offsets, mixed-case keys, duplicates and Unicode whitespace.
+Keep the live front selector and publication writers unchanged.

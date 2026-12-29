@@ -51,15 +51,15 @@ var edgesIndexBuildTimeout = 20 * time.Minute
 // retrieval loop: StartRetrievalMigrations runs it in a goroutine of its own
 // and retrievalStep retries it.
 func (s *Store) ensureEdgesToKindCreatedIndex(parent context.Context) error {
-	return s.buildCorpusIndexConcurrently(parent, "og_edges", idxEdgesToKindCreated, edgesToKindCreatedDDL, edgesToKindCreatedLockKey)
+	return s.buildCorpusIndexConcurrently(parent, "og_edges", idxEdgesToKindCreated, edgesToKindCreatedDDL, edgesToKindCreatedLockKey, edgesIndexBuildTimeout)
 }
 
 // Table, index and DDL are internal constants. Each index owns one lock key.
-func (s *Store) buildCorpusIndexConcurrently(parent context.Context, table, index, ddl string, lockKey int64) error {
+func (s *Store) buildCorpusIndexConcurrently(parent context.Context, table, index, ddl string, lockKey int64, timeout time.Duration) error {
 	// The wait for the lock has one deadline and the work after it has its
 	// own, so a call that waited long behind a live builder does not time out
 	// its own build and leave an invalid index again.
-	ctx, cancel := context.WithTimeout(parent, edgesIndexBuildTimeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	conn, err := s.corpus().Conn(ctx)
 	if err != nil {
@@ -79,7 +79,7 @@ func (s *Store) buildCorpusIndexConcurrently(parent context.Context, table, inde
 	defer func() {
 		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(?)`, lockKey)
 	}()
-	ctx, cancelWork := context.WithTimeout(parent, edgesIndexBuildTimeout)
+	ctx, cancelWork := context.WithTimeout(parent, timeout)
 	defer cancelWork()
 	// A conflicting lock is waited for a minute, not for good. The setting is
 	// the session's, so it is reset before the connection goes back to the pool.
@@ -120,6 +120,24 @@ func (s *Store) kickEdgesToKindCreatedIndex(ctx context.Context) {
 		defer s.retrievalState.edgesIndexBuilding.Store(false)
 		if err := s.ensureEdgesToKindCreatedIndex(ctx); err != nil {
 			log.Printf("corpusd retrieval edges index err=%v (retried by the periodic step)", err)
+		}
+	}()
+}
+
+// An unavailable index affects planner cost only. Never wait on a Paper
+// build before starting capture reconciliation or the edge index retry.
+func (s *Store) kickPaperEventIndex(ctx context.Context) {
+	if s == nil || !s.retrievalState.paperIndexBuilding.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer s.retrievalState.paperIndexBuilding.Store(false)
+		err := s.buildCorpusIndexConcurrently(ctx, "og_objects", "idx_paper_event_clock_v2",
+			`CREATE INDEX CONCURRENTLY idx_paper_event_clock_v2 ON og_objects
+			(paper_publication_epoch_v2(metadata,created_at), owner_id)
+			WHERE object_kind='choir.publication_version'`, 7330212470819, 20*time.Minute)
+		if err != nil {
+			log.Printf("corpusd paper event index: %v (retry on periodic step)", err)
 		}
 	}()
 }
