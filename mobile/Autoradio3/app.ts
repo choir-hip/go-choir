@@ -280,3 +280,11 @@ export function pageCoats(paper: string, paper2: string, inks: string, reduced: 
   if (reduced || !groundTones(palette).brushed) return [];
   return brushPaint(`${paper}|${paper2}|ground`, palette).coats;
 }
+
+import {directory,episodes} from './shows.ts'
+export async function findShows(query:string):Promise<{title:string,feed:string,author:string}[]>{
+  return directory(query)
+}
+export async function showEpisodes(feed:string):Promise<Track[]>{
+  return episodes(feed)
+}

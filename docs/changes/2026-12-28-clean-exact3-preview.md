@@ -808,3 +808,14 @@ passed on repeat after a search-clear timeout. Live proof pending.
 Open documents and focus across reload, private workspace isolation and
 drafts remain open. Revert this change and restore the previous preview
 with scripts/deploy-exact-web --site exact3 --rollback.
+
+### Shows inside the clean client
+
+The Shows tile previously opened Exact 2. The clean route browses popular
+shows, searches the directory, follows shows locally and reads publisher
+feeds with the shared parser. Full episodes use the single player and queue.
+The browser fixture verifies a follow across reload, unavailable media,
+queueing without a media request and playback resuming after reload.
+Publisher CORS, live audio, account sync, video and device proof remain open.
+Revert this change and restore the previous preview with
+scripts/deploy-exact-web --site exact3 --rollback.
