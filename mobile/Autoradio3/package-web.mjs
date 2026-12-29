@@ -143,7 +143,7 @@ export function scopedHTML(input) {
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')};(${keyboardLayout.toString()})(window)</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
-[data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="radio-page"],[data-testid="radio-axis-view"]{overscroll-behavior-x:none}
+[data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="launcher-dock"],[data-testid="radio-page"],[data-testid="radio-axis-view"]{overscroll-behavior-x:none}
  /* Keep phone input text at its authored size, without restricting page zoom. */
 [data-testid="theme-root"] :is(input,textarea):not([data-testid="texture-source"]):not([data-testid="mail-body"]){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}
 [data-testid="theme-root"] [data-testid="texture-source"]{font-size:max(var(--entry-minimum,17px),18px)!important;outline:none;caret-color:var(--focus-ink);overflow-wrap:anywhere}
@@ -172,7 +172,7 @@ export function scopedHTML(input) {
 }
 [data-testid="theme-root"] [data-testid="paper-radio"]:focus-visible{outline:none;text-decoration:underline;text-underline-offset:5px}
 @container (min-width:640px){
-  [data-testid="paper-stories"]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px!important}
+  [data-testid="paper-stories"]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:0!important}
   [data-testid="paper-story-0"]{grid-column:1/-1}
 }
 @container (min-width:760px){

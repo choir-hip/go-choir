@@ -206,6 +206,14 @@ export async function revisionCheck(page,base){
       const shape=n=>document.querySelector('[data-testid=paper-field-'+n+'] svg')?.getAttribute('viewBox')?.split(' ')[2]
       return Number(shape(0))>Number(shape(1))*1.5
     })
+    const joined=async (a,b,axis)=>{
+      const rect=async (n,field)=> (field?id('paper-field-'+n).getByTestId('field-contour'):id('paper-story-'+n)).boundingBox()
+      const end=r=>axis==='x'?r.x+r.width:r.y+r.height
+      assert.ok(Math.abs(end(await rect(a,false))-(await rect(b,false))[axis])<1,'Paper stories touch')
+      assert.ok(end(await rect(a,true))>(await rect(b,true))[axis],'Paper fields overlap')
+    }
+    await joined(0,1,'y')
+    await joined(1,2,'x')
     const [lead,left,other]=await positions()
     assert.ok((await id('paper-art-0').boundingBox()).width<lead.width/2)
     const mark=await id('bar-mark').boundingBox()
@@ -218,6 +226,8 @@ export async function revisionCheck(page,base){
     await id("zoom-paper").waitFor({state:"detached"})
     await page.setViewportSize({width:375,height:568})
     await page.waitForFunction(()=>{const h=document.querySelector('[data-testid=paper-art-0]')?.getBoundingClientRect().height;return h>0&&h<=140})
+    await joined(0,1,'y')
+    await joined(1,2,'y')
     const [,one,two]=await positions()
     assert.ok(one.x===two.x && one.y<two.y)
     await page.setViewportSize({width:1440,height:900})

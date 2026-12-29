@@ -543,7 +543,7 @@ try {
    visualViewport.dispatchEvent(new Event('resize'))
  })
  await id('launcher-dock').waitFor({state:'hidden'})
- for(const name of ['launcher-search','launcher-next','bar-now']){
+ for(const name of ['launcher-search','bar-now']){
    assert.ok(await id(name).evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=visualViewport.height && r.height>=40}),name)
  }
  await page.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'))})
@@ -551,10 +551,25 @@ try {
  await id('launcher-dock').evaluate(el=>el.scrollLeft=0)
  await page.setViewportSize({width:390,height:667})
  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
- await id('dock-next').click()
- await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-dock]').scrollLeft>0)
- await id('dock-previous').click()
- await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-dock]').scrollLeft<2)
+ for(const name of ['launcher-next','launcher-previous','launcher-position','dock-next','dock-previous'])
+   assert.equal(await id(name).count(),0)
+ const swipeStrip=async (name,dir)=>{
+   const strip=id(name)
+   assert.equal(await strip.evaluate(el=>getComputedStyle(el).overflowX),'auto')
+   const other=id(name==='launcher-pages'?'launcher-dock':'launcher-pages')
+   const before=await other.evaluate(el=>el.scrollLeft)
+   const x=(await id('launcher-search').boundingBox()).x
+   await strip.hover()
+   await page.mouse.wheel(dir*600,0)
+   await page.waitForFunction(({name,dir})=>{
+     const el=document.querySelector('[data-testid="'+name+'"]')
+     return dir>0 ? el.scrollLeft>100 : Math.abs(el.scrollLeft)<2
+   },{name,dir})
+   assert.equal(await other.evaluate(el=>el.scrollLeft),before)
+   assert.equal((await id('launcher-search').boundingBox()).x,x)
+ }
+ await swipeStrip('launcher-dock',1)
+ await swipeStrip('launcher-dock',-1)
  await page.setViewportSize(originalSize)
  // Exact 2 at 390 by 844, default Rothko. Read actual undercoat, halo and body.
  const expectedTiles=[
@@ -574,11 +589,7 @@ try {
  }
  await id('launcher-first').getByTestId('menu-settings').waitFor()
  for(const app of ['Shows','Mail','Files','Imported documents','My notebook','Settings','Choir Desk'])assert.equal(await id('launcher-dock').getByRole('button',{name:app,exact:true}).count(),1)
- assert.ok(await id('launcher-previous').isDisabled())
- await id('launcher-next').click()
- await id('launcher-position').filter({hasText:'2 of 2'}).waitFor()
- assert.ok(await id('launcher-next').isDisabled())
- await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft>100)
+ await swipeStrip('launcher-pages',1)
  await id('launcher-second').getByTestId('menu-choir-desk').waitFor()
  assert.equal(await id('launcher-second').getByRole('button').count(),1)
  for(const tag of ['menu-sheet','launcher-scroll']){
@@ -590,7 +601,7 @@ try {
    }),tag+' holds search still while app pages swipe')
  }
  for(const name of ['Takes','Computers','Activity','Library'])assert.equal(await id('dock-open-'+name).count(),0)
- await id('launcher-previous').click()
+ await swipeStrip('launcher-pages',-1)
  await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft<2)
  await page.keyboard.press('Escape')
  await id('bar-mark').click()

@@ -2241,3 +2241,14 @@ Check for mismatched messages, identity changes, sender scripts, tracking
 images, active links and a frame that survives navigation. No new mail
 write, local file or remote content load. Orange UI and yellow tests.
 Undo by reverting the change. Live private mail is unproved.
+
+### Simplex swipes and continuous Paper fields
+
+The phone dock required arrow presses. Pager buttons and a page count
+occupied a second line. Paper separated painted rows by 38 pixels and
+desktop columns by 32. Restore direct scrolling inside the dock and
+launcher independently. Remove both sets of buttons and the counter.
+Keep Search fixed horizontally. Let existing Paper fields overlap at
+zero layout gap behind padded story controls. Check horizontal gestures,
+short screens, both grid axes and phone story seams. Device proof pending.
+Orange client change and yellow checks. Revert to undo.
