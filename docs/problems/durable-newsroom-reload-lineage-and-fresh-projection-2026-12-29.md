@@ -144,3 +144,13 @@ while keeping reopen catch-up and `editorial.ErrScopeMismatch` intact.
   items require their own changes).
 - **Proof class:** local offline deterministic tests on disposable SQLite
   stores only; no production boot wiring, live Paper data, or d@e drill.
+
+### Publication links on cold reopen
+
+Helium's December 29 review identified another instance of incomplete
+lineage. restoreEngineSnapshot skips missing target publications and the
+verifier checks only incident keys. A missing target, swapped document,
+dropped incident mapping or duplicate publication order could change what
+a later revision updates. Require the saved indexes to agree with the
+publication creation order, including siblings. Test cloned guest stores
+with an altered final delta. This is an offline recovery boundary only.
