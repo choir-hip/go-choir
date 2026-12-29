@@ -2,6 +2,7 @@ package newsroom
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
@@ -50,36 +51,56 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 	if snap == nil {
 		return nil
 	}
-	// Route each annotation, but count an original report at most once
-	// towards forming a new vertical. First arrival wins, then source ID.
-	view := *snap
-	view.Sources = make(map[string]worldmachine.Source)
-	first := map[string]string{}
+	// ResolveBeat chooses one terminal. Combine tags within that terminal
+	// only. A report can inform multiple verticals, but cannot be refreshed
+	// by another delivery or gain tags from beyond a window's cutoff.
+	type route struct{ report, beat string }
+
 	reportBySource := map[string]string{}
 	for _, c := range e.captures {
-		key := reportIdentity(c.delivery)
 		src, ok := snap.Sources[c.sourceID]
 		if !ok {
 			continue
 		}
-		reportBySource[src.ID] = key
-		if old, ok := first[key]; ok {
-			prior := snap.Sources[old]
-			if prior.ArrivedAt.Before(src.ArrivedAt) || (prior.ArrivedAt.Equal(src.ArrivedAt) && old < src.ID) {
+		reportBySource[src.ID] = reportIdentity(c.delivery)
+	}
+	window := func(end time.Time) *worldmachine.Snapshot {
+		view := *snap
+		view.Sources = make(map[string]worldmachine.Source)
+		first := map[string]time.Time{}
+		byRoute := map[route]worldmachine.Source{}
+		for _, c := range e.captures {
+			src, ok := snap.Sources[c.sourceID]
+			if !ok || c.observedAt.After(end) || src.ArrivedAt.After(end) {
 				continue
 			}
+			key := route{reportBySource[src.ID], c.beatID}
+			if t, ok := first[key.report]; !ok || src.ArrivedAt.Before(t) {
+				first[key.report] = src.ArrivedAt
+			}
+			if prior, ok := byRoute[key]; ok {
+				if prior.ArrivedAt.Before(src.ArrivedAt) || (prior.ArrivedAt.Equal(src.ArrivedAt) && prior.ID < src.ID) {
+					src, prior = prior, src
+				}
+				src.Mentions = normalizeStrings(append(slices.Clone(src.Mentions), prior.Mentions...))
+				slices.Sort(src.Mentions)
+			}
+			byRoute[key] = src
 		}
-		first[key] = src.ID
-	}
-	for _, id := range first {
-		view.Sources[id] = snap.Sources[id]
+		for key, src := range byRoute {
+			if !first[key.report].After(end.Add(-w)) {
+				continue
+			}
+			view.Sources[src.ID] = src
+		}
+		return &view
 	}
 	previous := map[string]worldmachine.BeatSplitProposal{}
-	for _, p := range worldmachine.DetectBeatSplits(&view, mid, worldmachine.BeatSplitOptions{}) {
+	for _, p := range worldmachine.DetectBeatSplits(window(mid), mid, worldmachine.BeatSplitOptions{}) {
 		previous[p.ProposedEntityID] = p
 	}
 	var out []TopicSplit
-	for _, p := range worldmachine.DetectBeatSplits(&view, at, worldmachine.BeatSplitOptions{}) {
+	for _, p := range worldmachine.DetectBeatSplits(window(at), at, worldmachine.BeatSplitOptions{}) {
 		prior, ok := previous[p.ProposedEntityID]
 		if !ok || prior.ParentDeskID != p.ParentDeskID || e.desks[p.ParentDeskID] == nil {
 			continue
