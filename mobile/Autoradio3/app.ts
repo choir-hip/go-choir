@@ -304,7 +304,10 @@ export async function submitAsk(owner:string,computer:string,thread:string,id:st
   return ask({owner,computer,thread,id,words,address,title},send)
 }
 
-import {workspace} from './workspace.ts'
+import {workspace,openCopy} from './workspace.ts'
+export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
+  return openCopy(fetch,browserOrigin())(owner,computer,area,key)
+}
 export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
   try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
   catch{return {thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}

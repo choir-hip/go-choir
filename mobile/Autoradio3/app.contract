@@ -206,6 +206,7 @@ type AskResult = { state: string, answer: string, computer: string, thread: stri
 type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
+type CopyResult = { id: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type LibraryPage = { thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
@@ -756,6 +757,18 @@ component App:
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
+  mutation extracted as shape CopyResult
+  state copyKey = ""
+  state copyArea = ""
+  state copyOwner = ""
+  state copyComputer = ""
+  action extract(area: string, key: string):
+    if currentOwner != "" && confirmedComputer != "" && !checkingScope && !pending(extracted):
+      copyKey = key
+      copyArea = area
+      copyOwner = currentOwner
+      copyComputer = confirmedComputer
+      send extracted = extractFile(currentOwner, confirmedComputer, area, key)
   mutation uploaded as shape UploadResult
   state destination = ""
   state uploadArea = ""
@@ -1959,7 +1972,7 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2461,7 +2474,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2554,9 +2567,17 @@ component LibraryPane(uploadFile: action(string, string, string), busyUpload: bo
               elif matches.length == 0:
                 text (search == "" ? "No items here." : "No matches.") color=muted
               for row, n in matches key=row.key:
-                button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
-                  column width="100%" gap=4 align-items="flex-start":
-                    text row.title color=ink font-size=18 line-clamp=2
-                    text row.detail color=muted font-size=13 line-clamp=1
+                if row.key == "extract":
+                  if keyNow == copyKey && !extracting && copyId != "":
+                    button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
+                  else:
+                    button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
+                    if keyNow == copyKey && !extracting:
+                      text "Could not confirm a copy. Check Textures before retrying." color=muted
+                else:
+                  button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
+                    column width="100%" gap=4 align-items="flex-start":
+                      text row.title color=ink font-size=18 line-clamp=2
+                      text row.detail color=muted font-size=13 line-clamp=1
               if listing.more != "":
                 button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
