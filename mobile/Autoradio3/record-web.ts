@@ -3,6 +3,9 @@
 import {BOUNDS,mp4Seconds,multipart,parseTake} from '../AutoradioLab/takes-model.ts'
 type Recording={key:string,stream?:MediaStream,recorder?:MediaRecorder,url:string,bytes?:Uint8Array,duration:number,submitted:boolean,timer?:number}
 let current:Recording|undefined
+// A resource may be re-evaluated before the UI observes focus loss.
+// Consume each explicit Record press once, even if permission is pending.
+let lastPress=0
 function release(r:Recording){
  clearTimeout(r.timer)
  r.stream?.getTracks().forEach(track=>track.stop())
@@ -18,6 +21,9 @@ export async function capture(key:string){
  reset()
  const empty={key,state:'idle',url:''}
  if(!key)return empty
+ const press=Number(/^record-([0-9]+)$/.exec(key)?.[1])
+ if(!Number.isSafeInteger(press)||press<=lastPress)return {...empty,state:'interrupted'}
+ lastPress=press
  if(!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined')return {...empty,state:'unsupported'}
  const mimeType=['audio/mp4;codecs=opus','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t))
  if(!mimeType)return {...empty,state:'unsupported'}

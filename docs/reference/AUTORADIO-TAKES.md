@@ -340,8 +340,8 @@ operator report queue.
 
 ### Exact 3 browser account binding
 
-The clean client uses the same Takes handlers for explicit moderation
-and deletion under `/api/platform/takes/scoped/`. The proxy requires
+The clean client uses the same Takes handlers for explicit publication
+at `/api/platform/takes/scoped` and moderation and deletion below it. The proxy requires
 a browser session matching `X-Choir-Expected-Owner` before forwarding.
 The header never identifies the caller. Older proxies do not dispatch
 these paths. There is no retry through the unscoped routes.
