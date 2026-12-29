@@ -59,14 +59,17 @@ func TextSHA(text string) string {
 }
 
 // CallUsage carries server-reported token counts from one POST /v1/embeddings
-// call. Reported is true only when the server explicitly included a valid
-// non-negative usage object; callers must treat Reported==false as a missing
-// observation and never fabricate token counts.
+// call. PromptTokensReported and TotalTokensReported distinguish fields the
+// server explicitly returned from omitted fields — missing fields are never
+// synthesized from the other. Reported is true when at least one valid
+// non-negative token field was returned by the server.
 type CallUsage struct {
-	PromptTokens int64
-	TotalTokens  int64
-	Reported     bool
-	ServedModel  string
+	PromptTokens         int64
+	PromptTokensReported bool
+	TotalTokens          int64
+	TotalTokensReported  bool
+	Reported             bool
+	ServedModel          string
 }
 
 // UsageEmbedder is an optional extension implemented by embedders that return
@@ -174,10 +177,60 @@ type embeddingsResponse struct {
 		Index     int       `json:"index"`
 		Embedding []float32 `json:"embedding"`
 	} `json:"data"`
-	Usage *struct {
-		PromptTokens *int64 `json:"prompt_tokens"`
-		TotalTokens  *int64 `json:"total_tokens"`
-	} `json:"usage,omitempty"`
+	Usage json.RawMessage `json:"usage,omitempty"`
+}
+
+func parseNonNegativeInt64(raw json.RawMessage) (val int64, present bool, valid bool) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return 0, false, true
+	}
+	var n int64
+	if err := json.Unmarshal([]byte(trimmed), &n); err != nil || n < 0 {
+		return 0, true, false
+	}
+	return n, true, true
+}
+
+// parseEmbeddingUsage extracts server-reported token counts from raw JSON
+// without ever failing a valid vector response on malformed usage shapes or
+// non-integer/negative/overflowing fields, and without synthesizing omitted
+// prompt_tokens or total_tokens from each other. If any present token field
+// is malformed or negative, the entire usage object fails closed to unreported.
+func parseEmbeddingUsage(raw json.RawMessage, model string) CallUsage {
+	usage := CallUsage{ServedModel: strings.TrimSpace(model)}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return usage
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil || fields == nil {
+		return usage
+	}
+	if pRaw, ok := fields["prompt_tokens"]; ok {
+		n, present, valid := parseNonNegativeInt64(pRaw)
+		if !valid {
+			return CallUsage{ServedModel: usage.ServedModel}
+		}
+		if present {
+			usage.PromptTokens = n
+			usage.PromptTokensReported = true
+		}
+	}
+	if tRaw, ok := fields["total_tokens"]; ok {
+		n, present, valid := parseNonNegativeInt64(tRaw)
+		if !valid {
+			return CallUsage{ServedModel: usage.ServedModel}
+		}
+		if present {
+			usage.TotalTokens = n
+			usage.TotalTokensReported = true
+		}
+	}
+	if usage.PromptTokensReported || usage.TotalTokensReported {
+		usage.Reported = true
+	}
+	return usage
 }
 
 // Embed sends every input in one call to POST /v1/embeddings and reduces
@@ -190,7 +243,8 @@ func (c *Client) Embed(ctx context.Context, inputs []string) ([][]float32, error
 // EmbedWithUsage sends every input in one call to POST /v1/embeddings,
 // reduces each returned vector to Dim values, and returns any server-reported
 // usage without making a second request. When the server omits usage or sends
-// negative counts, CallUsage.Reported stays false.
+// malformed/negative counts, the affected fields stay unreported and valid
+// vectors are still returned.
 func (c *Client) EmbedWithUsage(ctx context.Context, inputs []string) ([][]float32, CallUsage, error) {
 	if len(inputs) == 0 {
 		return nil, CallUsage{}, nil
@@ -220,40 +274,23 @@ func (c *Client) EmbedWithUsage(ctx context.Context, inputs []string) ([][]float
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return nil, CallUsage{}, fmt.Errorf("embedder: decode: %w", err)
 	}
+	// Extract server-reported model and usage BEFORE validating vector shapes so
+	// an HTTP 200 response that fails client validation (wrong count, bad index,
+	// Reduce error) still preserves truthful usage for the call the server ran.
+	usage := parseEmbeddingUsage(out.Usage, out.Model)
 	if len(out.Data) != len(inputs) {
-		return nil, CallUsage{}, fmt.Errorf("embedder: %d vectors for %d inputs", len(out.Data), len(inputs))
+		return nil, usage, fmt.Errorf("embedder: %d vectors for %d inputs", len(out.Data), len(inputs))
 	}
 	vecs := make([][]float32, len(inputs))
 	for _, d := range out.Data {
 		if d.Index < 0 || d.Index >= len(inputs) || vecs[d.Index] != nil {
-			return nil, CallUsage{}, fmt.Errorf("embedder: bad index %d", d.Index)
+			return nil, usage, fmt.Errorf("embedder: bad index %d", d.Index)
 		}
 		v, err := Reduce(d.Embedding)
 		if err != nil {
-			return nil, CallUsage{}, err
+			return nil, usage, err
 		}
 		vecs[d.Index] = v
-	}
-	usage := CallUsage{ServedModel: strings.TrimSpace(out.Model)}
-	if out.Usage != nil {
-		hasPrompt := out.Usage.PromptTokens != nil
-		hasTotal := out.Usage.TotalTokens != nil
-		valid := (hasPrompt || hasTotal) &&
-			(!hasPrompt || *out.Usage.PromptTokens >= 0) &&
-			(!hasTotal || *out.Usage.TotalTokens >= 0)
-		if valid {
-			usage.Reported = true
-			if hasPrompt {
-				usage.PromptTokens = *out.Usage.PromptTokens
-			} else {
-				usage.PromptTokens = *out.Usage.TotalTokens
-			}
-			if hasTotal {
-				usage.TotalTokens = *out.Usage.TotalTokens
-			} else {
-				usage.TotalTokens = usage.PromptTokens
-			}
-		}
 	}
 	return vecs, usage, nil
 }

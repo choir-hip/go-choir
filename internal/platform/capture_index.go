@@ -203,14 +203,10 @@ func (s *Store) indexCapturesWithOrigin(ctx context.Context, fresh bool, origin 
 	if len(captures) == 0 {
 		return
 	}
-	// Record host-observed arrival (for genuinely newly inserted captures) or
-	// privacy-exclusion updates (for already-tracked captures) before waking
-	// the embed worker so ready_at is always ordered at or after ingested_at.
-	if fresh {
-		s.recordCaptureIngested(ctx, origin, captures...)
-	} else {
-		s.recordCaptureObjectUpdated(ctx, captures...)
-	}
+	// Note: PutObject, InsertObjectIfAbsent, and PutBatch already persist
+	// capture_readiness atomically inside their write transaction via savepoint
+	// before calling indexCapturesWithOrigin, so ready_at is strictly ordered
+	// at or after ingested_at without a post-commit cancel/crash loss window.
 	// Every capture write path ends here (a put, a create, a batch: the
 	// capture route, a source poll and a research read all arrive through
 	// them), so this is where the embed worker is told. The hand-off is
