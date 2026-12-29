@@ -1497,3 +1497,20 @@ Tracing the first Enter after raising a window showed the pending focus
 task could move focus from Close to Radio between focusin and keydown.
 The same timing risk affected Browse and Reader. Treat a focused action
 as the user's chosen target. Verify with the first-key desktop regression.
+
+Settings now has a full page with Account, Appearance and Voice subpages.
+The first nine Simplex destinations remain, with secondary tools in Settings.
+Mail uses the shared thread model for sender, timestamp, unread state and
+snippet. Inbox, Drafts, Sent and Quarantine share a folder strip. Narrow
+workspaces put actions beside the title. The prompt uses Exact's keyboard
+inset and the controls use system type. Every palette supplies its own
+Ground and dock colors. The active source takes its paint from the shared
+source host and quote function. Paper groups actions and headlines on the
+same brush surface, with a single horizontal category strip.
+
+Local proof at 110997c93b passed the 116 Bun tests, Chromium regressions
+and theme checks, including simulated keyboard height and focus. At
+9526a56185 the browser suite also checked the inbox position and sender.
+Mobile WebKit at 390px confirmed the Paper width after containing the
+brush overhang. Actual iOS keyboard appearance and live private mail
+remain unproved. The presentation work changes no mail writes or grants.
