@@ -192,11 +192,19 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   }).filter((b,i)=>i!==0 || b.kind!=='heading' || b.text!==title.trim());
 }
 
-import { readCut, playableClip } from './cut.ts';
+import { samples, readCut, playableClip } from './cut.ts';
 
-import { VOICES } from '../AutoradioLab/voice-catalog.ts';
+import { resolveVoice, voiceSampleLine, VOICES } from '../AutoradioLab/voice-catalog.ts';
 export function narrators(): {id:string; label:string}[] {
   return VOICES.map(({id,label}) => ({id,label}));
+}
+
+export async function voicePreview(id:string, key:string):Promise<{key:string;url:string;seconds:number;reason:string}> {
+  if(!key){
+    samples.dispose()
+    return {key,url:'',seconds:0,reason:''}
+  }
+  return samples.read('',key,voiceSampleLine(resolveVoice(id)),id)
 }
 
 export async function verifiedCut(record: string, key: string, words: string, voice: string): Promise<{key:string; url:string; seconds:number; reason:string}> {

@@ -705,6 +705,18 @@ component App:
     texturesTileWidth = width
   resource texturesTile = fieldLayers((theme.id == "rothko" ? texturesNightPaint : texturesDayPaint), texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (theme.id == "rothko" || theme.id == "rothko-daylight") && texturesTileWidth > 0 as shape FieldLayer[] else empty()
   state voicesOpen = false
+  state sampleVisit = 0
+  state sampling = false
+  state sampleError = false
+  action sampleFailed(message: string):
+    sampleError = true
+    stopSample()
+  derive sampleKey = sampling && trayOpen && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
+  resource sample = voicePreview(narratorId, sampleKey) as shape VerifiedCut else empty()
+  action stopSample:
+    sampling = false
+  task sampleInterrupted when sampling && sampleKey == "":
+    after(1, stopSample)
   resource voices = narrators() as shape Narrator[] else empty()
   derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
   derive voiceLabel = voices.filter(v => v.id == narrator).at(0)?.label ?? "Heart"
@@ -1212,11 +1224,13 @@ component App:
     launcherQuery = value
 
   action showSettings:
+    sampleError = false
     iconPage = 0
     settingsOpen = true
     focus("menu-done")
 
   action showLauncher:
+    stopSample()
     settingsOpen = false
     accountOpen = false
     addressInput = ""
@@ -1304,6 +1318,7 @@ component App:
     every(frame, fallbackFade)
 
   action closeMenu:
+    stopSample()
     // Animate the live field and retire it from shared state. A renderer
     // copy can outlive its animation and duplicate the SVG mask IDs.
     if trayOpen:
@@ -1321,7 +1336,14 @@ component App:
     voicesOpen = !voicesOpen
 
   action chooseVoice(value: string):
+    sampleError = false
     narrator = value
+    if page.platform == "web":
+      if playing:
+        playing = false
+        status = "Paused"
+      sampleVisit = sampleVisit + 1
+      sampling = true
     voicesOpen = false
     focus("voice-menu")
 
@@ -1347,6 +1369,7 @@ component App:
     focus("simplex-button")
 
   action togglePlay:
+    stopSample()
     if hasTrack:
       if playing:
         playing = false
@@ -1728,6 +1751,9 @@ component App:
       elif theme.material == "glass":
         box position="absolute" inset=0 background-image=theme.glow aria-hidden=true
 
+      if sampleKey != "" && !pending(sample) && !failed(sample) && sample.key == sampleKey && sample.url != "":
+        for ticket in [sampleKey] key=ticket:
+          audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
       if cutReady:
         for load in [audioKey] key=load:
           audio cut.url id="radio-audio" playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
@@ -2331,7 +2357,13 @@ component App:
                   column width="100%" gap=8 padding="0 16px 16px" box-sizing="border-box":
                     button press=toggleVoices id="voice-menu" testId="voice-menu" aria-expanded=voicesOpen appearance="none" min-height=48 width="100%" background-color=theme.paper2 border-radius=8:
                       text `Next narration · ${voiceLabel}` font-size=16 color=theme.accent font-weight=600
+                    if sampleKey != "" && pending(sample):
+                      text "Preparing sample…" role="status" color=theme.muted
+                    elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
+                      text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted
                     if voicesOpen:
+                      if page.platform == "web":
+                        text "Choose a voice to hear a sample. This pauses playback." color=theme.muted
                       for voice in voices key=voice.id:
                         button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none" background-color=(voice.id == narratorId ? theme.fg : theme.paper2) border-radius=8:
                           text voice.label font-size=16 color=(voice.id == narratorId ? theme.paper : theme.fg)

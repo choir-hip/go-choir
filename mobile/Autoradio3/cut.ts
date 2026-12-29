@@ -59,8 +59,10 @@ export function createCutSource(locate: Locate, brief: Brief = briefings.render)
 }
 
 const locator = createClipLocator();
+// Sample playback has a separate URL lease. Pausing a story must retain its exact position.
+export const samples = createCutSource((clip, signal) => locator.locate(clip, signal));
 const selected = createCutSource((clip, signal) => locator.locate(clip, signal));
 if (typeof window !== 'undefined') window.addEventListener('pagehide', event => {
-  if (!event.persisted) { selected.dispose(); briefings.dispose(); }
+  if (!event.persisted) { samples.dispose(); selected.dispose(); briefings.dispose(); }
 });
 export const readCut = selected.read;

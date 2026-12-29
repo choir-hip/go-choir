@@ -1256,3 +1256,12 @@ owner-scoped changelog, without updating the seen cursor. Check missing
 and malformed feeds, owner change, repeated subjects, paging, an inert
 external route, document opening and Back. The voice runtime's own turns
 and live machine telemetry remain separate work. No live proof yet.
+
+### Hear the selected narrator (orange, revert to undo)
+
+Voice selection silently saved a name. Restore the Exact 2 tap to hear the
+voice, using its sample sentence and the existing speech engine. Verify
+that sampling leaves the paused programme in place, a different choice
+cancels an old sample, closing Settings stops playback, and reload stays
+silent. A playing programme pauses during selection and stays paused until
+the listener resumes. No live or device proof yet.

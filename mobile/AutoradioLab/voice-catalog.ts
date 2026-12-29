@@ -32,3 +32,6 @@ export const DEFAULT_VOICE_ID = HEART.id;
 
 export const known = (id: unknown): Voice | undefined => VOICES.find((v) => v.id === id);
 export const resolveVoice = (id: unknown): Voice => known(id) ?? HEART;
+
+/** The line a newly chosen voice speaks, so every one of the ten is heard when chosen. */
+export const voiceSampleLine = (v: Voice): string => `Hi, I'm ${v.label}. This is how Autoradio sounds with my voice.`;

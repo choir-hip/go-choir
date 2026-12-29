@@ -9,8 +9,8 @@ import { defaultVoicePreviewer, type VoicePreviewer } from './voice-demo.ts';
 
 export const VOICE_CHOICE_FILE = 'app:/data/voice-choice.json';
 
-import { VOICES, DEFAULT_VOICE_ID, HEART, known, resolveVoice, type Voice } from './voice-catalog.ts';
-export { VOICES, DEFAULT_VOICE_ID, resolveVoice, type Voice, type VoiceAccent, type VoiceEngine } from './voice-catalog.ts';
+import { voiceSampleLine, VOICES, DEFAULT_VOICE_ID, HEART, known, resolveVoice, type Voice } from './voice-catalog.ts';
+export { voiceSampleLine, VOICES, DEFAULT_VOICE_ID, resolveVoice, type Voice, type VoiceAccent, type VoiceEngine } from './voice-catalog.ts';
 
 /** The listening preference for natural DJ rotation: no single pinned voice. Stored as voice-choice.json {"v":1,"voice":"auto"}. */
 export const AUTO_VOICE_ID = 'auto';
@@ -214,9 +214,6 @@ const picker = (chosen: string, message = '', tier: RotationTier = currentRotati
 export async function voicePickerView(storage: Storage | undefined): Promise<VoicePicker> {
   return picker(await loadVoicePreference(storage));
 }
-
-/** The line a newly chosen voice speaks, so every one of the ten is heard when chosen. */
-export const voiceSampleLine = (v: Voice): string => `Hi, I'm ${v.label}. This is how Autoradio sounds with my voice.`;
 
 let previewSeq = 0;
 let lastPreviewer: VoicePreviewer | undefined;

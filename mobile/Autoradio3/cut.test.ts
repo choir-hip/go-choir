@@ -81,3 +81,18 @@ test('missing or unsafe records and refused windows never hand out an episode',a
     expect((await source.read(r,'a')).url).toBe('');
   expect(calls).toBe(1);
 });
+
+test('a superseded sample cannot play or revoke the programme cut', async()=>{
+ const synth=async()=>new Uint8Array(48044)
+ const programme=createCutSource(async()=>{throw Error()},synth)
+ const sample=createCutSource(async()=>{throw Error()},synth)
+ const selected=await programme.read('','story','Story')
+ const first=sample.read('','one','First')
+ const second=await sample.read('','two','Second')
+ expect((await first).url).toBe('')
+ expect(second.url).toStartWith('blob:')
+ sample.dispose()
+ await expect(fetch(second.url)).rejects.toThrow()
+ expect((await fetch(selected.url)).ok).toBe(true)
+ programme.dispose()
+})
