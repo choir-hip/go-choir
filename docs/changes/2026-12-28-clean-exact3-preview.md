@@ -933,3 +933,16 @@ archived documents on the authenticated owner response. Test both
 fork outcomes. The desk story index is separate. This additive read
 change is orange and leaves storage, grants and canonical writes alone.
 Revert the response change to undo it. Live client behavior is unproved.
+
+### Opening private documents in the clean desktop
+
+Red. Five launcher destinations still handed the listener to Exact 2.
+Test whether independent Exact windows can browse files, imports, inbox,
+Texture documents and the notebook with the current browser session.
+The protected surfaces are session and computer selection, file bytes,
+message contents and document revisions. Read only. No new server grants,
+storage or writes. Browser fixtures must reject changed owners, changed
+computers, malformed or mismatched documents, unsafe paths and oversized
+files. Render text as text. No HTML execution. Verify the real endpoints
+before accepting private parity. Revert the client and restore the prior
+preview with scripts/deploy-exact-web --site exact3 --rollback.
