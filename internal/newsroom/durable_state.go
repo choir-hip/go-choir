@@ -170,6 +170,8 @@ type durableEngineSnapshot struct {
 	ProjectionCursor      editorial.Cursor                     `json:"projection_cursor"`
 	IntentInbox           string                               `json:"intent_inbox,omitempty"`
 	IntentInboxSeq        int64                                `json:"intent_inbox_seq,omitempty"`
+	NoOpInbox             string                               `json:"noop_inbox,omitempty"`
+	NoOpInboxSeq          int64                                `json:"noop_inbox_seq,omitempty"`
 	CommitmentIDs         map[string]bool                      `json:"commitment_ids,omitempty"`
 	IncidentOrder         []string                             `json:"incident_order,omitempty"`
 }
@@ -343,9 +345,7 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 		Schema: DurableStateSchema, Version: 1,
 		ScenarioCoreDigest: e.scenarioCoreDigest(),
 		PersistVersion:     version, ProcessedBatches: e.processedBatches, LastBatchAt: e.lastBatchAt,
-		ProcessedBatchIDs:     append([]string(nil), sortedKeysBool(e.processedIDs)...),
-		ProcessedBatchDigests: map[string]string{},
-		SourceKeys:            map[string]string{}, Captures: map[string]*durableCaptureSnapshot{},
+		SourceKeys:  map[string]string{}, Captures: map[string]*durableCaptureSnapshot{},
 		Predictions: map[string]*PredictionRecord{}, PredictionOrder: append([]string(nil), e.predictionOrder...),
 		Wakes: append([]WakeRecord(nil), e.wakes...), Research: map[string]*ResearchRun{},
 		ResearchOrder: append([]string(nil), e.researchOrder...),
@@ -357,15 +357,30 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 		Lessons: append([]LessonRecord(nil), e.lessons...), LessonSeen: cloneSet(e.lessonSeen),
 		Scores:           append([]ScoreRecord(nil), e.scores...),
 		DeliveryOutcomes: append([]DeliveryOutcome(nil), e.deliveryOutcomes...),
-		Conflicts:        append([]ConflictRecord(nil), e.conflicts...), NoOps: append([]NoOpRecord(nil), e.noops...),
-		OpenObligations: map[string]Obligation{}, ObligationOrder: append([]string(nil), e.obligationOrder...),
+		Conflicts:        append([]ConflictRecord(nil), e.conflicts...),
+		OpenObligations:  map[string]Obligation{}, ObligationOrder: append([]string(nil), e.obligationOrder...),
 		Restart: e.restart, InterruptedBatches: map[string]InterruptedBatchRecord{},
 		Emitted: map[string]string{}, ProjSeq: e.projSeq,
-		ProjectionCursor: e.projCursor, IntentInbox: e.intentInbox, IntentInboxSeq: e.intentInboxSeq, CommitmentIDs: map[string]bool{},
+		ProjectionCursor: e.projCursor,
+		IntentInbox:      e.intentInbox, IntentInboxSeq: e.intentInboxSeq,
+		NoOpInbox: e.noOpInbox, NoOpInboxSeq: e.noOpInboxSeq,
+		CommitmentIDs: map[string]bool{},
 		IncidentOrder: append([]string(nil), e.incidentOrder...),
 	}
-	for k, v := range e.batchDigests {
-		s.ProcessedBatchDigests[k] = v
+	// Processed batch IDs/digests and no-ops are stored outside the hot
+	// snapshot once indexed guest-store tracking is active. Keep inline copies
+	// only for legacy pre-separation scopes.
+	if e.durable == nil || e.intentInbox == "" {
+		s.ProcessedBatchIDs = append([]string(nil), sortedKeysBool(e.processedIDs)...)
+		if len(e.batchDigests) > 0 {
+			s.ProcessedBatchDigests = map[string]string{}
+			for k, v := range e.batchDigests {
+				s.ProcessedBatchDigests[k] = v
+			}
+		}
+	}
+	if e.durable == nil || e.noOpInbox == "" {
+		s.NoOps = append([]NoOpRecord(nil), e.noops...)
 	}
 	for k, v := range e.sourceKeys {
 		s.SourceKeys[k] = v
@@ -448,12 +463,14 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	e.processedBatches = s.ProcessedBatches
 	e.lastBatchAt = s.LastBatchAt
 	e.processedIDs = map[string]bool{}
-	for _, id := range s.ProcessedBatchIDs {
-		e.processedIDs[id] = true
-	}
 	e.batchDigests = map[string]string{}
-	for k, v := range s.ProcessedBatchDigests {
-		e.batchDigests[k] = v
+	if s.IntentInbox == "" {
+		for _, id := range s.ProcessedBatchIDs {
+			e.processedIDs[id] = true
+		}
+		for k, v := range s.ProcessedBatchDigests {
+			e.batchDigests[k] = v
+		}
 	}
 	e.sourceKeys = map[string]string{}
 	for k, v := range s.SourceKeys {
@@ -565,7 +582,11 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	e.scores = append([]ScoreRecord(nil), s.Scores...)
 	e.deliveryOutcomes = append([]DeliveryOutcome(nil), s.DeliveryOutcomes...)
 	e.conflicts = append([]ConflictRecord(nil), s.Conflicts...)
-	e.noops = append([]NoOpRecord(nil), s.NoOps...)
+	if s.NoOpInbox == "" {
+		e.noops = append([]NoOpRecord(nil), s.NoOps...)
+	} else {
+		e.noops = nil
+	}
 	e.openObligations = map[string]Obligation{}
 	for k, v := range s.OpenObligations {
 		e.openObligations[k] = v
@@ -583,6 +604,8 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	e.projSeq = s.ProjSeq
 	e.intentInbox = s.IntentInbox
 	e.intentInboxSeq = s.IntentInboxSeq
+	e.noOpInbox = s.NoOpInbox
+	e.noOpInboxSeq = s.NoOpInboxSeq
 	e.commitmentIDs = map[string]bool{}
 	for k, v := range s.CommitmentIDs {
 		if v {

@@ -28,6 +28,129 @@ func newsroomIntentInbox(ownerID, computerID string) string {
 	return "newsroom-intents:" + strings.TrimSpace(ownerID) + ":" + strings.TrimSpace(computerID)
 }
 
+func newsroomNoOpInbox(ownerID, computerID string) string {
+	return "newsroom-noops:" + strings.TrimSpace(ownerID) + ":" + strings.TrimSpace(computerID)
+}
+
+func noOpAuditRecordID(version uint64) string {
+	return fmt.Sprintf("newsroom:audit:noops:%020d", version)
+}
+
+func newNoOpAuditRecord(ownerID, computerID string, version uint64, noops []NoOpRecord, at time.Time) (types.CommitmentRecord, error) {
+	atStr := at.UTC().Format(time.RFC3339Nano)
+	raw, err := json.Marshal(noops)
+	if err != nil {
+		return types.CommitmentRecord{}, fmt.Errorf("marshal noop audit v%d: %w", version, err)
+	}
+	inbox := newsroomNoOpInbox(ownerID, computerID)
+	recID := noOpAuditRecordID(version)
+	digest := shaHex(raw)
+	return types.CommitmentRecord{
+		SchemaID:    types.CommitmentRecordSchemaV1,
+		RecordID:    recID,
+		Kind:        types.CommitmentKindReport,
+		Prediction:  types.CommitmentPrediction{Hypothesis: fmt.Sprintf("durable newsroom noop audit v%d", version), CommittedAt: atStr},
+		Observation: types.CommitmentObservation{Excerpt: string(raw), SourceRef: digest, ObservedAt: atStr},
+		Scores:      []types.CommitmentScore{}, Discrepancy: types.DiscrepancyUnresolved,
+		Provenance: types.CommitmentProvenance{
+			AgentID: durableLearningSender, ModelID: "offline-newsroom-policy",
+			CommittedAt: atStr, Desk: durableEngineDeskID,
+		},
+		EmitterKind: types.CommitmentEmitterSystem, ComputerID: computerID,
+		Inbox: inbox, SenderInbox: durableLearningSender, Addressee: inbox,
+		SubjectRefs: map[string]string{
+			"record_kind":   durableNoOpAuditKind,
+			"state_version": fmt.Sprintf("%d", version),
+			"noops_digest":  digest,
+		},
+	}, nil
+}
+
+// lookupAcceptedBatchDigest checks whether batchID was already accepted (either
+// committed or crash-interrupted) in O(1) via the canonical guest commitment
+// record newsroom:batch:<batchID> (plus legacy/in-memory maps when present).
+func (e *Engine) lookupAcceptedBatchDigest(ctx context.Context, batchID string) (string, bool, error) {
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return "", false, nil
+	}
+	if ib, ok := e.interruptedBatches[batchID]; ok {
+		return ib.Digest, true, nil
+	}
+	if e.batchDigests != nil {
+		if prev, ok := e.batchDigests[batchID]; ok {
+			return prev, true, nil
+		}
+	}
+	if e.processedIDs != nil && e.processedIDs[batchID] {
+		return "", true, nil
+	}
+	if e.durable == nil || e.guest == nil {
+		return "", false, nil
+	}
+	recID := "newsroom:batch:" + batchID
+	rec, err := e.guest.GetCommitmentRecord(ctx, e.sc.OwnerID, e.sc.ComputerID, recID)
+	if err != nil {
+		return "", false, fmt.Errorf("lookup accepted batch intent %s: %w", recID, err)
+	}
+	if rec == nil {
+		return "", false, nil
+	}
+	var intent durableBatchIntent
+	if err := json.Unmarshal([]byte(rec.Observation.Excerpt), &intent); err != nil {
+		return "", false, fmt.Errorf("decode accepted batch intent %s: %w", recID, err)
+	}
+	if intent.BatchID != batchID || rec.RecordID != recID || rec.SubjectRefs["record_kind"] != durableBatchIntentKind {
+		return "", false, fmt.Errorf("corrupted batch intent record %s for batch %q", recID, batchID)
+	}
+	if got := shaHex(mustJSON(intent.Batch)); got != intent.BatchDigest {
+		return "", false, fmt.Errorf("batch intent %s digest %s does not match stored input %s", recID, intent.BatchDigest, got)
+	}
+	if e.intentInbox != "" && rec.Inbox == e.intentInbox && rec.InboxSeq > e.intentInboxSeq {
+		return "", false, fmt.Errorf("unrecovered uncommitted batch intent %s (seq %d > committed %d)", recID, rec.InboxSeq, e.intentInboxSeq)
+	}
+	return intent.BatchDigest, true, nil
+}
+
+// loadDurableNoOps lazily reconstructs the full NoOpRecord history from the
+// scoped indexed audit inbox (0, noOpInboxSeq] with strict sequence-continuity
+// and digest verification.
+func (e *Engine) loadDurableNoOps(ctx context.Context) ([]NoOpRecord, error) {
+	if e.durable == nil || e.guest == nil || e.noOpInbox == "" {
+		return append([]NoOpRecord(nil), e.noops...), nil
+	}
+	if e.noOpInboxSeq == 0 {
+		return nil, nil
+	}
+	recs, err := e.guest.ListInboxRecords(ctx, e.sc.OwnerID, e.sc.ComputerID, e.noOpInbox, 0, e.noOpInboxSeq)
+	if err != nil {
+		return nil, fmt.Errorf("list durable noop audit records: %w", err)
+	}
+	if int64(len(recs)) != e.noOpInboxSeq {
+		return nil, fmt.Errorf("durable newsroom: noop audit inbox gap: got %d records through seq %d", len(recs), e.noOpInboxSeq)
+	}
+	var out []NoOpRecord
+	for i, rec := range recs {
+		wantSeq := int64(i) + 1
+		if rec.InboxSeq != wantSeq {
+			return nil, fmt.Errorf("durable newsroom: noop audit record %s has seq %d, want %d", rec.RecordID, rec.InboxSeq, wantSeq)
+		}
+		if rec.SubjectRefs["record_kind"] != durableNoOpAuditKind {
+			return nil, fmt.Errorf("durable newsroom: noop audit record %s has unexpected record_kind %q", rec.RecordID, rec.SubjectRefs["record_kind"])
+		}
+		raw := []byte(rec.Observation.Excerpt)
+		if wantDig := rec.SubjectRefs["noops_digest"]; wantDig == "" || shaHex(raw) != wantDig || rec.Observation.SourceRef != wantDig {
+			return nil, fmt.Errorf("durable newsroom: noop audit record %s digest mismatch", rec.RecordID)
+		}
+		var batch []NoOpRecord
+		if err := json.Unmarshal(raw, &batch); err != nil {
+			return nil, fmt.Errorf("durable newsroom: decode noop audit record %s: %w", rec.RecordID, err)
+		}
+		out = append(out, batch...)
+	}
+	return out, nil
+}
+
 func newBatchIntentRecord(ownerID, computerID string, intent durableBatchIntent) types.CommitmentRecord {
 	atStr := intent.RecordedAt.UTC().Format(time.RFC3339Nano)
 	excerpt, _ := json.Marshal(intent)
@@ -349,6 +472,15 @@ func loadEngineCheckpointChainAnchored(
 	} else if frontMeta.snapRecID != "" && (full.IntentInbox != "" || full.IntentInboxSeq != 0) {
 		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine carries intent inbox %q/%d missing from front trajectory",
 			full.IntentInbox, full.IntentInboxSeq)
+	}
+	if frontMeta.hasNoOpInbox {
+		if full.NoOpInbox != frontMeta.noOpInbox || full.NoOpInboxSeq != frontMeta.noOpInboxSeq {
+			return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: restored engine noop inbox %q/%d does not match front trajectory %q/%d",
+				full.NoOpInbox, full.NoOpInboxSeq, frontMeta.noOpInbox, frontMeta.noOpInboxSeq)
+		}
+	} else if frontMeta.snapRecID != "" && (full.NoOpInbox != "" || full.NoOpInboxSeq != 0) {
+		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine carries noop inbox %q/%d missing from front trajectory",
+			full.NoOpInbox, full.NoOpInboxSeq)
 	}
 	return full, journal, anchorCursor, baseVer, recordsRead, anchorBytes, totalBytes, nil
 }

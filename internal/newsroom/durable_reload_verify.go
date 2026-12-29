@@ -37,6 +37,9 @@ const (
 	durableAnchorStateDigestRef  = "anchor_state_digest"
 	durableIntentInboxRef        = "intent_inbox"
 	durableIntentInboxSeqRef     = "intent_inbox_seq"
+	durableNoOpInboxRef          = "noop_inbox"
+	durableNoOpInboxSeqRef       = "noop_inbox_seq"
+	durableNoOpAuditKind         = "newsroom_noops_audit"
 )
 
 type durableAnchorSpec struct {
@@ -59,6 +62,9 @@ type durableTrajectoryMeta struct {
 	hasIntentInbox     bool
 	intentInbox        string
 	intentInboxSeq     int64
+	hasNoOpInbox       bool
+	noOpInbox          string
+	noOpInboxSeq       int64
 }
 
 func (m durableTrajectoryMeta) anchorSpec() durableAnchorSpec {
@@ -117,6 +123,7 @@ type durableReloadMetrics struct {
 	IntentInboxCursor           int64
 	BatchIntentsListed          int
 	InterruptedBatchIntentsRead int
+	InterruptedBatchIntentBytes int
 	ProjectionJournalEvents     int
 	ProjectionEventsRead        int
 	EngineAnchorBytes           int
@@ -536,9 +543,11 @@ func verifyDurableTrajectoryRecord(
 			}
 		}
 	}
-	// Intent inbox tracking refs live on the front trajectory only.
+	// Intent and no-op audit inbox tracking refs live on the front trajectory only.
 	inInbox := strings.TrimSpace(refs[durableIntentInboxRef])
 	inSeqStr := strings.TrimSpace(refs[durableIntentInboxSeqRef])
+	noInbox := strings.TrimSpace(refs[durableNoOpInboxRef])
+	noSeqStr := strings.TrimSpace(refs[durableNoOpInboxSeqRef])
 	if role == deskmanifest.Front {
 		if (inInbox == "") != (inSeqStr == "") {
 			return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has incomplete intent inbox refs (%q / %q)", wantTID, inInbox, inSeqStr)
@@ -556,8 +565,24 @@ func verifyDurableTrajectoryRecord(
 			meta.intentInbox = inInbox
 			meta.intentInboxSeq = seq
 		}
-	} else if inInbox != "" || inSeqStr != "" {
-		return durableTrajectoryMeta{}, fmt.Errorf("beat trajectory %s unexpectedly carries intent inbox refs", wantTID)
+		if (noInbox == "") != (noSeqStr == "") {
+			return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has incomplete noop inbox refs (%q / %q)", wantTID, noInbox, noSeqStr)
+		}
+		if noInbox != "" {
+			wantNoInbox := newsroomNoOpInbox(ownerID, computerID)
+			if noInbox != wantNoInbox {
+				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s noop_inbox %q does not match %q", wantTID, noInbox, wantNoInbox)
+			}
+			seq, sErr := strconv.ParseInt(noSeqStr, 10, 64)
+			if sErr != nil || seq < 0 {
+				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has invalid noop_inbox_seq %q", wantTID, noSeqStr)
+			}
+			meta.hasNoOpInbox = true
+			meta.noOpInbox = noInbox
+			meta.noOpInboxSeq = seq
+		}
+	} else if inInbox != "" || inSeqStr != "" || noInbox != "" || noSeqStr != "" {
+		return durableTrajectoryMeta{}, fmt.Errorf("beat trajectory %s unexpectedly carries intent/noop inbox refs", wantTID)
 	}
 	return meta, nil
 }
@@ -767,6 +792,11 @@ func verifyGuestFreshForScope(ctx context.Context, guest *choirstore.Store, sc S
 	} else if headSeq > 0 {
 		return fmt.Errorf("durable newsroom: incomplete guest store missing front trajectory while intent inbox head is %d", headSeq)
 	}
+	if headSeq, err := guest.InboxHead(ctx, sc.OwnerID, sc.ComputerID, newsroomNoOpInbox(sc.OwnerID, sc.ComputerID)); err != nil {
+		return fmt.Errorf("durable newsroom: check noop inbox head: %w", err)
+	} else if headSeq > 0 {
+		return fmt.Errorf("durable newsroom: incomplete guest store missing front trajectory while noop inbox head is %d", headSeq)
+	}
 	return nil
 }
 
@@ -853,6 +883,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 	var intentHead int64
 	var intentsListed int
 	interruptedReads := 0
+	interruptedBytes := 0
 	if saved.IntentInbox != "" {
 		intentHead, err = guest.InboxHead(ctx, sc.OwnerID, sc.ComputerID, saved.IntentInbox)
 		if err != nil {
@@ -872,6 +903,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 				return durableReloadMetrics{}, fmt.Errorf("missing retained interrupted intent %s: %v", ib.InputRecordID, err)
 			}
 			interruptedReads++
+			interruptedBytes += len(rec.Observation.Excerpt)
 		}
 	} else {
 		legacyIntents, err := listCommitmentRecordsBySubjectRefAll(ctx, guest, sc.OwnerID, sc.ComputerID, "record_kind", durableBatchIntentKind)
@@ -879,6 +911,15 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 			return durableReloadMetrics{}, err
 		}
 		intentsListed = len(legacyIntents)
+	}
+	if saved.NoOpInbox != "" {
+		noOpHead, err := guest.InboxHead(ctx, sc.OwnerID, sc.ComputerID, saved.NoOpInbox)
+		if err != nil {
+			return durableReloadMetrics{}, err
+		}
+		if noOpHead != saved.NoOpInboxSeq {
+			return durableReloadMetrics{}, fmt.Errorf("durable newsroom: checkpoint noop_inbox_seq %d does not match inbox head %d", saved.NoOpInboxSeq, noOpHead)
+		}
 	}
 	projEventsRead := 0
 	if strings.TrimSpace(opts.ProjectionPath) != "" {
@@ -928,6 +969,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 		IntentInboxCursor:           saved.IntentInboxSeq,
 		BatchIntentsListed:          intentsListed,
 		InterruptedBatchIntentsRead: interruptedReads,
+		InterruptedBatchIntentBytes: interruptedBytes,
 		ProjectionJournalEvents:     len(tailJournal),
 		ProjectionEventsRead:        projEventsRead,
 		EngineAnchorBytes:           engineAnchorBytes,
