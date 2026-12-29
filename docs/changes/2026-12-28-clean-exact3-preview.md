@@ -2084,3 +2084,12 @@ was reachable, with no route to the predictions behind individual lines. Use
 the returned notebook refs, line filter and next claim cursor. Global counts
 are not line counts. Test page boundaries, stale lines, changed scope and
 return to the scorecard.
+
+Simplex and painted lists (orange, revert to undo). At startup the dock still
+had three destinations. Settings was displaced by Desk and search lacked a
+clear action. Keep all app launch targets available, put Settings on the first
+page and Desk on a second horizontally scrolling page. Use shared brush
+geometry for theme previews and selectable rows. Exercise fresh launch, clear,
+page switching, active-window reuse and palette recoloring. Live search returned
+20 ranked stories even for the empty-state test query, so check the actual live
+response and retain the zero-hit fixture offline.

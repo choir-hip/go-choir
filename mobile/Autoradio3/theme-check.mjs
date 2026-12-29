@@ -532,7 +532,7 @@ try {
  check(await id('launcher-dock').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight && !el.closest('[data-testid=launcher-scroll]')),'launcher dock stays below the scroller on short screens')
  check(await id('launcher-dock').evaluate(el=>{
    const max=el.scrollWidth-el.clientWidth
-   el.scrollLeft=max
+   el.querySelector('button[aria-label="Textures"]').scrollIntoView({inline:'center'})
    const last=el.querySelector('button[aria-label="Textures"]').getBoundingClientRect()
    return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
  }),'narrow dock scrolls to Textures without overflowing the page')
@@ -553,7 +553,13 @@ try {
        getComputedStyle(paths[3]).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
    },colors),'Exact 2 dock colors, opaque body and clipped strokes '+address)
  }
- check(await id('launcher-grid').locator('button').count()===9,'one launcher grid')
+ await id('launcher-first').getByTestId('menu-settings').waitFor()
+ for(const app of ['Shows','Mail','Files','Imported documents','My notebook','Settings','Choir Desk'])assert.equal(await id('launcher-dock').getByRole('button',{name:app,exact:true}).count(),1)
+ await id('launcher-next').click()
+ await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft>100)
+ await id('launcher-second').getByTestId('menu-choir-desk').waitFor()
+ await id('launcher-previous').click()
+ await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft<2)
  await page.keyboard.press('Escape')
  await id('bar-mark').click()
  // The live archive ranks even nonsense queries. Test the empty result
@@ -571,7 +577,9 @@ try {
  }
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
  check(await id('launcher-search').evaluate(el=>el===document.activeElement),'typing into a newly opened launcher keeps search focus')
- await id('launcher-search').fill('')
+ await id('launcher-clear').click()
+ assert.equal(await id('launcher-search').inputValue(),'')
+ assert.ok(await id('launcher-search').evaluate(el=>document.activeElement===el))
  await id('menu-settings').click()
  await id('settings-page').waitFor()
  await id('settings-appearance').click()
@@ -583,7 +591,7 @@ try {
    return body && getComputedStyle(body).fill===ink
  }))
  await checkFieldPaint('rothko-daylight')
- check(await id('launcher-dock').getByTestId('field-strokes').count()===3,'Daylight repaints all three dock fields and washes')
+ check(await id('launcher-dock').getByTestId('field-strokes').count()>=10,'Daylight repaints all dock fields and washes')
  await id('menu-settings').click()
  await id('settings-page').waitFor()
  await id('settings-appearance').click()
@@ -609,6 +617,7 @@ try {
    if(await id('radio-empty').count()) throw Error('Public front failed')
    if(name!=='default') {
      const card=id('theme-'+name)
+     await page.waitForFunction(id=>{const e=document.querySelector('[data-testid="theme-'+id+'"]');return e?.hasAttribute('data-rothko')&&getComputedStyle(e).borderImageSource!=='none'&&getComputedStyle(e).boxShadow==='none'},name)
      check(await card.evaluate(el=>getComputedStyle(el).fontFamily.includes('system-ui')),name+' palette labels use system type')
      await card.click()
    }
