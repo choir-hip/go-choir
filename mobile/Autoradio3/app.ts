@@ -508,3 +508,13 @@ export async function saveOriginal(owner:string,computer:string,area:string,key:
 export function readerContext(address:string,content:string,visit:number):{text:string,selected:boolean,shortened:boolean,visit:number}{
   return {...articleContext(address,content,selectedPassage()),visit}
 }
+
+import {localPages,archive} from './launcher.ts'
+type LauncherPage={address:string,title:string}
+type LauncherResult={query:string,note:string,hits:{address:string,title:string,kind:string,detail:string}[]}
+export function pageMatches(query:string,open:LauncherPage[],recent:LauncherPage[],front:FrontFeed,edition:FrontFeed):LauncherResult{
+ return {query,note:'',hits:query?localPages(query,open,recent,[...(edition.stories??[]),...(front.stories??[])]):[]}
+}
+export async function archiveMatches(query:string):Promise<LauncherResult>{
+ return archive(query)
+}

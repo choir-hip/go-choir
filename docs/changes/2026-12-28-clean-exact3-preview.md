@@ -1823,3 +1823,10 @@ directed endpoints and scene words in the shared view and draw selectable
 Exact panels over measured theme fields. Test with an unrelated temperature
 series, stale public graphs and refused owner data. Live appearance unproved.
 Rollback by reverting the Desk change.
+
+The launcher matched only visible titles and the dock had three fixed
+destinations. Use Exact 2 local ranking and archive decoding for app names,
+open and recent pages, entities, summaries, and older publications. Only
+the query goes to public search. Bring open pages forward from the dock.
+Test a buried archive snippet and switch back to Shows and Choir Desk.
+Live proof pending. Revert to undo.

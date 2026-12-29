@@ -37,6 +37,8 @@ export async function showsCheck(page,base){
   await id('bar-mark').click()
   await id('menu-podcasts').click()
   await id('show-0').click()
+  await id('bar-mark').click()
+  await id('launcher-dock').getByRole('button',{name:'Shows',exact:true}).click()
   await id('follow-show').click()
   await id('show-episode-0').click()
   await id('queue-episode').click()

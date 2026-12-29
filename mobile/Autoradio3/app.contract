@@ -262,6 +262,9 @@ type MemberRow = { id: string, email: string, active: bool }
 type MemberList = { owner: string, tick: number, rows: MemberRow[] }
 type AccountResult = { state: string, owner: string, message: string }
 
+type LauncherPage = { address: string, title: string }
+type SearchHit = { address: string, title: string, kind: string, detail: string }
+type LauncherResult = { query: string, hits: SearchHit[], note: string }
 type PageInfo = {
   visibilityState: string,
   platform: string,
@@ -765,7 +768,43 @@ component App:
     after(1, forgetAsk)
   state launcherQuery = ""
   derive queryText = launcherQuery.trim().toLowerCase()
-  derive launcherHits = listings.filter(item => queryText != "" && item.title.toLowerCase().includes(queryText))
+  state visitedPages: LauncherPage[] = []
+  derive activeQuery = trayOpen && !settingsOpen ? queryText : ""
+  derive openApps = privateWindows.map(v => LauncherPage(address=v.address, title=(!checkingScope && v.computer == confirmedComputer && v.owner == currentOwner && currentOwner != "" && v.label != "" ? v.label : v.area)))
+  derive pageTitles = openApps.concat(readerOpen && identityOk ? [LauncherPage(address=`pub:${readerPage}`, title=articleTitle)] : [])
+  resource nearby = pageMatches(activeQuery, pageTitles, visitedPages, displayedFront, (firstFront ? displayedFront : category)) as shape LauncherResult else empty()
+  resource archiveRows = archiveMatches(activeQuery) as shape LauncherResult else empty()
+  derive localRows = !pending(nearby) && nearby.query == activeQuery ? nearby.hits : []
+  derive launcherHits = localRows.concat(!pending(archiveRows) && archiveRows.query == activeQuery ? archiveRows.hits.filter(h => localRows.filter(l => l.address == h.address).length == 0) : [])
+  action rememberPage:
+    let address = `pub:${readerPage}`
+    visitedPages = [LauncherPage(address=address, title=articleTitle)].concat(visitedPages.filter(p => p.address != address)).slice(0, 12)
+  task rememberArticle when readerOpen && identityOk && !pending(resolved) key=readerPage:
+    after(1, rememberPage)
+  derive extraTiles = visibleAddresses.filter(a => a != "home" && a != "paper" && a != "Textures")
+  derive dockPages = extraTiles.filter(a => a == frontWindow).concat(extraTiles.filter(a => a != frontWindow))
+  derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
+  action resumePage(address: string):
+    closeMenu()
+    raiseWindow(address)
+  action openMatch(address: string):
+    if address.startsWith("pub:"):
+      launchStory(address.slice(4))
+    elif address == "Settings":
+      showSettings()
+    elif visibleAddresses.filter(a => a == address).length > 0:
+      resumePage(address)
+    elif address == "home":
+      launchRadio()
+    elif address == "paper":
+      launchPaper()
+    elif address == "shows":
+      launchShows()
+    elif address == "Choir Desk":
+      launchDesk()
+    else:
+      launchPrivate(address)
+
   state trayOpen = false
   state trayFading = false
   resource fadedVisit = trayPaintedOut(trayVisit) when trayFading && page.platform == "web" as shape number else empty()
@@ -858,6 +897,10 @@ component App:
   action paperTileSize(width: number, height: number):
     paperTileWidth = width
   resource paperTile = fieldLayers(paperPaint, paperTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && paperTileWidth > 0 as shape FieldLayer[] else empty()
+  state extraTileWidth = 0
+  resource openTile = fieldLayers(paperPaint, extraTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && extraTileWidth > 0 as shape FieldLayer[] else empty()
+  action extraTileSize(width: number, height: number):
+    extraTileWidth = max(extraTileWidth, width)
   state texturesTileWidth = 0
   action texturesTileSize(width: number, height: number):
     texturesTileWidth = width
@@ -2896,7 +2939,7 @@ component App:
                     svg viewBox="0 0 24 24" width=16 height=16 fill="none" stroke=theme.muted stroke-width=1.7:
                       circle cx=10 cy=10 r=6
                       path d="M14 14L21 21"
-                    input type="search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search this paper" aria-label="Search listed headlines" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
+                    input type="search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search the paper and your pages" aria-label="Search the paper and your pages" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
                     if queryText == "":
                       button press=showSettings aria-label="Settings" testId="menu-settings" appearance="none" min-width=44 min-height=44:
                         svg viewBox="0 0 24 24" width=24 height=24 stroke=theme.accent stroke-width=1.7 fill="none":
@@ -2932,19 +2975,34 @@ component App:
                           button appearance="none" press=launchDesk aria-label="Choir Desk" testId="menu-choir-desk" flex=1 min-width=0:
                             LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
 
-                  elif listingBusy:
-                    text "Loading headlines…" color=theme.muted
-                  elif listingError:
-                    button "Retry headlines" appearance="none" press=reloadListings
-                  elif launcherHits.length == 0:
-                    text "No matching headlines." testId="launcher-nohits" color=theme.muted
-                  else:
-                    for hit in launcherHits key=hit.route:
-                      button testId="launcher-hit" press=launchStory(hit.route) appearance="none" min-height=44 width="100%" text-align="left":
-                        text hit.title class=theme.read color=theme.fg font-size=17
+                  elif activeQuery != "":
+                    column width="100%" gap=4 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
+                      PaintedField(tag="launcher-hits-card", layers=gridLayers, measure=gridSize, body=theme.paper2)
+                      for hit in launcherHits key=hit.address:
+                        button testId="launcher-hit" press=openMatch(hit.address) appearance="none" min-height=48 width="100%" text-align="left":
+                          row width="100%" align-items="center" gap=8 padding="8px 0":
+                            column flex=1 min-width=0 align-items="start" gap=4:
+                              text hit.title class=theme.read color=theme.fg font-size=18 font-weight=600 text-align="left" line-clamp=2
+                              if hit.detail != "":
+                                text hit.detail color=theme.muted font-size=14 line-clamp=2 text-align="left"
+                            text "›" color=theme.accent font-size=18
+                      if pending(archiveRows) || pending(nearby):
+                        text "Searching the paper…" color=theme.muted
+                      elif archiveRows.note != "":
+                        text archiveRows.note testId="launcher-search-note" color=theme.muted
+                      elif launcherHits.length == 0:
+                        text "Nothing found." testId="launcher-nohits" color=theme.muted
               if queryText == "":
                 scroll testId="launcher-dock" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                   row width="max-content" min-width="100%" padding="16px 40px" gap=16 box-sizing="border-box":
+                    for tile in dockLabels key=tile.address:
+                      row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                        PaintedField(tag=`dock-field-${tile.address}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
+                        button appearance="none" press=resumePage(tile.address) aria-label=tile.title testId=`dock-open-${tile.address}`:
+                          row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center":
+                            if frontWindow == tile.address:
+                              box width=3 height=16 background-color=theme.fg
+                            text tile.title max-width=170 line-clamp=1 font-family="system-ui" color=theme.fg font-size=13
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                       if colorField:
                         PaintedField(tag="dock-field-radio:", layers=radioTile, measure=radioTileSize, body=theme.paper2)
@@ -2952,7 +3010,7 @@ component App:
                         box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
                       button press=launchRadio appearance="none" aria-label="Autoradio" padding=0:
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
-                          if !paperOpen && !readerOpen:
+                          if frontWindow == "home":
                             box width=3 height=16 background-color=theme.fg
                           text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
@@ -2962,7 +3020,7 @@ component App:
                         box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
                       button press=launchPaper appearance="none" aria-label="Autopaper" padding=0:
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
-                          if paperOpen || readerOpen:
+                          if frontWindow == "paper":
                             box width=3 height=16 background-color=theme.fg
                           text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
@@ -2972,6 +3030,8 @@ component App:
                         box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
                       button appearance="none" press=launchPrivate("Textures") aria-label="Textures":
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                          if frontWindow == "Textures":
+                            box width=3 height=16 background-color=theme.fg
                           text "Textures" font-family="system-ui" color=theme.fg font-size=13
 
         // The mark owns one clock for the entire app, including an empty queue.
