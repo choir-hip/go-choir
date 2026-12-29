@@ -97,6 +97,64 @@ supply this series reliably:
   stored-digest verification, no future leakage, quiet-interval/missing/unavailable
   preservation, and host routes, not seven live days on staging (`choir.news`).
 
+## Structural assessment (2026-12-29, post-`c367a5941a`)
+
+Two rounds of incremental patches (`e410e614ad6d`, `c367a5941a`) did not
+converge because five defects shared a structural root:
+
+1. **Conflated clock model and non-atomic reads:** `c367a5941a` executed
+   multiple auto-commit Store B queries (`paperPublicationBatchAt`,
+   `publishedVersions`, `og.GetObject`, `frontManifest`,
+   `collectPaperAvailabilityEvents`) that could tear across concurrent writes,
+   and treated any timestamp within 60 seconds of `now` as an exact
+   retroactive `as-of slot_clock` snapshot even though mutable
+   `choir.publication` fields (`state`, `tombstone`, `merged_*`/unmerge,
+   `route_path`, `publish_mode`, `owner_id`, `front_updated_at`) mutate in
+   place without history within seconds. Furthermore, `/snapshot?at=...`
+   bypassed the verified ledger for timestamps within 60 seconds, allowing a
+   post-slot merge, unmerge, or tombstone to leak into a queried slot.
+   - **Structural fix:** Execute every live Store B observation inside a single
+     read-only `REPEATABLE READ` PostgreSQL transaction (`paperObsTxReader`),
+     explicitly separate planned `slot_clock` from honest actual `sample_clock`
+     (`exact_as_of_slot` true only when `sample_clock == slot_clock`), check
+     the verified durable ledger **first** for any `?at=` query regardless of
+     age, and fail closed (`edition.status = "unavailable"`, HTTP `409`) for
+     any unrecorded `at < now`.
+2. **Dishonest backlog sample clock:** `c367a5941a` stamped planned
+   `slot_clock` into `backlog.observed_at` and used `slot_clock` as the
+   fallback age reference instead of the actual `sample_clock`.
+   - **Structural fix:** Always pass the honest `sample_clock` when reading and
+     deriving backlog observations, keeping `slot_clock` (planned UTC grid)
+     distinct from `sample_clock` (actual sample time) and `recorded_at`.
+3. **Silent error/corruption skipping in interval event collection:**
+   `collectPaperAvailabilityEvents` `continue`d past corrupt JSON, missing
+   publications/versions/manifests, and DB read errors, which could emit
+   `edition.status = "observed"` with `quiet_interval: true` when real events
+   were unreadable.
+   - **Structural fix:** Run interval event collection inside the same
+     read-only transaction, propagate DB read errors, fail closed as
+     `edition.status = "unavailable"` on corrupt or broken interval records,
+     and permit `quiet_interval: true` only after a clean, complete scan.
+4. **Partial/capped guest obligation counts leaked as exact:** `c367a5941a`
+   left `actor_due`, `actor_deferred`, and `actor_oldest_due_wait_ms` non-nil
+   when `actors.truncated == true` with `due > 0`, kept `actor_oldest_due_wait_ms`
+   and `queue_wait_ms` non-nil when `actors.samples` was truncated below
+   `due + deferred` (samples are ordered by `created_at`, not effective due
+   time `max(created_at, not_before)`), and did not withhold exactness when
+   `runs` or `open_work_items` reached the guest `obligationsScanCap` (1000 in
+   `internal/agentcore/obligations_surface.go:18, 267, 285`).
+   - **Structural fix:** Null all truncated actor counts and due waits
+     regardless of `due == 0` vs `due > 0`; null `actor_oldest_due_wait_ms`
+     and `queue_wait_ms` when `len(samples) < due + deferred`; withhold
+     exactness and null counts/ages when `sum(runs) >= 1000` (`runs_truncated`)
+     or `open_work_items >= 1000` (`open_work_items_truncated`).
+5. **Selector and wire contract parity:** Align live snapshot candidate
+   selection, `front_updated_at`, `title`, and `route_bare` directly with
+   `publication_front.go:ListFrontStories` + `frontRow` +
+   `front_render_record.go:frontRowOf` + `frontrank.RankScored`, and verify
+   both selector parity and guest obligations wire/auth parity directly in
+   tests (without touching guest security surfaces).
+
 ## Belief and rollback
 
 Belief: adding a host-owned, read-only fixed-clock Paper observation producer
