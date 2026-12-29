@@ -10,7 +10,10 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
 const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
-const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch()
+const browser = await (process.env.THEME_BROWSER==='webkit' ? webkit : chromium).launch(rootArgs())
+function rootArgs(){
+ return process.env.STATIC_WEB && process.env.THEME_BROWSER!=='webkit' ? {args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']} : {}
+}
 const root = process.env.STATIC_WEB
 const base = process.env.BASE || 'https://choir.news/exact3/'
 const prefix=new URL(base).pathname

@@ -441,3 +441,7 @@ import {moderate} from './listener.ts'
 export async function listenerChoice(owner:string,key:string,op:string):Promise<{state:string}>{
   return {state:await moderate(fetch,browserOrigin(),owner,key,op)}
 }
+
+import {capture,recordOp} from './record-host.ts'
+export async function takeCapture(key:string):Promise<{key:string,state:string,url:string}>{return capture(key)}
+export async function takeCommand(key:string,owner:string,op:string,text:string):Promise<{state:string}>{return recordOp(key,owner,op,text)}

@@ -225,6 +225,7 @@ type LibraryVisit = { generation: number, area: string, owner: string, computer:
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
+type RecordingView = { key: string, state: string, url: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
@@ -1428,6 +1429,50 @@ component App:
     noticeEnabled = false
     focus("simplex-button")
 
+  state recordVisit = 0
+  state recordOwner = ""
+  state recordComputer = ""
+  state transcript = ""
+  state audition = false
+  derive recordingHere = frontWindow == "Takes" && page.visibilityState != "hidden" && !trayOpen && !playing && confirmedComputer != "" && currentOwner != "" && privateWindows.filter(v => v.area == "Takes" && v.owner == currentOwner && v.computer == confirmedComputer && v.trail.length == 0).length > 0
+  derive recordingKey = recordingHere && currentOwner == recordOwner && confirmedComputer == recordComputer ? `record-${recordVisit}` : ""
+  resource recording = takeCapture(recordingKey) as shape RecordingView else empty()
+  mutation commandResult as shape UploadResult
+  derive commandState = failed(commandResult) ? "unknown" : (commandResult?.state ?? "")
+  action discardRecording:
+    recordOwner = ""
+    recordComputer = ""
+    transcript = ""
+    audition = false
+  task lostRecorder when recordOwner != "" && recordingKey == "":
+    after(1, discardRecording)
+  action beginRecording:
+    if !pending(commandResult) && currentOwner != "" && confirmedComputer != "" && frontWindow == "Takes":
+      quietRadio()
+      recordVisit = recordVisit + 1
+      recordOwner = currentOwner
+      recordComputer = confirmedComputer
+      transcript = ""
+      audition = false
+      commandResult = none
+  action quietRadio:
+    if playing:
+      togglePlay()
+  action stopRecording:
+    if recordingKey != "" && pending(recording) && !pending(commandResult):
+      send commandResult = takeCommand(recordingKey, currentOwner, "stop", "")
+  action transcribeTake(words: string):
+    transcript = words
+  action previewRecording:
+    audition = !audition
+  action endPreview:
+    audition = false
+  action previewFailed(message: string):
+    endPreview()
+  action publishTake:
+    if recordingKey != "" && recording.key == recordingKey && recording.state == "review" && !pending(commandResult) && commandState != "unknown" && commandState != "published" && transcript.trim() != "":
+      audition = false
+      send commandResult = takeCommand(recordingKey, currentOwner, "publish", transcript)
   state takePlaying = ""
   state takeFailed = ""
   derive takeVisible = frontWindow == "Takes" && !checkingScope && !playing && !trayOpen && confirmedComputer != "" && privateWindows.filter(v => v.area == "Takes" && v.owner == currentOwner && v.computer == confirmedComputer && (v.trail.at(-1) ?? "") == takePlaying).length > 0
@@ -2260,7 +2305,36 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(playTake=playTake, takePlaying=takePlaying, takeFailed=takeFailed, control=changeComputer, controlling=pending(computerReceipt), requestKey=computerTicket, resultState=(failed(computerReceipt) ? "unknown" : (computerReceipt?.state ?? "")), readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              if page.platform == "web" && visit.area == "Takes" && visit.trail.length == 0 && visit.owner == currentOwner && visit.computer == confirmedComputer && confirmedComputer != "":
+                if recordingKey == "":
+                  button "Record a take" testId="record-take" press=beginRecording disabled=pending(commandResult) appearance="none" color=theme.accent min-height=44
+                else:
+                  scroll width="100%" flex=1 min-height=0:
+                    column width="100%" gap=12 padding-bottom=180:
+                      if commandState == "published":
+                        text "Your take was published." testId="take-published" color=theme.fg
+                        button "Done" press=discardRecording testId="finish-recording" appearance="none" color=theme.accent min-height=44
+                      else:
+                        if pending(recording):
+                          text "Allow microphone access, then speak for 3 to 60 seconds. Leaving this window discards the recording." color=theme.fg
+                          button "Stop and review" testId="stop-recording" press=stopRecording appearance="none" color=theme.accent min-height=44
+                        elif failed(recording) || recording.key != recordingKey || recording.state != "review":
+                          text (recording.state == "denied" ? "Microphone unavailable. Check site permissions." : recording.state == "unsupported" ? "This browser cannot record MP4 audio." : "Could not read this take. Record 3 to 60 seconds.") color=theme.fg
+                        else:
+                          if audition:
+                            audio recording.url paused=false ended=endPreview error=previewFailed testId="recorded-audio" height=0 width=0 aria-label="Review recording"
+                          button (audition ? "Stop" : "Listen") press=previewRecording testId="preview-take" appearance="none" min-height=44 color=theme.accent
+                          textarea value=transcript input=transcribeTake testId="take-transcript" aria-label="Transcript" placeholder="What did you say?" width="100%" min-height=96 color=theme.fg background-color=theme.paper disabled=pending(commandResult)
+                          text "Your voice will be offered to other Autoradio listeners. You can delete it at any time. A take with music or another person’s recording will be removed." color=theme.fg
+                          if commandState == "unknown" || commandState == "gone":
+                            text "Check My takes before recording again. Publication could not be confirmed." color=theme.fg
+                          else:
+                            if commandState == "refused" || commandState == "invalid":
+                              text "Could not publish. Check your account and transcript (up to 2,000 bytes)." color=theme.fg
+                            button "Publish take" testId="publish-take" press=publishTake disabled=(pending(commandResult) || transcript.trim() == "") appearance="none" color=theme.accent min-height=44
+                        button "Discard" press=discardRecording testId="discard-recording" disabled=pending(commandResult) appearance="none" min-height=44 color=theme.accent
+              if visit.area != "Takes" || recordingKey == "":
+                LibraryPane(playTake=playTake, takePlaying=takePlaying, takeFailed=takeFailed, control=changeComputer, controlling=pending(computerReceipt), requestKey=computerTicket, resultState=(failed(computerReceipt) ? "unknown" : (computerReceipt?.state ?? "")), readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1

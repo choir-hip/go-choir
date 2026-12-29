@@ -1343,3 +1343,15 @@ explicit report and no replay on a lost response. Reuse the shared take
 model and require the cookie owner on a distinct path. No new grant or
 change to corpusd authority. Revert client and proxy to roll back.
 Evidence limited to intercepted and local tests until deployed.
+
+### Record and review a Take
+
+Chromium reported AAC support but a synthetic 3.45 second capture yielded
+zero bytes. Its Opus in MP4 capture decoded to 3.34 seconds. Prefer that
+supported container, then use the browser MP4 default. Orange Web recorder
+and red publication boundary. Test interrupted access, review and discard
+without a POST, transcription, publish once under the initiating owner and
+no replay after an uncertain response. Reject invalid media before review.
+The microphone and temporary URL belong to the Web host. No stored audio,
+automatic submission or new credential. Revert the capture change to undo.
+Real device permissions, publication and listening remain unverified.

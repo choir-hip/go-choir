@@ -9,7 +9,7 @@ export async function workspaceCheck(page,base){
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
- let reports=0
+ let reports=0,publications=0
  const routes=['**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
@@ -29,6 +29,14 @@ export async function workspaceCheck(page,base){
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/api/platform/takes/scoped'){
+     assert.equal(r.request().method(),'POST')
+     assert.equal(r.request().headers()['x-choir-expected-owner'],owner)
+     const data=r.request().postDataBuffer()
+     for(const part of ['name="audio"','name="duration_seconds"','name="transcript"','Test recording','ftyp'])assert(data.includes(part))
+     publications++
+     return r.fulfill({status:201,json:{take_id:'published',publisher:'Test',transcript:'Test recording',state:'live'}})
+   }
    if(p==='/api/platform/takes')return r.fulfill({json:{takes:reports?[]:[{take_id:'abc',publisher:'North',transcript:'Our story'}]}})
    if(p==='/api/platform/takes/scoped/abc/report'){
      assert.equal(r.request().headers()['x-choir-expected-owner'],owner)
@@ -129,6 +137,26 @@ export async function workspaceCheck(page,base){
   await id('bar-mark').click()
   await id('launcher-page-2').click()
   await id('menu-takes').click()
+  const record=async()=>{
+    await id('record-take').click()
+    await id('stop-recording').waitFor()
+    await page.waitForTimeout(3900)
+    await id('stop-recording').click()
+    await id('take-transcript').waitFor()
+    assert(await id('publish-take').isDisabled())
+  }
+  await record()
+  await id('preview-take').click()
+  await page.waitForFunction(()=>document.querySelector('[data-testid="recorded-audio"]')?.currentTime>0)
+  await id('discard-recording').click()
+  assert.equal(publications,0)
+  await record()
+  await id('take-transcript').fill('Test recording')
+  await id('publish-take').click()
+  await id('take-published').waitFor()
+  assert.equal(publications,1)
+  console.log('ok microphone review, discard and one explicit intercepted publication')
+  await id('finish-recording').click()
   await id('item-Takes-2').click()
   await id('body-Takes').filter({hasText:'Our story'}).waitFor()
   await id('report-take').click()
