@@ -580,6 +580,16 @@ try {
  assert.ok(await id('launcher-next').isDisabled())
  await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft>100)
  await id('launcher-second').getByTestId('menu-choir-desk').waitFor()
+ assert.equal(await id('launcher-second').getByRole('button').count(),1)
+ for(const tag of ['menu-sheet','launcher-scroll']){
+   check(await id(tag).evaluate(el=>{
+     const search=el.querySelector('[data-testid="launcher-search"]')
+     const x=search.getBoundingClientRect().x
+     el.scrollLeft=120
+     return el.scrollLeft===0 && x===search.getBoundingClientRect().x
+   }),tag+' holds search still while app pages swipe')
+ }
+ for(const name of ['Takes','Computers','Activity','Library'])assert.equal(await id('dock-open-'+name).count(),0)
  await id('launcher-previous').click()
  await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft<2)
  await page.keyboard.press('Escape')

@@ -157,7 +157,7 @@ test('Exact app roots accept only known destinations and leave unrelated pages a
 test('legacy navigation never feeds an unknown route to the renderer',()=>{
  const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
  const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
- for(const name of ['takes','activity','computers'])expect(read('p/'+name)).toBe('/?entry='+name)
+ for(const name of ['takes','activity','computers'])expect(read('p/'+name)).toBe('/')
  expect(read('p/notebook/topics/x')).toBe('/?entry=notebook')
  expect(read('p/shows/latest')).toBe('/shows?tab=Latest')
  expect(read('p/imported/Notes.epub')).toBe('/?entry=imported&target=file%3A%2FImported%20documents%2FNotes.epub')
