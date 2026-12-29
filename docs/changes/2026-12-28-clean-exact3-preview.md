@@ -2252,3 +2252,15 @@ Keep Search fixed horizontally. Let existing Paper fields overlap at
 zero layout gap behind padded story controls. Check horizontal gestures,
 short screens, both grid axes and phone story seams. Device proof pending.
 Orange client change and yellow checks. Revert to undo.
+
+Preview be11389ede passed the live gesture checks at 320 and 390 pixels.
+The first and third live timing runs measured 241 and 242 ms. The second
+timed out during navigation. Alternating the previous and new builds
+with matching content showed that scheduling two frames after Playwright
+returned from its visibility check included a variable runner delay.
+For example, a single tap measured 88 ms to two frames in Chromium and
+402 ms including the round trip. Start sampling on the click and count
+two consecutive visible, non-inert menu frames in the page. Keep the
+five samples and median below 200 ms. Live timings with this yellow
+check were 155, 163, 173, 50 and 49 ms. Revert the check to restore the
+runner-inclusive timing. Physical phone timing remains unverified.

@@ -497,10 +497,27 @@ try {
  await brushes()
  const timings=[]
  for(let n=0;n<5;n++){
-   await id('bar-mark').evaluate(el=>el.addEventListener('click',()=>window.markAt=performance.now(),{once:true,capture:true}))
+   // Measure inside the page. A round trip to the test runner between
+   // the click and the frame callbacks includes unrelated host scheduling.
+   await id('bar-mark').evaluate(el=>el.addEventListener('click',()=>{
+     const start=performance.now()
+     window.simplexFrames=new Promise(resolve=>{
+       let frames=0
+       function sample(){
+         const sheet=document.querySelector('[data-testid="appearance-menu"]')
+         const ready=sheet && !sheet.inert && sheet.getBoundingClientRect().height>0 &&
+           getComputedStyle(sheet).visibility==='visible' && Number(getComputedStyle(sheet).opacity)>0
+         frames=ready?frames+1:0
+         const elapsed=Math.round(performance.now()-start)
+         if(frames===2||elapsed>3500)resolve(elapsed)
+         else requestAnimationFrame(sample)
+       }
+       requestAnimationFrame(sample)
+     })
+   },{once:true,capture:true}))
    await id('bar-mark').click()
    await id('appearance-menu').waitFor()
-   timings.push(await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(Math.round(performance.now()-window.markAt)))))))
+   timings.push(await page.evaluate(()=>window.simplexFrames))
    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
    if(n===0){
      await page.evaluate(()=>document.activeElement.blur())
