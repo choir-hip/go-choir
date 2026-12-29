@@ -1279,3 +1279,203 @@ func TestEmbeddingUsageExportSnapshotWatermarkWithholdsCompletenessOnInFlightAnd
 		t.Fatalf("in-flight embed failed: %v", err)
 	}
 }
+
+func TestEmbeddingUsageAtomicTimestampRegistrationVsWatermarkAndPurge(t *testing.T) { // E7
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 19, 0, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	// 1. Frozen / same-microsecond clock test: an export returning CoverageComplete=true
+	// with SnapshotUntil MUST advance the monotonic floor so a subsequent embedWithUsage
+	// starting immediately after (even at identical clockNow()) NEVER persists behind SnapshotUntil.
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "wm_before", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"before export"}); err != nil {
+		t.Fatalf("embed before export: %v", err)
+	}
+	page1, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Limit: 50})
+	if err != nil {
+		t.Fatalf("ListEmbeddingUsage page1: %v", err)
+	}
+	if !page1.CoverageComplete || page1.SnapshotUntil == nil || len(page1.Records) != 1 {
+		t.Fatalf("page1 unexpected: %+v", page1)
+	}
+	snap1 := *page1.SnapshotUntil
+
+	// Clock is STILL frozen at t0; start a new embedWithUsage right after page1 completed.
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "wm_after", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"after export at same clock"}); err != nil {
+		t.Fatalf("embed after export: %v", err)
+	}
+	if err := f.store.FlushEmbeddingUsage(ctx); err != nil {
+		t.Fatalf("FlushEmbeddingUsage: %v", err)
+	}
+	var afterAt time.Time
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT occurred_at FROM embedding_usage_records WHERE shape = 'wm_after'`).Scan(&afterAt); err != nil {
+		t.Fatalf("query wm_after: %v", err)
+	}
+	if afterAt.Before(snap1) {
+		t.Fatalf("post-export record landed behind complete watermark: occurred_at=%s < snapshot_until=%s",
+			afterAt.UTC().Format(time.RFC3339Nano), snap1.UTC().Format(time.RFC3339Nano))
+	}
+
+	// 2. Concurrent storm under -race: direct embedWithUsage (real wall clock)
+	// racing against ListEmbeddingUsage exports. Every export that claims
+	// CoverageComplete=true MUST contain ALL records in the DB with occurred_at < SnapshotUntil.
+	f.store.nowFn = nil
+	type exportSnap struct {
+		until time.Time
+		seen  map[string]bool
+	}
+	var snapsMu sync.Mutex
+	var completeSnaps []exportSnap
+	var wg sync.WaitGroup
+	errCh := make(chan error, 64)
+
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+					Shape: "storm", Caller: "direct_query", Unit: EmbedderUnitQuery, Attempt: 1,
+					OwnerID: fmt.Sprintf("storm-o%d", gid), ComputerID: "storm-c",
+				}, []string{fmt.Sprintf("storm query payload %d-%d", gid, i)}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(g)
+	}
+	for g := 0; g < 3; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				p, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "storm", Limit: 500})
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if p.CoverageComplete && p.SnapshotUntil != nil {
+					seen := make(map[string]bool, len(p.Records))
+					for _, r := range p.Records {
+						seen[r.RecordID] = true
+					}
+					snapsMu.Lock()
+					completeSnaps = append(completeSnaps, exportSnap{until: *p.SnapshotUntil, seen: seen})
+					snapsMu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent embed/export storm error: %v", err)
+	}
+	if err := f.store.FlushEmbeddingUsage(ctx); err != nil {
+		t.Fatalf("final FlushEmbeddingUsage: %v", err)
+	}
+	finalPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "storm", Limit: 500})
+	if err != nil {
+		t.Fatalf("final ListEmbeddingUsage: %v", err)
+	}
+	if len(finalPage.Records) != 60 {
+		t.Fatalf("final storm records = %d, want 60", len(finalPage.Records))
+	}
+	for idx, sn := range completeSnaps {
+		for _, r := range finalPage.Records {
+			if r.OccurredAt.Before(sn.until) && !sn.seen[r.RecordID] {
+				t.Fatalf("complete export #%d (snapshot_until=%s) missed record %s with occurred_at=%s",
+					idx, sn.until.Format(time.RFC3339Nano), r.RecordID, r.OccurredAt.Format(time.RFC3339Nano))
+			}
+		}
+	}
+}
+
+func TestPurgePropagatesToRegclassErrorsAndHonorsSearchPath(t *testing.T) { // E8
+	f := newVecFixture(t)
+	ctx := context.Background()
+
+	// 1. Cancelled context MUST propagate to_regclass errors from BOTH
+	// PurgeEmbeddingUsageOwner and PurgeCaptureReadinessOwner (never silently succeed).
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.store.PurgeEmbeddingUsageOwner(cancelledCtx, "owner-cancelled"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PurgeEmbeddingUsageOwner with cancelled ctx = %v, want context.Canceled", err)
+	}
+	if _, err := f.store.PurgeCaptureReadinessOwner(cancelledCtx, "owner-cancelled"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PurgeCaptureReadinessOwner with cancelled ctx = %v, want context.Canceled", err)
+	}
+
+	// 2. Non-public search_path namespace consistency: drop any public copies,
+	// switch database search_path to a custom schema (with public fallback for
+	// extensions), create tables there, and verify BOTH purges find and clean
+	// them via consistent unqualified to_regclass resolution.
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE IF EXISTS capture_readiness, embedding_usage_scopes, embedding_usage_records`); err != nil {
+		t.Fatalf("drop public tables: %v", err)
+	}
+	if _, err := f.store.corpus().ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS k27_alt_ns`); err != nil {
+		t.Fatalf("create alt schema: %v", err)
+	}
+	var dbName string
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT current_database()`).Scan(&dbName); err != nil {
+		t.Fatalf("current_database: %v", err)
+	}
+	if _, err := f.store.corpus().ExecContext(ctx, `ALTER DATABASE "`+dbName+`" SET search_path TO k27_alt_ns, public`); err != nil {
+		t.Fatalf("alter database search_path: %v", err)
+	}
+	// Open a fresh connection pool against the same DB so sessions inherit the new search_path.
+	conn, err := f.store.corpus().Conn(ctx)
+	if err != nil {
+		t.Fatalf("acquire conn: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `SET search_path TO k27_alt_ns, public`); err != nil {
+		conn.Close()
+		t.Fatalf("set search_path: %v", err)
+	}
+	// Ensure tables exist strictly in k27_alt_ns (NOT public).
+	if _, err := conn.ExecContext(ctx, captureReadinessDDL); err != nil {
+		conn.Close()
+		t.Fatalf("create capture_readiness in alt schema: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, embeddingUsageDDL); err != nil {
+		conn.Close()
+		t.Fatalf("create embedding_usage in alt schema: %v", err)
+	}
+	t0 := time.Date(2026, 12, 29, 19, 30, 0, 0, time.UTC)
+	if _, err := conn.ExecContext(ctx, `INSERT INTO k27_alt_ns.capture_readiness
+		(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
+		VALUES ('cap:alt-1', 'owner-alt', 'comp-alt', ?, 'put', NULL, '', '', '', '', 0, ?, FALSE)`, t0, t0); err != nil {
+		conn.Close()
+		t.Fatalf("seed alt capture_readiness: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO k27_alt_ns.embedding_usage_records
+		(record_id, batch_id, occurred_at, stage, shape, caller, embedder_unit, provider, model_hash, served_model, attempt, status, error_class, http_status, item_count, input_bytes, input_runes, token_count_status, latency_ms, owner_id, computer_id, mixed_scope)
+		VALUES ('eu-alt-1', 'eb-alt-1', ?, 'embedding', 'capture', 'test', 'bulk', 'local_embedder', 'm', '', 1, 'succeeded', '', 0, 1, 10, 10, 'missing', 1, 'owner-alt', 'comp-alt', FALSE)`, t0); err != nil {
+		conn.Close()
+		t.Fatalf("seed alt embedding_usage_records: %v", err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO k27_alt_ns.embedding_usage_scopes
+		(record_id, owner_id, computer_id, item_count, input_bytes, input_runes)
+		VALUES ('eu-alt-1', 'owner-alt', 'comp-alt', 1, 10, 10)`); err != nil {
+		conn.Close()
+		t.Fatalf("seed alt embedding_usage_scopes: %v", err)
+	}
+	conn.Close()
+	// Force pool idle connections to recycle so new connections pick up ALTER DATABASE search_path.
+	f.store.corpus().SetMaxIdleConns(0)
+	f.store.corpus().SetMaxIdleConns(4)
+
+	nReady, err := f.store.PurgeCaptureReadinessOwner(ctx, "owner-alt")
+	if err != nil || nReady != 1 {
+		t.Fatalf("PurgeCaptureReadinessOwner on alt search_path = (%d, %v), want (1, nil)", nReady, err)
+	}
+	nUsage, err := f.store.PurgeEmbeddingUsageOwner(ctx, "owner-alt")
+	if err != nil || nUsage != 2 {
+		t.Fatalf("PurgeEmbeddingUsageOwner on alt search_path = (%d, %v), want (2, nil)", nUsage, err)
+	}
+}
