@@ -1139,8 +1139,8 @@ component App:
   action inspectDesk(index: number):
     deskDetail = deskDetail == index ? -1 : index
   action launchPrivate(area: string):
-    closeMenu()
     accountRequest("check")
+    closeMenu()
     order = order.filter(name => name != area).concat([area])
     focusRequested = true
     if privateWindows.filter(v => v.address == area).length == 0:
