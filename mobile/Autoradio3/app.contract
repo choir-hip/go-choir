@@ -932,7 +932,7 @@ component App:
           startAt(index + 1, otherUpcoming.length)
         tracks = reordered
         if paperOpen:
-          paperActionEntry = paperEntryId
+          paperActionEntry = fromPaper ? -1 : paperEntryId
           returnFocus = false
           focusRequested = false
         focus(focusTarget)
@@ -971,11 +971,13 @@ component App:
       focus("browse-paper")
 
   action browsePaper:
-    // The destination must accept keyboard input in the navigation commit.
+    // Disable the old keyboard target in the navigation commit. The
+    // mounted window receives focus after layout if not already present.
+    focus(desktop ? "adjust-paper" : "paper-radio")
     order = recency.filter(name => name != "paper").concat(["paper"])
     closedPaper = 0
     paperActionEntry = -1
-    if desktop && visitingPaper:
+    if visitingPaper:
       focusRequested = true
     elif readerOpen:
       nav = replace(nav, path("paper"))
@@ -1134,6 +1136,7 @@ component App:
     fromPaper = true
     if !returnFocus && paperActionEntry != paperEntryId:
       focus("paper-radio")
+    paperActionEntry = -1
 
   task enteredPaper when paperOpen:
     after(1, enterPaper)
@@ -1354,7 +1357,7 @@ component App:
                             column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                               column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
                                 if upcoming.length == 0 && hasTrack:
-                                  button "Browse Paper" press=browsePaper id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
+                                  button "Browse Paper" press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
                                 if upcoming.length > 7:
                                   row width="100%" justify-content="flex-end":
                                     button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
