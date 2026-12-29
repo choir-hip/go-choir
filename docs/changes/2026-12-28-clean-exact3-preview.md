@@ -680,3 +680,20 @@ public a04690110 in WebKit and Chromium. All 37 Bun tests passed.
 See field-fraction-20261229.log and its adjacent probe. This explains
 a reproducible timeout, though the original live frames were not saved.
 Revert the test change to undo. Rendering is unchanged.
+
+### Move the Radio ornament with the queue (orange)
+
+The static ornament now follows horizontal travel from the last
+snapped edge. Use Exact 2 GzhelAxis reveal math (six points of wing
+travel and eight percent diamond growth at 30% of viewport width)
+and each shared theme's return spring. Reduce Motion and slow hosts
+keep the ornament still. Web scroll snap still owns the track, so
+smooth button turns can also move the ornament and the spring starts
+at the snapped edge instead of finger release.
+
+See radio-wings-20261229.log and the adjacent probe. Run the probe as
+.mjs with FRONTEND and THEME_BROWSER set and optional STATIC_WEB.
+The fixture disables snap to hold intermediate positions. It checks
+both directions, saturation, return transitions, rest and reduced
+motion. Physical drag and native rendering remain unproved.
+Revert and restore the previous exact3 package to undo.

@@ -1,0 +1,30 @@
+f366e131e65e748dab04a627c4db9530534a7d704b9ae707e65251fcff57d88c  mobile/Autoradio3/app.contract
+85eaeee89a18261febf7a1c307bd4febbfd43ccdb933b8a6cd2d6f4ccfe8d682  mobile/Autoradio3/theme-data.mjs
+Base package a04690110, right dot remains at zero
+147.0.7727.15 0 [ 0, 0, 1, 0, 0 ]
+147.0.7727.15 39 [ 0, 0, 1, 0, 0 ]
+26.4 0 [ 0, 0, 1, 0, 0 ]
+26.4 39 [ 0, 0, 1, 0, 0 ]
+Candidate static package. Version, scrollLeft, [left dot, right dot, scale, left petal, right petal]
+147.0.7727.15 0 [ 0, 0, 1, 0, 0 ]
+147.0.7727.15 39 [ 0, 2, 1.0266655815972223, 0, 2 ]
+147.0.7727.15 130 [ 0, 6, 1.0800001356336806, 0, 6 ]
+return [ 'scale', 'translate', 'translate' ]
+147.0.7727.15 334 [ 0, 0, 1, 0, 0 ]
+147.0.7727.15 295 [ -2, 0, 1.0266655815972223, -2, 0 ]
+147.0.7727.15 0 [ 0, 0, 1, 0, 0 ]
+147.0.7727.15 39 [ 0, 0, 1, 0, 0 ]
+26.4 0 [ 0, 0, 1, 0, 0 ]
+26.4 39 [ 0, 2, 1.0266655815972223, 0, 2 ]
+26.4 130 [ 0, 6, 1.0800001356336806, 0, 6 ]
+return [ 'scale', 'translate', 'translate' ]
+26.4 334 [ 0, 0, 1, 0, 0 ]
+26.4 295 [ -2, 0, 1.0266655815972223, -2, 0 ]
+26.4 0 [ 0, 0, 1, 0, 0 ]
+26.4 39 [ 0, 0, 1, 0, 0 ]
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [454.00ms]
+182
+offline fixtures: PASS (live stale-response test excluded)

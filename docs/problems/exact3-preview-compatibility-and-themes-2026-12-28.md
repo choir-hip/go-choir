@@ -385,3 +385,11 @@ Two live WebKit checks at a04690110 timed out at the field geometry
 predicate. A third passed. The predicate rounds twice via clientWidth
 and clientHeight. Compare a forced 320.25 by 480.25 field with its
 actual viewBox in both browsers. The timed-out frames were not captured.
+
+### Radio seam remains static during a pane reveal
+
+The preview changes wing colors at the midpoint but omits the
+displacement and scale in AutoradioLab/axis.contract. Check both
+directions at partial travel, saturation and rest, then Reduce Motion.
+Keep browser scrolling and measure displacement from the last snapped
+edge. This cannot reconstruct Exact 2 release velocity or overscroll.
