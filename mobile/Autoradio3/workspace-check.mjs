@@ -32,7 +32,7 @@ export async function workspaceCheck(page,base){
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
-  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'},{name:'Rates.csv',type:'file'},{name:'Song.wav',type:'file'}],
+  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file',size:512,modified:'2026-12-28T04:10:00Z'},{name:'Rates.csv',type:'file',size:256,modified:'2026-12-29T04:10:00Z'},{name:'Song.wav',type:'file'}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
@@ -391,6 +391,18 @@ export async function workspaceCheck(page,base){
   await page.waitForFunction(()=>document.activeElement?.dataset.testid==='item-Activity-1')
   await open('files')
   await id('item-Files-0').click()
+  const firstFile=async name=>id('item-Files-0').filter({hasText:name}).waitFor()
+  await firstFile('One.md')
+  await id('order-size').click()
+  await firstFile('Picture.png')
+  await id('order-size').click()
+  await firstFile('Song.wav')
+  await id('order-modified').click()
+  await firstFile('Rates.csv')
+  await id('order-kind').click()
+  await firstFile('Song.wav')
+  await id('order-name').click()
+  await firstFile('One.md')
   await id('item-Files-0').filter({hasText:'One.md'}).click()
   await id('body-Files').filter({hasText:'Private text'}).waitFor()
   assert.equal(await id('source-Files').count(),0)

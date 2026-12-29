@@ -17,7 +17,7 @@ import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
-import {MEMORY_MAX,parseCsv,withoutPartialUTF8,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
+import {MEMORY_MAX,parseCsv,withoutPartialUTF8,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare,parseDate,kindLabel,dateLabel} from '../AutoradioLab/files-model.ts'
 import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows,longDate,shortDate,isUnread} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
@@ -43,7 +43,7 @@ function markdown(source:string):Preview[]{
   }
   return output
 }
-type Item={terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
+type Item={bytes?:number,modified?:number,format?:string,terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
 type Page={unreadCount?:number,structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
@@ -436,13 +436,17 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
         if(kind==='markdown')result.preview=markdown(result.body)
       }else{
-        const entries=await json(endpoint)
+        const directoryResponse=await get(endpoint)
+        const now=Date.parse(directoryResponse.headers.get('date')||'')||0
+        const entries=await directoryResponse.json()
         if(!Array.isArray(entries))return refusal()
         result.title=path===root?area:nameOf(path)
         for(const entry of entries){
           const name=entry?.name,folder=entry?.type==='directory'
           if(typeof name!=='string'||!validName(name)||name.includes('\\')||!folder&&entry.type!=='file')continue
-          result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':sizeLabel(entry.size)})
+          result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':sizeLabel(entry.size),
+            bytes:Number.isSafeInteger(entry.size)&&entry.size>0?entry.size:0,
+            stamp:dateLabel(parseDate(entry.modified),now),modified:parseDate(entry.modified)??0,format:kindLabel(kindOf(name,folder))})
         }
         result.rows.sort((a,b)=>Number(b.key.startsWith('folder:'))-Number(a.key.startsWith('folder:'))||standardCompare(a.title,b.title))
       }

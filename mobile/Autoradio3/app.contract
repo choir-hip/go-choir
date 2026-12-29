@@ -260,7 +260,8 @@ type Viewport = {
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
-type LibraryItem = { terms: string, attached: bool, key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
+type FolderOrder = { ticket: string, rows: LibraryItem[] }
+type LibraryItem = { bytes: number, modified: number, format: string, terms: string, attached: bool, key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
 type ProseRun = {text:string, href:string}
 type PolicyLine = { kind:string, runs:ProseRun[] }
 type LibraryBlock = { slot: string, runs:ProseRun[], kind: string, level: number, text: string, href: string }
@@ -4043,7 +4044,19 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   mutation scenarios as shape Projections
   derive projected = controlScope == ticket && !failed(scenarios) ? (scenarios?.rows ?? []) : []
   derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
-  derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()) || row.terms.toLowerCase().includes(search.trim().toLowerCase()))
+  derive directory = (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:"))
+  state ordering = "name"
+  state descending = false
+  mutation sorted as shape FolderOrder
+  derive hasOrder = (sorted?.ticket ?? "") == ticket && !failed(sorted)
+  derive orderingNow = hasOrder ? ordering : "name"
+  action orderBy(field: string):
+    let reverse = field == orderingNow ? (hasOrder ? !descending : true) : field == "size" || field == "modified"
+    send sorted = folderOrder(listing.rows, field, reverse, ticket)
+    descending = reverse
+    ordering = field
+  derive orderedItems = directory && hasOrder ? (sorted?.rows ?? []) : listing.rows
+  derive matches = orderedItems.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()) || row.terms.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
   derive mailbox = area == "Mail" && !keyNow.startsWith("message:") && !keyNow.startsWith("draft:") && !keyNow.startsWith("thread:")
   action selectFolder(name: string):
@@ -4240,6 +4253,10 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
                   button (name == "inbox" ? (listing.unreadCount > 0 ? `Inbox ${listing.unreadCount}` : "Inbox") : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
+          if directory && listing.rows.length > 1:
+            row width="100%" align-items="center" justify-content="space-between":
+              for field in ["name", "modified", "size", "kind"] key=field:
+                button ((field == "modified" ? "Modified" : field == "size" ? "Size" : field == "kind" ? "Kind" : "Name") + (orderingNow == field ? (hasOrder && descending ? " ↓" : " ↑") : "")) testId=`order-${field}` focus=claim press=orderBy(field) appearance="none" min-width=44 min-height=44 font-size=14 color=(orderingNow == field ? accent : muted)
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":
@@ -4345,7 +4362,9 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                       row width="100%" align-items="center" gap=10:
                         column flex=1 min-width=0 gap=4 align-items="flex-start":
                           text row.title class=readClass color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
-                          if row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
+                          if directory && row.modified > 0:
+                            text (row.format + " · " + row.stamp) color=muted text-align="left" font-size=13
+                          elif row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
                             text row.detail color=muted text-align="left" font-size=14 line-clamp=1
                         if row.key.startsWith("file:"):
                           text row.detail color=muted font-size=13
