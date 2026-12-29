@@ -202,7 +202,10 @@ type Viewport = {
   prefersColorScheme: string,
 }
 
+type AccountResult = { state: string, owner: string, message: string }
+
 type PageInfo = {
+  visibilityState: string,
   platform: string,
 }
 
@@ -515,6 +518,24 @@ component App:
     else:
       focus("launcher-desk")
   state settingsOpen = false
+  state accountOpen = false
+  state addressInput = ""
+  mutation account as shape AccountResult
+  action editAddress(value: string):
+    addressInput = value
+  action accountRequest(op: string):
+    if !pending(account):
+      send account = accountAction(op, addressInput, op == "logout" ? (account?.owner ?? "") : "")
+      addressInput = ""
+  action checkBrowser:
+    if (account?.state ?? "") != "deleting":
+      accountRequest("check")
+  task initialAccount when page.platform == "web" && page.visibilityState != "hidden":
+    after(1, checkBrowser)
+  action toggleAccount:
+    if !accountOpen:
+      accountRequest("check")
+    accountOpen = !accountOpen
   state launcherQuery = ""
   derive queryText = launcherQuery.trim().toLowerCase()
   derive launcherHits = listings.filter(item => queryText != "" && item.title.toLowerCase().includes(queryText))
@@ -590,7 +611,8 @@ component App:
   state playSeq = 0
   state error = ""
   state seeded = false
-  state noticeOpen = true
+  state noticeEnabled = true
+  derive noticeOpen = noticeEnabled && (page.platform != "web" || (!pending(account) && (account?.state ?? "") == "out"))
   state fromPaper = false
   state paperOrigin = ""
   state retainedFront: FrontFeed[] = []
@@ -823,6 +845,8 @@ component App:
 
   action showLauncher:
     settingsOpen = false
+    accountOpen = false
+    addressInput = ""
     voicesOpen = false
     focus("menu-done")
 
@@ -876,6 +900,8 @@ component App:
   action resetLauncher:
     iconPage = 0
     settingsOpen = false
+    accountOpen = false
+    addressInput = ""
     launcherQuery = ""
     voicesOpen = false
 
@@ -938,7 +964,7 @@ component App:
     refresh clips
 
   action dismissNotice:
-    noticeOpen = false
+    noticeEnabled = false
     focus("simplex-button")
 
   action togglePlay:
@@ -1727,8 +1753,8 @@ component App:
               if settingsOpen:
                 row width="100%" align-items="center" justify-content="space-between" padding="8px 16px" box-sizing="border-box":
                   button "Back" press=showLauncher appearance="none" min-height=44 color=theme.accent testId="launcher-back"
-                  link href="https://choir.news/exact/" testId="full-desktop" aria-label="Full desktop, opens in a new tab" target="_blank" rel="noopener noreferrer":
-                    text "Full desktop" font-size=13 color=theme.accent
+                  if page.platform == "web":
+                    button (accountOpen ? "Appearance" : "Account") press=toggleAccount testId="account-open" appearance="none" min-height=44 color=theme.accent
                   button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
                 text `${theme.name} · ${theme.scheme}` class=theme.read font-size=13 color=theme.muted testId="theme-name" padding="0px 16px 8px"
               else:
@@ -1827,6 +1853,27 @@ component App:
                         link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens the full client in a new tab" text-decoration="none":
                           row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
                             text "Textures" font-family="system-ui" color=theme.fg font-size=13
+              elif accountOpen:
+                scroll width="100%" flex=1 min-height=0:
+                  column width="100%" gap=12 padding=18 box-sizing="border-box":
+                    text "Choir account" class=theme.read font-size=24 color=theme.fg
+                    if pending(account):
+                      text "Checking with Choir…" role="status" color=theme.fg
+                    elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
+                      text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
+                      button "Check again" press=accountRequest("check") min-height=44 color=theme.accent
+                    elif (account?.state ?? "") == "deleting":
+                      text (account?.message ?? "") color=theme.fg role="status"
+                      button "Cancel deletion and sign in" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
+                      button "Leave deletion scheduled" press=accountRequest("check") min-height=44 color=theme.fg
+                    elif (account?.state ?? "") == "signed":
+                      text (account?.message ?? "") role="status" color=theme.fg
+                      button "Sign out" testId="account-logout" press=accountRequest("logout") min-height=44 color=theme.accent
+                    else:
+                      text (account?.message ?? "") role="status" color=theme.fg
+                      input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
+                      button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") press=accountRequest("login") min-height=44 color=theme.accent
+                      link "Recover your account" href="https://choir.news/recover" color=theme.accent
               else:
                 row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                   for mode in ["system", "light", "dark"] key=mode:
