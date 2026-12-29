@@ -359,6 +359,13 @@ table above where the two disagree.
 
 ## Programmable Textures and the client
 
+**December 29 research.** Read the [execution and learning comparison](design/exact-texture-execution-and-learning-2026-12-29.md)
+for how to improve a versioned program through three casts and four strokes,
+[capabilities](design/exact-texture-capabilities-2026-12-29.md) for what a
+desk or renderer can do, and [Choir verbs and Exact hosting](design/choir-verbs-and-exact-hosting-2026-12-29.md)
+for when self-development is needed. These are proposals. The choice of
+containment mechanism remains open.
+
 Owner decision, 2026-12-27. This supersedes the December 25 migration order.
 Keep Exact 2 as the reference until K26 parity. The adapter preview stays
 parked. Clean Exact 3 is the M3.5 Web release target. No migration, replacement framework
