@@ -98,10 +98,17 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       result.preview=markdown(rev.content)
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
-    if((area==='Textures'||area==='My notebook')&&key.startsWith('revision:')){
+    const copy=(area==='Files'||area==='Imported documents')&&key.startsWith('copy:')
+    if(copy||((area==='Textures'||area==='My notebook')&&key.startsWith('revision:'))){
+      if(copy)key='revision:'+key.slice(5)
       const pair=JSON.parse(key.slice(9))
       if(!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'||!value))return refusal()
       await texture(pair[0],pair[1])
+      if(copy){
+        if(!result.body.trim())return refusal()
+        result.title=result.title.replace(' · Historical copy',' · Texture copy')
+        result.rows=[]
+      }
     }else if(area==='My notebook'){
       const edition=await json('/api/texture/edition')
       if(edition?.found===true)await texture(edition.doc_id)
@@ -179,7 +186,10 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       if(file){
         result.title=nameOf(path)
         const kind=kindOf(result.title,false)
-        if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
+        if(extractable(path)){
+          result.body='Open a Texture copy to read extracted text. An existing copy can differ from the file.'
+          result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
+        }else if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
         else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
         if(kind==='markdown')result.preview=markdown(result.body)
       }else{
@@ -196,5 +206,33 @@ export function workspace(request:typeof fetch,browserOrigin:string){
     }else return refusal()
     await verify()
     return result
+  }
+}
+
+// Reading an existing copy is GET-only. Resolving a file can create a
+// document, so only an explicit action may enter this path.
+function extractable(path:string){
+  return /\.(pdf|epub|docx|pptx|html?|xhtml|rtf|odt)$/i.test(path)
+}
+export function openCopy(request:typeof fetch,browserOrigin:string){
+  return async(owner:string,computer:string,area:string,key:string)=>{
+    const error={id:''}
+    const path=key.slice(5)
+    if(!computer||!key.startsWith('file:')||!extractable(path)||normalize(path)!==path||!path.startsWith('/')||path.includes('\\')||
+       !path.slice(1).split('/').every(validName)||area!=='Files'&&(area!=='Imported documents'||!path.startsWith('/Imported documents/')))return error
+    const check=()=>workspace(request,browserOrigin)(owner,computer,'scope','')
+    try{
+      await check()
+      const reply=await request(origin+'/api/texture/files/open',{method:'POST',credentials:'include',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Choir-Computer':computer},signal:AbortSignal.timeout(60000),
+        body:JSON.stringify({source_path:path.slice(1),title:nameOf(path),initial_content:''})})
+      if(reply.status!==200&&reply.status!==201)return error
+      const data=await reply.json()
+      const pair=[data.doc_id,data.current_revision_id]
+      if(pair.some(id=>typeof id!=='string'||!id))return error
+      pair.forEach(segment)
+      await check()
+      return {id:'copy:'+JSON.stringify(pair)}
+    }catch{return error}
   }
 }

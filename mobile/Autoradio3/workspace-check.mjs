@@ -8,7 +8,9 @@ export async function workspaceCheck(page,base){
  const responses={
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
-  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10}],
+  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'}],
+  '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
+  '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
   '/api/texture/edition':{found:true,doc_id:'n'},
   '/api/texture/documents':{documents:[{doc_id:'n',title:'Field notes'}]},
   '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
@@ -46,6 +48,10 @@ export async function workspaceCheck(page,base){
      assert.equal(r.request().postDataJSON().move_to,'/Notes/One 2.md')
      responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
      return r.fulfill({json:{status:'moved'}})
+   }
+   if(p==='/api/texture/files/open'){
+     assert.equal(r.request().postDataJSON().source_path,'Imported documents/Zine.pdf')
+     return r.fulfill({status:201,json:{doc_id:'book',current_revision_id:'page'}})
    }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
@@ -97,6 +103,13 @@ export async function workspaceCheck(page,base){
   await open('imported')
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
+  await id('back-Imported documents').click()
+  await id('item-Imported documents-1').click()
+  await id('extract-copy').click()
+  await id('read-copy').click()
+  await id('body-Imported documents').filter({hasText:'Extracted pages'}).waitFor()
+  await id('back-Imported documents').click()
+  await id('read-copy').waitFor()
   await open('mail')
   await id('item-Mail-0').filter({hasText:'2 messages'}).click()
   await id('item-Mail-0').filter({hasText:'First note'}).click()

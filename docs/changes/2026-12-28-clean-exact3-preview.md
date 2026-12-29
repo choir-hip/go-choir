@@ -1098,3 +1098,14 @@ a free name. On a move conflict or a lost response, preserve the staged
 file and tell the person to check the folder. No automatic repeat, delete,
 new server grants or storage change. Test intercepted writes only. Revert
 to disable future uploads without altering files already added.
+
+### Open an imported document as a Texture
+
+A PDF, EPUB or Office document currently ends in a viewer notice. The
+computer already resolves a source path to a Texture, potentially creating
+one. Only an explicit press may create that alias. A background load or
+Back must never do so. Verify scope on both sides and read the returned
+revision as a snapshot. Reject unsafe path, missing or mismatched identity,
+empty extraction and changed computer. An alias may predate a replacement
+file, so identify the result as a Texture copy. Intercepted proof only.
+Revert the client to remove the action. Existing aliases remain intact.
