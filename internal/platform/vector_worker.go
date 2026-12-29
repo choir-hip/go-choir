@@ -1537,6 +1537,44 @@ func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captur
 		}
 		return 0, skipped, len(norow), nil
 	}
+	if hook := s.store.vec.capturePrepHook; hook != nil {
+		hook()
+	}
+	// Register a purge-only lifetime guard BEFORE re-validating live non-private
+	// og_objects membership:
+	//   - If PurgeAccountData(U) deleted U's captures before this check,
+	//     livePublicCaptureIDs drops U's items before any embedder call or usage row.
+	//   - If PurgeAccountData(U) deletes U's captures after this check, its
+	//     subsequent PurgeEmbeddingUsageOwner(U) is guaranteed to see prepGuard
+	//     and scrub U from every downstream batch/retry usage record.
+	prepScopes := make([]embedItemScope, len(items))
+	prepObjs := make([]objectgraph.Object, len(items))
+	for i, it := range items {
+		prepScopes[i] = embedItemScope{OwnerID: it.obj.OwnerID, ComputerID: it.obj.ComputerID}
+		prepObjs[i] = it.obj
+	}
+	prepGuard := s.store.beginEmbedUsagePurgeGuard(collectEmbedOwners("", prepScopes))
+	defer s.store.finishEmbedUsageInFlight(prepGuard)
+
+	liveIDs, err := s.store.livePublicCaptureIDs(ctx, prepObjs)
+	if err != nil {
+		return 0, skipped, 0, err
+	}
+	liveItems := items[:0]
+	for _, it := range items {
+		if !liveIDs[it.obj.CanonicalID] {
+			markSkipped(it.obj.CanonicalID)
+			continue
+		}
+		liveItems = append(liveItems, it)
+	}
+	items = liveItems
+	if len(items) == 0 {
+		if err := s.store.writeCaptureVectorsWithSource(ctx, norow, readySource); err != nil {
+			return 0, skipped, 0, err
+		}
+		return 0, skipped, len(norow), nil
+	}
 	// Preserve original single batched dispatch (even across mixed owners) so
 	// accounting never multiplies upstream embedder calls. Per-scope attribution
 	// is detached into embedding_usage_scopes while the shared cost is recorded once.
@@ -1547,7 +1585,8 @@ func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captur
 		scopes[i] = embedItemScope{OwnerID: it.obj.OwnerID, ComputerID: it.obj.ComputerID}
 	}
 	vecs, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
-		Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk, ItemScopes: scopes,
+		Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk,
+		ItemScopes: scopes, parentInFlight: prepGuard,
 	}, inputs, nil)
 	if err != nil {
 		return 0, skipped, 0, err
@@ -1670,6 +1709,48 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 		return err
 	}
 	return nil
+}
+
+// livePublicCaptureIDs re-validates that each capture in objs is still a live,
+// non-private row in og_objects owned by the same owner_id. Used right after
+// registering a purge lifetime guard in embedCaptureBatchWithSource so captures
+// purged or privatized during preparation are dropped before embedding.
+func (s *Store) livePublicCaptureIDs(ctx context.Context, objs []objectgraph.Object) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(objs) == 0 {
+		return out, nil
+	}
+	wantOwner := make(map[string]string, len(objs))
+	args := make([]any, 0, len(objs)+1)
+	args = append(args, string(objectgraph.WebCaptureObjectKind))
+	ph := make([]string, 0, len(objs))
+	for _, obj := range objs {
+		if _, dup := wantOwner[obj.CanonicalID]; dup {
+			continue
+		}
+		wantOwner[obj.CanonicalID] = obj.OwnerID
+		args = append(args, obj.CanonicalID)
+		ph = append(ph, "?")
+	}
+	rows, err := s.corpus().QueryContext(ctx, `SELECT canonical_id, owner_id, COALESCE(metadata, '')
+		FROM og_objects
+		WHERE object_kind = ? AND canonical_id IN (`+strings.Join(ph, ",")+`)
+		  AND NOT tombstone AND COALESCE(superseded_by, '') = ''`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, owner, rawMeta string
+		if err := rows.Scan(&id, &owner, &rawMeta); err != nil {
+			return nil, err
+		}
+		if wantOwner[id] != owner || captureMetadataIsOwnerPrivate([]byte(rawMeta)) {
+			continue
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 // captureObjectsByIDAny reads capture objects by id whatever their scope (the

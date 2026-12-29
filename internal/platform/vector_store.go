@@ -225,8 +225,9 @@ type vectorState struct {
 	usageActivePurge    map[string]int
 	usageWatermarkFloor time.Time
 	// Test seams (nil in production).
-	usageWriteHook func(context.Context, EmbeddingUsageRecord) error
-	usageListHook  func() error
+	usageWriteHook  func(context.Context, EmbeddingUsageRecord) error
+	usageListHook   func() error
+	capturePrepHook func()
 }
 
 // vectorPathCount counts rows embedded or refused through the fast named

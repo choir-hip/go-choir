@@ -435,31 +435,35 @@ pin (`fe13242`, 2026-10-15), the Hub's LFS listing and llama.cpp's tree on
   capture's single vector is its title and lead passage), queries `task: search result | query: <q>`.
   The server adds `<bos>` and `<eos>`. Beside `vec_captures`, corpusd (built 2026-12-29, not deployed)
   maintains `capture_readiness` (host-observed `ingested_at` and immutable first-eligibility `ready_at`
-  for `vector_stored`, `vector_refused`, or `owner_excluded`, written atomically with `og_objects`
-  and `vec_captures` via PostgreSQL `SAVEPOINT` so readiness failures never roll back capture or
-  vector writes, while transactionally verifying live non-private `og_objects` with `FOR SHARE` in
-  sorted `canonical_id` order so an in-flight vector batch serializes against both deletes and
-  non-key metadata/tombstone/supersession updates even on historic uncatalogued captures; never
-  backfilled for historic captures, reporting absent readiness rows on historic live unembedded
-  captures as `missing_observation` rather than `waiting`; never runs DDL on read paths; preserves
-  window evidence across later tombstones/supersessions with explicit `object_state`; preserves
-  immutable first-eligibility `ready_at`/`ready_reason` when a previously `vector_stored` capture is
-  later privatized while setting `owner_private = true` and failing closed out of default public
-  reads — whereas a waiting capture privatized before embedding records
-  `ready_reason = "owner_excluded"`; zero raw private material with canonical Go privacy filtering;
-  host-internal read at `GET /internal/platform/vectors/capture-readiness` using explicit
-  `ingested_since`/`ingested_until` and `ready_since`/`ready_until` windows) and
-  `embedding_usage_records` + detachable `embedding_usage_scopes` (one durable per-call host cost
-  row with non-empty `batch_id` for every bulk/query/image embedder call including retries,
+  for `vector_stored`, `vector_refused`, or `owner_excluded`, stored at UTC microsecond precision and
+  written atomically with `og_objects` and `vec_captures` via PostgreSQL `SAVEPOINT` so readiness
+  failures never roll back capture or vector writes, while `writeCaptureVectorsWithSource` locks
+  live non-private `og_objects` `FOR SHARE` and `PutBatch` stably sorts `batch.Objects` by ascending
+  `CanonicalID` before upserting so concurrent multi-row batches serialize without lock-order
+  inversion while preserving duplicate-ID order; never backfilled for historic captures, reporting
+  absent readiness rows on historic live unembedded captures as `missing_observation` rather than
+  `waiting`; never runs DDL on read paths while failing closed on `to_regclass` query errors in
+  `ListCaptureReadiness`; preserves window evidence across later tombstones/supersessions with
+  explicit `object_state`; preserves immutable first-eligibility `ready_at`/`ready_reason` when a
+  previously `vector_stored` capture is later privatized while setting `owner_private = true` and
+  failing closed out of default public reads — whereas a waiting capture privatized before embedding
+  records `ready_reason = "owner_excluded"`; zero raw private material with canonical Go privacy
+  filtering; host-internal read at `GET /internal/platform/vectors/capture-readiness` using explicit
+  microsecond-ceiling half-open `ingested_since`/`ingested_until` and `ready_since`/`ready_until`
+  windows) and `embedding_usage_records` + detachable `embedding_usage_scopes` (one durable per-call
+  host cost row with non-empty `batch_id` for every bulk/query/image embedder call including retries,
   refusals, worker/import unconfigured-embedder failures — whereas interactive search/ask/image
   paths degrade before calling the embedder when unconfigured — and errors, preserving original
   single-call mixed-owner batching without multiplying model calls, detaching private
   per-`(owner_id, computer_id)` item/byte/rune slices for mixed batches so owner-scoped queries
-  never disclose co-batched owners, atomically sampling call timestamps and registering in-flight
-  state under `usagePurgeMu` before input measurement or embedder I/O so exports and single-process
-  purges linearize cleanly with a monotonic watermark floor, written non-blockingly via a
-  mutex-synchronized bounded async writer with bounded cancel grace on shutdown, exact
-  post-close/overflow drop accounting, and unqualified `to_regclass` purge error propagation;
+  never disclose co-batched owners, registering a purge lifetime guard before re-validating live
+  non-private `og_objects` membership in `embedCaptureBatchWithSource` (preventing post-purge
+  attribution even if preparation pauses after loading captures) and atomically sampling microsecond
+  call timestamps and registering in-flight state under `usagePurgeMu` before input measurement or
+  embedder I/O so exports and single-process purges linearize cleanly with a monotonic microsecond watermark floor and
+  `ceilMicrosecond` half-open boundary normalization across PostgreSQL/JSON/NDJSON, written
+  non-blockingly via a mutex-synchronized bounded async writer with bounded cancel grace on shutdown,
+  exact post-close/overflow drop accounting, and unqualified `to_regclass` purge error propagation;
   records item/byte/rune counts, `reported`/`partial`/`missing`/`shared_batch` token counts,
   `latency_ms`, and sanitized `error_class` with zero raw text; host-internal read and fail-closed
   finite-snapshot NDJSON export at `GET /internal/platform/vectors/embedding-usage` exposing

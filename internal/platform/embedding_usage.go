@@ -164,10 +164,11 @@ type embedUsageScopeSlice struct {
 }
 
 type embedUsageInFlight struct {
-	id        uint64
-	startedAt time.Time
-	owners    map[string]struct{}
-	scrubbed  map[string]struct{}
+	id          uint64
+	startedAt   time.Time
+	isEmbedCall bool
+	owners      map[string]struct{}
+	scrubbed    map[string]struct{}
 }
 
 type embeddingUsageQueueItem struct {
@@ -370,10 +371,11 @@ func (s *Store) beginEmbedUsageInFlight(owners []string, parent *embedUsageInFli
 	}
 	s.vec.usageInFlightSeq++
 	inf := &embedUsageInFlight{
-		id:        s.vec.usageInFlightSeq,
-		startedAt: now,
-		owners:    ownerSet,
-		scrubbed:  map[string]struct{}{},
+		id:          s.vec.usageInFlightSeq,
+		startedAt:   now,
+		isEmbedCall: true,
+		owners:      ownerSet,
+		scrubbed:    map[string]struct{}{},
 	}
 	if parent != nil {
 		for o := range parent.scrubbed {
@@ -392,33 +394,100 @@ func (s *Store) beginEmbedUsageInFlight(owners []string, parent *embedUsageInFli
 	return inf, now
 }
 
-// snapshotUsageExport atomically computes the finite export upper bound,
-// advances usageWatermarkFloor so future calls cannot land behind effectiveUntil,
-// and counts in-flight calls started strictly before effectiveUntil under
-// usagePurgeMu.
+// beginEmbedUsagePurgeGuard registers a purge-only lifetime guard in
+// usageInFlight BEFORE validating live og_objects membership and calling
+// embedInputsBetweenWith. Unlike beginEmbedUsageInFlight, it does not claim an
+// embed-call timestamp for export watermarks, while PurgeEmbeddingUsageOwner
+// still marks its scrubbed owners so any purge racing after live-membership
+// validation scrubs all downstream usage records and fallback retries.
+func (s *Store) beginEmbedUsagePurgeGuard(owners []string) *embedUsageInFlight {
+	if s == nil {
+		return nil
+	}
+	ownerSet := map[string]struct{}{}
+	for _, o := range owners {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			ownerSet[o] = struct{}{}
+		}
+	}
+	if len(ownerSet) == 0 {
+		return nil
+	}
+	s.vec.usagePurgeMu.Lock()
+	defer s.vec.usagePurgeMu.Unlock()
+	s.vec.usageInFlightSeq++
+	inf := &embedUsageInFlight{
+		id:          s.vec.usageInFlightSeq,
+		isEmbedCall: false,
+		owners:      ownerSet,
+		scrubbed:    map[string]struct{}{},
+	}
+	for o := range ownerSet {
+		if s.vec.usageActivePurge[o] > 0 {
+			inf.scrubbed[o] = struct{}{}
+		}
+	}
+	if s.vec.usageInFlight == nil {
+		s.vec.usageInFlight = map[uint64]*embedUsageInFlight{}
+	}
+	s.vec.usageInFlight[inf.id] = inf
+	return inf
+}
+
+// ceilMicrosecond returns the smallest PostgreSQL TIMESTAMPTZ (integer
+// microsecond precision) >= t. Because PostgreSQL stores TIMESTAMPTZ in
+// integer microseconds and pgx/v5 truncates sub-microsecond nanoseconds when
+// binding parameters, normalizing half-open query bounds via ceilMicrosecond
+// preserves exact mathematical semantics for every persisted microsecond x:
+//
+//	x >= t  <=>  x >= ceilMicrosecond(t)
+//	x <  t  <=>  x <  ceilMicrosecond(t)
+//
+// Contiguous half-open partitions [a, b) ∪ [b, c) therefore never overlap or
+// drop rows for any arbitrary nanosecond boundary.
+func ceilMicrosecond(t time.Time) time.Time {
+	u := t.UTC()
+	tr := u.Truncate(time.Microsecond)
+	if u.After(tr) {
+		return tr.Add(time.Microsecond)
+	}
+	return tr
+}
+
+// snapshotUsageExport atomically computes the finite microsecond-aligned
+// export upper bound, advances usageWatermarkFloor so future calls cannot land
+// behind effectiveUntil, and counts in-flight calls started strictly before
+// effectiveUntil under usagePurgeMu.
 func (s *Store) snapshotUsageExport(reqUntil time.Time) (effectiveUntil time.Time, windowNotClosed bool, inFlight int64) {
 	if s == nil {
 		return time.Now().UTC().Truncate(time.Microsecond).Add(time.Microsecond), false, 0
 	}
 	s.vec.usagePurgeMu.Lock()
 	defer s.vec.usagePurgeMu.Unlock()
-	snapNow := s.clockNow().UTC().Truncate(time.Microsecond)
+	clockNowUS := s.clockNow().UTC().Truncate(time.Microsecond)
+	realSnapshotNow := clockNowUS.Add(time.Microsecond)
+	snapNow := clockNowUS
 	if !s.vec.usageWatermarkFloor.IsZero() && snapNow.Before(s.vec.usageWatermarkFloor) {
 		snapNow = s.vec.usageWatermarkFloor
 	}
-	// PostgreSQL TIMESTAMPTZ has microsecond precision; adding 1us includes
-	// rows written at snapNow while fencing out any call registering after.
 	snapshotNow := snapNow.Add(time.Microsecond)
-	windowNotClosed = !reqUntil.IsZero() && reqUntil.UTC().After(snapshotNow)
-	effectiveUntil = snapshotNow
-	if !reqUntil.IsZero() && !windowNotClosed {
-		effectiveUntil = reqUntil.UTC()
+	if reqUntil.IsZero() {
+		effectiveUntil = snapshotNow
+	} else {
+		reqUntilUS := ceilMicrosecond(reqUntil)
+		windowNotClosed = reqUntilUS.After(realSnapshotNow)
+		if windowNotClosed {
+			effectiveUntil = snapshotNow
+		} else {
+			effectiveUntil = reqUntilUS
+		}
 	}
 	if effectiveUntil.After(s.vec.usageWatermarkFloor) {
 		s.vec.usageWatermarkFloor = effectiveUntil
 	}
 	for _, inf := range s.vec.usageInFlight {
-		if inf.startedAt.Before(effectiveUntil) {
+		if inf.isEmbedCall && inf.startedAt.Before(effectiveUntil) {
 			inFlight++
 		}
 	}
@@ -437,7 +506,7 @@ func (s *Store) inFlightEmbedCountBefore(until time.Time) int64 {
 	defer s.vec.usagePurgeMu.Unlock()
 	var n int64
 	for _, inf := range s.vec.usageInFlight {
-		if until.IsZero() || inf.startedAt.Before(until) {
+		if inf.isEmbedCall && (until.IsZero() || inf.startedAt.Before(until)) {
 			n++
 		}
 	}
@@ -1053,7 +1122,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 		inFlight        int64
 	)
 	if req.snapshotPinned && !req.Until.IsZero() {
-		effectiveUntil = req.Until.UTC()
+		effectiveUntil = ceilMicrosecond(req.Until)
 		inFlight = s.inFlightEmbedCountBefore(effectiveUntil)
 	} else {
 		effectiveUntil, windowNotClosed, inFlight = s.snapshotUsageExport(req.Until)
@@ -1115,7 +1184,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			conds = append(conds, `((`+singleCond+`) OR (r.mixed_scope AND s.record_id IS NOT NULL))`)
 			if !req.Since.IsZero() {
 				conds = append(conds, `r.occurred_at >= ?`)
-				args = append(args, req.Since.UTC())
+				args = append(args, ceilMicrosecond(req.Since))
 			}
 			conds = append(conds, `r.occurred_at < ?`)
 			args = append(args, effectiveUntil)
@@ -1135,8 +1204,16 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 				if err != nil {
 					return page, fmt.Errorf("embedding usage: %w", err)
 				}
-				conds = append(conds, `(r.occurred_at, r.record_id) > (?, ?)`)
-				args = append(args, afterAt, afterID)
+				afterCeil := ceilMicrosecond(afterAt)
+				if afterAt.Before(afterCeil) {
+					// Sub-microsecond cursor timestamp cannot equal any persisted
+					// microsecond row: (x, id) > (afterAt, afterID) <=> x >= ceil_us(afterAt).
+					conds = append(conds, `r.occurred_at >= ?`)
+					args = append(args, afterCeil)
+				} else {
+					conds = append(conds, `(r.occurred_at, r.record_id) > (?, ?)`)
+					args = append(args, afterCeil, afterID)
+				}
 			}
 			args = append(args, limit+1)
 			// Project ONLY the queried owner's slice for mixed_scope batches
@@ -1181,7 +1258,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if query == "" {
 		if !req.Since.IsZero() {
 			conds = append(conds, `occurred_at >= ?`)
-			args = append(args, req.Since.UTC())
+			args = append(args, ceilMicrosecond(req.Since))
 		}
 		conds = append(conds, `occurred_at < ?`)
 		args = append(args, effectiveUntil)
@@ -1205,8 +1282,14 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			if err != nil {
 				return page, fmt.Errorf("embedding usage: %w", err)
 			}
-			conds = append(conds, `(occurred_at, record_id) > (?, ?)`)
-			args = append(args, afterAt, afterID)
+			afterCeil := ceilMicrosecond(afterAt)
+			if afterAt.Before(afterCeil) {
+				conds = append(conds, `occurred_at >= ?`)
+				args = append(args, afterCeil)
+			} else {
+				conds = append(conds, `(occurred_at, record_id) > (?, ?)`)
+				args = append(args, afterCeil, afterID)
+			}
 		}
 		where := ""
 		if len(conds) > 0 {
