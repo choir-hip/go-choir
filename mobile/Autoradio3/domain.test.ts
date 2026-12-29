@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { paperChoices, previousRevision, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
+import { paperChoices, publicationSteps, previousRevision, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -313,4 +313,17 @@ test('revision artwork excludes unsafe and repeated plates while keeping photo c
  expect(result.credit).toBe('AI illustration')
  expect(result.pictures.map(p=>[p.url,p.credit])).toEqual([[plate.image_url,'File photo: Harbour · CC BY']])
  expect(readerArt('v2',null,null,null,null).url).toBe('')
+})
+
+test('public version steps skip gaps, suppress duplicates and reject stale nav',()=>{
+  const bare='/pub/texture/東京'
+  const nav={revision:4,prev:2,next:7,latest:10}
+  const steps=(data=nav)=>publicationSteps(bare,bare+'/v4',4,data).map(x=>x.route)
+  expect(steps()).toEqual(['/pub/texture/東京/v2','/pub/texture/東京/v7','/pub/texture/東京/v10'])
+  expect(steps({...nav,latest:7})).toEqual([bare+'/v2',bare+'/v7'])
+  expect(steps({...nav,revision:7})).toEqual([])
+  expect(steps({...nav,next:3,latest:4})).toEqual([bare+'/v2'])
+  expect(steps({...nav,next:7.2,latest:Infinity,prev:5})).toEqual([])
+  expect(publicationSteps(bare,bare+'/v2',4,nav)).toEqual([])
+  expect(publicationSteps(bare,bare+'/v4',4,null)).toEqual([])
 })

@@ -329,6 +329,22 @@ export function revisionLink(bare: string, permalink: string, revision: number):
   return 'https://choir.news' + permalink;
 }
 
+// Only follow published neighbors. A failed publish can leave holes.
+export function publicationSteps(bare:string, permalink:string, revision:number,
+  nav?:{revision:number,prev:number,next?:number,latest?:number}|null) {
+  const steps:{route:string,label:string,number:number,source:string}[]=[]
+  if (!nav || nav.revision!==revision || !revisionLink(bare,permalink,revision)) return steps
+  const add=(n:number,label:string)=>{
+    const route=bare+'/v'+n
+    if (revisionLink(bare,route,n)) steps.push({route,label,number:n,source:permalink})
+  }
+  const next=nav.next??0, latest=nav.latest??0
+  if (nav.prev<revision) add(nav.prev,'Earlier')
+  if (next>revision && next<latest) add(next,'Next')
+  if (latest>revision) add(latest,'Latest')
+  return steps
+}
+
 export function previousRevision(bare: string, permalink: string, revision: number,
   nav?: {revision: number, prev: number} | null): string {
   if (!nav || nav.revision !== revision || nav.prev >= revision ||
