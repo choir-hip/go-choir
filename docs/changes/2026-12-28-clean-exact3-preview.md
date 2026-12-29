@@ -1772,3 +1772,9 @@ story URLs but the Exact router declares only /read. Check a pinned
 story on direct, query and fragment entry, including reload, encoded
 Unicode, a slug named v2 and a newer head. An account or policy link
 must keep its own route. No production redirect changes.
+
+Before the retry change the injected failure timed out waiting for Try
+again. Afterward it recovered in one feed read. The packaged Chromium
+checks opened v2 and reloaded it via all three bookmark forms while the
+fixture offered v4 as latest. The offline suite, nine theme checks and
+129 unit tests passed. No deployed bookmark proof yet.
