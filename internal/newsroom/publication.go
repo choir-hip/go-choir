@@ -265,7 +265,7 @@ func (e *Engine) publishRevision(
 			break
 		}
 	}
-	transcluded := []string{}
+	contextPins := []string{}
 	for _, targetRev := range e.priorReporting(inc, nil, at) {
 		// The previous revision already has a supersession edge.
 		if prev != nil && targetRev.RevisionID == prev.RevisionID {
@@ -278,7 +278,7 @@ func (e *Engine) publishRevision(
 		if err := e.evidence.Cite(ctx, cite); err != nil {
 			return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 		}
-		transcluded = append(transcluded, targetRev.RevisionID)
+		contextPins = append(contextPins, targetRev.RevisionID)
 		wmCitations = append(wmCitations, cite)
 		wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
 	}
@@ -372,14 +372,14 @@ func (e *Engine) publishRevision(
 		WorldMachineCitationEventIDs: wmCiteIDs,
 		WorldMachineCiteSupports:     len(citations) > 0,
 		// CitationRemovals is local evidence. No removal event is emitted.
-		PredictionCitationIDs:  predictionCitations,
-		TranscludedRevisionIDs: transcluded,
-		ManifestAnchorIDs:      anchors,
-		ProminenceForecastIDs:  promIDs,
-		Prominence:             prominence,
-		PublisherCount:         len(inc.publishers),
-		Reason:                 reason,
-		RevisionEventID:        revEventID,
+		PredictionCitationIDs: predictionCitations,
+		ContextRevisionIDs:    contextPins,
+		ManifestAnchorIDs:     anchors,
+		ProminenceForecastIDs: promIDs,
+		Prominence:            prominence,
+		PublisherCount:        len(inc.publishers),
+		Reason:                reason,
+		RevisionEventID:       revEventID,
 	}
 	if prev != nil {
 		rec.SupersedesRevisionID = prev.RevisionID
