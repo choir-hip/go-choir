@@ -191,7 +191,7 @@ func TestAcceptanceBoundaryPassesWhenAllFivePillarsVerified(t *testing.T) {
 	if rep.Schema != AcceptanceReportSchema || !rep.AcceptanceEligible || rep.NonAcceptanceReason != "" {
 		t.Fatalf("unexpected acceptance report header: %+v", rep)
 	}
-	if err := VerifyAcceptanceReport(rep, in.Manifest); err != nil {
+	if err := VerifyAcceptanceReport(rep, in, auth); err != nil {
 		t.Fatalf("VerifyAcceptanceReport failed: %v", err)
 	}
 	if rep.CommitmentAnchor == nil || rep.LabelReceiptAnchor == nil || rep.CommitmentAnchor.LogIndex != 1 || rep.LabelReceiptAnchor.LogIndex != 2 {
@@ -202,6 +202,44 @@ func TestAcceptanceBoundaryPassesWhenAllFivePillarsVerified(t *testing.T) {
 	}
 	if rep.UsageReport == nil || rep.UsageReport.PerCorrectlyCoveredIncident == nil || rep.UsageReport.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 2 {
 		t.Fatalf("unexpected embedded usage report: %+v", rep.UsageReport)
+	}
+
+	// Single trust boundary for serialized reports:
+	// 1. Rehashed report modifying nested UsageReport MUST fail VerifyAcceptanceReport!
+	rehashedUsage := rep
+	modUsage := *rep.UsageReport
+	modUsage.Totals.SpendUSD = 0.000001
+	rehashedUsage.UsageReport = &modUsage
+	rehashedUsage.AcceptanceSHA256 = ""
+	rawRehashedUsage, _ := json.Marshal(rehashedUsage)
+	rehashedUsage.AcceptanceSHA256 = sha256Hex(rawRehashedUsage)
+	if err := VerifyAcceptanceReport(rehashedUsage, in, auth); err == nil {
+		t.Fatal("VerifyAcceptanceReport accepted rehashed report with tampered nested usage!")
+	}
+
+	// 2. Rehashed report modifying nested CommitmentAnchor MUST fail VerifyAcceptanceReport!
+	rehashedAnchor := rep
+	modAnchor := *rep.CommitmentAnchor
+	modAnchor.LogIndex = 999
+	rehashedAnchor.CommitmentAnchor = &modAnchor
+	rehashedAnchor.AcceptanceSHA256 = ""
+	rawRehashedAnchor, _ := json.Marshal(rehashedAnchor)
+	rehashedAnchor.AcceptanceSHA256 = sha256Hex(rawRehashedAnchor)
+	if err := VerifyAcceptanceReport(rehashedAnchor, in, auth); err == nil {
+		t.Fatal("VerifyAcceptanceReport accepted rehashed report with tampered nested anchor!")
+	}
+
+	// 3. Valid serialized report verified with missing authority (nil) MUST fail!
+	if err := VerifyAcceptanceReport(rep, in, nil); err == nil {
+		t.Fatal("VerifyAcceptanceReport accepted serialized report with nil authority!")
+	}
+
+	// 4. Valid serialized report verified against changed source inputs MUST fail!
+	changedIn := in
+	changedIn.UsageLedger.Records = append([]UsageRecord(nil), in.UsageLedger.Records...)
+	changedIn.UsageLedger.Records[0].LatencyMS += 10
+	if err := VerifyAcceptanceReport(rep, changedIn, auth); err == nil {
+		t.Fatal("VerifyAcceptanceReport accepted serialized report against modified source inputs!")
 	}
 }
 
@@ -217,8 +255,8 @@ func TestAcceptanceBoundaryWithholdsEligibilityWithoutExternalAuthority(t *testi
 	if rep.NonAcceptanceReason != "external_custody_anchor_authority_unavailable" {
 		t.Fatalf("non_acceptance_reason = %q, want external_custody_anchor_authority_unavailable", rep.NonAcceptanceReason)
 	}
-	if err := VerifyAcceptanceReport(rep, in.Manifest); err == nil {
-		t.Fatal("VerifyAcceptanceReport accepted withheld report")
+	if err := VerifyAcceptanceReport(rep, in, nil); err == nil {
+		t.Fatal("VerifyAcceptanceReport accepted withheld report with nil authority")
 	}
 }
 
