@@ -2326,3 +2326,9 @@ After browser Back to Shows, pressing the background Reader on the first
 build exposed a remounted scroller at zero in Chromium and WebKit. Use the
 same activation on direct presses and dock returns. Keep pointer drag on
 the original frame until release so its target remains mounted.
+
+The same window lifecycle caused a third failure. A 50px background drag
+moved Reader only 6px in both browsers. Raising the window removed the
+gesture target on the first move. Keep the lift target through the gesture
+and change routes after committing geometry. Retire the active desktop
+visit as well so Forward cannot reopen an explicitly closed Reader.

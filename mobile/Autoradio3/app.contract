@@ -2578,9 +2578,8 @@ component App:
     else:
       leaveReader()
   action leaveReader:
-    // The top visit is popped. Retire all underlying copies of the
-    // single window without discarding unrelated apps between them.
-    closedReaders = stack(nav).filter(e => e.name == "reader" && e.id != top(nav).id).map(e => e.id)
+    // Retire all desktop visits for this window, including on Forward.
+    closedReaders = stack(nav).filter(e => e.name == "reader" && (desktop || e.id != top(nav).id)).map(e => e.id)
     if !readerOpen:
       focusRequested = true
     elif depth(nav) > 1:
@@ -4115,6 +4114,8 @@ component DeskWindow(maximized: string[], toggleZoom: action(string), stackOrder
   action commit(vx: number, vy: number):
     if dragging:
       save(WindowRect(address=address, x=leftEdge, y=topEdge, w=frameW, h=frameH))
+      if address == "reader" && dw == 0 && dh == 0:
+        activate(address)
     cancel()
   view:
     column testId=`frame-${address}` position="absolute" left=(desktop ? leftEdge : 0) top=(desktop ? topEdge : 0) width=(desktop ? `${frameW}px` : "100%") height=(desktop ? `${frameH}px` : "100%") --frame-depth=`${stackOrder.indexOf(address) + 1}` z-index=(active ? 2 : 1) inert=(!present) opacity=(present ? 1 : 0) background-color=(desktop ? paper : "transparent") border-width=(desktop ? 1 : 0) border-style="solid" border-color=(active ? accent : rule) border-radius=(desktop ? 12 : 0) box-sizing="border-box" overflow="hidden":
@@ -4129,6 +4130,8 @@ component DeskWindow(maximized: string[], toggleZoom: action(string), stackOrder
         children
       if desktop && !active:
         button press=activate(address) testId=`raise-${address}` aria-label=`Bring ${title} forward` appearance="none" position="absolute" inset=0 background-color="transparent"
+      // Keep the pan target mounted after the first move raises this frame.
+      if desktop && (!active || (dragging && dw == 0 && dh == 0)):
         button aria-label=`Move ${title}` tabindex=-1 appearance="none" testId=`lift-${address}` press=activate(address) pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" position="absolute" left=12 top=0 right=130 height=42
       if desktop && active && !zoomed:
         box testId=`east-${address}` pan=east panrelease=commit pancancel=cancel touch-action="none" cursor="ew-resize" position="absolute" right=0 top=42 bottom=32 width=8
