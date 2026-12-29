@@ -136,3 +136,96 @@ development fixture proves the offline verification contract only; it does not
 close the seven production telemetry gaps above, does not produce a real
 seven-day holdout manifest, and makes no claim about live Paper quality or
 cost.
+
+## Clustering assessment after Helium BLOCK and DeepSeek SEND BACK reviews of `39704e2c3` (2026-12-29)
+
+Independent reviews of `39704e2c38f8909562f37600544d6cd8a2126d31` returned
+**BLOCK** (Gemini Helium: 10 blockers + 6 secondary findings) and **SEND BACK**
+(DeepSeek: 8 blockers + 3 residual notes). Per AGENTS.md Rule 3, all findings
+from both reviews were consolidated into four structural root causes before
+writing fixes:
+
+1. **Cluster A — Unverified consumer boundaries and self-attested rubric/audit artifacts (Helium #1, #2, #3, Sec #5; DeepSeek #1, #2, #4, #5).**
+   Consumers (`CertifyHoldoutManifest`, `BuildBlindPacket`, `AuditBlindLabels`,
+   `AccountUsage`, and CLI loaders) trusted self-hashed manifests, self-attested
+   submission rubrics, or pre-computed `LabelAuditReport` files instead of
+   reconstructing from verified inputs. Fix: freeze `LabelRubric` (including
+   `min_informative_sample`, `min_labelers_per_item >= 2` for holdout,
+   `allowed_sections`, `uncertainty_method`) in `IntakeStream` and `Manifest`
+   (`rubric_sha256`) before labeling; require canonical intake bytes and call
+   `VerifyManifest` at EVERY consumer (`CertifyHoldoutManifest`, `ProjectCut`,
+   `AuditDecisions`, `BuildBlindPacket`, `AuditBlindLabels`, `AccountUsage`);
+   reconstruct `LabelAuditReport` inside `AccountUsage` directly from verified
+   `(BlindPacket, UnblindKey, BlindLabelSubmission)` inputs so no hand-edited
+   denominator can bypass blinding or dispute checks; decode all CLI JSON
+   inputs strictly (`DisallowUnknownFields`), verify `--intake` bytes directly
+   against `InputSHA256`, and write `UnblindKey` with mode `0o600`.
+2. **Cluster B — Blinding checks, dispute completeness, editorial denominators, and multi-edition lineage (Helium #4, #5, #6, #7, Sec #1; DeepSeek #3, #4, #5).**
+   Raw JSON/ID substring scans caused false positives on legitimate prose and
+   short IDs; `sameJudgment` omitted `secondary_sections`; single-labeler
+   submissions made dispute detection vacuous; `DistinctCorrectlyCoveredIncidents`
+   included false merges, unsupported citations, and wrong primary sections; and
+   multi-edition metrics conflated continuing story revisions with redundant
+   openings and duplicate top-10 publications with distinct lead-worthy recall.
+   Fix: verify blinding structurally via strict JSON decoding and exact
+   `"blind-<24hex>"` validation; compare `secondary_sections` in `sameJudgment`;
+   require `>= manifest.Rubric.MinLabelersPerItem` distinct labelers per blind
+   item (`>= 2` for `holdout_7d`); count an incident as correctly covered only
+   when at least one item satisfies `!false_merge && citation_supported &&
+   primary_section_matches`; track continuing story identity (`story_id`) so
+   cross-edition revisions of one story are not counted as redundant openings
+   while separate non-angle stories are; and measure cross-arm
+   `TotalLeadWorthyIncidents` and distinct per-arm `LeadWorthyIncidentsInTop10`.
+3. **Cluster C — Temporal coverage, quiet days vs missing monitoring, and upstream contracts (Helium #9, Sec #2, #3, #6).**
+   Requiring `ArrivalCount >= 1` per day conflated quiet days with missing
+   monitoring; raw arrival counts masked a 0-visible-capture stream; `AuditDecisions`
+   allowed pending beat nominations to cross edition boundaries; and requiring
+   non-empty `relay_kind` on all holdout arrivals conflicted with
+   `internal/sourcegraph/attribution.go:78-80, 163-186`. Fix: introduce explicit
+   per-day `DayMonitoring` (`observed` vs `missing`) on both `IntakeStream` and
+   `UsageLedger`, fail closed on missing monitoring while admitting observed
+   quiet/zero-usage days (`QuietDay: true` / `ZeroUsageObserved: true`), refuse
+   succeeded calls with zero tokens (distinguishing missing token telemetry
+   from failed 0-token calls), require `TotalVisibleCaptures > 0` across holdout
+   editions, enforce edition closure before advancing edition index in
+   `AuditDecisions`, and align `relay_kind` validation with
+   `sourcegraph/attribution.go`.
+4. **Cluster D — Usage attribution determinism, per-incident latency, strict decision linkage, and approved catalog pricing (Helium #8, #10, Sec #4; DeepSeek #6, #7, #8).**
+   `AuditDecisions` allowed duplicate or cross-decision/cross-edition usage
+   linking; `AccountUsage` dropped `ReferencedIncidents`-only records, made
+   shared-work `Direct*` attribution depend on slice order, and omitted latency
+   from `IncidentUsage` and `PerIncidentSummary`; and `DefaultAuthorizedCostSchedule`
+   omitted active catalog models and Bedrock prefix/separator normalization
+   while silently skipping `opencode-go/step-5-preview-free`. Fix: enforce 1-to-1
+   unique, uniform-arm, in-window, matching `DecisionID`/`EditionID` linkage in
+   `AuditDecisions`; separate unshared `PerIncident` (`Direct*` including
+   latency) from order-independent `SharedWork` (preserving
+   `ReferencedIncidents`-only records); include cumulative and call latency
+   (plus backlog depth/queue-wait p95) on `PerCorrectlyCoveredIncident`; build
+   `DefaultAuthorizedCostSchedule` exclusively from existing approved sources
+   (`internal/llmcost.KnownModels()`, `internal/modelcatalog.SupportedModels()`,
+   and `internal/embedder.ModelHash`) with gateway-compatible Bedrock prefix
+   and separator normalization (still strict exact-provider matching) and check
+   all five rate fields on `:free` overrides.
+
+### Documented disagreements and design choices
+
+- **Disagreement with Blocker #9's proposed fix ("bound `available_at` against `window_end`"):**
+  Rejecting arrivals whose `available_at >= window_end` would exclude legitimate
+  late-available evidence from the arrival log (for example, a capture delivered
+  at `23:55Z` on day 7 whose vector finishes at `00:05Z` on day 8). Instead of
+  dropping late evidence, `FreezeIntake` retains all arrivals with
+  `arrived_at ∈ [window_start, window_end)` in the intake log, keeps them
+  strictly invisible at every cutoff where `clock < available_at`, records
+  `LateAvailableAfterWindowEnd` and per-day `VisibleArrivalCount` explicitly in
+  `Manifest`, and refuses `CertifyHoldoutManifest` when `TotalVisibleCaptures == 0`.
+- **Quiet days vs missing monitoring (Secondary #6):** Rather than imposing an
+  invented per-day minimum arrival quota, `holdout_7d` requires explicit
+  `DayMonitoring` (`status: "observed"`) for every consecutive UTC day plus at
+  least one scheduled edition cutoff per day. Missing monitoring fails closed;
+  an observed quiet day with `0` arrivals passes honestly and is flagged
+  `quiet_day: true`.
+- **Remaining gaps:** All seven production telemetry gaps (`GAP-N0-1` through
+  `GAP-N0-7`) remain open; no production exporter, runtime telemetry writer, or
+  real seven-day holdout artifact exists yet.
+

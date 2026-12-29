@@ -5,7 +5,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/llmcost"
+	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
 )
 
 var allStages = []string{
@@ -54,60 +56,89 @@ func AllCompleteSourceCoverage() SourceCoverage {
 	}
 }
 
-// DefaultAuthorizedCostSchedule snapshots comparable authorized rates from
-// internal/llmcost plus explicit $0.00 local host embedding compute so every
-// authorized Choir model is priced consistently and unpriced models fail closed.
-func DefaultAuthorizedCostSchedule() CostSchedule {
-	specs := []struct {
-		provider string
-		model    string
-		basis    string
-	}{
-		{"bedrock", "us.anthropic.claude-haiku-5-5", "llmcost_authorized_list_rate"},
-		{"bedrock", "global.anthropic.claude-haiku-5-5", "llmcost_authorized_list_rate"},
-		{"bedrock", "claude-haiku-4.5", "llmcost_authorized_list_rate"},
-		{"bedrock", "claude-sonnet-4.6", "llmcost_authorized_list_rate"},
-		{"bedrock", "claude-opus-4.6", "llmcost_authorized_list_rate"},
-		{"deepseek", "deepseek-v4.1-flash", "llmcost_authorized_list_rate"},
-		{"river", "deepseek-v4.1-flash", "llmcost_authorized_list_rate"},
-		{"synthetic", "deepseek-v4.1-flash-1017", "llmcost_authorized_list_rate"},
-		{"synthetic", "inkling-2-mini", "llmcost_authorized_list_rate"},
-		{"typesafe", "jev-1.13", "llmcost_authorized_list_rate"},
-		{"typesafe", "jev-1.14", "llmcost_authorized_list_rate"},
-		{"typesafe", "jev-latest", "llmcost_authorized_list_rate"},
-		{"opencode-go", "iceman-contributor-free", "llmcost_authorized_free_tier"},
-		{"opencode-go", "cat-jam-free", "llmcost_authorized_free_tier"},
-		{"opencode-go", "longcat-2.5-preview-free", "llmcost_authorized_free_tier"},
-		{"opencode-go", "step-5-preview-free", "llmcost_authorized_free_tier"},
-		{"openrouter", "intellect-4:free", "llmcost_authorized_free_tier"},
-		{"openrouter", "flint-latest:free", "llmcost_authorized_free_tier"},
-		{"openrouter", "flint-v1.1", "llmcost_authorized_free_tier"},
+func normalizeModelForLookup(provider, model string) string {
+	mod := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(mod, "/"); i >= 0 {
+		mod = mod[i+1:]
 	}
-
-	entries := make([]PriceEntry, 0, len(specs)+1)
-	for _, s := range specs {
-		p, ok := llmcost.LookupProviderPricing(s.provider, s.model)
-		if !ok {
-			continue
+	if strings.ToLower(strings.TrimSpace(provider)) == "bedrock" {
+		for _, prefix := range []string{"global.anthropic.", "us.anthropic.", "eu.anthropic.", "anthropic."} {
+			mod = strings.TrimPrefix(mod, prefix)
 		}
+	}
+	return mod
+}
+
+func stripModelSeparators(s string) string {
+	s = strings.ReplaceAll(s, "-", "")
+	s = strings.ReplaceAll(s, ".", "")
+	s = strings.ReplaceAll(s, "_", "")
+	return s
+}
+
+// DefaultAuthorizedCostSchedule builds the comparable authorized price schedule
+// exclusively from existing approved repository sources:
+//  1. Every pricing row in internal/llmcost.KnownModels().
+//  2. Every active model in internal/modelcatalog.SupportedModels() whose
+//     (provider, id) resolves through internal/llmcost.LookupProviderPricing
+//     using gateway Bedrock prefix normalization (no invented rates).
+//  3. Local host embeddinggemma-300m pinned to internal/embedder.ModelHash at
+//     $0.00 API USD (explicit local host compute basis).
+func DefaultAuthorizedCostSchedule() CostSchedule {
+	seen := map[string]bool{}
+	var entries []PriceEntry
+	addEntry := func(provider, model string, p llmcost.ModelPricing, basis string) {
+		prov := strings.ToLower(strings.TrimSpace(provider))
+		mod := strings.ToLower(strings.TrimSpace(model))
+		key := prov + "\x00" + mod
+		if seen[key] {
+			return
+		}
+		seen[key] = true
 		entries = append(entries, PriceEntry{
-			Provider:               s.provider,
-			Model:                  s.model,
+			Provider:               prov,
+			Model:                  mod,
 			InputPerMillion:        p.InputPerMillion,
 			CachedInputPerMillion:  p.CachedInputPerMillion,
 			CacheWrite5mPerMillion: p.CacheWrite5mPerMillion,
 			CacheWrite1hPerMillion: p.CacheWrite1hPerMillion,
 			OutputPerMillion:       p.OutputPerMillion,
-			BillingBasis:           s.basis,
+			BillingBasis:           basis,
 		})
 	}
+
+	for _, p := range llmcost.KnownModels() {
+		basis := "llmcost_authorized_list_rate"
+		if p.InputPerMillion == 0 && p.OutputPerMillion == 0 && p.CachedInputPerMillion == 0 && p.CacheWrite5mPerMillion == 0 && p.CacheWrite1hPerMillion == 0 {
+			basis = "llmcost_authorized_free_tier"
+		}
+		addEntry(p.Provider, p.Model, p, basis)
+	}
+
+	// Ensure active modelcatalog models routed via a provider alias (e.g.
+	// opencode-go/deepseek-v4.1-flash or bedrock/us.anthropic.claude-sonnet-4-6)
+	// carry an explicit provider-scoped row sourced directly from llmcost.
+	for _, m := range modelcatalog.SupportedModels() {
+		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
+		p, ok := llmcost.LookupProviderPricing(m.Provider, lookupMod)
+		if !ok {
+			continue
+		}
+		basis := "modelcatalog_via_llmcost_list_rate"
+		if p.InputPerMillion == 0 && p.OutputPerMillion == 0 && p.CachedInputPerMillion == 0 && p.CacheWrite5mPerMillion == 0 && p.CacheWrite1hPerMillion == 0 {
+			basis = "modelcatalog_via_llmcost_free_tier"
+		}
+		addEntry(m.Provider, lookupMod, p, basis)
+	}
+
 	entries = append(entries, PriceEntry{
 		Provider:     "local",
 		Model:        "embeddinggemma-300m",
-		BillingBasis: "local_host_compute_zero_api_usd",
+		BillingBasis: "local_host_compute_zero_api_usd:" + embedder.ModelHash[:12],
 	})
+
 	norm, err := normalizeCostSchedule(CostSchedule{
-		ScheduleID: "choir-authorized-llmcost-v1",
+		ScheduleID: "choir-authorized-llmcost-catalog-v2",
 		Entries:    entries,
 	})
 	if err != nil {
@@ -118,31 +149,8 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 
 func lookupScheduleEntry(cs CostSchedule, provider, model string) (PriceEntry, bool) {
 	prov := strings.ToLower(strings.TrimSpace(provider))
-	mod := strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndex(mod, "/"); i >= 0 {
-		mod = mod[i+1:]
-	}
-	if mod == "" {
-		return PriceEntry{}, false
-	}
-
-	matchIn := func(entries []PriceEntry) (PriceEntry, bool) {
-		for _, e := range entries {
-			if e.Model == mod {
-				return e, true
-			}
-		}
-		var best PriceEntry
-		bestLen := -1
-		for _, e := range entries {
-			if strings.HasPrefix(mod, e.Model) && len(e.Model) > bestLen {
-				best = e
-				bestLen = len(e.Model)
-			}
-		}
-		if bestLen >= 0 {
-			return best, true
-		}
+	mod := normalizeModelForLookup(prov, model)
+	if prov == "" || mod == "" {
 		return PriceEntry{}, false
 	}
 
@@ -152,7 +160,46 @@ func lookupScheduleEntry(cs CostSchedule, provider, model string) (PriceEntry, b
 			own = append(own, e)
 		}
 	}
-	return matchIn(own)
+	if len(own) == 0 {
+		return PriceEntry{}, false
+	}
+
+	// 1. Exact match (with Bedrock prefix normalization on both sides).
+	for _, e := range own {
+		if normalizeModelForLookup(prov, e.Model) == mod {
+			return e, true
+		}
+	}
+
+	// 2. Longest prefix match.
+	var best PriceEntry
+	bestLen := -1
+	for _, e := range own {
+		key := normalizeModelForLookup(prov, e.Model)
+		if strings.HasPrefix(mod, key) && len(key) > bestLen {
+			best = e
+			bestLen = len(key)
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+
+	// 3. Separator-normalized longest prefix match (mirrors llmcost/pricing.go
+	//    so claude-sonnet-4-6 matches claude-sonnet-4.6 and claude-haiku-4-5-20251001-v1:0 matches claude-haiku-4.5).
+	normMod := stripModelSeparators(mod)
+	bestLen = -1
+	for _, e := range own {
+		key := stripModelSeparators(normalizeModelForLookup(prov, e.Model))
+		if key != "" && strings.HasPrefix(normMod, key) && len(key) > bestLen {
+			best = e
+			bestLen = len(key)
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+	return PriceEntry{}, false
 }
 
 // PriceRecord computes the comparable authorized USD cost of one UsageRecord
@@ -171,7 +218,12 @@ func PriceRecord(cs CostSchedule, rec UsageRecord) (float64, bool, error) {
 	modelToPrice := served
 	reqLow := strings.ToLower(req)
 	if strings.HasSuffix(reqLow, ":free") || strings.HasSuffix(reqLow, "-free") {
-		if e, ok := lookupScheduleEntry(cs, rec.Provider, req); ok && e.InputPerMillion == 0 && e.OutputPerMillion == 0 && e.CachedInputPerMillion == 0 {
+		if e, ok := lookupScheduleEntry(cs, rec.Provider, req); ok &&
+			e.InputPerMillion == 0 &&
+			e.OutputPerMillion == 0 &&
+			e.CachedInputPerMillion == 0 &&
+			e.CacheWrite5mPerMillion == 0 &&
+			e.CacheWrite1hPerMillion == 0 {
 			modelToPrice = req
 		}
 	}
@@ -265,16 +317,38 @@ func sharedWorkEquivalent(a, b UsageRecord) bool {
 		a.CacheWrite1hTokens == b.CacheWrite1hTokens &&
 		a.OutputTokens == b.OutputTokens &&
 		a.LatencyMS == b.LatencyMS &&
-		a.OccurredAt == b.OccurredAt
+		a.OccurredAt == b.OccurredAt &&
+		a.DecisionID == b.DecisionID &&
+		a.EditionID == b.EditionID
 }
 
-// AccountUsage validates full cost, retry, failure, latency, and backlog
-// coverage for one arm against a frozen Manifest, deduplicating shared work
-// once, preserving zero-publication day overhead, and refusing incomplete or
-// unpriced evidence.
-func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAuditReport) (UsageReport, error) {
-	if manifest.Schema != ManifestSchema || !isValidHexSHA(manifest.ManifestSHA256, 64) {
-		return UsageReport{}, fmt.Errorf("invalid manifest for usage accounting")
+func cleanIncidentRefs(incidentID string, refs []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			return
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	add(incidentID)
+	for _, r := range refs {
+		add(r)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// AccountUsage verifies manifest+intake, validates full cost, retry, failure,
+// latency, backlog, and per-day monitoring coverage for one arm, deduplicates
+// shared work once in order-independent fashion, preserves zero-publication
+// day overhead, distinguishes missing usage from zero usage, and reconstructs
+// the blind-verified denominator directly from blindInputs when supplied.
+func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger, blindInputs *BlindLabelInputs) (UsageReport, error) {
+	if err := VerifyManifest(manifest, canonicalIntake); err != nil {
+		return UsageReport{}, fmt.Errorf("verify manifest for usage accounting: %w", err)
 	}
 	if ledger.Schema != UsageLedgerSchema {
 		return UsageReport{}, fmt.Errorf("usage ledger schema = %q, want %q", ledger.Schema, UsageLedgerSchema)
@@ -290,6 +364,15 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		return UsageReport{}, err
 	}
 
+	var labelsAudit *LabelAuditReport
+	if blindInputs != nil {
+		rep, err := AuditBlindLabels(manifest, canonicalIntake, blindInputs.Packet, blindInputs.Key, blindInputs.Submission)
+		if err != nil {
+			return UsageReport{}, fmt.Errorf("reconstruct blind label audit: %w", err)
+		}
+		labelsAudit = &rep
+	}
+
 	winStart, err := parseStrictTime(manifest.WindowStart)
 	if err != nil {
 		return UsageReport{}, fmt.Errorf("manifest window_start: %w", err)
@@ -301,6 +384,9 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 	days, err := windowUTCDays(winStart, winEnd, manifest.WindowClass == WindowHoldout7D)
 	if err != nil {
 		return UsageReport{}, err
+	}
+	if _, _, err := normalizeDayMonitoring(ledger.DayMonitoring, days); err != nil {
+		return UsageReport{}, fmt.Errorf("usage ledger %w", err)
 	}
 
 	type dayAccum struct {
@@ -318,12 +404,18 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 			stages[st] = &StageUsage{Stage: st}
 		}
 		dayMap[d] = &dayAccum{
-			usage:        DayUsage{Day: d, ByStage: make(map[string]StageUsage, len(allStages))},
+			usage: DayUsage{
+				Day:              d,
+				MonitoringStatus: MonitoringObserved,
+				ByStage:          make(map[string]StageUsage, len(allStages)),
+			},
 			stageAccums:  stages,
 			stageLatency: sLat,
 		}
 	}
 
+	var allQueueWaits []int64
+	globalMaxBacklog := 0
 	for i, bs := range ledger.BacklogSamples {
 		at, err := parseStrictTime(bs.At)
 		if err != nil {
@@ -344,7 +436,11 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		if bs.QueueDepth > da.usage.MaxBacklogDepth {
 			da.usage.MaxBacklogDepth = bs.QueueDepth
 		}
+		if bs.QueueDepth > globalMaxBacklog {
+			globalMaxBacklog = bs.QueueDepth
+		}
 		da.queueWaits = append(da.queueWaits, bs.QueueWaitMS)
+		allQueueWaits = append(allQueueWaits, bs.QueueWaitMS)
 	}
 	for _, d := range days {
 		if dayMap[d].usage.BacklogSampleCount == 0 {
@@ -354,19 +450,26 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 
 	seenRecordID := map[string]bool{}
 	seenShared := map[string]UsageRecord{}
-	sharedPrimaryIncident := map[string]string{}
-	incidentAccums := map[string]*IncidentUsage{}
-	incidentSharedSeen := map[string]map[string]bool{}
+	sharedUsageMap := map[string]*SharedWorkUsage{}
+	sharedRefSet := map[string]map[string]bool{}
 
-	ensureIncident := func(incID string) *IncidentUsage {
+	type incidentAccum struct {
+		usage      IncidentUsage
+		latencies  []int64
+		sharedSeen map[string]bool
+	}
+	incidentAccums := map[string]*incidentAccum{}
+	ensureIncident := func(incID string) *incidentAccum {
 		if incID == "" {
 			return nil
 		}
 		ia := incidentAccums[incID]
 		if ia == nil {
-			ia = &IncidentUsage{IncidentID: incID}
+			ia = &incidentAccum{
+				usage:      IncidentUsage{IncidentID: incID},
+				sharedSeen: map[string]bool{},
+			}
 			incidentAccums[incID] = ia
-			incidentSharedSeen[incID] = map[string]bool{}
 		}
 		return ia
 	}
@@ -406,6 +509,11 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		if rec.Status == StatusSucceeded && strings.TrimSpace(rec.ErrorClass) != "" {
 			return UsageReport{}, fmt.Errorf("usage record %q: succeeded status must not set error_class %q", rec.RecordID, rec.ErrorClass)
 		}
+		// Distinguish missing token telemetry from zero-token failures: every
+		// succeeded model/Jev/embedding call must report > 0 tokens.
+		if rec.Status == StatusSucceeded && rec.InputTokens == 0 && rec.OutputTokens == 0 {
+			return UsageReport{}, fmt.Errorf("usage record %q: succeeded call has zero input and output tokens (missing usage telemetry refused)", rec.RecordID)
+		}
 		if rec.LatencyMS < 0 {
 			return UsageReport{}, fmt.Errorf("usage record %q: negative latency_ms", rec.RecordID)
 		}
@@ -430,42 +538,37 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 			return UsageReport{}, fmt.Errorf("usage record %q: model %s/%s (requested %s) is absent from frozen authorized cost schedule", rec.RecordID, rec.Provider, rec.ServedModel, rec.RequestedModel)
 		}
 
-		// Record incident linkage for shared work even on duplicate references.
-		linkSharedToIncidents := func(sharedID string, r UsageRecord) {
-			refs := make([]string, 0, len(r.ReferencedIncidents)+1)
-			if strings.TrimSpace(r.IncidentID) != "" {
-				refs = append(refs, strings.TrimSpace(r.IncidentID))
+		refs := cleanIncidentRefs(rec.IncidentID, rec.ReferencedIncidents)
+		sharedID := strings.TrimSpace(rec.SharedWorkID)
+		if sharedID == "" && len(refs) > 1 {
+			return UsageReport{}, fmt.Errorf("usage record %q references %d incidents (%v) without shared_work_id", rec.RecordID, len(refs), refs)
+		}
+
+		linkSharedRefs := func(sid string, incRefs []string) {
+			if sharedRefSet[sid] == nil {
+				sharedRefSet[sid] = map[string]bool{}
 			}
-			for _, ri := range r.ReferencedIncidents {
-				if s := strings.TrimSpace(ri); s != "" {
-					refs = append(refs, s)
-				}
-			}
-			for _, incID := range refs {
+			for _, incID := range incRefs {
+				sharedRefSet[sid][incID] = true
 				ia := ensureIncident(incID)
-				if !incidentSharedSeen[incID][sharedID] {
-					incidentSharedSeen[incID][sharedID] = true
-					ia.SharedWorkIDs = append(ia.SharedWorkIDs, sharedID)
+				if !ia.sharedSeen[sid] {
+					ia.sharedSeen[sid] = true
+					ia.usage.SharedWorkIDs = append(ia.usage.SharedWorkIDs, sid)
 				}
 			}
 		}
 
-		if rec.SharedWorkID != "" {
-			if first, dup := seenShared[rec.SharedWorkID]; dup {
+		if sharedID != "" {
+			if first, dup := seenShared[sharedID]; dup {
 				if !sharedWorkEquivalent(first, rec) {
-					return UsageReport{}, fmt.Errorf("usage record %q: conflicting payload for shared_work_id %q", rec.RecordID, rec.SharedWorkID)
+					return UsageReport{}, fmt.Errorf("usage record %q: conflicting payload for shared_work_id %q", rec.RecordID, sharedID)
 				}
 				totals.SharedWorkDeduplicated++
-				linkSharedToIncidents(rec.SharedWorkID, rec)
+				linkSharedRefs(sharedID, refs)
 				continue
 			}
-			seenShared[rec.SharedWorkID] = rec
-			linkSharedToIncidents(rec.SharedWorkID, rec)
-			if prim := strings.TrimSpace(rec.IncidentID); prim != "" {
-				sharedPrimaryIncident[rec.SharedWorkID] = prim
-				ia := ensureIncident(prim)
-				ia.SharedWorkPrimary = append(ia.SharedWorkPrimary, rec.SharedWorkID)
-			}
+			seenShared[sharedID] = rec
+			linkSharedRefs(sharedID, refs)
 		}
 
 		totTok := rec.InputTokens + rec.OutputTokens
@@ -490,20 +593,46 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		totals.OutputTokens += rec.OutputTokens
 		totals.TotalTokens += totTok
 		totals.SpendUSD += usd
+		totals.TotalLatencyMS += rec.LatencyMS
 		if rec.LatencyMS > totals.LatencyMaxMS {
 			totals.LatencyMaxMS = rec.LatencyMS
 		}
 		allLatencies = append(allLatencies, rec.LatencyMS)
 
-		if strings.TrimSpace(rec.IncidentID) == "" && len(rec.ReferencedIncidents) == 0 {
+		// Order-independent attribution:
+		//  - shared_work_id != "" -> recorded once in SharedWork (never arbitrarily pushed to first incident's Direct*)
+		//  - shared_work_id == "" && len(refs) == 1 -> Direct* on that single incident
+		//  - shared_work_id == "" && len(refs) == 0 -> Unattributed*
+		if sharedID != "" {
+			sw := &SharedWorkUsage{
+				SharedWorkID:   sharedID,
+				Stage:          rec.Stage,
+				Calls:          1,
+				TotalTokens:    totTok,
+				SpendUSD:       usd,
+				TotalLatencyMS: rec.LatencyMS,
+			}
+			if isFailed {
+				sw.FailedCalls = 1
+			}
+			if isRetry {
+				sw.RetryCalls = 1
+			}
+			sharedUsageMap[sharedID] = sw
+		} else if len(refs) == 1 {
+			ia := ensureIncident(refs[0])
+			ia.usage.DirectCalls++
+			ia.usage.DirectTokens += totTok
+			ia.usage.DirectSpendUSD += usd
+			ia.usage.DirectLatencyTotalMS += rec.LatencyMS
+			if rec.LatencyMS > ia.usage.DirectLatencyMaxMS {
+				ia.usage.DirectLatencyMaxMS = rec.LatencyMS
+			}
+			ia.latencies = append(ia.latencies, rec.LatencyMS)
+		} else {
 			totals.UnattributedCalls++
 			totals.UnattributedTokens += totTok
 			totals.UnattributedSpendUSD += usd
-		} else if prim := strings.TrimSpace(rec.IncidentID); prim != "" {
-			ia := ensureIncident(prim)
-			ia.DirectCalls++
-			ia.DirectTokens += totTok
-			ia.DirectSpendUSD += usd
 		}
 
 		// Accumulate into day and stage buckets.
@@ -521,6 +650,7 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		da.usage.OutputTokens += rec.OutputTokens
 		da.usage.TotalTokens += totTok
 		da.usage.SpendUSD += usd
+		da.usage.TotalLatencyMS += rec.LatencyMS
 		if rec.LatencyMS > da.usage.LatencyMaxMS {
 			da.usage.LatencyMaxMS = rec.LatencyMS
 		}
@@ -540,6 +670,7 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 			stAccum.OutputTokens += rec.OutputTokens
 			stAccum.TotalTokens += totTok
 			stAccum.SpendUSD += usd
+			stAccum.TotalLatencyMS += rec.LatencyMS
 		}
 		da.stageLatency[rec.Stage] = append(da.stageLatency[rec.Stage], rec.LatencyMS)
 		totalStageLats[rec.Stage] = append(totalStageLats[rec.Stage], rec.LatencyMS)
@@ -551,6 +682,7 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 	daysOut := make([]DayUsage, 0, len(days))
 	for _, d := range days {
 		da := dayMap[d]
+		da.usage.ZeroUsageObserved = da.usage.Calls == 0
 		da.usage.LatencyP50MS = percentileInt64(da.latencies, 0.50)
 		da.usage.LatencyP95MS = percentileInt64(da.latencies, 0.95)
 		da.usage.QueueWaitP95MS = percentileInt64(da.queueWaits, 0.95)
@@ -571,6 +703,23 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		stagesOut[st] = su
 	}
 
+	sharedIDs := make([]string, 0, len(sharedUsageMap))
+	for sid := range sharedUsageMap {
+		sharedIDs = append(sharedIDs, sid)
+	}
+	sort.Strings(sharedIDs)
+	sharedOut := make([]SharedWorkUsage, 0, len(sharedIDs))
+	for _, sid := range sharedIDs {
+		sw := *sharedUsageMap[sid]
+		refs := make([]string, 0, len(sharedRefSet[sid]))
+		for r := range sharedRefSet[sid] {
+			refs = append(refs, r)
+		}
+		sort.Strings(refs)
+		sw.ReferencedIncidents = refs
+		sharedOut = append(sharedOut, sw)
+	}
+
 	incIDs := make([]string, 0, len(incidentAccums))
 	for id := range incidentAccums {
 		incIDs = append(incIDs, id)
@@ -578,30 +727,29 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 	sort.Strings(incIDs)
 	perIncident := make([]IncidentUsage, 0, len(incIDs))
 	for _, id := range incIDs {
-		ia := *incidentAccums[id]
-		sort.Strings(ia.SharedWorkIDs)
-		sort.Strings(ia.SharedWorkPrimary)
-		perIncident = append(perIncident, ia)
+		ia := incidentAccums[id]
+		u := ia.usage
+		u.DirectLatencyP50MS = percentileInt64(ia.latencies, 0.50)
+		u.DirectLatencyP95MS = percentileInt64(ia.latencies, 0.95)
+		sort.Strings(u.SharedWorkIDs)
+		perIncident = append(perIncident, u)
 	}
 
 	var perCovered *PerIncidentSummary
 	if labelsAudit != nil {
-		if labelsAudit.ManifestSHA256 != "" && labelsAudit.ManifestSHA256 != manifest.ManifestSHA256 {
-			return UsageReport{}, fmt.Errorf("blind label audit manifest_sha256 %q does not match manifest %q", labelsAudit.ManifestSHA256, manifest.ManifestSHA256)
-		}
-		if !labelsAudit.SampleAdequate {
-			return UsageReport{}, fmt.Errorf("cannot compute per-incident usage: blind label sample is inadequate")
+		if err := VerifyLabelAuditReport(*labelsAudit, manifest); err != nil {
+			return UsageReport{}, fmt.Errorf("invalid label audit report: %w", err)
 		}
 		am, ok := labelsAudit.Arms[armID]
 		if !ok {
 			return UsageReport{}, fmt.Errorf("blind label audit has no metrics for arm %q", armID)
 		}
-		if am.DistinctIncidentsCovered <= 0 {
+		if am.DistinctCorrectlyCoveredIncidents <= 0 {
 			return UsageReport{}, fmt.Errorf("arm %q has zero distinct correctly covered incidents", armID)
 		}
-		denom := float64(am.DistinctIncidentsCovered)
+		denom := float64(am.DistinctCorrectlyCoveredIncidents)
 		perCovered = &PerIncidentSummary{
-			DistinctCorrectlyCoveredIncidents: am.DistinctIncidentsCovered,
+			DistinctCorrectlyCoveredIncidents: am.DistinctCorrectlyCoveredIncidents,
 			Calls:                             float64(totals.Calls) / denom,
 			FailedCalls:                       float64(totals.FailedCalls) / denom,
 			RetryCalls:                        float64(totals.RetryCalls) / denom,
@@ -609,6 +757,12 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 			OutputTokens:                      float64(totals.OutputTokens) / denom,
 			TotalTokens:                       float64(totals.TotalTokens) / denom,
 			SpendUSD:                          totals.SpendUSD / denom,
+			TotalLatencyMS:                    float64(totals.TotalLatencyMS) / denom,
+			CallLatencyP50MS:                  totals.LatencyP50MS,
+			CallLatencyP95MS:                  totals.LatencyP95MS,
+			CallLatencyMaxMS:                  totals.LatencyMaxMS,
+			MaxBacklogDepth:                   globalMaxBacklog,
+			QueueWaitP95MS:                    percentileInt64(allQueueWaits, 0.95),
 		}
 	}
 
@@ -621,6 +775,7 @@ func AccountUsage(manifest Manifest, ledger UsageLedger, labelsAudit *LabelAudit
 		Days:                        daysOut,
 		ByStage:                     stagesOut,
 		Totals:                      totals,
+		SharedWork:                  sharedOut,
 		PerIncident:                 perIncident,
 		PerCorrectlyCoveredIncident: perCovered,
 	}, nil
