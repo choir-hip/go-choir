@@ -513,6 +513,12 @@ func TestN9_TapsAndMutes(t *testing.T) {
 	if n := out["notebook"].(map[string]any)["steering"].([]any); len(n) != 3 {
 		t.Errorf("(N9) the learning route shows %d steering notes", len(n))
 	}
+	for _, raw := range out["notebook"].(map[string]any)["lines"].([]any) {
+		row := raw.(map[string]any)
+		if row["section"] == notebook.SecSteering && row["ref"] != "tap:"+entry {
+			t.Errorf("steering filter %v, want tap:%s", row["ref"], entry)
+		}
+	}
 	// A call after a tap: the tap line is in the stable input with a tap: ref
 	// the DJ may cite, and a ref it was not shown is dropped.
 	rec := httptest.NewRecorder()

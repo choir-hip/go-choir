@@ -2093,3 +2093,9 @@ geometry for theme previews and selectable rows. Exercise fresh launch, clear,
 page switching, active-window reuse and palette recoloring. Live search returned
 20 ranked stories even for the empty-state test query, so check the actual live
 response and retain the zero-hit fixture offline.
+
+The listening scorecard and DJ now resolve notebook lines with one function.
+A steering tap previously opened a mine reference and could show false zero
+forecasts. The N9 test reproduced both misses. Read-only reference projection
+changes, no change to ledger records, writes or DJ input. Revert together
+with the line links to undo.
