@@ -339,7 +339,7 @@ export function publicationSteps(bare:string, permalink:string, revision:number,
     if (revisionLink(bare,route,n)) steps.push({route,label,number:n,source:permalink})
   }
   const next=nav.next??0, latest=nav.latest??0
-  if (nav.prev<revision) add(nav.prev,'Earlier')
+  if (previousRevision(bare,permalink,revision,nav)) add(nav.prev,'Earlier')
   if (next>revision && next<latest) add(next,'Next')
   if (latest>revision) add(latest,'Latest')
   return steps
