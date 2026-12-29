@@ -312,3 +312,11 @@ test('desk choices come from the active computer and expanded turns require the 
  await expect(run('a','c','Chat','before:other:u:one')).rejects.toThrow()
  await expect(fixture(routes,true).run('a','c','Chat','targets')).rejects.toThrow()
 })
+
+test('Mail keeps Cc, inline replies and signature with adjacent quotes grouped',async()=>{
+ const {run}=fixture({'/api/email/messages/m':{message:{id:'m'},recipients:{cc:[{address:'editor@example.invalid',display:'Editor'}]},
+   text_body:'First\n\n> Old\n\n> More\n\nSecond\n\n> Last\n\n-- \nName\nOffice'}})
+ const result=await run('a','c','Mail','message:m')
+ expect(result.envelope).toContain('Cc Editor <editor@example.invalid>')
+ expect(result.preview.map(p=>[p.kind,p.text])).toEqual([['p','First'],['mail-quote','Old\n\nMore'],['p','Second'],['mail-quote','Last'],['sig','Name\nOffice']])
+})

@@ -2068,3 +2068,8 @@ Neon reproduced "NaN kB" on missing sizes and three Back presses to leave a
 nested directory. Omit unknown sizes and expose the folder path from the
 shared model, rooted at the active app. Search and sorting scroll with the
 files. Check a short folder, a filtered list, a jump to root and a sorted open.
+
+Mail reading (orange, revert to undo). Joining every mail paragraph dropped
+Cc and made old quoted replies indistinguishable from the sender's words.
+Keep shared mail block order, fold consecutive quotes in place and retain
+signature spacing. Test Cc, interleaved replies, disclosure and inert HTML.

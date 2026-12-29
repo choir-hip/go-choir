@@ -332,11 +332,21 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         const sender=detail.summary.fromAddress
         const display=detail.summary.fromDisplay
         const fromLine=display&&display!==sender?display+' <'+sender+'>':sender
-        result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',longDate(detail.summary.at),
+        result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',detail.cc.length?'Cc '+detail.cc.join(', '):'',longDate(detail.summary.at),
           detail.summary.trust==='quarantined'?'Quarantined · This sender could not be trusted.':detail.summary.trust==='unverified'?'Unverified sender':''].filter(Boolean).join('\n')
         const readable=blocks(detail.text,detail.html)
-        result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
-        if(detail.attachments.length)result.body+='\n\nAttachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.'
+        const note=detail.attachments.length?'Attachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.':''
+        const footer=[readable.cut?'Message shortened.':'',note].filter(Boolean).join('\n\n')
+        result.body=[...readable.blocks.map(block=>block.text),footer].filter(Boolean).join('\n\n')
+        if(readable.blocks.some(b=>b.kind==='quote'||b.kind==='sig')){
+          for(const block of readable.blocks){
+            const kind=block.kind==='quote'?'mail-quote':block.kind
+            const previous=result.preview.at(-1)
+            if(kind==='mail-quote'&&previous?.kind===kind)previous.text+='\n\n'+block.text
+            else result.preview.push({kind,text:block.text,level:0,href:''})
+          }
+          if(footer)result.preview.push({kind:'mail-note',text:footer,level:0,href:''})
+        }
       }else{
         const thread=key.startsWith('thread:')?JSON.parse(key.slice(7)):null
         const location=thread?thread.folder||'inbox':key.split(':')[0]

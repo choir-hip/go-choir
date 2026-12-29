@@ -4059,6 +4059,10 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   derive orderedItems = directory && hasOrder ? (sorted?.rows ?? []) : listing.rows
   derive matches = orderedItems.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()) || row.terms.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
+  state expandedQuotes: string[] = []
+  action toggleQuote(index: number):
+    let id = `${ticket}|${index}`
+    expandedQuotes = expandedQuotes.indexOf(id) >= 0 ? expandedQuotes.filter(q => q != id) : expandedQuotes.filter(q => q.startsWith(ticket + "|")).concat([id])
   derive mailbox = area == "Mail" && !keyNow.startsWith("message:") && !keyNow.startsWith("draft:") && !keyNow.startsWith("thread:")
   action selectFolder(name: string):
     if bound && listing.ticket == ticket:
@@ -4308,7 +4312,13 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 elif listing.preview.length > 0:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:
-                      if part.kind == "image" && part.slot != "":
+                      if part.kind == "mail-quote":
+                        button (expandedQuotes.indexOf(`${ticket}|${i}`) >= 0 ? "Hide quoted text" : "Show quoted text") aria-expanded=(expandedQuotes.indexOf(`${ticket}|${i}`) >= 0) testId=`mail-quote-${i}` focus=claim press=toggleQuote(i) appearance="none" min-height=44 color=accent font-size=14
+                        if expandedQuotes.indexOf(`${ticket}|${i}`) >= 0:
+                          text part.text class=readClass color=muted font-size=17 line-height=1.5 padding-left=16 white-space="pre-wrap" overflow-wrap="anywhere"
+                      elif part.kind == "sig" || part.kind == "mail-note":
+                        text part.text color=muted font-size=15 line-height=1.45 white-space="pre-wrap" overflow-wrap="anywhere"
+                      elif part.kind == "image" && part.slot != "":
                         box testId=part.slot width="100%" min-height=1 flex-shrink=0
                       elif part.runs.length > 0:
                         box testId="file-prose" display="block" width="100%" class=readClass font-size=(part.kind == "h" ? (part.level == 1 ? 28 : 22) : 18) font-weight=(part.kind == "h" ? 700 : 400) line-height=1.55 color=(part.kind == "quote" ? muted : ink) overflow-wrap="anywhere":
