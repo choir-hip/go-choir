@@ -1,4 +1,4 @@
-import { headlineAndRest } from '../AutoradioLab/reader-source-text.ts';
+import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
 // and podcast clips are joined by their canonical story route, and the
 // resolved canonical render model is reduced to display blocks. No protocol
@@ -67,7 +67,7 @@ type RenderBlock = {
 };
 type SourceParagraph = {type?:string|null;text?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null;display_mode?:string|null}|null;content?:SourceParagraph[]|null}
 type Evidence = {anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
-type StoryRun = {text:string; title:string; route:string; url:string; excerpt:string}
+type StoryRun = {pigmentQuote:string; text:string; title:string; route:string; url:string; excerpt:string}
 type DisplayBlock = {
   runs: StoryRun[];
   id: string;
@@ -141,7 +141,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       if(marks.has(n)&&marks.get(n)?.url!==source.url){marks.set(n,null);continue}
       ids.set(n,ref.id??'')
       marks.set(n,{text:'['+n+']',title:source.title,url:source.url,route:ref.target_kind==='story'?ref.route!:'',
-        excerpt:source.excerpt})
+        excerpt:source.excerpt,pigmentQuote:ref.excerpt?.trim()??""})
     }
   }
   // The projector walks source nodes in order, merging adjacent equal
@@ -176,7 +176,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   function inline(text:string){
     const runs:StoryRun[]=[]
     let start=0
-    const plain=(text:string)=>{if(text)runs.push({text,title:'',url:'',route:'',excerpt:''})}
+    const plain=(text:string)=>{if(text)runs.push({text,pigmentQuote:'',title:'',url:'',route:'',excerpt:''})}
     for(const hit of text.matchAll(markers)){
       const mark=marks.get(Number(hit[1]))
       if(!mark)continue
@@ -187,8 +187,8 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       if(id)offsets.set(id,offset+1)
       const quotes=id && matches && matches.length===counts.get(id)?matches[offset]:[]
       const unique=id && !matches && bySource.get(id)
-      const excerpt=[...new Set(quotes)].join('\n\n')||(unique&&unique.length===1?unique[0]:mark.excerpt)
-      runs.push({...mark,excerpt})
+      const snapshot=[...new Set(quotes)].join('\n\n')||(unique&&unique.length===1?unique[0]:'')
+      runs.push({...mark,excerpt:snapshot||mark.excerpt,pigmentQuote:snapshot||mark.pigmentQuote})
       start=hit.index!+hit[0].length
     }
     plain(text.slice(start))
@@ -343,8 +343,7 @@ import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
 export function sourcePaint(target:string,quote:string,width:number,height:number,id:string,body:string,inks:string,reduced:boolean,paper:string){
   const [fg,,accent,accent2]=inks.split(';')
-  let identity=target
-  try {identity=new URL(target).hostname} catch { /* An internal Texture address is its own identity. */ }
+  const identity=target.startsWith('/')?'pub:'+target:hostKey(new URL(target).hostname)
   const paint=fieldPaint(identity,quote,{id,paper,paper2:body,fg,accent,accent2,
     fieldMode:id.startsWith('rothko')?'color-field':''})
   return fieldLayers([paint.seed,paint.body,paint.undercoat,paint.halo].join('|'),width,height,body,inks,reduced,paper)

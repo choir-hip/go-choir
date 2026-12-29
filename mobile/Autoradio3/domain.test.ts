@@ -234,6 +234,8 @@ test('story citations use only unambiguous public evidence, retain ordinary brac
   expect(read()[0].runs.map(x=>x.text).join('')).toBe(block.text)
   expect(read()[0].runs.filter(x=>x.url).map(x=>x.route)).toEqual(['','/pub/texture/other'])
   expect(read()[0].runs[1].excerpt).toBe('Full evidence')
+  const long='First   paragraph. '+ 'more '.repeat(100)
+  expect(read([{...refs[0],excerpt:long}],{...proof,snapshot_text:''})[0].runs[1].pigmentQuote).toBe(long.trim())
   expect(read(refs,{...proof,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].excerpt).not.toBe('Full evidence')
   expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='[1]'&&x.url)).toBe(false)
 })
@@ -262,7 +264,10 @@ test('a source field takes its color from the same host and quotation as Exact 2
  const {fieldPaint}=await import('../AutoradioLab/rothko-field.ts')
  const palette={id:'rothko',paper:'#37070B',paper2:'#560D13',fieldMode:'color-field',fg:'#F7ECE0'}
  const expected=fieldPaint('source.example','Evidence',palette)
- const coats=sourcePaint('https://source.example/page','Evidence',350,200,palette.id,palette.paper2,palette.fg+';#C9B08F;#27B2AA;#E8C67D;#000000;#008800;#880000',false,palette.paper)
+ const inks=palette.fg+';#C9B08F;#27B2AA;#E8C67D;#000000;#008800;#880000'
+ const story=sourcePaint('/pub/texture/test','Evidence',350,200,palette.id,palette.paper2,inks,false,palette.paper)
+ expect(story.at(-1)?.ink).toBe(fieldPaint('pub:/pub/texture/test','Evidence',palette).body)
+ const coats=sourcePaint('https://www.source.example/page','Evidence',350,200,palette.id,palette.paper2,palette.fg+';#C9B08F;#27B2AA;#E8C67D;#000000;#008800;#880000',false,palette.paper)
  expect(coats.at(-1)?.ink).toBe(expected.body)
  expect(coats.at(-1)?.width).toBeGreaterThan(350)
 })
