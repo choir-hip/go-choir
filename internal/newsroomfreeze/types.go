@@ -17,9 +17,14 @@ const (
 	BlindCommitmentSchema = "choir.k27-n0-blind-commitment.v1"
 	LabelCustodySchema    = "choir.k27-n0-label-custody.v1"
 	LabelAuditSchema      = "choir.k27-n0-label-audit.v1"
-	UsageLedgerSchema     = "choir.k27-n0-usage-ledger.v1"
-	UsageReportSchema     = "choir.k27-n0-usage-report.v1"
-	UsageDiagnosticSchema = "choir.k27-n0-usage-diagnostic.v1"
+	UsageLedgerSchema      = "choir.k27-n0-usage-ledger.v1"
+	UsageReportSchema      = "choir.k27-n0-usage-report.v1"
+	UsageDiagnosticSchema  = "choir.k27-n0-usage-diagnostic.v1"
+	AcceptanceReportSchema = "choir.k27-n0-acceptance-report.v1"
+
+	// External custody anchor subject kinds.
+	AnchorSubjectBlindCommitment     = "blind_commitment"
+	AnchorSubjectLabelCustodyReceipt = "label_custody_receipt"
 
 	WindowHoldout7D   = "holdout_7d"
 	WindowDevelopment = "development"
@@ -294,6 +299,7 @@ type DecisionAudit struct {
 	Settled            map[string]string `json:"settled"`
 	Open               []string          `json:"open"`
 	LinkedUsageRecords int               `json:"linked_usage_records"`
+	AuditSHA256        string            `json:"audit_sha256"`
 }
 
 // ArmStoryItem is one arm's output item at an edition cutoff before blinding.
@@ -698,6 +704,69 @@ type UsageReport struct {
 	SharedWork                  []SharedWorkUsage     `json:"shared_work,omitempty"`
 	PerIncident                 []IncidentUsage       `json:"per_incident,omitempty"`
 	PerCorrectlyCoveredIncident *PerIncidentSummary   `json:"per_correctly_covered_incident,omitempty"`
+}
+
+// ExternalCustodyAnchor is an opaque proof record issued by an independent
+// external append-only custody authority (such as a transparency log, TSA, or
+// isolated evaluator store) binding a commitment or label-custody digest to an
+// authority-attested timestamp and monotonic log index.
+type ExternalCustodyAnchor struct {
+	AnchorID      string `json:"anchor_id"`
+	AuthorityID   string `json:"authority_id"`
+	SubjectKind   string `json:"subject_kind"`
+	SubjectSHA256 string `json:"subject_sha256"`
+	AnchoredAt    string `json:"anchored_at"`
+	LogIndex      int64  `json:"log_index"`
+	Proof         string `json:"proof"`
+}
+
+// AcceptanceAnchorAttestation records the authority-verified fields of an
+// ExternalCustodyAnchor inside a sealed AcceptanceReport.
+type AcceptanceAnchorAttestation struct {
+	AuthorityID   string `json:"authority_id"`
+	AnchorID      string `json:"anchor_id"`
+	SubjectKind   string `json:"subject_kind"`
+	SubjectSHA256 string `json:"subject_sha256"`
+	AnchoredAt    string `json:"anchored_at"`
+	LogIndex      int64  `json:"log_index"`
+}
+
+// AcceptanceInputs bundles every verified artifact required by the single K27
+// N0 acceptance boundary (EvaluateAcceptance).
+type AcceptanceInputs struct {
+	Manifest           Manifest
+	CanonicalIntake    []byte
+	Decisions          []ModelDecision
+	UsageLedger        UsageLedger
+	BlindInputs        *BlindLabelInputs
+	CommitmentAnchor   *ExternalCustodyAnchor
+	LabelReceiptAnchor *ExternalCustodyAnchor
+}
+
+// AcceptanceReport is the sole K27 N0 artifact capable of attesting
+// acceptance_eligible=true, emitted only by EvaluateAcceptance after verifying
+// a certified 7-day holdout, exact-provider authorized catalog (including
+// judges and unresolved inventory), audited decisions on the same ledger,
+// blind labeling isolation with clean-only denominator, and independent
+// external custody anchors with verified chronology.
+type AcceptanceReport struct {
+	Schema              string                       `json:"schema"`
+	AcceptanceEligible  bool                         `json:"acceptance_eligible"`
+	NonAcceptanceReason string                       `json:"non_acceptance_reason,omitempty"`
+	Scope               FreezeScope                  `json:"scope"`
+	ArmID               string                       `json:"arm_id"`
+	ManifestSHA256      string                       `json:"manifest_sha256"`
+	CostScheduleSHA256  string                       `json:"cost_schedule_sha256"`
+	DecisionAuditSHA256 string                       `json:"decision_audit_sha256,omitempty"`
+	LabelAuditSHA256    string                       `json:"label_audit_sha256,omitempty"`
+	CommitmentSHA256    string                       `json:"commitment_sha256,omitempty"`
+	LabelReceiptSHA256  string                       `json:"label_receipt_sha256,omitempty"`
+	CommitmentAnchor    *AcceptanceAnchorAttestation `json:"commitment_anchor,omitempty"`
+	LabelReceiptAnchor  *AcceptanceAnchorAttestation `json:"label_receipt_anchor,omitempty"`
+	DecisionAudit       *DecisionAudit               `json:"decision_audit,omitempty"`
+	LabelAudit          *LabelAuditReport            `json:"label_audit,omitempty"`
+	UsageReport         *UsageReport                 `json:"usage_report,omitempty"`
+	AcceptanceSHA256    string                       `json:"acceptance_sha256,omitempty"`
 }
 
 // ProductionSourceGap documents one concrete missing production source found

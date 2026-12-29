@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
@@ -262,7 +264,7 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 		t.Fatalf("unexpected diagnostic CLI usage report: %+v", diagRep)
 	}
 
-	// Full acceptance usage accounting with external custody chain.
+	// Offline usage accounting with blind inputs MUST still withhold AcceptanceEligible (single acceptance boundary rule!).
 	stdout.Reset()
 	stderr.Reset()
 	code = run([]string{
@@ -281,8 +283,33 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	if err := json.Unmarshal(rawUsageRep, &usageRep); err != nil {
 		t.Fatalf("decode usage report: %v", err)
 	}
-	if usageRep.Schema != newsroomfreeze.UsageReportSchema || !usageRep.AcceptanceEligible || usageRep.Totals.Calls != 2 || usageRep.PerCorrectlyCoveredIncident == nil || usageRep.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 1 {
-		t.Fatalf("unexpected CLI usage report: %+v", usageRep)
+	if usageRep.Schema != newsroomfreeze.UsageReportSchema || usageRep.AcceptanceEligible || usageRep.NonAcceptanceReason == "" || usageRep.Totals.Calls != 2 || usageRep.PerCorrectlyCoveredIncident == nil || usageRep.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 1 {
+		t.Fatalf("unexpected CLI offline usage report: %+v", usageRep)
+	}
+
+	// Single acceptance boundary CLI subcommand: MUST refuse development fixture AND withhold eligibility!
+	acceptOutPath := filepath.Join(tmp, "acceptance.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"evaluate-acceptance", "--manifest", manifestPath, "--intake", canonPath,
+		"--decisions", decisionsPath, "--usage", usagePath,
+		"--packet", packetPath, "--key", keyPath, "--commitment", commitmentPath,
+		"--receipt", receiptPath, "--labels", labelsPath, "--out", acceptOutPath,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("evaluate-acceptance unexpectedly succeeded on development fixture / offline CLI")
+	}
+	rawAcc, err := os.ReadFile(acceptOutPath)
+	if err != nil {
+		t.Fatalf("read withheld acceptance report: %v", err)
+	}
+	var accRep newsroomfreeze.AcceptanceReport
+	if err := json.Unmarshal(rawAcc, &accRep); err != nil {
+		t.Fatalf("decode acceptance report: %v", err)
+	}
+	if accRep.AcceptanceEligible || accRep.NonAcceptanceReason == "" {
+		t.Fatalf("expected withheld acceptance report, got: %+v", accRep)
 	}
 
 	// Secondary #5 regression: strict JSON decoding refuses unknown fields in manifest/usage.
@@ -405,6 +432,91 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 	}
 	if _, err := os.Stat(orphanComm3); !os.IsNotExist(err) {
 		t.Fatalf("blind-pack left orphan commitment file behind when key write failed (err=%v)", err)
+	}
+
+	// 3b. Partial failure when --packet-out rename fails (e.g. existing directory at --packet-out)
+	// MUST clean up BOTH --key-out AND --commitment-out so retry on the same --key-out succeeds!
+	packetDirCollision := filepath.Join(tmp, "packet-is-dir")
+	if err := os.Mkdir(packetDirCollision, 0o755); err != nil {
+		t.Fatalf("mkdir packet collision: %v", err)
+	}
+	rollbackKeyPath := filepath.Join(tmp, "rollback-key.json")
+	rollbackCommPath := filepath.Join(tmp, "rollback-comm.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", packetDirCollision, "--key-out", rollbackKeyPath, "--commitment-out", rollbackCommPath,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly succeeded when --packet-out is a directory")
+	}
+	if _, err := os.Lstat(rollbackKeyPath); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan --key-out behind on packet-out rename failure (err=%v)", err)
+	}
+	if _, err := os.Lstat(rollbackCommPath); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan --commitment-out behind on packet-out rename failure (err=%v)", err)
+	}
+	// Retrying with the same --key-out and a valid --packet-out MUST now succeed!
+	retryPacketPath := filepath.Join(tmp, "retry-packet.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", retryPacketPath, "--key-out", rollbackKeyPath, "--commitment-out", rollbackCommPath,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("blind-pack retry after partial failure rollback failed (exit %d): %s", code, stderr.String())
+	}
+
+	// 3c. Injected mid-commit rename failure on the final --packet-out rename AFTER
+	// --key-out and --commitment-out succeeded MUST roll back BOTH --key-out AND
+	// --commitment-out, leave zero temp files, and allow immediate retry!
+	injDir := t.TempDir()
+	injKey := filepath.Join(injDir, "inj-key.json")
+	injComm := filepath.Join(injDir, "inj-comm.json")
+	injPkt := filepath.Join(injDir, "inj-pkt.json")
+	origRename := renameFile
+	renameFile = func(oldpath, newpath string) error {
+		if newpath == injPkt {
+			return fmt.Errorf("injected packet rename I/O error")
+		}
+		return origRename(oldpath, newpath)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", injPkt, "--key-out", injKey, "--commitment-out", injComm,
+	}, &stdout, &stderr)
+	renameFile = origRename
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly succeeded despite injected packet rename error")
+	}
+	entries, err := os.ReadDir(injDir)
+	if err != nil {
+		t.Fatalf("readdir injDir: %v", err)
+	}
+	if len(entries) != 0 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Fatalf("blind-pack left orphan files after injected final rename failure: %s", strings.Join(names, ", "))
+	}
+	// Immediate retry on the exact same paths MUST succeed!
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", injPkt, "--key-out", injKey, "--commitment-out", injComm,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("blind-pack retry after injected rollback failed (exit %d): %s", code, stderr.String())
 	}
 
 	// 4. runCut must match exact numeric EditionID before falling back to zero-based integer index!

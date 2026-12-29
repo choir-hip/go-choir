@@ -373,3 +373,103 @@ reviews into five structural invariant gaps across module boundaries:
      production telemetry gaps `GAP-N0-1`..`GAP-N0-8` remain open, so no real
      seven-day holdout artifact exists yet.
 
+## Rule 7 Structural Assessment & Architectural Shift after Round-3 Non-Convergence on `aebff2364e` (2026-12-29)
+
+Independent reviews of `aebff2364e7332db54cb492ed721597b8a3e349f` returned
+**BLOCK / SEND BACK** from DeepSeek (4 blockers) and **ACCEPT WITH OBJECTIONS**
+from Gemini Helium (4 objections including `blind-pack` partial failure
+cleanup). Prior claim `20261229T1455Z-k27-n0-freeze-round2-re-review`
+(`p: 0.62`) is settled `false` (`brier: 0.3844`).
+
+Per **AGENTS.md Rule 7** ("Three rounds without convergence: stop patching.
+Write a structural assessment and change the approach"), we stop adding point
+guards to piecemeal helpers and diagnose the root cause of three rounds of
+non-convergence:
+
+### Why three rounds of incremental patching did not converge
+
+Every prior round tried to make `AccountUsage` emit `acceptance_eligible: true`
+while keeping holdout certification (`CertifyHoldoutManifest`), decision
+auditing (`AuditDecisions`), catalog authorization (`DefaultAuthorizedCostSchedule`),
+and external custody anchoring (`BlindCustodyCommitment` /
+`BlindLabelCustodyReceipt`) as separate optional steps or offline self-hashed
+files. That split architecture guaranteed recurring acceptance bypasses:
+
+1. **Offline bundles asserted acceptance eligibility.** `AccountUsage` emitted
+   `acceptance_eligible: true` on `WindowDevelopment` fixtures and on purely
+   offline JSON bundles whose hashes could all be rewritten together in a
+   coordinated full-bundle rewrite (`UnblindKey` + `BlindCustodyCommitment` +
+   `BlindLabelCustodyReceipt` + `BlindLabelSubmission`) with no external
+   append-only anchor or authority-attested chronology.
+2. **Pricing and pin authority was caller-supplied and cross-provider.**
+   `holdout_7d` validated `ModelVersions` against the intake-supplied
+   `CostSchedule` rather than the exact repository-authorized schedule, did not
+   validate `JudgeVersions` against `CostSchedule` at all, allowed callers to
+   omit `UnresolvedActiveModels`, and built `DefaultAuthorizedCostSchedule` /
+   `UnresolvedActiveCatalogModels` via `llmcost.LookupProviderPricing` which
+   silently falls back cross-provider (`opencode-go/deepseek-v4.1-flash`
+   borrowing `deepseek/deepseek-v4.1-flash`, `chatgpt/gpt-6-luna` borrowing
+   `openai/gpt-6-luna`).
+3. **Decision-transcript linkage was disconnected from usage acceptance.**
+   `AccountUsage` never received or verified `[]ModelDecision`, allowing
+   arbitrary non-empty `DecisionID` strings on `beat_decision` /
+   `front_decision` records to pass acceptance without an audited decision
+   transcript over the same ledger.
+4. **CLI multi-output commit lacked full rollback.** `blind-pack` created
+   `--key-out` and renamed `--commitment-out` before renaming `--packet-out`;
+   if the final `--packet-out` rename failed, `--key-out` and `--commitment-out`
+   were left orphaned on disk and blocked retry.
+
+### Architectural Change: One Single Acceptance Boundary
+
+Replace piecemeal acceptance claims with **one single acceptance boundary**:
+
+1. **Offline bundles NEVER assert eligibility.** `AccountUsage` and
+   `AccountUsageDiagnostic` are strictly offline accounting helpers and ALWAYS
+   emit `acceptance_eligible: false` with an explicit `non_acceptance_reason`.
+   No offline file bundle alone can ever produce `acceptance_eligible: true`.
+2. **Single acceptance entry point (`EvaluateAcceptance`).**
+   `EvaluateAcceptance(in AcceptanceInputs, authority CustodyAnchorVerifier) (AcceptanceReport, error)`
+   is the sole gate that can emit `AcceptanceReportSchema`
+   (`choir.k27-n0-acceptance-report.v1`) with `acceptance_eligible: true`. It
+   enforces ALL FIVE prerequisites atomically in one call:
+   - **Certified holdout:** Calls `CertifyHoldoutManifest(in.Manifest, in.CanonicalIntake)` (refusing `WindowDevelopment` fixtures and any uncertified manifest).
+   - **Exact-provider authorized catalog (including judges & unresolved inventory):**
+     `DefaultAuthorizedCostSchedule` and `UnresolvedActiveCatalogModels` use
+     strict exact-provider matching against `internal/llmcost.KnownModels()`
+     with zero cross-provider fallback (explicitly listing
+     `opencode-go/deepseek-v4.1-flash` and `chatgpt/gpt-6-luna` alongside the 6
+     unpriced catalog models — zero invented rates). On `holdout_7d`,
+     `Manifest.CostSchedule` must match `DefaultAuthorizedCostSchedule()`
+     byte-for-byte (`CostScheduleSHA256`, including the full
+     `UnresolvedActiveModels` inventory), and BOTH `ModelVersions` AND
+     `JudgeVersions` must resolve on exact provider in that authorized schedule.
+   - **Decision transcript audited against the same ledger:** Requires non-empty
+     `in.Decisions` and runs `AuditDecisions(in.Manifest, in.CanonicalIntake,
+     in.Decisions, &in.UsageLedger)` on the identical manifest, canonical intake,
+     and usage ledger (also rejecting whitespace-padded IDs and checking
+     downstream `DecisionID` records even when `EditionID` is omitted).
+   - **Blind labeling isolation & clean-only denominator:** Reconstructs
+     `LabelAuditReport` and `UsageReport` directly from verified
+     `in.BlindInputs` over the identical manifest and canonical intake.
+   - **Independent external custody anchors & verified chronology:** Requires a
+     non-nil `CustodyAnchorVerifier` authority plus two external anchors
+     (`CommitmentAnchor` pinning `BlindCustodyCommitment.CommitmentSHA256`, and
+     `LabelReceiptAnchor` pinning `BlindLabelCustodyReceipt.ReceiptSHA256`)
+     verified by the same independent authority with strict append-only log
+     ordering (`0 < comm.LogIndex < rcpt.LogIndex`) and authority-attested
+     chronology:
+     `maxItemEditionClock < comm.AnchoredAt < resAt (if any) < receipt.SealedAt <= rcpt.AnchoredAt < sub.UnblindedAt`.
+     If `authority == nil`, `EvaluateAcceptance` **withholds eligibility
+     entirely** (`acceptance_eligible: false`, non-nil error) and NEVER invents
+     local trust.
+3. **Honest offline CLI & transactional `blind-pack` cleanup.**
+   - Add `choir-k27-freeze evaluate-acceptance` which runs every offline check
+     through `EvaluateAcceptance(..., nil)` and explicitly withholds
+     eligibility (`acceptance_eligible: false`, exit non-zero) until an
+     independent external custody authority (`GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY`)
+     is wired.
+   - Make `blind-pack` roll back ALL newly created outputs (`--key-out`,
+     `--commitment-out`, `--packet-out`, and all staged temp files) if ANY
+     commit step fails, leaving zero orphans and permitting clean retry.
+
