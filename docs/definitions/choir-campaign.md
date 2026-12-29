@@ -446,6 +446,12 @@ with its lead. Owner direction on December 29 assigns K23 and K27 to one
 lead with Astra medium and Neon high implementing, Gemini Helium and
 DeepSeek reviewing. Use both independent seats for protected changes.
 
+**K27 editorial objective (owner, December 29).** Give the most consequential
+developments the best placement and sustain a deeply sourced account as
+each major story unfolds. Judge the [story and edition together](choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
+Article volume, citations and revision counts are diagnostics. A report
+can improve understanding without earning another article or front slot.
+
 **K27 duplicate prevention.** Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,
 BM25 and graph lookups actually supplied, which reached the desk and why
