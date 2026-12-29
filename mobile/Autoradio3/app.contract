@@ -573,6 +573,10 @@ component App:
   task initialAccount when page.platform == "web" && page.visibilityState != "hidden":
     after(1, checkBrowser)
   state linkPresented = false
+  action finishLinkRoute:
+    nav = reset(nav, path("home"))
+  task leaveLinkRoute when top(nav).name == "recover" && !pending(account) && (account?.state ?? "") != "":
+    after(1, finishLinkRoute)
   action presentLink:
     linkPresented = true
     if !trayOpen:
@@ -1098,7 +1102,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.area)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.area)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -2075,7 +2079,7 @@ component App:
                                         svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
                                           path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
 
-        for e in stack(nav).filter(entry => entry.name != "home") key=e.id:
+        for e in stack(nav).filter(entry => entry.name != "home" && entry.name != "recover") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
             DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":

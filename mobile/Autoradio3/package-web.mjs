@@ -21,6 +21,11 @@ export function scopedHTML(input) {
   html=once(html,'routeAddress=()=>location.pathname+location.search',
     "routeAddress=()=>location.pathname.slice('/exact3'.length)+location.search")
   html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
+  // Exact intercepts same-origin History replacements as in-app links.
+  // A host-only fragment scrub on the recovery page must reach the browser.
+  const navigation="navigation.addEventListener('navigate',event=>{"
+  if(html.includes(navigation))html=once(html,navigation,navigation+
+    "if(event.navigationType==='replace'&&location.hash&&location.pathname.replace(/\\/$/,'')==='/exact3/recover'&&event.destination.url===location.origin+location.pathname)return;")
   for(const prefix of ['assets/','exact-modules.','exact-app-modules/']) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)

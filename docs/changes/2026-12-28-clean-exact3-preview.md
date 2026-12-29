@@ -1402,3 +1402,9 @@ account before creating a passkey. Confirm the same email after finish.
 Check no automatic verification, no fragment after load, explicit action,
 cancellation and session drift. Local simulation only. The canonical mail
 link stays on the current root until M3.5. Revert to undo.
+
+Chromium measured 59 fragment characters after the initial history
+replacement. Exact intercepted the host replacement as a link and opened
+a spurious recovery frame. Limit the exception to removing a fragment
+on the same recovery path, and return to Home after the initial check.
+Verify the browser location itself and absence of a recovery frame.
