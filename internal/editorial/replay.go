@@ -1031,7 +1031,7 @@ func (p *Projection) Witness(ctx context.Context, opts WitnessOptions) (Witness,
 	if opts.Epoch != "" && opts.Epoch != cur.Epoch {
 		return Witness{}, fmt.Errorf("%w: witness epoch %q, cursor %q", ErrEpochMismatch, opts.Epoch, cur.Epoch)
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT state_json FROM editorial_publications ORDER BY publication_id ASC`)
+	rows, err := p.queryContext(ctx, `SELECT state_json FROM editorial_publications ORDER BY publication_id ASC`)
 	if err != nil {
 		return Witness{}, err
 	}

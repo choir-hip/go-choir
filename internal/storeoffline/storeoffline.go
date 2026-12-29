@@ -90,7 +90,7 @@ const Scope = "one isolated sealed SQLite main database file only, in one read-o
 // ReadingNotes are fixed statements about what the numbers mean.
 var ReadingNotes = []string{
 	"physical table/index bytes are page allocations including overflow; they are not a kind's size",
-	"logical per-kind payload counts stored column bytes only: no page, cell or index overhead",
+	"logical per-kind payload counts header stored column bytes plus body logical bytes: stored bytes for inline bodies and verified reconstructed canonical bytes for shared content-manifest references; no page, cell or index overhead",
 	"one reading cannot measure growth or a trend; take another at a different snapshot head",
 	"no row content, metadata, body or key is copied into this report; only schema names, counts and sizes",
 	"every tree is complete and the physical page reconciliation is exact; there are no floors",
@@ -246,16 +246,17 @@ type Logical struct {
 // actually covered. A successful report always has Complete true; a missing
 // required table or unpaired half is an error, never a partial report.
 type LogicalCoverage struct {
-	Complete        bool     `json:"complete"`
-	RequiredTables  []string `json:"required_tables"`
-	PresentTables   []string `json:"present_tables"`
-	ObjectsPaired   bool     `json:"objects_paired"`
-	EventsPaired    bool     `json:"events_paired"`
-	RunMemoryTable  bool     `json:"run_memory_table"`
-	ShadowTables    []string `json:"shadow_tables"`
-	Unclassified    []string `json:"unclassified_tables"`
-	RefusalPolicy   string   `json:"refusal_policy"`
-	SourceTableList string   `json:"source_table_list"`
+	Complete             bool     `json:"complete"`
+	RequiredTables       []string `json:"required_tables"`
+	PresentTables        []string `json:"present_tables"`
+	ObjectsPaired        bool     `json:"objects_paired"`
+	EventsPaired         bool     `json:"events_paired"`
+	RunMemoryTable       bool     `json:"run_memory_table"`
+	ShadowTables         []string `json:"shadow_tables"`
+	Unclassified         []string `json:"unclassified_tables"`
+	ContentSharingMarker string   `json:"content_sharing_marker,omitempty"`
+	RefusalPolicy        string   `json:"refusal_policy"`
+	SourceTableList      string   `json:"source_table_list"`
 }
 
 // Denominator names the explicit denominator for logical kind shares. Shadow
@@ -275,12 +276,14 @@ type Denominator struct {
 
 // LogicalObjects is a header table joined to its body table by kind.
 type LogicalObjects struct {
-	HeaderTable string        `json:"header_table"`
-	BodyTable   string        `json:"body_table"`
-	Complete    bool          `json:"complete"`
-	Kinds       []LogicalKind `json:"kinds"`
-	Total       LogicalKind   `json:"total"`
-	Note        string        `json:"note"`
+	HeaderTable        string        `json:"header_table"`
+	BodyTable          string        `json:"body_table"`
+	Complete           bool          `json:"complete"`
+	Kinds              []LogicalKind `json:"kinds"`
+	Total              LogicalKind   `json:"total"`
+	SharedBodies       int64         `json:"shared_bodies,omitempty"`
+	SharedLogicalBytes int64         `json:"shared_logical_bytes,omitempty"`
+	Note               string        `json:"note"`
 }
 
 // LogicalKind is one kind's logical payload estimate. Bytes are stored column
@@ -303,7 +306,7 @@ type LogicalKind struct {
 	TombstonedBytes     int64  `json:"tombstoned_bytes"`
 }
 
-const logicalNote = "logical payload is stored column bytes only (text/blob length, integer/real 8, null 0); it is not physical page or index size; body bytes are joined to the header row"
+const logicalNote = "logical payload is header stored column bytes plus the body logical bytes (stored blob length for inline bodies, reconstructed canonical length for verified shared content-manifest references); it is not physical page or index size; body bytes are joined to the header row"
 
 // Run performs one complete offline reading of a sealed SQLite copy.
 func Run(ctx context.Context, opts Options) (*Report, error) {

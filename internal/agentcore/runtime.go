@@ -97,6 +97,10 @@ type Runtime struct {
 	// mailbox is the owner's mail as maild serves it to this computer; nil
 	// without RUNTIME_MAILD_URL (maildesk, drill P4).
 	mailbox maildesk.Mailbox
+	// runHistoryMu guards runHistory, the optional archive-backed run event
+	// reader (run_history.go). Nil keeps the existing hot-store reader.
+	runHistoryMu sync.RWMutex
+	runHistory   RunHistoryReader
 	// leaseTrustMu serialises the lease policy's trust feed (leases.go,
 	// MA7.4); leaseTrustFed is when it last pushed a view, per owner.
 	leaseTrustMu  sync.Mutex
@@ -4357,6 +4361,7 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 		renderedSystemPrompt = toolregistry.BuildSystemPrompt(systemPrompt, registry)
 	}
 	memory := newRunMemoryManager(rt.store, rec, rt.cfg, emit).
+		withHistoryReader(rt).
 		withPromptBudget(llmConfig.Model, estimateTextTokens(renderedSystemPrompt)).
 		withRunContext(
 			func() json.RawMessage { return runContextMessage(time.Now(), rt.takePauseResumeNote(rec)) },

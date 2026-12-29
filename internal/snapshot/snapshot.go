@@ -198,6 +198,10 @@ type Record struct {
 	// replay resumes with the event after StoreHeadSequence.
 	StoreHeadSequence uint64 `json:"store_head_sequence"`
 	StoreHead         string `json:"store_head"`
+	// StoreFloor is the source store's persisted floor when the snapshot was
+	// captured (0 when the store had no floor / is a legacy record). Restore
+	// refuses a snapshot whose captured floor is above the reader epoch.
+	StoreFloor uint64 `json:"store_floor,omitempty"`
 	// PlaintextSize is the size of the SQLite file in bytes.
 	PlaintextSize int64 `json:"plaintext_size"`
 	// PageSize, PageCount and PagesPerChunk describe the page-range cut of a
@@ -390,6 +394,10 @@ type Config struct {
 	Cipher     *computerevent.PrivateArtifactCipher
 	Chunks     ChunkStore
 	Appender   Appender
+	// StoreFloor is the source store's persisted floor at capture (0 absent).
+	// It is recorded in the snapshot record so restore can refuse a snapshot
+	// whose source needed a newer reader than the restoring binary.
+	StoreFloor uint64
 	// MaxDuration, when positive, bounds the whole capture: the copy (which pins
 	// the WAL), the witness and the uploads. The capture aborts with
 	// ErrTimeBudget, which leaves no root and no event.
@@ -477,6 +485,7 @@ func TakeSnapshot(ctx context.Context, cfg Config) (Ref, error) {
 		Version:       VersionPageDigest,
 		ComputerID:    cfg.ComputerID,
 		CreatedAt:     now().UTC().Format(time.RFC3339Nano),
+		StoreFloor:    cfg.StoreFloor,
 		PlaintextSize: entry.Size,
 		PageSize:      got.pageSize,
 		PageCount:     got.pageCount,

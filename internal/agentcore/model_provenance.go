@@ -49,11 +49,11 @@ func (rt *Runtime) DocumentModelProvenance(ctx context.Context, ownerID, docID s
 		role := modelProvenanceRole(&run)
 		roleOf[run.RunID] = role
 		b.AddRun(run.RunID)
-		evs, err := rt.store.ListRunEventsOfKind(ctx, ownerID, run.RunID, types.EventModelServed)
+		evs, err := rt.ListRunEventsOfKind(ctx, ownerID, run.RunID, types.EventModelServed)
 		if err != nil {
 			return types.ModelProvenance{}, fmt.Errorf("model provenance: served lines of %s: %w", run.RunID, err)
 		}
-		searchEvs, err := rt.store.ListRunEventsOfKind(ctx, ownerID, run.RunID, types.EventSearchServed)
+		searchEvs, err := rt.ListRunEventsOfKind(ctx, ownerID, run.RunID, types.EventSearchServed)
 		if err != nil {
 			return types.ModelProvenance{}, fmt.Errorf("model provenance: search lines of %s: %w", run.RunID, err)
 		}

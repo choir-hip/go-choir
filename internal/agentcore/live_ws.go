@@ -76,7 +76,7 @@ func (h *APIHandler) HandleLiveWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if afterSeq > 0 {
-		records, err := h.rt.Store().ListEventsByOwnerAfter(r.Context(), ownerID, afterSeq, 500)
+		records, err := h.rt.ListOwnerEventsAfter(r.Context(), ownerID, afterSeq, 500)
 		if err != nil {
 			log.Printf("runtime live ws: catch-up query failed for %s: %v", ownerID, err)
 			return

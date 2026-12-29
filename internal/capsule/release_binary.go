@@ -64,10 +64,12 @@ type ReleaseBinaryProvenance struct {
 	StoreSchemaVersion uint64 `json:"store_schema_version,omitempty"`
 }
 
-// FreezeStoreSchemaVersion is the epoch Freeze records on a reused binary:
-// this process is the binary being staged, so its compiled epoch is the one.
-// A variable so a test can simulate a binary of another epoch.
-var FreezeStoreSchemaVersion = func() uint64 { return storeschema.Version }
+// FreezeStoreSchemaVersion is the reader/floor epoch Freeze records on a
+// reused binary: this process is the binary being staged, so its compiled
+// reader epoch (including permanent feature floors such as the shared-content
+// reader) is the one. A variable so a test can simulate a binary of another
+// epoch.
+var FreezeStoreSchemaVersion = func() uint64 { return storeschema.ReaderEpoch() }
 
 // ReuseProofBinaryInputsEqual is the proof of a reused binary whose running
 // commit differs from the capsule source commit.

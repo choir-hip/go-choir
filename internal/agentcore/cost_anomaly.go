@@ -32,7 +32,7 @@ func (rt *Runtime) scanCostAnomalies(ctx context.Context, ownerID, computerID st
 	if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" {
 		return nil, nil
 	}
-	events, err := rt.store.ListEventsByOwner(store.WithReadConsistency(ctx, store.ReadRelaxed), ownerID, costWatchEvents)
+	events, err := rt.ListOwnerEventsNewest(store.WithReadConsistency(ctx, store.ReadRelaxed), ownerID, costWatchEvents)
 	if err != nil {
 		return nil, err
 	}

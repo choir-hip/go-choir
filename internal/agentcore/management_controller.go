@@ -2549,7 +2549,7 @@ func (rt *Runtime) coagentUpdateTurnInjectorWithDelivered(rec *types.RunRecord, 
 		// Durable runtime-authenticated memory is the sole seen-occurrence
 		// authority. Do not mutate a process-local seen map or trust RunRecord
 		// metadata before the returned message has actually appended.
-		entries, err := rt.store.ListRunMemoryEntries(context.Background(), rec.OwnerID, rec.RunID)
+		entries, err := rt.ListRunMemoryEntries(context.Background(), rec.OwnerID, rec.RunID)
 		if err != nil {
 			return nil, fmt.Errorf("derive delivered lifecycle occurrences from run memory: %w", err)
 		}
@@ -2701,7 +2701,7 @@ func (rt *Runtime) coagentParkWaiter(rec *types.RunRecord, delivered *activation
 			if err != nil {
 				return false, fmt.Errorf("list pending update_coagent records for park wait: %w", err)
 			}
-			entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+			entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
 			if err != nil {
 				return false, fmt.Errorf("derive parked delivery occurrences from run memory: %w", err)
 			}
@@ -2774,7 +2774,7 @@ func (rt *Runtime) prependInitialCoagentUpdatePackets(ctx context.Context, rec *
 	if ownerID == "" || agentID == "" {
 		return messages, nil
 	}
-	entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
 	if err != nil {
 		return messages, fmt.Errorf("derive cold delivery occurrences from run memory: %w", err)
 	}

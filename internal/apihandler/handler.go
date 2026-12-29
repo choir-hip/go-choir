@@ -10,16 +10,32 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/kernel"
 	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // Handler provides HTTP handlers backed by the application store.
+type OwnerEventReader interface {
+	ListOwnerEventsNewest(ctx context.Context, ownerID string, limit int) ([]types.EventRecord, error)
+}
+
 type Handler struct {
-	store  *store.Store
-	kernel *kernel.Kernel
-	slots  func(ctx context.Context, ownerID string) []agentcore.InstalledSlot
+	store       *store.Store
+	kernel      *kernel.Kernel
+	slots       func(ctx context.Context, ownerID string) []agentcore.InstalledSlot
+	ownerEvents OwnerEventReader
 }
 
 // NewHandler creates a Handler backed by the given store.
+// SetOwnerEventReader installs the runtime's archive-backed owner event
+// reader for history reads (the production guest sets it at route
+// registration). Without one the handler reads the hot store unchanged.
+func (h *Handler) SetOwnerEventReader(reader OwnerEventReader) {
+	if h == nil {
+		return
+	}
+	h.ownerEvents = reader
+}
+
 func NewHandler(store *store.Store) *Handler {
 	k := kernel.New(kernel.Options{})
 	// A fresh journal folds to nothing: no unit exists until a package registers one.

@@ -1,0 +1,9 @@
+go test -count=1 -v ./internal/newsroom -run TestIncidentDeltaGrowth (before)
+    durable_incident_growth_test.go:51: bytes32=76121 bytes64=277145 ratio=3.641
+--- FAIL: TestIncidentDeltaGrowth (0.02s)
+go test -count=1 -v ./internal/newsroom (after, selected output)
+    durable_growth_test.go:43: bytes32=23722 bytes64=47370 ratio=1.997
+    durable_incident_growth_test.go:51: bytes32=19298 bytes64=38690 ratio=2.005
+--- PASS: TestIncidentDeltaGrowth (0.01s)
+--- PASS: TestIncidentPatchGuards (0.00s)
+ok  	github.com/yusefmosiah/go-choir/internal/newsroom	7.427s

@@ -70,11 +70,39 @@ func TestCheckFloorRefusesAFloorAboveThisEpoch(t *testing.T) {
 	if err := CheckFloor(dir); err != nil {
 		t.Fatalf("a floor at this epoch: %v", err)
 	}
-	if err := WriteFloor(dir, Version+1, "a later binary stamped"); err != nil {
+	if err := WriteFloor(dir, ReaderEpoch()+1, "a later binary stamped"); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckFloor(dir); err == nil || !strings.Contains(err.Error(), "floor") {
 		t.Fatalf("a floor above this epoch: err=%v, want a refusal naming the floor", err)
+	}
+}
+
+func TestSharedReaderEpochIsDistinctFromSchemaVersion(t *testing.T) {
+	if SharedReaderEpoch <= Version {
+		t.Fatalf("SharedReaderEpoch = %d, want above Version %d", SharedReaderEpoch, Version)
+	}
+	if ReaderEpoch() < SharedReaderEpoch || ReaderEpoch() < Version {
+		t.Fatalf("ReaderEpoch = %d, want at least both epochs", ReaderEpoch())
+	}
+	dir := t.TempDir()
+	if err := WriteFloor(dir, SharedReaderEpoch, "shared Texture content manifests"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckFloor(dir); err != nil {
+		t.Fatalf("new reader refused shared floor: %v", err)
+	}
+	if err := CheckFloorForEpoch(dir, Version); err == nil || !strings.Contains(err.Error(), "floor") {
+		t.Fatalf("old epoch-%d reader accepted shared floor %d: err=%v", Version, SharedReaderEpoch, err)
+	}
+	// The writer receipt stays the general schema epoch so inline stores keep
+	// their normal downgrade behaviour.
+	if err := Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	receipt, found, err := Read(filepath.Join(dir, File))
+	if err != nil || !found || receipt.Version != Version {
+		t.Fatalf("receipt = %+v found=%v err=%v, want general epoch %d", receipt, found, err, Version)
 	}
 }
 

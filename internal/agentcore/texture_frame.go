@@ -56,7 +56,7 @@ func (rt *Runtime) textureFrameMarkForRun(ctx context.Context, rec *types.RunRec
 	if rt == nil || rt.store == nil || rec == nil {
 		return textureFrameMark{}
 	}
-	entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
+	entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID)
 	if err != nil {
 		return textureFrameMark{}
 	}

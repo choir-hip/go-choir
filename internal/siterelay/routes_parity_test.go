@@ -81,6 +81,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "GET", "/internal/computers/events/head"),
 	relayedCall(8086, "GET", "/internal/computers/events/payload"),
 	relayedCall(8086, "GET", "/internal/computers/events/replay"),
+	relayedCall(8086, "GET", "/internal/computers/events/history"),
 	relayedCall(8086, "POST", "/internal/computers/events/append"),
 	relayedCall(8086, "POST", "/internal/computers/events/pin"),
 	relayedCall(8086, "GET", "/internal/computers/keys/escrow/status"),

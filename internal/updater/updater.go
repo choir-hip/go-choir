@@ -22,6 +22,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/storeschema"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 const ManifestVersion = 1
@@ -504,6 +505,9 @@ const ReasonBaseMovedSinceFreeze = "base_moved_since_freeze"
 // declares a window on a guest with an unwired receipt fails closed —
 // compat cannot be proven.
 func (u *Updater) checkStateCompatibility(manifest ReleaseManifest) error {
+	if err := u.checkStoreVersionFence("apply"); err != nil {
+		return err
+	}
 	if err := u.checkStoreFloor(manifest, "apply"); err != nil {
 		return err
 	}
@@ -543,6 +547,41 @@ func (u *Updater) checkStateCompatibility(manifest ReleaseManifest) error {
 		if !strings.EqualFold(booted, strings.TrimSpace(manifest.BaseCommit)) {
 			return deterministicRefusal{fmt.Errorf("updater: %s: release base commit %s does not match booted base commit %s", ReasonBaseMovedSinceFreeze, manifest.BaseCommit, booted)}
 		}
+	}
+	return nil
+}
+
+// checkStoreVersionFence reads the real guest store state (store_meta
+// markers plus the sidecar receipt and floor) and refuses an unknown, future
+// or malformed marker or bound before Apply stages/swaps or restorePrior
+// swaps/restarts. A synthetic receipt-only fixture (no state file) keeps the
+// pre-existing receipt/floor checks; a fresh/uncreated store is genesis and
+// passes.
+func (u *Updater) checkStoreVersionFence(path string) error {
+	if strings.TrimSpace(u.storeSchemaPath) == "" {
+		return nil
+	}
+	statePath := versionfence.StatePathForWorkspace(filepath.Dir(u.storeSchemaPath))
+	info, err := os.Stat(statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return deterministicRefusal{fmt.Errorf("updater: %s refused: read guest store state: %w", path, err)}
+	}
+	if info.IsDir() {
+		return deterministicRefusal{fmt.Errorf("updater: %s refused: %w: guest store state path is a directory", path, versionfence.ErrMalformed)}
+	}
+	if info.Size() == 0 {
+		return nil
+	}
+	reg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return err
+	}
+	workspace := filepath.Dir(u.storeSchemaPath)
+	if err := versionfence.CheckStorePath(context.Background(), statePath, workspace, reg); err != nil {
+		return deterministicRefusal{fmt.Errorf("updater: %s refused: guest store version fence: %w", path, err)}
 	}
 	return nil
 }
@@ -1244,6 +1283,9 @@ func (u *Updater) restorePrior(ctx context.Context, request ApplyRequest, priorT
 		priorManifest, err := readReleaseManifest(priorTarget)
 		if err != nil {
 			return nil, fmt.Errorf("updater: read prior release manifest: %w", err)
+		}
+		if err := u.checkStoreVersionFence("recovery to the prior release"); err != nil {
+			return nil, err
 		}
 		if err := u.checkStoreFloor(priorManifest, "recovery to the prior release"); err != nil {
 			return nil, err

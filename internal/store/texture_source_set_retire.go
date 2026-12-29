@@ -644,7 +644,11 @@ func loadTextureSourceSetRetireRevision(ctx context.Context, q textureRetireQuer
 		VersionID: versionID, ContentHash: contentHash, Tombstone: tombstone, Body: body,
 		Metadata: json.RawMessage(metadata), CreatedAt: createdAt.UTC(), UpdatedAt: updatedAt.UTC(), SupersededBy: supersededBy,
 	}
-	return obj, true, nil
+	decoded, decodeErr := decodeStoredRevisionObjectBody(ctx, q, obj)
+	if decodeErr != nil {
+		return objectgraph.Object{}, false, fmt.Errorf("texture source set retire: decode revision %s: %w", canonicalID, decodeErr)
+	}
+	return decoded, true, nil
 }
 
 // textureSourceSetRetireTargetOf validates the stored revision object/body

@@ -158,10 +158,16 @@ func (c Cursor) Expectation() *CursorExpectation {
 
 // Projection is a SQLite incremental editorial read model.
 type Projection struct {
-	db   *sql.DB
-	path string
-	now  func() time.Time
+	db       *sql.DB
+	path     string
+	now      func() time.Time
+	batchTx  *sql.Tx
+	batchCur Cursor
 }
+
+// ErrScopeMismatch means an editorial projection path is already bound to a
+// different owner/computer/epoch/scenario scope.
+var ErrScopeMismatch = errors.New("editorial: projection scope mismatch")
 
 const projectionDDL = `
 CREATE TABLE IF NOT EXISTS editorial_meta (
@@ -285,10 +291,88 @@ func (p *Projection) Close() error {
 	if p == nil || p.db == nil {
 		return nil
 	}
+	if p.batchTx != nil {
+		_ = p.batchTx.Rollback()
+		p.batchTx = nil
+	}
 	return p.db.Close()
 }
 
 func (p *Projection) Path() string { return p.path }
+
+// BindScope records/checks the owner+computer+epoch+scenario scope of this
+// editorial projection path. Reusing one projection file for a different
+// scope is refused instead of mixing another computer's events or cursor.
+func (p *Projection) BindScope(ctx context.Context, scope string) error {
+	if p == nil || p.db == nil {
+		return errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		return fmt.Errorf("%w: empty scope", ErrScopeMismatch)
+	}
+	var existing string
+	err := p.db.QueryRowContext(ctx, `SELECT value FROM editorial_meta WHERE key='scope'`).Scan(&existing)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := p.db.ExecContext(ctx, `INSERT INTO editorial_meta(key, value) VALUES ('scope', ?)`, scope); err != nil {
+			return fmt.Errorf("editorial: bind scope: %w", err)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("editorial: read scope: %w", err)
+	case existing != scope:
+		return fmt.Errorf("%w: projection %s is bound to %s, not %s", ErrScopeMismatch, p.path, existing, scope)
+	}
+	return nil
+}
+
+func (p *Projection) queryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if p.batchTx != nil {
+		return p.batchTx.QueryContext(ctx, query, args...)
+	}
+	return p.db.QueryContext(ctx, query, args...)
+}
+
+// Events returns the applied production projection event log in canonical
+// (sequence, event_id) order. It is a read-only resume helper: a durable caller
+// can rebuild earlier witnesses from the persisted log without replaying input
+// batches or guessing the order.
+func (p *Projection) Events(ctx context.Context) ([]Event, error) {
+	if p == nil || p.db == nil {
+		return nil, errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rows, err := p.queryContext(ctx, `SELECT event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var ev Event
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return nil, fmt.Errorf("editorial: decode event: %w", err)
+		}
+		if err := ev.Validate(); err != nil {
+			return nil, fmt.Errorf("editorial: stored event invalid: %w", err)
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
 // SetClock sets the clock used only for Cursor.UpdatedAt. It never changes the
 // reducer or witness; witnesses take an explicit clock in WitnessOptions.
@@ -299,6 +383,12 @@ func (p *Projection) SetClock(now func() time.Time) {
 }
 
 func (p *Projection) Cursor(ctx context.Context) (Cursor, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p.batchTx != nil {
+		return readCursorTx(ctx, p.batchTx)
+	}
 	var c Cursor
 	var updated string
 	err := p.db.QueryRowContext(ctx, `SELECT epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(
@@ -339,6 +429,9 @@ func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) 
 // cursor cannot double-apply or skip. Duplicate delivery with identical
 // content is a no-op; a conflicting duplicate is refused and rolls back
 // everything.
+//
+// Inside BeginBatch/CommitBatch, applies participate in the caller's one open
+// SQLite transaction; a crash before CommitBatch rolls the whole batch back.
 func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	if p == nil || p.db == nil {
 		return Cursor{}, errors.New("editorial: nil projection")
@@ -354,6 +447,14 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 			return Cursor{}, fmt.Errorf("event %d: %w", i, err)
 		}
 	}
+	if p.batchTx != nil {
+		cur, err := p.applyEventsTx(ctx, p.batchTx, p.batchCur, epoch, expected, events)
+		if err != nil {
+			return Cursor{}, err
+		}
+		p.batchCur = cur
+		return cur, nil
+	}
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Cursor{}, err
@@ -363,6 +464,89 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 	if err != nil {
 		return Cursor{}, err
 	}
+	cur, err = p.applyEventsTx(ctx, tx, cur, epoch, expected, events)
+	if err != nil {
+		return Cursor{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Cursor{}, err
+	}
+	return cur, nil
+}
+
+// BeginBatch opens one SQLite write transaction for a whole newsroom batch so
+// its projection events, affected publications and cursor commit together (or
+// roll back together on crash). It refuses a stale cursor or wrong epoch.
+func (p *Projection) BeginBatch(ctx context.Context, epoch string, expected *CursorExpectation) error {
+	if p == nil || p.db == nil {
+		return errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p.batchTx != nil {
+		return errors.New("editorial: batch transaction already open")
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	cur, err := readCursorTx(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	epoch = strings.TrimSpace(epoch)
+	if expected != nil {
+		if err := checkExpectation(cur, epoch, expected); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if epoch != "" {
+		if cur.Epoch == "" && cur.EventCount == 0 {
+			cur.Epoch = epoch
+		} else if cur.Epoch != epoch {
+			_ = tx.Rollback()
+			return fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
+		}
+	}
+	p.batchTx = tx
+	p.batchCur = cur
+	return nil
+}
+
+// CommitBatch commits the open batch transaction.
+func (p *Projection) CommitBatch(ctx context.Context) error {
+	if p == nil || p.batchTx == nil {
+		return errors.New("editorial: no open batch transaction")
+	}
+	tx := p.batchTx
+	p.batchTx = nil
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RollbackBatch rolls back the open batch transaction, discarding every
+// uncommitted projection event and cursor change.
+func (p *Projection) RollbackBatch() error {
+	if p == nil || p.batchTx == nil {
+		return nil
+	}
+	tx := p.batchTx
+	p.batchTx = nil
+	return tx.Rollback()
+}
+
+func (p *Projection) applyEventsTx(ctx context.Context, tx *sql.Tx, cur Cursor, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	epoch = strings.TrimSpace(epoch)
 	if expected != nil {
 		if err := checkExpectation(cur, epoch, expected); err != nil {
@@ -438,10 +622,11 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 				return Cursor{}, fmt.Errorf("publication %s: %w", pubID, err)
 			}
 		}
-		cur, err = refreshCursorTx(ctx, tx, cur, added)
+		nextCur, err := refreshCursorTx(ctx, tx, cur, added)
 		if err != nil {
 			return Cursor{}, err
 		}
+		cur = nextCur
 		cur.BatchCount++
 		cur.UpdatedAt = p.now().UTC()
 		if _, err := tx.ExecContext(ctx, `UPDATE editorial_cursor SET epoch=?, head_sequence=?, head_digest=?, event_count=?, batch_count=?, digest=?, updated_at=? WHERE id=1`,
@@ -452,9 +637,6 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 		// Unreachable: epoch mismatch was refused above; keep the invariant
 		// explicit for empty duplicate batches.
 		return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
-	}
-	if err := tx.Commit(); err != nil {
-		return Cursor{}, err
 	}
 	return cur, nil
 }

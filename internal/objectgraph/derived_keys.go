@@ -623,6 +623,9 @@ func (s *SQLStore) readDerived(ctx context.Context, fam *derivedFamily, query st
 	if err != nil {
 		return nil, false, err
 	}
+	if err := s.decodeObjectBodies(ctx, tx, fetched); err != nil {
+		return nil, false, err
+	}
 	byID := make(map[string]Object, len(fetched))
 	for _, o := range fetched {
 		byID[o.CanonicalID] = o

@@ -2,6 +2,7 @@ package newsroom
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ func receiptTrustValue(v float64) float64 {
 // BuildReceipt assembles the deterministic receipt from the engine state.
 // A failed active batch invalidates the engine and yields a zero receipt.
 func (e *Engine) BuildReceipt() Receipt {
-	if e.batchFailure != nil {
+	if e.reopenErr != nil {
 		return Receipt{}
 	}
 	snap, _ := e.wm.Snapshot(context.Background())
@@ -55,6 +56,21 @@ func (e *Engine) BuildReceipt() Receipt {
 		NoOps:            append([]NoOpRecord(nil), e.noops...),
 		Editions:         append([]EditionRecord(nil), e.editions...),
 		Restart:          e.restart,
+		InterruptedBatches: func() []InterruptedBatchRecord {
+			if len(e.interruptedBatches) == 0 {
+				return nil
+			}
+			ids := make([]string, 0, len(e.interruptedBatches))
+			for id := range e.interruptedBatches {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			out := make([]InterruptedBatchRecord, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, e.interruptedBatches[id])
+			}
+			return out
+		}(),
 	}
 	r.Costs = e.buildCostLedger()
 	r.Digest = ""

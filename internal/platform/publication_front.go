@@ -264,7 +264,7 @@ var (
 
 // ListFrontStoriesInSection is ListFrontStories restricted to stories whose
 // attached section (the host scores file) is section; an empty section is
-// the unfiltered front list. A section that is not one of frontSections is
+// the unfiltered front list. A section that is not one of the legacy sections is
 // ErrInvalidFrontSection. The Opinion section is filtered in SQL by its
 // publish mode, so an empty or rare Opinion section does not walk the paper.
 //
@@ -423,7 +423,7 @@ func (s *Service) listFrontOpinion(ctx context.Context, og *ObjectGraphStore, li
 // after. With no scores file nothing has a section and the page is empty.
 func (s *Service) listFrontSection(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string, attachImportance bool) (*FrontPage, error) {
 	page := &FrontPage{Stories: []FrontStory{}}
-	scores := s.frontImportance.load(time.Now())
+	scores := s.frontImportance.load(s.frontNowTime())
 	if len(scores) == 0 {
 		return page, nil
 	}
@@ -523,7 +523,7 @@ func (s *Service) frontPublicationBatch(ctx context.Context, after *frontCursor,
 	done := s.store.retrievalTimer(retrievalFrontPublication)
 	shape := ""
 	defer func() { done(shape, len(out), err) }()
-	anchor := time.Now()
+	anchor := s.frontNowTime()
 	if after != nil {
 		anchor = time.Unix(after.UpdatedAt, 0).UTC()
 	}

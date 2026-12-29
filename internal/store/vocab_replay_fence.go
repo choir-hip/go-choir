@@ -235,13 +235,17 @@ func (s *Store) vocabReplayStaysFenced(ctx context.Context, prior *MigrationRepo
 		if progress != nil {
 			progress()
 		}
-		var kind, versionID, supersededBy string
+		var kind, ownerID, computerID, contentHash, versionID, supersededBy string
 		var body, metadata []byte
-		err := s.db.QueryRowContext(ctx, `SELECT h.object_kind, h.version_id, h.superseded_by, b.body, h.metadata FROM `+objectRowTables[0].Header+` h LEFT JOIN `+objectRowTables[0].Body+` b ON b.`+objectRowTables[0].Key+` = h.`+objectRowTables[0].Key+` WHERE h.canonical_id=?`, id).
-			Scan(&kind, &versionID, &supersededBy, &body, &metadata)
+		err := s.db.QueryRowContext(ctx, `SELECT h.object_kind, h.owner_id, h.computer_id, h.content_hash, h.version_id, h.superseded_by, b.body, h.metadata FROM `+objectRowTables[0].Header+` h LEFT JOIN `+objectRowTables[0].Body+` b ON b.`+objectRowTables[0].Key+` = h.`+objectRowTables[0].Key+` WHERE h.canonical_id=?`, id).
+			Scan(&kind, &ownerID, &computerID, &contentHash, &versionID, &supersededBy, &body, &metadata)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
+		if err != nil {
+			return false, fmt.Errorf("vocab replay fence: read %s: %w", id, err)
+		}
+		body, err = decodeSharedOGObjectBody(ctx, s.db, id, kind, ownerID, computerID, contentHash, metadata, body)
 		if err != nil {
 			return false, fmt.Errorf("vocab replay fence: read %s: %w", id, err)
 		}
@@ -255,16 +259,20 @@ func (s *Store) vocabReplayStaysFenced(ctx context.Context, prior *MigrationRepo
 		if progress != nil {
 			progress()
 		}
-		var id, kind, versionID, supersededBy string
+		var id, kind, ownerID, computerID, contentHash, versionID, supersededBy string
 		var body, metadata []byte
-		err := s.db.QueryRowContext(ctx, `SELECT h.canonical_id, h.object_kind, h.version_id, h.superseded_by, b.body, h.metadata FROM `+objectRowTables[1].Header+` h LEFT JOIN `+objectRowTables[1].Body+` b ON b.`+objectRowTables[1].Key+` = h.`+objectRowTables[1].Key+` WHERE h.tape_seq=? AND h.op_index=?`, pos.tapeSeq, pos.opIndex).
-			Scan(&id, &kind, &versionID, &supersededBy, &body, &metadata)
+		err := s.db.QueryRowContext(ctx, `SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.content_hash, h.version_id, h.superseded_by, b.body, h.metadata FROM `+objectRowTables[1].Header+` h LEFT JOIN `+objectRowTables[1].Body+` b ON b.`+objectRowTables[1].Key+` = h.`+objectRowTables[1].Key+` WHERE h.tape_seq=? AND h.op_index=?`, pos.tapeSeq, pos.opIndex).
+			Scan(&id, &kind, &ownerID, &computerID, &contentHash, &versionID, &supersededBy, &body, &metadata)
 		if errors.Is(err, sql.ErrNoRows) {
 			if retired {
 				continue // a replayed retire op removed it
 			}
 			return false, nil
 		}
+		if err != nil {
+			return false, fmt.Errorf("vocab replay fence: read %s %d/%d: %w", choirEventsTable, pos.tapeSeq, pos.opIndex, err)
+		}
+		body, err = decodeSharedOGObjectBody(ctx, s.db, id, kind, ownerID, computerID, contentHash, metadata, body)
 		if err != nil {
 			return false, fmt.Errorf("vocab replay fence: read %s %d/%d: %w", choirEventsTable, pos.tapeSeq, pos.opIndex, err)
 		}

@@ -1520,7 +1520,13 @@ func (rt *Handler) ResolveTextureActorOccurrence(ctx context.Context, ownerID, c
 			}
 			return o, TextureActorOccurrenceTerminal, nil
 		}
-		entries, memoryErr := rt.Store.ListRunMemoryEntries(ctx, o.OwnerID, o.RecoveryRunID)
+		var entries []types.RunMemoryEntry
+		var memoryErr error
+		if rt.Core != nil {
+			entries, memoryErr = rt.Core.ListRunMemoryEntries(ctx, o.OwnerID, o.RecoveryRunID)
+		} else {
+			entries, memoryErr = rt.Store.ListRunMemoryEntries(ctx, o.OwnerID, o.RecoveryRunID)
+		}
 		if memoryErr != nil {
 			return zero, "", fmt.Errorf("load Texture recovery run memory: %w", memoryErr)
 		}
