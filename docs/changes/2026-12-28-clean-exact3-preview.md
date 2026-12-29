@@ -1812,3 +1812,7 @@ Chromium and WebKit showed moving Gzhel blades while the catalog was
 held, then the first headline and no remaining launch surface when the
 real response arrived. Paper stayed healthy. Undo that release with
 `scripts/deploy-exact-web --site exact3 --rollback`.
+
+Browser Back to a bookmarked app must raise it each time the route becomes
+current. The entry id only gates cleanup on close. The phone fixture returns
+from Paper to Mail before opening Account. Live traversal unproved.

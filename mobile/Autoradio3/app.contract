@@ -1327,7 +1327,7 @@ component App:
   task leaveEntry when appEntry != "" && openedEntry == top(nav).id && (appEntry == "settings" ? !trayOpen : visibleAddresses.filter(a => a == entryArea).length == 0):
     after(1, clearEntry)
   action routeWindow:
-    if appEntry != "" && top(nav).id != openedEntry:
+    if appEntry != "":
       openedEntry = top(nav).id
       if appEntry == "settings":
         if !trayOpen:

@@ -88,6 +88,11 @@ try {
        if(name==='Mail'){
          await page.reload()
          await prompt.waitFor()
+         await id('bar-mark').click()
+         await id('menu-paper').click()
+         await id('paper-radio').waitFor()
+         await page.goBack()
+         await prompt.waitFor()
          await id('private-login-Mail').click()
          await id('account-login').waitFor()
          await id('menu-close').click()
