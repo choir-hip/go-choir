@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  let saves=0,approvals=0
+ const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
+ const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
@@ -60,6 +62,11 @@ export async function workspaceCheck(page,base){
    }
    if(p==='/api/email/drafts'&&r.request().method()==='POST'){
      saves++
+     if(saves===2){
+       saving.resolve()
+       await releaseSave.promise
+       return r.fulfill({status:201,json:{id:'draft1',version_hash:'first'}})
+     }
      const body=r.request().postDataJSON()
      assert.equal(body.reply_to_message_id,'m')
      assert.equal(body.text_body,'A private reply')
@@ -71,6 +78,8 @@ export async function workspaceCheck(page,base){
    }
    if(p==='/api/email/drafts/lost/approval-email'){
      approvals++
+     approving.resolve()
+     await releaseApproval.promise
      return r.abort()
    }
    if(p==='/api/email/drafts/draft1/approval-email'){
@@ -162,6 +171,13 @@ export async function workspaceCheck(page,base){
   await id('mail-drafts').click()
   await id('item-Mail-1').click()
   await id('approval-mail').click()
+  await approving.promise
+  computer='away'
+  await open('files')
+  await id('private-changed-Files').waitFor()
+  releaseApproval.resolve()
+  computer='c'
+  await open('mail')
   await id('approval-unknown').waitFor()
   await id('compose-mail').click()
   await id('cancel-mail').click()
@@ -202,10 +218,28 @@ export async function workspaceCheck(page,base){
   await id('private-changed-My notebook').click()
   await id('frame-My notebook').getByText('Could not open this item.',{exact:false}).waitFor()
   assert.equal(await id('body-My notebook').count(),0)
+  await open('mail')
+  await id('private-changed-Mail').click()
+  await id('compose-mail').click()
+  await id('mail-to').fill('to@example.invalid')
+  await id('mail-body').fill('Old account')
+  await id('save-mail').click()
+  await saving.promise
   owner='next'
   await open('files')
   await id('item-Files-0').filter({hasText:'Notes'}).waitFor()
   assert.equal(await id('body-Mail').count(),0)
+  await open('mail')
+  await id('compose-mail').click()
+  await id('mail-body').fill('New account')
+  const readback=page.waitForResponse(r=>r.url().endsWith('/drafts/draft1'))
+  releaseSave.resolve()
+  await readback
+  await open('files')
+  await open('mail')
+  assert.equal(await id('mail-body').inputValue(),'New account')
+  assert.equal(saves,2)
+  assert.equal(approvals,2)
   owner=''
   await open('files')
   await id('private-signin-Files').waitFor()

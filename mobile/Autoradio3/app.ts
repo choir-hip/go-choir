@@ -326,6 +326,7 @@ export async function addFile(owner:string,computer:string,area:string,key:strin
 }
 
 import {mailWrite} from './mail-write.ts'
-export async function mailAction(owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string):Promise<{state:string,id:string,version:string}>{
-  return mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply)
+export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
+  const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply)
+  return {attempt,owner,computer,...result}
 }

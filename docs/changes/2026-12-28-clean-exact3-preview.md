@@ -1139,3 +1139,11 @@ starting another draft could erase the unknown outcome of an approval
 email. Check both before release. Keep the request record separate from
 the editor, scoped to owner and immutable draft version for this tab.
 Do not infer recipient delivery from an approval email.
+
+### Mail completion across a scope change (red, rollback by revert)
+
+Clearing a composer cannot cancel a dispatched write. An older result
+could otherwise replace another account's local text. Bind each completion
+to its attempt, owner and computer. Protect drafts and approval requests,
+leave server authority, delivery and grants unchanged. Intercept delayed
+writes across switches and count requests. No real email or live acceptance.

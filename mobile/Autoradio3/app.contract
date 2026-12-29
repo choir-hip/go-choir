@@ -210,7 +210,7 @@ type CopyResult = { id: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
-type MailReceipt = { state: string, id: string, version: string }
+type MailReceipt = { attempt: number, owner: string, computer: string, state: string, id: string, version: string }
 type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
@@ -770,11 +770,16 @@ component App:
   state approvals: ApprovalVisit[] = []
   state requesting = false
   state approvalOwner = ""
+  state approvalComputer = ""
+  state approvalAttempt = 0
+  state mailAttempt = 0
   mutation approvalReply as shape MailReceipt
   mutation receipt as shape MailReceipt
   derive mailBound = mailOwner != "" && mailOwner == currentOwner && mailComputer == confirmedComputer && !checkingScope
-  derive mailOutcome = failed(receipt) ? "unknown" : (receipt?.state ?? "")
+  derive receiptMatches = (receipt?.attempt ?? -1) == mailAttempt && (receipt?.owner ?? "") == mailOwner && (receipt?.computer ?? "") == mailComputer
+  derive mailOutcome = failed(receipt) ? "unknown" : (receiptMatches ? (receipt?.state ?? "") : "")
   action clearMail:
+    mailAttempt = mailAttempt + 1
     composing = false
     mailDiscard = false
     mailOwner = ""
@@ -813,7 +818,9 @@ component App:
   action saveMail:
     if composing && mailBound && !pending(receipt) && mailOutcome != "unknown" && mailOutcome != "saved":
       mailDiscard = false
-      send receipt = mailAction(mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply)
+      let ticket = mailAttempt + 1
+      mailAttempt = ticket
+      send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply)
   action revealDraft:
     if mailBound && mailOutcome == "saved":
       privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
@@ -821,6 +828,8 @@ component App:
   task savedMail when composing && mailBound && mailOutcome == "saved" && !pending(receipt) && privateWindows.filter(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer).length > 0:
     after(1, revealDraft)
   action forgetApprovals:
+    approvalAttempt = approvalAttempt + 1
+    approvalComputer = ""
     approvals = []
     requesting = false
     approvalOwner = ""
@@ -828,7 +837,8 @@ component App:
   task changedApprover when approvalOwner != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != approvalOwner)):
     after(1, forgetApprovals)
   action finishApproval:
-    let outcome = failed(approvalReply) ? "unknown" : (approvalReply?.state ?? "unknown")
+    let matches = (approvalReply?.attempt ?? -1) == approvalAttempt && (approvalReply?.owner ?? "") == approvalOwner && (approvalReply?.computer ?? "") == approvalComputer
+    let outcome = failed(approvalReply) || !matches ? "unknown" : (approvalReply?.state ?? "unknown")
     approvals = approvals.map(v => v.status == "pending" ? ApprovalVisit(owner=v.owner, id=v.id, version=v.version, status=outcome) : v)
     requesting = false
   task approvalFinished when requesting && !pending(approvalReply):
@@ -838,7 +848,10 @@ component App:
       requesting = true
       approvalOwner = currentOwner
       approvals = approvals.filter(v => v.owner == currentOwner && v.id != id).concat([ApprovalVisit(owner=currentOwner, id=id, version=version, status="pending")])
-      send approvalReply = mailAction(currentOwner, confirmedComputer, id, version, "", "", "", "")
+      let ticket = approvalAttempt + 1
+      approvalAttempt = ticket
+      approvalComputer = confirmedComputer
+      send approvalReply = mailAction(ticket, currentOwner, confirmedComputer, id, version, "", "", "", "")
   mutation extracted as shape CopyResult
   state copyKey = ""
   state copyArea = ""
