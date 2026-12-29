@@ -1,3 +1,4 @@
+import {documentPanels,type Panel} from './desk.ts'
 import {canon} from '../AutoradioLab/texture-body.ts'
 
 // The server projects text and citations, omitting inline Markdown marks
@@ -41,7 +42,7 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
-type Page={envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -115,7 +116,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
     }
     await verify()
     const illustrations:Plate[]=[]
-    const result:Page={reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
+    const result:Page={structured:false,panels:[],reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     if(area==='Computers'){
       const current=await computerPage(request,browserOrigin,owner,computer)
@@ -144,6 +145,12 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       if(typeof parent==='string'&&parent&&parent!==revision){
         segment(parent)
         result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
+      }
+      if(rev.body_doc && rev.body_doc.schema!=='choir.texture_doc.v1'){
+        result.structured=true
+        result.panels=documentPanels(rev.body_doc.schema,rev.body_doc.doc?.content,false)
+        if(!result.panels.length)result.body=rev.content
+        return
       }
       result.body=editorText(rev)
       result.preview=markdown(result.body)

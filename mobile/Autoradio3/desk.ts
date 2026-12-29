@@ -27,36 +27,8 @@ export function deskPage(raw:unknown,now:number){
    ['Architecture',v.archClaims,[],v.archGraphs,v.archScenes]
  ] as const){
    for(const block of claims)for(const row of block.rows)rows.push(panel(section,'claim',row.claim))
-   for(const chart of charts){
-     const p=panel(section,'chart',chart.caption)
-     p.block=chart.block
-     p.items=chart.points.map(pt=>({id:pt.series,target:'',focus:[],label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail.endsWith(': '+pt.value)?pt.detail.slice(0,-pt.value.length-2):pt.detail}))
-     // Counts and elapsed time have no common quantitative axis.
-     if(!chart.points.some(pt=>pt.axis==='FreshMin')||chart.points.length===1){
-       p.bars=chart.bars
-       p.lines=chart.lines
-       p.dots=chart.dots
-     }
-     rows.push(p)
-   }
-   for(const graph of graphs){
-     const p=panel(section,'graph',graph.caption)
-     const index=new Map(graph.nodes.map((node,i)=>[node.id,i]))
-     p.block=graph.block
-     p.items=graph.nodes.map(node=>({id:node.id,target:'',focus:[],label:node.label,value:node.status==='neutral'?node.group:node.status,detail:node.detail.replace(node.label+' (neutral): ','')}))
-     for(const edge of graph.edges){
-       const from=index.get(edge.from),to=index.get(edge.to)
-       if(from===undefined||to===undefined)continue
-       p.edges.push({from,to,path:connector(from,to),relation:edge.relation})
-     }
-     rows.push(p)
-   }
-   for(const scene of scenes){
-     const p=panel(section,'scene',scene.caption)
-     p.block=scene.block
-     p.items=scene.cues.map((c,i)=>({id:c.id,target:c.target,focus:c.focus,label:'Step '+(i+1),value:'',detail:c.words}))
-     rows.push(p)
-   }
+   rows.push(...visualPanels(section,{charts:[...charts],graphs:[...graphs],scenes}))
+
  }
  return {rows,stale:v.stale,measured:v.measuredAt}
 }
@@ -111,4 +83,87 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
    }catch{ /* No cached private data on refusal or session loss. */ }
  }
  return load(false)
+}
+
+
+import {publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
+function visualPanels(section:string,{charts,graphs,scenes}:Pick<V4ViewOut,'charts'|'graphs'|'scenes'>){
+ const rows:Panel[]=[]
+   for(const chart of charts){
+     const p=panel(section,'chart',chart.caption)
+     p.block=chart.block
+     p.items=chart.points.map(pt=>({id:pt.series,target:'',focus:[],label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail.endsWith(': '+pt.value)?pt.detail.slice(0,-pt.value.length-2):pt.detail}))
+     // Counts and elapsed time have no common quantitative axis.
+     if(!chart.points.some(pt=>pt.axis==='FreshMin')||chart.points.length===1){
+       p.bars=chart.bars
+       p.lines=chart.lines
+       p.dots=chart.dots
+     }
+     rows.push(p)
+   }
+   for(const graph of graphs){
+     const p=panel(section,'graph',graph.caption)
+     const index=new Map(graph.nodes.map((node,i)=>[node.id,i]))
+     p.block=graph.block
+     p.items=graph.nodes.map(node=>({id:node.id,target:'',focus:[],label:node.label,value:node.status==='neutral'?node.group:node.status,detail:node.detail.replace(node.label+' (neutral): ','')}))
+     for(const edge of graph.edges){
+       const from=index.get(edge.from),to=index.get(edge.to)
+       if(from===undefined||to===undefined)continue
+       p.edges.push({from,to,path:connector(from,to),relation:edge.relation})
+     }
+     rows.push(p)
+   }
+   for(const scene of scenes){
+     const p=panel(section,'scene',scene.caption)
+     p.block=scene.block
+     p.items=scene.cues.map((c,i)=>({id:c.id,target:c.target,focus:c.focus,label:'Step '+(i+1),value:'',detail:c.words}))
+     rows.push(p)
+   }
+ return rows
+}
+
+export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean):Panel[]{
+ if((schema!==V2_SCHEMA&&schema!==V4_SCHEMA)||!Array.isArray(nodes))return []
+ const raw=nodes.filter((n):n is Obj=>!!n&&typeof n==='object'&&!Array.isArray(n))
+ const content=visibleToAll?publicView(raw):raw
+ const seen=new Set<string>()
+ const ordered=content.map((node,i)=>{
+   const original=node.id||(node.attrs as Obj)?.id
+   let id=typeof original==='string'&&original?original:'block-'+i
+   while(seen.has(id))id+='-'
+   seen.add(id)
+   return {node,block:toTyped(node,id,schema)}
+ })
+ const typed=ordered.map(row=>row.block).filter((b):b is TypedBlock=>!!b)
+ const figures=new Map(visualPanels('',v4View(typed,'')).map(p=>[p.block,p]))
+ const rows:Panel[]=[]
+ function prose(n:Obj):string{
+   return typeof n.text==='string'?n.text:Array.isArray(n.content)?n.content.map(c=>c&&typeof c==='object'?prose(c):'').join(''):''
+ }
+ for(const {node,block:b} of ordered){
+   if(!b){
+     const text=prose(node)
+     if(text)rows.push(panel('',node.type==='heading'?'heading':'para','',text))
+     continue
+   }
+   const figure=figures.get(b.id)
+   if(figure){rows.push(figure);continue}
+   if(b.claims){
+     for(const r of b.claims.rows)rows.push(panel('','claim',r.claim,[r.verdict,r.as_of].filter(Boolean).join(' · ')))
+     continue
+   }
+   const row=panel('',b.type,'',typedText(b))
+   row.block=b.id
+   if(b.matrix){
+     const m=b.matrix
+     row.title=m.caption||''
+     row.detail=''
+     row.items=m.rows.map((r,i)=>({id:String(i),target:'',focus:[],label:r.cells[0]?.value+'',value:'',detail:r.cells.map((c,j)=>[m.columns[j]?.label,[c.value,c.unit,c.as_of].filter(x=>x!==undefined&&x!=='').join(' ')].join('  ')).join('\n')}))
+   }else if(b.timeline){
+     row.detail=''
+     row.items=b.timeline.events.map((e,i)=>({id:String(i),target:'',focus:[],label:[e.at,e.status,e.resolves_by].filter(Boolean).join(' · '),value:'',detail:e.text}))
+   }
+   rows.push(row)
+ }
+ return rows
 }

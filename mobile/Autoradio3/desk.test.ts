@@ -59,3 +59,13 @@ test('Texture panels keep directed edges, selectable values and scene steps',()=
  expect(rows.find(r=>r.kind==='chart')!.items[0].value).not.toBe('')
  expect(rows.find(r=>r.kind==='scene')!.items[0].detail).not.toMatch(/^\[/)
 })
+
+import {documentPanels} from './desk.ts'
+test('public documents filter claims before building ordered graphics',()=>{
+ const nodes=[{type:'claims',id:'claims',rows:[{claim:'Secret',verdict:'unsupported'},{claim:'Visible',verdict:'supported'}]},chart]
+ const view=documentPanels('choir.texture_doc.v4',nodes,true)
+ expect(view.map(v=>v.kind)).toEqual(['claim','chart'])
+ expect(JSON.stringify(view)).not.toContain('Secret')
+ expect(view[1].bars.length).toBe(2)
+ expect(documentPanels('choir.texture_doc.v2',nodes,false).filter(v=>v.kind==='claim')).toHaveLength(2)
+})

@@ -421,7 +421,7 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,snippet:string,stamp:string,unread:boolean}[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,snippet:string,stamp:string,unread:boolean}[]}>{
   try{
     const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
@@ -440,7 +440,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
     }
     return {...view,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
-  catch{return {slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'
@@ -471,7 +471,7 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
 
-import {readDesk,liveDesk,type Panel} from './desk.ts'
+import {readDesk,liveDesk,documentPanels,type Panel} from './desk.ts'
 export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
   return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
 }
@@ -541,4 +541,15 @@ export function presentVideo(id:string,start:number){
 import {latestEpisodes} from './shows.ts'
 export async function followedEpisodes(following:{feed:string,title:string,author:string}[],active:boolean){
  return latestEpisodes(active?following:[])
+}
+
+// Exact projects v1 paragraph fields only. Read the immutable public revision
+// for open-ended Texture nodes and reject any different projection.
+export async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
+  if(!publicationRoute.test(bare)||!Number.isSafeInteger(revision)||revision<1||permalink!==bare+'/v'+revision||!version||!projection)throw Error('Invalid revision')
+  const response=await fetch('/api/platform/publications/resolve?route='+encodeURIComponent(permalink),{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
+  if(response.status!==200)throw Error('Unavailable revision')
+  const view=await response.json()
+  if(view?.route?.bare!==bare||view.route.permalink!==permalink||view.version?.id!==version||view.version.revision!==revision||view.version.projection_hash!==projection||view.artifact?.body_doc?.schema!==schema)throw Error('Revision changed')
+  return documentPanels(schema,view.artifact.body_doc.doc?.content,true)
 }

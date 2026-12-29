@@ -1878,3 +1878,9 @@ Radio window bypassed routing from Shows search. Exercise end → line and
 Shows → search → Radio → reload. Reuse the replay path with the requested
 line and dispatch named destinations before generic window focus. Revert
 to undo. The signed-out field geometry check follows the shorter copy.
+
+Neon's typed document fixtures exposed one shared cause. Flattening every
+document to prose loses charts and lets the editor attempt unsupported
+writes. Exercise ordered public charts, private read-only charts, hidden
+claim removal and the existing v1 autosave path. Reuse Exact's document
+projection and the Desk panels. Presentation only, revert to undo.

@@ -2,6 +2,8 @@
 // not inherit a prior reader. Untrusted mail markup must remain inert.
 import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
+import {readFileSync as readChart} from 'node:fs'
+const diagram={schema:'choir.texture_doc.v4',doc:{content:[JSON.parse(readChart(new URL('./desk-chart.test.json',import.meta.url)))]}}
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  const printing=await page.context().browser().newPage()
@@ -74,7 +76,7 @@ export async function workspaceCheck(page,base){
      return r.fulfill({json:{route:{path:route,state:'active',bare:'/pub/texture/東京-1',permalink:route},
        publication:{title:'Tokyo',kind:'story',state:'published',id:'tokyo',slug:'東京-1'},
        version:{revision:2,id:'rev',content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},
-       citations:[],references:[],artifact:{manifest_id:'test',media_type:'text/plain',render_model:[],content:'Story',body_doc:{schema:'choir.texture_doc.v1'}}}})
+       citations:[],references:[],artifact:{manifest_id:'test',media_type:'text/plain',render_model:[],content:'Story',body_doc:diagram}}})
    }
    if(p==='/auth/session'&&owner==='offline')return r.abort()
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
@@ -354,6 +356,9 @@ export async function workspaceCheck(page,base){
   await id('back-Activity').click()
   await id('item-Activity-1').click()
   await id('reader-title').filter({hasText:'Tokyo'}).waitFor()
+  await id('texture-chart').filter({hasText:'Temperature'}).waitFor()
+  await id('texture-chart').getByText('Morning').click()
+  await id('desk-expanded').waitFor()
   await id('reader-close').click()
   await id('item-Activity-1').waitFor()
   await page.waitForFunction(()=>document.activeElement?.dataset.testid==='item-Activity-1')
@@ -394,7 +399,15 @@ export async function workspaceCheck(page,base){
   assert.ok(await notebook.evaluate(el=>{el.scrollTop=450;return el.scrollTop>400&&el.scrollWidth===el.clientWidth}))
   note.content=short
   assert.ok(await notebook.evaluate(el=>el.clientHeight>550 && !el.innerText.includes('# Notebook')))
+  responses['/api/texture/documents'].documents.push({doc_id:'weather',title:'Weather'})
+  responses['/api/texture/documents/weather']={doc_id:'weather',title:'Weather',current_revision_id:'degrees'}
+  responses['/api/texture/revisions/degrees']={doc_id:'weather',revision_id:'degrees',body_doc:diagram,content:'Fallback'}
   await open('textures')
+  await id('item-Textures-1').click()
+  await id('body-Textures').getByTestId('texture-chart').getByText('Evening').waitFor()
+  assert.equal(await id('body-Textures').getByTestId('texture-source').count(),0)
+  responses['/api/texture/documents'].documents.pop()
+  await id('back-Textures').click()
   await id('item-Textures-0').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
   await id('item-Textures-0').filter({hasText:'Previous'}).click()
