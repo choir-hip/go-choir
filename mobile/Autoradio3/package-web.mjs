@@ -160,6 +160,7 @@ export function scopedHTML(input) {
 [data-testid="source-paint"] [data-testid="coat-undercoat"]{fill:var(--field-under)!important}
 [data-testid="source-paint"] [data-testid="coat-halo"]{fill:var(--field-halo)!important}
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
+[data-testid="radio-axis-view"]{mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 12px),transparent)}
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid="library-title"]{display:block!important;white-space:nowrap;text-overflow:ellipsis}
 [data-testid="paper-edition"]{container-type:inline-size;position:relative}

@@ -746,7 +746,7 @@ try {
    await page.route('**/api/**',populated)
    await page.goto(base)
    await id('radio-next-6').waitFor()
-   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===422)
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===402)
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
    for(const tag of ['radio-play','radio-next','radio-speed','radio-next-play-0','radio-next-remove-0','bar-play']){
      check(await id(tag).evaluate(el=>{
@@ -759,6 +759,14 @@ try {
    for(const width of [320,390,430]){
      await page.setViewportSize({width,height:844})
      await page.waitForFunction(w=>document.querySelector('[data-testid=radio-page]').clientWidth===w,width)
+     check(await page.evaluate(()=>{
+       const rect=id=>document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect()
+       const axis=rect('radio-axis'), first=rect('radio-next-0'), last=rect('radio-next-6'), view=rect('radio-axis-view')
+       return ['radio-axis-prev','radio-axis-next','radio-next-all'].every(id=>{
+         const r=rect(id)
+         return Math.abs(r.top-axis.top)<1 && r.width>=44 && r.right<=axis.right+1
+       }) && first.width>=innerWidth-40 && first.top-view.top>=11 && view.bottom-last.bottom>=11
+     }), 'queue header stays on one line and end rows have room to fade at '+width)
      check(await id('radio-page').evaluate(el=>{
        el.scrollLeft=80
        return el.scrollLeft===0 && el.scrollWidth===el.clientWidth && document.documentElement.scrollWidth===innerWidth
