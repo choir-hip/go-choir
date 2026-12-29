@@ -24,6 +24,8 @@ type FrontFeed = {
   stories: FrontStory[],
 }
 
+type ShowEntry = { title: string, feed: string, author: string }
+
 type ClipStory = {
   route: string,
   version: number,
@@ -231,6 +233,7 @@ source resolveStory(encoded: string) -> Resolved:
 
 routes nav:
   home "/"
+    shows "/shows"
     paper "/paper" ?section: string = "" & cursor: string = "" identity
     reader "/read" ?page: string = ""
 
@@ -640,7 +643,7 @@ component App:
   state closedPaper = 0
   state focusRequested = false
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address))
+  derive visibleAddresses = stack(nav).filter(e => (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address))
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -651,7 +654,7 @@ component App:
     elif desktop:
       focus(`adjust-${frontWindow}`)
     else:
-      focus(frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? "reader-close" : `kept-${frontWindow}`)))
+      focus(frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? "reader-close" : `kept-${frontWindow}`)))
     focusRequested = false
   task focusAfterMount when focusRequested && !trayOpen:
     after(1, focusWindow)
@@ -678,6 +681,8 @@ component App:
       radioHidden = true
       if playing:
         togglePlay()
+    elif address == "shows":
+      closedShows = showsEntryId
     elif address == "reader":
       closeReader()
     elif address == "paper":
@@ -696,6 +701,77 @@ component App:
   resource slowDevice = slowMotionHost() as shape bool else empty()
   derive reduced = viewport.prefersReducedMotion || slowDevice
   derive current = trackAt(tracks, index)
+  state closedShows = 0
+  derive showsEntryId = match stack(nav).filter(e => e.name == "shows").at(-1) { case some(e) => e.id, case none => 0 }
+  derive showsOpen = showsEntryId != 0 && showsEntryId != closedShows
+  task skipClosedShows when top(nav).name == "shows" && !showsOpen:
+    after(1, popShows)
+  action popShows:
+    if top(nav).name == "shows" && !showsOpen:
+      if depth(nav) > 1:
+        nav = back(nav)
+      else:
+        returnToRadio()
+  state showText = ""
+  state showQuery = ""
+  state feed = ""
+  state showTitle = ""
+  state episodeID = ""
+  state following: ShowEntry[] = [] persist
+  state listening: ReaderPlace[] = [] persist
+  resource directory = findShows(showQuery, showsOpen && feed == "") as shape ShowEntry[] else empty()
+  resource episodes = showEpisodes(showsOpen ? feed : "") as shape Track[] else empty()
+  derive follows = following.filter(row => row.feed == feed).length > 0
+  derive fullEpisode = current.record.startsWith("episode:")
+  action editShowQuery(value: string):
+    showText = value
+  action searchShows:
+    if showQuery == showText.trim():
+      refresh directory
+    else:
+      showQuery = showText.trim()
+  action launchShows:
+    closeMenu()
+    raiseWindow("shows")
+    closedShows = 0
+    if showsEntryId == 0:
+      nav = push(nav, path("shows"))
+  action selectShow(url: string, title: string):
+    feed = url
+    showTitle = title
+    episodeID = ""
+  action selectEpisode(id: string):
+    episodeID = id
+  action toggleFollow:
+    if follows:
+      following = following.filter(row => row.feed != feed)
+    else:
+      following = following.concat([ShowEntry(feed=feed, title=showTitle, author="")])
+  action retryEpisodes:
+    refresh episodes
+  action leaveShows:
+    dismissWindow("shows")
+  action addEpisode(item: Track, now: bool):
+    if item.record != "":
+      if hasTrack && current.id == item.id:
+        if now && !playing:
+          togglePlay()
+      else:
+        let next = tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id))
+        if now:
+          if sounded:
+            heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
+          elapsed = 0
+          duration = 0
+          error = ""
+          sounded = false
+          status = "Starting"
+          playSeq = playSeq + 1
+          playing = true
+          index = hasTrack ? index + 1 : 0
+        tracks = next
+        seeded = true
+
   derive upcoming = tracks.slice(index + 1)
   derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
@@ -703,7 +779,7 @@ component App:
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
   derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
-  derive clipLength = cutReady ? cut.seconds : max(0, current.end - current.start)
+  derive clipLength = fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)
   derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
@@ -951,7 +1027,8 @@ component App:
 
   action removeUpcoming(at: number, story: Track):
     if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
-      removedRoutes = removedRoutes.concat([story.route])
+      if !story.record.startsWith("episode:"):
+        removedRoutes = removedRoutes.concat([story.route])
       if upcoming.length == 1:
         browseFocus = true
       elif at + 1 == shownRows.length && shownRows.length < upcoming.length:
@@ -1013,7 +1090,7 @@ component App:
       playSeq = playSeq + 1
 
   action readSummary:
-    if status == "Failed" && current.record != "":
+    if status == "Failed" && current.record != "" && !fullEpisode:
       retryTrack()
       tracks = tracks.slice(0, index).concat([summaryOf(current)]).concat(upcoming)
 
@@ -1036,12 +1113,19 @@ component App:
       elapsed = target
 
   action onTime(seconds: number):
+    if fullEpisode && seconds > 0 && floor(seconds) != floor(savedTop(listening, current.id)):
+      let recentEpisodes = listening.filter(place => place.page != current.id).concat([ReaderPlace(page=current.id, top=seconds)])
+      listening = recentEpisodes.length > 12 ? recentEpisodes.slice(recentEpisodes.length - 12) : recentEpisodes
     elapsed = seconds
 
   action onDuration(seconds: number):
+    if fullEpisode && duration == 0 && seconds > 0 && savedTop(listening, current.id) > 0:
+      fastSeek("radio-audio", min(savedTop(listening, current.id), max(0, seconds - 1)))
     duration = seconds
 
   action onEnded:
+    if fullEpisode:
+      listening = listening.filter(place => place.page != current.id)
     if playing:
       advance(true)
 
@@ -1122,9 +1206,17 @@ component App:
     else:
       nav = reset(nav, path("home"))
 
+  action details(story: Track):
+    if story.record.startsWith("episode:"):
+      selectShow(story.route, story.show)
+      episodeID = story.id
+      launchShows()
+    else:
+      openReader(story.route, story.clipVersion)
+
   action readRadioRow(story: Track):
     radioOrigin = story.id
-    openReader(story.route, story.clipVersion)
+    details(story)
 
   action readFront(page: string):
     paperOrigin = page
@@ -1217,8 +1309,72 @@ component App:
 
       main inert=trayOpen z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
-          if e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper):
-            DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          if (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
+            DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+              if e.name == "shows":
+                scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
+                  column width="100%" align-items="center" padding="20px 18px 164px" box-sizing="border-box":
+                    column width="100%" max-width=720 gap=14:
+                      row align-items="center" width="100%":
+                        text "Shows" class=theme.read font-size=34 font-weight=700 color=theme.fg flex=1
+                        button "Close" id="shows-close" press=leaveShows min-height=44 appearance="none" color=theme.accent
+                      if feed == "":
+                        row width="100%" align-items="center" gap=10:
+                          input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2
+                          button "Search" press=searchShows min-height=44 testId="search-shows" appearance="none" color=theme.accent
+                        if following.length > 0:
+                          text "Following on this device" class=theme.read font-size=21 color=theme.fg
+                          for show, i in following key=show.feed:
+                            button show.title press=selectShow(show.feed, show.title) testId=`followed-${i}` min-height=44 text-align="left" appearance="none" color=theme.accent
+                        text (showQuery == "" ? "Popular on Choir" : `Results for “${showQuery}”`) class=theme.read font-size=23 font-weight=600 color=theme.fg
+                        if pending(directory):
+                          text "Finding shows…" color=theme.muted
+                        elif failed(directory):
+                          button "Directory unavailable · Retry" press=searchShows min-height=44 color=theme.accent
+                        elif directory.length == 0:
+                          text "No shows found." color=theme.muted
+                        else:
+                          for show, i in directory key=show.feed:
+                            button press=selectShow(show.feed, show.title) testId=`show-${i}` width="100%" min-height=48 appearance="none":
+                              column width="100%" align-items="start" gap=5 padding="12px 0" border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
+                                text show.title class=theme.read font-size=21 font-weight=600 text-align="left" color=theme.fg
+                                if show.author != "":
+                                  text show.author font-size=15 color=theme.muted
+                      else:
+                        row align-items="center" width="100%" gap=12:
+                          button "‹ All shows" press=selectShow("", "") min-height=44 color=theme.accent appearance="none"
+                          box flex=1
+                          button (follows ? "Unfollow" : "Follow") press=toggleFollow testId="follow-show" min-height=44 color=theme.accent appearance="none"
+                        text showTitle class=theme.read font-size=26 font-weight=700 color=theme.fg
+                        if pending(episodes):
+                          text "Loading episodes…" color=theme.muted
+                        elif failed(episodes):
+                          text "The publisher’s feed couldn’t be read here." color=theme.fg
+                          button "Retry feed" press=retryEpisodes min-height=44 color=theme.accent
+                          link "Open original feed ↗" href=feed target="_blank" rel="noopener noreferrer" color=theme.accent
+                        elif episodes.length == 0:
+                          text "No episodes in this feed." color=theme.muted
+                        elif episodeID == "" || episodes.filter(t => t.id == episodeID).length == 0:
+                          for item, i in episodes key=item.id:
+                            button press=selectEpisode(item.id) testId=`show-episode-${i}` min-height=48 width="100%" appearance="none":
+                              column width="100%" align-items="start" gap=6 padding="12px 0" border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
+                                text item.title class=theme.read font-size=19 text-align="left" color=theme.fg
+                                text (item.record == "" ? "Unavailable" : (savedTop(listening, item.id) > 0 ? `Resume at ${clock(savedTop(listening, item.id))}` : (item.end > 0 ? clock(item.end) : "Listen"))) font-size=14 color=theme.muted
+                        else:
+                          button "‹ Episodes" press=selectEpisode("") testId="episode-back" min-height=44 color=theme.accent appearance="none"
+                          for item in episodes.filter(t => t.id == episodeID) key=item.id:
+                            text item.title class=theme.read font-size=24 font-weight=600 color=theme.fg
+                            if item.record == "":
+                              text "No secure audio is available for this episode." testId="episode-unavailable" color=theme.muted
+                            else:
+                              row gap=14 flex-wrap="wrap":
+                                button (current.id == item.id && playing ? "Playing" : (savedTop(listening, item.id) > 0 ? "Resume" : "Play")) press=addEpisode(item, true) testId="play-episode" min-height=44 color=theme.accent appearance="none"
+                                if current.id != item.id:
+                                  button (upcoming.filter(t => t.id == item.id).length > 0 ? "Queued" : "Play next") press=addEpisode(item, false) testId="queue-episode" min-height=44 color=theme.accent appearance="none"
+                              if current.id == item.id && status == "Failed":
+                                text "Audio unavailable. Try again or choose another episode." testId="episode-error" color=theme.danger
+                            text item.dek class=theme.read font-size=17 line-height=1.5 color=theme.fg
+
               if e.name == "home":
                 scroll navigationKey=`${e.id}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
                   column width="100%" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
@@ -1272,7 +1428,7 @@ component App:
                               text "·" color=theme.muted aria-hidden=true
                               text (current.episodeTitle == "" ? "Public clip" : current.episodeTitle) font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 testId="radio-onair-show"
                               box flex=1
-                              text (current.record == "" ? `FRONT v${current.articleRevision}` : `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}`) font-family="ui-monospace" font-size=11 color=theme.accent2 testId="radio-clip-version"
+                              text (fullEpisode ? "EPISODE" : current.record == "" ? `FRONT v${current.articleRevision}` : `CLIP v${current.clipVersion} · FRONT v${current.articleRevision}`) font-family="ui-monospace" font-size=11 color=theme.accent2 testId="radio-clip-version"
                             text current.title class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.13 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
                             // Progress line and transport
                             column width="100%" gap=6:
@@ -1290,9 +1446,9 @@ component App:
                                 row min-height=44 padding="0px 8px" align-items="center" gap=6:
                                   text "Next →" font-family="system-ui" font-size=15 font-weight=600 color=theme.fg aria-hidden=true
                               box flex=1
-                              button press=openReader(current.route, current.clipVersion) testId="radio-onair-cta" id="read-story" aria-label=`Read story: ${current.title}` appearance="none" min-height=44:
+                              button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" min-height=44:
                                 row min-height=44 padding="0px 8px" align-items="center" gap=6:
-                                  text "Read story" font-family="system-ui" font-size=15 font-weight=600 color=theme.accent aria-hidden=true
+                                  text (fullEpisode ? "Episode" : "Read story") font-family="system-ui" font-size=15 font-weight=600 color=theme.accent aria-hidden=true
                                   text "↗" font-family="system-ui" font-size=15 color=theme.accent aria-hidden=true
 
                             row width="100%" align-items="center" justify-content="space-between" flex-wrap="wrap" gap=4 testId="radio-position-controls":
@@ -1315,7 +1471,7 @@ component App:
                               row gap=10 align-items="center" width="100%":
                                 text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color=theme.danger role="status" testId="radio-error" flex=1
                                 button "Try again" press=retryTrack testId="radio-retry-track"
-                              if current.record != "":
+                              if current.record != "" && !fullEpisode:
                                 button (current.dek == "" ? "Play headline" : "Play summary") press=readSummary testId="radio-read-summary"
                         else:
                           column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
@@ -1361,12 +1517,12 @@ component App:
                                 for item, n in shownRows key=item.id:
                                   row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
                                     text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
-                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
+                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
                                       column width="100%" gap=2 align-items="flex-start":
                                         if item.record == "":
                                           text (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) testId=`next-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=(n == 0 ? theme.accent : theme.muted) line-clamp=1
                                         else:
-                                          text `${item.show} · ${clock(item.end - item.start)}` font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
+                                          text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
                                         text item.title font-family="ui-serif" font-size="-exact-body" text-align="left" font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
                                     row flex-shrink=0 align-items="center":
                                       button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" width=44 height=44 padding=0:
@@ -1391,10 +1547,10 @@ component App:
                                   column width="100%" box-sizing="border-box" padding=(colorField ? "4px 6px" : "4px 14px") gap=0:
                                     for item, n in heard key=item.id:
                                       row width="100%" align-items="center" gap=8 min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
-                                        button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}. ${item.record == "" ? item.episodeTitle : "Excerpt"}${item.show == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
+                                        button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}. ${item.record == "" ? item.episodeTitle : (item.record.startsWith("episode:") ? "Episode" : "Excerpt")}${item.show == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
                                           row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
                                             column flex=1 min-width=0 gap=2 align-items="flex-start":
-                                              text `${item.record == "" ? (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) : "Excerpt"}${item.show == "" ? "" : " · " + item.show}` testId=`heard-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
+                                              text `${item.record == "" ? (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) : (item.record.startsWith("episode:") ? "Episode" : "Excerpt")}${item.show == "" ? "" : " · " + item.show}` testId=`heard-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
                                               text item.title font-family="ui-serif" font-size="-exact-subheadline" font-weight=600 width="100%" text-align="left" color=theme.fg line-clamp=1
                                             text "Played" font-family="system-ui" font-size="-exact-footnote" color=theme.muted flex-shrink=0
                                             svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
@@ -1629,7 +1785,7 @@ component App:
                                 row width="100%" align-items="center":
                                   link href="https://choir.news/exact/p/imported" target="_blank" rel="noopener noreferrer" aria-label="Imported documents, opens full client in a new tab" text-decoration="none" testId="menu-imported" flex=1 min-width=0:
                                     LauncherIcon(slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
-                                  link href="https://choir.news/exact/p/shows" target="_blank" rel="noopener noreferrer" aria-label="Shows, opens full client in a new tab" text-decoration="none" testId="menu-podcasts" flex=1 min-width=0:
+                                  button appearance="none" press=launchShows aria-label="Shows" testId="menu-podcasts" flex=1 min-width=0:
                                     LauncherIcon(slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
                                   button appearance="none" press=showSettings aria-label="Settings" testId="menu-settings" flex=1 min-width=0:
                                     LauncherIcon(slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)

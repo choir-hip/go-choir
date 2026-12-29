@@ -830,3 +830,19 @@ Enter to Browse Paper at 1892 ms and focused Paper at 1900 ms. The new
 window was still inert. Raise it with the navigation change and let an
 immediate queue action supersede deferred page focus. Assert the first
 mounted queue control is interactive and receives the key itself.
+
+### Shows inside the clean client
+
+The Shows tile previously opened Exact 2. The clean route browses popular
+shows, searches the directory, follows shows locally and reads publisher
+feeds with the shared parser. Full episodes use the single player and queue.
+The browser fixture verifies a follow across reload, unavailable media,
+queueing without a media request and playback resuming after reload.
+Publisher CORS, live audio, account sync, video and device proof remain open.
+Revert this change and restore the previous preview with
+scripts/deploy-exact-web --site exact3 --rollback.
+
+Review found that a covered Shows route could lose resources, duplicate on
+relaunch or close Paper instead. A publisher could also hold the loader
+indefinitely or exhaust memory before parsing. Exercise stacked close and
+relaunch, cancellation, declared and chunked oversized responses.
