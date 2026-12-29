@@ -798,3 +798,11 @@ The Web projector has no transitionend action. Observe computed opacity on
 the retained sheet and return its visit to Exact after a zero frame. A
 reopened visit cannot be retired by an older result. Native keeps authored
 timing. The release check now repeats same-mark dismissal four more times.
+
+Review exposed a boundary problem. The browser alone can report painted
+opacity, but the shared app must also compile without a DOM and complete
+when observation fails. Keep the retirement decision in Exact. Stage the
+browser observer only for Web and use the native frame path for missing,
+failed or stalled observations. Check the native stage for accidental DOM
+access and repeat the Chromium exit under CPU throttling. This replaces
+the native wall timer. An observation failure proves cleanup only.

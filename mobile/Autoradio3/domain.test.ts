@@ -185,6 +185,11 @@ test('release stage resolves the real clip and narration imports within its root
   try {
     const root = join(temp, 'app');
     execFileSync('bash', [join(import.meta.dir, 'stage-app.sh'), root]);
+    expect(readFileSync(join(root,'app.ts'),'utf8')).not.toContain('document.querySelector')
+    expect(readFileSync(join(root,'tray-host.ts'),'utf8')).not.toContain('document')
+    const web=join(temp,'web')
+    execFileSync('bash',[join(import.meta.dir,'stage-app.sh'),web,'web'])
+    expect(readFileSync(join(web,'tray-host.ts'),'utf8')).toContain("hasAttribute('inert')")
     // Bun resolves .ts suffixes that the pinned native compiler rejects.
     for (const name of readdirSync(root).filter(file => file.endsWith('.ts'))) {
       expect(readFileSync(join(root, name), 'utf8')).not.toMatch(/['"]\.{1,2}\/[^'"\n]+\.ts['"]/);
@@ -199,3 +204,22 @@ test('release stage resolves the real clip and narration imports within its root
     rmSync(temp, {recursive:true, force:true});
   }
 });
+
+test('a compositor stuck running at time zero returns to shared cleanup',async()=>{
+  const {paintedVisit}=await import('./tray-web.ts')
+  const transition={playState:'running',transitionProperty:'opacity',currentTime:0,effect:{getComputedTiming:()=>({endTime:200})}}
+  let tick=0
+  const sheet={isConnected:true,hasAttribute:(name:string)=>name==='inert',getAnimations:()=>[transition]}
+  const host={document:{querySelector:()=>sheet},requestAnimationFrame:(fn:(n:number)=>void)=>{tick+=50;if(tick>1000)throw Error('wedged');fn(tick)},getComputedStyle:()=>({opacity:'1'})}
+  const prior=Object.getOwnPropertyDescriptors(globalThis)
+  try{
+    Object.assign(globalThis,host)
+    expect(await paintedVisit(7)).toBe(-1)
+    expect(tick).toBeGreaterThanOrEqual(250)
+  }finally{
+    for(const key of Object.keys(host)){
+      if(prior[key])Object.defineProperty(globalThis,key,prior[key])
+      else Reflect.deleteProperty(globalThis,key)
+    }
+  }
+})

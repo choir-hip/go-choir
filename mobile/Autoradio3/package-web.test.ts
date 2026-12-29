@@ -51,7 +51,9 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
   const tray=staged.split('\n').find((line:string)=>line.includes('testId="appearance-menu"'))
   expect(tray).not.toContain('-exact-exit-animation')
   expect(staged).toContain('fadedVisit == trayVisit')
-  expect(staged).toContain('after((reduced ? 120 : 200), finishFade)')
+  expect(staged).toContain('every(frame, fallbackFade)')
+  expect(staged).toContain('failed(fadedVisit)')
+  expect(staged).toContain('trayFirstFrame + (reduced ? 120 : 200)')
   for(const name of ['tRiseIn','tRiseOut','tFadeIn','tFadeOut']){
    const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
    expect(staged).toContain('keyframes '+name+':\n'+frame)

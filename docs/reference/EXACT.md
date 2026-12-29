@@ -1434,3 +1434,9 @@ In the preview, browser Back after replacing a reader and its Paper
 section with the front can yield multiple Paper entries. Select the
 last Paper entry by numeric id for both the displayed list and its
 route parameters. Keep it mounted beneath the reader.
+
+For the Autoradio3 launcher, build-web.sh selects the browser-only tray
+observer when staging. The default native stage has no DOM observer.
+Shared Exact owns the visit, cancellation and frame fallback. A failed
+observation cannot certify a paint. The Web release checks the actual
+transition and settled pixels separately.

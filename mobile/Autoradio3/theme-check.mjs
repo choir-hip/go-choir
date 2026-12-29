@@ -18,6 +18,10 @@ try {
  async function observeExit(){
    await id('appearance-menu').evaluate(sheet=>{
      window.exitCompleted=false
+     window.exitCancelled=false
+     sheet.addEventListener('transitioncancel',event=>{
+       if(event.target===sheet && event.propertyName==='opacity' && sheet.hasAttribute('inert'))window.exitCancelled=true
+     })
      sheet.addEventListener('transitionend',event=>{
        if(event.target===sheet && event.propertyName==='opacity' && sheet.inert){
          window.exitCompleted=sheet.isConnected && Number(getComputedStyle(sheet).opacity)===0
@@ -25,7 +29,7 @@ try {
      })
    })
  }
- const checkExit=async()=>check(await page.evaluate(()=>window.exitCompleted),'tray reaches zero opacity before retirement')
+ const checkExit=async()=>check(await page.evaluate(()=>window.exitCompleted && !window.exitCancelled),'tray reaches zero opacity before retirement')
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
  page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
@@ -60,15 +64,19 @@ try {
    const copies=await page.locator('[data-exact-leaving], [data-testid="appearance-menu"]').count()
    console.log('Paper dismissal', {copies,identical:after.equals(before)})
    check(copies===0 && after.equals(before),'desktop Paper pixels restored after Simplex dismissal')
+   const cpu=await page.context().newCDPSession(page)
    for(let i=0;i<4;i++){
      await id('bar-mark').click()
      await id('appearance-menu').waitFor()
      await page.waitForTimeout(320)
      await observeExit()
+     if(i===3)await cpu.send('Emulation.setCPUThrottlingRate',{rate:4})
      await id('bar-mark').click()
      await id('appearance-menu').waitFor({state:'detached'})
      await checkExit()
    }
+   await cpu.send('Emulation.setCPUThrottlingRate',{rate:1})
+   await cpu.detach()
    await page.setViewportSize({width:390,height:844})
  }
  await page.goto(base)

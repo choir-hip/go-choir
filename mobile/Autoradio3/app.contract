@@ -515,6 +515,8 @@ component App:
   state trayOpen = false
   state trayFading = false
   resource fadedVisit = trayPaintedOut(trayVisit) when trayFading && page.platform == "web" as shape number else empty()
+  state trayFirstFrame = -1
+  state trayZeroFrame = false
   state trayVisit = 0
   derive trayVisible = trayOpen || trayFading
   state trayClosedAt = -1000
@@ -737,13 +739,23 @@ component App:
   // Only a matching Web paint observation can retire the Web sheet.
   task retireWebTray when trayFading && page.platform == "web" && !pending(fadedVisit) && fadedVisit == trayVisit:
     after(1, finishFade)
-  task retireNativeTray when trayFading && page.platform != "web":
-    after(trayFadeMs, finishFade)
+  action fallbackFade:
+    if trayFading && !trayOpen:
+      if trayFirstFrame < 0:
+        trayFirstFrame = performanceNow()
+      elif trayZeroFrame:
+        finishFade()
+      elif performanceNow() >= trayFirstFrame + trayFadeMs:
+        trayZeroFrame = true
+  task retireUnobserved when trayFading && (page.platform != "web" || failed(fadedVisit) || (!pending(fadedVisit) && fadedVisit < 0)):
+    every(frame, fallbackFade)
 
   action closeMenu:
     // Animate the live field and retire it from shared state. A renderer
     // copy can outlive its animation and duplicate the SVG mask IDs.
     if trayOpen:
+      trayFirstFrame = -1
+      trayZeroFrame = false
       trayFading = true
     trayClosedAt = performanceNow()
     trayOpen = false

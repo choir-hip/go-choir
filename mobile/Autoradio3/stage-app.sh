@@ -16,3 +16,4 @@ for source in "$here"/{app,cut,briefing}.ts \
   sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z-]+)\\.ts(['\"])#\\1./\\3\\4#g" \
     "$source" >"$stage/${source##*/}"
 done
+cp "$here/tray-${2:-host}.ts" "$stage/tray-host.ts"
