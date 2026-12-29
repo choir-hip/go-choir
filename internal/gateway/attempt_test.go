@@ -1,0 +1,221 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/provider"
+)
+
+func readAttempts(t *testing.T, j *attemptJournal) []AttemptReceipt {
+	t.Helper()
+	data, err := os.ReadFile(j.file.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "PRIVATE") || strings.Contains(string(data), "Insufficient credits") {
+		t.Fatal("content in journal")
+	}
+	var rows []AttemptReceipt
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var r AttemptReceipt
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.CallID == "" || r.Sequence != uint64(len(rows)+1) || r.WriterID == "" {
+			t.Fatalf("identity %+v", r)
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func TestAttemptJev(t *testing.T) {
+	now := time.Now()
+	stub := &payStub{status: 200, body: `{"model":"jev-build","answer":"PRIVATE","usage":{"input_tokens":12,"output_tokens":0,"input_tokens_details":{"cached_tokens":3},"cost":0.000019992}}`}
+	tr, req := payTransport(t, stub, &now)
+	tr.attempts = newAttemptJournal(tr.receipts.path)
+	ctx := withHostDesk(withJevSite(context.Background(), httptest.NewRequest("POST", "/", nil)))
+	b, err := tr.Decide(ctx, "host:front-importance", req)
+	if err != nil || string(b) != stub.body {
+		t.Fatal(err)
+	}
+	stub.status, stub.body = 402, outOfCredit
+	for range 2 {
+		if _, err := tr.Decide(ctx, "host:front-importance", req); err == nil {
+			t.Fatal("expected failure")
+		}
+	}
+	rows := readAttempts(t, tr.attempts)
+	if len(rows) != 6 || stub.calls != 2 {
+		t.Fatalf("rows=%d hits=%d", len(rows), stub.calls)
+	}
+	for i := 0; i < 6; i += 2 {
+		if rows[i].Status != "admitted" || rows[i].CallID != rows[i+1].CallID {
+			t.Fatal(rows)
+		}
+	}
+	a, bad, held := rows[1], rows[3], rows[5]
+	if !a.Dispatched || a.Desk != "host" || a.ServedModel != "jev-build" || a.SelectedModel != jevModel || *a.InputTokens != 12 || *a.OutputTokens != 0 || *a.CachedInputTokens != 3 || a.CostUSD.String() != "0.000019992" {
+		t.Fatal(a)
+	}
+	if !bad.Dispatched || bad.HTTPStatus != 402 || bad.InputTokens != nil || bad.CostUSD != "" || held.Dispatched || held.ErrorClass != "held" {
+		t.Fatal(bad, held)
+	}
+	t.Logf("hits=%d dispatched=2 local=1", stub.calls)
+}
+
+func TestAttemptStreamAndAttribution(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + `{"model":"served","choices":[{"index":0,"delta":{"content":"PRIVATE"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":0}}}` + "\n\ndata: [DONE]\n\n"))
+	}))
+	defer up.Close()
+	p, err := provider.NewRiverProvider(provider.RiverConfig{APIKey: "PRIVATE", ModelID: riverStreamModel, BaseURL: up.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mp := provider.NewMultiProvider()
+	mp.Register("river", p)
+	reg := NewIdentityRegistry(time.Hour)
+	h := NewMultiHandlerWithRateLimit(reg, mp, nil)
+	h.SetInferenceJournal(&JevTransport{receipts: newJevReceiptWriter(filepath.Join(t.TempDir(), "legacy"))})
+	cred, _ := reg.IssueCredential("computer")
+	req := httptest.NewRequest("POST", "/provider/v1/inference", strings.NewReader(`{"provider":"river","model":"`+riverStreamModel+`","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"PRIVATE"}]}]}`))
+	req.Header.Set("Authorization", "Bearer "+cred.RawToken)
+	req.Header.Set("X-Choir-Run", "run-9")
+	req.Header.Set("X-Choir-Desk", "texture")
+	w := httptest.NewRecorder()
+	h.HandleInference(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "[DONE]") {
+		t.Fatal(w)
+	}
+	rows := readAttempts(t, h.attempts)
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	a := rows[1]
+	if a.ServedModel != "served" || a.SelectedModel != riverStreamModel || a.HTTPStatus != 200 || *a.InputTokens != 8 || *a.CachedInputTokens != 0 || a.CacheWrite1hTokens != nil {
+		t.Fatal(a)
+	}
+	refs := []GuestAttribution{{ComputerID: "other", Run: "run-9", Desk: "texture", Incident: "wrong"}, {ComputerID: "computer", Run: "run-9", Desk: "texture", Incident: "i"}}
+	if got, ok := IndexGuestRuns(refs).MatchRun(a); !ok || got.Incident != "i" {
+		t.Fatal(got)
+	}
+	refs = append(refs, GuestAttribution{ComputerID: "computer", Run: "run-9", Desk: "texture", Incident: "conflict"})
+	if _, ok := IndexGuestRuns(refs).MatchRun(a); ok {
+		t.Fatal("ambiguous attribution")
+	}
+}
+
+func TestAttemptRetry(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	c := j.start("inference", "c", "d", "r", "", "p", "alias")
+	c.dispatch("selected")(401)
+	c.dispatch("selected")(200)
+	c.finish(&provider.LLMResponse{Model: "selected", Usage: provider.Usage{InputTokens: 12, CacheWrite1hTokens: 4}}, nil)
+	rows := readAttempts(t, j)
+	if len(rows) != 3 || rows[1].Status != "failed" || rows[1].Final || rows[1].Attempt != 1 || rows[1].HTTPStatus != 401 || rows[2].Attempt != 2 || !rows[2].Final || rows[1].CallID != rows[2].CallID || rows[2].ServedModel != "" || *rows[2].CacheWrite1hTokens != 4 || rows[2].OutputTokens != nil {
+		t.Fatal(rows)
+	}
+}
+
+func TestAttemptJevFailures(t *testing.T) {
+	for _, status := range []int{429, 500, 200} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			now := time.Now()
+			stub := &payStub{status: status, body: "PRIVATE"}
+			tr, req := payTransport(t, stub, &now)
+			tr.attempts = newAttemptJournal(tr.receipts.path)
+			if _, err := tr.Decide(context.Background(), "c", req); err == nil {
+				t.Fatal("expected failure")
+			}
+			r := readAttempts(t, tr.attempts)[1]
+			if r.Status != "failed" || r.HTTPStatus != status || r.UsageSource != "unknown" || r.UpstreamMS == nil || r.QueuedMS == nil || r.ErrorClass == "" {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestAttemptJournalFailureDoesNotReplay(t *testing.T) {
+	now := time.Now()
+	stub := &payStub{status: 200, body: `{"ok":true}`}
+	tr, req := payTransport(t, stub, &now)
+	tr.attempts = newAttemptJournal(tr.receipts.path)
+	good := tr.attempts.file.path
+	tr.attempts.file.path = t.TempDir()
+	if _, err := tr.Decide(context.Background(), "c", req); err != nil {
+		t.Fatal(err)
+	}
+	tr.attempts.file.path = good
+	if _, err := tr.Decide(context.Background(), "c", req); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(good)
+	if err != nil || stub.calls != 2 || !strings.Contains(string(data), `"sequence":3`) {
+		t.Fatal(err, stub.calls, string(data))
+	}
+}
+
+func TestAttemptLimiter(t *testing.T) {
+	now := time.Now()
+	stub := &payStub{}
+	tr, req := payTransport(t, stub, &now)
+	tr.attempts = newAttemptJournal(tr.receipts.path)
+	tr.limiter = testLimiter(4, 2, 1)
+	if _, err := tr.Decide(context.Background(), "c", req); err == nil {
+		t.Fatal("expected refusal")
+	}
+	r := readAttempts(t, tr.attempts)[1]
+	if r.Dispatched || r.ErrorClass != "limited" || r.QueuedMS == nil || stub.calls != 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestAttemptUnsplitWrite(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	c := j.start("inference", "c", "d", "r", "", "p", "alias")
+	c.dispatch("selected")(200)
+	c.finish(&provider.LLMResponse{CacheReadUnknown: true, UnsplitWriteTokens: 4, Usage: provider.Usage{InputTokens: 12, CacheReported: true, CacheWrite1hTokens: 4}}, nil)
+	r := readAttempts(t, j)[1]
+	if r.CacheWrite1hTokens != nil || r.CachedInputTokens != nil || *r.UnsplitWriteTokens != 4 {
+		t.Fatal(r)
+	}
+}
+
+func TestAttemptConcurrent(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			c := j.start("inference", "c", "d", "r", "", "p", "alias")
+			c.dispatch("selected")(0)
+			c.finish(nil, context.DeadlineExceeded)
+		})
+	}
+	wg.Wait()
+	rows := readAttempts(t, j)
+	seen := map[string]bool{}
+	for _, r := range rows {
+		if r.Final {
+			if !seen[r.CallID] || r.ErrorClass != "timeout" || r.Status != "failed" || r.InputTokens != nil {
+				t.Fatal(r)
+			}
+			delete(seen, r.CallID)
+		} else {
+			seen[r.CallID] = true
+		}
+	}
+	if len(rows) != 32 || len(seen) != 0 {
+		t.Fatal(rows)
+	}
+}
