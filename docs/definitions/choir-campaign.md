@@ -431,7 +431,10 @@ The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 
 **Parallel — [K27, the persistent newsroom](choir-persistent-newsroom-2026-12-27.md).**
-Capture routes evidence to beats. Beat and front desks keep trajectories,
+The [desk network](choir-persistent-newsroom-2026-12-27.md#the-desk-network-and-the-beat-graph)
+learns how to distribute work. Every layer is a desk responsibility.
+Beats are vertical subjects spanning layers. Scale concurrent work within
+a responsibility independently of subdividing a subject. Desks keep trajectories,
 subscribe through predictions and learn when to deliberate. Compare editorial
 quality and total inference on the same arrivals. Couple K9 research with
 [K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
@@ -449,7 +452,7 @@ DeepSeek reviewing. Use both independent seats for protected changes.
 **K27 editorial objective (owner, December 29).** Give the most consequential
 developments the best placement and sustain a deeply sourced account as
 each major story unfolds. Judge the [story and edition together](choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
-Raw articles are reading material for beat desks. Each beat, the global
+Raw articles are input to editorial desks. Editors covering a beat, the global
 front, a reader's edition and Autoradio write their own accounts and
 select what they transclude. Only that editorial act places material
 before readers or listeners. Preserve the underlying articles. Measure
@@ -457,11 +460,11 @@ the understanding conveyed and the attention consumed.
 
 Seed research topics from the Paper categories. Learn sub-beats from
 [observed research throughput and source evidence](choir-persistent-newsroom-2026-12-27.md#learning-the-topic-graph-from-work).
-Sub-beats report to their parent, which composes the report for the front.
+Editors covering sub-beats report to the parent editor, who composes the report for the front.
 
 Start at routing. Capture supplies research. Each research desk retrieves
 earlier Textures and builds on them through revision or pinned transclusion
-before the beat synthesizes across accounts.
+before the editor synthesizes across accounts.
 A missed connection can split one developing account across front slots.
 Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,

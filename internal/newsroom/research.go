@@ -55,10 +55,29 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 		pqs := byKey[key]
 		fixture, hasFixture := e.fixtureFor(key)
 		run := e.research[key]
+		// Resolve the complete fan-in before building any individual cast.
+		// A first requester can already need the other subscriber's history.
+		participants := map[string]bool{}
+		for _, pq := range pqs {
+			participants[pq.incidentID] = true
+		}
+		if run != nil {
+			for _, req := range run.Requests {
+				participants[req.IncidentID] = true
+			}
+		}
 		if run != nil && run.Status == "completed" && run.Sufficient {
 			for _, pq := range pqs {
-				req := e.newResearchRequest(key, fixture, pq, bs.at)
+				req := e.newResearchRequest(key, fixture, pq, bs.at, participants)
 				run.Requests = append(run.Requests, req)
+				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
+				cast := newResearchCastRecord(req, run.BeatSlug, len(run.Casts)+1)
+				// Address the lookup separately. The result was already
+				// known and earns no additional investigative credit.
+				cast.Precommit.ForecastKind = "research_reuse"
+				cast.RelatedIDs = []string{run.ResultID}
+				run.Casts = append(run.Casts, cast)
+				run.reply(req, cast, fixture, bs.at)
 				run.Reuses = append(run.Reuses, ResearchReuse{
 					At: bs.at, DeskID: req.DeskEntityID, IncidentID: req.IncidentID,
 					CaptureID: req.CaptureID, RequestID: req.ID,
@@ -79,9 +98,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			}
 			// Pending run (no fixture yet): coalesce more desk requests into it.
 			for _, pq := range pqs {
-				req := e.newResearchRequest(key, fixture, pq, bs.at)
+				req := e.newResearchRequest(key, fixture, pq, bs.at, participants)
 				run.Requests = append(run.Requests, req)
-				run.Casts = append(run.Casts, newResearchCastRecord(req, run.TopicDeskID, len(run.Casts)+1))
+				run.Casts = append(run.Casts, newResearchCastRecord(req, run.BeatSlug, len(run.Casts)+1))
 				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
 				run.Justification = joinJustifications(run.Justification, req.Justification)
 				e.noteOpenQuestion(req, run, run.Status)
@@ -102,7 +121,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 		// First accepted request owns the work. Other verticals subscribe
 		// through their own casts without moving the investigation.
 		run = &ResearchRun{
-			TopicDeskID: pqs[0].deskID,
+			DeskID: fixtureResearchActor, BeatSlug: pqs[0].deskSlug,
 			ID:          runID,
 			QuestionKey: key,
 			Question:    question,
@@ -110,10 +129,10 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 			StartedAt:   bs.at,
 		}
 		for _, pq := range pqs {
-			req := e.newResearchRequest(key, fixture, pq, bs.at)
+			req := e.newResearchRequest(key, fixture, pq, bs.at, participants)
 			run.Requests = append(run.Requests, req)
 			run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
-			run.Casts = append(run.Casts, newResearchCastRecord(req, run.TopicDeskID, len(run.Casts)+1))
+			run.Casts = append(run.Casts, newResearchCastRecord(req, run.BeatSlug, len(run.Casts)+1))
 			run.Justification = joinJustifications(run.Justification, req.Justification)
 		}
 		e.research[key] = run
@@ -153,7 +172,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 // priorReporting selects exact revisions visible at the decision. A shared
 // investigation can link verticals. Shared entities alone only supply
 // context inside a beat. Neither establishes independent corroboration.
-func (e *Engine) priorReporting(inc *incidentState, key string, at time.Time) []RevisionRecord {
+func (e *Engine) priorReporting(inc *incidentState, participants map[string]bool, at time.Time) []RevisionRecord {
 	var prior []RevisionRecord
 	for _, id := range e.publicationOrder {
 		pub := e.publications[id]
@@ -164,12 +183,11 @@ func (e *Engine) priorReporting(inc *incidentState, key string, at time.Time) []
 		if other == nil {
 			continue
 		}
-		related := other == inc || (other.beatID == inc.beatID && len(sharedStrings(inc.entities, other.entities)) > 0) || len(sharedStrings(inc.researchIDs, other.researchIDs)) > 0
-		if !related && key != "" {
-			if run := e.research[key]; run != nil {
-				related = containsString(other.researchIDs, run.ID)
-			}
-		}
+		vertical, _, _ := strings.Cut(inc.beatSlug, "/")
+		otherVertical, _, _ := strings.Cut(other.beatSlug, "/")
+		related := other == inc || participants[other.id] ||
+			(vertical == otherVertical && len(sharedStrings(inc.entities, other.entities)) > 0) ||
+			len(sharedStrings(inc.researchIDs, other.researchIDs)) > 0
 		if !related {
 			continue
 		}
@@ -184,7 +202,7 @@ func (e *Engine) priorReporting(inc *incidentState, key string, at time.Time) []
 	return prior
 }
 
-func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pendingQuestion, at time.Time) ResearchRequest {
+func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pendingQuestion, at time.Time, participants map[string]bool) ResearchRequest {
 	question := fixture.Question
 	if question == "" {
 		question = key
@@ -197,12 +215,12 @@ func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pend
 	justification := fmt.Sprintf("material question %q on %s incident %s (capture %s): answer can change the beat trajectory or publication decision; shared equivalent questions run once",
 		key, pq.deskSlug, pq.incidentID, pq.captureID)
 	source := e.captures[pq.captureID].delivery
-	sourceID := source.SourceID
+	sourceID := pq.sourceID
 	if sourceID == "" {
 		sourceID = "publisher:" + source.Publisher
 	}
 	var prior []string
-	for _, rev := range e.priorReporting(e.incidents[pq.incidentID], key, at) {
+	for _, rev := range e.priorReporting(e.incidents[pq.incidentID], participants, at) {
 		prior = append(prior, rev.RevisionID)
 	}
 	return ResearchRequest{
@@ -240,17 +258,21 @@ func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, 
 	run.Reports = nil
 	run.Attributions = nil
 	for i, req := range run.Requests {
-		run.Attributions = append(run.Attributions, ResearchAttribution{
-			DeskID: req.DeskEntityID, DeskEntityID: req.DeskEntityID,
-			IncidentID: req.IncidentID, CaptureID: req.CaptureID,
-			RequestID: req.ID, ResultID: run.ResultID,
-		})
-		run.Reports = append(run.Reports, newResearchReportRecord(req, run.Casts[i], run, fixture, at))
+		run.reply(req, run.Casts[i], fixture, at)
 	}
 	if obID := walkID("obligation", inquiryKind, run.QuestionKey); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
 	}
 	return nil
+}
+
+func (run *ResearchRun) reply(req ResearchRequest, cast types.CommitmentRecord, fixture ResearchFixture, at time.Time) {
+	run.Attributions = append(run.Attributions, ResearchAttribution{
+		DeskID: req.DeskEntityID, DeskEntityID: req.DeskEntityID,
+		IncidentID: req.IncidentID, CaptureID: req.CaptureID,
+		RequestID: req.ID, ResultID: run.ResultID,
+	})
+	run.Reports = append(run.Reports, newResearchReportRecord(req, cast, run, fixture, at))
 }
 
 func (e *Engine) noteOpenQuestion(req ResearchRequest, run *ResearchRun, status string) {
