@@ -436,6 +436,7 @@ try {
  check(await id('launcher-icon-pages').evaluate(el=>el.scrollLeft===0),'reopening shows the first physical page')
  await id('launcher-search').fill('zzzz-unmatched-28')
  await id('launcher-nohits').waitFor()
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
  check(await id('launcher-search').evaluate(el=>el===document.activeElement),'typing into a newly opened launcher keeps search focus')
  await id('launcher-search').fill('')
  await id('menu-settings').click()
