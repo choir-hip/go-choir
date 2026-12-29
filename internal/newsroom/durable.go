@@ -669,12 +669,12 @@ func (e *Engine) bootstrapDurableWorld(ctx context.Context) error {
 	}
 	if err := e.wm.PutEntity(ctx, worldmachine.Entity{
 		ID: "desk:research", Kind: worldmachine.EntityDesk, Label: "Research", CreatedAt: e.sc.Start,
-	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrConflict) {
+	}); err != nil {
 		return fmt.Errorf("register research desk: %w", err)
 	}
 	if err := e.wm.PutEntity(ctx, worldmachine.Entity{
 		ID: "desk:capture", Kind: worldmachine.EntityDesk, Label: "Capture", CreatedAt: e.sc.Start,
-	}); err != nil && !errors.Is(err, worldmachine.ErrAlreadyExists) && !errors.Is(err, worldmachine.ErrConflict) {
+	}); err != nil {
 		return fmt.Errorf("register capture desk: %w", err)
 	}
 	return nil

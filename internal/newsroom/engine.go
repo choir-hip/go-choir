@@ -271,6 +271,23 @@ func normalizeScenarioWithHistory(sc Scenario, haveDelivery bool) (Scenario, err
 			} else {
 				d.AvailableAt = d.AvailableAt.UTC()
 			}
+			if d.DeliveredAt.After(b.At) || d.AvailableAt.After(d.DeliveredAt) {
+				return Scenario{}, fmt.Errorf("batch %s needs availability <= delivery <= batch time", b.ID)
+			}
+			if d.PublishedAt != "" {
+				published, err := parseCaptureTime(d.PublishedAt)
+				if err != nil || published.After(d.AvailableAt) {
+					return Scenario{}, fmt.Errorf("batch %s invalid publication time", b.ID)
+				}
+				d.PublishedAt = published.Format(time.RFC3339Nano)
+			}
+			d.ProvenanceLabels = normalizeStrings(d.ProvenanceLabels)
+			for _, label := range d.ProvenanceLabels {
+				if strings.Contains(label, ",") || worldmachine.IsOwnerPrivateLabel(label) {
+					return Scenario{}, fmt.Errorf("batch %s invalid public provenance", b.ID)
+				}
+			}
+			sort.Strings(d.ProvenanceLabels)
 			d.Entities = normalizeStrings(d.Entities)
 			d.Questions = normalizeStrings(d.Questions)
 			for q := range d.Questions {
@@ -823,17 +840,28 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	metadata := map[string]string{
 		"url": d.URL, "available_at": availableAt.Format(time.RFC3339Nano), "delivery_id": d.DeliveryID,
 	}
-	if e.durable != nil {
-		metadata["title"] = d.Title
-		metadata["body"] = d.Body
-		metadata["kind"] = d.Kind
-		metadata["questions"] = string(mustJSON(d.Questions))
-		metadata["delivered_at"] = deliveredAt.Format(time.RFC3339Nano)
+	bodyRef := d.BodyRef
+	if bodyRef == "" {
+		bodyRef = "offline:" + d.CaptureID
+	}
+	if e.durable != nil || len(d.ProvenanceLabels) > 0 {
+		labels := normalizeStrings(append([]string{worldmachine.WorldUntrustedLabel}, d.ProvenanceLabels...))
+		sort.Strings(labels)
+		metadata["provenance_labels"] = strings.Join(labels, ",")
+	}
+	if d.DocHash != "" {
+		metadata["doc_hash"] = d.DocHash
+	}
+	if d.SourceFeedID != "" {
+		metadata["source_feed_id"] = d.SourceFeedID
+	}
+	if d.PublishedAt != "" {
+		metadata["published_at"] = d.PublishedAt
 	}
 	if err := e.wm.Arrive(ctx, worldmachine.Source{
 		ID:              sourceID,
 		ArrivedAt:       deliveredAt,
-		BodyRef:         "offline:" + d.CaptureID,
+		BodyRef:         bodyRef,
 		OriginPublisher: d.Publisher,
 		Mentions:        d.Entities,
 		Metadata:        metadata,
@@ -1467,14 +1495,20 @@ func deliveryDigest(d Delivery) string {
 	// Content identity for duplicate/conflict detection; delivery and observed
 	// timestamps are excluded so an identical redelivery is a duplicate.
 	payload := struct {
-		CaptureID string   `json:"capture_id"`
-		Publisher string   `json:"publisher"`
-		URL       string   `json:"url"`
-		Title     string   `json:"title"`
-		Body      string   `json:"body"`
-		Entities  []string `json:"entities"`
-		Kind      string   `json:"kind"`
+		BodyRef          string   `json:"body_ref,omitempty"`
+		SourceFeedID     string   `json:"source_feed_id,omitempty"`
+		DocHash          string   `json:"doc_hash,omitempty"`
+		ProvenanceLabels []string `json:"provenance_labels,omitempty"`
+		PublishedAt      string   `json:"published_at,omitempty"`
+		CaptureID        string   `json:"capture_id"`
+		Publisher        string   `json:"publisher"`
+		URL              string   `json:"url"`
+		Title            string   `json:"title"`
+		Body             string   `json:"body"`
+		Entities         []string `json:"entities"`
+		Kind             string   `json:"kind"`
 	}{
+		BodyRef: d.BodyRef, SourceFeedID: d.SourceFeedID, DocHash: d.DocHash, ProvenanceLabels: d.ProvenanceLabels, PublishedAt: d.PublishedAt,
 		CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
 		Title: d.Title, Body: d.Body, Entities: normalizeStrings(d.Entities),
 		Kind: d.Kind,

@@ -105,6 +105,15 @@ func captureBatchToBatch(cb CaptureBatch) (Batch, error) {
 
 func deliveryFromCaptureIngest(in worldmachine.CaptureIngestInput, at time.Time) (Delivery, error) {
 	meta := in.ExtraMetadata
+	// This adapter counts external publishers as independent evidence. It
+	// has no private research or internal desk publication path.
+	if in.OwnerPrivate || worldmachine.HasOwnerPrivateLabel(in.ProvenanceLabels) ||
+		worldmachine.IsOwnerPrivateSource(worldmachine.Source{Metadata: meta}) {
+		return Delivery{}, fmt.Errorf("owner-private capture refused")
+	}
+	if strings.TrimSpace(in.SourceDeskID) != "" || strings.TrimSpace(meta["source_desk_id"]) != "" {
+		return Delivery{}, fmt.Errorf("internal desk capture refused")
+	}
 	captureID := strings.TrimSpace(in.CaptureID)
 	if captureID == "" {
 		return Delivery{}, fmt.Errorf("capture_id is required")
@@ -118,6 +127,9 @@ func deliveryFromCaptureIngest(in worldmachine.CaptureIngestInput, at time.Time)
 		publisher = strings.TrimSpace(meta["publisher"])
 	}
 	url := strings.TrimSpace(in.URL)
+	if worldmachine.IsChoirOwnedHost(url) || worldmachine.IsChoirOwnedHost(publisher) {
+		return Delivery{}, fmt.Errorf("Choir capture is not independent evidence")
+	}
 	title := strings.TrimSpace(in.Title)
 	if url == "" || title == "" || publisher == "" {
 		return Delivery{}, fmt.Errorf("capture %s needs publisher, url and title", captureID)
@@ -131,27 +143,37 @@ func deliveryFromCaptureIngest(in worldmachine.CaptureIngestInput, at time.Time)
 		kind = strings.TrimSpace(meta["capture_kind"])
 	}
 	questions := parseCaptureQuestions(meta["questions"])
-	deliveredAt := in.ArrivedAt
-	if raw := strings.TrimSpace(meta["delivered_at"]); raw != "" {
-		if ts, err := parseCaptureTime(raw); err == nil {
-			deliveredAt = ts
+	deliveredAt := in.ArrivedAt.UTC()
+	if raw, ok := meta["delivered_at"]; ok {
+		ts, err := parseCaptureTime(raw)
+		if err != nil || ts.Before(in.ArrivedAt) {
+			return Delivery{}, fmt.Errorf("invalid delivered_at or delivery before arrival")
 		}
+		deliveredAt = ts
 	}
 	if deliveredAt.IsZero() {
 		deliveredAt = at
 	}
 	availableAt := deliveredAt
-	if raw := strings.TrimSpace(meta["available_at"]); raw != "" {
-		if ts, err := parseCaptureTime(raw); err == nil {
-			availableAt = ts
+	published := ""
+	if in.PublishedAt != "" {
+		ts, err := parseCaptureTime(in.PublishedAt)
+		if err != nil {
+			return Delivery{}, fmt.Errorf("invalid published_at")
 		}
+		published = ts.Format(time.RFC3339Nano)
+		availableAt = ts
 	}
-	if raw := strings.TrimSpace(in.PublishedAt); raw != "" {
-		if ts, err := parseCaptureTime(raw); err == nil {
-			availableAt = ts
+	if raw, ok := meta["available_at"]; ok {
+		ts, err := parseCaptureTime(raw)
+		if err != nil {
+			return Delivery{}, fmt.Errorf("invalid available_at")
 		}
+		availableAt = ts
 	}
 	return Delivery{
+		BodyRef: strings.TrimSpace(in.BodyRef), DocHash: strings.TrimSpace(in.DocHash), SourceFeedID: strings.TrimSpace(in.SourceFeedID),
+		PublishedAt: published, ProvenanceLabels: append(strings.Split(meta["provenance_labels"], ","), in.ProvenanceLabels...),
 		DeliveryID: deliveryID, CaptureID: captureID, Publisher: publisher, URL: url,
 		Title: title, Body: body, Entities: append([]string(nil), in.Mentions...),
 		Kind: kind, AvailableAt: availableAt, DeliveredAt: deliveredAt, Questions: questions,
@@ -183,10 +205,9 @@ func parseCaptureTime(raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, fmt.Errorf("empty time")
 	}
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05Z"} {
-		if ts, err := time.Parse(layout, raw); err == nil {
-			return ts.UTC(), nil
-		}
+	ts, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil || ts.IsZero() {
+		return time.Time{}, fmt.Errorf("invalid capture time")
 	}
-	return time.Time{}, fmt.Errorf("invalid time %q", raw)
+	return ts.UTC(), nil
 }

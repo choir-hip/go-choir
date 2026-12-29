@@ -15,11 +15,12 @@ backed worldmachine (`Store.WorldMachine`), persists Sports/Geography beat and
 front editor `choir.trajectory` records plus snapshot checkpoints through the
 existing learning inbox (`types.LearningRecord` with optional
 `DeskTrajectorySnapshot`) and commitment-record ledger (`AppendCommitmentRecord`
-for deduped research precommitment/reports), and loads the latest checkpoint
-rather than replaying processed batches. `CaptureAdapter.Submit` accepts
+for deduped research precommitment/reports), and reconstructs the current checkpoint
+from the baseline and intervening deltas. Reopen still reads history
+proportional to the chain length. Bounded recovery remains unproved. `CaptureAdapter.Submit` accepts
 production-shaped `worldmachine.CaptureIngestInput` batches, normalizes them
 through the existing batch validators, routes them through the same
-deterministic desk policy, and persists capture title/body/kind/questions in
+deterministic desk policy, and retains references and public provenance in
 guest worldmachine source metadata. Research now uses a deterministic
 `EvidenceResearchExecutor` over durable captures instead of
 `Scenario.Research` fixture answers; cross-desk equivalent questions produce
@@ -81,3 +82,20 @@ desk or custodian. The clean-stop-only limitation recorded here was resolved by
 which commits batches through one staged guest transaction plus one editorial
 batch transaction, closes interrupted obligations once on reopen, and replaces
 per-batch full checkpoint copies with incremental delta records.
+
+### December 29 — evidence admission (red, offline only)
+
+The adapter now rejects private and internal captures and malformed or
+inverted clocks before storing the batch. Public references, provenance
+and publication time participate in duplicate detection. Source metadata
+no longer duplicates the title, body, questions and kind. This does not
+erase earlier metadata or remove the content from the guest journal.
+Registration conflicts are fatal. No authority or production wiring changes.
+
+TestAdapterEvidenceAdmission, TestAdapterPublicProvenance,
+TestAdapterLateWithoutTick and TestDurableRefusesDeskCollision exercise
+refusal, cold retry, a late observation and conflicting desk identity.
+A legacy batch digest without the original provenance may conflict on
+replay. Preserve the original and investigate rather than rewriting it.
+Undo by discarding the disposable candidate and store. No downgrade of
+persisted data or claim of deployed verification.

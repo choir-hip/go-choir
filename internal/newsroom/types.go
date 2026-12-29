@@ -68,6 +68,12 @@ type EditionRequest struct {
 }
 
 type Delivery struct {
+	BodyRef          string   `json:"body_ref,omitempty"`
+	SourceFeedID     string   `json:"source_feed_id,omitempty"`
+	DocHash          string   `json:"doc_hash,omitempty"`
+	ProvenanceLabels []string `json:"provenance_labels,omitempty"`
+	PublishedAt      string   `json:"published_at,omitempty"`
+
 	DeliveryID  string    `json:"delivery_id"`
 	CaptureID   string    `json:"capture_id"`
 	Publisher   string    `json:"publisher"`

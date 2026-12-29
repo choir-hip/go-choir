@@ -94,6 +94,12 @@ func captureInputFromDelivery(d Delivery) worldmachine.CaptureIngestInput {
 		"delivered_at": d.DeliveredAt.UTC().Format(time.RFC3339Nano),
 		"available_at": d.AvailableAt.UTC().Format(time.RFC3339Nano),
 	}
+	if d.DeliveredAt.IsZero() {
+		delete(meta, "delivered_at")
+	}
+	if d.AvailableAt.IsZero() {
+		delete(meta, "available_at")
+	}
 	if len(d.Questions) > 0 {
 		raw, _ := json.Marshal(d.Questions)
 		meta["questions"] = string(raw)
@@ -106,7 +112,7 @@ func captureInputFromDelivery(d Delivery) worldmachine.CaptureIngestInput {
 		OriginPublisher: d.Publisher,
 		ExtraMetadata:   meta,
 		ArrivedAt:       d.DeliveredAt,
-		PublishedAt:     d.AvailableAt.UTC().Format(time.RFC3339Nano),
+		PublishedAt:     d.PublishedAt,
 		Mentions:        append([]string(nil), d.Entities...),
 	}
 }
@@ -156,14 +162,12 @@ func TestDurableGuestStorageTrajectoriesResearchAndRevisionIdentity(t *testing.T
 		t.Fatalf("guest worldmachine counts differ from receipt head: sources %d/%d events %d/%d",
 			len(snap.Sources), r.Head.WorldMachineSources, len(snap.Events), r.Head.WorldMachineEvents)
 	}
-	bodyPersisted := false
 	for _, src := range snap.Sources {
-		if strings.Contains(src.Metadata["title"], "Storm warning closes Crypto.com Arena") && strings.Contains(src.Metadata["body"], "storm warning closed Crypto.com Arena") {
-			bodyPersisted = true
+		for _, key := range []string{"title", "body", "kind", "questions"} {
+			if _, ok := src.Metadata[key]; ok {
+				t.Fatalf("source %s copied %s into metadata", src.ID, key)
+			}
 		}
-	}
-	if !bodyPersisted {
-		t.Fatalf("capture title/body not persisted in guest worldmachine source metadata")
 	}
 
 	// Durable Sports and front trajectories are real choir.trajectory records

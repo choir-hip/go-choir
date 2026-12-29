@@ -78,3 +78,19 @@ Inject a failure at every write boundary and compare reopened evidence,
 commitments and edition witnesses. Measure stored bytes and new research
 calls as batch count doubles. Require one durable disposition per accepted
 capture and no replay of a crashed research call before live integration.
+
+### December 29 — capture admission and replay identity
+
+At c46e5b3422 the adapter dropped privacy labels and body references,
+silently defaulted malformed clocks and let publication time overwrite
+explicit availability. Durable mode copied raw capture text to source
+metadata. The common defect was losing evidence constraints in conversion
+before checking the whole batch. A failed batch must leave no new intent,
+research or capture. A replay with changed public provenance must conflict.
+The earlier branch also accepted conflicting desk registrations. These are
+offline adapter findings. No production exposure has been established.
+
+Refuse unsupported private and internal inputs. Treat the source's publication,
+availability, delivery and batch clocks separately. Match identical retries
+before enforcing forward progress for new batches. Keep old records intact.
+A previously lossy digest cannot authenticate newly supplied provenance.
