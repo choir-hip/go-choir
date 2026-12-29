@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/embedder"
 )
 
 func makeComplete7DayUsage(t *testing.T, m Manifest) UsageLedger {
@@ -48,8 +50,8 @@ func makeComplete7DayUsage(t *testing.T, m Manifest) UsageLedger {
 				OccurredAt:     dayAt.Add(time.Minute).Format(time.RFC3339),
 				Stage:          StageEmbedding,
 				Provider:       "local",
-				RequestedModel: "embeddinggemma-300m",
-				ServedModel:    "embeddinggemma-300m",
+				RequestedModel: "embeddinggemma-2",
+				ServedModel:    "embeddinggemma-2",
 				Status:         StatusSucceeded,
 				Attempt:        1,
 				InputTokens:    500,
@@ -111,6 +113,8 @@ func makeComplete7DayUsage(t *testing.T, m Manifest) UsageLedger {
 		InputTokens:    3000,
 		OutputTokens:   0,
 		LatencyMS:      15000,
+		DecisionID:     "d3-beat",
+		EditionID:      "ed-day-3",
 	}
 	retryCall := UsageRecord{
 		RecordID:       "rec-retry-d3",
@@ -126,6 +130,8 @@ func makeComplete7DayUsage(t *testing.T, m Manifest) UsageLedger {
 		CachedInput:    2000,
 		OutputTokens:   400,
 		LatencyMS:      800,
+		DecisionID:     "d3-beat",
+		EditionID:      "ed-day-3",
 	}
 	writing := UsageRecord{
 		RecordID:       "rec-write-d1",
@@ -157,6 +163,7 @@ func makeComplete7DayUsage(t *testing.T, m Manifest) UsageLedger {
 		OutputTokens:   500,
 		LatencyMS:      600,
 		IncidentID:     "inc-1",
+		DecisionID:     "d1-front",
 		EditionID:      "ed-day-1",
 	}
 	scoring := UsageRecord{
@@ -198,7 +205,7 @@ func makeVerifiedBlindInputs(t *testing.T, m Manifest, canon []byte, armID strin
 			},
 		},
 	}
-	pkt, key, err := BuildBlindPacket(m, canon, arms, "0123456789abcdef0123456789abcdef")
+	pkt, key, comm, err := BuildBlindPacket(m, canon, arms, "0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatalf("BuildBlindPacket: %v", err)
 	}
@@ -209,8 +216,8 @@ func makeVerifiedBlindInputs(t *testing.T, m Manifest, canon []byte, armID strin
 	var lbls []BlindLabel
 	for _, ann := range []string{"ann-1", "ann-2"} {
 		lbls = append(lbls,
-			BlindLabel{BlindItemID: byKey["k1"], LabelerID: ann, IncidentID: "inc-1", SeparateAngleValid: boolPtr(true), LeadWorthy: boolPtr(true), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
-			BlindLabel{BlindItemID: byKey["k2"], LabelerID: ann, IncidentID: "inc-2", SeparateAngleValid: boolPtr(true), LeadWorthy: boolPtr(false), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
+			BlindLabel{BlindItemID: byKey["k1"], LabelerID: ann, IncidentID: "inc-1", SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(true), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
+			BlindLabel{BlindItemID: byKey["k2"], LabelerID: ann, IncidentID: "inc-2", SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(false), PrimarySection: "world", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false)},
 		)
 	}
 	sub := BlindLabelSubmission{
@@ -219,7 +226,11 @@ func makeVerifiedBlindInputs(t *testing.T, m Manifest, canon []byte, armID strin
 		Rubric:       m.Rubric,
 		Labels:       lbls,
 	}
-	return BlindLabelInputs{Packet: pkt, Key: key, Submission: sub}
+	rcpt, err := SealBlindLabels(m, canon, pkt, comm, sub, "2026-12-28T11:00:00Z")
+	if err != nil {
+		t.Fatalf("SealBlindLabels: %v", err)
+	}
+	return BlindLabelInputs{Packet: pkt, Key: key, Commitment: comm, Receipt: rcpt, Submission: sub}
 }
 
 func TestAccountUsageFullCoverageSharedWorkOrderIndependentAndZeroPubDays(t *testing.T) {
@@ -253,6 +264,24 @@ func TestAccountUsageFullCoverageSharedWorkOrderIndependentAndZeroPubDays(t *tes
 	report, err := AccountUsage(m, canon, ledger, &blindIn)
 	if err != nil {
 		t.Fatalf("AccountUsage failed: %v", err)
+	}
+	if report.Schema != UsageReportSchema || !report.AcceptanceEligible || report.NonAcceptanceReason != "" || report.CommitmentSHA256 == "" || report.LabelReceiptSHA256 == "" || report.LabelAuditSHA256 == "" {
+		t.Fatalf("expected acceptance-eligible usage report with custody hashes, got: %+v", report)
+	}
+	// DeepSeek #5: AccountUsage MUST refuse nil blindInputs; AccountUsageDiagnostic explicitly marks non-acceptance!
+	if _, err := AccountUsage(m, canon, ledger, nil); err == nil {
+		t.Fatal("AccountUsage accepted nil blindInputs instead of refusing missing denominator")
+	}
+	diag, err := AccountUsageDiagnostic(m, canon, ledger)
+	if err != nil {
+		t.Fatalf("AccountUsageDiagnostic failed: %v", err)
+	}
+	if diag.Schema != UsageDiagnosticSchema || diag.AcceptanceEligible || diag.NonAcceptanceReason == "" || diag.PerCorrectlyCoveredIncident != nil {
+		t.Fatalf("unexpected diagnostic usage report: %+v", diag)
+	}
+	// Nearest-rank p95 on 7 queue waits (150..1050) must return 1050 (index 6), not floor 900.
+	if report.PerCorrectlyCoveredIncident.QueueWaitP95MS != 1050 {
+		t.Fatalf("nearest-rank QueueWaitP95MS = %d, want 1050", report.PerCorrectlyCoveredIncident.QueueWaitP95MS)
 	}
 	// DeepSeek #7 regression: PerCorrectlyCoveredIncident and IncidentUsage MUST carry latency & backlog!
 	if report.PerCorrectlyCoveredIncident == nil ||
@@ -343,11 +372,15 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 		tamperedEntries[i].OutputPerMillion = 0
 	}
 	tamperedM.CostSchedule.Entries = tamperedEntries
-	if _, err := AccountUsage(tamperedM, canon, makeComplete7DayUsage(t, m), nil); err == nil {
+	validBlind := makeVerifiedBlindInputs(t, m, canon, "candidate")
+	if _, err := AccountUsage(tamperedM, canon, makeComplete7DayUsage(t, m), &validBlind); err == nil {
 		t.Fatal("AccountUsage accepted tampered $0 CostSchedule in manifest")
 	}
 
-	// DeepSeek #8 regression: active catalog models price cleanly via approved llmcost/modelcatalog!
+	// DeepSeek #3 & #8 regression: active catalog models with approved llmcost rows price cleanly;
+	// local embedder uses actual internal/embedder served name "embeddinggemma-2" & full ModelHash;
+	// unresolved active catalog models (e.g. opencode-go/step-5-preview-free) are explicitly listed
+	// in UnresolvedActiveModels with zero invented rates and fail closed on PriceRecord!
 	sched := DefaultAuthorizedCostSchedule()
 	for _, tc := range []struct {
 		provider string
@@ -359,7 +392,9 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 		{"bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", false},
 		{"opencode-go", "deepseek-v4.1-flash", false},
 		{"openrouter", "nvidia/nemotron-3.5-super-vl:free", true},
-		{"local", "embeddinggemma-300m", true},
+		{"local", "embeddinggemma-2", true},
+		{"local", "embeddinggemma-2-Q8_0.gguf", true},
+		{"local", embedder.ModelHash, true},
 	} {
 		usd, ok, err := PriceRecord(sched, UsageRecord{
 			RecordID: "cat-" + tc.model, Provider: tc.provider,
@@ -376,18 +411,42 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 			t.Fatalf("%s/%s spend = %v, want > 0", tc.provider, tc.model, usd)
 		}
 	}
+	// Fabricated old name local/embeddinggemma-300m MUST NOT exist in DefaultAuthorizedCostSchedule!
+	if _, ok, _ := PriceRecord(sched, UsageRecord{
+		RecordID: "old-emb", Provider: "local",
+		RequestedModel: "embeddinggemma-300m", ServedModel: "embeddinggemma-300m",
+		InputTokens: 100,
+	}); ok {
+		t.Fatal("DefaultAuthorizedCostSchedule still contains wrong model name embeddinggemma-300m")
+	}
+	// Unresolved active catalog models MUST be explicitly inventoried and MUST fail closed (no invented rate).
+	foundStepUnresolved := false
+	for _, u := range sched.UnresolvedActiveModels {
+		if u.Provider == "opencode-go" && u.ModelID == "step-5-preview-free" {
+			foundStepUnresolved = true
+		}
+		if _, ok, _ := PriceRecord(sched, UsageRecord{
+			RecordID: "unres-" + u.ModelID, Provider: u.Provider,
+			RequestedModel: u.ModelID, ServedModel: u.ModelID,
+			InputTokens: 1000, OutputTokens: 100,
+		}); ok {
+			t.Fatalf("unresolved active catalog model %s/%s unexpectedly priced", u.Provider, u.ModelID)
+		}
+	}
+	if !foundStepUnresolved {
+		t.Fatalf("UnresolvedActiveModels missing opencode-go/step-5-preview-free: %+v", sched.UnresolvedActiveModels)
+	}
 
 	// Blocker #3 / DeepSeek #5 regression: AccountUsage reconstructs directly from BlindLabelInputs
 	// and refuses tampered packet/key/unresolved disputes or mismatched manifest!
 	validLedger := makeComplete7DayUsage(t, m)
-	validBlind := makeVerifiedBlindInputs(t, m, canon, "candidate")
 	badBlind := validBlind
 	badBlind.Submission.Rubric.MinInformativeSample = 999
 	if _, err := AccountUsage(m, canon, validLedger, &badBlind); err == nil {
 		t.Fatal("AccountUsage accepted altered submission rubric in BlindLabelInputs")
 	}
 	// Also VerifyLabelAuditReport refuses forged/tampered reports!
-	validAudit, err := AuditBlindLabels(m, canon, validBlind.Packet, validBlind.Key, validBlind.Submission)
+	validAudit, err := AuditBlindLabels(m, canon, validBlind.Packet, validBlind.Key, validBlind.Commitment, validBlind.Receipt, validBlind.Submission)
 	if err != nil {
 		t.Fatalf("AuditBlindLabels: %v", err)
 	}
@@ -497,7 +556,7 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			l := makeComplete7DayUsage(t, m)
 			tc.mutate(&l)
-			if _, err := AccountUsage(m, canon, l, nil); err == nil {
+			if _, err := AccountUsage(m, canon, l, &validBlind); err == nil {
 				t.Fatalf("expected AccountUsage to refuse %s", tc.name)
 			}
 		})
@@ -506,12 +565,76 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 
 func TestKnownProductionSourceGapsNonEmptyAndCited(t *testing.T) {
 	gaps := KnownProductionSourceGaps()
-	if len(gaps) < 6 {
-		t.Fatalf("expected at least 6 concrete production source gaps, got %d", len(gaps))
+	if len(gaps) < 8 {
+		t.Fatalf("expected at least 8 concrete production source gaps (incl. GAP-N0-8 unpriced catalog models), got %d", len(gaps))
 	}
+	foundUnpricedGap := false
 	for _, g := range gaps {
 		if g.ID == "" || g.Title == "" || len(g.CodeRefs) == 0 || g.MissingFact == "" || g.ImpactOnN0 == "" {
 			t.Fatalf("incomplete gap record: %+v", g)
 		}
+		if g.ID == "GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS" {
+			foundUnpricedGap = true
+		}
+	}
+	if !foundUnpricedGap {
+		t.Fatal("KnownProductionSourceGaps missing GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS")
+	}
+}
+
+func TestBlocker2And3UsageEditionAndBlindBinding(t *testing.T) {
+	stream := makeValid7DayIntake(t)
+	m, canon, err := FreezeIntake(stream)
+	if err != nil {
+		t.Fatalf("FreezeIntake: %v", err)
+	}
+	validBlind := makeVerifiedBlindInputs(t, m, canon, "candidate")
+
+	// Unknown EditionID in UsageRecord MUST be refused by AccountUsage.
+	lBadEd := makeComplete7DayUsage(t, m)
+	lBadEd.Records[0].EditionID = "ed-unknown-99"
+	if _, err := AccountUsage(m, canon, lBadEd, &validBlind); err == nil {
+		t.Fatal("AccountUsage accepted unknown EditionID")
+	}
+
+	// Untagged beat_decision record (missing DecisionID or EditionID) MUST be refused by AccountUsage.
+	lUntaggedBeat := makeComplete7DayUsage(t, m)
+	for i := range lUntaggedBeat.Records {
+		if lUntaggedBeat.Records[i].Stage == StageBeatDecision {
+			lUntaggedBeat.Records[i].DecisionID = ""
+			lUntaggedBeat.Records[i].EditionID = ""
+		}
+	}
+	if _, err := AccountUsage(m, canon, lUntaggedBeat, &validBlind); err == nil {
+		t.Fatal("AccountUsage accepted untagged beat_decision record missing DecisionID/EditionID")
+	}
+
+	// Blocker #2 via AccountUsage: forged BlindLabelInputs with future citation MUST fail AccountUsage.
+	forgedBlind := validBlind
+	forgedBlind.Packet.Items = append([]BlindItem(nil), validBlind.Packet.Items...)
+	forgedBlind.Packet.Items[0].CitedCaptures = []string{"cap-d7-a"}
+	forgedBlind.Packet.PacketSHA256 = ""
+	pRaw, _ := json.Marshal(forgedBlind.Packet)
+	forgedBlind.Packet.PacketSHA256 = sha256Hex(pRaw)
+	forgedBlind.Key.PacketSHA256 = forgedBlind.Packet.PacketSHA256
+	forgedBlind.Key.KeySHA256 = ""
+	kRaw, _ := json.Marshal(forgedBlind.Key)
+	forgedBlind.Key.KeySHA256 = sha256Hex(kRaw)
+	forgedBlind.Commitment.PacketSHA256 = forgedBlind.Packet.PacketSHA256
+	forgedBlind.Commitment.KeySHA256 = forgedBlind.Key.KeySHA256
+	forgedBlind.Commitment.CommitmentSHA256 = ""
+	cRaw, _ := json.Marshal(forgedBlind.Commitment)
+	forgedBlind.Commitment.CommitmentSHA256 = sha256Hex(cRaw)
+	forgedBlind.Submission.PacketSHA256 = forgedBlind.Packet.PacketSHA256
+	subSHA, _ := ComputeBlindSubmissionSHA256(forgedBlind.Submission, true)
+	forgedBlind.Receipt.PacketSHA256 = forgedBlind.Packet.PacketSHA256
+	forgedBlind.Receipt.KeySHA256 = forgedBlind.Key.KeySHA256
+	forgedBlind.Receipt.CommitmentSHA256 = forgedBlind.Commitment.CommitmentSHA256
+	forgedBlind.Receipt.SubmissionSHA256 = subSHA
+	forgedBlind.Receipt.ReceiptSHA256 = ""
+	rRaw, _ := json.Marshal(forgedBlind.Receipt)
+	forgedBlind.Receipt.ReceiptSHA256 = sha256Hex(rRaw)
+	if _, err := AccountUsage(m, canon, makeComplete7DayUsage(t, m), &forgedBlind); err == nil {
+		t.Fatal("AccountUsage accepted forged BlindLabelInputs with future citation")
 	}
 }
