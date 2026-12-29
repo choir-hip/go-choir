@@ -237,7 +237,11 @@ func TestExecuteGatewayErrorAfterDelta(t *testing.T) {
 	p := New(server.URL, "fixture")
 	p.SetRuntimeLLMConfig("fireworks", "accounts/fireworks/models/deepseek-v4-flash", "none")
 	run := &types.RunRecord{RunID: "fixture", Prompt: "fixture"}
-	err := p.Execute(t.Context(), run, func(types.EventKind, string, json.RawMessage) {})
+	err := p.Execute(t.Context(), run, func(kind types.EventKind, _ string, _ json.RawMessage) {
+		if kind == types.EventRunDelta {
+			t.Error("failed task published a delta")
+		}
+	})
 	if err == nil || run.Result != "" {
 		t.Fatal("partial stream accepted as final")
 	}

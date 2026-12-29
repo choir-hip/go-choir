@@ -1,11 +1,7 @@
 package gatewayruntime
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -25,8 +21,7 @@ import (
 // upstream failure after it has begun to stream as a data line {"error":...}
 // with no type, and a dropped connection ends the body with no marker; both
 // are errors here, because a spoken answer cut short must not be taken for a
-// finished one. (parseGatewaySSE, which the desk loop's Execute uses, skips
-// the untyped error line.)
+// finished one.
 func (p *Provider) StreamText(ctx context.Context, req provideriface.TextStreamRequest, onDelta func(string)) (*provideriface.TextStreamResponse, error) {
 	content := []block{{Type: "text", Text: req.User}}
 	if req.StableUser != "" {
@@ -75,35 +70,7 @@ func (p *Provider) StreamText(ctx context.Context, req provideriface.TextStreamR
 func readTextStream(ctx context.Context, body io.Reader, onDelta func(string)) (*provideriface.TextStreamResponse, error) {
 	out := &provideriface.TextStreamResponse{}
 	var text strings.Builder
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	done := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data: "))
-		if data == "" {
-			continue
-		}
-		if data == "[DONE]" {
-			done = true
-			break
-		}
-		var chunk struct {
-			streamChunk
-			Error string `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
-		}
-		if chunk.Error != "" {
-			return nil, fmt.Errorf("gateway client: stream error: %s", chunk.Error)
-		}
-		if chunk.Type == "error" {
-			return nil, fmt.Errorf("gateway client: stream error: %s", chunk.Delta)
-		}
+	err := scanGatewaySSE(body, func(chunk streamChunk) {
 		if chunk.Model != "" {
 			out.Model = chunk.Model
 		}
@@ -132,15 +99,12 @@ func readTextStream(ctx context.Context, body io.Reader, onDelta func(string)) (
 			text.WriteString(chunk.Delta)
 			onDelta(chunk.Delta)
 		}
+	})
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
-	if err := ctx.Err(); err != nil {
+	if err != nil {
 		return nil, err
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("gateway client: read stream: %w", err)
-	}
-	if !done {
-		return nil, errors.New("gateway client: stream ended before its completion marker")
 	}
 	out.Text = text.String()
 	return out, nil

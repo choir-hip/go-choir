@@ -522,8 +522,8 @@ distribution.
 - The gateway reports an upstream failure after it has begun streaming as an
   untyped `data: {"error":"..."}` line (`handleStreamingInference`), not a
   `type: "error"` chunk. `parseGatewaySSE` (the desk loop's streaming reader)
-  skips it and returns a clean end; `StreamText` reads it as an error and also
-  requires the final `[DONE]` marker.
+  and `StreamText` reject it and require the final `[DONE]` marker. Task deltas
+  are released after completion. Voice callbacks still run as text arrives.
 - Bedrock Haiku 5.5 is not streamed by the gateway provider (one whole call, one
   chunk). Its pool position makes that acceptable; it is not a streaming test.
 - A stream can end cleanly with nothing to say when thinking spends the whole
